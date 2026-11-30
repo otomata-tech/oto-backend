@@ -199,8 +199,7 @@ _ERREURS = (
     DeclaredError(409, "already_erased", "l'org est déjà effacée"),
     DeclaredError(409, "subscription_active", "l'org porte un abonnement qui prélève"),
     DeclaredError(409, "subscription_state_missing",
-                  "instance à commerce externe : le commerce n'a jamais poussé l'état "
-                  "d'abonnement de l'org"),
+                  "le commerce n'a jamais poussé l'état d'abonnement de l'org"),
     DeclaredError(409, "operator_account", "un compte d'opérateur n'a que cette org"),
     DeclaredError(409, "tenant_admin_account", "un compte d'admin de tenant n'a que cette org"),
     DeclaredError(409, "no_owner", "aucun admin de l'org n'est joignable par mail"),

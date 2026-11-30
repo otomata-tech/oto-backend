@@ -34,6 +34,9 @@ def base(live, pg_module_dsn):
                   (o, TITULAIRE, o, MEMBRE, autre, AUTRE))
         c.execute("INSERT INTO projects (owner_type, owner_id, name) VALUES ('org', %s, 'p')",
                   (str(o),))
+        # L'état d'abonnement poussé par le commerce : sans lui, l'effacement refuse.
+        c.execute("INSERT INTO subscription_states (org_id, status, emitted_at) "
+                  "VALUES (%s, 'none', NOW())", (o,))
     yield {"dsn": pg_module_dsn, "org": o}
 
 

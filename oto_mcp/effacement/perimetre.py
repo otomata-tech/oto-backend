@@ -23,7 +23,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..db import etat_abonnement
-from ..db.billing import ABONNEMENT_QUI_PRELEVE
 
 
 class EffacementRefuse(RuntimeError):
@@ -80,41 +79,19 @@ def refus(conn, org_id: int) -> None:
     refuser_abonnement(conn, org_id)
 
 
-def _commerce_externe(conn) -> bool:
-    """L'instance a un commerce externe : il a déjà poussé l'état d'au moins une org
-    (`subscription_states`). Son remplissage pose toutes les orgs d'un coup ; une instance
-    sans commerce n'y a aucune ligne."""
-    return conn.execute("SELECT 1 FROM subscription_states LIMIT 1").fetchone() is not None
-
-
 def refuser_abonnement(conn, org_id: int) -> None:
-    """Lève `EffacementRefuse` si l'org est encore prélevée, lu aux DEUX sources :
-
-    - `org_subscriptions`, la table de facturation du cœur, figée depuis la bascule vers
-      le commerce : un abonnement qui y prélève encore refuse ;
-    - l'état poussé par le commerce (`etat_abonnement.lire_etat`), qui facture : actif ou
-      en impayé sans résiliation programmée refuse (`subscription_active`). Sur une
-      instance à commerce externe, une org dont le commerce n'a jamais poussé l'état
-      refuse aussi (`subscription_state_missing`) : on ne sait pas si elle paie, et on
-      n'efface pas sur un doute.
-
+    """Lève `EffacementRefuse` si l'org est encore prélevée, lu à la SEULE source qui le
+    sait : l'état d'abonnement poussé par le commerce (`etat_abonnement.lire_etat`). Actif
+    ou en impayé sans résiliation programmée : `subscription_active`. Rien de poussé pour
+    l'org : `subscription_state_missing` — on ne sait pas si elle paie, on n'efface pas.
     Jouée avant le lien, à la confirmation, et au début de la purge (`rafraichir`)."""
-    if conn.execute(f"SELECT 1 FROM org_subscriptions s WHERE s.org_id = %s "
-                    f"AND {ABONNEMENT_QUI_PRELEVE}", (org_id,)).fetchone():
-        raise EffacementRefuse(
-            "subscription_active",
-            "L'org porte un abonnement qui prélève : le résilier d'abord. Effacer une org "
-            "qui paie encore laisserait des prélèvements sans espace derrière eux.")
     try:
         etat = etat_abonnement.lire_etat(conn, org_id)
     except etat_abonnement.EtatJamaisPousse as e:
-        if _commerce_externe(conn):
-            raise EffacementRefuse(
-                e.code,
-                f"Le commerce n'a jamais poussé l'état d'abonnement de l'org #{org_id} : on "
-                "ne sait pas si elle est encore prélevée. Faire pousser son état par le "
-                "commerce d'abord.") from e
-        return
+        raise EffacementRefuse(
+            e.code,
+            f"Aucun état d'abonnement reçu du commerce pour l'org #{org_id} : on ne sait "
+            "pas si elle est encore prélevée. Le faire pousser par le commerce d'abord.") from e
     if etat_abonnement.preleve_encore(etat):
         raise EffacementRefuse(
             "subscription_active",

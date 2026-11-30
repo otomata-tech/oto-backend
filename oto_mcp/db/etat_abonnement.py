@@ -43,9 +43,9 @@ class EtatJamaisPousse(LookupError):
     code = CODE_JAMAIS_POUSSE
 
     def __init__(self, org_id: int):
-        super().__init__(f"aucun état d'abonnement reçu du commerce pour l'org #{org_id} : "
-                         "il le pousse à chaque changement, et son remplissage "
-                         "(`oto-commerce etat pousser --tous`) le pose pour toutes les orgs")
+        super().__init__(f"aucun état d'abonnement n'a été poussé pour l'org #{org_id} par "
+                         "le service commerce de l'instance "
+                         "(PUT /api/service/orgs/{id}/subscription-state)")
         self.org_id = org_id
 
 

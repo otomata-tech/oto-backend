@@ -89,7 +89,7 @@ def refuser_abonnement(conn, org_id: int) -> None:
         etat = etat_abonnement.lire_etat(conn, org_id)
     except etat_abonnement.EtatJamaisPousse as e:
         raise EffacementRefuse(
-            e.code,
+            "subscription_state_missing",  # = etat_abonnement.CODE_JAMAIS_POUSSE
             f"Aucun état d'abonnement n'a été poussé pour l'org #{org_id} par le service "
             "commerce de l'instance (PUT /api/service/orgs/{id}/subscription-state) ; "
             "l'effacement reste refusé tant qu'il manque.") from e

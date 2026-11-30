@@ -198,6 +198,9 @@ _ERREURS = (
     DeclaredError(409, "erasure_running", "op=cancel alors que la purge a commencé"),
     DeclaredError(409, "already_erased", "l'org est déjà effacée"),
     DeclaredError(409, "subscription_active", "l'org porte un abonnement qui prélève"),
+    DeclaredError(409, "subscription_state_missing",
+                  "instance à commerce externe : le commerce n'a jamais poussé l'état "
+                  "d'abonnement de l'org"),
     DeclaredError(409, "operator_account", "un compte d'opérateur n'a que cette org"),
     DeclaredError(409, "tenant_admin_account", "un compte d'admin de tenant n'a que cette org"),
     DeclaredError(409, "no_owner", "aucun admin de l'org n'est joignable par mail"),
@@ -292,6 +295,7 @@ CAPABILITIES += [
                           "op=confirm par un autre compte que le titulaire, en « voir en "
                           "tant que », ou par un titulaire qui n'est plus admin de l'org"),
             *(e for e in _ERREURS if e.code in ("already_erased", "subscription_active",
+                                                 "subscription_state_missing",
                                                  "operator_account", "tenant_admin_account",
                                                  "erasure_disabled")),
         ),

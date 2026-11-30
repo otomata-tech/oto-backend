@@ -189,6 +189,80 @@ def test_un_abonnement_qui_preleve_refuse(base):
     assert e.value.code == "subscription_active"
 
 
+def _etat(c, org_id: int, status: str, canceled_at=None) -> None:
+    """Un état d'abonnement POUSSÉ par le commerce (`subscription_states`)."""
+    c.execute("INSERT INTO subscription_states (org_id, status, canceled_at, emitted_at) "
+              "VALUES (%s, %s, %s, NOW())", (org_id, status, canceled_at))
+
+
+def _org_neuve(c, base, nom: str) -> int:
+    """Sans le marqueur : la purge de l'org A ne la regarde pas."""
+    o = org(c, f"garde {nom}", base[A]["tenant"])
+    membre(c, o, f"garde-{nom}")
+    return o
+
+
+@pytest.mark.parametrize("status", ["active", "past_due"])
+def test_le_commerce_preleve_encore_refuse(base, status):
+    """La table du cœur est figée : l'org n'y paie pas, le commerce la prélève."""
+    with _conn(base) as c:
+        o = _org_neuve(c, base, f"commerce-{status}")
+        _etat(c, o, status)
+        try:
+            with pytest.raises(EffacementRefuse) as e:
+                figer(c, o)
+        finally:
+            c.execute("DELETE FROM subscription_states WHERE org_id = %s", (o,))
+    assert e.value.code == "subscription_active"
+
+
+@pytest.mark.parametrize("status,resiliee", [("canceled", False), ("none", False),
+                                             ("active", True)])
+def test_le_commerce_ne_preleve_plus_laisse_passer(base, status, resiliee):
+    with _conn(base) as c:
+        o = _org_neuve(c, base, f"quitte-{status}-{resiliee}")
+        _etat(c, o, status, canceled_at="2026-11-01T00:00:00Z" if resiliee else None)
+        try:
+            inst = figer(c, o)
+        finally:
+            c.execute("DELETE FROM subscription_states WHERE org_id = %s", (o,))
+    assert inst.org_id == o
+
+
+def test_etat_jamais_pousse_sur_une_instance_a_commerce_refuse(base):
+    """Le commerce pousse ailleurs, pas pour cette org : on ne sait pas si elle paie."""
+    with _conn(base) as c:
+        o = _org_neuve(c, base, "inconnue")
+        _etat(c, base[B]["org"], "none")
+        try:
+            with pytest.raises(EffacementRefuse) as e:
+                figer(c, o)
+        finally:
+            c.execute("DELETE FROM subscription_states WHERE org_id = %s", (base[B]["org"],))
+    assert e.value.code == "subscription_state_missing"
+
+
+def test_sans_commerce_seule_la_table_du_coeur_juge(base):
+    with _conn(base) as c:
+        assert c.execute("SELECT 1 FROM subscription_states LIMIT 1").fetchone() is None
+        o = _org_neuve(c, base, "sans-commerce")
+        assert figer(c, o).org_id == o
+
+
+def test_un_abonnement_repris_pendant_le_delai_arrete_la_purge(base):
+    from oto_mcp.effacement.perimetre import rafraichir
+    with _conn(base) as c:
+        o = _org_neuve(c, base, "reprise")
+        inst = figer(c, o)
+        _etat(c, o, "active")
+        try:
+            with pytest.raises(EffacementRefuse) as e:
+                rafraichir(c, inst)
+        finally:
+            c.execute("DELETE FROM subscription_states WHERE org_id = %s", (o,))
+    assert e.value.code == "subscription_active"
+
+
 def test_un_compte_d_operateur_qui_partirait_refuse(base):
     with _conn(base) as c:
         o = org(c, f"opérée {A}", base[A]["tenant"])

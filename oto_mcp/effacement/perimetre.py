@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..db import etat_abonnement
 from ..db.billing import ABONNEMENT_QUI_PRELEVE
 
 
@@ -76,13 +77,50 @@ def refus(conn, org_id: int) -> None:
     if conn.execute("SELECT 1 FROM org_erasures WHERE org_id = %s AND state = 'done'",
                     (org_id,)).fetchone():
         raise EffacementRefuse("already_erased", f"L'org #{org_id} est déjà effacée.")
+    refuser_abonnement(conn, org_id)
+
+
+def _commerce_externe(conn) -> bool:
+    """L'instance a un commerce externe : il a déjà poussé l'état d'au moins une org
+    (`subscription_states`). Son remplissage pose toutes les orgs d'un coup ; une instance
+    sans commerce n'y a aucune ligne."""
+    return conn.execute("SELECT 1 FROM subscription_states LIMIT 1").fetchone() is not None
+
+
+def refuser_abonnement(conn, org_id: int) -> None:
+    """Lève `EffacementRefuse` si l'org est encore prélevée, lu aux DEUX sources :
+
+    - `org_subscriptions`, la table de facturation du cœur, figée depuis la bascule vers
+      le commerce : un abonnement qui y prélève encore refuse ;
+    - l'état poussé par le commerce (`etat_abonnement.lire_etat`), qui facture : actif ou
+      en impayé sans résiliation programmée refuse (`subscription_active`). Sur une
+      instance à commerce externe, une org dont le commerce n'a jamais poussé l'état
+      refuse aussi (`subscription_state_missing`) : on ne sait pas si elle paie, et on
+      n'efface pas sur un doute.
+
+    Jouée avant le lien, à la confirmation, et au début de la purge (`rafraichir`)."""
     if conn.execute(f"SELECT 1 FROM org_subscriptions s WHERE s.org_id = %s "
                     f"AND {ABONNEMENT_QUI_PRELEVE}", (org_id,)).fetchone():
         raise EffacementRefuse(
             "subscription_active",
             "L'org porte un abonnement qui prélève : le résilier d'abord. Effacer une org "
             "qui paie encore laisserait des prélèvements sans espace derrière eux.")
-
+    try:
+        etat = etat_abonnement.lire_etat(conn, org_id)
+    except etat_abonnement.EtatJamaisPousse as e:
+        if _commerce_externe(conn):
+            raise EffacementRefuse(
+                e.code,
+                f"Le commerce n'a jamais poussé l'état d'abonnement de l'org #{org_id} : on "
+                "ne sait pas si elle est encore prélevée. Faire pousser son état par le "
+                "commerce d'abord.") from e
+        return
+    if etat_abonnement.preleve_encore(etat):
+        raise EffacementRefuse(
+            "subscription_active",
+            f"Le commerce prélève encore l'org (statut `{etat['status']}`, sans résiliation "
+            "programmée) : la résilier d'abord. Effacer une org qui paie encore laisserait "
+            "des prélèvements sans espace derrière eux.")
 
 def figer(conn, org_id: int) -> Instantane:
     """Le périmètre de l'effacement de `org_id`, tel qu'il est à cet instant."""
@@ -129,7 +167,9 @@ def rafraichir(conn, inst: Instantane) -> Instantane:
     il devient restant et garde son compte (de même un compte fusionné dans un autre).
     La liste des partants ne fait que
     RÉTRÉCIR — un compte arrivé depuis n'est pas ajouté à ceux qu'on supprime. Les refus
-    sur les comptes se rejouent sur ce qui reste."""
+    sur les comptes se rejouent sur ce qui reste, et celui de l'abonnement aussi : un
+    abonnement repris pendant le délai arrête la purge (`refuser_abonnement`)."""
+    refuser_abonnement(conn, inst.org_id)
     ailleurs = set(_valeurs(
         conn, "SELECT DISTINCT sub AS v FROM org_members WHERE sub = ANY(%s) AND org_id <> %s",
         (list(inst.partants), inst.org_id)))

@@ -57,6 +57,18 @@ fin d'essai est la première à vouloir partir.
 (un compte d'opérateur n'a que cette org), `tenant_admin_account` (un admin de tenant n'a
 que cette org), `no_owner` (aucun admin joignable), `already_erased`, `erasure_pending`.
 
+**L'abonnement se lit aux deux sources** (`perimetre.refuser_abonnement`) : la table de
+facturation du cœur (`org_subscriptions`, figée depuis la bascule vers le commerce) ET
+l'état poussé par le commerce (`subscription_states`, `db/etat_abonnement.py`). Actif ou en
+impayé sans résiliation programmée : `subscription_active`. Sur une instance à commerce
+externe (le commerce y a déjà poussé l'état d'au moins une org), une org dont l'état n'a
+jamais été poussé refuse `subscription_state_missing` : on ne sait pas si elle paie, on
+n'efface pas. Une instance sans commerce n'a aucune ligne d'état, et seule la table du
+cœur y juge. Ce refus est aussi **rejoué au début de la purge** : un abonnement repris
+pendant le délai de grâce l'arrête AVANT tout geste irréversible (première étape de la
+purge) : échec noté sur la demande et journalisé, rejoué aux passages suivants, puis
+`failed` au-delà des essais.
+
 ## Le périmètre (`effacement/perimetre.py`)
 
 L'org, ses équipes, et toute ligne de l'org quel que soit le membre (`ParOrg`, `member`

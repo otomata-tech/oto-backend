@@ -1442,7 +1442,7 @@ def _produire_pour_une_campagne(org_id: Optional[int], bail_s: int) -> Optional[
                      # Le modèle déclaré par le passage, et la famille qui route le
                      # travail. Une flotte sans modèle — ou d'un modèle hors
                      # catalogue — n'envoie rien : n'importe quel worker la sert.
-                     **runner_models.charge(f.get("model")),
+                     **runner_models.charge(f.get("model"), f.get("effort")),
                      "input": message,
                      "label": f"flotte {f.get('namespace')} — {f['procedure']}"},
             fleet_id=f["id"], sub=f["sub"], seulement_si_servable=True)

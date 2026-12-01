@@ -181,7 +181,7 @@ def membres_en_preset_partage(org_id: int) -> list[dict]:
 _COLS = ("id, org_id, sub, label, folder, procedure, project_id, tools, "
          "outils_plateforme AS platform_tools, "
          "input, max_steps, "
-         "max_tokens, max_run_seconds, model, kind, payload_mode, payload_fields, max_per_hour, fraicheur_s, "
+         "max_tokens, max_run_seconds, model, effort, kind, payload_mode, payload_fields, max_per_hour, fraicheur_s, "
          "cron, tz, enabled, next_due, last_enqueued_at, created_at, updated_at, hook_auth, "
          "(hook_signing_secret_enc IS NOT NULL) AS signing_secret_set, "
          "max_per_day, hook_slug, hook_sources, updated_by, "
@@ -211,6 +211,7 @@ def create_trigger(org_id: int, sub: str, *, procedure: str, tz: str,
                    max_tokens: Optional[int] = None,
                    max_run_seconds: Optional[int] = None,
                    model: Optional[str] = None,
+                   effort: Optional[str] = None,
                    kind: str = "schedule",
                    payload_mode: str = "ignore",
                    payload_fields: Optional[dict] = None,
@@ -229,16 +230,16 @@ def create_trigger(org_id: int, sub: str, *, procedure: str, tz: str,
             f"""
             INSERT INTO runner_triggers
                    (org_id, sub, label, procedure, project_id, tools, input,
-                    max_steps, max_tokens, max_run_seconds, model, kind, payload_mode,
+                    max_steps, max_tokens, max_run_seconds, model, effort, kind, payload_mode,
                     payload_fields, max_per_hour, fraicheur_s, cron, tz, next_due,
                     max_per_day, enabled)
-            VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s,
+            VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s,
                     %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
             RETURNING {_COLS}
             """,
             (org_id, sub, label, procedure, project_id,
              json.dumps(list(tools), ensure_ascii=False), input, max_steps,
-             max_tokens, max_run_seconds, model, kind, payload_mode,
+             max_tokens, max_run_seconds, model, effort, kind, payload_mode,
              json.dumps(payload_fields, ensure_ascii=False) if payload_fields else None,
              max_per_hour, fraicheur_s, cron, tz, next_due, max_per_day, enabled),
         ).fetchone()
@@ -683,7 +684,8 @@ def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
                  # capacité (`capabilities/_outils_plateforme`), jamais par cette
                  # écriture.
                  "outils_plateforme",
-                 "max_tokens", "max_run_seconds", "model", "cron", "tz", "enabled", "next_due",
+                 "max_tokens", "max_run_seconds", "model", "effort", "cron", "tz", "enabled",
+                 "next_due",
                  # Le webhook. ⚠️ `kind` n'y est PAS : un déclencheur ne change pas
                  # de coup d'envoi en cours de route — ce serait un autre agent, et
                  # la bascule laisserait derrière elle soit un cron orphelin, soit

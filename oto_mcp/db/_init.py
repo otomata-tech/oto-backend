@@ -442,6 +442,9 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
                  "ON runner_triggers(hook_secret_hash) "
                  "WHERE hook_secret_hash IS NOT NULL")
     conn.execute("ALTER TABLE runner_fleets ADD COLUMN IF NOT EXISTS temperature REAL")
+    # L'effort de raisonnement déclaré par l'agent ou le passage (le catalogue à défaut).
+    conn.execute("ALTER TABLE runner_fleets ADD COLUMN IF NOT EXISTS effort TEXT")
+    conn.execute("ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS effort TEXT")
     # oto#241 : la borne des descriptions d'outils déclarée par la campagne. Sans défaut :
     # NULL = rien ne part avec le travail, le worker garde le sien.
     conn.execute("ALTER TABLE runner_fleets ADD COLUMN IF NOT EXISTS descriptions_outils JSONB")

@@ -189,7 +189,7 @@ def charge_du_declencheur(t: dict, echeance, origine: str = "planifié",
         "trigger_id": t["id"],
         # Le modèle DÉCLARÉ et sa famille — la famille route le travail vers un
         # worker qui la sert (`claim_next_job`). Sans modèle, on n'arrive pas ici.
-        **runner_models.charge(t.get("model")),
+        **runner_models.charge(t.get("model"), t.get("effort")),
     }
 
 

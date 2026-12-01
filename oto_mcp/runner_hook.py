@@ -1078,7 +1078,7 @@ def enfiler(t: dict, externe: Optional[str], source: Optional[str], *,
                             t.get("payload_mode") or IGNORE, t.get("payload_fields"),
                             trigger_id=trigger_id,
                             sans_preuve=prereglage(t.get("hook_auth")).schema == NONE)),
-                        **runner_models.charge(t.get("model")),
+                        **runner_models.charge(t.get("model"), t.get("effort")),
                     }
                     job = db.enqueue_job(
                         t["org_id"], "start", sub=sub or t.get("sub"),

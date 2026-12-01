@@ -26,8 +26,8 @@ class Modele(NamedTuple):
     id: str
     label: str
     family: str
-    #: L'effort de réflexion — propriété du MODÈLE catalogué, pas un réglage
-    #: par campagne ni par déclencheur (14/09/2026).
+    #: L'effort de réflexion PAR DÉFAUT du modèle catalogué (14/09/2026). Un agent ou un
+    #: passage peut en déclarer un autre parmi `efforts_admis` (29/11/2026, `charge`).
     #: `None` = le fournisseur applique son défaut, comme avant ce champ.
     effort: Optional[str] = None
     #: Le plafond de COMPLÉTION d'un tour — propriété du modèle comme l'effort, parce que
@@ -240,7 +240,62 @@ def motif_sans_famille(model: Optional[str]) -> Optional[str]:
             "il ne sera pas exécuté")
 
 
-def charge(model: Optional[str]) -> dict:
+#: Les efforts qu'un AGENT peut demander (`effort` sur un déclencheur ou une flotte),
+#: par famille, puis par modèle quand il s'écarte de sa famille. Vide = le modèle n'en
+#: accepte aucun réglé par l'agent : il garde celui du catalogue. Sources : la
+#: documentation de chaque fournisseur (Anthropic `output_config.effort` low à max ;
+#: OpenRouter `reasoning.effort` none à max ; Inkling 2 Mini none à max) et les bancs
+#: notés au catalogue (Haiku 4.5 refuse tout effort ; Mistral Medium/Small : high|none).
+_EFFORTS_FAMILLE: dict[str, tuple[str, ...]] = {
+    "anthropic": ("low", "medium", "high", "xhigh", "max"),
+    "openrouter": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+    # Le GPU de l'instance (famille posée par une autre branche) : Inkling 2 Mini.
+    "self_hosted": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+}
+_EFFORTS_MODELE: dict[str, tuple[str, ...]] = {
+    "claude-haiku-4-5": (),
+    "mistral-medium-2604": ("none", "high"),
+    "mistral-small-2603": ("none", "high"),
+}
+#: L'effort part avec un plafond de complétion (le raisonnement le partage avec la
+#: réponse) : posé quand l'agent demande un effort et que le modèle n'en déclare pas.
+PLAFOND_AVEC_EFFORT = 16000
+
+
+def efforts_admis(model: Optional[str]) -> tuple[str, ...]:
+    """Les efforts qu'un agent peut déclarer pour ce modèle (vide = aucun)."""
+    m = _PAR_ID.get(model or "")
+    if not m:
+        return ()
+    if m.id in _EFFORTS_MODELE:
+        return _EFFORTS_MODELE[m.id]
+    return _EFFORTS_FAMILLE.get(m.family, ())
+
+
+#: Tous les efforts qu'un modèle du catalogue admet — ce qu'une retouche qui ne nomme pas
+#: le modèle peut juger sans relire l'agent (le travail écarte ensuite un effort que SON
+#: modèle n'admet pas, cf. `charge`).
+EFFORTS = tuple(dict.fromkeys(e for t in (*_EFFORTS_FAMILLE.values(), *_EFFORTS_MODELE.values())
+                              for e in t))
+
+
+def valider_effort(effort: Optional[str], model: Optional[str] = None) -> Optional[str]:
+    """L'effort à ÉCRIRE sur un agent ou un passage : None (absent) et `""` (retirer : le
+    catalogue reprend) passent ; sinon il doit être admis par `model` quand on le connaît,
+    par un modèle du catalogue sinon. Lève `ValueError` en nommant les valeurs admises."""
+    if effort is None or effort == "":
+        return effort
+    admis = efforts_admis(model) if model else EFFORTS
+    if effort not in admis:
+        if model and not admis:
+            raise ValueError(f"le modèle `{model}` n'accepte pas d'effort réglé par l'agent : "
+                             "il garde celui du catalogue (retire `effort`).")
+        raise ValueError(f"effort `{effort}` non admis" + (f" pour `{model}`" if model else "")
+                         + f" : {', '.join(admis)} — ou `\"\"` pour revenir à celui du catalogue.")
+    return effort
+
+
+def charge(model: Optional[str], effort: Optional[str] = None) -> dict:
     """Ce qu'un travail emporte de son modèle : `{model, model_family}`, plus
     `effort` et `max_output_tokens` (14/09/2026) SI le modèle catalogué les déclare —
     mistral-medium-2604 tourne en effort HAUT sous 16 000 jetons de complétion,
@@ -259,6 +314,14 @@ def charge(model: Optional[str]) -> dict:
         charge["effort"] = m.effort
     if m.max_output_tokens:
         charge["max_output_tokens"] = m.max_output_tokens
+    # L'effort DÉCLARÉ PAR L'AGENT l'emporte sur celui du catalogue — s'il est admis pour
+    # CE modèle. Un effort devenu inadmissible (le modèle a changé depuis) ne part pas :
+    # le travail garde celui du catalogue plutôt que de se faire refuser chez le
+    # fournisseur.
+    if effort and effort in efforts_admis(model):
+        charge["effort"] = effort
+        if effort != "none" and "max_output_tokens" not in charge and m.family != "anthropic":
+            charge["max_output_tokens"] = PLAFOND_AVEC_EFFORT
     if m.providers:
         charge["providers"] = list(m.providers)
     return charge

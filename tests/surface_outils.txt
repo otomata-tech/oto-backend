@@ -637,7 +637,7 @@ oto_disable_tool	-	1149380513abd0af
 oto_doc	archive backlinks bulk_create create delete get list move outline patch revert revisions search set_owner set_public shared_with_me unarchive update verify	dc60ba427302c3d7
 oto_doc_app	-	380bde4997dd0aa4
 oto_enable_tool	-	1149380513abd0af
-oto_fleet	ack_stop beat create get launch list state stop take update	b2bd85379bb31135
+oto_fleet	ack_stop beat create get launch list state stop take update	e7e9a17f0ba8f886
 oto_function	create get list propose publish refuse run test versions	e5de6de16514ec0e
 oto_group	add_member create get invite list list_invites remove_member set_instruction	b28094b32d45870b
 oto_guide	delete list patch read restore revisions write	ffa0ef883e25bb71
@@ -667,7 +667,7 @@ oto_scheduled_emails	cancel list	8667993dedb8c784
 oto_search	-	bc9ec7089f5b4e82
 oto_shell	-	1e4aa9b504342353
 oto_tool_schema	-	b12939b40013387f
-oto_trigger	clear_queue connect_source create default_sharing delete deliveries disconnect_source get give graph lend link links list rerun rotate_address rotate_secret run_now share shares take_over unlend unlink unshare update	319a204c648177ce
+oto_trigger	clear_queue connect_source create default_sharing delete deliveries disconnect_source get give graph lend link links list rerun rotate_address rotate_secret run_now share shares take_over unlend unlink unshare update	38936e4e878b29bf
 oto_upload_url	create update	c4038cd6d5c823e4
 oto_use_group	-	e83286e86451c199
 oto_use_org	-	5c64f85f3092fc23

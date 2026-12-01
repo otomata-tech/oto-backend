@@ -1099,6 +1099,33 @@ fournisseur.
 courant (`db.modele_du_run`). Les deux voyagent ensemble : relire l'effort sans le
 plafond faisait lever toute reprise d'un run qui raisonne (relevé en revue).
 
+### L'agent peut DÉCLARER son effort (29/11/2026)
+
+Le catalogue garde l'effort PAR DÉFAUT de chaque modèle ; un déclencheur (`oto_trigger`
+create/update) ou une flotte (`oto_fleet` create, figé comme le modèle) peut en déclarer un
+autre — le geste qu'un client fait depuis SON assistant, par les outils MCP, sans écran.
+`runner_models.charge(model, effort)` le fait l'emporter sur le catalogue **s'il est admis
+pour ce modèle** (`efforts_admis`) :
+
+| Famille / modèle | Efforts qu'un agent peut déclarer |
+|---|---|
+| `anthropic` (Claude 5 / 5.5) | `low` `medium` `high` `xhigh` `max` |
+| `claude-haiku-4-5` | aucun (il refuse tout effort) |
+| `openrouter`, `self_hosted` | `none` `minimal` `low` `medium` `high` `xhigh` `max` |
+| `mistral-medium-2604`, `mistral-small-2603` | `none` `high` |
+| `mistral-large-2512`, abonnements `sub:*` | aucun |
+
+- **Refusé à l'écriture** (`400 invalid_effort`) en nommant les valeurs admises ; `""` sur
+  `update` revient au catalogue. Une retouche qui ne nomme pas le modèle juge contre
+  l'ensemble du catalogue.
+- **Jamais refusé au travail** : un effort que le modèle de l'agent n'admet plus (modèle
+  changé depuis) ne part pas, le catalogue reprend — plutôt qu'un 400 chez le fournisseur.
+- **Un effort qui raisonne emporte un plafond** (`PLAFOND_AVEC_EFFORT`, 16 000) quand le
+  modèle n'en déclare pas, hors `anthropic` — la règle « un modèle qui raisonne déclare son
+  plafond » tient aussi pour l'effort de l'agent.
+- **Le repli d'un abonnement sur une clé** (`db.claim_fallback_job`) repose l'effort du modèle d'ARRIVÉE,
+  celui du catalogue : l'effort déclaré ne voyage pas d'un modèle à l'autre.
+
 ### La génération Claude 5.5 passe devant, et les agents la rejoignent (11/11/2026)
 
 Le catalogue sert `claude-sonnet-5-5`, `claude-opus-5-5` et `claude-haiku-5-5` EN TÊTE,

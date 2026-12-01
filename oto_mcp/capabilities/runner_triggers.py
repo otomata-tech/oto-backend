@@ -216,6 +216,13 @@ class TriggerInput(BaseModel):
     # Le modèle de l'agent, pris dans le catalogue (`runner.models`). Absent = on
     # ne touche à rien ; `""` sur `update` = revenir au modèle du worker.
     model: Optional[str] = None
+    effort: Optional[str] = Field(None, description=(
+        "Reasoning effort for this agent's runs, overriding the model's catalogue default: "
+        "`none|minimal|low|medium|high|xhigh|max` as the model accepts (Claude: low-max; "
+        "open models: none-max; some models accept none). Higher = more thinking tokens, "
+        "slower and costlier per run. Omitted = the catalogue's; `\"\"` on update = back to "
+        "the catalogue's. Refused (`invalid_effort`) with the accepted values when the model "
+        "does not take it."))
     enabled: Optional[bool] = None
     private: Optional[bool] = Field(default=None, description=(
         "create: `true` = only you (and org admins) see this agent, even when the "
@@ -441,6 +448,8 @@ class Trigger(BaseModel):
     #: Le modèle DÉCLARÉ. `null` = aucun : le worker qui prend le travail tourne
     #: sur le sien — c'est l'état de tout déclencheur posé avant le 12/09/2026.
     model: Optional[str] = None
+    #: L'effort que l'agent DÉCLARE ; `null` = celui du catalogue.
+    effort: Optional[str] = None
     cron: Optional[str] = None
     tz: Optional[str] = None
     enabled: Optional[bool] = None
@@ -1731,6 +1740,10 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         # Le modèle est OBLIGATOIRE (24/09/2026) : il se corrige dans l'appel, comme
         # un modèle inconnu, donc il se juge avec lui.
         _modele.exige_un_modele(famille)
+        try:
+            effort_pose = runner_models.valider_effort(inp.effort, inp.model)
+        except ValueError as e:
+            raise AuthzDenied(400, "invalid_effort", str(e))
         # Après la validation du cadencement, avant l'écriture : un cron fautif
         # se corrige, une org sans runner appelle un autre geste — les deux
         # refus ne se remplacent pas, et celui qu'on lit d'abord est celui qu'on
@@ -1778,6 +1791,7 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
             # dire « n'importe quel worker, sur le sien ». Écrire le défaut
             # refuserait la création dans une org servie par une autre famille.
             model=inp.model or None,
+            effort=effort_pose or None,
             kind=genre,
             payload_mode=inp.payload_mode or runner_hook.IGNORE,
             payload_fields=inp.payload_fields,
@@ -2149,6 +2163,13 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         # le changer.
         _modele.exige_un_modele(famille)
         champs["model"] = inp.model
+    if inp.effort is not None:
+        try:
+            # Jugé contre le modèle POSÉ par cette retouche, sinon contre le catalogue :
+            # un effort que le modèle stocké n'admet pas ne part simplement pas.
+            champs["effort"] = runner_models.valider_effort(inp.effort, inp.model or None) or None
+        except ValueError as e:
+            raise AuthzDenied(400, "invalid_effort", str(e))
 
     # ⚠️ Le déclencheur se lit PARESSEUSEMENT, et seulement là où son GENRE ou son
     # état décident : l'ordre des refus est un contrat (« aucun runner » avant

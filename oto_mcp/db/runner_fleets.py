@@ -34,7 +34,7 @@ from ._conn import _connect
 # produit — son modèle `Output` DÉCRIT la réponse, il ne la filtre pas —, donc la retirer
 # d'ici est la seule façon de cesser de la servir sur tous les verbes à la fois.
 _COLS = ("id, org_id, sub, label, procedure, project_id, tools, input, max_steps, "
-         "max_run_seconds, namespace, row_filter, provider, model, temperature, descriptions_outils, "
+         "max_run_seconds, namespace, row_filter, provider, model, temperature, effort, descriptions_outils, "
          "workers, max_rows, "
          "max_tokens, max_consecutive_failures, max_tokens_per_row, status, stop_reason, "
          "armed_at, started_at, stopping_at, heartbeat_at, taken_by, stopped_at, "
@@ -50,7 +50,7 @@ DDL_COLONNE_TRIGGER_ID = f"ALTER TABLE runner_fleets ADD COLUMN IF NOT EXISTS {C
 # Ce qu'un passage a le droit de changer une fois déclaré. La CIBLE n'en est pas :
 # rediriger un passage en vol vers un autre tableau est exactement le geste que la
 # configuration déclarée existe pour empêcher — on en déclare un autre.
-# ⚠️ `provider`/`model`/`temperature` n'en sont PAS, pour la raison exacte qui
+# ⚠️ `provider`/`model`/`temperature`/`effort` n'en sont PAS, pour la raison exacte qui
 # gèle la cible : changer le contexte d'exécution en vol rend FAUSSE
 # l'attribution des lignes déjà écrites sous le passage. Deux lignes du même
 # passage écrites à deux températures ne sont pas comparables, et rien dans la
@@ -69,6 +69,7 @@ def create_fleet(org_id: int, sub: str, *, label: str, procedure: str,
                  input: Optional[str] = None, max_steps: Optional[int] = None,
                  provider: Optional[str] = None, model: Optional[str] = None,
                  temperature: Optional[float] = None,
+                 effort: Optional[str] = None,
                  workers: int = 1, max_rows: Optional[int] = None,
                  max_tokens: Optional[int] = None,
                  max_consecutive_failures: Optional[int] = None,
@@ -81,18 +82,18 @@ def create_fleet(org_id: int, sub: str, *, label: str, procedure: str,
             f"""
             INSERT INTO runner_fleets
                    (org_id, sub, label, procedure, project_id, tools, input,
-                    max_steps, namespace, row_filter, provider, model, temperature, workers,
-                    max_rows, max_tokens, max_consecutive_failures,
+                    max_steps, namespace, row_filter, provider, model, temperature, effort,
+                    workers, max_rows, max_tokens, max_consecutive_failures,
                     max_tokens_per_row, max_run_seconds, descriptions_outils, trigger_id)
             VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s::jsonb, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)
             RETURNING {_COLS}
             """,
             (org_id, sub, label, procedure, project_id,
              json.dumps(list(tools), ensure_ascii=False), input, max_steps,
              namespace,
              json.dumps(row_filter, ensure_ascii=False) if row_filter is not None else None,
-             provider, model, temperature, workers, max_rows, max_tokens,
+             provider, model, temperature, effort, workers, max_rows, max_tokens,
              max_consecutive_failures, max_tokens_per_row, max_run_seconds,
              json.dumps(descriptions_outils, ensure_ascii=False)
              if descriptions_outils is not None else None, trigger_id),

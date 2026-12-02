@@ -218,7 +218,9 @@ def lancement(monkeypatch):
     vu = {"estampilles": [], "atteint": None}
     monkeypatch.setattr(runner_jobs, "_cle_de_modele", lambda org, depot: (None, None))
     monkeypatch.setattr(runner_jobs, "_depot_pose", lambda org, depot: False)
-    monkeypatch.setattr(_modele, "region_bloquee", lambda org, model: False)
+    monkeypatch.setattr(_modele, "refus_de_region", lambda org, model: None)
+    monkeypatch.setattr(db.regions_de_modeles, "route_openrouter",
+                        lambda org: vu.get("route", "global"))
     monkeypatch.setattr(_cle_exigee, "cle_exigee", lambda org, f: False)
     monkeypatch.setattr(_cle_exigee, "cle_partagee",
                         lambda org, f, sub=None, strict=False: _RC("platform"))
@@ -310,45 +312,139 @@ def test_un_hote_inconnu_leve(monkeypatch):
         runner_models.hebergement(FLASH)
 
 
-# ── 5. l'org qui écarte les modèles qui tournent en Chine ────────────────────
+# ── 5. la route de l'org, lue par les gardes ────────────────────────────────
 
 @pytest.fixture
 def chine(monkeypatch):
     from oto_mcp import db
-    vu = {"permise": True}
+    vu = {"route": "global"}
     from oto_mcp.capabilities import _cle_exigee
-    monkeypatch.setattr(db.regions_de_modeles, "chine_permise", lambda org: vu["permise"])
+    monkeypatch.setattr(db.regions_de_modeles, "route_openrouter", lambda org: vu["route"])
     monkeypatch.setattr(_cle_exigee, "manquantes", lambda *a, **k: [])
     return vu
 
 
-def test_ecartee_la_chine_n_est_plus_proposee_ni_posable(chine):
-    from oto_mcp.capabilities import _modele
-    chine["permise"] = False
-    etat = _modele.etat_servi({"families": ["openrouter", "anthropic"]}, 42)
-    par_id = {m["id"]: m for m in etat["models"]}
-    assert par_id[FLASH]["allowed"] is False and par_id[FLASH]["default"] is False
-    assert "allowed" not in par_id["claude-sonnet-5"]  # rien d'écarté hors de Chine
-    with pytest.raises(AuthzDenied) as e:
-        _modele.exige_region_permise(42, FLASH)
-    assert (e.value.status, e.value.code) == (403, "model_region_blocked")
-    _modele.exige_region_permise(42, "claude-sonnet-5")
-    _modele.exige_region_permise(42, "mistral-large-2512")
-
-
-def test_permise_par_defaut_rien_ne_change(chine):
+def test_route_globale_rien_n_est_ecarte(chine):
+    """Plus d'interrupteur Chine (30/11/2026) : en route globale, tout modèle ouvert reste
+    proposé, ses hôtes chinois compris — l'org qui n'en veut pas route en `eu`/`us`."""
     from oto_mcp.capabilities import _modele
     etat = _modele.etat_servi({"families": ["openrouter"]}, 42)
     assert all(m.get("allowed", True) for m in etat["models"])
     _modele.exige_region_permise(42, FLASH)
 
 
-def test_un_travail_deja_en_file_est_arrete_a_la_reservation(chine, monkeypatch):
-    chine["permise"] = False
+def test_un_travail_hors_region_deja_en_file_est_arrete_a_la_reservation(chine, monkeypatch):
+    chine["route"] = "eu"
     arrete = {}
     monkeypatch.setattr(runner_jobs.db, "arreter_definitivement",
                         lambda jid, qui, raison: arrete.update(jid=jid, raison=raison))
-    job = {"id": 5, "org_id": 42, "payload": {"model": FLASH, "model_family": "openrouter"}}
+    job = {"id": 5, "org_id": 42, "payload": {"model": "minimax/minimax-m3",
+                                              "model_family": "openrouter"}}
     out = runner_jobs._avec_cle(job, "openrouter", "worker:x", worker=True, metre=True)
-    assert arrete["jid"] == 5 and "Chine" in arrete["raison"]
+    assert arrete["jid"] == 5 and "EU" in arrete["raison"]
     assert out["delegation_refusee"] == arrete["raison"]
+
+
+# ── 6. la route OpenRouter de l'org : global, UE, États-Unis ────────────────
+
+def test_chaque_modele_ouvert_dit_ou_openrouter_le_sert_dans_une_region():
+    for m in runner_models.MODELES:
+        assert m.regions <= {"eu", "us"}, m.id
+        if m.family != "openrouter":
+            assert not m.regions, m.id
+    assert runner_models._PAR_ID[FLASH].regions == {"eu", "us"}
+
+
+def test_routee_l_hebergement_dit_la_region_sans_hotes():
+    h = runner_models.hebergement(FLASH, "eu")
+    assert h["region"] == "eu" and h["hosts"] == [] and h["in_region"] is True
+    assert h["router"] == {"name": "OpenRouter", "region": "eu"}
+    # La route ne touche que la famille routée.
+    assert runner_models.hebergement("claude-sonnet-5", "eu")["region"] == "us"
+    assert runner_models.hebergement(FLASH, "global")["region"] == "cn"
+
+
+def test_hors_de_la_region_un_modele_n_est_plus_propose_ni_posable(chine):
+    from oto_mcp.capabilities import _modele
+    chine["route"] = "eu"
+    etat = _modele.etat_servi({"families": ["openrouter"]}, 42)
+    par_id = {m["id"]: m for m in etat["models"]}
+    assert par_id[FLASH].get("allowed", True) and par_id[FLASH]["default"] is True
+    assert par_id[FLASH]["hosting"]["region"] == "eu"
+    for autre in ("deepseek/deepseek-v4-pro", "minimax/minimax-m3"):
+        assert par_id[autre]["allowed"] is False and par_id[autre]["default"] is False
+        with pytest.raises(AuthzDenied) as e:
+            _modele.exige_region_permise(42, autre)
+        assert e.value.code == "model_region_blocked" and "EU" in str(e.value)
+    _modele.exige_region_permise(42, FLASH)
+
+
+def test_routee_us_aucun_modele_ouvert_ne_tourne_en_chine(chine):
+    from oto_mcp.capabilities import _modele
+    chine["route"] = "us"
+    etat = _modele.etat_servi({"families": ["openrouter"]}, 42)
+    ouverts = [m for m in etat["models"] if m["family"] == "openrouter"]
+    assert all(m.get("allowed", True) and m["hosting"]["region"] == "us" for m in ouverts)
+
+
+def test_un_travail_route_part_sur_la_cle_business_sans_hotes_epingles(lancement):
+    lancement["route"] = "eu"
+    rendu = runner_jobs._avec_cle(
+        {"id": 9, "org_id": 42, "sub": "u-1", "delegated_token": "otd_x",
+         "payload": {"model_family": "openrouter", "model": FLASH,
+                     "providers": ["stepfun/fp8"]}},
+        "openrouter", "worker:banc", worker=True, metre=True)
+    assert rendu["model_key"] == "or-partagee"
+    assert rendu["payload"]["openrouter_region"] == "eu"
+    assert "providers" not in rendu["payload"]
+    assert lancement["estampilles"] == [("openrouter_business", "platform")]
+
+
+def test_route_globale_rien_ne_change(lancement):
+    rendu = _lancer()
+    assert "openrouter_region" not in rendu["payload"]
+    assert lancement["estampilles"] == [("openrouter", "platform")]
+
+
+def test_routee_l_org_qui_a_depose_sa_cle_la_garde(lancement, monkeypatch):
+    lancement["route"] = "us"
+    monkeypatch.setattr(runner_jobs, "_depot_pose", lambda org, depot: depot == "openrouter")
+    monkeypatch.setattr(runner_jobs, "_cle_de_modele",
+                        lambda org, depot: ("sk-or-sienne", None) if depot == "openrouter"
+                        else (None, None))
+    rendu = _lancer()
+    assert rendu["model_key"] == "sk-or-sienne" and "meter_usage" not in rendu
+    assert rendu["payload"]["openrouter_region"] == "us"
+    assert lancement["estampilles"] == []
+
+
+def test_routee_un_coffre_illisible_rend_le_travail_a_la_file(lancement, monkeypatch):
+    lancement["route"] = "eu"
+    monkeypatch.setattr(runner_jobs, "_depot_pose", lambda org, depot: None)
+    assert _lancer() is None and "rendu" in lancement and "arret" not in lancement
+
+
+def test_un_tour_business_debite_son_propre_quota_et_se_nomme(tour_partage, monkeypatch):
+    monkeypatch.setattr(runner_jobs.db, "tentative_en_cours", lambda job, sub: {
+        "org_id": 42, "sub": "u-1", "attempts": 2, "run_id": "run-9", "model": FLASH,
+        "cle_partagee": {"tentative": 2, "mode": "platform",
+                         "depot": "openrouter_business"}})
+    runner_jobs._regler_un_tour(_Ctx(), 7, 3, {**_USAGE, "usage_region": "eu"})
+    (ligne,) = tour_partage["lignes"]
+    assert ligne["tool"] == "openrouter"
+    assert ligne["args"]["key"] == "openrouter_business" and ligne["args"]["region"] == "eu"
+    assert [d[1] for d in tour_partage["debits"]] == ["openrouter_business"]
+
+
+def test_un_tour_classique_ne_porte_ni_cle_ni_region(tour_partage):
+    runner_jobs._regler_un_tour(_Ctx(), 7, 3, dict(_USAGE))
+    (ligne,) = tour_partage["lignes"]
+    assert "key" not in ligne["args"] and "region" not in ligne["args"]
+    assert [d[1] for d in tour_partage["debits"]] == ["openrouter"]
+
+
+def test_openrouter_business_est_un_porteur_de_cle_a_cle_de_plateforme_fermee():
+    c = providers.connector_for_provider("openrouter_business")
+    o = providers.connector_for_provider("openrouter")
+    assert c.kind == "credential" and c.platform_key_open is False
+    assert c.grant_quota_unit == o.grant_quota_unit and c.cardinality == "mono"

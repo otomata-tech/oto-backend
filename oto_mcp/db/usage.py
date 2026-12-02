@@ -1721,6 +1721,16 @@ _BILLABLE_FOUND_SQL = ", ".join(
     f"l.args->>'{arg}' AS {arg}" for arg in BILLABLE_FOUND_ARGS.values())
 
 
+# Le DÉPÔT de clé partagée qui a payé un tour au coût, quand ce n'est pas celui de sa
+# famille (`tours_au_cout.journaliser_tour`, `args.key` : `openrouter_business` pour une
+# org routée en UE ou aux États-Unis, 30/11/2026) — le commerce tarife les deux comptes
+# OpenRouter à part. Lu SEULEMENT sur un relevé au coût (`index_releve.OUTILS_AU_COUT`) :
+# ailleurs, un argument nommé `key` est celui d'un outil, et peut être un secret.
+_BILLABLE_KEY_CARRIER_SQL = (
+    "CASE WHEN l.kind = 'settlement' AND l.tool IN ("
+    + ", ".join(f"'{o}'" for o in OUTILS_AU_COUT) + ") THEN l.args->>'key' END")
+
+
 def _found_from_row(row: dict) -> Optional[dict]:
     """Retire de la ligne les trois colonnes `found_*` et rend `found` : un dict des
     trois comptes, ou `None` si l'un manque ou n'est pas un entier `>= 0`. Tout ou
@@ -1901,6 +1911,7 @@ def list_billable_calls_for_org(
             SELECT l.id, l.call_uid, l.tool, l.quantity, l.provider_credits, l.key_mode,
                    l.run_id{", l.sub" if avec_personne else ""},
                    {_BILLABLE_JOB_ID_SQL} AS job_id,
+                   {_BILLABLE_KEY_CARRIER_SQL} AS key_carrier,
                    {_BILLABLE_FOUND_SQL},
                    {_AUDIT_KEYSET_AT} AS created_at
             FROM tool_calls l

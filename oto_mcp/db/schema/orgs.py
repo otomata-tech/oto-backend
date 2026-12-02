@@ -59,10 +59,15 @@ CREATE TABLE IF NOT EXISTS orgs (
     -- sans mention. Base existante : révisions `20261109_2100_slack_mention_only` puis
     -- `20261119_1200_slack_mention_dflt`.
     slack_mention_only BOOLEAN NOT NULL DEFAULT TRUE,
-    -- Les agents de l'org peuvent tourner sur un modèle qui tourne en Chine
-    -- (`db/regions_de_modeles.py`). TRUE = toutes les orgs d'avant. Base existante :
-    -- révision `20261112_1900_allow_cn_models`.
+    -- RETIRÉ (30/11/2026) : l'ancien interrupteur Chine, remplacé par
+    -- `openrouter_region` ; plus lu ni écrit, supprimé par une révision à venir
+    -- (`db/regions_de_modeles.py`).
     allow_cn_models BOOLEAN NOT NULL DEFAULT TRUE,
+    -- Où OpenRouter route les modèles ouverts de l'org (`db/regions_de_modeles.py`) :
+    -- `global` = toutes les orgs d'avant, `eu` / `us` = routage dans la région (offre
+    -- Business). Base existante : révision `20261130_1200_openrouter_region`.
+    openrouter_region TEXT NOT NULL DEFAULT 'global'
+        CHECK (openrouter_region IN ('global', 'eu', 'us')),
     -- Les modèles qu'un admin a éteints pour les agents de l'org (`db/modeles_eteints.py`).
     -- Vide = toutes les orgs d'avant. Base existante : révision
     -- `20261115_2100_disabled_models`.

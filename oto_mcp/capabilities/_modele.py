@@ -82,30 +82,41 @@ def famille_declaree(model: Optional[str],
     return f
 
 
-#: Ce que lit une org qui a écarté les modèles qui tournent en Chine
-#: (`db/regions_de_modeles.py`) : la raison d'un refus, à la pose comme à la réservation.
-RAISON_REGION_CN = (
-    "ce modèle tourne sur des serveurs en Chine, et un admin de l'organisation a écarté "
-    "les modèles qui tournent en Chine (`oto_org_settings domain=model_regions`). "
-    "Choisis un modèle qui tourne aux États-Unis ou en Europe, ou demande à un admin "
-    "de les permettre.")
+#: Ce que lit une org qui route ses modèles ouverts dans une région (`eu`, `us` :
+#: `orgs.openrouter_region`) sur un modèle qu'OpenRouter n'y sert pas.
+RAISON_HORS_ROUTE = (
+    "ce modèle n'est pas servi par OpenRouter dans la région où l'organisation route ses "
+    "modèles ouverts ({route}) : la requête échouerait plutôt que de sortir de la "
+    "région. Choisis un modèle disponible dans cette région, ou demande à un admin de "
+    "changer la région (`oto_org_settings domain=model_regions`).")
+
+
+def refus_de_region(org_id: Optional[int], model: Optional[str]) -> Optional[str]:
+    """Pourquoi l'org ne peut pas faire tourner `model`, ou None : elle route ses modèles
+    ouverts dans une région (`orgs.openrouter_region`, `eu`/`us`) où OpenRouter ne le sert
+    pas. Lu seulement pour un modèle ouvert. Une org inconnue ne bloque rien.
+
+    ⚠️ Plus d'interrupteur Chine (`allow_cn_models`, retiré le 30/11/2026) : une org qui
+    ne veut aucun hôte en Chine route en `eu` ou `us`."""
+    if not org_id or runner_models.famille(model) != runner_models.FAMILLE_ROUTEE:
+        return None
+    route = db.regions_de_modeles.route_openrouter(int(org_id))
+    if runner_models.hors_route(model, route):
+        return RAISON_HORS_ROUTE.format(route=route.upper())
+    return None
 
 
 def region_bloquee(org_id: Optional[int], model: Optional[str]) -> bool:
-    """Le modèle tourne-t-il dans une région que l'org a écartée ? Aujourd'hui une seule :
-    la Chine (`runner_models.hebergement` → `cn`, `orgs.allow_cn_models`). Une org
-    inconnue ou un modèle sans hébergement connu ne bloquent rien."""
-    h = runner_models.hebergement(model)
-    if not org_id or not h or h["region"] != "cn":
-        return False
-    return db.regions_de_modeles.chine_permise(int(org_id)) is False
+    """Le modèle tourne-t-il là où l'org ne le permet pas (`refus_de_region`) ?"""
+    return refus_de_region(org_id, model) is not None
 
 
 def exige_region_permise(org_id: Optional[int], model: Optional[str]) -> None:
-    """Refuse de poser un agent sur un modèle d'une région que l'org a écartée. Lève
+    """Refuse de poser un agent sur un modèle hors de la route OpenRouter de l'org. Lève
     `model_region_blocked` (403)."""
-    if region_bloquee(org_id, model):
-        raise AuthzDenied(403, "model_region_blocked", RAISON_REGION_CN)
+    raison = refus_de_region(org_id, model)
+    if raison:
+        raise AuthzDenied(403, "model_region_blocked", raison)
 
 
 #: Le code d'un modèle ÉTEINT par un admin de l'org (`db/modeles_eteints.py`) : refus à la
@@ -208,19 +219,19 @@ def etat_servi(etat: dict, org_id: Optional[int] = None) -> dict:
     sans_cle = (_cle_exigee.manquantes(org_id, familles,
                                        routee=bool(etat.get("farm_routed")))
                 if org_id is not None and familles else [])
-    modeles = runner_models.catalogue(familles, sans_cle)
+    # Lu seulement quand un modèle ouvert est SERVI : sinon aucune route à appliquer, et
+    # l'état du runner se lit à chaque écran d'agent — pas une lecture de plus.
+    route = (db.regions_de_modeles.route_openrouter(int(org_id))
+             if org_id is not None and runner_models.FAMILLE_ROUTEE in familles else None)
+    modeles = runner_models.catalogue(familles, sans_cle, route)
     ecartes = False
-    # Lu seulement quand un modèle qui tourne en Chine est SERVI : sinon rien à écarter,
-    # et l'état du runner se lit à chaque écran d'agent — pas une lecture de plus.
-    if org_id is not None and any(m["served"] and (m.get("hosting") or {}).get("region")
-                                  == "cn" for m in modeles):
-        if db.regions_de_modeles.chine_permise(int(org_id)) is False:
-            # Écartés par l'org : jamais proposés, jamais par défaut — un défaut écarté
-            # proposerait un refus `model_region_blocked`.
-            for m in modeles:
-                if (m.get("hosting") or {}).get("region") == "cn":
-                    m["allowed"], m["default"] = False, False
-                    ecartes = True
+    for m in modeles:
+        if runner_models.hors_route(m["id"], route):
+            # Hors de la route OpenRouter de l'org : OpenRouter ne le sert pas dans la
+            # région. Jamais proposé, jamais par défaut — un défaut écarté proposerait un
+            # refus `model_region_blocked`.
+            m["allowed"], m["default"] = False, False
+            ecartes = True
     # Les modèles ÉTEINTS un par un par un admin (`orgs.disabled_models`). Lus seulement
     # quand une famille est servie : sans elle, rien n'est proposé, rien à éteindre.
     if org_id is not None and familles:

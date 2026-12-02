@@ -856,6 +856,11 @@ class BillableCallRow(BaseModel):
     # liste fermée `db.usage.BILLABLE_FOUND_ARGS`. `None` = rien de tel n'a été tracé
     # (autre outil, job non terminé, ligne antérieure).
     found: Optional[dict[str, int]] = None
+    # Le DÉPÔT de clé partagée qui a payé un tour au coût quand ce n'est pas celui de sa
+    # famille (`openrouter_business` : org routée en UE ou aux États-Unis, 30/11/2026),
+    # pour que le commerce tarife chaque compte au sien. `None` = la clé de la famille,
+    # ou tout autre outil (lu sur les seuls relevés au coût, `db.usage`).
+    key_carrier: Optional[str] = None
     # Le run (`run_start`) dont l'appel relève, quand il en porte un. Un agent hébergé
     # le pose sur CHAQUE appel (`_run_id`, oto-runner) — c'est ce qui permet de dire ce
     # qu'UN run a consommé. Un identifiant de travail, pas une personne. `None` =
@@ -1017,6 +1022,7 @@ def _releve(inp: OrgBillableCallsInput, *, avec_personne: bool) -> dict:
                    "provider_credits": r.get("provider_credits"),
                    "key_mode": r.get("key_mode"),
                    "job_id": r.get("job_id"), "found": r.get("found"),
+                   "key_carrier": r.get("key_carrier"),
                    "run_id": r.get("run_id"),
                    **({"sub": r.get("sub")} if avec_personne else {})}
                   for r in page["calls"]],

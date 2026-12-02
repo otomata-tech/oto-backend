@@ -22,7 +22,8 @@ from __future__ import annotations
 
 from alembic import op
 
-from oto_mcp.db.regions_de_modeles import COLONNE, DDL_COLONNE
+from oto_mcp.db.regions_de_modeles import COLONNE_CN as COLONNE
+from oto_mcp.db.regions_de_modeles import DDL_COLONNE_CN as DDL_COLONNE
 
 revision = "20261112_1900_allow_cn_models"
 down_revision = "20261112_1700_app_drafts"

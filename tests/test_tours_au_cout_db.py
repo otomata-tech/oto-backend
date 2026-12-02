@@ -71,6 +71,36 @@ def test_un_tour_au_cout_est_journalise_une_fois_et_servi_a_la_facturation(trava
     (ligne,) = page["calls"]
     assert (ligne["tool"], ligne["quantity"], ligne["key_mode"], ligne["run_id"],
             ligne["call_uid"]) == ("openrouter", 65, "platform", run_id, f"runner:{jid}:1:0")
+    assert ligne["key_carrier"] is None  # la clé de la famille
+
+
+def test_un_tour_sur_la_cle_business_nomme_sa_cle_a_la_facturation(travail):
+    """Une org routée en UE ou aux États-Unis : le tour est payé par `openrouter_business`
+    (compte Business, frais différents). La lentille le dit (`key_carrier`), et le coût
+    est débité sur le quota de CE dépôt."""
+    from oto_mcp import access, db
+    from oto_mcp.db import usage
+    jid, run_id, org = travail
+    avant = access.usage_today("alexis", "openrouter_business")
+    assert db.estampiller_cle_partagee(jid, PORTEUR, "openrouter_business", "platform")
+    assert _jobs("meter", jid, turn=0, result={**TOUR, "usage_region": "eu"})["metered"]
+    (ligne,) = usage.list_billable_calls_for_org(org, run_ids=[run_id])["calls"]
+    assert (ligne["tool"], ligne["key_carrier"]) == ("openrouter", "openrouter_business")
+    assert access.usage_today("alexis", "openrouter_business") == avant + 65
+
+
+def test_un_argument_key_d_un_autre_outil_ne_sort_jamais(live):
+    """`key_carrier` ne se lit que sur un relevé au coût : ailleurs, un argument `key`
+    appartient à l'outil et peut être un secret."""
+    from oto_mcp.db import usage
+    from oto_mcp.db._conn import _connect
+    run_id = f"r-{uuid.uuid4().hex[:8]}"
+    with _connect() as c:
+        c.execute("INSERT INTO tool_calls (sub, org_id, tool, ok, duration_ms, run_id, "
+                  "args, key_mode) VALUES ('alexis', 43, 'serper_search', true, 1, %s, "
+                  "'{\"key\": \"sk-secret\"}'::jsonb, 'platform')", (run_id,))
+    (ligne,) = usage.list_billable_calls_for_org(43, run_ids=[run_id])["calls"]
+    assert ligne["key_carrier"] is None
 
 
 def _en_meme_temps(n, geste):

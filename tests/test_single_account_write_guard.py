@@ -143,6 +143,9 @@ def test_seuls_les_depots_de_cle_se_declarent_MONO_et_on_sait_pourquoi():
     The `api_key` derivation would make it multi and offer a second key on the same
     rung that resolution would never pick.
 
+    `openrouter_business` (30/11/2026) is mono for the `openrouter` reason: it is the
+    same carrier for a second OpenRouter account (Business plan, in-region routing).
+
     `pennylane_firm` (08/10/2026) est mono parce qu'un jeton de cabinet atteint déjà
     tout le portefeuille, et que le relais d'upload rejoue l'org scellée sans aucun axe
     `_account` (l'URL est appelée par un `curl` anonyme). Deux jetons dans une org
@@ -154,7 +157,8 @@ def test_seuls_les_depots_de_cle_se_declarent_MONO_et_on_sait_pourquoi():
     palier, que rien ne départagerait au moment de lancer la cascade."""
     assert sorted(c.name for c in providers._REGISTRY_LIST
                   if c.cardinality == "mono") == ["anthropic", "jev", "mistral",
-                                                  "openrouter", "pennylane_firm", "transcription",
+                                                  "openrouter", "openrouter_business",
+                                                  "pennylane_firm", "transcription",
                                                   "waterfall_company", "waterfall_email",
                                                   "waterfall_people", "waterfall_person",
                                                   "waterfall_phone", "waterfall_tech"]

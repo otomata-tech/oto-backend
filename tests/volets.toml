@@ -524,7 +524,7 @@ sources = [
   "oto_mcp/higgsfield_releve.py",
   # Le tour d'un modèle facturé au coût (OpenRouter), journalisé au `meter` du runner.
   "oto_mcp/tours_au_cout.py",
-  # Où une org laisse tourner les modèles de ses agents (`orgs.allow_cn_models`).
+  # Où OpenRouter route les modèles ouverts d'une org (`orgs.openrouter_region`).
   "oto_mcp/db/regions_de_modeles.py",
   # Les modèles qu'un admin a éteints pour les agents de l'org (`orgs.disabled_models`).
   "oto_mcp/db/modeles_eteints.py",

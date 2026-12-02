@@ -75,22 +75,25 @@ def org(live):
             "route": f"/api/orgs/{oid}/model-regions"}
 
 
-def test_un_membre_lit_permis_par_defaut(client, org):
+def test_un_membre_lit_globale_par_defaut(client, org):
     r = client.get(org["route"], headers=_h(org["membre"]))
     assert r.status_code == 200, r.text
-    assert r.json() == {"org_id": org["id"], "allow_cn": True}
+    assert r.json() == {"org_id": org["id"], "openrouter_region": "global"}
 
 
 def test_un_membre_ne_regle_pas_et_un_etranger_ne_lit_pas(client, org):
-    r = client.put(org["route"], json={"allow_cn": False}, headers=_h(org["membre"]))
+    r = client.put(org["route"], json={"openrouter_region": "eu"},
+                   headers=_h(org["membre"]))
     assert r.status_code == 403, r.text
     assert client.get(org["route"], headers=_h(org["dehors"])).status_code in (403, 404)
 
 
-def test_un_admin_ecarte_puis_rouvre(client, org):
-    r = client.put(org["route"], json={"allow_cn": False}, headers=_h(org["admin"]))
+def test_un_admin_route_openrouter_dans_une_region(client, org):
+    r = client.put(org["route"], json={"openrouter_region": "eu"}, headers=_h(org["admin"]))
     assert r.status_code == 200, r.text
-    assert r.json()["allow_cn"] is False
-    assert client.get(org["route"], headers=_h(org["membre"])).json()["allow_cn"] is False
-    r = client.put(org["route"], json={"allow_cn": True}, headers=_h(org["admin"]))
-    assert r.json()["allow_cn"] is True
+    assert r.json() == {"org_id": org["id"], "openrouter_region": "eu"}
+    assert client.get(org["route"], headers=_h(org["membre"])).json()[
+        "openrouter_region"] == "eu"
+    for corps in ({"openrouter_region": "cn"}, {}, {"allow_cn": False}):
+        assert client.put(org["route"], json=corps,
+                          headers=_h(org["admin"])).status_code in (400, 422), corps

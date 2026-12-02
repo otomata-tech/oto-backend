@@ -371,3 +371,49 @@ def test_la_route_lecteurs_est_MONTEE_en_GET_et_POST():
     route = next(r for r in api_routes.make_routes(object())
                  if getattr(r, "path", "") == "/o/r/{token}")
     assert route.endpoint is public.readers_digest_unsubscribe
+
+
+# ── Les alertes d'agents par courriel (`/o/a/<token>`) ────────────────────────────
+
+
+@pytest.fixture
+def base_alertes(monkeypatch):
+    from oto_mcp.api import public as _public  # noqa: F401 — force l'import du module
+    from oto_mcp.db import refus_alertes_agents
+    from oto_mcp import db
+    ecrits: list = []
+    monkeypatch.setattr(refus_alertes_agents, "refuser",
+                        lambda sub, source="settings": ecrits.append((sub, source)))
+    monkeypatch.setattr(db, "get_user", lambda sub: {"locale": "fr"})
+    return ecrits
+
+
+def _alertes(methode: str, token: str):
+    from oto_mcp.api import public
+    return asyncio.run(public.agent_alerts_unsubscribe(_req(methode, "/o/a", token)))
+
+
+def test_un_GET_alertes_n_ecrit_rien_et_un_POST_desinscrit(base_alertes):
+    jeton = O.lien_alertes(SUB).rsplit("/", 1)[1]
+    assert _alertes("GET", jeton).status_code == 200 and base_alertes == []
+    rep = _alertes("POST", jeton)
+    assert rep.status_code == 200 and base_alertes == [(SUB, "link")]
+    assert "Réglages personnels".encode() in rep.body
+
+
+def test_le_jeton_d_alertes_n_est_jamais_celui_d_un_autre_canal(base_alertes):
+    jeton = O.lien_alertes(SUB).rsplit("/", 1)[1]
+    assert O.verify_alertes(jeton) == SUB
+    assert O.verify(jeton) is None and O.verify_digest(jeton) is None
+    assert O.verify_lecteurs(jeton) is None
+    assert O.verify_alertes(O.lien_digest(SUB).rsplit("/", 1)[1]) is None
+    assert _alertes("POST", O.lien_digest(SUB).rsplit("/", 1)[1]).status_code == 400
+    assert base_alertes == []
+
+
+def test_la_route_alertes_est_MONTEE_en_GET_et_POST():
+    from oto_mcp.api import public, routes as api_routes
+    route = next(r for r in api_routes.make_routes(object())
+                 if getattr(r, "path", "") == "/o/a/{token}")
+    assert route.endpoint is public.agent_alerts_unsubscribe
+    assert set(route.methods) >= {"GET", "POST"}

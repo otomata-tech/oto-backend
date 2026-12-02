@@ -491,3 +491,30 @@ def test_un_passage_qui_n_envoie_pas_ne_lit_pas_l_equipe(bureau, monkeypatch):
     assert M.alertes_credential()["actif"] is False
     monkeypatch.setenv(M._ENV_ALERTE, "1")
     assert M.alertes_credential(dry_run=True)["envoyes"] == 0
+
+
+# ── Couper ces courriels (`agent_alert_email_optouts`) ─────────────────────────────
+
+
+def test_qui_a_coupe_ces_courriels_ne_recoit_pas_l_alerte_de_cle(org_mixte, monkeypatch):
+    from oto_mcp.db import refus_alertes_agents
+    envois, marques, _annoncees = org_mixte
+    monkeypatch.setattr(refus_alertes_agents, "refusants",
+                        lambda subs: {s for s in subs if s == "m1"})
+    out = M.alertes_credential()
+    assert {e["to"] for e in envois} == {"adm@exemple.invalid"}
+    assert out["refus"] == 1 and out["envoyes"] == 1
+
+
+def test_tous_ont_coupe_l_alerte_de_cle_est_marquee_et_l_equipe_prevenue(org_mixte,
+                                                                        monkeypatch):
+    from oto_mcp.db import refus_alertes_agents
+    envois, marques, annoncees = org_mixte
+    monkeypatch.setattr(refus_alertes_agents, "refusants", lambda subs: set(subs))
+    out = M.alertes_credential()
+    assert envois == []
+    assert marques == [1, 2] and len(annoncees) == 2, (
+        "sinon elle partirait, périmée, le jour où l'un d'eux réactive")
+    (e,) = EQUIPE_VUS
+    assert "personne(s) ont coupé ces alertes" in e["html"]
+    assert out["equipe"] == 1

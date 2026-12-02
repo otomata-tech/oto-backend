@@ -119,6 +119,7 @@ chemins = [
   "oto_mcp/db/jetons_de_lien.py",
   "oto_mcp/jetons_de_lien_rangement.py",
   "oto_mcp/alerte_agents_bloques.py",
+  "oto_mcp/db/refus_alertes_agents.py",
   "oto_mcp/alertes_equipe.py",
   "oto_mcp/medecin_agents.py",
   "oto_mcp/causes_pannes.py",
@@ -253,6 +254,7 @@ chemins = [
   "oto_mcp/capabilities/tools_me.py",
   "oto_mcp/capabilities/tools_visibility.py",
   "oto_mcp/capabilities/user_locale.py",
+  "oto_mcp/capabilities/agent_alert_emails.py",
   "oto_mcp/capabilities/users_admin.py",
   "oto_mcp/capabilities/vault_health.py",
   # La machinerie commune des connecteurs (le propre d'un connecteur est dans la famille).

@@ -933,6 +933,7 @@ def make_routes(verifier: JWTVerifier, mcp_instance=None) -> Iterable:
         # Désinscription du résumé des LECTEURS — même régime que la ligne au-dessus,
         # route, jeton (`typ`) et table distincts.
         Route("/o/r/{token}", public.readers_digest_unsubscribe, methods=["GET", "POST"]),
+        Route("/o/a/{token}", public.agent_alerts_unsubscribe, methods=["GET", "POST"]),
         Route("/api/orgs/{id}/logo", bind(media.org_logo_save, verifier=verifier), methods=["POST"]),
         Route("/api/orgs/{id}/logo", options_handler, methods=["OPTIONS"]),
         # /api/me/instructions* — migré en capacités (ADR 0009, capabilities/orgs/instructions.py),

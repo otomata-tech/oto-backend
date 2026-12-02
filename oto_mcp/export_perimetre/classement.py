@@ -367,6 +367,7 @@ CLASSEMENT: dict[str, Table] = {
     "process_share_readers": indirecte(Via("process_shares", ("share_id",)),
                                        "un lecteur part avec le lien qu'il a lu"),
     "process_readers_digest_optouts": possedee(ParSub()),
+    "agent_alert_email_optouts": possedee(ParSub()),
     "scheduled_emails": possedee(Ou((ParOrg(), ParSubSansOrg("created_by")))),
     # ── commerce, légal, relances : les nôtres ─────────────────────────────────
     "org_subscriptions": exclue(ParOrg(), _COMMERCE),

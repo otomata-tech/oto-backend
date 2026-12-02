@@ -52,11 +52,13 @@ def signaler_sans_equipe(alerte: str, org_id: int) -> None:
               alerte, int(org_id))
 
 
-def entete(org_id: int, clients: int) -> str:
-    """La ligne qui ouvre le courriel d'équipe : l'org, et combien de personnes de
-    l'org ont été écrites (`clients`). Texte brut : l'appelant l'échappe."""
+def entete(org_id: int, clients: int, refus: int = 0) -> str:
+    """La ligne qui ouvre le courriel d'équipe : l'org, combien de personnes de l'org
+    ont été écrites (`clients`), et combien n'ont rien reçu parce qu'elles ont coupé ces
+    courriels (`refus`, `db/refus_alertes_agents.py`). Texte brut : l'appelant l'échappe."""
     from . import org_store
     org = org_store.get_org(int(org_id)) or {}
     nom = org.get("name") or "?"
     return (f"Copie pour l'équipe — org « {nom} » (#{int(org_id)}), "
-            f"{clients} courriel(s) envoyé(s) dans l'org.")
+            f"{clients} courriel(s) envoyé(s) dans l'org"
+            + (f", {refus} personne(s) ont coupé ces alertes." if refus else "."))

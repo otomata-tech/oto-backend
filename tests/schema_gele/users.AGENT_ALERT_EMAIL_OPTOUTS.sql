@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS agent_alert_email_optouts (
+sub TEXT PRIMARY KEY REFERENCES users(sub) ON DELETE CASCADE,
+source TEXT NOT NULL DEFAULT 'settings',
+opted_out_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

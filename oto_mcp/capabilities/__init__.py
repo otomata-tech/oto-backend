@@ -180,6 +180,8 @@ from . import me_account  # noqa: F401 — me.{get,calls,activity_summary}
 from . import recent_changes  # noqa: F401 — me.recent_changes (dernières pages/procédures modifiées, oto#191)
 # Préférence de langue de l'UI dashboard (niveau USER, REST-only).
 from . import user_locale  # noqa: F401 — me.locale.set (PUT /api/me/locale)
+# Alertes de ses agents par courriel : les recevoir ou non (niveau USER, REST-only).
+from . import agent_alert_emails  # noqa: F401 — me.agent_alert_emails.{get,set}
 # Fiche profil « situation avec oto » (surface REST de oto_profile, édition dashboard).
 from . import profile  # noqa: F401 — me.profile.{get,set} (GET/PUT /api/me/profile)
 # Blocs d'instructions plateforme A/B (#50) — édition admin plateforme.

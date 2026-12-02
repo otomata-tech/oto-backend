@@ -25,6 +25,7 @@ nettoyage du dépôt. Les guides se lisent authentifié (`/api/me/guide-library`
 - `GET|POST /o/d/{token}`                  → désinscription du DIGEST de signaux (oto#150), même régime, table distincte
 - `GET /api/public/process-shares/{token}` → VITRINE d'une procédure partagée par lien (jamais le corps)
 - `GET|POST /o/r/{token}`                  → désinscription du résumé des LECTEURS d'une procédure partagée, même régime
+- `GET|POST /o/a/{token}`                  → désinscription des ALERTES D'AGENTS par courriel, même régime
 
 `/api/connectors` est la seule MIXTE : anonyme pour la vitrine, authentifiée pour
 le dashboard qui y scope son catalogue sur l'org active — d'où son `verifier`.
@@ -478,3 +479,18 @@ def readers_digest_unsubscribe(request: Request) -> Response:
         request, sub=outreach_optout.verify_lecteurs(request.path_params.get("token", "")),
         ecrire=lambda sub: db_partages.refuser_resume(sub, source="link"),
         kind="lecteurs")
+
+
+@en_thread
+def agent_alerts_unsubscribe(request: Request) -> Response:
+    """Désinscription des ALERTES D'AGENTS par courriel (agent bloqué, clé en panne) —
+    route `/o/a/<token>`, **sans auth**. Même régime que `readers_digest_unsubscribe`
+    (`_desinscription` : GET demande, POST désinscrit) ; jeton (`typ`) et table
+    (`agent_alert_email_optouts`) à lui. Se lève depuis les réglages personnels
+    (`PUT /api/me/agent-alert-emails`)."""
+    from .. import outreach_optout
+    from ..db import refus_alertes_agents
+    return _desinscription(
+        request, sub=outreach_optout.verify_alertes(request.path_params.get("token", "")),
+        ecrire=lambda sub: refus_alertes_agents.refuser(sub, source="link"),
+        kind="alertes")

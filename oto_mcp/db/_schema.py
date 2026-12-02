@@ -115,6 +115,7 @@ ASSEMBLAGE: tuple[str, ...] = (
     schema.users.EMPREINTES_2FA,     # empreinte des facteurs de double authentification d'un compte
     schema.users.REVOCATIONS_COMPTES,  # instant avant lequel les jetons d'un compte sont refusés
     schema.lectures_sensibles.LECTURES_SENSIBLES,  # journal des lectures sensibles et sa conservation (#2029)
+    schema.users.AGENT_ALERT_EMAIL_OPTOUTS,  # refus de recevoir par courriel les alertes de ses agents
 )
 
 _SCHEMA = "".join(ASSEMBLAGE)

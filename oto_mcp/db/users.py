@@ -387,6 +387,9 @@ _PK_SUB_TABLES = (
     # Le refus du résumé des LECTEURS d'une procédure partagée — même forme et même
     # raison que les deux refus au-dessus : il suit la personne.
     ("process_readers_digest_optouts", "sub", ()),
+    # Le refus de recevoir par courriel les alertes de ses agents — même forme, même
+    # raison : il suit la personne.
+    ("agent_alert_email_optouts", "sub", ()),
     # Le LECTEUR d'une procédure partagée par lien : PK `(share_id, reader_sub)`. Les
     # deux comptes de la personne ont lu le même lien ⟹ on garde la ligne du canonique.
     ("process_share_readers", "reader_sub", ("share_id",)),

@@ -36,6 +36,7 @@ GET,HEAD,POST /o/d/{token} -> digest_unsubscribe
 GET,HEAD /api/public/process-shares/{token} -> process_share_preview
 OPTIONS /api/public/process-shares/{token} -> options_handler
 GET,HEAD,POST /o/r/{token} -> readers_digest_unsubscribe
+GET,HEAD,POST /o/a/{token} -> agent_alerts_unsubscribe
 POST /api/orgs/{id}/logo -> org_logo_save
 OPTIONS /api/orgs/{id}/logo -> options_handler
 GET,HEAD /api/me/projects/{id}/export -> me_project_export
@@ -840,6 +841,10 @@ GET,HEAD /api/me/recent-changes -> _handler
 OPTIONS /api/me/recent-changes -> options_handler
 PUT /api/me/locale -> _handler
 OPTIONS /api/me/locale -> options_handler
+GET,HEAD /api/me/agent-alert-emails -> _handler
+OPTIONS /api/me/agent-alert-emails -> options_handler
+PUT /api/me/agent-alert-emails -> _handler
+OPTIONS /api/me/agent-alert-emails -> options_handler
 GET,HEAD /api/me/profile -> _handler
 OPTIONS /api/me/profile -> options_handler
 PUT /api/me/profile -> _handler

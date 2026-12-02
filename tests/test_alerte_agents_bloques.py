@@ -70,6 +70,11 @@ def bureau(monkeypatch):
         etat["equipe" if to == _EQUIPE else "lettres"].append((to, subject, html))
         return etat["envoi_ok"]
     monkeypatch.setattr(email_templates, "_envoyer", _envoyer)
+    # Les personnes qui ont coupé ces courriels (`db/refus_alertes_agents.py`).
+    from oto_mcp.db import refus_alertes_agents
+    etat["refus"] = set()
+    monkeypatch.setattr(refus_alertes_agents, "refusants",
+                        lambda subs: {s for s in subs if s in etat["refus"]})
     return etat
 
 
@@ -83,7 +88,7 @@ def test_un_courriel_par_org_a_son_admin_puis_la_marque(bureau):
     assert bureau["marques"] == [1, 2]
     assert bilan == {"orgs": 3, "envoyes": 1, "lettres": 1, "marques": 2,
                      "equipe": 1, "equipe_rates": 0,
-                     "tenant_tiers_ecartes": 1, "sans_destinataire": 1}
+                     "tenant_tiers_ecartes": 1, "sans_destinataire": 1, "refus": 0}
 
 
 def test_un_envoi_rate_ne_marque_rien(bureau):
@@ -630,3 +635,61 @@ def test_par_probleme_l_attente_d_abonnement_est_un_probleme_a_part(comme_slack)
         "deux problèmes, deux blocs"
     assert "https://app.acme.test/connectors" in html
     assert comme_slack["marques"] == [1] and comme_slack["marques_forfait"] == [5]
+
+
+# ── Couper ces courriels (`agent_alert_email_optouts`) ─────────────────────────────
+
+
+def test_qui_a_coupe_ces_courriels_ne_recoit_rien(bureau, monkeypatch):
+    _org_avec_operateur(monkeypatch, roles={"op": "super_admin"})
+    _acces(monkeypatch)
+    bureau["agents"] = [{**_agent(1, 7), "proprietaire": "m1"},
+                        {**_agent(2, 7), "proprietaire": "a1"}]
+    bureau["refus"] = {"a1"}
+    bilan = M.balayer(_JOUR)
+    assert "a1@acme.test" not in [to for to, _, _ in bureau["lettres"]]
+    assert bureau["lettres"], "les autres reçoivent toujours le leur"
+    assert bilan["refus"] == 1
+    assert bureau["marques"] == [1, 2]
+
+
+def test_tous_ont_coupe_l_episode_est_marque_et_l_equipe_prevenue(bureau):
+    # L'org 7 : un admin `a` (et un membre `m` qui ne voit rien de plus) ; tous coupent.
+    bureau["refus"] = {"a", "m"}
+    bilan = M.balayer(_JOUR)
+    assert bureau["lettres"] == []
+    assert bureau["marques"] == [1, 2], (
+        "sinon l'épisode partirait, périmé, le jour où l'un d'eux réactive")
+    (to, _subject, html), = bureau["equipe"]
+    assert to == _EQUIPE
+    assert "0 courriel(s) envoyé(s) dans l'org, 1 personne(s) ont coupé ces alertes." in html
+    assert bilan["refus"] == 1 and bilan["equipe"] == 1
+
+
+def test_des_refus_illisibles_n_ecartent_personne(bureau, monkeypatch):
+    from oto_mcp.db import refus_alertes_agents
+
+    def _casse(subs):
+        raise RuntimeError("base injoignable")
+    monkeypatch.setattr(refus_alertes_agents, "refusants", _casse)
+    bureau["refus"] = {"a"}
+    M.balayer(_JOUR)
+    assert [to for to, _, _ in bureau["lettres"]] == ["a@acme.test"]
+
+
+def test_le_pied_porte_le_lien_pour_couper_jamais_celui_de_l_equipe(bureau, monkeypatch):
+    monkeypatch.setenv("OTO_MCP_OAUTH_STATE_SECRET", "s" * 32)
+    monkeypatch.setenv("OTO_MCP_PUBLIC_URL", "https://api.example.test")
+    M.balayer(_JOUR)
+    (_to, _s, html), = bureau["lettres"]
+    assert "https://api.example.test/o/a/" in html
+    assert "ne plus recevoir ces alertes par email" in html
+    (_to, _s, html_equipe), = bureau["equipe"]
+    assert "/o/a/" not in html_equipe
+
+
+def test_sans_secret_l_alerte_part_sans_lien(bureau, monkeypatch):
+    monkeypatch.delenv("OTO_MCP_OAUTH_STATE_SECRET", raising=False)
+    M.balayer(_JOUR)
+    (_to, _s, html), = bureau["lettres"]
+    assert "/o/a/" not in html

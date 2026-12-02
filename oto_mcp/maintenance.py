@@ -570,7 +570,7 @@ def alertes_credential(*, dry_run: bool = False) -> dict:
     # le nom et la langue de l'INSTANCE, et oubliait l'expéditeur du tenant de l'org.
     from . import email_templates as _gabarits
     from .db import alertes_credential as db_alertes
-    from .alerte_agents_bloques import destinataires
+    from .alerte_agents_bloques import destinataires, sans_refus
     from .db import users as db_users
     from . import alertes_equipe, org_store
 
@@ -580,7 +580,7 @@ def alertes_credential(*, dry_run: bool = False) -> dict:
     equipe: Optional[list] = None
     retraits = {int(g["org_id"]): g for g in db_alertes.a_notifier()}
     cles_ko = _cles_ko_par_org()
-    envoyes, marques, sans_destinataire = 0, 0, 0
+    envoyes, marques, sans_destinataire, refuses = 0, 0, 0, 0
     equipe_partis, equipe_rates = 0, 0
     for org_id in sorted(set(retraits) | set(cles_ko)):
         g, ko = retraits.get(org_id), cles_ko.get(org_id, [])
@@ -605,6 +605,14 @@ def alertes_credential(*, dry_run: bool = False) -> dict:
         # l'instance) — son nom, son expéditeur, sa langue ; la préférence de l'admin
         # (`users.locale`) prime sur la langue de la marque. Le gabarit vit dans
         # `email_templates` et part par `_envoyer`, comme tous les autres.
+        # Les personnes qui ont coupé ces courriels ne reçoivent rien
+        # (`alerte_agents_bloques.sans_refus`). Si TOUS les ont coupés, l'alerte est
+        # marquée quand même (sinon elle partirait, périmée, au jour où l'un d'eux les
+        # réactive) et l'équipe reçoit la sienne.
+        gardes, ecartes = sans_refus(
+            [{"sub": d.sub, "d": d} for d in dest])
+        refuses += ecartes
+        dest = [g["d"] for g in gardes]
         _base, marque = org_store.org_front(org_id)
         partis = 0
         for d in dest:
@@ -620,7 +628,7 @@ def alertes_credential(*, dry_run: bool = False) -> dict:
                 locale=fiche.get("locale"), org_id=org_id, sub=d.sub))
         # Marqué dès qu'UN destinataire l'a reçu : rejouer pour celui qu'un envoi a raté
         # renverrait le même message à tous les autres.
-        if partis:
+        if partis or not dest:
             envoyes += 1
             if g:
                 marques += db_alertes.marquer_notifie(list(g["ids"] or []))
@@ -634,7 +642,7 @@ def alertes_credential(*, dry_run: bool = False) -> dict:
             if not equipe:
                 alertes_equipe.signaler_sans_equipe("alertes-credential", org_id)
                 continue
-            entete = alertes_equipe.entete(org_id, partis)
+            entete = alertes_equipe.entete(org_id, partis, ecartes)
             for adresse in equipe:
                 if _gabarits.send_credential_alert_email(
                         adresse, retrait=g, cles_ko=ko, brand=None, locale="fr",
@@ -649,6 +657,7 @@ def alertes_credential(*, dry_run: bool = False) -> dict:
             "envoyes": envoyes, "marques": marques,
             "equipe": equipe_partis, "equipe_rates": equipe_rates,
             "sans_destinataire": sans_destinataire,
+            "refus": refuses,
             "actif": actif,
             "note": (None if actif else
                      f"aucun envoi : {_ENV_ALERTE} n'est pas posé — le mécanisme "

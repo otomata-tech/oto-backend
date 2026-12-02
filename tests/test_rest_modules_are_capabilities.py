@@ -99,6 +99,9 @@ _KNOWN: dict[str, str] = {
     # Désinscription du résumé des LECTEURS d'une procédure partagée — même régime que
     # les deux lignes au-dessus, route, `typ` de jeton et table distincts.
     "/o/r/{token}": NATURE,
+    # Désinscription des ALERTES D'AGENTS par courriel — même régime, route, `typ` de
+    # jeton et table distincts (le réglage lui-même est une capacité, `me.agent_alert_emails`).
+    "/o/a/{token}": NATURE,
     # --- APIs consommées par un PROGRAMME externe (oto-core / oto-cli), chemins
     # gelés par contrat : `SireneStock` HTTP client, repli CLI des accords quand le
     # transport MCP est indisponible. Un tool MCP existe en parallèle, mais c'est un

@@ -3105,6 +3105,16 @@ escalade.* La lentille `agents_en_echec` rendait la panne lisible ; rien ne l'an
   règle d'accès des agents `capabilities/_acces_agent.niveaux` : les siens, ceux qu'on
   lui partage). Chaque courriel est composé pour son destinataire ; sans rien à lui
   montrer, rien ne lui part.
+- **Couper ces courriels** : une personne peut ne plus recevoir les alertes de ses agents
+  par courriel — l'agent bloqué ET la clé en panne (`alertes-credential`). Préférence de
+  la PERSONNE, toutes ses orgs : table `agent_alert_email_optouts`, posée et levée dans
+  ses réglages (`GET|PUT /api/me/agent-alert-emails`, capacité `me.agent_alert_emails`),
+  ou posée sans session par le lien signé du pied de chaque alerte (`/o/a/<token>`,
+  `typ` à lui). Écartée par `alerte_agents_bloques.sans_refus`, ouvert sur erreur (une
+  lecture ratée écrit à tout le monde). ⚠️ Si TOUS les destinataires d'une org ont
+  coupé, l'épisode est quand même marqué — sinon il partirait, périmé, le jour où l'un
+  d'eux réactive — et le courriel d'équipe part, qui compte les refus. Ni Slack ni le
+  courriel d'équipe ne s'en trouvent changés.
 - **La marque** reste par agent : posée dès qu'UN courriel client est parti (rejouer pour
   celui qu'un envoi a raté renverrait le message à tous les autres). Aucun courriel
   client parti : rien n'est marqué, l'épisode est rejoué au passage suivant, et l'équipe

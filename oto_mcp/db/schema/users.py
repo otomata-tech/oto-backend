@@ -102,3 +102,18 @@ CREATE TABLE IF NOT EXISTS revocations_comptes (
     motif TEXT NOT NULL
 );
 """
+
+# refus de recevoir par courriel les alertes de ses agents
+AGENT_ALERT_EMAIL_OPTOUTS = """
+-- Une personne qui ne veut plus recevoir PAR COURRIEL les alertes de ses agents :
+-- agent bloqué (`alerte_agents_bloques`) et clé en panne sous des agents
+-- (`maintenance.alertes_credential`). Une ligne = refus ; aucune ligne = reçu (le défaut).
+-- Posé depuis les réglages personnels (`PUT /api/me/agent-alert-emails`) ou par le lien
+-- signé du pied du courriel (`/o/a/<token>`). Le refus suit la PERSONNE, toutes ses orgs ;
+-- il ne touche ni Slack ni le courriel d'équipe de la plateforme.
+CREATE TABLE IF NOT EXISTS agent_alert_email_optouts (
+    sub TEXT PRIMARY KEY REFERENCES users(sub) ON DELETE CASCADE,
+    source TEXT NOT NULL DEFAULT 'settings',   -- 'settings' | 'link'
+    opted_out_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+"""

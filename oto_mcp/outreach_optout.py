@@ -48,6 +48,7 @@ from . import config
 _TYP = "optout"                  # relance de plateforme (oto_admin_outreach) — inchangé
 _TYP_DIGEST = "digest_optout"    # digest de signaux (send_signal_digest_email, oto#150)
 _TYP_LECTEURS = "readers_digest_optout"  # résumé des lecteurs d'une procédure partagée
+_TYP_ALERTES = "agent_alert_optout"     # alertes d'agents par courriel (bloqué, clé en panne)
 
 
 class OptOutSecretManquant(RuntimeError):
@@ -126,6 +127,12 @@ def verify_lecteurs(token: str) -> Optional[str]:
     return _verify(token, _TYP_LECTEURS)
 
 
+def verify_alertes(token: str) -> Optional[str]:
+    """Comme `verify`, pour la désinscription des ALERTES D'AGENTS par courriel —
+    quatrième canal, quatrième `typ` : jamais interchangeable."""
+    return _verify(token, _TYP_ALERTES)
+
+
 def lien(sub: str) -> str:
     """L'adresse complète servie dans le pied du mail de RELANCE.
 
@@ -154,6 +161,15 @@ def lien_lecteurs(sub: str, base: str | None = None) -> str:
     domaine) ; absent = l'instance, pour une org à nous."""
     racine = base.rstrip("/") if base else config.public_base_url()
     return f"{racine}/o/r/{_sign(sub, _TYP_LECTEURS)}"
+
+
+def lien_alertes(sub: str, base: str | None = None) -> str:
+    """L'adresse servie dans le pied des ALERTES D'AGENTS (`alerte_agents_bloques`,
+    `maintenance.alertes_credential`) — route `/o/a/`, `typ` à lui. `base` comme
+    `lien_lecteurs` : l'hôte du tenant qui porte l'org, absent = l'instance. Le refus se
+    lève depuis les réglages personnels du tableau de bord."""
+    racine = base.rstrip("/") if base else config.public_base_url()
+    return f"{racine}/o/a/{_sign(sub, _TYP_ALERTES)}"
 
 
 # Les pages rendues au destinataire. Server-rendered, sans JS, sans marque tierce.
@@ -217,6 +233,16 @@ _TEXTES = {
                "processes any more. The list stays visible in each process's "
                "Readers tab."),
     },
+    "alertes": {
+        "fr": ("C'est noté",
+               "Vous ne recevrez plus par email les alertes de vos agents (agent bloqué, "
+               "clé en panne). Pour les réactiver : Réglages personnels, dans "
+               "l'application. Les alertes Slack de votre espace ne changent pas."),
+        "en": ("Done",
+               "You will not receive agent alerts by email any more (blocked agent, "
+               "failing key). To turn them back on: Personal settings, in the app. "
+               "Your workspace's Slack alerts are unchanged."),
+    },
 }
 # La question posée par le GET, et le libellé du bouton qui y répond.
 _DEMANDES = {
@@ -251,6 +277,17 @@ _DEMANDES = {
         "en": ("Stop receiving this summary?",
                "Confirm to stop receiving the summary of who reads your shared "
                "processes. The list stays visible in each process's Readers tab.",
+               "Unsubscribe me"),
+    },
+    "alertes": {
+        "fr": ("Ne plus recevoir ces alertes par email ?",
+               "Confirmez pour ne plus recevoir par email les alertes de vos agents "
+               "(agent bloqué, clé en panne). Vous pourrez les réactiver dans vos "
+               "réglages personnels.",
+               "Me désinscrire"),
+        "en": ("Stop receiving these alerts by email?",
+               "Confirm to stop receiving agent alerts by email (blocked agent, "
+               "failing key). You can turn them back on in your personal settings.",
                "Unsubscribe me"),
     },
 }

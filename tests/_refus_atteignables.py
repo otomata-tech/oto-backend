@@ -28,6 +28,7 @@ tordu.
 from __future__ import annotations
 
 import ast
+import collections
 import inspect
 import re
 import types
@@ -221,9 +222,13 @@ def atteignables(handler) -> Atteignables:
     acc = Atteignables()
     vus: set = set()
     racine = getattr(handler, "__module__", "")
-    file = [(handler, 0)]
+    # En LARGEUR : chaque fonction est vue à sa profondeur MINIMALE. En profondeur
+    # (`pop()`), une fonction atteinte d'abord par un long chemin était marquée vue au
+    # bord de `PROFONDEUR_MAX`, et son chemin court ignoré — un refus réellement levé
+    # disparaissait selon l'ORDRE des appels dans le handler (02/12/2026).
+    file = collections.deque([(handler, 0)])
     while file:
-        fn, profondeur = file.pop()
+        fn, profondeur = file.popleft()
         cle = (getattr(fn, "__module__", ""), getattr(fn, "__qualname__", ""))
         if cle in vus or profondeur > PROFONDEUR_MAX:
             continue

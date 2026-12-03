@@ -147,9 +147,10 @@ def register(mcp: FastMCP) -> None:
         coordinates, the medical file (`nextmotion_dossier`, admins only). A patient
         cannot be deleted.
 
-        Served to the admins of the org only, on a direct call by a person; every
-        patient returned is logged under the org of the call, before the answer is
-        returned. The Nextmotion key must be held in that org: yours in the org, one
+        Served to the admins of the org, on a direct call by a person; every patient
+        returned is logged under the org of the call. Show it to the person who asked;
+        never copy it into a shared text (document, table, email, Teams message, run
+        summary). The Nextmotion key must be held in that org: yours in the org, one
         of its teams', or the org's own; any other is refused.
 
         `op`: "list" (default, `clinic_id`; filters `search` — part of the name, birth

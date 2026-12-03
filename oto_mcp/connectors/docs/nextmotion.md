@@ -29,7 +29,7 @@ start with `nextmotion_clinic()`: every other tool asks for a `clinic_id`.
 - "where do our patients come from, what age, what gender?" → `nextmotion_patient_demographics(clinic_id=…, by=["department","age_band"])` — headcounts only; a municipality's socio-demographic profile (population, income) is read in open data: `urba_socio(code_insee)`
 - "are our machines running?" → `nextmotion_device_usage(clinic_id=…, start_date=…, end_date=…, period_type="month")` — 93 days at most per call
 - "Nextmotion subscription, payment means, templates, questionnaire models, webhooks" → `nextmotion_setting(kind="feature"|"payment_medium"|"communication_template"|"document_template"|"survey_form"|"webhook", clinic_id=…)`
-- "who is this patient?", "find Mrs X", "create / fix a patient's record" → `nextmotion_patient`, served to the admins of the org only, on a direct call by a person (never a recipe, a function, a hosted agent or the in-app agent); an agent works with the patient id served by an appointment, a quote or an invoice
+- "who is this patient?", "find Mrs X", "create / fix a patient's record" → `nextmotion_patient`: in a conversation, resolve the patient id served by an appointment, a quote or an invoice with `nextmotion_patient(op="get", patient_id=…)` and show the identity to the person; served to the admins of the org on a direct call by a person (never a recipe, a function, a hosted agent or the in-app agent)
 - "add a room, a device, an absence, a slot" → `nextmotion_calendar(kind=…, op="create", clinic_id=…, data={…})`; edit / delete → `op="update"|"delete", item_id=…`
 - "move or edit this appointment" → `nextmotion_appointment(op="update", appointment_id=…, data={"calendar_event": {"start_time": …, "end_time": …}})`
 - "create a treatment type, a package, change a price" → `nextmotion_catalog(kind="treatment_type"|"treatment_package"|…, op="create"|"update", …, data={…})`; a package's lines → `op="add_item"|"set_items"`, per-practitioner distribution → `op="set_distributions"`
@@ -58,19 +58,19 @@ start with `nextmotion_clinic()`: every other tool asks for a `clinic_id`.
 - age comes out as a band (0-17, 18-24, 25-34, 35-44, 45-54, 55-64, 65+), never as a date of birth; the department is deduced from a French postal code, "étranger" if the country is not France
 - `nextmotion_device_usage` counts, per device, the appointments held, their minutes and those not held, by reading the calendar day by day: it is the **booked** usage, not the machine's real usage (shots, actual duration), which Nextmotion does not know; no occupancy rate, the API does not give a device's capacity
 
-## note — health data: the medical record, for the org's admins only
+## note — the medical record: who reads it, how it is logged
 
 - **`nextmotion_dossier` alone serves medical content**, read only: visits (notes, BoltNote answers, transcription), consultations, treatments (notes, zone, free text, `is_copilot_ai`), prescriptions, medical-history answers, consent signatures (status and dates)
-- **only an admin of the org, calling directly**: a recipe, a function, a hosted agent or the integrated agent are refused; **every read is logged, one line per patient served**, before the answer is returned, and nothing of the answer is kept by oto — do not copy it into a document, a table or a run summary
+- **only an admin of the org, calling directly**: a recipe, a function, a hosted agent or the integrated agent are refused; **every read is logged, one line per patient served**, before the answer is returned, and oto keeps nothing of it — show it to the person who asked, never copy it into a shared text (document, table, email, Teams message, run summary)
 - **photos, recordings and documents: metadata only** (count, type, size, date) — never a link, a preview nor the file; an image pasted in a note or an answer is replaced by a marker
 - **nothing of the record is written**, and the chat with patients stays outside the connector; neither quotes nor invoices are created here (Nextmotion only creates them under a consultation)
 
-## note — health data: what is not served elsewhere
+## note — the patient's identity: who reads it, what comes out elsewhere
 
 - **cannot be deleted**: a patient, an invoice, a payment (an accounting document is corrected by a credit note or an update)
 - **everything that goes out passes through an allowlist** written from the spec: a field Nextmotion adds tomorrow does not come out, and `fields=["*"]` returns the default view, never the raw
-- **the patient's identity comes out through `nextmotion_patient` alone**, served to the admins of the org on a direct call by a person: last name, first name, email, phone, date of birth, age, gender, address, postal code, city, country, contact consents, patient number, archived — **never** the practitioner's comments, the photo or the GPS coordinates, and `doctor_comments` is refused on write
-- **elsewhere, the patient is served only by id** (appointments, journey, quotes, invoices, payments, calls, credit notes, `dry_run` previews included); an agent never resolves it into an identity; an admin of the org does, on a direct call to `nextmotion_patient`. `nextmotion_patient_stats` returns its financial totals and its visit dates
+- **the patient's identity comes out through `nextmotion_patient` alone**, served to the admins of the org on a direct call by a person, each read logged: last name, first name, email, phone, date of birth, age, gender, address, postal code, city, country, contact consents, patient number, archived — **never** the practitioner's comments, the photo or the GPS coordinates, and `doctor_comments` is refused on write
+- **elsewhere, the patient is served only by id** (appointments, journey, quotes, invoices, payments, calls, credit notes, `dry_run` previews included); in a conversation, resolve it with `nextmotion_patient(op="get", patient_id=…)` and show the identity to the person who asked — never copy it into a shared text. `nextmotion_patient_stats` returns its financial totals and its visit dates
 - **a lead serves its contact identity** (last name, first name, email, phone); its notes and its external reference can be written but never come back out; no search by lead name is offered
 - **the person of an online request is not read back**: no name, no contact details, no date of birth; it can be written (creating a request) but does not come back out
 - also removed: practitioner comments, titles, notes and reminder texts of calendar events, quote/invoice titles, line details, PDF document, link to the treatment performed, number, notes and transcript of a call, recipient of a message, and any free text, **with no option to get the raw**

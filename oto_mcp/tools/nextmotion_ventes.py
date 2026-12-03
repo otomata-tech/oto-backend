@@ -282,8 +282,9 @@ def register(mcp: FastMCP) -> None:
     ) -> dict:
         """Quotes (devis) of a Nextmotion clinic — number, status, lines (sub-pricings,
         markup, accounting codes), totals, follow-up and channel. Health data, titles
-        and free text are withheld; the patient is served by ID ONLY — the identity is
-        served only to the org's admins, on a direct call (`nextmotion_patient`).
+        and free text are withheld; the patient is served by id;
+        `nextmotion_patient(op="get")` shows the identity to an admin of the org calling
+        directly.
 
         Status codes: 1 NEW, 2 QUOTED, 3 ACCEPTED, 4 REJECTED, 5 INVOICED, 6 ACQUAINTED.
 
@@ -343,8 +344,8 @@ def register(mcp: FastMCP) -> None:
     ) -> dict:
         """Invoices of a Nextmotion clinic — number, status, lines, totals, payment
         methods. Health data, titles and free text are withheld; the patient is served
-        by ID ONLY — the identity is served only to the org's admins, on a direct call
-        (`nextmotion_patient`).
+        by id; `nextmotion_patient(op="get")` shows the identity to an admin of the org calling
+        directly.
 
         Status codes: 2 NEW, 3 VALIDATED, 4 NEW_ONLY_DEPOSITS, 5 NEW_ISSUED,
         6 NEW_DEPOSITS_PAID, 9 ONLY_DEPOSITS, 10 ISSUED, 11 DEPOSITS_PAID, 12 NEUTRALIZED.
@@ -435,8 +436,8 @@ def register(mcp: FastMCP) -> None:
         """Payments of a Nextmotion clinic — amount per means (check, cash, card,
         transfer, stripe, voucher, other, custom mediums), deferred date, and the
         invoice paid. Health data, titles and free text are withheld; the patient is
-        served by ID ONLY — the identity is served only to the org's admins, on a direct
-        call (`nextmotion_patient`).
+        served by id; `nextmotion_patient(op="get")` shows the identity to an admin of
+        the org calling directly.
 
         `op`: "list" (default, `clinic_id`, optional `invoice_id`, `paid_from`,
         `paid_to`) | "get" | "update" (`payment_id` + `data`). A payment is recorded by
@@ -585,9 +586,9 @@ def register(mcp: FastMCP) -> None:
     def nextmotion_patient_stats(patient_id: str) -> dict:
         """Financial totals of ONE Nextmotion patient, by patient id: quoted,
         invoiced, paid, credit-note and reimbursement totals, first and last visit
-        times, review requests and clicks. Nothing identifies the patient here; the
-        identity is served only to the org's admins, on a direct call
-        (`nextmotion_patient`).
+        times, review requests and clicks. Nothing identifies the patient here;
+        `nextmotion_patient(op="get")` shows the identity to an admin of the org calling
+        directly.
 
         Args:
             patient_id: the patient id, as served by appointments, quotes, invoices,

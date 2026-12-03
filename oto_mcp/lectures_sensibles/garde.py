@@ -182,21 +182,21 @@ def juger(m: marques.LectureSensible, args: dict, *, direct: bool,
     if not direct:
         raise RefusLectureSensible(
             DIRECT_SEULEMENT,
-            f"`{outil}` reads a sensitive record: it is served only to a person calling it "
-            f"directly (or through oto_call) — never from a recipe, a function, a hosted "
-            f"or in-app agent, nor to write into a table.")
+            f"`{outil}` is served to a person calling it directly (or through "
+            f"oto_call): not to a recipe, a function, a hosted or in-app agent, nor to "
+            f"write into a table.")
     indirect = _indirect()
     if indirect is not None:
         raise RefusLectureSensible(
             DIRECT_SEULEMENT,
-            f"`{outil}` reads a sensitive record: it is not served to {indirect}.")
+            f"`{outil}` is served to a person calling it directly: not to {indirect}.")
     sub = hooks.current_user_sub_from_token()
     org = access.current_org(sub) if sub else None
     if not sub or org is None or not admin_membre(sub, org):
         raise RefusLectureSensible(
             ADMIN_SEULEMENT,
-            f"`{outil}` reads a sensitive record: it is served only to an administrator "
-            f"of the organization the call runs under"
+            f"`{outil}` is served to the administrators of the organization the call "
+            f"runs under"
             + (f" (#{org})." if org is not None else "."))
     _exiger_patient(m, args)
     user = db.get_user(sub) or {}

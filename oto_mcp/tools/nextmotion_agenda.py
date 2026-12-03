@@ -162,10 +162,10 @@ def register(mcp: FastMCP) -> None:
         """Patient journeys of a Nextmotion clinic — for each appointment, the steps
         required and completed, visit type, room and schedule. Read only.
 
-        The patient is served by their ID ONLY — no name, email or phone; the identity
-        is served only to the org's admins, on a direct call (`nextmotion_patient`). The
-        consultation, event titles and notes are withheld; searching or sorting by
-        patient name is not offered.
+        The patient is served by id, without name, email or phone;
+        `nextmotion_patient(op="get")` shows the identity to an admin of the org calling
+        directly. The consultation, event titles and notes are withheld; searching or
+        sorting by patient name is not offered.
 
         Args:
             clinic_id: the clinic.

@@ -162,8 +162,8 @@ def register(mcp: FastMCP) -> None:
         `op`: "list" (default, `clinic_id`) | "get" (`lead_id`) | "create" (`clinic_id` +
         `data`) | "update" (`lead_id` + `data`) — `first_name`, `last_name` required;
         labels are ids from `nextmotion_setting(kind="object_label")` | "delete" |
-        "convert" (`lead_id`: becomes a patient, answered by id — the identity is
-        served only to the org's admins, on a direct call, by `nextmotion_patient`).
+        "convert" (`lead_id`: becomes a patient, answered by id; `nextmotion_patient(op="get")`
+        shows the identity).
         `data` takes the fields the Nextmotion
         spec accepts for the op; any other field is refused.
 

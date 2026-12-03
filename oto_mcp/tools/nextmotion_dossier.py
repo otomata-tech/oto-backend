@@ -175,8 +175,8 @@ def register(mcp: FastMCP) -> None:
         fields: Optional[list] = None,
     ) -> dict:
         """A patient's medical file in a Nextmotion clinic, READ ONLY — health data.
-        Served to the admins of the org only, on a direct call by a person: every read
-        is logged, one line per patient served, before the answer is returned.
+        Served to the admins of the org, on a direct call by a person; every read is
+        logged, one line per patient served.
 
         What comes out: visits (clinical notes, BoltNote answers with their questions,
         transcription of the recording), consultations, treatments (notes, zone, free
@@ -185,8 +185,8 @@ def register(mcp: FastMCP) -> None:
         sent and signed dates). Photos, recordings and documents: METADATA only
         (count, type, size, date) — never a link, a preview nor the file. An image
         pasted in a note or an answer is replaced by a marker. Each record names its
-        patient by id; the identity is read with `nextmotion_patient(op="get")`, served
-        under the same rule (the org's admins, on a direct call).
+        patient by id; the identity is read with `nextmotion_patient(op="get")`, under the
+        same rule.
 
         `op`: "visits" (default; `clinic_id` + `patient_id` and/or `visit_date`
         YYYY-MM-DD) | "visit" (`item_id`) | "consultations" (`clinic_id` +
@@ -197,8 +197,8 @@ def register(mcp: FastMCP) -> None:
         `modified_since`, ISO 8601) | "media" (`patient_id`) | "documents"
         (`patient_id`). An argument the op does not use is refused.
 
-        Do not copy what this tool returns into a document, a table, a run summary or a
-        message: answer the person, nothing else keeps it.
+        Show it to the person who asked; never copy it into a shared text (document,
+        table, email, Teams message, run summary).
 
         Args:
             op: what to read (default "visits").

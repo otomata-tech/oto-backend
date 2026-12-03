@@ -41,9 +41,7 @@ from typing import Any, Callable, Optional
 
 from .. import output_projection
 
-_WITHHELD = ("patient served by their id only, without name or contact details — their identity is "
-             "served only to the org's admins, on a direct call (nextmotion_patient); "
-             "health data and free texts removed.")
+_WITHHELD = 'patient: id; record via nextmotion_patient(op="get"); free texts removed.'
 _IDENTITE = ("patient identity only: practitioner comments, photo, GPS coordinates "
              "and medical file removed.")
 _TEXTES = "titles, notes and free texts removed."

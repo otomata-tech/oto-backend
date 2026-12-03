@@ -203,8 +203,8 @@ def register(mcp: FastMCP) -> None:
         or delete an appointment.
 
         Health data is withheld: schedule, status, visit type, room and practitioners
-        stay. The patient is served by ID ONLY — the identity is served only to the
-        org's admins, on a direct call (`nextmotion_patient`). No title, notes or anything
+        stay. The patient is served by id; `nextmotion_patient(op="get")` shows the
+        identity to an admin of the org calling directly. No title, notes or anything
         clinical.
 
         `op`:

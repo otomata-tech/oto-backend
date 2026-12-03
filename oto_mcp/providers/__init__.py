@@ -99,6 +99,10 @@ _DECLARATIONS: tuple[str, ...] = (
     # Neighbour of `pennylane`/`jefacture` (Finance): business banking, read-only —
     # wired 2026-10-29. The organization's API key, one field `login:secret-key`.
     "qonto",
+    # Neighbour of `qonto` (Finance, read only): buy now, pay later — the payments of a
+    # merchant account, by the organization's own key, served by the generic reader of
+    # its description.
+    "alma",
     "slack",
     "fullenrich",
     "waterfall_email",

@@ -101,7 +101,7 @@ def _tranche(job: dict) -> str:
     from .access import credits as budget
     from .auth import hooks as auth_hooks
     from .db import jev_jobs as db_jev
-    from .mcp_errors import McpError
+    from .mcp_errors import ErreurAmont
     from .tools import jev
     from .tools import jev_rows as jr
 
@@ -154,7 +154,7 @@ def _tranche(job: dict) -> str:
                     access.regler_echec(job["sub"], "jev_rows", trace, echec)
                 for reset, jeton in reversed(axes):
                     reset(jeton)
-    except McpError as e:
+    except ErreurAmont as e:
         erreur = _message(e)
     except Exception as e:  # noqa: BLE001 — written on the job, the loop goes on
         logger.warning("jev_jobs_worker: job #%s slice failed", jid, exc_info=True)

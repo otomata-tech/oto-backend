@@ -23,7 +23,7 @@ from .. import access, file_source, session_org
 from ..capabilities import transcription as _transcription
 from ..capabilities._types import AuthzDenied
 from ..connectors import verify as connector_verify
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 
 
 def _refus(message: str) -> McpError:
@@ -75,7 +75,7 @@ def register(mcp: FastMCP) -> None:
         except AuthzDenied as e:
             # The credential resolver's refusal is already an actionable MCP error
             # (connector to activate, quota): return it as-is, not its translation.
-            if isinstance(e.__cause__, McpError):
+            if isinstance(e.__cause__, ErreurAmont):
                 raise e.__cause__ from None
             raise _refus(str(e)) from None
         # Dropping off costs nothing: the billed duration is journaled by the worker, on

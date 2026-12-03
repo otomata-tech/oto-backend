@@ -97,7 +97,7 @@ def _host() -> str:
 
 def _client(params) -> str:
     """`nom/version` du client, d'après les params de l'`initialize`."""
-    info = getattr(params, "clientInfo", None)
+    info = getattr(params, "client_info", None)
     return f"{_clean(getattr(info, 'name', None))}/{_clean(getattr(info, 'version', None))}"
 
 
@@ -124,8 +124,8 @@ def log_initialize(context, result) -> None:
             "mcp.handshake initialize client=%s protocol_requested=%s "
             "protocol_negotiated=%s host=%s",
             _client(params),
-            _clean(getattr(params, "protocolVersion", None)),
-            _clean(getattr(result, "protocolVersion", None)),
+            _clean(getattr(params, "protocol_version", None)),
+            _clean(getattr(result, "protocol_version", None)),
             _host(),
         )
     except Exception:  # noqa: BLE001 — un journal ne casse pas un handshake

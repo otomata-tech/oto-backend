@@ -41,7 +41,7 @@ from fastmcp import FastMCP
 
 from . import nextmotion_periode as periode
 from . import nextmotion_ventilation as ventilation
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont
 from .nextmotion_entrees import (_IN_CREDIT_NOTE, _IN_INVOICE, _IN_INVOICE_VALIDATE,
                                  _IN_PAY, _IN_PAYMENT, _IN_QUOTE, _IN_QUOTE_VALIDATE)
 from .nextmotion_garde import (Kind, Write, _bad, _client, _need, _paging, _refuse_ignored,
@@ -137,7 +137,7 @@ def _practitioner(c, line: dict, cache: dict) -> dict:
     if treatment_id not in cache:
         try:
             env = _run(lambda: c.get_treatment_provider(treatment_id))
-        except McpError as e:
+        except ErreurAmont as e:
             cache[treatment_id] = {"status": "unavailable", "reason": e.error.message}
         else:
             provider = env["data"]["provider"]
@@ -166,7 +166,7 @@ def _invoice_payments(c, clinic_id: str, invoice_id: Any, cache: dict) -> tuple:
                 cache[invoice_id] = _all_pages(lambda o: c.list_payments(
                     clinic_id, invoice_id=invoice_id, limit=100, offset=o),
                     _INVOICE_PAYMENTS_MAX)
-            except McpError as e:
+            except ErreurAmont as e:
                 cache[invoice_id] = (None, e.error.message)
     return cache[invoice_id]
 

@@ -20,7 +20,7 @@ import asyncio
 from typing import Callable
 
 from fastmcp import Context, FastMCP
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS, INTERNAL_ERROR
 from oto.tools.common.errors import UpstreamHTTPError
 from oto.tools.common.host_session import SessionRejected
@@ -84,7 +84,7 @@ def _session() -> ResolvedCredential:
     call outside the event loop."""
     try:
         return access.resolve_credential("crunchbase", want="byo")
-    except McpError:
+    except ErreurAmont:
         raise _err("Crunchbase not connected. Run `crunchbase_connect_start` to "
                    "log in (once) via the Live View.")
 

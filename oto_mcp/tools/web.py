@@ -41,7 +41,7 @@ from urllib.parse import urljoin, urlsplit
 
 import requests
 from fastmcp import FastMCP
-from fastmcp.tools.tool import ToolResult
+from fastmcp.tools import ToolResult
 from fastmcp.utilities.types import Image
 from ..mcp_errors import McpError
 from mcp.types import INVALID_REQUEST, ErrorData, TextContent

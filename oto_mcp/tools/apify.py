@@ -34,7 +34,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional
 
 from fastmcp import FastMCP
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 from oto.tools.common.errors import UpstreamHTTPError
 
@@ -628,7 +628,7 @@ def _plafond_du_lancement(client: "ApifyClient", actor_id: str, max_items: Optio
         try:
             with _upstream():
                 derive = _plafond_derive(client.actor(actor_id), max_items)
-        except (McpError, requests.RequestException) as e:
+        except (ErreurAmont, requests.RequestException) as e:
             logger.warning("apify: card of %s unreadable (%s: %s), default ceiling",
                            actor_id, type(e).__name__, e)
             derive = None

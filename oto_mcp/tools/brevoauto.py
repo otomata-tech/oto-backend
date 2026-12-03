@@ -55,7 +55,7 @@ import logging
 from typing import Literal, Optional
 
 from fastmcp import Context, FastMCP
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS, INTERNAL_ERROR
 
 from .. import access, browser_session, browserbase
@@ -155,7 +155,7 @@ def _context_id() -> str:
     vault. Raises an actionable McpError if Brevo is not connected."""
     try:
         return access.resolve_credential("brevoauto", want="byo").key
-    except McpError:
+    except ErreurAmont:
         raise _err("Brevo not connected. Run `brevoauto_connect_start` to log in "
                    "(once) via the Live View.")
 

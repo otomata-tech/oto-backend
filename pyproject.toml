@@ -40,7 +40,7 @@ dependencies = [
     # qu'une clé (EC/ES384) : la panne d'authentification est LATENTE, elle part le
     # jour où le fournisseur d'identité publie une clé EdDSA. Ce plancher ne touche
     # pas `mcp`, déclarée juste en dessous.
-    "fastmcp[apps]>=3.4.7,<3.5",
+    "fastmcp[apps]>=4.2.6,<4.3",
     # `mcp` — le SDK sous fastmcp (qui l'accepte en `>=1.24,<2.0`), déclaré parce que
     # `oto_mcp/sessions_mcp.py` et `oto_mcp/borne_session.py` l'importent et
     # s'accrochent à son gestionnaire de session. 1.30.0 — plancher monté le
@@ -49,7 +49,10 @@ dependencies = [
     # 10 000 sessions → 503) sont REPRIS par nos réglages au démarrage
     # (`borne_session.plafonner`) : corps 32 MiB (au-dessus du proxy), inactivité
     # inchangée, plafond de sessions gardé. Plafond `<2.0` : 2.x est une autre API.
-    "mcp>=1.30.0,<2.0",
+    "mcp>=2.3.0,<2.4",
+    # `mcp_types` : les versions de protocole (`MODERN_PROTOCOL_VERSIONS`), paquet à part
+    # que `mcp` 2.x tire ; lu en direct par `middleware/protocole_moderne.py`.
+    "mcp-types>=2.3.0,<2.4",
     # lib connecteurs (oto.tools) — PLUS de dép à la CLI (otomata#13). PINNÉ sur un
     # tag git (≠ @main flottant) : une version déployée = une coordonnée reproductible
     # (SHA backend + ce pin). PyPI ne reçoit pas chaque merge (publish manuel, lag) →
@@ -726,6 +729,9 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
     "pytest-xdist>=3.6",  # `-n 4` en CI, docs/commands.md §Suite parallèle en CI
+    # authlib : les tests signent des jetons ES384 (`authlib.jose`). Tirée jusqu'à fastmcp 3
+    # par fastmcp lui-même, qui ne la déclare plus en 4.x : déclarée ici, où elle est lue.
+    "authlib>=1.3",
 ]
 
 [project.scripts]

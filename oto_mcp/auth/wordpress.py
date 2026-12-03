@@ -181,14 +181,14 @@ def _saved_site(sub: str) -> str:
     refusal that follows); any other refusal (several sites, access) is told as
     is, an outage bubbles up."""
     from .. import access
-    from ..mcp_errors import McpError
+    from ..mcp_errors import ErreurAmont
     try:
         return access.resolve_credential("wordpress", want="byo", sub=sub,
                                          emit_on_failure=False,
                                          check_usage=False).fields.get("site_url") or ""
     except access.CredentialUnavailable:
         return ""
-    except McpError as e:
+    except ErreurAmont as e:
         raise ConnectRefused(e.error.message) from e
 
 

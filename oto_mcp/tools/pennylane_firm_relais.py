@@ -318,7 +318,7 @@ def preparer(sub: str, org_id: Optional[int], cible: dict) -> Preparation:
     Synchrone : appelé hors boucle. Lève `Refus`."""
     from .. import access, org_suspension, roles, session_org
     from ..connectors import activation
-    from ..mcp_errors import McpError
+    from ..mcp_errors import ErreurAmont
 
     if org_id is None:
         raise Refus(403, "no_organization",
@@ -337,7 +337,7 @@ def preparer(sub: str, org_id: Optional[int], cible: dict) -> Preparation:
     epingle = session_org.set_call_org(org_id)
     try:
         rc = access.resolve_credential(socle.CONNECTOR, sub=sub)
-    except McpError as e:
+    except ErreurAmont as e:
         detail = getattr(getattr(e, "error", None), "message", None) or str(e)
         raise Refus(424, "credential_unavailable",
                     f"No firm token reachable for organization {org_id}: {detail}") from e

@@ -87,6 +87,11 @@ _MARQUEURS: tuple[tuple[str, str], ...] = (
     ("Validation error", "message_non_conforme"),
     ("Bad Request: Missing session ID", "session_absente"),
     ("Bad Request: Unsupported protocol version", "version_refusee"),
+    # `mcp` 2.x : une version inconnue de l'en-tête part sur le chemin de l'ère 2026, qui
+    # refuse une requête sans `_meta` de protocole — la version n'est plus dans le corps,
+    # elle se lit dans l'en-tête de la requête (`enregistrer(…, version=…)`).
+    ("params._meta must be an object carrying the required "
+     "'io.modelcontextprotocol/protocolVersion'", "version_refusee"),
     ("Invalid Content-Type header", "content_type_refuse"),
     ("Not Found: Session has been terminated", "session_terminee"),
     ("Not Found: Invalid or expired session ID", "session_inconnue"),
@@ -128,7 +133,7 @@ def _environnement() -> str:
     return (os.environ.get("OTO_SENTRY_ENV", "").strip().lower() or "inconnu")
 
 
-def cause_du_refus(corps: bytes) -> "tuple[str, str | None]":
+def cause_du_refus(corps: bytes, version: "str | None" = None) -> "tuple[str, str | None]":
     """Rend `(cause, détail)` à partir du corps d'une réponse de refus.
 
     Le corps arrive tronqué à `_FENETRE_CORPS`, donc son JSON est souvent illisible :
@@ -151,7 +156,7 @@ def cause_du_refus(corps: bytes) -> "tuple[str, str | None]":
     for marqueur, etiquette in _MARQUEURS:
         if message.startswith(marqueur) or marqueur in texte:
             if etiquette == "version_refusee":
-                trouve = _VERSION.search(message)
+                trouve = _VERSION.search(message) or _VERSION.search(version or "")
                 return etiquette, (trouve.group(1) if trouve else None)
             return etiquette, None
     return "autre", None
@@ -194,14 +199,15 @@ async def _emettre(ligne: dict) -> None:
                        ligne.get("tool"), exc_info=True)
 
 
-def enregistrer(statut: int, methode: str, corps: bytes) -> None:
+def enregistrer(statut: int, methode: str, corps: bytes,
+                version: "str | None" = None) -> None:
     """Compte un refus, **best-effort** et hors du chemin de réponse.
 
     L'écriture part en tâche de fond : la réponse est déjà partie au client quand
     elle s'exécute, et un échec de journalisation ne peut ni ralentir ni casser le
     transport. Hors boucle d'événements (tests), on écrit en direct — même chemin.
     """
-    cause, detail = cause_du_refus(corps)
+    cause, detail = cause_du_refus(corps, version)
     ligne = _ligne(statut, methode, cause, detail)
     try:
         boucle = asyncio.get_running_loop()
@@ -240,6 +246,8 @@ class TransportRefusalCounter:
 
         etat = {"statut": 0, "corps": b"", "compte": False}
         methode = scope.get("method") or "?"
+        version = next((v.decode("latin-1") for k, v in scope.get("headers") or ()
+                        if k.lower() == b"mcp-protocol-version"), None)
 
         async def _send(message):
             genre = message.get("type")
@@ -254,7 +262,7 @@ class TransportRefusalCounter:
                 if not message.get("more_body", False) and not etat["compte"]:
                     etat["compte"] = True
                     try:
-                        enregistrer(etat["statut"], methode, etat["corps"])
+                        enregistrer(etat["statut"], methode, etat["corps"], version)
                     except Exception:  # noqa: BLE001 — jamais au détriment de la réponse
                         logger.warning("comptage d'un refus de transport impossible",
                                        exc_info=True)

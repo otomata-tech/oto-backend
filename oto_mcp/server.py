@@ -688,7 +688,8 @@ def _build_mcp(transport: str, verifier: JWTVerifier | None = None) -> FastMCP:
     kwargs: dict = {}
     if transport in ("http", "streamable_http") and verifier is not None:
         kwargs["auth"] = _build_auth(verifier)
-    instance = FastMCP("oto", instructions=_SERVER_INSTRUCTIONS, **kwargs)
+    from .middleware.outils_d_interface import SansOutilsDInterface
+    instance = SansOutilsDInterface("oto", instructions=_SERVER_INSTRUCTIONS, **kwargs)
     # Lier l'instance pour que les handlers de capacité (guide) résolvent le
     # manifeste « referenced_tools » sans se faire passer l'instance.
     from . import tool_registry
@@ -747,6 +748,24 @@ def _build_mcp(transport: str, verifier: JWTVerifier | None = None) -> FastMCP:
     # le même appel. Il est au-dessus d'`alias` parce qu'`alias` est le premier à la
     # demander. Mesuré sur cette chaîne : 10 allers-retours PG par `tools/call` avant,
     # 0 dans la boucle après.
+    # -3. L'ère MCP 2026-07-28 reste fermée tant que l'instance ne l'ouvre pas
+    # (`OTO_MCP_PROTOCOLE_2026`) : un client récent retombe sur le handshake, comme avant
+    # FastMCP 4. LE PLUS EXTERNE : aucun autre middleware ne voit une requête refusée.
+    from .middleware.protocole_moderne import ProtocoleModerneMiddleware
+    instance.add_middleware(ProtocoleModerneMiddleware())
+
+    # -2. Une exception d'outil part en résultat `isError`, comme sous l'SDK mcp 1.x
+    # (FastMCP 4 la ferait partir en erreur JSON-RPC) : LE PLUS EXTERNE, pour que tout
+    # ce qui est au-dessous — journal, Sentry, enveloppe — voie encore l'exception.
+    from .middleware.erreur_en_resultat import ErreurEnResultatMiddleware
+    instance.add_middleware(ErreurEnResultatMiddleware())
+
+    # -1 ter. Un outil réservé à un écran d'app ne s'appelle pas par son nom simple
+    # (FastMCP 4 l'accepterait) ; l'écran l'appelle par son nom haché. Hors de la liste,
+    # il l'est déjà (`SansOutilsDInterface`).
+    from .middleware.outils_d_interface import OutilsDInterfaceMiddleware
+    instance.add_middleware(OutilsDInterfaceMiddleware())
+
     from .middleware.identity_scope import IdentityScopeMiddleware
     instance.add_middleware(IdentityScopeMiddleware())
 
@@ -1043,8 +1062,7 @@ def build_root_app(app, anon_app):
        au-dessus du compteur des refus du transport : la TAILLE DU CORPS (`borne_corps`,
        routes d'upload reconnues à leur contrat dans la table vivante de `app`), puis
        l'INACTIVITÉ des sessions MCP (`borne_session`, qui arme aussi, en application,
-       le gestionnaire de session des deux faces au démarrage, et les équipe dans tous
-       les modes : `sessions_mcp`, libération des réponses et ligne de contrôle).
+       le gestionnaire de session des deux faces au démarrage).
        Mode mesure par défaut, sous le même interrupteur que la limite de débit.
     6. **garde de déconnexion client** (#352), la couche la plus EXTERNE — entre uvicorn
        et tout le reste. Un POST `/mcp` dont le client est parti en cours de route
@@ -1077,7 +1095,7 @@ def build_root_app(app, anon_app):
                         VersionHeader(
                             ResponseCharset(
                                 subdomain_project.HostDispatch(app, anon_app)))),
-                    faces=(app, anon_app), noms_faces=("authentifiee", "anonyme")),
+                    faces=(app, anon_app)),
                 routes=routes)))
 
 
@@ -1171,6 +1189,9 @@ def main():
     # jamais lu « défaut » en silence. Cf. `access/platform_rate.verifier_reglages`.
     from .access import platform_rate
     platform_rate.verifier_reglages()
+    # Ère MCP 2026-07-28 (`OTO_MCP_PROTOCOLE_2026`) : même garde.
+    from .middleware import protocole_moderne
+    protocole_moderne.verifier_reglages()
     # Budget d'unités : même garde (`access/credits.verifier_reglages`).
     from .access import credits as budget
     budget.verifier_reglages()

@@ -33,7 +33,7 @@ from oto_mcp.middleware import un_seul_canal
 _DEBT_FILE = pathlib.Path(__file__).resolve().parent.parent / "structured_output_debt.txt"
 
 # Plafond de la dette : il ne peut que BAISSER. Mesuré le 2026-09-10 sur le montage réel.
-_PLAFOND = 120
+_PLAFOND = 113
 
 
 def _banc(fn, *, nom: str = "recherche", montage: bool = True, app: bool = False):
@@ -100,7 +100,9 @@ def test_une_enveloppe_et_un_vrai_schema_sont_gardes():
     def fiche() -> Fiche:
         return Fiche(id=1, nom="x")
 
-    assert un_seul_canal.retirer_les_schemas_vides(m) == frozenset({"liste_nue", "fiche"})
+    # FastMCP 4 n'enveloppe plus un `list` NU (aucun schéma déduit) : seul le vrai schéma
+    # reste. Un `list[dict]` garde son enveloppe, comme avant.
+    assert un_seul_canal.retirer_les_schemas_vides(m) == frozenset({"fiche"})
 
 
 def test_ce_qui_est_vide_au_sens_de_la_regle():

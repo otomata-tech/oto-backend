@@ -61,11 +61,10 @@ its write remains possible without the catalog (degraded validation, announced).
 from __future__ import annotations
 
 import logging
-import warnings
 from typing import Any, Literal, Optional
 
 from fastmcp import FastMCP
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access, apollo_receiver, output_projection, session_org
@@ -172,7 +171,7 @@ def register(mcp: FastMCP) -> None:
         and read back under the key that pays for it (`apollo_receiver.portee`)."""
         try:
             return access.resolve_credential("apollo", want="byo")
-        except McpError as e:
+        except ErreurAmont as e:
             msg = e.error.message or ""
             if "credential configured for" in msg:
                 # Only THIS generic message (total absence of a BYO credential) is
@@ -619,21 +618,18 @@ def register(mcp: FastMCP) -> None:
     # (`exclude_args`): a procedure written before this batch still passes it, and
     # refusing it ("Unexpected keyword argument") would break a reveal that worked.
     # It is IGNORED — Apollo's URL is ours — and the response says so.
-    # ⚠️ `exclude_args` has been deprecated since FastMCP 2.14; the day it disappears,
+    # FastMCP 4 removed `exclude_args`: the argument stays in the signature (so a call
+    # that still carries it validates) and is deleted from the SERVED schema after
+    # registration (`_masquer_du_schema`) — the same effect.
     # `test_apollo_receveur.py` goes red on the call that still carries it.
     _WEBHOOK_URL_RETIREE = (
         "`webhook_url` is no longer used and was ignored: oto receives Apollo's "
         "numbers itself. Collect them with apollo_reveal_phone_result.")
-    # The choice is MADE and written here: the deprecation warning, emitted on
-    # each mount, would say nothing more and would drown out the others. Filter to the WORD
-    # — any other FastMCP warning stays visible.
-    warnings.filterwarnings("ignore", message=r"The `exclude_args` parameter is deprecated",
-                            category=DeprecationWarning)
 
     def _avec_avis(out: dict, webhook_url: Optional[str]) -> dict:
         return {**out, "deprecation": _WEBHOOK_URL_RETIREE} if webhook_url else out
 
-    @mcp.tool(exclude_args=["webhook_url"])
+    @mcp.tool
     def apollo_reveal_phone(
         person_id: Optional[str] = None,
         linkedin_url: Optional[str] = None,
@@ -843,7 +839,7 @@ def register(mcp: FastMCP) -> None:
         "PERSON — set your own Apollo key. Without it, the batch still works, "
         "it simply returns the records without these reveals.")
 
-    @mcp.tool(exclude_args=["webhook_url"])
+    @mcp.tool
     def apollo_bulk_match(
         people: list[dict],
         reveal_personal_emails: bool = False,
@@ -1094,7 +1090,7 @@ def register(mcp: FastMCP) -> None:
         """
         try:
             index = _field_index(_custom_fields())
-        except McpError:
+        except ErreurAmont:
             raise
         # noqa: SILENT — the "ids not verified" warning is returned to the agent
         except Exception as e:  # noqa: BLE001 — the catalog is a CONVENIENCE, not a lock
@@ -1314,7 +1310,7 @@ def register(mcp: FastMCP) -> None:
                         for i, d in index.items()
                         if (d.get("name") or d.get("label")) == label
                         and (d.get("modality") or "contact") == modality]
-            except McpError:
+            except ErreurAmont:
                 raise
             # noqa: SILENT — the "duplicates not verified" warning is returned to the agent
             except Exception as e:  # noqa: BLE001
@@ -1808,3 +1804,24 @@ def register(mcp: FastMCP) -> None:
                 return client.get_conversations_export(export_id)
         except ValueError as e:
             raise _bad(str(e))
+
+    _masquer_du_schema(mcp, ("apollo_reveal_phone", "apollo_bulk_match"), "webhook_url")
+
+
+def _masquer_du_schema(mcp: FastMCP, outils: tuple, argument: str) -> None:
+    """Retire `argument` du schéma SERVI de chaque outil nommé, sans le retirer de sa
+    signature : un appel qui le porte encore est accepté (ce que faisait `exclude_args`,
+    retiré par FastMCP 4). Lit le magasin du fournisseur local (FastMCP 4.2, épinglé
+    `<4.3`) ; un outil absent lève, jamais un schéma laissé tel quel en silence."""
+    from fastmcp.tools import Tool
+    par_nom = {c.name: c for c in mcp.local_provider._components.values()
+               if isinstance(c, Tool)}
+    for nom in outils:
+        outil = par_nom[nom]
+        schema = dict(outil.parameters)
+        schema["properties"] = {k: v for k, v in schema.get("properties", {}).items()
+                                if k != argument}
+        if argument in schema.get("required", ()):
+            schema["required"] = [r for r in schema["required"] if r != argument]
+        object.__setattr__(outil, "parameters", schema)
+

@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastmcp import FastMCP
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 from oto.tools.common.errors import UpstreamHTTPError
 
@@ -103,7 +103,7 @@ def register(mcp: FastMCP) -> None:
         client = _client(creds)
         try:
             return fn(client, _default_workspace(creds))
-        except McpError:
+        except ErreurAmont:
             raise
         except UpstreamHTTPError as e:
             msg = str(e)

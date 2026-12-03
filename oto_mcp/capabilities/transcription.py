@@ -83,10 +83,10 @@ def deposer(sub: str, pid: int, lire: Callable[[], file_source.ResolvedFile], *,
     if not fichier.data:
         raise AuthzDenied(400, "empty_file", "Le fichier audio est vide.")
 
-    from ..mcp_errors import McpError
+    from ..mcp_errors import ErreurAmont
     try:
         rc = access.resolve_credential("transcription", want="auto", sub=sub)
-    except McpError as e:
+    except ErreurAmont as e:
         # `from e` : la face MCP rend l'erreur d'origine, déjà actionnable.
         raise AuthzDenied(400, "credential_unavailable", e.error.message) from e
     # Plateforme comme org : le chiffré est le pack JSON des trois champs, posé au format

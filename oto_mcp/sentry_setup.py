@@ -44,10 +44,19 @@ from typing import Optional
 import sentry_sdk
 from fastmcp.server.middleware import Middleware
 from sentry_sdk.integrations.logging import ignore_logger
-from sentry_sdk.integrations.mcp import MCPIntegration
+from sentry_sdk.integrations import DidNotEnable
 from starlette.concurrency import run_in_threadpool
 
 from .auth.hooks import current_client_id_from_token, current_user_sub_from_token
+
+# `MCPIntegration` du SDK se coupe (oto-backend#869, `init_sentry`). Sous mcp 2.x, le
+# module lève `DidNotEnable` à l'import (il cherche `request_ctx`, retiré par le SDK MCP) :
+# l'intégration ne peut alors pas s'activer d'elle-même, et il n'y a rien à couper.
+try:
+    from sentry_sdk.integrations.mcp import MCPIntegration
+    INTEGRATIONS_COUPEES = [MCPIntegration()]
+except DidNotEnable:
+    INTEGRATIONS_COUPEES = []
 # Classifieurs partagés (D2, #124) : source unique de la taxonomie d'exceptions,
 # consommée aussi par `ErrorEnvelopeMiddleware`. Ré-exportés ici (les tests et le
 # reste du module les référencent via `sentry_setup`).
@@ -351,7 +360,7 @@ def init_sentry() -> bool:
         # triplet d'événements par erreur (mesuré : 528/528/528, 293/293/293).
         # Coupée ici : zéro perte d'information, le middleware reste le SEUL
         # capteur, celui qui étiquette.
-        disabled_integrations=[MCPIntegration()],
+        disabled_integrations=INTEGRATIONS_COUPEES,
     )
     # oto-backend#869 — la 2ᵉ copie du triplet : la LoggingIntegration du SDK relaie
     # `logger.exception(f"Error calling tool {name!r}")` de fastmcp

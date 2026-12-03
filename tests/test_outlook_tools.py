@@ -213,7 +213,7 @@ def test_piece_jointe_image_revient_en_image_avec_lien_et_source(client, depots)
     """#1522 — une image jointe revient en bloc image MCP ; signal #1486 — avec, dans
     sa ligne de texte, le lien du fichier original et sa `source`."""
     from _pdf_texte import jpeg_minimal
-    from fastmcp.tools.tool import ToolResult
+    from fastmcp.tools import ToolResult
     from mcp.types import ImageContent
 
     jpeg = jpeg_minimal()
@@ -233,7 +233,7 @@ def test_piece_jointe_scannee_revient_en_images_avec_un_lien(client, depots):
     """Signal #1486 — un PDF scanné (pages JPEG) revient en images ET avec un lien
     téléchargeable vers le PDF original : l'agent peut le lire et le transmettre."""
     from _pdf_texte import jpeg_minimal, pdf_scanne
-    from fastmcp.tools.tool import ToolResult
+    from fastmcp.tools import ToolResult
     from mcp.types import ImageContent
 
     scan = pdf_scanne([("/DCTDecode", jpeg_minimal())] * 2)

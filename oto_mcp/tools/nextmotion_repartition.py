@@ -27,7 +27,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional
 
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont
 from .nextmotion_garde import _bad, _run
 
 MAX_ITEMS = 500
@@ -171,7 +171,7 @@ def run(targets: dict, user: str, *, clients: list, read: Callable[[Any, str], A
             if body is not None and not dry_run:
                 _run(lambda: write(c, ident, body))
                 row["written"] = True
-        except McpError as e:
+        except ErreurAmont as e:
             row["error"] = e.error.message
         return row
 

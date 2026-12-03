@@ -24,7 +24,7 @@ from fastmcp.server.context import Context
 
 from ... import geste, session_visibility, tool_registry
 from ...auth import hooks as auth_hooks
-from ...mcp_errors import McpError
+from ...mcp_errors import ErreurAmont
 from ...tools import meta
 from .._types import AuthzDenied
 from . import classement
@@ -158,7 +158,7 @@ async def executer(b: Boite, sub: str, name: str, args: dict, *, org: Optional[i
                     geste.portee(geste.AGENT, sub, geste_id or geste.nouvel_identifiant(),
                                  outil=target):
                 issue = await meta.executer_cible(tool, sub, target, target, pinned)
-    except McpError as e:
+    except ErreurAmont as e:
         return Issue(False, str(getattr(getattr(e, "error", None), "message", "") or e))
     if not issue.ok:
         return Issue(False, json.dumps({"ok": False, "error": issue.message,

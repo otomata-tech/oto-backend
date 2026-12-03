@@ -13,7 +13,12 @@ zéro perte d'information, le middleware reste le seul chemin.
 """
 from __future__ import annotations
 
-from sentry_sdk.integrations.mcp import MCPIntegration
+from sentry_sdk.integrations import DidNotEnable
+
+try:
+    from sentry_sdk.integrations.mcp import MCPIntegration
+except DidNotEnable:          # SDK MCP que l'intégration ne sait pas lire (mcp 2.x)
+    MCPIntegration = None
 
 from oto_mcp import sentry_setup
 
@@ -27,6 +32,12 @@ def test_mcp_integration_est_desactivee_a_linit(monkeypatch):
     assert sentry_setup.init_sentry() is True
 
     disabled = vus.get("disabled_integrations")
+    if MCPIntegration is None:
+        # L'intégration ne peut pas se charger, donc pas s'auto-activer : rien à couper.
+        # Le jour où un SDK Sentry la rend chargeable sous mcp 2.x, cette branche tombe
+        # et l'assertion ci-dessous redevient la garde.
+        assert disabled == []
+        return
     assert disabled and any(isinstance(i, MCPIntegration) for i in disabled), (
         "MCPIntegration doit être dans `disabled_integrations` — sinon le SDK la "
         "réactive automatiquement (mcp installé >= 1.15.0) et le triplet revient.")

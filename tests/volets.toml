@@ -139,7 +139,6 @@ chemins = [
   "oto_mcp/bornes_processus.py",
   "oto_mcp/borne_corps.py",
   "oto_mcp/borne_session.py",
-  "oto_mcp/sessions_mcp.py",
   "oto_mcp/egress.py",
   "oto_mcp/egress_transport.py",
   "oto_mcp/crypto.py",

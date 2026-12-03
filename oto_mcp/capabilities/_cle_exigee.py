@@ -116,7 +116,7 @@ def cle_partagee(org_id: int, fournisseur: str, sub: Optional[str] = None, *,
     LÈVE `CleIllisible` : la réservation rend alors le travail à la file plutôt que
     de l'arrêter sur une raison fausse."""
     from .. import access
-    from ..mcp_errors import McpError
+    from ..mcp_errors import ErreurAmont
     c = providers.connector_for_provider(fournisseur)
     if c is None or "platform" not in c.auth_modes:
         return None
@@ -129,7 +129,7 @@ def cle_partagee(org_id: int, fournisseur: str, sub: Optional[str] = None, *,
         else:
             rc = access._resolve_credential_anon(fournisseur, "auto", int(org_id),
                                                  check_usage=False)
-    except McpError:
+    except ErreurAmont:
         return None
     except Exception as e:
         logger.warning("clé partagée `%s` illisible pour l'org %s — %s", fournisseur,

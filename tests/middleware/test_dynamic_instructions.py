@@ -5,7 +5,6 @@ résolu + fiche profil + guide d'org avec variables). L'onboarding n'est plus un
 (c'est un projet, ADR 0032 §7). Style `asyncio.run` + monkeypatch des seams.
 """
 import asyncio
-import types
 
 import oto_mcp.access as access
 import oto_mcp.db as db
@@ -165,23 +164,31 @@ def _run(result, sub, monkeypatch):
     return asyncio.run(mw.DynamicInstructionsMiddleware().on_initialize(object(), call_next))
 
 
+def _resultat(instructions: str):
+    """Un vrai `InitializeResult` : le middleware en rend une copie (`model_copy`)."""
+    from mcp.types import Implementation, InitializeResult, ServerCapabilities
+    return InitializeResult(protocol_version="2025-11-25", capabilities=ServerCapabilities(),
+                            server_info=Implementation(name="oto", version="0"),
+                            instructions=instructions)
+
+
 def test_middleware_composes_session(monkeypatch):
     monkeypatch.setattr(access, "current_org", lambda sub: 7)
     monkeypatch.setattr(instr, "compose_session",
                         lambda sub, org: f"[A/C org={org}]")
-    res = types.SimpleNamespace(instructions="BASE")
+    res = _resultat("BASE")
     out = _run(res, "u1", monkeypatch)
     assert out.instructions == "[A/C org=7]"
 
 
 def test_middleware_noop_without_sub(monkeypatch):
-    res = types.SimpleNamespace(instructions="BASE")
+    res = _resultat("BASE")
     out = _run(res, None, monkeypatch)
     assert out.instructions == "BASE"
 
 
 def test_middleware_noop_when_no_instructions(monkeypatch):
-    res = types.SimpleNamespace(instructions="")
+    res = _resultat("")
     out = _run(res, "u1", monkeypatch)
     assert out.instructions == ""
 
@@ -191,7 +198,7 @@ def test_middleware_fail_open(monkeypatch):
     def boom(sub, org):
         raise RuntimeError("compose down")
     monkeypatch.setattr(instr, "compose_session", boom)
-    res = types.SimpleNamespace(instructions="BASE")
+    res = _resultat("BASE")
     out = _run(res, "u1", monkeypatch)
     assert out.instructions == "BASE"            # composition échoue → statique gardé
 

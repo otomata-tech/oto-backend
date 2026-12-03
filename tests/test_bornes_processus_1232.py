@@ -537,8 +537,8 @@ def _cycle_interne():
 
 
 def _gestionnaire_factice(**champs):
-    """Un gestionnaire de session à la forme de l'SDK 1.30 : `plafonner` le plafonne, la
-    borne l'arme, `sessions_mcp` l'équipe (dans tous les modes)."""
+    """Un gestionnaire de session à la forme de l'SDK : `plafonner` le plafonne, la
+    borne l'arme."""
     from mcp.server.transport_security import RequestBodyLimitMiddleware
 
     async def _handle_request(scope, receive, send):
@@ -594,9 +594,6 @@ async def test_en_off_l_inactivite_est_desarmee_le_reste_pose():
     assert g.session_idle_timeout is None
     assert (g.max_request_body_size, g.asgi_app.max_body_size, g.max_sessions) == (
         32 * 1024 * 1024, 32 * 1024 * 1024, 10_000)
-    from oto_mcp.sessions_mcp import _ServeurLiberateur
-    assert isinstance(g.app, _ServeurLiberateur), \
-        "la libération des sessions ne dépend pas du mode"
 
 
 @pytest.mark.asyncio
@@ -647,51 +644,6 @@ def test_armer_descend_sous_l_enveloppe_d_auth_de_la_face_authentifiee():
             return armer([app], 1800), enveloppe.app.session_manager.session_idle_timeout
 
     assert anyio.run(demarrer_puis_armer) == (1, 1800.0)
-
-
-def test_le_cycle_de_vie_equipe_la_vraie_face_et_lance_puis_arrete_la_veille():
-    """Le banc de `sessions_mcp` équipe une face à la main ; celui-ci prouve que le
-    démarrage annoncé le fait, sur une VRAIE face fastmcp, et que la ligne de contrôle
-    part et s'arrête avec le cycle de vie."""
-    import asyncio
-    from fastmcp import FastMCP
-    from oto_mcp.borne_session import BorneSession, gestionnaires
-    from oto_mcp.sessions_mcp import _ServeurLiberateur
-    face = FastMCP("banc").http_app(path="/mcp")
-    garde = BorneSession(face, faces=[face], reglages=_reglages(),
-                         noms_faces=["authentifiee"])
-    vu = {}
-
-    async def scene():
-        envoyes, file = [], [{"type": "lifespan.startup"}]
-        demarre, arreter = asyncio.Event(), asyncio.Event()
-
-        async def receive():
-            if file:
-                return file.pop(0)
-            await arreter.wait()
-            return {"type": "lifespan.shutdown"}
-
-        async def send(m):
-            envoyes.append(m["type"])
-            if m["type"] == "lifespan.startup.complete":
-                demarre.set()
-
-        cycle = asyncio.create_task(garde({"type": "lifespan"}, receive, send))
-        await demarre.wait()
-        (g,) = gestionnaires(face)
-        vu["equipe"] = isinstance(g.app, _ServeurLiberateur)
-        vu["veilles"] = [t for t in asyncio.all_tasks()
-                         if t.get_coro().__qualname__ == "veiller"]
-        arreter.set()
-        await cycle
-        return envoyes
-
-    envoyes = asyncio.run(scene())
-    assert envoyes == ["lifespan.startup.complete", "lifespan.shutdown.complete"]
-    assert vu["equipe"]
-    (veille,) = vu["veilles"]
-    assert veille.cancelled()
 
 
 def test_une_face_sans_gestionnaire_refuse_le_demarrage():

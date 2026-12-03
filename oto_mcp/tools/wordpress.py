@@ -39,7 +39,7 @@ from oto.tools.common.errors import UpstreamHTTPError
 
 from .. import access, egress, egress_transport
 from ..connectors import verify as connector_verify
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from . import wordpress_blocks
 
 if TYPE_CHECKING:
@@ -92,7 +92,7 @@ def _translate(e: Exception) -> McpError:
     from oto.tools.wordpress import (WordPressMediaFieldsError, WordPressRateLimited,
                                      WordPressRedirect)
 
-    if isinstance(e, McpError):
+    if isinstance(e, ErreurAmont):
         return e
     if isinstance(e, WordPressMediaFieldsError):
         # The media EXISTS (and it is public): sending the caller back to retry would create a duplicate.
@@ -140,7 +140,7 @@ def _translate(e: Exception) -> McpError:
 def _run(fn):
     try:
         return fn()
-    except McpError:
+    except ErreurAmont:
         raise
     except Exception as e:  # noqa: BLE001 — translated, or re-raised as is by _translate
         raise _translate(e) from e
@@ -789,7 +789,7 @@ def register(mcp: FastMCP) -> None:
                 media = _upload(c, featured_image, alt_text=featured_image_alt)
                 body["featured_media"] = media.get("id")
             post = _run(lambda: c.update(route, id, body) if id else c.create(route, body))
-        except McpError as e:
+        except ErreurAmont as e:
             # Terms and image are created BEFORE the post: a failure here leaves them
             # in place. We name them — never orphaned objects nobody knows about.
             left = []

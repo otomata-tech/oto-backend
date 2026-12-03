@@ -27,6 +27,7 @@ import re
 
 import fastmcp.server.context as _fc
 import pytest
+from fastmcp.exceptions import ToolError
 from mcp.types import INVALID_PARAMS
 
 from oto_mcp import error_taxonomy, guide_store, instructions, openapi, outils_retires, providers
@@ -247,10 +248,14 @@ def test_un_agent_heberge_lit_le_remplacant_d_un_nom_retire(op, monkeypatch):
 
     monkeypatch.setattr(outils_du_travail, "refus",
                         lambda name: f"`{name}` is not in this hosted agent's tool list.")
-    with pytest.raises(McpError) as e:
+    # Sur la pile servie, l'erreur MCP remonte en `ToolError` (résultat `isError` sur le
+    # fil, `middleware/erreur_en_resultat.py`) dont la CAUSE est l'erreur d'origine.
+    with pytest.raises(ToolError) as e:
         asyncio.run(static_mcp().call_tool("linkedin_unipile_chat", {"op": op},
                                            run_middleware=True))
-    msg = e.value.error.message
+    origine = e.value.__cause__
+    assert isinstance(origine, McpError)
+    msg = origine.error.message
     assert "tool_not_in_job" not in msg and "hosted agent" not in msg
     assert f'op={op} → `linkedin_unipile(op="{op}", …)`' in msg
-    assert e.value.error.data["oto"]["code"] == "unknown_tool"
+    assert origine.error.data["oto"]["code"] == "unknown_tool"

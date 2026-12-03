@@ -39,7 +39,7 @@ import asyncio
 import json
 
 from fastmcp.server.middleware import Middleware
-from fastmcp.tools.tool import ToolResult
+from fastmcp.tools import ToolResult
 from mcp.types import TextContent
 
 # Sous ce seuil, le résultat reste dans le contexte du modèle : rien à relire.

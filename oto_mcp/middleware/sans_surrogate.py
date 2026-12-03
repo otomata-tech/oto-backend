@@ -12,11 +12,12 @@ Deux points de passage, parce que la sérialisation casse à deux endroits :
 
 1. **Dans l'outil**, quand FastMCP convertit la valeur rendue (un dict, une liste) en
    texte (`Tool.convert_result` → `default_serializer`). C'est AVANT tout middleware :
-   aucun ne voit de résultat, seulement l'exception. Le seul crochet à cet endroit est
-   le `serializer` de l'outil, que `poser_le_serialiseur` pose sur chaque outil monté
-   (après le DERNIER montage, comme `un_seul_canal.retirer_les_schemas_vides`).
-   Le chemin heureux est INCHANGÉ à l'octet : `default_serializer` d'abord ; ce n'est
-   que s'il lève sur un surrogate que la valeur est nettoyée puis resérialisée.
+   aucun ne voit de résultat, seulement l'exception. FastMCP 4 a retiré le `serializer`
+   par outil : le crochet est désormais `convert_result` lui-même, que
+   `poser_le_serialiseur` enveloppe sur chaque outil monté (après le DERNIER montage,
+   comme `un_seul_canal.retirer_les_schemas_vides`). Le chemin heureux est INCHANGÉ à
+   l'octet : la conversion de FastMCP d'abord ; ce n'est que si elle lève sur un
+   surrogate que la valeur est nettoyée puis reconvertie.
 2. **Au transport**, quand la réponse JSON-RPC est encodée : un outil qui rend un `str`
    (le sérialiseur n'est pas appelé pour un `str`) ou un canal structuré gardé porte le
    surrogate jusque-là. `SansSurrogateMiddleware`, le plus externe de ceux qui touchent
@@ -32,11 +33,12 @@ import functools
 import logging
 from typing import Any
 
+from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
-from fastmcp.tools.base import default_serializer, resolve_serialize_by_alias
-from fastmcp.tools.tool import Tool, ToolResult
+from fastmcp.tools import Tool, ToolResult
+from fastmcp.tools.base import default_serializer
 from mcp.types import TextContent
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +83,17 @@ def sans_surrogate(valeur):
     return valeur
 
 
+def _par_alias(valeur) -> bool:
+    """Le `by_alias` effectif pour sérialiser `valeur` : la config `serialize_by_alias`
+    d'un modèle Pydantic, sinon vrai. Repris de `resolve_serialize_by_alias`, que
+    FastMCP 4 a retiré de `fastmcp.tools.base`."""
+    modele = type(valeur) if isinstance(valeur, BaseModel) else None
+    if modele is None:
+        return True
+    reglage = modele.model_config.get("serialize_by_alias")
+    return True if reglage is None else reglage
+
+
 def serialiser(data) -> str:
     """Le sérialiseur de chaque outil : `default_serializer` de FastMCP, et, s'il lève sur
     un surrogate isolé, la même sérialisation de la valeur nettoyée.
@@ -93,24 +106,47 @@ def serialiser(data) -> str:
         if _SIGNATURE not in str(e):
             raise
     jsonable = _quelconque().dump_python(
-        data, mode="json", fallback=str, by_alias=resolve_serialize_by_alias(data)
+        data, mode="json", fallback=str, by_alias=_par_alias(data)
     )
     logger.warning("résultat d'outil : surrogate isolé remplacé par U+FFFD à la sérialisation")
     return default_serializer(sans_surrogate(jsonable))
 
 
-def poser_le_serialiseur(instance) -> int:
-    """Pose `serialiser` sur chaque outil monté ; rend leur nombre.
+def _convertisseur_sans_surrogate(origine):
+    """`origine` (le `convert_result` d'un outil), qui, s'il lève sur un surrogate isolé,
+    reconvertit la même valeur nettoyée. Une autre erreur est re-levée telle quelle."""
+    @functools.wraps(origine)
+    def convertir(valeur):
+        try:
+            return origine(valeur)
+        except (ValueError, ToolError) as e:
+            # FastMCP 4 sérialise aussi un `str` contre son schéma de sortie, et rend
+            # l'échec en `ToolError` qui porte le message de Pydantic.
+            if _SIGNATURE not in str(e):
+                raise
+        jsonable = _quelconque().dump_python(
+            valeur, mode="json", fallback=str, by_alias=_par_alias(valeur)
+        )
+        logger.warning("résultat d'outil : surrogate isolé remplacé par U+FFFD à la conversion")
+        return origine(sans_surrogate(jsonable))
+    convertir.sans_surrogate = True
+    return convertir
 
-    À appeler après le DERNIER montage. On pose l'ATTRIBUT, pas le paramètre `serializer=`
-    de la création d'un outil (déprécié par FastMCP 3, qui avertirait à chaque montage).
-    ⚠️ Lit le magasin du fournisseur local (FastMCP 3.4, épinglé `<3.5`), comme
-    `un_seul_canal.retirer_les_schemas_vides`. Un outil qui porte déjà son propre
-    sérialiseur le garde."""
+
+def poser_le_serialiseur(instance) -> int:
+    """Enveloppe le `convert_result` de chaque outil monté ; rend leur nombre.
+
+    À appeler après le DERNIER montage. ⚠️ Lit le magasin du fournisseur local
+    (FastMCP 4.2, épinglé `<4.3`), comme `un_seul_canal.retirer_les_schemas_vides`.
+    L'enveloppe est posée sur l'INSTANCE (`object.__setattr__` : un `Tool` est un modèle
+    Pydantic, qui refuse un attribut hors champ) ; un outil déjà enveloppé ne l'est pas
+    deux fois."""
     poses = 0
     for composant in list(instance.local_provider._components.values()):
-        if isinstance(composant, Tool) and composant.serializer is None:
-            composant.serializer = serialiser
+        if isinstance(composant, Tool) and not getattr(
+                composant.convert_result, "sans_surrogate", False):
+            object.__setattr__(composant, "convert_result",
+                               _convertisseur_sans_surrogate(composant.convert_result))
             poses += 1
     return poses
 

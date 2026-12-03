@@ -44,7 +44,7 @@ from typing import NamedTuple, Optional
 
 import requests
 
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont
 from .. import access, credentials_store, group_store, providers, session_org
 from ..access import chain_shadow
 from ..connectors import access_levels
@@ -279,7 +279,7 @@ def app_fields(connector: str, sub: str, data_center: str = "", *,
             resolved = access.resolve_credential(
                 connector, want="byo", sub=sub, emit_on_failure=False)
         byo = resolved.fields or {}
-    except McpError:  # NOMINAL state: no credential brought at this level
+    except ErreurAmont:  # NOMINAL state: no credential brought at this level
         byo = {}
     if (byo.get("client_id") and byo.get("client_secret")
             and not _copy_of_editor_app(connector, byo)):

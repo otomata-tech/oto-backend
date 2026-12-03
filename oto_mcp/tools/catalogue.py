@@ -74,16 +74,17 @@ async def catalogue_avec_etat(ctx: Context, sub: str, prefix: str,
     Chat tool, existed (oto#170) — while the description promised "every tool".
     The state comes from the session's hiding layers, not from a rule copied here."""
     from fastmcp.server.providers.base import Provider
-    from fastmcp.server.server import _is_backend_tool
     from fastmcp.server.transforms.visibility import is_enabled
+
+    from ..middleware.outils_d_interface import outil_d_interface
     # The raw registry, minus what no model will ever see: a component
     # turned off at startup, or a tool reserved for an interface (`meta.ui.visibility
     # = ["app"]`). This is the filter of `FastMCP.list_tools` WITHOUT its session
     # part (`apply_session_transforms`) — that part is exactly what the catalogue
-    # must traverse instead of being subject to. `_is_backend_tool` is private in fastmcp:
-    # the pin is exact, and a move breaks here at first import, not silently.
+    # must traverse instead of being subject to. FastMCP 4 now LISTS app-only tools (the
+    # mcp-apps spec leaves that filter to the host), so the catalogue drops them itself.
     bruts = [t for t in await Provider.list_tools(ctx.fastmcp)
-             if is_enabled(t) and not _is_backend_tool(t)]
+             if is_enabled(t) and not outil_d_interface(t)]
     # Layers are computed on THIS raw registry, not on the session's list:
     # mid-session, an already-hidden tool is no longer in it, falls in no
     # layer, and came out `installed` — all 818 tools were (oto-backend#1112).

@@ -53,4 +53,4 @@ def documente(texte: str):
 def en_lecture(tool) -> bool:
     """Has the tool (FastMCP object) declared itself read-only?"""
     annotations = getattr(tool, "annotations", None)
-    return getattr(annotations, "readOnlyHint", None) is True
+    return getattr(annotations, "read_only_hint", None) is True

@@ -29,7 +29,7 @@ from typing import Literal, Optional, Union
 from urllib.parse import quote
 
 from fastmcp import FastMCP
-from fastmcp.tools.tool import ToolResult
+from fastmcp.tools import ToolResult
 from ..mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 

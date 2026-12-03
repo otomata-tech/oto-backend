@@ -23,7 +23,7 @@ from typing import Any, Optional
 
 from .. import deprecations, geste, outils_du_travail, redaction, session_org
 from ..datastore import via as ds_via
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont
 from ..tools import lecture as lecture_declaree
 from . import ecritures as ec
 from . import moteur
@@ -56,7 +56,7 @@ async def _executer(tool, sub: Optional[str], outil: str, arguments: dict) -> di
     gardes, son journal (`tool_calls`), sa rédaction. Un refus de garde est une réponse."""
     try:
         issue = await moteur._appeler(tool, sub, outil, dict(arguments))
-    except McpError as e:
+    except ErreurAmont as e:
         # Arguments refusés par le schéma de l'outil, garde d'activation ou de
         # suspension : rien n'a été appelé. Un outil hors de la liste du travail hébergé
         # garde son code nommé : le code de la recette doit pouvoir le distinguer.

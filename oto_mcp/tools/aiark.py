@@ -17,7 +17,7 @@ from typing import Literal, Optional
 import requests
 
 from fastmcp import FastMCP
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access, output_projection, session_org
@@ -295,7 +295,7 @@ def register(mcp: FastMCP) -> None:
         client, is_platform = _client()
         try:
             result = _appel_avec_reprise(fn, client)
-        except McpError:
+        except ErreurAmont:
             raise
         except requests.exceptions.Timeout:
             # DO NOT wrap: as is, the taxonomy returns `upstream_timeout` /

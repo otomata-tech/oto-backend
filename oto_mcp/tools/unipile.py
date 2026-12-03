@@ -27,7 +27,7 @@ from typing import Literal, Optional
 from urllib.parse import unquote, urlsplit
 
 from fastmcp import FastMCP
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INTERNAL_ERROR, INVALID_PARAMS
 
 from .. import access, db, providers, session_org, status_hints
@@ -2057,7 +2057,7 @@ def register(mcp: FastMCP) -> None:
             try:
                 page = _scrape(sub, lambda o=off: fetch(post_id, offset=o or None,
                                                         comment_id=comment_id), client)
-            except McpError as e:
+            except ErreurAmont as e:
                 data = getattr(getattr(e, "error", None), "data", None) or {}
                 if items and data.get("code") == "unipile_rate_limited":
                     stopped, next_offset = "rate_limited", off

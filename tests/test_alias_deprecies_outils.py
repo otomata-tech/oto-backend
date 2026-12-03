@@ -34,7 +34,7 @@ from _mcp_app import static_mcp as _test_mcp
 import mcp.types as mt
 import pytest
 from fastmcp.server.middleware import MiddlewareContext
-from fastmcp.tools.tool import ToolResult
+from fastmcp.tools import ToolResult
 
 from oto_mcp import deprecations, server, session_org
 from oto_mcp.middleware.alias import ToolAliasMiddleware

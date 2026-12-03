@@ -76,10 +76,6 @@ fr_stock_etablissements
 fr_stock_siege
 fr_stock_siret
 frenchtech_get_annuaire
-gocardless_creditors
-gocardless_events
-gocardless_failed
-gocardless_payments
 grain_hook
 grain_org
 grain_recording
@@ -87,7 +83,6 @@ grain_recording_file
 grain_transcript
 granola_content
 granola_webhook_endpoint
-greenhouse_users
 instagram_meta_get_recent_media
 linear_comment
 linear_cycle
@@ -109,8 +104,6 @@ pennylane_ledger_entry
 pennylane_ref
 pennylane_supplier
 pennylane_supplier_invoice
-pennylane_transactions
-pennylane_trial_balance
 planity_get_customer_receipts
 planity_get_seller_stats
 planity_list_employees

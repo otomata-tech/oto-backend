@@ -134,7 +134,10 @@ def served(monkeypatch):
 
     monkeypatch.setattr(mod.call_axes, "PROJECT", _Axis("_project"))
     monkeypatch.setattr(mod.call_axes, "ORG", _Axis("_org"))
-    mcp = FastMCP("t")
+    from oto_mcp.middleware.outils_d_interface import (OutilsDInterfaceMiddleware,
+                                                       SansOutilsDInterface)
+    mcp = SansOutilsDInterface("t")                     # ce que pose le serveur servi
+    mcp.add_middleware(OutilsDInterfaceMiddleware())
     mod.register(mcp)
     return mcp, store, pins, mod
 

@@ -15,7 +15,7 @@ import logging
 import os
 import secrets
 
-from .mcp_errors import McpError
+from .mcp_errors import ErreurAmont
 from . import access, db, unipile_binding
 from .access import CredentialUnavailable
 from . import config
@@ -213,7 +213,7 @@ async def hosted_auth_url(sub: str, channel: str = "linkedin",
     except CredentialUnavailable:
         raise ConnectRefused(404, "unipile_not_configured",
                              "Unipile is not configured (neither a BYO key nor a platform key).")
-    except McpError as e:
+    except ErreurAmont as e:
         raise ConnectRefused(400, "credential_resolution_failed", e.error.message) from e
     api_key = credential.key
     byo = credential.mode in access.BYO_MODES
@@ -486,7 +486,7 @@ def reconcile_pending(sub: str, account_id: "str | None" = None) -> dict:
     try:
         rc = access.resolve_credential("unipile", want="auto", sub=sub,
                                        emit_on_failure=False)
-    except McpError:
+    except ErreurAmont:
         return _rien("no_credential",
                      "No resolvable Unipile credential for this account: the linking "
                      "cannot be verified with the provider. The flow may have "

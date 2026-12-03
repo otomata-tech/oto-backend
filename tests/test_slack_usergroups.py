@@ -49,7 +49,7 @@ def test_le_lecteur_lit_et_l_ecrivain_ecrit(slack):
     assert en_lecture(_outil(m, "slack"))
     act = _outil(m, "slack_act")
     assert not en_lecture(act)
-    ecrits = act.annotations.model_dump(exclude_unset=True)
+    ecrits = act.annotations.model_dump(exclude_unset=True, by_alias=True)
     assert ecrits["destructiveHint"] is True and ecrits["openWorldHint"] is True
 
 

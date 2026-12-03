@@ -60,7 +60,7 @@ import logging
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Optional
 
-from .mcp_errors import McpError
+from .mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 from starlette.concurrency import run_in_threadpool
 
@@ -142,7 +142,7 @@ async def resolve_org_guarded(org: object) -> int:
             code=INVALID_PARAMS,
             message=f"Paramètre `_org`={org_id} refusé : tu n'es membre d'aucune "
                     f"org #{org_id}. Vérifie avec oto_list_orgs."))
-    except McpError:
+    except ErreurAmont:
         raise
     except Exception:
         logger.exception("garde `_org=` a levé pour sub=%s org=%s", sub, org_id)

@@ -123,9 +123,9 @@ def classer(target: str, args: dict, annotations=None) -> str:
     op = str(args.get("op") or "")
     if _SORTANTS.match(target):
         return DESTRUCTIF
-    if getattr(annotations, "destructiveHint", None) is True:
+    if getattr(annotations, "destructive_hint", None) is True:
         return DESTRUCTIF
-    if getattr(annotations, "readOnlyHint", None) is True:
+    if getattr(annotations, "read_only_hint", None) is True:
         return LECTURE
     if not op and target in OUTILS_EN_LECTURE:
         return LECTURE

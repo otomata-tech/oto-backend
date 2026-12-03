@@ -8,7 +8,7 @@ import re
 from dataclasses import replace
 from typing import Optional
 
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont
 from .etape import Step
 from .valeurs import _bad
 
@@ -44,7 +44,7 @@ def _configured_steps(ns: str) -> Optional[list[str]]:
     from .. import access
     try:
         rc = access.resolve_credential(ns, want="byo", emit_on_failure=False)
-    except McpError:
+    except ErreurAmont:
         return None  # nothing set anywhere: the default order
     return _parse_steps((rc.fields or {}).get("steps")) or None
 

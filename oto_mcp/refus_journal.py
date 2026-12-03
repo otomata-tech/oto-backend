@@ -28,7 +28,7 @@ import logging
 from typing import Optional
 
 from .error_taxonomy import _USER_INPUT_CODES, _chain, _is_user_input_error
-from .mcp_errors import McpError
+from .mcp_errors import ErreurAmont
 
 #: Le journal où fastmcp écrit « Error calling tool » (`server/server.py`).
 JOURNAL_FASTMCP = "fastmcp.server.server"
@@ -41,7 +41,7 @@ def _cause_du_refus(exc: BaseException) -> Optional[BaseException]:
     """L'exception que le refus enveloppe (`__cause__`, sinon `__context__`), s'il y en a une."""
     chaine = list(_chain(exc))
     for i, e in enumerate(chaine):
-        if isinstance(e, McpError) and getattr(e.error, "code", None) in _USER_INPUT_CODES:
+        if isinstance(e, ErreurAmont) and getattr(e.error, "code", None) in _USER_INPUT_CODES:
             return chaine[i + 1] if i + 1 < len(chaine) else None
     return None
 

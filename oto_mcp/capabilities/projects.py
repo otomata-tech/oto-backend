@@ -1362,7 +1362,7 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
                 _require(identity_ref is None, "conflicting_binding",
                          "Donne `instance_ref` OU `identity_ref`, pas les deux "
                          "(le ref d'instance porte déjà le compte).")
-                from ..mcp_errors import McpError
+                from ..mcp_errors import ErreurAmont
                 from .. import access as access_mod, instance_refs
                 try:
                     iref = instance_refs.parse_ref(inp.instance_ref)
@@ -1381,7 +1381,7 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
                          f"`{target_ref}` (le connecteur du lien).")
                 try:
                     access_mod.guard_instance_access(sub, iref)
-                except McpError as e:
+                except ErreurAmont as e:
                     _require(False, "instance_forbidden", e.error.message, 403)
                 config = dict(config or {})
                 config["instance_ref"] = inp.instance_ref

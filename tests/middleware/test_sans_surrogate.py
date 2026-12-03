@@ -19,7 +19,7 @@ import pytest
 from _mcp_app import static_mcp as _test_mcp
 
 from fastmcp import Client, FastMCP
-from fastmcp.tools.tool import Tool
+from fastmcp.tools import Tool
 from mcp.types import CallToolResult
 
 from oto_mcp.middleware import sans_surrogate
@@ -68,7 +68,8 @@ def test_sans_le_serialiseur_le_dict_fait_echouer_l_appel():
         outil.convert_result(_resultats_serper())
     assert _appel(_banc(_resultats_serper, serialiseur=False)).is_error
 
-    outil.serializer = sans_surrogate.serialiser
+    object.__setattr__(outil, "convert_result",
+                       sans_surrogate._convertisseur_sans_surrogate(outil.convert_result))
     assert FFFD in outil.convert_result(_resultats_serper()).content[0].text
 
 
@@ -106,7 +107,7 @@ def test_le_canal_structure_garde_est_nettoye():
 
 
 def test_une_erreur_nettoyee_reste_une_erreur():
-    from fastmcp.tools.tool import ToolResult
+    from fastmcp.tools import ToolResult
     from mcp.types import TextContent
     erreur = ToolResult(content=[TextContent(type="text", text="amont : " + SEUL)],
                         meta={"k": 1})
@@ -137,5 +138,6 @@ def test_chaque_outil_du_catalogue_porte_le_serialiseur():
     m = _test_mcp()
     outils = [c for c in m.local_provider._components.values() if isinstance(c, Tool)]
     assert outils
-    sans = sorted(t.name for t in outils if t.serializer is not sans_surrogate.serialiser)
-    assert not sans, f"outils sans le sérialiseur : {sans[:10]}"
+    sans = sorted(t.name for t in outils
+                  if not getattr(t.convert_result, "sans_surrogate", False))
+    assert not sans, f"outils sans la conversion sans surrogate : {sans[:10]}"

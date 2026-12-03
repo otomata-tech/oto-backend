@@ -55,7 +55,7 @@ def registre(monkeypatch):
 def _jeton(monkeypatch, kind):
     """Le jeton de la requête MCP en cours, tel que `server._verify_api_token` le pose."""
     import fastmcp.server.dependencies as deps
-    monkeypatch.setattr(deps, "get_access_token", lambda: types.SimpleNamespace(
+    monkeypatch.setattr(deps, "get_access_token", lambda: types.SimpleNamespace(subject=None, client_id=None, scopes=[], expires_at=None,
         claims={"sub": _SUB_TENANT, "token_kind": kind}))
 
 

@@ -159,7 +159,7 @@ def test_les_annotations_disent_qui_lit_et_qui_agit(par_connecteur):
         if act is not None:
             a = act.annotations
             assert a is not None and a.readOnlyHint is False, ns
-            ecrits = a.model_dump(exclude_unset=True)
+            ecrits = a.model_dump(exclude_unset=True, by_alias=True)
             assert "destructiveHint" in ecrits and "openWorldHint" in ecrits, (
                 f"`{ns}_act` : destructiveHint et openWorldHint s'ÉCRIVENT")
 
@@ -448,7 +448,7 @@ def test_une_paire_nee_avant_la_migration_a_deja_la_forme_cible(par_connecteur, 
         assert not PARAMETRES_DECLENCHEURS.match(p), (ns, p)
     a = acteur.annotations
     assert a is not None and a.readOnlyHint is False
-    assert {"destructiveHint", "openWorldHint"} <= set(a.model_dump(exclude_unset=True))
+    assert {"destructiveHint", "openWorldHint"} <= set(a.model_dump(exclude_unset=True, by_alias=True))
     assert _ops(acteur) and all(VERBES_EFFET.match(op) for op in _ops(acteur)), (
         f"{ns}_act", _ops(acteur))
 
@@ -459,6 +459,6 @@ def test_un_acteur_ne_avant_son_lecteur_a_deja_la_forme_cible(par_connecteur, ns
     assert acteur is not None, ns
     a = acteur.annotations
     assert a is not None and a.readOnlyHint is False
-    assert {"destructiveHint", "openWorldHint"} <= set(a.model_dump(exclude_unset=True))
+    assert {"destructiveHint", "openWorldHint"} <= set(a.model_dump(exclude_unset=True, by_alias=True))
     assert _ops(acteur) and all(VERBES_EFFET.match(op) for op in _ops(acteur)), (
         f"{ns}_act", _ops(acteur))

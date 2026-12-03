@@ -135,7 +135,7 @@ def test_attachment_scanned_jpeg_pdf_comes_back_as_page_images(client, monkeypat
     signée (injoignable d'un bac à sable)."""
     import base64
     from _pdf_texte import jpeg_minimal, pdf_scanne
-    from fastmcp.tools.tool import ToolResult
+    from fastmcp.tools import ToolResult
     from mcp.types import ImageContent
 
     jpeg = jpeg_minimal()

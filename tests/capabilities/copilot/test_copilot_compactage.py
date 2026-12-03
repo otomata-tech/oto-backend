@@ -91,8 +91,8 @@ def test_les_ecritures_seules_ne_liberent_rien():
 
 def test_les_annotations_declarees_classent_l_outil():
     """A connector tool is classed by what it declares, as in the loop."""
-    lit = SimpleNamespace(readOnlyHint=True, destructiveHint=None)
-    envoie = SimpleNamespace(readOnlyHint=None, destructiveHint=True)
+    lit = SimpleNamespace(read_only_hint=True, destructive_hint=None)
+    envoie = SimpleNamespace(read_only_hint=None, destructive_hint=True)
     annotations = {"crm_lire": lit, "crm_envoyer": envoie}.get
     m = [{"role": "user", "content": "q0"}]
     m += _echange(0, 30_000, nom="crm_lire")

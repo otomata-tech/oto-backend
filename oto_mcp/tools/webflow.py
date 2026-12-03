@@ -66,7 +66,7 @@ from __future__ import annotations
 from typing import Literal, Optional
 
 from fastmcp import FastMCP
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
 from oto.tools.common.errors import UpstreamHTTPError
@@ -148,7 +148,7 @@ def _run(fn):
     the caller."""
     try:
         return fn()
-    except McpError:
+    except ErreurAmont:
         raise
     except ValueError as e:
         raise _bad(str(e))

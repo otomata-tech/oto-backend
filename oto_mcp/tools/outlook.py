@@ -39,7 +39,7 @@ import os
 from typing import Literal, Optional, Union
 
 from fastmcp import FastMCP
-from fastmcp.tools.tool import ToolResult
+from fastmcp.tools import ToolResult
 
 from .. import access, file_content, file_source, output_projection
 from ._microsoft_graph import (EXCHANGE_ATTACHMENT_MAX, attachment, bad, client_for,

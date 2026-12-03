@@ -109,8 +109,11 @@ def _serveur():
         from oto_mcp.capabilities import _mcp_adapter
         from oto_mcp.capabilities.registry import CAPABILITIES
         from oto_mcp.middleware.call_context import CallContextMiddleware
+        from oto_mcp.middleware.erreur_en_resultat import ErreurEnResultatMiddleware
         from oto_mcp.tools import register_all
         m = FastMCP("t-procedure-lue")
+        # Le plus externe, comme au serveur : un refus part en résultat `isError`.
+        m.add_middleware(ErreurEnResultatMiddleware())
         register_all(m)
         _mcp_adapter.register(m, CAPABILITIES)
         m.add_middleware(CallContextMiddleware(

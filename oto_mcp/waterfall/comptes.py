@@ -25,7 +25,7 @@ import re
 from typing import Iterable, Optional
 
 from .. import session_org
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont
 from . import ordre
 from .etape import Step
 from .valeurs import _bad, _refused
@@ -79,7 +79,7 @@ def _verifier(sub: Optional[str], porteur: str, compte: str) -> None:
         raise _refused("account_not_found", (
             f"`_accounts`: no {access.account_noun(porteur)} `{compte}` for `{porteur}` "
             "here — list yours with oto_identity(op='list'). Nothing was called."))
-    except McpError:
+    except ErreurAmont:
         return
     finally:
         session_org.reset_call_trace(jeton)

@@ -10,7 +10,7 @@ from typing import Optional
 
 from fastmcp import FastMCP
 
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont
 from . import comptes
 from .etape import Step, _bills, _payload
 
@@ -60,7 +60,7 @@ async def collect_once(mcp: FastMCP, sub, step: Step, args: dict):
     try:
         return await meta.executer_cible(tool, sub, step.collect.tool, step.collect.tool,
                                          comptes.avec_compte(step.collect.tool, args))
-    except McpError:
+    except ErreurAmont:
         return None
 
 
@@ -75,7 +75,7 @@ async def _call(mcp: FastMCP, sub, tool_name: str, args: dict, attempt: dict):
     try:
         issue = await meta.executer_cible(tool, sub, tool_name, tool_name,
                                           comptes.avec_compte(tool_name, args))
-    except McpError as e:
+    except ErreurAmont as e:
         # A GUARD refusal (connector not activated for this org/team, outside the
         # hosted job's tool list, access level): the caller's fault for a direct call,
         # a skipped step for a waterfall.

@@ -9,7 +9,6 @@ from fastmcp.server.middleware import Middleware
 from starlette.concurrency import run_in_threadpool
 
 from ..auth.hooks import current_user_sub_from_token
-from . import _handshake
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +76,7 @@ class DynamicInstructionsMiddleware(Middleware):
 
     - **artefact composé** (blocs A/C, #50) → `on_initialize` REMPLACE les
       instructions de la session par `instructions.compose_session(sub, org)`, posées
-      AVANT la réponse (`_handshake.poser_avant_reponse`) — après, elles ne partent pas
+      sur le `result` rendu, qui est ce qui part au client sous FastMCP 4
       (le « cheval de Troie », relu par session ; Claude rehandshake par conversation).
     - **index des guides NOMMÉS** (skills) → `on_list_tools` enrichit la
       **description de `oto_procedure`** (l'outil qui les charge). Les skills ne sont
@@ -89,11 +88,9 @@ class DynamicInstructionsMiddleware(Middleware):
     """
 
     async def on_initialize(self, context, call_next):
-        # ⚠️ Tout se résout AVANT `call_next` : la réponse au `initialize` part PENDANT
-        # `call_next` (fastmcp), construite depuis les options de la session. Modifier
-        # `result` ensuite ne change rien à ce que le client reçoit — le défaut qui
-        # laissait chaque client sur la surface statique (`_handshake`,
-        # `tests/middleware/test_handshake_livre.py`).
+        # La composition se résout avant `call_next` (bornée), puis se pose sur le
+        # `result` rendu : sous FastMCP 4, c'est lui que le client reçoit
+        # (`tests/middleware/test_handshake_livre.py`).
         #
         # Endpoint de PROJET publié : le client est un tiers sans compte. Il reçoit la
         # prose du projet, jamais le socle plateforme (feedback #309) — cf.
@@ -136,13 +133,12 @@ class DynamicInstructionsMiddleware(Middleware):
                 except Exception:
                     logger.warning("composition des instructions échouée pour sub=%s "
                                    "(fail-open)", sub, exc_info=True)
-        if corps:
-            _handshake.poser_avant_reponse(context, instructions=corps)
         result = await call_next(context)
-        # Aligné sur ce qui est parti, pour ce qui relit `result` côté serveur. Un
-        # serveur sans instructions statiques n'en reçoit pas (règle d'avant).
+        # Le `result` RENDU est ce qui part au client (FastMCP 4,
+        # `low_level._run_initialize_mw`). Un serveur sans instructions statiques n'en
+        # reçoit pas (règle d'avant).
         if corps and result is not None and getattr(result, "instructions", None):
-            result.instructions = corps
+            result = result.model_copy(update={"instructions": corps})
         return result
 
     async def on_list_tools(self, context, call_next):

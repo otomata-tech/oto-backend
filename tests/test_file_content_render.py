@@ -110,7 +110,7 @@ def _depot_signe(monkeypatch):
 def _blocs(res):
     import base64
 
-    from fastmcp.tools.tool import ToolResult
+    from fastmcp.tools import ToolResult
     from mcp.types import ImageContent, TextContent
     assert isinstance(res, ToolResult)
     texte, *images = res.content

@@ -104,7 +104,7 @@ def emetteur_declare() -> Optional[dict]:
         # Hors requête MCP (REST, script), ou session pas encore établie.
         return None
     params = getattr(session, "client_params", None)
-    info = getattr(params, "clientInfo", None)
+    info = getattr(params, "client_info", None)
     nom = getattr(info, "name", None)
     if not nom:
         return None
@@ -582,7 +582,7 @@ class ToolCallLogger(Middleware):
         # (params sous `.params`), là où `on_call_tool` reçoit directement les params.
         # Le repli sur `msg` couvre une éventuelle normalisation amont.
         params = getattr(context.message, "params", None) or context.message
-        info = getattr(params, "clientInfo", None)
+        info = getattr(params, "client_info", None)
         row: dict[str, Any] = {
             "server": self.server,
             "kind": "protocol",
@@ -592,7 +592,7 @@ class ToolCallLogger(Middleware):
             "args": {
                 "client_name": getattr(info, "name", None),
                 "client_version": getattr(info, "version", None),
-                "protocol_version": getattr(params, "protocolVersion", None),
+                "protocol_version": getattr(params, "protocol_version", None),
             },
         }
         await self._poser_identite(row)

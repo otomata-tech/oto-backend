@@ -20,7 +20,7 @@ from typing import Literal, Optional
 
 import requests
 from fastmcp import FastMCP
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access, providers, status_hints
@@ -251,7 +251,7 @@ def _verify(fields: dict, config: dict | None = None) -> None:  # noqa: ARG001 (
         try:
             client.list_records(module, page=1, per_page=1)
             return  # real read OK → usable credential
-        except McpError:
+        except ErreurAmont:
             raise
         # noqa: SILENT — scope missing for THIS module ⇒ try the next one, verdict given at the end
         except Exception as e:  # noqa: BLE001 — the provider error IS the probe's return

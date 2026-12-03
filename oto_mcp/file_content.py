@@ -259,7 +259,7 @@ def _brut_en_texte(lien: bool, data: bytes, filename: str, mime: str, *, sub: st
 
 def _en_images(filename: str, mime: str, size: int, quoi: str, images: list,
                brut: Optional[str] = None):
-    from fastmcp.tools.tool import ToolResult
+    from fastmcp.tools import ToolResult
     from fastmcp.utilities.types import Image
     from mcp.types import TextContent
     ligne = (f"Attachment « {filename} » ({mime or 'unknown type'}, {size} bytes): "

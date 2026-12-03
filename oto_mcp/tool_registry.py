@@ -206,7 +206,7 @@ _EFFETS: dict[str, str | None] = {}
 def _effet(tool) -> str | None:
     a = getattr(tool, "annotations", None)
     lit, detruit, tiers = (getattr(a, k, None)
-                           for k in ("readOnlyHint", "destructiveHint", "openWorldHint"))
+                           for k in ("read_only_hint", "destructive_hint", "open_world_hint"))
     if lit is True:
         return "read"
     if lit is False and detruit is True and tiers is True:

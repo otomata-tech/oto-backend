@@ -32,7 +32,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access
 from ..connectors import verify as connector_verify
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 
 if TYPE_CHECKING:  # the annotation of `_client()` only — never evaluated
     from oto.tools.yousign import YousignClient
@@ -191,7 +191,7 @@ def _message(e: Exception) -> str:
     """An error's text, whether it is already a named refusal or an upstream refusal."""
     from oto.tools.common import UpstreamHTTPError
 
-    if isinstance(e, McpError):
+    if isinstance(e, ErreurAmont):
         return e.error.message
     if isinstance(e, UpstreamHTTPError):
         return refus(e)

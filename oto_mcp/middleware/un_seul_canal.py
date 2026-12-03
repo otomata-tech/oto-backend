@@ -62,7 +62,7 @@ chose — celle que la chaîne a optimisée.
 from __future__ import annotations
 
 from fastmcp.server.middleware import Middleware
-from fastmcp.tools.tool import Tool, ToolResult
+from fastmcp.tools import Tool, ToolResult
 
 from .call_context import _cible
 

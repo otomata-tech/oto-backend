@@ -392,37 +392,17 @@ gestionnaire(s) plafonné(s)` — attendu 2. En `off` ou avec `OTO_BORNE_SESSION
 l'inactivité est désarmée explicitement (l'SDK 1.30 l'armerait à 30 min) : les sessions ne
 sortent plus que par `DELETE`, et le plafond finit par se remplir. ⚠️ Depuis 1.30,
 l'inactivité part de la fin de la dernière requête en cours : un flux GET ouvert tient sa
-session. Le pic de 568 a été mesuré sous la règle de 1.28 ; après déploiement, c'est
-`ouvertes=` de la ligne de contrôle qui dit le nouveau régime.
+session. Le pic de 568 a été mesuré sous la règle de 1.28. Sous `mcp` 2.x, une requête de
+l'ère 2026-07-28 n'ouvre aucune session : ces bornes ne valent que pour le handshake.
 
-**Les sessions MCP ouvertes ne retiennent plus leur dernière réponse** (`oto_mcp/sessions_mcp.py`,
-équipé au même démarrage, dans tous les modes). Un défaut du transport Streamable HTTP de
-l'SDK `mcp` (deux en 1.28), corrigé par une enveloppe sur le serveur que chaque gestionnaire fait tourner,
-sans forker l'SDK : la tâche `message_router` du transport gardait dans ses variables locales
-le dernier message acheminé (une session arrêtée après un `tools/list` gardait ~1,3 Mo de tas
-et ~3 Mo de RSS jusqu'à la borne d'inactivité) — chaque réponse est désormais suivie d'un
-témoin minuscule, une réponse à un identifiant qu'aucune requête ne porte, que le routeur
-prend à sa place et ne livre à personne. (Une session fermée par `DELETE` restait pour
-toujours dans le gestionnaire en 1.28 et l'enveloppe la retirait ; l'SDK 1.30 la retire
-lui-même, l'enveloppe ne fait plus que compter.) Un gestionnaire qui n'a plus ces
-accroches, ou qui porte un `event_store` (il rejouerait le témoin), refuse le démarrage ; le
-démarrage journalise `sessions MCP : N gestionnaire(s) équipé(s)…` — attendu 2. Le banc
-`tests/test_sessions_mcp_liberation.py` joue le vrai SDK, avec pour chaque correctif un
-témoin qui rougit le jour où l'SDK corrige lui-même le défaut.
-
-La **ligne de contrôle**, toutes les 5 min, une par processus :
-
-```
-sessions MCP : authentifiee ouvertes=42 terminees_retenues=0 fermees_inactivite=7 fermees_delete=3 ; anonyme ouvertes=0 terminees_retenues=0 fermees_inactivite=0 fermees_delete=0 (sur 300 s)
-```
-
-`ouvertes` = sessions vivantes au gestionnaire à l'instant de la ligne ; `terminees_retenues`
-= sessions terminées encore retenues (**0 attendu** : autre chose dit qu'une fermeture
-échappe à l'enveloppe) ; `fermees_*` = fermetures depuis la ligne précédente, par la borne
-d'inactivité, ou terminées autrement (`fermees_delete` : `DELETE` du client, mais aussi une
-requête d'ouverture que l'SDK 1.30 a refusée — sans identifiant de session, seul un
-`initialize` réussi en ouvre une, et l'SDK termine les autres). Elle ne dépend pas du niveau des journaux `mcp.*`, qui disent
-la même chose session par session (`Created new transport…`, `Session … idle timeout`).
+**Les sessions MCP ouvertes ne retiennent plus leur dernière réponse.** Sous l'SDK `mcp`
+1.28–1.30, la tâche `message_router` du transport Streamable HTTP gardait dans ses variables
+locales le dernier message acheminé (une session arrêtée après un `tools/list` gardait
+~1,3 Mo de tas et ~3 Mo de RSS jusqu'à la borne d'inactivité) ; une enveloppe,
+`sessions_mcp`, la libérait et une ligne de contrôle comptait les fermetures. Sous `mcp` 2.x,
+la session est pilotée par `serve_loop` et ne retient plus rien : l'enveloppe et sa ligne de
+contrôle sont retirées. `tests/test_sessions_mcp_sans_retention.py` joue le vrai SDK et
+rougit le jour où il recommence à retenir.
 
 Pas la connexion d'un connecteur, pas le `tools/list`. (Ce paragraphe disait « uniquement
 les invocations d'outils » jusqu'au 2026-08-29 : les appels `/api/*` y sont écrits depuis

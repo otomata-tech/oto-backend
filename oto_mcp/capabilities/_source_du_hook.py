@@ -115,7 +115,7 @@ def _client(ctx: ResolvedCtx, source: str, account: Optional[str] = None) -> Any
     résolution refuse plutôt que de choisir."""
     from .. import access, session_org
     from ..auth import hooks as auth_hooks
-    from ..mcp_errors import McpError
+    from ..mcp_errors import ErreurAmont
 
     try:
         with auth_hooks.sub_override(ctx.sub):
@@ -128,7 +128,7 @@ def _client(ctx: ResolvedCtx, source: str, account: Optional[str] = None) -> Any
                 if compte is not None:
                     session_org.reset_call_account(compte)
                 session_org.reset_call_org(jeton)
-    except McpError as e:
+    except ErreurAmont as e:
         # `from e` : la face MCP rend l'erreur d'origine, déjà actionnable. Elle dit
         # `_account=` — le nom de l'axe sur les outils de connecteur ; ici c'est
         # `account` (oto_trigger est un outil du socle, sans axe compte).

@@ -43,9 +43,9 @@ on les pose explicitement depuis `bornes_processus` :
 
 Un gestionnaire qui n'a pas la forme attendue refuse le démarrage (`SdkSansBorneDeSession`).
 
-**Équipée dans tous les modes** (`sessions_mcp`, au même instant) : chaque gestionnaire à
-état libère la dernière réponse de ses sessions ouvertes ; une ligne INFO de contrôle les
-compte toutes les 5 min. Une accroche absente refuse le démarrage, comme la borne.
+Sous l'SDK `mcp` 2.x, une session ouverte ne retient plus sa dernière réponse : l'enveloppe
+qui la libérait (`sessions_mcp`) est retirée, et `tests/test_sessions_mcp_sans_retention.py`
+rougit si l'SDK recommence à la retenir.
 
 **La mesure** (toujours, sauf `off`) : ce que l'SDK n'expose pas, cette couche le voit
 (une APPROXIMATION depuis 1.30 : elle date la dernière requête, pas la fin du dernier
@@ -59,8 +59,6 @@ suivies (au-delà, la plus anciennement vue sort) ; un `DELETE` en retire une.
 """
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import logging
 import time
 from typing import Iterable
@@ -181,13 +179,11 @@ class BorneSession:
     """Middleware ASGI : mesure (et, en application, arme) la borne d'inactivité des
     sessions MCP. Cf. la docstring du module."""
 
-    def __init__(self, app, faces: Iterable = (), reglages=None, horloge=time.monotonic,
-                 noms_faces: Iterable[str] = ()):
+    def __init__(self, app, faces: Iterable = (), reglages=None, horloge=time.monotonic):
         from .subdomain_project import _client_ip
         self.app = app
         self._ip = _client_ip
         self._faces = tuple(faces)
-        self._noms_faces = tuple(noms_faces)
         self._r = reglages or bornes_processus.reglages()
         self._horloge = horloge
         self._vues: dict[bytes, float] = {}
@@ -244,14 +240,9 @@ class BorneSession:
 
     async def _cycle_de_vie(self, scope, receive, send):
         """Au démarrage annoncé : dans tous les modes, plafonne les gestionnaires de
-        session (`plafonner`) ; hors `off`, les arme ; dans tous les modes, les équipe (`sessions_mcp` : libération de la dernière réponse,
-        retrait des sessions terminées) et lance la ligne de contrôle, arrêtée avec le
-        cycle de vie."""
-        from . import sessions_mcp
-        veille = None
+        session (`plafonner`) ; hors `off`, les arme."""
 
         async def envoyer(message):
-            nonlocal veille
             if message.get("type") == "lifespan.startup.complete":
                 try:
                     plafonnes = plafonner(self._faces, self._r)
@@ -263,23 +254,12 @@ class BorneSession:
                         logger.info("borne de session MCP : %d s d'inactivité, "
                                     "%d gestionnaire(s) armé(s)",
                                     self._r.session_inactive_s, armees)
-                    equipes = sessions_mcp.equiper(self._faces, self._noms_faces)
-                except (SdkSansBorneDeSession, sessions_mcp.AccrocheSdkAbsente) as e:
+                except SdkSansBorneDeSession as e:
                     # `startup.failed` et non une exception seule : uvicorn, en
                     # `lifespan=auto`, prendrait celle-ci pour un cycle de vie absent
                     # et servirait quand même.
                     await send({"type": "lifespan.startup.failed", "message": str(e)})
                     raise
-                logger.info("sessions MCP : %d gestionnaire(s) équipé(s), ligne de "
-                            "contrôle toutes les %d s", len(equipes),
-                            sessions_mcp.INTERVALLE_VEILLE_S)
-                veille = asyncio.create_task(sessions_mcp.veiller(equipes))
             await send(message)
 
-        try:
-            await self.app(scope, receive, envoyer)
-        finally:
-            if veille is not None:
-                veille.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await veille
+        await self.app(scope, receive, envoyer)

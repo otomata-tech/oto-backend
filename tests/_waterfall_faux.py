@@ -31,7 +31,7 @@ def _servi(issue):
     de l'outil (une liste y est enveloppée en `{"result": [...]}`, comme FastMCP le
     fait). Un faux qui rendait le dict a caché que la cascade ne lisait rien en vrai."""
     from dataclasses import replace
-    from fastmcp.tools.tool import ToolResult
+    from fastmcp.tools import ToolResult
     r = issue.result
     if not issue.ok or issue.retenu or not isinstance(r, (dict, list)):
         return issue

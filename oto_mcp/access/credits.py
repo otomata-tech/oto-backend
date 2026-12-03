@@ -60,7 +60,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import bornes_processus, error_taxonomy, geste, limite_refus_top, session_org, tenancy
 from ..db import credits as db_credits
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from . import credits_modes as modes
 
 logger = logging.getLogger(__name__)
@@ -359,7 +359,7 @@ def reserver(sub: str, org: Optional[int], key_mode: str) -> None:
         if r.deja:
             raise RuntimeError(f"{c.outil}: the call {uid} already holds a reservation — "
                                "two calls under one `call_uid`")
-    except McpError:
+    except ErreurAmont:
         raise
     except Exception:
         appel["refus"] = INDISPONIBLE

@@ -95,7 +95,7 @@ from typing import Literal, Optional
 from fastmcp import FastMCP
 
 from ..connectors import verify as connector_verify
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
 from oto.tools.common.errors import UpstreamHTTPError
@@ -775,7 +775,7 @@ def _creer_par_lot(c, entity: str, items: list, group_id: Optional[str],
         try:
             kw = _vers_client(entity, _valider_creation(entity, it, group_id))
             prets.append((i, getattr(c, corps)(**kw)))
-        except McpError as e:
+        except ErreurAmont as e:
             failed.append({"index": i, "error": str(e)})
     if entity == "deal":
         appel = lambda recs: getattr(c, creer)(group_id, recs, object_type=object_type)

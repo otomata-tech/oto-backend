@@ -17,7 +17,7 @@ import types
 
 import pytest
 from fastmcp import FastMCP
-from fastmcp.tools.tool import ToolResult
+from fastmcp.tools import ToolResult
 from mcp.types import ErrorData, INVALID_PARAMS
 
 from oto_mcp import access, call_axes, outils_du_travail, redaction, run_org, verrou_org

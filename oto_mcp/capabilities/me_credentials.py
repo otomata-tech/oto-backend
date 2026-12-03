@@ -461,7 +461,7 @@ def _set_preparer(ctx: ResolvedCtx, inp: CredentialSetInput) -> _PoseCredentiell
 
 
 async def _set(ctx: ResolvedCtx, inp: CredentialSetInput) -> dict:
-    from ..mcp_errors import McpError
+    from ..mcp_errors import ErreurAmont
     from ..connectors import verify as connector_verify
 
     # Le SQL avant et après la vérification part au threadpool (le serveur est mono-loop :
@@ -472,7 +472,7 @@ async def _set(ctx: ResolvedCtx, inp: CredentialSetInput) -> dict:
     if connector_verify.supports(inp.provider) and not pending:
         try:
             await connector_verify.run(inp.provider, fields)
-        except McpError as e:
+        except ErreurAmont as e:
             raise AuthzDenied(400, "verify_failed", e.error.message)
         except Exception as e:  # noqa: BLE001 — l'échec d'auth EST le résultat
             raise AuthzDenied(400, "verify_failed", str(e))

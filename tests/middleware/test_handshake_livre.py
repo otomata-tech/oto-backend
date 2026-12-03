@@ -1,11 +1,9 @@
 """Ce que le CLIENT reçoit au `initialize` — pas ce que le middleware croit avoir posé.
 
-fastmcp laisse la session MCP RÉPONDRE au `initialize` (réponse construite depuis
-`session._init_options`) AVANT de rendre la main au middleware (`call_original_handler`,
-`fastmcp/server/low_level.py`). Modifier `result` après `call_next` ne change donc rien
-à ce qui part : le client recevait la surface STATIQUE du démarrage, jamais le socle
-composé par compte, ni celui d'un tenant, ni les readmes, ni le nom du produit dans
-`serverInfo`. Les tests unitaires de `test_dynamic_instructions.py` appellent
+Sous FastMCP 3, la session MCP répondait au `initialize` AVANT de rendre la main au
+middleware : modifier `result` après `call_next` ne changeait rien à ce qui partait, et le
+client recevait la surface STATIQUE du démarrage. Sous FastMCP 4, le `result` rendu par la
+chaîne EST la réponse ; ces tests le gardent vrai. Les tests unitaires de `test_dynamic_instructions.py` appellent
 `on_initialize` avec un `call_next` factice — ils éprouvent le middleware, pas le fil.
 
 Ici, un vrai `fastmcp.Client` se connecte à un serveur qui porte les VRAIS middlewares ;
@@ -21,7 +19,6 @@ import pytest
 from fastmcp import Client, FastMCP
 
 from oto_mcp import tool_alias
-from oto_mcp.middleware import _handshake
 from oto_mcp.middleware import alias as alias_mw
 from oto_mcp.middleware import dynamic_instructions as di
 
@@ -160,20 +157,19 @@ def test_sans_prefixe_le_nom_d_avant(seams):
 
 # ── le seam privé ────────────────────────────────────────────────────────────
 
-def test_le_seam_prive_de_fastmcp_est_toujours_la(seams):
-    """`poser_avant_reponse` écrit `session._init_options`, champ privé de la session
-    MCP que fastmcp lit pour répondre. Une montée de version qui le déplace ferait
-    retomber TOUT le monde sur le statique en silence (fail-open) : ce test le dit."""
-    vu = {}
-
+def test_le_result_rendu_est_ce_que_le_client_recoit(seams):
+    """Sous FastMCP 4, le `result` que rend `on_initialize` est ce qui part au client
+    (`low_level._run_initialize_mw`). Une montée de version qui recommencerait à
+    répondre PENDANT `call_next` ferait retomber tout le monde sur le statique en
+    silence (fail-open) : ce test le dit."""
     class Sonde(di.DynamicInstructionsMiddleware):
         async def on_initialize(self, context, call_next):
-            vu["pose"] = _handshake.poser_avant_reponse(context, instructions="SONDE")
-            return await call_next(context)
+            result = await call_next(context)
+            return result.model_copy(update={"instructions": "SONDE"})
 
     async def go():
         mcp = FastMCP("oto", instructions=STATIQUE)
         mcp.add_middleware(Sonde())
         async with Client(mcp) as c:
             return c.initialize_result
-    assert asyncio.run(go()).instructions == "SONDE" and vu["pose"] is True
+    assert asyncio.run(go()).instructions == "SONDE"

@@ -113,7 +113,7 @@ def jeton(monkeypatch):
     import fastmcp.server.dependencies as deps
 
     monkeypatch.setattr(hooks, "alias_drain_armed", lambda: True)
-    monkeypatch.setattr(deps, "get_access_token", lambda: types.SimpleNamespace(
+    monkeypatch.setattr(deps, "get_access_token", lambda: types.SimpleNamespace(subject=None, client_id=None, scopes=[], expires_at=None,
         claims={"sub": "u-mesure", "email": "m@exemple.invalid", "name": "Mesure"}))
 
 
@@ -222,7 +222,7 @@ def deux_identites(monkeypatch):
 
 def _porte(monkeypatch, sub: str) -> None:
     import fastmcp.server.dependencies as deps
-    monkeypatch.setattr(deps, "get_access_token", lambda: types.SimpleNamespace(
+    monkeypatch.setattr(deps, "get_access_token", lambda: types.SimpleNamespace(subject=None, client_id=None, scopes=[], expires_at=None,
         claims={"sub": sub, "email": f"{sub}@exemple.invalid", "name": sub}))
 
 
@@ -277,7 +277,7 @@ async def test_deux_portees_concurrentes_tiennent_chacune_leur_dictionnaire(
     vus: dict[str, dict] = {}
 
     async def servir(sub: str, canonique: str):
-        porteur.set(types.SimpleNamespace(claims={"sub": sub, "email": None, "name": None}))
+        porteur.set(types.SimpleNamespace(subject=None, client_id=None, scopes=[], expires_at=None, claims={"sub": sub, "email": None, "name": None}))
         with hooks.identity_scope():
             premier = hooks.current_user_sub_from_token()
             await asyncio.sleep(0.02)      # laisser l'autre tâche poser SA portée
@@ -326,7 +326,7 @@ async def test_deux_appels_concurrents_sur_la_chaine_servie_gardent_chacun_son_c
         return {"sub": hooks.current_user_sub_from_token()}
 
     async def appelle(jeton_sub: str):
-        porteur.set(types.SimpleNamespace(
+        porteur.set(types.SimpleNamespace(subject=None, client_id=None, scopes=[], expires_at=None,
             claims={"sub": jeton_sub, "email": None, "name": None}))
         async with Client(banc) as c:
             for _ in range(3):

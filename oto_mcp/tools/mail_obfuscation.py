@@ -291,14 +291,14 @@ def completer(res: dict, url: str, per) -> None:
     the agent reads the page, that is where it concludes."""
     if contient_adresse(" ".join(str(res.get(k) or "") for k in ("markdown", "text"))):
         return
-    from ..mcp_errors import McpError
+    from ..mcp_errors import ErreurAmont
     try:
         lu = fetch(url)
         if not lu.get("ok"):
             res["sonde_obfuscation"] = f"inconclusive ({lu.get('verdict')})"
             return
         _hors_perimetre(lu.get("final_url"), per)
-    except McpError as refus:
+    except ErreurAmont as refus:
         # The probe does NOT SERVE content: a refusal (non-public host, page
         # outside the project's URL perimeter) DISCARDS it — it does not make
         # a scrape that itself succeeded fail. The refusal is STATED in the

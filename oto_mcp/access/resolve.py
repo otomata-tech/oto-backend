@@ -21,7 +21,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
 # `links`: where to set a key ACCORDING TO THE ACCOUNT'S PRODUCT — no template, no link
@@ -75,7 +75,7 @@ def resolve_credential(provider: str, want: str = "auto",
         # checked HERE, at the single resolver, whatever path served the loan (`_account=`
         # at a team or org rung, `_instance=`, the Microsoft loan resolver).
         prets.exiger_service_prete(sub, provider, resolved)
-    except McpError:
+    except ErreurAmont:
         if emit_on_failure:
             _emit_connector_failure(provider, sub)
         raise

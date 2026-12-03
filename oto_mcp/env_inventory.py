@@ -411,6 +411,12 @@ _REGLAGES: tuple[Variable, ...] = (
              "`report` la journalise et la laisse passer, `off` le coupe. Une valeur "
              "inconnue vaut `enforce`.",
              ("oto_mcp/verrou_org.py:142",)),
+    Variable("OTO_MCP_PROTOCOLE_2026", Classe.REGLAGE, "",
+             "Ère MCP 2026-07-28 (`server/discover`, extensions Tasks et Skills), réglage "
+             "d'instance : non posé ou `off` = fermée, `server/discover` et toute requête de "
+             "cette ère répondent -32601 et un client récent se connecte par le handshake ; "
+             "`on` l'ouvre. Illisible : refus de démarrer.",
+             ("oto_mcp/middleware/protocole_moderne.py:28",)),
     Variable("OTO_ADMIN_MFA", Classe.REGLAGE, "",
              "Garde des rôles PLATEFORME (`garde_admin.py`, CASA 3.3.1), réglage "
              "d'instance : non posé = `off` (le tronc inchangé). `enforce` lit `member` "

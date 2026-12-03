@@ -18,7 +18,7 @@ seule instance servie : `main` n'est que le tronc (CI seule), un tag `vX.Y.Z` es
 
 ## Stack & environnement
 
-Python `>=3.12` · `fastmcp[apps]>=3.4.2,<3.5` (plancher ET plafond : monter de version est un acte) · `psycopg[binary]`
+Python `>=3.12` · `fastmcp[apps]>=4.2.6,<4.3` + `mcp>=2.3,<2.4` (plancher ET plafond : monter de version est un acte) · `psycopg[binary]`
 + `psycopg-pool` · JWT Logto ES384 · `oto-core[anonymize]` **pinné sur un tag git** (`pyproject.toml`).
 ⚠️ **Ce qui s'installe, c'est `uv.lock`** (versionné) : la CI fait `uv sync --frozen`, tout changement du manifeste
 — pin oto-core compris — se fait avec `uv lock` dans le même commit (`uv lock --check` en CI), et `GET /api/version` dit

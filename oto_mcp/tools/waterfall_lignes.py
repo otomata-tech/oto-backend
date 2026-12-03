@@ -40,7 +40,7 @@ from starlette.concurrency import run_in_threadpool
 from .. import geste, outils_du_travail
 from ..auth.hooks import current_user_sub_from_token
 from ..datastore import par_reference as pr
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont
 from ..waterfall import entrees, qualification
 from ..waterfall.etape import _runnable
 from ..waterfall.moteur import _limits, _run_cascade, juger_comptes
@@ -311,7 +311,7 @@ async def fill_rows(mcp: FastMCP, ns: str, *, datastore, inputs: dict, output: d
         valeurs = {k: pr.valeur(ligne, col) for k, col in colonnes.items()}
         try:
             entree = _entrees(ns, valeurs, appel)
-        except McpError:
+        except ErreurAmont:
             # The row's own value is wrong (a SIREN of 8 digits…): its verdict, so it is
             # written — never the message, which can quote the value.
             recu.echec(rid, "invalid_input")
@@ -368,7 +368,7 @@ async def fill_rows(mcp: FastMCP, ns: str, *, datastore, inputs: dict, output: d
                 out = await _run_cascade(
                     mcp, ns, kind, steps, entree, providers, False, limits, qualify,
                     deadline_at=debut + CASCADE_S, synchronous_only=True)
-            except McpError:
+            except ErreurAmont:
                 for rid in rids:
                     recu.echec(rid, "invalid_input")
                     await run_in_threadpool(pr.ecrire, lot, rid, {

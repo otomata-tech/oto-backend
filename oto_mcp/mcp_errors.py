@@ -22,9 +22,47 @@ celui qui part.
 """
 from __future__ import annotations
 
+from typing import Any
+
+from mcp.types import ErrorData
+
 try:                                  # SDK récent
-    from mcp.shared.exceptions import MCPError as McpError
+    from mcp.shared.exceptions import MCPError as _ErreurAmont
 except ImportError:                   # SDK d'avant le renommage
     from mcp.shared.exceptions import McpError    # noqa: F401
+    _ErreurAmont = McpError
 
-__all__ = ["McpError"]
+# L'erreur qui DOIT partir en erreur JSON-RPC (-32042 : le client ouvre l'URL demandée).
+from mcp.shared.exceptions import UrlElicitationRequiredError  # noqa: E402
+
+
+class McpError(_ErreurAmont):
+    """L'erreur MCP d'ici, construite comme avant : `McpError(ErrorData(...))`.
+
+    mcp 2.x a changé le constructeur (`MCPError(code, message, data)`), et le dépôt
+    construit ses erreurs ~400 fois sous l'ancienne forme. Les deux formes passent ici,
+    et l'objet EST une erreur du SDK (`.error`, `.code`, `.message`, `.data`), que le
+    transport sérialise comme la sienne.
+
+    ⚠️ `except McpError` n'attrape que NOS erreurs : une erreur levée par le SDK ou par
+    FastMCP est une `ErreurAmont`, la base. Qui doit attraper les deux écrit
+    `except ErreurAmont`.
+    """
+
+    def __init__(self, error: ErrorData | int, message: str | None = None,
+                 data: Any = None):
+        if isinstance(error, ErrorData):
+            code, message, data = error.code, error.message, error.data
+        else:
+            code = error
+        try:
+            super().__init__(code, message, data)
+        except TypeError:             # SDK d'avant : un seul argument, l'`ErrorData`
+            donnees = (ErrorData(code=code, message=message, data=data)
+                       if data is not None else ErrorData(code=code, message=message))
+            super().__init__(donnees)
+
+
+ErreurAmont = _ErreurAmont
+
+__all__ = ["McpError", "ErreurAmont", "UrlElicitationRequiredError"]

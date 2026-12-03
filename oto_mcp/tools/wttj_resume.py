@@ -112,14 +112,14 @@ def _resolve_key(sub: str, org_id: int, group_id: Optional[int]):
     those of the call that minted the link. No sealed team = the org level, forced
     (`X-Oto-Group: 0` semantics): the home team must not slip in."""
     from .. import access, session_org
-    from ..mcp_errors import McpError
+    from ..mcp_errors import ErreurAmont
 
     pin_org = session_org.set_call_org(org_id)
     pin_group = (session_org.set_call_group(group_id) if group_id is not None
                  else session_org.set_view_group(0))
     try:
         return access.resolve_credential(CONNECTOR, sub=sub)
-    except McpError as e:
+    except ErreurAmont as e:
         raise Refused(424, "credential_unavailable",
                       "No Welcome to the Jungle key is reachable any more for the "
                       "account that created this link.") from e

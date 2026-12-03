@@ -74,7 +74,7 @@ from typing import Optional
 from urllib.parse import urlencode
 
 from fastmcp import FastMCP
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS, INTERNAL_ERROR
 
 from .. import access, browserbase
@@ -129,7 +129,7 @@ def _context_id() -> str:
     vault. Raises an actionable McpError if the GED is not connected."""
     try:
         return access.resolve_credential("pennylaneged", want="byo").key
-    except McpError:
+    except ErreurAmont:
         raise _err("Pennylane GED not connected. Run `pennylaneged_connect_start` to "
                    "log in (once) to Pennylane via the Live View.")
 
@@ -175,7 +175,7 @@ async def _call_raw(app: str, path: str, method: str = "GET",
     try:
         res = await browserbase.run_page_eval(
             ctx_id, app, _FETCH_JS, {"path": path, "method": method, "body": body})
-    except McpError:
+    except ErreurAmont:
         raise
     except Exception as e:  # noqa: BLE001 — re-raised, named, just below
         # The request may have GONE OUT before the failure: on a write, saying

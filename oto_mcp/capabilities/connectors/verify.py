@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 from typing import Literal, Optional
 
-from ...mcp_errors import McpError
+from ...mcp_errors import ErreurAmont
 from pydantic import BaseModel, ConfigDict, Field
 
 from ... import access, credentials_store, providers, status_hints
@@ -260,7 +260,7 @@ async def _verify(ctx: ResolvedCtx, inp: VerifyInput) -> dict:
     # noqa: SILENT — the auth error IS the probe's result, returned to the caller
     except Exception as e:  # noqa: BLE001 — the auth error IS the result
         ok = False
-        error = e.error.message if isinstance(e, McpError) else str(e)
+        error = e.error.message if isinstance(e, ErreurAmont) else str(e)
         # Classified on what the exception CARRIES (raised type, then `status_code`), never
         # on the words of its message: a classification built on text changes meaning
         # at the first upstream reformatting, without anyone noticing.

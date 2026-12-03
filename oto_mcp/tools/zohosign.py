@@ -24,7 +24,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access, file_content, status_hints
 from ..connectors import verify as connector_verify
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from .lecture import ACTE, LECTURE
 
 if TYPE_CHECKING:  # the client is imported lazily, at call time
@@ -111,7 +111,7 @@ def _verify(fields: dict, config: dict | None = None) -> None:  # noqa: ARG001 (
     status_hints.require_complete(CONNECTOR, fields)
     try:
         _build(fields).list_requests(row_count=1)
-    except McpError:
+    except ErreurAmont:
         raise
     except Exception as e:  # noqa: BLE001 — the provider error IS the probe's return
         raise ValueError(_zoho_error_hint(e)) from None

@@ -32,7 +32,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import deprecations, outils_du_travail, redaction, session_org
 from ..datastore import par_reference as pr
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont
 from ..tool_visibility import namespace_of
 from ..tools import lecture
 from . import contrat
@@ -366,7 +366,7 @@ async def executer(corps: dict, params: dict, *, fastmcp, sub: Optional[str],
             try:
                 with sous_le_nom_d_aujourd_hui(corps["tool"]) as nom:
                     issue = await _appeler(outil, sub, nom, dict(args))
-            except McpError as e:
+            except ErreurAmont as e:
                 # Arguments refusés par le schéma de l'outil, garde d'activation : rien n'a
                 # été appelé pour cette page.
                 if fe:

@@ -44,6 +44,35 @@ import _jeton_de_suite as jeton
 from _pg_hygiene import IMAGE, Guard, docker_available, run_args, sweep_orphans
 
 
+def _client_de_test_au_handshake() -> None:
+    """Le client de test fastmcp (`fastmcp.Client`) se connecte par le HANDSHAKE
+    (`mode="legacy"`), sauf s'il demande un autre mode.
+
+    C'est ce que sert une instance par défaut : l'ère MCP 2026-07-28 y est fermée
+    (`OTO_MCP_PROTOCOLE_2026`, `middleware/protocole_moderne.py`). En HTTP, un client
+    `auto` retombe sur `initialize` à ce refus ; le transport EN MÉMOIRE des tests, lui,
+    garde la connexion sur l'ère de sa sonde et refuserait le repli. Un test de l'ère
+    2026 le dit en passant `mode="2026-07-28"`."""
+    import functools
+
+    import fastmcp
+
+    origine = fastmcp.Client.__init__
+    if getattr(origine, "au_handshake", False):
+        return
+
+    @functools.wraps(origine)
+    def init(self, *args, **kwargs):
+        kwargs.setdefault("mode", "legacy")
+        return origine(self, *args, **kwargs)
+
+    init.au_handshake = True
+    fastmcp.Client.__init__ = init
+
+
+_client_de_test_au_handshake()
+
+
 # --------------------------------------------------------------------------- #
 # Garde-fou réseau : aucune connexion sortante réelle dans la suite
 # --------------------------------------------------------------------------- #

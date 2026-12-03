@@ -35,7 +35,7 @@ import asyncio
 from urllib.parse import urlparse
 
 from fastmcp import Context, FastMCP
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS, INTERNAL_ERROR
 
 from .. import access, browser_session, browserbase, url_perimeter
@@ -80,7 +80,7 @@ def _context_id(site: str) -> str:
     site — reading the wrong session would leak between sites)."""
     try:
         return access.resolve_credential(_CONNECTOR, want="byo", account=site).key
-    except McpError:
+    except ErreurAmont:
         raise _err(f"`{site}` is not connected. Run `browser_connect_start(\"https://{site}/\")` "
                    "to log in once (session remembered afterwards).")
 

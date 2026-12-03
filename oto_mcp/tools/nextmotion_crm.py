@@ -163,7 +163,7 @@ def register(mcp: FastMCP) -> None:
         `data`) | "update" (`lead_id` + `data`) — `first_name`, `last_name` required;
         labels are ids from `nextmotion_setting(kind="object_label")` | "delete" |
         "convert" (`lead_id`: becomes a patient, answered by id; `nextmotion_patient(op="get")`
-        shows the identity).
+        shows the identity to an admin of the org calling directly).
         `data` takes the fields the Nextmotion
         spec accepts for the op; any other field is refused.
 

@@ -41,7 +41,8 @@ from typing import Any, Callable, Optional
 
 from .. import output_projection
 
-_WITHHELD = 'patient: id; record via nextmotion_patient(op="get"); free texts removed.'
+_WITHHELD = ('patient: id; identity via nextmotion_patient(op="get") (org admins, direct '
+             'call); free texts removed.')
 _IDENTITE = ("patient identity only: practitioner comments, photo, GPS coordinates "
              "and medical file removed.")
 _TEXTES = "titles, notes and free texts removed."

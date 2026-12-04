@@ -109,6 +109,17 @@ du prêteur exceptée ; l'écho dit `lent_by` et `lent_via_org`.
 `_account=` ; une équipe qui a son propre compte ET un prêt sert désormais le sien, au lieu
 d'un refus d'ambiguïté.
 
+**Ce que voit l'emprunteur** (décision du 03/12/2026, oto-backend#2110) : un prêt ne parle
+jamais pour sa carte. Toute liste de comptes servie à une personne (identités d'une carte,
+`microsoft_accounts`) met **ses comptes d'abord, son défaut en tête**, puis ceux de son
+équipe et de son org, et **les prêts en dernier**, marqués de leur prêteur (`granted` +
+`owner`, `lent_by`) — `prets.ordre_d_affichage`. L'état et l'indice d'une carte ne comptent
+que les comptes qui servent sans désignation (`prets.sert_sans_nom`) : un prêt seul ne relie
+pas la carte (l'indice dit de brancher son compte, et que des prêts servent sur demande) ;
+un prêt dont la connexion est tombée n'alerte pas l'emprunteur — sa ligne garde
+`reauth_required` et nomme son prêteur, à qui revient la reconnexion, que sa propre carte
+lui signale.
+
 ## Invariants
 
 - **On ne prête que sa propre ligne de coffre**, dans l'org courante (`SUB_ONLY`). Un

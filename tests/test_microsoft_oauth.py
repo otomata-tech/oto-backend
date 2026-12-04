@@ -1134,7 +1134,7 @@ def test_un_pret_deja_enregistre_sert_l_emprunteuse_sur_outlook(pret):
         jane(pret.auth.access_token_for, "quelqu-un-d-autre", "outlook")
 
 
-def test_le_compte_prete_apparait_marque_et_relie_la_carte(pret, monkeypatch):
+def test_le_compte_prete_apparait_marque_sans_relier_la_carte(pret, monkeypatch):
     from fastmcp import FastMCP
 
     from oto_mcp import access, connectors
@@ -1149,7 +1149,8 @@ def test_le_compte_prete_apparait_marque_et_relie_la_carte(pret, monkeypatch):
     assert ident["granted"] is True and ident["is_default"] is False
     assert ident["owner"] == {"sub": PRETEUSE, "email": "preteuse@contoso.example",
                               "org": ORG}
-    assert connectors.link.state("outlook", EMPRUNTEUSE).linked is True
+    # Un prêt seul ne relie pas la carte : il ne sert que nommé (#2110).
+    assert connectors.link.state("outlook", EMPRUNTEUSE).linked is False
     monkeypatch.setattr(access, "current_user_sub_or_raise", lambda: EMPRUNTEUSE)
     m = FastMCP("t")
     outils.register(m)

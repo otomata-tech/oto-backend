@@ -1053,9 +1053,10 @@ def avec_noms(comptes: list[dict]) -> list[dict]:
 
 
 def accounts_for(sub: str, service: Optional[str] = None) -> list[dict]:
-    """The Microsoft accounts of the person in their context org, then those of her team
-    and org (`shared`, `shared_accounts`), then those LENT to her (`lent_by`,
-    `lent_accounts`) — ALL of them for the account, those that AUTHORIZED `service` for a
+    """The Microsoft accounts of the person in their context org (her default first), then
+    those of her team and org (`shared`, `shared_accounts`), then those LENT to her
+    (`lent_by`, `lent_accounts`) — the order of `access.ordre_d_affichage`, whatever the
+    vault's — ALL of them for the account, those that AUTHORIZED `service` for a
     service's card. Vault rows (`account`, `meta`, `set_at`), no secret. A name appears
     once, at the nearest level: the one a call naming it resolves."""
     from .. import access  # lazy
@@ -1067,10 +1068,23 @@ def accounts_for(sub: str, service: Optional[str] = None) -> list[dict]:
         if c["account"] not in vus:
             vus.add(c["account"])
             comptes.append(c)
+    return _du_service(sorted(comptes, key=access.ordre_d_affichage), service)
+
+
+def _du_service(comptes: list[dict], service: Optional[str]) -> list[dict]:
+    """Those that AUTHORIZED `service` (all of them for the account, `None`)."""
     if service is None:
         return comptes
     return [c for c in comptes
             if service in services_granted((c.get("meta") or {}).get("scopes"))]
+
+
+def _qui_servent(comptes: list[dict]) -> list[dict]:
+    """Those that serve the person without being named: hers, her team's, her org's —
+    never a loan (`access.sert_sans_nom`). The only ones a card's state and hint count:
+    a loan alone does not link the card, a lapsed loan is its lender's to reconnect."""
+    from .. import access  # lazy
+    return [c for c in comptes if access.sert_sans_nom(c)]
 
 
 def _morts(comptes: list[dict]) -> list[dict]:
@@ -1079,10 +1093,11 @@ def _morts(comptes: list[dict]) -> list[dict]:
 
 
 def _link_state_for(service: Optional[str]):
-    """Linked as soon as there is one account (that authorized the service, for a
-    service's card); "needs reconnecting" if one of them does, naming it."""
+    """Linked as soon as there is one account that serves the person without being named
+    (that authorized the service, for a service's card); "needs reconnecting" if one of
+    them does, naming it. A loan counts for neither (`_qui_servent`)."""
     def read(sub: str) -> connector_link.LinkState:
-        comptes = accounts_for(sub, service)
+        comptes = _qui_servent(accounts_for(sub, service))
         if not comptes:
             return connector_link.LinkState(linked=False)
         morts = _morts(comptes)
@@ -1099,14 +1114,21 @@ def _link_state_for(service: Optional[str]):
 def _etape_manquante_for(service: Optional[str]):
     """What remains to be done — and by WHOM. Without application coordinates, it is
     not for the person to click "Sign in" in a loop. A dead account among several is
-    named: the others keep serving."""
+    named: the others keep serving. Only the accounts that serve the person without a
+    name count (`_qui_servent`): with loans alone, she is to connect her own and told
+    that the loans serve on request; a lapsed loan is its lender's to reconnect."""
     def hint(sub: str, org, group, entry: dict) -> Optional[str]:
         del org, group, entry
         if coordonnees_manquantes():
             return "Microsoft app to be configured by the operator"
-        if not accounts_for(sub):
-            return "Sign in with Microsoft"
-        comptes = accounts_for(sub, service)
+        tous = accounts_for(sub)
+        servants = _qui_servent(tous)
+        if not servants:
+            pretes = len(_du_service(tous, service))
+            return "Sign in with Microsoft" + (
+                f" — {pretes} account{'s' if pretes > 1 else ''} lent to you, used only "
+                "when a call names it (`_account=`)" if pretes else "")
+        comptes = _du_service(servants, service)
         if not comptes:
             return f"Authorize {SERVICE_LABELS[service]}"
         morts = _morts(comptes)

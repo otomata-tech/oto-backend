@@ -23,6 +23,7 @@ import logging
 from typing import Any, Optional
 
 from ._conn import _connect
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ def enregistrer_elargissement(
             return int(row["id"]) if row else None
     except Exception as e:                                  # noqa: BLE001
         logger.warning("portee: enregistrement impossible (%s %s) : %s",
-                       ressource_type, ressource_id, e)
+                       ressource_type, ressource_id, type_de(e))
         return None
 
 

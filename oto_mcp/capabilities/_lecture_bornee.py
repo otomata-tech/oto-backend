@@ -25,6 +25,7 @@ import logging
 
 from ..db import journal_jour, lecture_bornee
 from ._types import AuthzDenied
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,6 @@ def bornee(handler):
         except lecture_bornee.LectureTropLongue as e:
             raise AuthzDenied(STATUT, CODE, str(e)) from e
         except journal_jour.AgregatIncomplet as e:
-            logger.error("totaux du journal incomplets : %s", e)
+            logger.error("totaux du journal incomplets : %s", type_de(e))
             raise AuthzDenied(STATUT, CODE_INCOMPLET, str(e)) from e
     return _borne

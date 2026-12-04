@@ -36,6 +36,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import db, media_store, transcript
 from .crypto import decrypt as _decrypt
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -208,7 +209,7 @@ def _transcribe_batch() -> int:
     try:
         _transcribe_one(job)
     except Exception as e:  # noqa: BLE001 — ceinture : la boucle survit quoi qu'il arrive
-        logger.warning("transcription_worker: travail #%s explosé : %s", job.get("id"), e)
+        logger.warning("transcription_worker: travail #%s explosé : %s", job.get("id"), type_de(e))
         try:
             db.mark_transcription_job_failed(int(job["id"]), error=f"échec interne ({type(e).__name__}).")
         except Exception:  # noqa: SILENT — la base est injoignable, déjà journalisé au-dessus
@@ -227,7 +228,7 @@ async def _ouvrier(numero: int, interval: int) -> None:
             if traites:
                 logger.info("transcription_worker[%d]: %d travail traité.", numero, traites)
         except Exception as e:  # noqa: BLE001 — un tour raté ne tue pas la voie
-            logger.warning("transcription_worker[%d]: tour en échec : %s", numero, e)
+            logger.warning("transcription_worker[%d]: tour en échec : %s", numero, type_de(e))
         if not traites:
             await asyncio.sleep(interval)
 
@@ -241,7 +242,7 @@ async def _menage(interval: int = _MENAGE_S) -> None:
             if n:
                 logger.warning("transcription_worker: %d travail(aux) orphelin(s) clos.", n)
         except Exception as e:  # noqa: BLE001 — le ménage raté ne tue pas la file
-            logger.warning("transcription_worker: ménage en échec : %s", e)
+            logger.warning("transcription_worker: ménage en échec : %s", type_de(e))
         await asyncio.sleep(interval)
 
 

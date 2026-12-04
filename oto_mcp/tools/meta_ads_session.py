@@ -22,6 +22,7 @@ from ..auth import meta_ads as ads_auth
 from ..auth.meta_ads import CONNECTOR, _coeur, _ctx_org, _row, _scope
 from ..connectors import health as connector_health
 from ..mcp_errors import McpError
+from ..journal_erreurs import type_de
 
 if TYPE_CHECKING:  # the annotation only — never evaluated at runtime
     from oto.tools.meta_ads import MetaAdsClient
@@ -123,4 +124,4 @@ def avertir_au_demarrage() -> None:
     except RuntimeError as e:
         logger.warning(
             "meta_ads: connector mounted but the core is not installed — the "
-            "`meta_ads_*` tools will refuse, saying so. Detail: %s", e)
+            "`meta_ads_*` tools will refuse, saying so. Detail: %s", type_de(e))

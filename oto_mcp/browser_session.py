@@ -44,6 +44,7 @@ from oto.tools.common.browser_session import (  # noqa: F401 — réexportés
 )
 
 from . import browserbase, db
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +180,7 @@ async def sonder(connector: str, context_id: str, account: str = "") -> "Verdict
             # Mais elle se JOURNALISE : une session non refermée sur le contexte d'un
             # tiers est précisément ce qu'on s'interdit de laisser derrière soi.
             logger.error("sonde %s : session %s non refermée : %s",
-                         connector, sess.get("id"), e)
+                         connector, sess.get("id"), type_de(e))
 
 
 def _prune(now: float) -> None:
@@ -243,7 +244,7 @@ cf. `browserbase.LIVE_VIEW_VIEWPORT`). La session émise est LIÉE à `sub` (con
                 logger.warning("browserbase navigate to login failed for %s", connector)
         live = browserbase.live_view_url(sess["id"])
     except browserbase.BrowserbaseError as e:
-        logger.warning("browserbase start failed: %s", e)
+        logger.warning("browserbase start failed: %s", type_de(e))
         raise SessionError("connexion au navigateur distant impossible — réessaie.")
     now = time.monotonic()
     _prune(now)
@@ -356,7 +357,7 @@ async def finalize(sub: str, connector: str, context_id: str, session_id: str,
             # La sonde est aveugle — pas l'utilisateur délogué. Bloquer ici rendrait le
             # connecteur inconnectable pour tout le monde (2026-09-03). On persiste, et
             # on remonte l'anomalie au lieu de la taire.
-            logger.error("session verify inconclusive for %s: %s", connector, e)
+            logger.error("session verify inconclusive for %s: %s", connector, type_de(e))
             verdict = Verdict(True, PROBE_UNAVAILABLE, str(e), retry=False)
             warning = str(e)
         except Exception:  # noqa: BLE001 — détail loggué, jamais renvoyé (peut porter l'apiKey)
@@ -401,7 +402,7 @@ async def _finish(finish: Finish, sub: str, connector: str, context_id: str,
     try:
         verdict = await asyncio.to_thread(finish, run, context_id, on_jar)
     except ProbeUnavailable as e:
-        logger.error("session verify inconclusive for %s: %s", connector, e)
+        logger.error("session verify inconclusive for %s: %s", connector, type_de(e))
         return FinalizeResult(False, PROBE_UNAVAILABLE, _SONDE_MUETTE.format(e=e),
                               retry=False)
     except SessionError:

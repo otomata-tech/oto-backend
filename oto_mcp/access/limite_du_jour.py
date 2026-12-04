@@ -64,6 +64,7 @@ from .. import limite_refus_top
 from ..db import spend_blocks
 from . import credits, quotas
 from ..mcp_errors import McpError
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -118,7 +119,7 @@ def _liste() -> dict:
             logger.warning("limites du jour : liste des blocages illisible, %s — %s",
                            "dernière liste servie" if _cache["lue"] else
                            "appels payants REFUSÉS (aucune liste lue depuis le démarrage)",
-                           e)
+                           type_de(e))
             _signaler_illisible(e)
             _cache["lu_a"] = time.monotonic() - TTL_S + RETRY_S
             return _cache["par_org"]

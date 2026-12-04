@@ -56,6 +56,7 @@ from __future__ import annotations
 import logging
 
 from .error_taxonomy import _is_client_disconnect
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -152,4 +153,4 @@ class ClientDisconnectGuard:
                             "headers": [(b"content-length", b"0")]})
             await send({"type": "http.response.body", "body": b"", "more_body": False})
         except Exception as e:                            # noqa: BLE001
-            logger.debug("clôture de réponse impossible (connexion déjà morte) : %s", e)
+            logger.debug("clôture de réponse impossible (connexion déjà morte) : %s", type_de(e))

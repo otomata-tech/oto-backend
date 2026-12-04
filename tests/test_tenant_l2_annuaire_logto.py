@@ -177,4 +177,4 @@ def test_reconcile_ignore_un_compte_dun_tenant_tiers(registre_avec_un_tiers,
     # un tenant dont nous hébergeons l'annuaire peut en déclarer un (oto-backend#909). Ce qui reste fermé, c'est le ROUTAGE d'un acte visant un
     # utilisateur — décision que personne n'a prise.
     assert "ignorée" in caplog.text and "partenaire" in caplog.text
-    assert "aucun acte de management visant un UTILISATEUR" in caplog.text
+    assert "ForeignTenantDirectory" in caplog.text

@@ -24,6 +24,7 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.server.transforms.visibility import disable_components
 
 from . import subdomain_project
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +93,7 @@ class AnonymousVisibilityMiddleware(Middleware):
             all_names = {t.name for t in all_tools}
             _ALL_NAMES_CACHE.update(all_names)
         except Exception as e:  # noqa: BLE001
-            logger.warning("anon visibility: list_tools failed (fail-closed via cache): %s", e)
+            logger.warning("anon visibility: list_tools failed (fail-closed via cache): %s", type_de(e))
             all_names = set(_ALL_NAMES_CACHE)
         to_hide = all_names - set(allow)
         if to_hide:

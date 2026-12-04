@@ -32,6 +32,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 from .. import credentials_store, db, group_store, org_store, providers
 from ..auth.hooks import current_user_sub_from_token
 from . import cascade, scope
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ def _instance_side_shares_safe(entity_type: str, entity_id: str, provider: str,
         _, side = credentials_store.get_instance_sharing(entity_type, entity_id, provider, account)
         return side
     except Exception as e:
-        logger.warning("instance_sharing fail-safe %s:%s/%s: %s", entity_type, entity_id, provider, e)
+        logger.warning("instance_sharing fail-safe %s:%s/%s: %s", entity_type, entity_id, provider, type_de(e))
         return []
 
 

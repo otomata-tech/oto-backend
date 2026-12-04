@@ -61,6 +61,7 @@ from .. import browser_session, credentials_store, db
 from ._authz import PLATFORM_ADMIN
 from ._types import AuthzDenied, Capability, ResolvedCtx, RestBinding
 from .registry import CAPABILITIES
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +136,7 @@ async def _instance_health(ctx: ResolvedCtx, inp: InstanceHealthInput) -> dict:
     except browser_session.ProbeUnavailable as e:
         # « Je ne sais pas » — surtout pas « pas connecté ». C'est la distinction qui a
         # coûté une matinée le 2026-09-03 quand elle n'existait pas.
-        logger.warning("sonde #%s (%s) sans verdict : %s", inp.instance_id, connector, e)
+        logger.warning("sonde #%s (%s) sans verdict : %s", inp.instance_id, connector, type_de(e))
         return {**base, "connected": None, "reason": "probe_unavailable",
                 "detail": str(e), "retry": False}
     except browser_session.SessionError as e:

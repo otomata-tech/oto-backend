@@ -15,6 +15,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Iterator, Optional
 
 import psycopg
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -1048,7 +1049,7 @@ def reconcile_tenant_migration(new_sub: str, email_hint: Optional[str] = None) -
             # que nous n'administrons pas. Rien à réconcilier ici — et on le dit en
             # une ligne (sans traceback) plutôt qu'à chaque requête de l'user, ce
             # chemin étant sur le trajet chaud d'`upsert_user`.
-            logger.warning("reconcile_tenant_migration ignorée pour %s : %s", new_sub, e)
+            logger.warning("reconcile_tenant_migration ignorée pour %s : %s", new_sub, type_de(e))
             return False
         if not email:
             return False

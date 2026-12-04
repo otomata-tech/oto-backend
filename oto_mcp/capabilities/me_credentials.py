@@ -24,6 +24,7 @@ query string et les paramètres de chemin.
 from __future__ import annotations
 
 import logging
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -567,7 +568,7 @@ def _clear(ctx: ResolvedCtx, inp: CredentialClearInput) -> dict:
             # noqa: SILENT — l'avertissement est un service rendu, pas une garde : son
             # échec n'a pas à faire échouer un retrait légitime, déjà effectué.
             logger.warning("retrait %s : dépendances de déclencheurs illisibles (%s)",
-                           inp.provider, e)
+                           inp.provider, type_de(e))
     return out
 
 

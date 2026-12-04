@@ -7,6 +7,7 @@ whole server).
 from __future__ import annotations
 
 from fastmcp import FastMCP
+from ..journal_erreurs import type_de
 
 
 def register_all(mcp: FastMCP) -> None:
@@ -113,7 +114,7 @@ def register_all(mcp: FastMCP) -> None:
                 mod = __import__(f"oto_mcp.tools.{mod_name}", fromlist=[mod_name])
                 mod.register(mcp)
             except Exception as e:
-                log.warning("%s tools disabled: %s", mod_name, e)
+                log.warning("%s tools disabled: %s", mod_name, type_de(e))
 
     # Described connectors (`providers._model._decrit`, decided 05/11/2026): no
     # `tools/<name>.py`, the GENERIC READER mounts their pair from the description.

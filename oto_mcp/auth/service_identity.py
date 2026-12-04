@@ -33,6 +33,7 @@ from fastmcp.server.auth.providers.jwt import JWTVerifier
 
 from .. import tenancy
 from ..config import public_base_url, require_env
+from ..journal_erreurs import type_de
 
 # Le catalogue FERMÉ des rôles de service. Un rôle est une permission de la
 # ressource des services, accordée au client machine par l'annuaire.
@@ -133,7 +134,7 @@ def orgs_liees(client_id: str) -> frozenset[int]:
         return frozenset(orgs)
     except ValueError as e:
         logger.error("%s illisible (%s) : aucune org liée au client %s",
-                     ENV_ORGS_READ_AUDIT, e, client_id)
+                     ENV_ORGS_READ_AUDIT, type_de(e), client_id)
         return frozenset()
 
 

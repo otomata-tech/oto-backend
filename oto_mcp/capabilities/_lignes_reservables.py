@@ -50,6 +50,7 @@ from typing import Callable, Optional
 
 from .. import db
 from ..datastore.file_de_travail import perimetre_de_reservation
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -309,7 +310,7 @@ def _calculer(candidates: list[tuple[dict, str]], comptes: dict[int, Optional[in
         except Exception as e:  # noqa: BLE001 — une campagne illisible ne prive pas les autres
             if _echec(fid, sig, e, maintenant):
                 logger.warning("campagne %s non servie : ses lignes réservables ne se "
-                               "comptent pas (%s)", fid, e, exc_info=True)
+                               "comptent pas (%s)", fid, type_de(e), exc_info=True)
             continue
         par_tableau.setdefault(int(t["id"]), {})[fid] = clauses
     for ns_id, perimetres in par_tableau.items():
@@ -319,7 +320,7 @@ def _calculer(candidates: list[tuple[dict, str]], comptes: dict[int, Optional[in
             for fid in perimetres:
                 if _echec(fid, signatures[fid], e, maintenant):
                     logger.warning("campagne %s non servie : le comptage du tableau %s a "
-                                   "échoué (%s)", fid, ns_id, e, exc_info=True)
+                                   "échoué (%s)", fid, ns_id, type_de(e), exc_info=True)
             continue
         for fid, n in lus.items():
             comptes[fid] = n

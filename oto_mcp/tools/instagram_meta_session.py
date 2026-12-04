@@ -36,6 +36,7 @@ from ..auth import instagram_meta as ig_auth
 from ..auth.instagram_meta import CONNECTOR, _coeur, _ctx_org, _row, _scope
 from ..connectors import health as connector_health
 from ..mcp_errors import McpError
+from ..journal_erreurs import type_de
 
 if TYPE_CHECKING:  # the annotation only — never evaluated at runtime
     from oto.tools.instagram_meta import InstagramClient
@@ -356,4 +357,4 @@ def avertir_au_demarrage() -> None:
     except RuntimeError as e:
         logger.warning(
             "instagram_meta: connector mounted but the core is not installed — "
-            "the `instagram_meta_*` tools will refuse, saying so. Detail: %s", e)
+            "the `instagram_meta_*` tools will refuse, saying so. Detail: %s", type_de(e))

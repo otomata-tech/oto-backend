@@ -36,6 +36,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access
 from ..mcp_errors import McpError
+from ..journal_erreurs import type_de
 
 if TYPE_CHECKING:  # the annotation only — never evaluated at runtime
     from oto.tools.planity import PlanityClient
@@ -221,7 +222,7 @@ def avertir_au_demarrage() -> None:
         log.warning(
             "planity: connector mounted but the core is not installable — "
             "install the `oto-core[planity]` extra (httpx + websockets). The "
-            "`planity_*` tools will refuse and say so. Detail: %s", e)
+            "`planity_*` tools will refuse and say so. Detail: %s", type_de(e))
 
 #: A client unused for this long is closed. Long enough for an entire
 #: conversation to reuse the same session, short enough not to hold a WebSocket

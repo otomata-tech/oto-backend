@@ -31,6 +31,7 @@ from .docs import partage as page
 from .registry import CAPABILITIES
 from .resources_contract import KIND_OF, REFUS, REFUS_TYPE_INCONNU, ResourceOut
 from .. import config
+from ..journal_erreurs import type_de
 
 log = logging.getLogger(__name__)
 
@@ -285,7 +286,7 @@ def _notify_grant(sharer_sub: str, resource_type: str, rid: str, to_email: str,
             lien_d_invitation=lien is not None)
     except Exception as e:  # best-effort
         log.warning("notify(%s %s %s → %s) failed: %s",
-                    event, resource_type, rid, to_email, e)
+                    event, resource_type, rid, to_email, type_de(e))
         return False
 
 

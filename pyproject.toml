@@ -736,7 +736,7 @@ dev = [
 [project.scripts]
 # Aiguillage : nu → le serveur ; `maintenance <travail>` → oto_mcp.maintenance.
 # Il passe par `oto_mcp.cli` et non par `oto_mcp.server` parce qu'importer ce
-# dernier construit une instance MCP complète au niveau module (ADR 0065).
+# dernier charge toute la surface du serveur, dont la maintenance n'a que faire.
 oto-mcp = "oto_mcp.cli:main"
 
 [build-system]

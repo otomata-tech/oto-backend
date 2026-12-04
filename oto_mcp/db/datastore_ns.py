@@ -41,6 +41,7 @@ from .favoris import purger as purger_favoris
 from .lecture_d_appel import lecture_d_appel
 from ._partage_vivant import PARTAGE_VIVANT, PARTAGE_VIVANT_G, partage_vivant
 from .users import upsert_user
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -413,7 +414,7 @@ def delete_datastore_by_id(ns_id: int) -> bool:
         # réutilisent pas) — c'est le cas « orphelin inoffensif » que dit le docstring
         # ci-dessus. On le journalise au lieu de faire échouer une suppression faite,
         # et l'attente exclusive sur la table commune ne retient plus personne.
-        logger.warning("ds_bkey ns=%s : index non retiré à la suppression — %s", ns_id, e)
+        logger.warning("ds_bkey ns=%s : index non retiré à la suppression — %s", ns_id, type_de(e))
     return cur.rowcount > 0
 
 

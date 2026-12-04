@@ -48,6 +48,7 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Iterable, NamedTuple, Optional
+from .journal_erreurs import type_de
 
 log = logging.getLogger("oto_mcp.alerte_agents_bloques")
 
@@ -657,5 +658,5 @@ async def run_alerte_agents_loop(interval: int = INTERVALLE_S) -> None:
             if bilan.get("envoyes"):
                 log.info("alerte agents bloqués : %s", bilan)
         except Exception as e:  # noqa: BLE001 — un passage raté ne tue pas la boucle
-            log.warning("alerte agents bloqués : passage en échec : %s", e)
+            log.warning("alerte agents bloqués : passage en échec : %s", type_de(e))
         await asyncio.sleep(interval)

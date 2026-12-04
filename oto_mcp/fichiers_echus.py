@@ -23,6 +23,7 @@ import asyncio
 import logging
 
 from starlette.concurrency import run_in_threadpool
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -60,5 +61,5 @@ async def run_fichiers_echus_loop(interval: int = _POLL_S) -> None:
             from . import large_uploads
             await run_in_threadpool(large_uploads.abandonner_depots_echus)
         except Exception as e:  # noqa: BLE001 — un tour raté ne tue pas la boucle
-            logger.warning("fichiers_echus: tour en échec : %s", e)
+            logger.warning("fichiers_echus: tour en échec : %s", type_de(e))
         await asyncio.sleep(interval)

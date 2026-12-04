@@ -39,6 +39,7 @@ from typing import Optional
 from starlette.concurrency import run_in_threadpool
 
 from . import client_trace, config, project_exposure, session_org
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ def valid_org_audience(aud: object) -> bool:
         proj = db.get_project_by_mcp_slug(m.group(1))
         return bool(proj and proj.get("mcp_access") == "org")
     except Exception as e:  # noqa: BLE001
-        logger.warning("valid_org_audience(%s) failed (fail-closed): %s", aud, e)
+        logger.warning("valid_org_audience(%s) failed (fail-closed): %s", aud, type_de(e))
         return False
 
 
@@ -347,7 +348,7 @@ def resolve_project(host: str) -> Optional[dict]:
         from . import db
         return db.get_project_by_mcp_slug(slug)
     except Exception as e:  # DB indispo → pass-through, jamais de 500 sur le dispatch
-        logger.warning("resolve_project(%s) failed: %s", slug, e)
+        logger.warning("resolve_project(%s) failed: %s", slug, type_de(e))
         return None
 
 
@@ -523,7 +524,7 @@ def make_routes():
                             "tools": list(p.get("mcp_tools") or []),
                             "url": f"https://{slug}.mcp.{config.project_domain()}"})
         except Exception as e:  # noqa: BLE001
-            logger.warning("public mcp-projects list failed: %s", e)
+            logger.warning("public mcp-projects list failed: %s", type_de(e))
         return JSONResponse({"projects": out},
                             headers={"Access-Control-Allow-Origin": "*",
                                      "Cache-Control": "public, max-age=120"})

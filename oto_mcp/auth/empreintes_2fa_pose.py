@@ -24,6 +24,7 @@ import logging
 
 from ..db import empreintes_2fa
 from . import annuaire, revocation_2fa
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,7 @@ def poser_les_absentes(*, appliquer: bool) -> dict:
                 valeur = revocation_2fa.empreinte(annuaire.facteurs_2fa(sub))
             except annuaire.LectureInachevee as e:
                 rapport["non_lus"] += 1
-                logger.warning("empreintes-2fa : facteurs non lus pour %s (%s)", sub, e)
+                logger.warning("empreintes-2fa : facteurs non lus pour %s (%s)", sub, type_de(e))
                 continue
             if not appliquer:
                 rapport["poses"] += 1

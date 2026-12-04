@@ -40,6 +40,7 @@ from urllib.parse import urlencode
 
 import requests
 from .. import config
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -456,7 +457,7 @@ def complete(retour: OAuthReturn, sub: Optional[str], code: str, state: str, *,
             # Un refus du serveur d'autorisation (code expiré, app mal réglée) : une
             # condition d'entrée, journalisée sans trace.
             logger.info("%s: échange refusé (sub=%s org=%s carte=%s) : %s",
-                        retour.audience, rs.sub, rs.org, rs.connector, e)
+                        retour.audience, rs.sub, rs.org, rs.connector, type_de(e))
         else:
             logger.exception("%s: complétion en échec (sub=%s org=%s carte=%s)",
                              retour.audience, rs.sub, rs.org, rs.connector)

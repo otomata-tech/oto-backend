@@ -24,6 +24,7 @@ from . import db, geste
 from .datastore import formule as dsformule
 from .datastore import schema as dsv2
 from .datastore.outils import _now_iso
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +82,7 @@ def _backfill_round() -> dict:
                 db.datastore_merge_row_locked(ns_id, row_id, _apply, now)
             except Exception as e:  # noqa: BLE001 — une row en échec ne bloque pas les autres
                 logger.warning("formula_backfill: ns=%s row=%s échoué (re-tenté) : %s",
-                               ns_id, row_id, e)
+                               ns_id, row_id, type_de(e))
                 continue
             db.datastore_clear_formula_dirty(ns_id, row_id)
             n += 1
@@ -101,5 +102,5 @@ async def run_formula_backfill_loop(interval: int = _POLL_S) -> None:
                 logger.info("formula_backfill: %s",
                             ", ".join(f"ns={ns}+{n}" for ns, n in faits.items()))
         except Exception as e:  # noqa: BLE001 — un tour raté ne tue pas la boucle
-            logger.warning("formula_backfill: tour en échec : %s", e)
+            logger.warning("formula_backfill: tour en échec : %s", type_de(e))
         await asyncio.sleep(interval)

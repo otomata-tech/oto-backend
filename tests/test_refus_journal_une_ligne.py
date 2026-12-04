@@ -148,3 +148,23 @@ def test_sur_un_serveur_monte_le_refus_s_ecrit_sur_une_ligne_et_arrive_au_client
     echecs = [r for r in collecte.records if "Error calling tool" in r.getMessage()]
     assert echecs, "fastmcp doit journaliser l'échec de l'outil"
     assert all(r.exc_info is None and r.levelno == logging.INFO for r in echecs)
+
+
+def test_des_arguments_invalides_ne_gardent_que_l_emplacement_et_le_type(journal):
+    """La ligne de fastmcp sur des arguments d'outil invalides recopiait la valeur reçue
+    (`input`) et le message de pydantic : seuls l'emplacement et le type restent."""
+    lg, collecte = journal
+    detail = [{"type": "string_type", "loc": ("arguments", "patient_id"),
+               "msg": "Input should be a valid string SENTINELLE",
+               "input": {"secret": "SENTINELLE"}}]
+    lg.warning(refus_journal.ARGUMENTS_INVALIDES, "outil_x", detail)
+    lg.warning(refus_journal.ARGUMENTS_INVALIDES, "outil_y", "texte SENTINELLE")
+    lignes = [r.getMessage() for r in collecte.records]
+    assert lignes == ["Invalid arguments for tool 'outil_x': arguments.patient_id: string_type",
+                      "Invalid arguments for tool 'outil_y': détail retiré"]
+
+
+def test_poser_les_filtres_deux_fois_n_en_pose_qu_un_de_chaque(journal):
+    lg, _ = journal
+    refus_journal.installer()
+    assert sum(isinstance(f, refus_journal.ArgumentsSansValeur) for f in lg.filters) == 1

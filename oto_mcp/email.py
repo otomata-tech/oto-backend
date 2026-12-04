@@ -25,6 +25,7 @@ from email.utils import parseaddr
 from html.parser import HTMLParser
 
 from .config import require_env
+from .journal_erreurs import type_de
 
 log = logging.getLogger("oto_mcp.email")
 
@@ -282,7 +283,7 @@ def _par_relais(url: str, bearer: str, to: str, subject: str, html: str, depuis:
         log.warning("mailer %s → %s %s", url, r.status_code, r.text[:200])
         return False
     except Exception as e:  # réseau, import, etc. → best-effort
-        log.warning("email to %s not sent (%s)", to, e)
+        log.warning("email to %s not sent (%s)", to, type_de(e))
         return False
 
 
@@ -313,7 +314,7 @@ def send_via_resend(to: str, subject: str, html: str, *, api_key: str,
         log.warning("resend → %s %s", r.status_code, r.text[:200])
         return False
     except Exception as e:  # réseau, import, etc. → best-effort
-        log.warning("resend email to %s not sent (%s)", to, e)
+        log.warning("resend email to %s not sent (%s)", to, type_de(e))
         return False
 
 
@@ -358,7 +359,7 @@ def send_via_scaleway_tem(to: str, subject: str, html: str, *, secret_key: str,
         log.warning("scaleway tem → %s %s", r.status_code, r.text[:200])
         return False
     except Exception as e:  # réseau, import, domaine non vérifié → best-effort
-        log.warning("scaleway tem email to %s not sent (%s)", to, e)
+        log.warning("scaleway tem email to %s not sent (%s)", to, type_de(e))
         return False
 
 

@@ -38,6 +38,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +149,7 @@ def seed_platform_guides() -> dict:
                                        seed_sha256=g["seed_sha256"])
         except Exception as e:  # noqa: BLE001 — un guide en échec n'emporte pas les autres
             logger.warning("semis du guide plateforme `%s` en échec : %s",
-                           g["slug"], e, exc_info=True)
+                           g["slug"], type_de(e), exc_info=True)
             rapport["echecs"][g["slug"]] = f"{type(e).__name__}: {e}"
             continue
         rapport[_CASE_DU_VERDICT[verdict]].append(g["slug"])

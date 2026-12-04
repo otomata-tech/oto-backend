@@ -30,6 +30,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from .. import links, providers
 from . import flow as connector_flow
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +154,7 @@ def details_du_refus(reason: str, connector: str, *, sub: Optional[str], org,
             "connect link not built for %s (%s): %s", connector, reason, e)
         return {}
     except ValueError as e:
-        logger.error("connect link not built for %s (%s): %s", connector, reason, e)
+        logger.error("connect link not built for %s (%s): %s", connector, reason, type_de(e))
         return {}
 
 

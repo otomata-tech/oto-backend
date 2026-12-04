@@ -15,6 +15,7 @@ import asyncio
 import logging
 
 from starlette.concurrency import run_in_threadpool
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -31,5 +32,5 @@ async def run_credits_echeances_loop(interval: int = _POLL_S) -> None:
             if await run_in_threadpool(budget.echoir, _LOT) >= _LOT:
                 continue
         except Exception as e:  # noqa: BLE001 — a failed tick doesn't kill the loop
-            logger.warning("credits_echeances: tick failed: %s", e)
+            logger.warning("credits_echeances: tick failed: %s", type_de(e))
         await asyncio.sleep(interval)

@@ -93,7 +93,9 @@ def test_every_logger_writes_the_type_never_the_message(racine, nom, erreur):
     except Exception:
         logging.getLogger(nom).exception("en échec")
     texte = racine.getvalue()
-    assert "en échec" in texte and "(message withheld)" in texte
+    # asyncio ne garde qu'un libellé fixe (`PremiereLigne`), jamais le texte reçu
+    libelle = journal_erreurs.LIBELLE_ASYNCIO_INCONNU if nom == "asyncio" else "en échec"
+    assert libelle in texte and "(message withheld)" in texte
     assert SENTINELLE not in texte
 
 
@@ -155,6 +157,21 @@ def test_an_orphan_asyncio_task_leaves_no_message(racine):
     texte = racine.getvalue()
     assert "Task exception was never retrieved" in texte and "(message withheld)" in texte
     assert SENTINELLE not in texte
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("Exception in callback rappel(SENTINELLE)\nhandle: <Handle SENTINELLE>",
+     "Exception in callback"),
+    ("Future exception was never retrieved\nfuture: <Future SENTINELLE>",
+     "Future exception was never retrieved"),
+    ("Un message inconnu SENTINELLE", journal_erreurs.LIBELLE_ASYNCIO_INCONNU),
+])
+def test_the_asyncio_log_keeps_a_fixed_label_only(racine, texte, attendu):
+    """Le premier libellé d'asyncio peut lui-même recopier un `repr` (`Exception in
+    callback <rappel et ses arguments>`) : seul un libellé fixe reste."""
+    logging.getLogger("asyncio").error(texte)
+    ligne = racine.getvalue()
+    assert ligne.rstrip().endswith(attendu) and SENTINELLE not in ligne
 
 
 def test_an_exception_group_keeps_the_types_of_its_members():

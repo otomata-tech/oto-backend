@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 from typing import Optional
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -136,11 +137,11 @@ def audit_project(project_id: int, links: Optional[list[dict]] = None, *,
             if proj and proj.get("owner_type") == "org" and str(proj.get("owner_id", "")).isdigit():
                 project_org = int(proj["owner_id"])
         except Exception as e:  # noqa: BLE001
-            logger.warning("audit_project(%s) owner: %s", project_id, e)
+            logger.warning("audit_project(%s) owner: %s", project_id, type_de(e))
         try:
             instrs = _resolved_procedures(links)
         except Exception as e:  # noqa: BLE001
-            logger.warning("audit_project(%s) procédures: %s", project_id, e)
+            logger.warning("audit_project(%s) procédures: %s", project_id, type_de(e))
             instrs = None
     dead: list[dict] = []
     unbound: list[dict] = []
@@ -212,7 +213,7 @@ def audit_project(project_id: int, links: Optional[list[dict]] = None, *,
                     if why:
                         unresolvable.append({"target_ref": ref, "why": why})
         except Exception as e:  # noqa: BLE001 — un lien pourri n'avale pas l'audit
-            logger.warning("audit_project(%s) lien %s: %s", project_id, l.get("target_ref"), e)
+            logger.warning("audit_project(%s) lien %s: %s", project_id, l.get("target_ref"), type_de(e))
     if links_only:
         return {"dead_links": dead, "checked": list(CHECKS_LIENS)}
     inert: list[str] = []
@@ -224,6 +225,6 @@ def audit_project(project_id: int, links: Optional[list[dict]] = None, *,
                 used = set(stats.get("doctrines") or [])
                 inert = sorted(p["slug"] for p in procedures if p["slug"] not in used)
         except Exception as e:  # noqa: BLE001
-            logger.warning("audit_project(%s) runs: %s", project_id, e)
+            logger.warning("audit_project(%s) runs: %s", project_id, type_de(e))
     return {"dead_links": dead, "unbound_slots": unbound,
             "unresolvable_connectors": unresolvable, "inert_procedures": inert}

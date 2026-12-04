@@ -24,6 +24,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ...auth import hooks as auth_hooks
 from .outils import Boite, executer, instance
+from ...journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ def _supprimer(sub: str, source: dict) -> None:
         with auth_hooks.sub_override(sub):
             transit.supprimer(source.get("ref"))
     except transit.TransitError as e:
-        logger.warning("copilot : audio de dictée non supprimé (%s) : %s", sub, e)
+        logger.warning("copilot : audio de dictée non supprimé (%s) : %s", sub, type_de(e))
 
 
 async def transcrire(sub: str, org: Optional[int], data: bytes, mime: str,
@@ -102,7 +103,7 @@ async def transcrire(sub: str, org: Optional[int], data: bytes, mime: str,
         source = await run_in_threadpool(_deposer, sub, data, mime)
     except transit.TransitError as e:
         # Storage down: the call's refusal (409), never a 500.
-        logger.warning("copilot : dictée non déposée (%s) : %s", sub, e)
+        logger.warning("copilot : dictée non déposée (%s) : %s", sub, type_de(e))
         return {"ok": False, "message": str(e)[:600]}
     b = Boite(frozenset({OUTIL}), {OUTIL: tool}, [])
     args = {"op": "create_transcript", "source": source, "audio_seconds": secondes}

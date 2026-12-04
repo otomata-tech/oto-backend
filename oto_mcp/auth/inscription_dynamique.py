@@ -326,7 +326,7 @@ def make_routes() -> list[Route]:
             demande = lire_demande(corps)
             client = await run_in_threadpool(inscrire, GestionLogto(), demande)
         except RefusDcr as e:
-            _log.warning("DCR : inscription refusée (%s) : %s", e.code, e.message)
+            _log.warning("DCR : inscription refusée (%s)", e.code)
             return JSONResponse({"error": e.code, "error_description": e.message},
                                 status_code=400)
         # Jamais le secret : l'identifiant et les adresses seulement.

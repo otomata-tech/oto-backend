@@ -20,6 +20,7 @@ import logging
 from typing import Any, Optional
 
 from ._conn import _connect
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ def enregistrer(*, org_id: int, connector: str, account: str, acteur_sub: Option
             return int(row["id"]) if row else None
     except Exception as e:  # noqa: BLE001
         logger.warning("alerte credential : enregistrement impossible (%s org %s) : %s",
-                       connector, org_id, e)
+                       connector, org_id, type_de(e))
         return None
 
 

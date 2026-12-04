@@ -35,6 +35,7 @@ from .orgs import instructions as orgs_instructions
 from ._authz import ORG_ADMIN_OF_OR_OPERATOR, SUB_ONLY
 from ._types import AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding
 from .registry import CAPABILITIES
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +103,7 @@ async def _tools_view(ctx: ResolvedCtx) -> dict:
         hidden = await session_visibility.compute_hidden_tools(
             types.SimpleNamespace(fastmcp=inst), ctx.sub, org=ctx.org_id)
     except Exception as e:           # derive-only : on n'échoue pas la vue
-        logger.warning("agent-context tools view failed for %s: %s", ctx.sub, e)
+        logger.warning("agent-context tools view failed for %s: %s", ctx.sub, type_de(e))
         return {"available": False}
     by_ns: dict[str, dict] = {}
     for t in all_tools:

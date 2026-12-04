@@ -55,6 +55,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from . import interrupteurs
+from .journal_erreurs import type_de
 
 log = logging.getLogger("oto_mcp.alertes_slack_agents")
 
@@ -245,7 +246,7 @@ def poster(org_id: int, reglage: dict, texte: str,
         return True
     # noqa: SILENT — dit au journal ; l'épisode n'est pas marqué, il se rejoue.
     except Exception as e:  # noqa: BLE001
-        log.warning("alertes Slack : envoi refusé pour l'org %s : %s", org_id, e)
+        log.warning("alertes Slack : envoi refusé pour l'org %s : %s", org_id, type_de(e))
         return False
 
 
@@ -453,5 +454,5 @@ async def run_alertes_slack_loop(interval: int = INTERVALLE_S) -> None:
             if bilan.get("envoyes") or bilan.get("rates"):
                 log.info("alertes Slack des agents : %s", bilan)
         except Exception as e:  # noqa: BLE001 — un passage raté ne tue pas la boucle
-            log.warning("alertes Slack des agents : passage en échec : %s", e)
+            log.warning("alertes Slack des agents : passage en échec : %s", type_de(e))
         await asyncio.sleep(interval)

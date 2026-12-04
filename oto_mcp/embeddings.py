@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import httpx
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -270,7 +271,7 @@ async def embed_query(text: str, *, timeout: float = _DELAI_REQUETE_S) -> Option
         await run_in_threadpool(embed_file.ajouter_tokens, int(corps["usage"]["prompt_tokens"]))
         return corps["data"][0]["embedding"]
     except Exception as e:  # noqa: BLE001 — dégradation gracieuse vers le lexical
-        logger.warning("embed_query échec (fallback lexical) : %s", e)
+        logger.warning("embed_query échec (fallback lexical) : %s", type_de(e))
         return None
 
 

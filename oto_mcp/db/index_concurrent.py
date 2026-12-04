@@ -39,6 +39,7 @@ import os
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -210,7 +211,10 @@ def poser_au_demarrage(conn, index: IndexConcurrent) -> None:
         if a_construire(index, scalaire_de(conn)):
             conn.execute(index.ddl_demarrage)
     except (IndexInvalide, ConstructionManuelleRequise) as e:
-        logger.error("démarrage : %s", e)
+        # Ce que l'exploitant doit faire se dit depuis l'index, jamais depuis le texte de
+        # l'exception (règle du journal : le type seul).
+        logger.error("démarrage : %s (%s sur %s) — %s", type_de(e), index.nom, index.table,
+                     index.procedure)
 
 
 def poser_par_revision(op, index: IndexConcurrent) -> None:

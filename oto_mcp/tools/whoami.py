@@ -21,6 +21,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 from .. import access, db, org_store, session_org, tenant_vault
 from ..auth.hooks import current_user_sub_from_token
 from .. import config
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +91,7 @@ def register(mcp: FastMCP) -> None:
         try:
             user = db.get_user(sub) or {}
         except Exception as e:
-            logger.warning("whoami: get_user failed: %s", e)
+            logger.warning("whoami: get_user failed: %s", type_de(e))
         try:
             role = access.get_user_role(sub)
         # noqa: SILENT — role unreadable ⇒ not displayed, never guessed
@@ -117,7 +118,7 @@ def register(mcp: FastMCP) -> None:
                     "require_mfa": org_store.get_org_mfa(active_org)["require_mfa"],
                 }
         except Exception as e:
-            logger.warning("whoami: org lookup failed: %s", e)
+            logger.warning("whoami: org lookup failed: %s", type_de(e))
 
         # Active group (sub-tier ADR 0012) — invariant: belongs to the active org.
         group_block = None
@@ -132,7 +133,7 @@ def register(mcp: FastMCP) -> None:
                     "role": roles.effective_group_role(sub, active_group),
                 }
         except Exception as e:
-            logger.warning("whoami: group lookup failed: %s", e)
+            logger.warning("whoami: group lookup failed: %s", type_de(e))
 
         # The call's project (token project= — the session wristband is removed, ADR 0038 B3b).
         project_block = None
@@ -143,7 +144,7 @@ def register(mcp: FastMCP) -> None:
                 if p is not None:
                     project_block = {"id": active_project, "name": p.get("name")}
         except Exception as e:
-            logger.warning("whoami: project lookup failed: %s", e)
+            logger.warning("whoami: project lookup failed: %s", type_de(e))
 
         # Configured connectors (summary, not the key details). `platform_quotas`
         # reuses the computation already done by `status_for` (no extra step):
@@ -174,7 +175,7 @@ def register(mcp: FastMCP) -> None:
                             "remaining": max(0, limit - used),
                         }
         except Exception as e:
-            logger.warning("whoami: status_for failed: %s", e)
+            logger.warning("whoami: status_for failed: %s", type_de(e))
 
         # ⚠️ No more `knowledge` field (removed on 10/09/2026 with the verb `oto_kb`): it
         # returned the id of the former « knowledge base » project, and an agent that reads

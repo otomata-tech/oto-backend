@@ -25,6 +25,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import db, group_store, org_store, session_org
 from ..auth.hooks import current_user_sub_from_token
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -346,7 +347,7 @@ def project_pinned_identity(connector: str, project_id: Optional[int] = None) ->
                   and link.get("target_ref") == connector and link.get("identity_ref")]
         return pinned[0] if len(pinned) == 1 else None
     except Exception as e:
-        logger.warning("project_pinned_identity fail-soft %s/%s: %s", pid, connector, e)
+        logger.warning("project_pinned_identity fail-soft %s/%s: %s", pid, connector, type_de(e))
     return None
 
 
@@ -372,7 +373,7 @@ def project_declared_identities(connector: str, project_id: int) -> list[str]:
                 and link.get("target_ref") == connector and link.get("identity_ref")]
     except Exception as e:  # noqa: BLE001
         logger.warning("project_declared_identities fail-soft %s/%s: %s",
-                       project_id, connector, e)
+                       project_id, connector, type_de(e))
         return []
 
 
@@ -394,7 +395,7 @@ def project_pinned_instance(provider: str, project_id: Optional[int] = None):
                 and link.get("target_ref") == provider
                 and (link.get("config") or {}).get("instance_ref")]
     except Exception as e:
-        logger.warning("project_pinned_instance fail-soft %s/%s: %s", pid, provider, e)
+        logger.warning("project_pinned_instance fail-soft %s/%s: %s", pid, provider, type_de(e))
         return None
     if not refs:
         return None

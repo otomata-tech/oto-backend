@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..auth.hooks import current_user_sub_from_token
 from ..session_visibility import apply_session_visibility
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ async def _org_de_mission(sub: str) -> Optional[int]:
         membre = await run_in_threadpool(_org_membre, sub, org)
     except Exception as e:  # noqa: BLE001 — fail-open : un hoquet ne casse pas le handshake
         logger.warning("org de mission illisible pour la visibilité (sub=%s org=%s): %s",
-                       sub, org, e)
+                       sub, org, type_de(e))
         return None
     return org if membre else None
 

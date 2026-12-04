@@ -43,6 +43,7 @@ from .._authz import (BY_OP, ORG_ADMIN, ORG_ADMIN_OF, ORG_ADMIN_OPT, ORG_MEMBER,
 from .._types import (AuthzDenied, Capability, DeclaredError, ResolvedCtx,
                       RestBinding)
 from ..registry import CAPABILITIES
+from ...journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -1571,7 +1572,7 @@ def _write_instruction(ctx: ResolvedCtx, inp, must_create: bool = False) -> tupl
             # noqa: SILENT — l'avertissement de retrait est optionnel et ne doit jamais
             # empêcher une écriture légitime ; journalisé pour qu'un silence durable se
             # voie.
-            logger.warning("retrait: corps précédent illisible pour %s : %s", norm, e)
+            logger.warning("retrait: corps précédent illisible pour %s : %s", norm, type_de(e))
     marqueur_perdu = procedure_diagram.marqueur_sans_dessin(body_md, ancien_md)
     body_md = procedure_diagram.avec_le_dessin(body_md, ancien_md)
     # Injecté dans le guide de base servi à chaque session → caper la taille.

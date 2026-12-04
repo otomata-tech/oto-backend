@@ -129,4 +129,4 @@ def test_un_echec_de_suppression_est_journalise_sans_lever(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger=dictee.logger.name):
         dictee._supprimer("u-a", _REF)
     assert vus == [_REF["ref"]]
-    assert "non supprimé" in caplog.text and "delete_failed" in caplog.text
+    assert "non supprimé" in caplog.text and "TransitError" in caplog.text

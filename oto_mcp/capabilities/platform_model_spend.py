@@ -56,6 +56,7 @@ from ..db.lecture_bornee import LectureTropLongue
 from ._authz import PLATFORM_ADMIN
 from ._types import AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding
 from .registry import CAPABILITIES
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -209,7 +210,7 @@ async def _model_spend(ctx: ResolvedCtx, inp: ModelSpendInput) -> dict:
     except LectureTropLongue as e:
         raise AuthzDenied(503, "aggregate_timeout", str(e)) from e
     except anthropic_usage.AnthropicAdminError as e:
-        logger.warning("model spend %s : %s", jour, e)
+        logger.warning("model spend %s : %s", jour, type_de(e))
         raise AuthzDenied(502, "anthropic_admin_unavailable",
                           f"Anthropic's Admin API did not answer: {e}") from None
 

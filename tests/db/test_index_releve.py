@@ -144,7 +144,7 @@ def test_le_demarrage_ignore_le_plafond_impose(monkeypatch, caplog):
         ic.poser_au_demarrage(_Conn(), RELEVE)
     assert RELEVE.ddl_demarrage not in executes
     assert any(f"reltuples > {ic.CONSTRUCTION_MAX_LIGNES}" in v for v in vus)
-    assert "dépasse 100000 lignes" in caplog.text
+    assert "ConstructionManuelleRequise" in caplog.text and RELEVE.nom in caplog.text
 
 
 def test_le_verdict_contre_une_vraie_base(live):

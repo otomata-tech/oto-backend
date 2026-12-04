@@ -40,6 +40,7 @@ from ._authz import ORG_MEMBER
 from ._types import AuthzDenied, Capability, ResolvedCtx, RestBinding
 from .node_keys import NoeudIncoherent, edit_surface_de, refus_guide
 from .registry import CAPABILITIES
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -152,7 +153,7 @@ def _s_ecrit_ici(fiche: dict) -> None:
     try:
         surface = edit_surface_de(props)
     except NoeudIncoherent as cause:
-        logger.error("nœud %s incohérent : %s", fiche["public_id"], cause)
+        logger.error("nœud %s incohérent : %s", fiche["public_id"], type_de(cause))
         raise AuthzDenied(500, "noeud_incoherent",
                           f"Le nœud {fiche['public_id']} ne peut pas dire où il "
                           f"s'écrit : {cause}.") from None

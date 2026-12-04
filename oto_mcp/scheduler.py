@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 
 from . import credentials_store, db, email
 from .db import verrou_de_boucle
+from .journal_erreurs import type_de
 
 log = logging.getLogger("oto_mcp.scheduler")
 
@@ -161,5 +162,5 @@ async def run_scheduler_loop(interval: int = _POLL_INTERVAL_S) -> None:
             log.info("scheduler arrêté")
             raise
         except Exception as e:  # un tick raté ne tue pas la boucle
-            log.warning("scheduler tick échoué : %s", e)
+            log.warning("scheduler tick échoué : %s", type_de(e))
         await asyncio.sleep(interval)

@@ -30,6 +30,7 @@ from ._bornes_projet import ICON_MAX, NAME_MAX, icone_valide, nom_valide
 from ._dossier import FOLDER_MAX, dossier_valide
 from ._types import AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding
 from .registry import CAPABILITIES
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -652,7 +653,7 @@ def _exiger_cible_dans_la_portee(sub: str, row: dict, target_type: str, ref: str
         # Une procédure sans propriétaire (`ownership._guide_owner`) est une
         # incohérence de données : elle se signale, et ne se lie pas — refus 404
         # comme une cible inconnue, pas une 500.
-        logger.warning("link %s #%s : propriétaire illisible (%s)", target_type, ref, e)
+        logger.warning("link %s #%s : propriétaire illisible (%s)", target_type, ref, type_de(e))
         lisible = False
     if dans_la_portee and lisible:
         return

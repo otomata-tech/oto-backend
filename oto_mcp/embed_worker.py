@@ -45,6 +45,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import db, embeddings
 from .db import embed_file, verrou_de_boucle
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -394,6 +395,6 @@ async def run_embed_loop(interval: int = _POLL_S) -> None:
                             "%d en échec, %d tokens%s.", b.indexees, b.inchangees,
                             b.en_echec, b.tokens, f" — arrêt : {b.arret}" if b.arret else "")
         except Exception as e:  # noqa: BLE001
-            logger.warning("embed_worker: tour en échec : %s", e)
+            logger.warning("embed_worker: tour en échec : %s", type_de(e))
         attente = prochaine_attente(attente, b) if b is not None else interval
         await asyncio.sleep(attente)

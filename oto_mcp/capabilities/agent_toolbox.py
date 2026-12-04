@@ -34,6 +34,7 @@ from ..tool_visibility import namespace_of
 from ._authz import SUB_ONLY
 from ._types import Capability, ResolvedCtx, RestBinding
 from .registry import CAPABILITIES
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +92,7 @@ async def _toolbox(ctx: ResolvedCtx, inp: AgentToolboxInput) -> dict:
         hidden = await session_visibility.compute_hidden_tools(
             types.SimpleNamespace(fastmcp=inst), ctx.sub, org=ctx.org_id)
     except Exception as e:           # derive-only : la vue dit qu'elle n'a pas pu
-        logger.warning("agent-toolbox indisponible pour %s: %s", ctx.sub, e)
+        logger.warning("agent-toolbox indisponible pour %s: %s", ctx.sub, type_de(e))
         return {"org_id": ctx.org_id, "available": False}
     names = {t.name for t in all_tools}
     visible = sorted(names - hidden)

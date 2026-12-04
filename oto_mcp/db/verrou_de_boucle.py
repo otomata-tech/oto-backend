@@ -50,6 +50,7 @@ import psycopg
 
 from . import _hors_boucle
 from ._conn import _connect_options, _database_url, _str_dict_row
+from ..journal_erreurs import type_de
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +90,7 @@ def _relacher(conn: psycopg.Connection, nom: str) -> None:
                              (_FAMILLE, cle(nom))).fetchone()["rendu"]
     except psycopg.Error as e:
         log.warning("boucle %s : verrou non relâché explicitement (%s) — la fermeture de "
-                    "la connexion le rend", nom, e)
+                    "la connexion le rend", nom, type_de(e))
         return
     if not rendu:
         log.warning("boucle %s : le verrou n'était plus tenu en fin de tour — la "

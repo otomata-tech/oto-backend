@@ -56,6 +56,7 @@ from typing import Optional
 from urllib.parse import quote
 
 from . import media_store, upload_tokens
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -457,7 +458,7 @@ def _retirer(key: str) -> bool:
         media_store.supprimer_toutes_versions(key)
         return True
     except media_store.MediaError as e:
-        logger.warning("large_uploads: objet refusé non retiré (%s) : %s", key, e)
+        logger.warning("large_uploads: objet refusé non retiré (%s) : %s", key, type_de(e))
         return False
 
 

@@ -54,6 +54,7 @@ from .. import access, session_org
 from ..connectors import verify as connector_verify
 from ..mcp_errors import McpError
 from .lecture import ACTE, LECTURE
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -454,7 +455,7 @@ def register(mcp: FastMCP) -> None:
             cost = cost_of(m, usage)
         except UsageUnreadable as e:
             logger.error("gemini_image: usage unreadable (%s), platform=%s model=%s "
-                         "usage=%r", e, is_platform, m, usage)
+                         "usage=%r", type_de(e), is_platform, m, usage)
             if is_platform:
                 raise _bad(f"{USAGE_UNREADABLE}: Gemini answered without saying what it "
                            f"counted by modality ({e}), so the call cannot be billed at "

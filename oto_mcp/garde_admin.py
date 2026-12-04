@@ -56,6 +56,8 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
+from .journal_erreurs import type_de
+
 logger = logging.getLogger(__name__)
 
 _ENV = "OTO_ADMIN_MFA"
@@ -226,9 +228,8 @@ def _lire_et_cacher(sub_logto: str) -> Optional[str]:
     try:
         types = _facteurs_logto(sub_logto)
     except Exception as e:  # noqa: BLE001 — fail-closed, nommé et journalisé
-        logger.warning("garde admin : facteurs MFA illisibles pour %s (%s: %s) — "
-                       "rôle plateforme refusé", sub_logto, type(e).__name__,
-                       str(e)[:200])
+        logger.warning("garde admin : facteurs MFA illisibles pour %s (%s) — "
+                       "rôle plateforme refusé", sub_logto, type_de(e))
         code, ttl = CODE_INVERIFIABLE, TTL_PANNE
     else:
         if FACTEURS_FORTS.intersection(types):

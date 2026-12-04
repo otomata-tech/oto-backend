@@ -38,6 +38,7 @@ import psycopg
 from starlette.concurrency import run_in_threadpool
 
 from . import db, file_extract
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -120,10 +121,10 @@ def _traiter(f: dict) -> "str | None":
             statut = _enregistrer_echec(f, e)
         except Exception as e2:  # noqa: BLE001 — l'échec n'a pas pu s'écrire : reste en file
             logger.warning("file_extract_worker: fichier #%s en échec (%s), non "
-                           "enregistré (%s) : reste en file", f.get("id"), e, e2)
+                           "enregistré (%s) : reste en file", f.get("id"), type_de(e), type_de(e2))
             return None
         logger.warning("file_extract_worker: fichier #%s marqué %s : %s",
-                       f.get("id"), statut, e)
+                       f.get("id"), statut, type_de(e))
         return statut
 
 
@@ -156,5 +157,5 @@ async def run_extract_loop(interval: int = _POLL_S) -> None:
                 logger.info("file_extract_worker: %d fichier(s) traité(s), "
                             "%d extrait(s).", traites, extraits)
         except Exception as e:  # noqa: BLE001 — un tour raté ne tue pas la boucle
-            logger.warning("file_extract_worker: tour en échec : %s", e)
+            logger.warning("file_extract_worker: tour en échec : %s", type_de(e))
         await asyncio.sleep(interval)

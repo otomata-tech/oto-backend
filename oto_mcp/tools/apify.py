@@ -42,6 +42,7 @@ from .. import access, session_org
 from ..connectors import verify as connector_verify
 from . import apify_recu
 from .lecture import LECTURE
+from ..journal_erreurs import type_de
 
 if TYPE_CHECKING:
     from oto.tools.apify.client import ApifyClient
@@ -310,7 +311,7 @@ def _palier(cle: str) -> Optional[str]:
         r.raise_for_status()
         corps = r.json()
     except (requests.RequestException, ValueError) as e:
-        logger.warning("apify: account tier unreadable (%s: %s)", type(e).__name__, e)
+        logger.warning("apify: account tier unreadable (%s: %s)", type(e).__name__, type_de(e))
         return None
     data = corps.get("data") if isinstance(corps, dict) else None
     plan = data.get("plan") if isinstance(data, dict) else None
@@ -630,7 +631,7 @@ def _plafond_du_lancement(client: "ApifyClient", actor_id: str, max_items: Optio
                 derive = _plafond_derive(client.actor(actor_id), max_items)
         except (McpError, requests.RequestException) as e:
             logger.warning("apify: card of %s unreadable (%s: %s), default ceiling",
-                           actor_id, type(e).__name__, e)
+                           actor_id, type(e).__name__, type_de(e))
             derive = None
         if derive is not None:
             return _ramener(derive, borne)

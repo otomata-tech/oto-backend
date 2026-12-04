@@ -35,6 +35,7 @@ from .tool_visibility import (
     is_protected,
     namespace_of,
 )
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +107,7 @@ async def compute_hidden_layers(ctx, sub: str, *, org=_DERIVE_ORG,
         all_names = (set(noms) if noms is not None else
                      {t.name for t in await ctx.fastmcp.list_tools(run_middleware=False)})
     except Exception as e:
-        logger.warning("Cannot list tools for %s: %s", sub, e)
+        logger.warning("Cannot list tools for %s: %s", sub, type_de(e))
         # repli FAIL-CLOSED : disabled explicites + masqués-par-défaut
         # (sinon ils resteraient visibles, denylist incomplète).
         all_names = disabled | DEFAULT_HIDDEN_TOOLS
@@ -135,7 +136,7 @@ def _resolve_toggle_context(sub: str, org):
         # Sur erreur DB : repli neutre (rien de désactivé). La sécurité d'accès ne
         # dépend PAS de cette visibilité — elle est gardée au call-time (credential
         # + activation + remote credential).
-        logger.warning("Cannot read tool visibility for %s: %s", sub, e)
+        logger.warning("Cannot read tool visibility for %s: %s", sub, type_de(e))
         disabled, enabled_override, role_plateforme = set(), set(), "member"
         active_org, prof_org = None, 0
     return active_org, prof_org, disabled, enabled_override, role_plateforme
@@ -161,11 +162,11 @@ def _compute_couches(sub: str, active_org, prof_org, role_plateforme: str,
     try:
         admin_hidden |= access.org_admin_hidden_tools(active_org)
     except Exception as e:
-        logger.warning("org tool denylist skipped for %s (fail-open): %s", sub, e)
+        logger.warning("org tool denylist skipped for %s (fail-open): %s", sub, type_de(e))
     try:
         admin_hidden |= access.group_admin_hidden_tools(access.current_group(sub))
     except Exception as e:
-        logger.warning("group tool denylist skipped for %s (fail-open): %s", sub, e)
+        logger.warning("group tool denylist skipped for %s (fail-open): %s", sub, type_de(e))
     couches: dict[str, set[str]] = {
         COUCHE_TOGGLE: effective_disabled(all_names, disabled, enabled_override,
                                           frozenset(admin_hidden))}
@@ -185,7 +186,7 @@ def _compute_couches(sub: str, active_org, prof_org, role_plateforme: str,
             and c.name not in exposed
         }
     except Exception as e:
-        logger.warning("activation visibility skipped for %s (fail-open): %s", sub, e)
+        logger.warning("activation visibility skipped for %s (fail-open): %s", sub, type_de(e))
     # Niveau d'accès (connectors/access_levels.py) : un outil qu'un niveau RESTREINT
     # (posé par l'org, ou l'équipe active qui ne fait que restreindre) ne couvre en rien
     # sort de la boîte ; les ops non couvertes d'un outil multiplexé sortent de son schéma
@@ -195,7 +196,7 @@ def _compute_couches(sub: str, active_org, prof_org, role_plateforme: str,
         couches[COUCHE_NIVEAU] = access_level_gate.hidden_tools(
             all_names, active_org, access.current_group(sub))
     except Exception as e:
-        logger.warning("access level visibility skipped for %s (fail-open): %s", sub, e)
+        logger.warning("access level visibility skipped for %s (fail-open): %s", sub, type_de(e))
     # (La règle dédiée « bridges remote per-namespace » a été retirée — ADR 0034 B4 :
     # le connecteur `bridge` universel suit le régime commun ci-dessus ; sans
     # credential, l'exécution lève proprement.)
@@ -255,7 +256,7 @@ def _compute_couches(sub: str, active_org, prof_org, role_plateforme: str,
             and _sel.get(c.name) != connector_selection.ACTIVE
         }
     except Exception as e:
-        logger.warning("selection visibility skipped for %s (fail-open): %s", sub, e)
+        logger.warning("selection visibility skipped for %s (fail-open): %s", sub, type_de(e))
     # Surfaces BÊTA (2026-09-01) : réservées aux comptes à qui un admin a posé
     # l'option. Le nouvel univers de contenu part de vide et son contrat est
     # provisoire — le proposer à tous, c'est offrir à chaque agent une surface
@@ -272,7 +273,7 @@ def _compute_couches(sub: str, active_org, prof_org, role_plateforme: str,
         if not access.has_option(sub, BETA_OPTION, org=active_org):
             couches[COUCHE_BETA] = all_names & BETA_TOOLS
     except Exception as e:
-        logger.warning("beta visibility fail-CLOSED for %s: %s", sub, e)
+        logger.warning("beta visibility fail-CLOSED for %s: %s", sub, type_de(e))
         couches[COUCHE_BETA] = all_names & BETA_TOOLS
     # Outils hors de portée : masqués d'après l'AUTORISATION DÉCLARÉE, pas d'après
     # le nom. Visibilité seulement — l'autz reste appliquée à l'appel, ici comme avant.
@@ -306,7 +307,7 @@ def _roles_des_outils_permis(sub: str) -> dict[str, str]:
                 roles[nom] = access.get_user_role(sub)
         return roles
     except Exception as e:
-        logger.warning("Cannot read the platform tools of the job for %s: %s", sub, e)
+        logger.warning("Cannot read the platform tools of the job for %s: %s", sub, type_de(e))
         return {}
 
 

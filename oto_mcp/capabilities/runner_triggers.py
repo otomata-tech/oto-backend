@@ -52,6 +52,7 @@ from ._outils_plateforme import (PLATFORM_TOOLS_MAX, exiger_aucun_ajout_d_agent,
 from ._types import (AuthzDenied, Capability, DeclaredError, ResolvedCtx,
                      RestBinding)
 from .registry import CAPABILITIES
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -1046,7 +1047,7 @@ async def _catalogue_par_nom(ctx: ResolvedCtx, org: int) -> Optional[dict]:
     try:
         catalogue = await tool_catalogue.catalogue_avec_etat(shim, ctx.sub, "", org=org)
     except Exception as e:  # noqa: SILENT — journalisé, un avertissement manqué n'est pas un déclencheur cassé
-        logger.warning("tool_warnings indisponible pour l'org %s : %s", org, e)
+        logger.warning("tool_warnings indisponible pour l'org %s : %s", org, type_de(e))
         return None
     return {e["name"]: e for e in catalogue}
 
@@ -1123,7 +1124,7 @@ async def _manque_fail_soft(org: int, t: dict, memo: dict) -> Optional[list[tupl
     try:
         return await run_in_threadpool(_outils_non_accordes, org, t, memo)
     except Exception as e:  # noqa: SILENT — journalisé, un avertissement manqué n'est pas un déclencheur cassé
-        logger.warning("missing_tools indisponible pour le déclencheur %s : %s", t.get("id"), e)
+        logger.warning("missing_tools indisponible pour le déclencheur %s : %s", t.get("id"), type_de(e))
         return None
 
 

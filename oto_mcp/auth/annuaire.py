@@ -15,6 +15,7 @@ import time
 from dataclasses import dataclass
 
 from .. import config
+from ..journal_erreurs import type_de
 
 _log = logging.getLogger("oto_mcp.annuaire")
 
@@ -155,7 +156,7 @@ def logto_user_primary_email(sub: str) -> str | None:
         r.raise_for_status()
         return r.json().get("primaryEmail") or None
     except Exception as e:
-        _log.warning("lookup primaryEmail Logto échoué pour %s : %s", sub, e)
+        _log.warning("lookup primaryEmail Logto échoué pour %s : %s", sub, type_de(e))
         return None
 
 
@@ -209,7 +210,7 @@ def mint_one_time_token(email: str, *, expires_in: int | None = None) -> str | N
         r.raise_for_status()
         return r.json()["token"]
     except Exception as e:  # M2M non configuré, Logto indispo, expiry rejeté…
-        _log.warning("OTT mint échoué pour %s : %s", email, e)
+        _log.warning("OTT mint échoué pour %s : %s", email, type_de(e))
         return None
 
 

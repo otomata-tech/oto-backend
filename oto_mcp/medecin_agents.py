@@ -64,6 +64,7 @@ import re
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from .journal_erreurs import type_de
 
 log = logging.getLogger("oto_mcp.medecin_agents")
 
@@ -348,7 +349,7 @@ def _relever_au_catalogue(vues: list[tuple]) -> Optional[dict[str, dict]]:
     try:
         return causes_agents.relever([v for v in vues if v[0]])
     except Exception as e:  # noqa: BLE001 — le catalogue ne fait jamais échouer le passage
-        log.warning("médecin des agents : catalogue des causes illisible (%s)", e)
+        log.warning("médecin des agents : catalogue des causes illisible (%s)", type_de(e))
         return None
 
 
@@ -433,7 +434,7 @@ def _relacher(candidats: list[tuple[dict, dict]], incidents: set[str],
                             delai_s=random.randint(0, GIGUE_MAX_S))
         except Exception as e:  # noqa: BLE001 — une relance qui casse ne bloque pas les autres
             log.warning("médecin des agents : relance de l'agent %s en échec (%s)",
-                        panne.get("trigger_id"), e)
+                        panne.get("trigger_id"), type_de(e))
             continue
         if fait == "relance":
             relances += 1
@@ -458,7 +459,7 @@ def _avec_consentement(candidats: list[tuple[dict, dict]]) -> tuple[list, int]:
         allumees = sante_agents.orgs_avec_auto_repair(int(p["org_id"]) for p, _ in candidats)
     except Exception as e:  # noqa: BLE001 — illisible : on ne relance rien
         log.warning("médecin des agents : choix de réparation des orgs illisible (%s) — "
-                    "aucune relance à ce passage", e)
+                    "aucune relance à ce passage", type_de(e))
         return [], len(candidats)
     gardes = [(p, ep) for p, ep in candidats if int(p["org_id"]) in allumees]
     return gardes, len(candidats) - len(gardes)
@@ -509,7 +510,7 @@ def balayer(maintenant: Optional[datetime] = None) -> dict:
         except Exception as e:  # noqa: BLE001 — une panne illisible ne bloque pas les autres
             erreurs += 1
             log.warning("médecin des agents : agent %s illisible (%s)",
-                        panne.get("trigger_id"), e)
+                        panne.get("trigger_id"), type_de(e))
     # 2. Le catalogue, un lot pour tout le passage.
     causes = _relever_au_catalogue(vues)
     # 3. Tenir l'épisode de chaque panne, et soigner ce qui ne se relance pas.
@@ -533,7 +534,7 @@ def balayer(maintenant: Optional[datetime] = None) -> dict:
         except Exception as e:  # noqa: BLE001 — une panne illisible ne bloque pas les autres
             erreurs += 1
             log.warning("médecin des agents : agent %s illisible (%s)",
-                        panne.get("trigger_id"), e)
+                        panne.get("trigger_id"), type_de(e))
     incidents = _incidents(plateforme, orgs_en_panne=len({int(p["org_id"]) for p, *_ in relevees}))
     candidats, sans_consentement = _avec_consentement(candidats)
     relances, differees, plafond_org = _relacher(candidats, incidents, maintenant)
@@ -564,5 +565,5 @@ async def run_medecin_agents_loop(interval: int = INTERVALLE_S) -> None:
                     or bilan.get("catalogue_neuves") or bilan.get("catalogue_desaccords")):
                 log.info("médecin des agents : %s", bilan)
         except Exception as e:  # noqa: BLE001 — un passage raté ne tue pas la boucle
-            log.warning("médecin des agents : passage en échec : %s", e)
+            log.warning("médecin des agents : passage en échec : %s", type_de(e))
         await asyncio.sleep(interval)

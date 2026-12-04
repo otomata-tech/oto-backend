@@ -152,13 +152,33 @@ def _exception_non_levable(u) -> None:
                  exc_info=(u.exc_type, e, u.exc_traceback) if e is not None else None)
 
 
+#: Les libellés du gestionnaire d'exception d'asyncio dont le texte ne recopie rien :
+#: un message qui commence par l'un d'eux est réduit à lui (`Exception in callback`
+#: est suivi du `repr` du rappel et de ses arguments).
+LIBELLES_ASYNCIO = (
+    "Task exception was never retrieved", "Future exception was never retrieved",
+    "Task was destroyed but it is pending!", "Exception in callback",
+    "Unhandled error in exception handler", "unhandled exception during asyncio.run() shutdown",
+    "Unhandled exception in client_connected_cb", "Error on reading from the event loop self pipe",
+    "Accept failed on a socket", "socket.accept() out of system resource",
+    "protocol.pause_writing() failed", "protocol.resume_writing() failed",
+    "SSL handshake failed", "Unknown exception in SIGCHLD handler",
+    "an error occurred during closing of",
+)
+#: Le libellé d'un message d'asyncio qui n'est pas dans la liste.
+LIBELLE_ASYNCIO_INCONNU = "asyncio : exception de boucle"
+
+
 class PremiereLigne(logging.Filter):
-    """Le journal d'asyncio (gestionnaire d'exception par défaut, de TOUTE boucle) écrit,
-    après le message de contexte, le `repr` de la tâche et de ses arguments : seule la
-    première ligne reste ; la trace, elle, passe par le formateur."""
+    """Le journal d'asyncio (gestionnaire d'exception par défaut, de TOUTE boucle) écrit
+    un message de contexte puis le `repr` de la tâche et de ses arguments : seul un
+    libellé fixe reste (`LIBELLES_ASYNCIO`, sinon `LIBELLE_ASYNCIO_INCONNU`) ; la trace,
+    elle, passe par le formateur."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = record.getMessage().split("\n", 1)[0]
+        texte = str(record.msg)
+        record.msg = next((l for l in LIBELLES_ASYNCIO if texte.startswith(l)),
+                          LIBELLE_ASYNCIO_INCONNU)
         record.args = None
         return True
 

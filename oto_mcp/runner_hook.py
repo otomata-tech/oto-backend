@@ -46,6 +46,7 @@ from typing import Any, Literal, Optional
 
 from . import db, org_suspension, procedure_retiree, runner_models
 from .capabilities import _instruction, _limites_du_run, _modele, _projet_de_l_agent
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -938,7 +939,7 @@ def enfiler(t: dict, externe: Optional[str], source: Optional[str], *,
     try:
         retiree = procedure_retiree.archivee(t["org_id"], t.get("sub"), t.get("procedure"))
     except Exception as e:  # noqa: BLE001 — voir ci-dessus
-        logger.warning("déclencheur %s : état de la procédure illisible (%s)", trigger_id, e)
+        logger.warning("déclencheur %s : état de la procédure illisible (%s)", trigger_id, type_de(e))
         retiree = None
     sans_modele = runner_models.motif_sans_famille(t.get("model"))
     # Modèle ÉTEINT par un admin de l'org : refus nommé, aucun repli sur un autre
@@ -947,7 +948,7 @@ def enfiler(t: dict, externe: Optional[str], source: Optional[str], *,
     try:
         eteint = _modele.modele_eteint(t["org_id"], t.get("model"))
     except Exception as e:  # noqa: BLE001 — voir ci-dessus
-        logger.warning("déclencheur %s : modèles éteints illisibles (%s)", trigger_id, e)
+        logger.warning("déclencheur %s : modèles éteints illisibles (%s)", trigger_id, type_de(e))
         eteint = False
     # Le projet où il travaille : le sien, sinon le premier de sa procédure que lit
     # l'identité du run (24/10/2026). Lu avant la transaction, pour la même raison que la

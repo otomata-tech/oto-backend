@@ -51,6 +51,7 @@ import time
 from typing import Optional
 
 from . import org_store
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +118,7 @@ def _suspendues() -> frozenset:
             if lu_a is None:
                 raise                   # jamais lue : refuser, pas laisser passer
             logger.warning("liste des orgs suspendues illisible, dernière liste gardée "
-                           "(%d org(s)) : %s", len(_cache["ids"]), e)
+                           "(%d org(s)) : %s", len(_cache["ids"]), type_de(e))
             _cache["lu_a"] = time.monotonic() - TTL_S + RETRY_S
             return _cache["ids"]
         _cache.update(ids=ids, lu_a=time.monotonic())

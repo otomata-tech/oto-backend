@@ -84,6 +84,21 @@ def test_une_recette_lit_les_comptes_et_les_exports_d_une_campagne_lemlist_sans_
     assert not any(d.startswith("lemlist_campaign") for d in ec.declarables())
 
 
+def test_une_recette_lit_les_membres_d_une_liste_hubspot_et_n_y_fait_qu_ajouter():
+    """Dédoublonner des listes HubSpot commence par en lire les membres. `members` et
+    `record_lists` ne sont pas des verbes de `effets.LIRE` : sans entrée forcée, la
+    lecture était une écriture, refusée en épreuve, et la recette impubliable (21/11/2026).
+    Seul `add_members` reste déclarable (décision du 22/11/2026) ; `create`, `update`,
+    `copy_from` et `restore` sont fermés, et retirer ou vider une liste détruit."""
+    for op in ("search", "get", "members", "record_lists"):
+        assert ec.juger("hubspot_list", {"op": op}) == ("lire", None), op
+    assert ec.juger("hubspot_list", {"op": "add_members"}) == ("ecrire", "hubspot_list:add_members")
+    for op in ("create", "update", "remove_members", "clear_members",
+               "copy_from", "delete", "restore"):
+        assert ec.juger("hubspot_list", {"op": op})[0] == "refus", op
+    assert [d for d in ec.declarables() if d.startswith("hubspot_list")] == ["hubspot_list:add_members"]
+
+
 def test_une_recette_lit_les_watch_lists_les_desinscriptions_et_les_fiches_lemlist():
     """Lire les prises d'une watch list, la liste de désinscription et les fiches du CRM
     lemlist avant de pousser : des lectures, sans déclaration. Tout ce qui crée, modifie,

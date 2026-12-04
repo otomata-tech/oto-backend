@@ -105,6 +105,22 @@ MODELES: tuple[Modele, ...] = (
     Modele("minimax/minimax-m3", "MiniMax M3", "openrouter",
            effort="medium", max_output_tokens=16000,
            providers=("parasail/fp8", "streamlake/fp8", "gmicloud/fp8")),
+    # ⚠️ Un modèle OUVERT servi par le GPU de L'INSTANCE (famille `self_hosted`) : un
+    # serveur compatible Chat Completions (llama.cpp, vLLM) que l'opérateur fait tourner
+    # lui-même. Aucun dépôt de clé, aucun connecteur : la réservation le remet sur la clé
+    # d'environnement du worker (celle du serveur GPU), sans mesure ni refacturation —
+    # l'instance paie sa machine à l'heure, pas au jeton. Famille PRIVÉE
+    # (`FAMILLES_PRIVEES`) : absente du catalogue des orgs qu'aucun worker de la famille
+    # ne sert, ce qui la réserve aux orgs nommées par `OTO_RUNNER_ORGS` de ce worker.
+    # Plafond de complétion : le modèle raisonne, et ce raisonnement partage le plafond
+    # avec la réponse (au banc, ~750 jetons de réflexion par réponse courte).
+    # `effort="none"` : sans lui, le serveur applique le défaut du modèle (niveau 0,9 :
+    # il raisonne longuement, ~750 jetons par réponse courte) ; le runner envoie
+    # `reasoning_effort` tel quel à un hôte qui n'est pas un routeur, `none` compris
+    # (vérifié par le rendu du gabarit du serveur llama.cpp). L'adaptateur interne a
+    # été entraîné à ce niveau.
+    Modele("thinkingmachines/inkling-2-mini:self-hosted", "Inkling 2 Mini (GPU de l'instance)",
+           "self_hosted", effort="none", max_output_tokens=8192),
     # ⚠️ L'ABONNEMENT de la personne (OTO-130), pas une clé : ces travaux tournent
     # dans SON sandbox, sur le programme Claude Code officiel où elle s'est
     # connectée elle-même. La famille est donc un dépôt qu'AUCUNE org ne dépose et
@@ -125,6 +141,13 @@ _PAR_ID = {m.id: m for m in MODELES}
 
 #: Les familles connues — c'est-à-dire les seuls dépôts dont la présence se note.
 FAMILLES = frozenset(m.family for m in MODELES)
+
+
+#: Les familles PRIVÉES : listées au catalogue d'une org seulement quand un worker de la
+#: famille la sert. Un worker GPU de l'instance se limite à quelques orgs
+#: (`OTO_RUNNER_ORGS`) pour un essai ; sans ce filtre, toutes les autres verraient un
+#: modèle « non servi » qu'elles ne pourront jamais choisir.
+FAMILLES_PRIVEES = frozenset({"self_hosted"})
 
 
 #: Les familles servies par l'abonnement PERSONNEL de quelqu'un. La convention de
@@ -167,6 +190,8 @@ HOTES: dict[str, tuple[str, str]] = {
     "deepinfra": ("DeepInfra", "us"),
     "parasail": ("Parasail", "us"),
     "gmicloud": ("GMI Cloud", "us"),
+    #: Le GPU que l'instance fait tourner elle-même, dans sa région européenne.
+    "self_hosted": ("GPU de l'instance", "eu"),
 }
 #: Qui a CONSTRUIT le modèle, et son pays (ISO) — distinct d'où il tourne : un modèle
 #: chinois peut tourner aux États-Unis. Clé : la famille, ou le préfixe de l'id
@@ -177,13 +202,14 @@ FABRICANTS: dict[str, tuple[str, str]] = {
     "mistral": ("Mistral AI", "FR"),
     "deepseek": ("DeepSeek", "CN"),
     "minimax": ("MiniMax", "CN"),
+    "thinkingmachines": ("Thinking Machines Lab", "US"),
 }
 #: Le routeur entre l'agent et l'hôte, quand il y en a un : il voit aussi chaque tour.
 #: OpenRouter, Inc. — New York (openrouter.ai/terms, lu le 12/11/2026).
 ROUTEURS: dict[str, tuple[str, str]] = {"openrouter": ("OpenRouter", "us")}
 #: L'hôte d'une famille servie par le seul fournisseur du modèle.
 _HOTE_DE_LA_FAMILLE = {"anthropic": "anthropic", "claude_subscription": "anthropic",
-                       "mistral": "mistral"}
+                       "mistral": "mistral", "self_hosted": "self_hosted"}
 #: Du plus au moins sensible : la région d'un modèle est la PIRE de ses hôtes.
 _ORDRE_DES_REGIONS = ("cn", "us", "eu")
 
@@ -333,4 +359,5 @@ def catalogue(familles_servies, familles_sans_cle=()) -> list[dict]:
     return [{"id": m.id, "label": m.label, "family": m.family,
              "default": m.id == defaut, "served": m.family in servies,
              "hosting": hebergement(m.id)}
-            for m in MODELES]
+            for m in MODELES
+            if m.family not in FAMILLES_PRIVEES or m.family in servies]

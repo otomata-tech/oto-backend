@@ -1024,6 +1024,19 @@ une ligne de déclaration, sans servir forcément la même famille. `runner_arme
 workers de PLATEFORME déclarent leur famille : une org servie par un worker au
 jeton d'org se verra refuser tout modèle explicite (aucune en production aujourd'hui).
 
+⚠️ **La famille `self_hosted` : le GPU de l'instance, réservé aux orgs qu'il sert**
+(28/11/2026). Un serveur Chat Completions que l'opérateur fait tourner lui-même (llama.cpp,
+vLLM) sert un modèle ouvert — `thinkingmachines/inkling-2-mini:self-hosted`. Son worker est un
+worker OpenAI ordinaire (`OTO_RUNNER_PROVIDER=openai`, `OTO_RUNNER_OPENAI_BASE` = le serveur,
+`OTO_RUNNER_OPENAI_API_KEY` = sa clé) qui nomme sa famille par `OTO_RUNNER_OPENAI_DEPOT=self_hosted`
+(l'hôte n'étant dans aucune table, il n'en nommerait aucune) et se limite aux orgs d'essai par
+`OTO_RUNNER_ORGS`. **Aucun connecteur, aucun dépôt** : la réservation le remet sur la clé
+d'environnement du worker, sans mesure ni refacturation (l'instance paie sa machine à
+l'heure). **Famille PRIVÉE** (`runner_models.FAMILLES_PRIVEES`) : `catalogue` ne la liste que
+dans une org où elle est servie — partout ailleurs elle n'apparaît pas, et `model_not_served`
+refuse qui la nommerait. Serveur éteint : le travail échoue chez le fournisseur, comme une
+panne d'hôte ; rien ne l'allume encore à la demande.
+
 ⚠️ **Le modèle proposé par défaut se DÉRIVE de ce qui est servi** (12/09/2026) :
 `default` marque le premier modèle servi dans l'ordre du catalogue — l'ordre de
 `MODELES` est la préférence. **Aucun** modèle n'est marqué quand aucune famille

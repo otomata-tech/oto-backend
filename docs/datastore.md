@@ -2324,9 +2324,9 @@ Côté MCP, le curseur d'une recherche classée est donc un curseur d'OFFSET.
 `datastore_valeurs_texte_v1`, ni clé, ni couche, ni échappement JSON) ; `all` =
 `data::text` entier, clés et couches comprises (retrouve une ligne par son
 `comment`) — défaut `all`, une valeur inconnue est refusée. Performances, mesurées
-sur 5 000 lignes d'un tableau parmi 30 000 : `values` passe par ses deux GIN
-(`idx_datastore_rows_valeurs_fts`/`_trgm`, révision 0041) — 2 à 45 ms pour un mot
-sélectif ; `all` filtre ligne à ligne sous `ns_id` (le planificateur ne prend pas les
+sur 5 000 lignes d'un tableau parmi 30 000 : `values` passait par deux GIN
+d'expression (`idx_datastore_rows_valeurs_fts`/`_trgm`, retirés depuis — ci-dessous)
+— 2 à 45 ms pour un mot sélectif ; `all` filtre ligne à ligne sous `ns_id` (le planificateur ne prend pas les
 GIN de `data::text` dans un tableau), la moitié lexicale lisant le vecteur
 matérialisé `search_vec` — 0,55 s, le prix de l'ancienne sous-chaîne seule. La
 fonction porte `SET jit = off` : sans lui, le JIT recompilait son corps à chaque
@@ -2349,20 +2349,27 @@ deux GIN (`idx_datastore_rows_valeurs_vec`, `idx_datastore_rows_valeurs_texte_tr
 revérification et le classement relisent une colonne. Banc de 9 200 lignes larges (~110
 colonnes), `limit=8` : un mot présent dans 1 243 lignes passe de 5,4 s à 29 ms (6 en
 parallèle : 5,6 s → 53 ms).
-- **Lues seulement quand leurs deux index sont valides** (`valeurs_servies.pretes`, relu
-  au plus toutes les 60 s) ; avant, l'ancien chemin, à l'identique.
+- **Lues seulement quand leurs index sont valides** (`valeurs_servies.pretes`, relu
+  au plus toutes les 60 s : les deux GIN et l'index des lignes vides) ; avant, l'ancien
+  chemin, qui recalcule la fonction et filtre le tableau ligne à ligne.
 - **Une ligne pas encore remplie n'est jamais perdue** : chaque mot se cherche dans les
-  colonnes, OU, pour une ligne dont `valeurs_texte` est NULL, par l'ancien prédicat sur
-  le GIN d'expression. Elle coûte l'ancien prix, les autres le nouveau.
+  colonnes, OU, pour une ligne dont `valeurs_texte` est NULL, par l'ancien prédicat
+  recalculé sur elle seule. Ces lignes sont trouvées par l'index partiel
+  `idx_datastore_rows_valeurs_a_remplir (ns_id) WHERE valeurs_texte IS NULL` — sans index
+  sur cette branche, le planificateur ne réunit plus les branches (`BitmapOr`) et filtre
+  tout le tableau. Vide une fois le rattrapage fait ; plein après un import de
+  périmètre (qui laisse les colonnes vides) jusqu'au rattrapage de la cible.
 - **Le rattrapage** des lignes nées avant : `scripts/remplir_valeurs_servies.py` (à blanc
   par défaut), par `SET data = data` — le déclencheur calcule, la révision et le journal
   de la ligne n'avancent pas.
 - **Le schéma du tableau n'y entre pas** : le texte ne dépend que de `data`. Un
   changement de schéma qui ne réécrit pas `data` ne change aucun texte servi ; celui qui
   le réécrit (renommage, retrait de colonne) passe par le déclencheur.
-- Le prix : une écriture calcule le texte une fois de plus (le déclencheur, en plus des
-  deux GIN d'expression). Une fois le rattrapage fini partout, retirer l'ancien
-  prédicat ET ses deux GIN (révision dédiée) rendra une écriture moins chère qu'avant.
+- Le prix : une écriture calcule le texte une fois (le déclencheur). Les deux GIN
+  d'expression sur `datastore_valeurs_texte_v1(data)`, qui le recalculaient en plus à
+  chaque écriture, sont retirés par la révision `20261201_2100_valeurs_sans_expr` (qui
+  pose d'abord l'index des lignes vides) — à jouer **après le tag**, préproduction
+  comprise : l'ancien code cherchait encore les lignes vides par eux.
 
 **`total_max`** (`/rows`) borne en plus le compte : au-delà, `total` vaut `total_max` et
 `total_capped: true` le dit ; absent, le total reste exact (le dashboard pagine et

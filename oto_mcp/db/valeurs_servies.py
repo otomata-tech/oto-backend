@@ -1,7 +1,8 @@
 """Le texte des VALEURS SERVIES d'une ligne, MATÉRIALISÉ — la portée `values` de `q`.
 
 **Pourquoi (16/10/2026).** La recherche `q_scope=values` passait par deux GIN
-d'EXPRESSION sur `datastore_valeurs_texte_v1(data)` (`search.INDEX_VALEURS`). Trouver
+d'EXPRESSION sur `datastore_valeurs_texte_v1(data)` (retirés depuis, révision
+`20261201_2100_valeurs_sans_expr`). Trouver
 les candidats ne coûte rien (< 1 ms), mais l'index trigramme exige de REVÉRIFIER chaque
 candidat, ce qui recalcule la fonction ligne à ligne ; le classement (`ts_rank_cd`) la
 recalcule une deuxième fois, le `COUNT` du total une troisième. Le coût suivait donc le
@@ -32,15 +33,25 @@ f(data)` qui calculerait sur l'ancienne valeur (cf. `search.stamp_rank_vector`).
 ligne VIDE, elle la remplit — c'est le geste du rattrapage (`SET data = data`, qui
 n'avance ni la révision ni le journal, tous deux conditionnés à un `data` différent).
 
-**Les lignes nées avant** restent vides jusqu'au rattrapage
-(`scripts/remplir_valeurs_servies.py`). Parti pris : **jamais perdues**. Tant qu'une
-ligne est vide, la requête la cherche par l'ancien prédicat (le GIN d'expression,
-inchangé) ; remplie, par ses colonnes. Pas d'instant de bascule à ne pas rater.
+**Les lignes vides** — nées avant le déclencheur, ou importées par l'export de périmètre,
+qui laisse ces colonnes vides (`export_perimetre/transformation.py`) — le restent jusqu'au
+rattrapage (`scripts/remplir_valeurs_servies.py`). Parti pris : **jamais perdues**. Tant
+qu'une ligne est vide, la requête la cherche par l'ancien prédicat, recalculé sur cette
+seule ligne ; remplie, par ses colonnes. Pas d'instant de bascule à ne pas rater.
 
-**Lues seulement quand leurs index sont valides** (`pretes`, lu par `resoudre` au moment
-d'exécuter ; la construction du SQL, elle, reste pure). Avant — base servie dont
-les index attendent leur construction manuelle —, la requête garde exactement l'ancien
-chemin : un prédicat sur des colonnes sans index ferait parcourir tout le tableau.
+**L'index des lignes vides** (`INDEX_A_REMPLIR`, `(ns_id) WHERE valeurs_texte IS NULL`,
+révision `20261201_2100_valeurs_sans_expr`) : la branche « ligne vide » du prédicat
+(`valeurs_texte IS NULL AND …`) doit avoir SON index, sans quoi le planificateur ne peut
+plus réunir les branches (`BitmapOr`) et filtre le tableau entier ligne à ligne. Les GIN
+d'expression sur `datastore_valeurs_texte_v1(data)` la servaient jusque-là, au prix
+d'une maintenance de deux GIN à chaque écriture ; cet index partiel ne porte que les
+lignes vides — aucune, une fois le rattrapage fait. Une ligne vide trouvée par lui est
+revérifiée par l'ancien prédicat : elle coûte l'ancien prix, sans index d'expression.
+
+**Lues seulement quand leurs index sont valides** (`pretes`, les trois de
+`INDEX_LECTURE`, lu par `resoudre` au moment d'exécuter ; la construction du SQL, elle,
+reste pure). Avant — base servie dont les index attendent leur construction manuelle —,
+la requête garde l'ancien chemin, qui filtre le tableau ligne à ligne (`search.py`).
 """
 from __future__ import annotations
 
@@ -100,8 +111,8 @@ SQL_DECLENCHEUR_PRESENT = (
     f"SELECT 1 AS ok FROM pg_trigger WHERE tgrelid = '{TABLE}'::regclass "
     f"AND tgname = '{NOM_DECLENCHEUR}'")
 
-#: Même seuil que les GIN d'expression qu'ils relaient : au-delà, la construction se
-#: fait à la main, CONCURRENTLY (docs/migrations-versionnees.md §5.1).
+#: Seuil bas : au-delà, la construction se fait à la main, CONCURRENTLY
+#: (docs/migrations-versionnees.md §5.1).
 INDEX_VECTEUR = IndexConcurrent(nom="idx_datastore_rows_valeurs_vec", table=TABLE,
                                 forme=f"USING GIN ({COLONNE_VECTEUR})",
                                 revision=REVISION, max_lignes=10_000)
@@ -109,6 +120,18 @@ INDEX_TRIGRAMME = IndexConcurrent(nom="idx_datastore_rows_valeurs_texte_trgm", t
                                   forme=f"USING GIN ({COLONNE_TEXTE} gin_trgm_ops)",
                                   revision=REVISION, max_lignes=10_000)
 INDEX = (INDEX_VECTEUR, INDEX_TRIGRAMME)
+
+#: La révision qui pose l'index des lignes vides et retire les deux GIN d'expression.
+REVISION_A_REMPLIR = "20261201_2100_valeurs_sans_expr"
+#: Les lignes encore vides (cf. l'en-tête) : la branche « ligne vide » du prédicat a son
+#: index, sans quoi aucune recherche `values` ne passe plus par les GIN des colonnes.
+#: Vide une fois le rattrapage fait : quelques pages.
+INDEX_A_REMPLIR = IndexConcurrent(nom="idx_datastore_rows_valeurs_a_remplir", table=TABLE,
+                                  forme=f"(ns_id) WHERE {COLONNE_TEXTE} IS NULL",
+                                  revision=REVISION_A_REMPLIR, max_lignes=10_000)
+#: Ce que la lecture des colonnes exige (`pretes`) : les deux GIN ET l'index des lignes
+#: vides — sans lui, la requête par les colonnes filtrerait le tableau entier.
+INDEX_LECTURE = (*INDEX, INDEX_A_REMPLIR)
 
 SQL_RESTANT = f"SELECT count(*) AS n FROM {TABLE} WHERE {COLONNE_TEXTE} IS NULL"
 
@@ -145,12 +168,13 @@ def ordres_a_jouer(scalaire) -> list[str]:
 def poser(conn) -> list[str]:
     """Colonnes, fonction, déclencheur, index — sur la connexion DDL du démarrage.
     Les index suivent le verdict CONCURRENTLY (`index_concurrent`) : construits ici sur
-    une base neuve seulement ; une base servie les reçoit de la révision 0061 ou à la
-    main (`oto-mcp maintenance index-concurrents 0061`). Rend les ordres joués."""
+    une base neuve seulement ; une base servie les reçoit de leur révision (0061, puis
+    `REVISION_A_REMPLIR` pour l'index des lignes vides) ou à la main
+    (`oto-mcp maintenance index-concurrents <révision>`). Rend les ordres joués."""
     ordres = ordres_a_jouer(scalaire_de(conn))
     for ordre in ordres:
         conn.execute(ordre)
-    for index in INDEX:
+    for index in INDEX_LECTURE:
         poser_au_demarrage(conn, index)
     return ordres
 
@@ -165,17 +189,18 @@ _cache: dict = {"pretes": None, "lu_a": 0.0}
 SQL_INDEX_VALIDES = (
     "SELECT count(*) FILTER (WHERE i.indisvalid) = %s AS ok FROM pg_index i "
     "WHERE i.indexrelid IN (" + ", ".join(
-        f"to_regclass('{index.nom}')" for index in INDEX) + ")")
+        f"to_regclass('{index.nom}')" for index in INDEX_LECTURE) + ")")
 
 
 def pretes() -> bool:
-    """`True` quand les deux index des colonnes sont posés ET valides — la requête lit
-    alors les colonnes. Sinon, l'ancien chemin, à l'identique."""
+    """`True` quand les index de la lecture (`INDEX_LECTURE` : les deux GIN des colonnes
+    et l'index des lignes vides) sont posés ET valides — la requête lit alors les
+    colonnes. Sinon, l'ancien chemin."""
     maintenant = time.monotonic()
     if _cache["pretes"] is not None and maintenant - _cache["lu_a"] < DUREE_CACHE_S:
         return _cache["pretes"]
     with _connect() as conn:
-        ligne = conn.execute(SQL_INDEX_VALIDES, (len(INDEX),)).fetchone()
+        ligne = conn.execute(SQL_INDEX_VALIDES, (len(INDEX_LECTURE),)).fetchone()
     _cache.update(pretes=bool(ligne and ligne["ok"]), lu_a=maintenant)
     return _cache["pretes"]
 

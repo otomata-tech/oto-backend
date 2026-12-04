@@ -318,10 +318,12 @@ def index_ddl() -> list[str]:
 #   un fragment « -123 » deviendrait `!123`, qui matche toute ligne SANS 123.
 #
 # Le texte cherché dépend de la portée (`datastore/recherche.py`) :
-# - `values` = les valeurs servies (`paths.ROW_SERVED_VALUES_TEXT_SQL`), servi par
-#   `INDEX_VALEURS` : la fonction a le coût d'une fonction (`procost` 100), le
-#   planificateur préfère donc les deux GIN au filtre ligne à ligne. Mesuré sur 5 000
-#   lignes d'un tableau parmi 30 000 : 2 à 45 ms pour un mot sélectif ;
+# - `values` = les valeurs servies (`paths.ROW_SERVED_VALUES_TEXT_SQL`), lues dans
+#   leurs colonnes MATÉRIALISÉES et leurs GIN (`valeurs_servies`, `recherche.colonnes`).
+#   Sans ces colonnes (index pas encore construits sur une base servie), le prédicat
+#   recalcule la fonction et filtre le tableau ligne à ligne : ses deux GIN d'expression
+#   (`idx_datastore_rows_valeurs_fts`/`_trgm`) ont été retirés par la révision
+#   `20261201_2100_valeurs_sans_expr`, une fois toutes les lignes remplies ;
 # - `all` = `data::text`. ⚠️ Ses GIN existent (`index_ddl`, pour `oto_search`) mais le
 #   planificateur ne les prend PAS sous `ns_id = …` : il juge `data::text` gratuit et
 #   filtre ligne à ligne, en recalculant `to_tsvector` — 1,3 s sur les mêmes 5 000
@@ -336,22 +338,6 @@ def _vecteur_des_lignes(portee: str) -> str:
     if portee == "all":
         return rank_expr("datastore_rows")
     return _vec(TEXTE_DES_LIGNES[portee])
-
-# Les deux index de la portée `values` : toute base vivante les porte (posés à la main,
-# CONCURRENTLY, avant la référence du registre — docs/migrations-versionnees.md §5.4) ;
-# une base neuve les reçoit du démarrage (`index_concurrent`). Seuil bas (10 000
-# lignes) : chaque ligne coûte un appel de la fonction en plus du GIN, et, au démarrage,
-# la construction non concurrente bloquerait les écritures de `datastore_rows` — la
-# table que chaque agent écrit.
-INDEX_VALEURS = (
-    IndexConcurrent(nom="idx_datastore_rows_valeurs_fts", table="datastore_rows",
-                    forme=f"USING GIN ({_vec(ROW_SERVED_VALUES_TEXT_SQL)})",
-                    max_lignes=10_000),
-    IndexConcurrent(nom="idx_datastore_rows_valeurs_trgm", table="datastore_rows",
-                    forme=f"USING GIN ({_trgm(ROW_SERVED_VALUES_TEXT_SQL)})",
-                    max_lignes=10_000),
-)
-
 
 # Les pages de TRAVAIL (`doc`, `note`), sans les sources brutes (`db/projects.py`) :
 # leurs deux GIN partiels, sur le prédicat exact de `search_docs_fts` et de
@@ -390,7 +376,8 @@ def lignes_trouvees_sql(recherche) -> tuple[str, list]:
     `valeurs_servies.resoudre`) : le mot se cherche dans les colonnes de la ligne (`valeurs_vec`, `valeurs_texte`, leurs GIN),
     dont la revérification relit une colonne au lieu de recalculer la fonction ; une
     ligne pas encore remplie (`valeurs_texte` NULL) se cherche par l'ancien prédicat,
-    sur le GIN d'expression — jamais perdue pendant le rattrapage."""
+    recalculé sur elle seule — trouvée par l'index des lignes vides
+    (`valeurs_servies.INDEX_A_REMPLIR`), jamais perdue pendant le rattrapage."""
     texte = TEXTE_DES_LIGNES[recherche.portee]
     # `values` : l'expression même de son GIN (le vecteur par défaut) ; `all` : le
     # vecteur matérialisé, la requête lisant de toute façon ligne à ligne.

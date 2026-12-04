@@ -820,14 +820,12 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
     for ddl in _search.index_ddl():
         _executer_ddl_idempotent(conn, ddl)
     # Recherche `q_scope=values` (#307) : la fonction des valeurs servies, posée
-    # seulement si elle MANQUE (son corps est figé, deux index en dépendent —
-    # `db/paths.py`), puis ses deux index sous le verdict CONCURRENTLY : construits ici
-    # sur une base neuve seulement ; une base servie les reçoit de la révision 0041 ou
-    # à la main. Sans eux la recherche répond juste, en parcourant le tableau.
+    # seulement si elle MANQUE (son corps est figé — `db/paths.py`). Le déclencheur
+    # des colonnes matérialisées l'appelle (`valeurs_servies.poser`, plus bas). Ses deux
+    # GIN d'expression ne sont plus posés : les colonnes et leurs index les remplacent
+    # (révision `20261201_2100_valeurs_sans_expr`, qui les retire d'une base servie).
     if not index_concurrent.scalaire_de(conn)(_paths.SQL_FONCTION_VALEURS_PRESENTE):
         conn.execute(_paths.DDL_FONCTION_VALEURS_TEXTE)
-    for index in _search.INDEX_VALEURS:
-        index_concurrent.poser_au_demarrage(conn, index)
     # Les pages de travail à part des sources brutes (`docs.kind`) : leurs index
     # partiels sous le même verdict — construits ici sur une base neuve seulement ; une
     # base servie les reçoit de la révision `20261120_2240_docs_par_genre`.

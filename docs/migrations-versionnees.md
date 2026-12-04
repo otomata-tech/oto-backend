@@ -549,7 +549,7 @@ injoignable, construction interrompue : la relancer, elle dira si l'index est re
 invalide). Aucun plafond de taille : c'est tout l'objet du geste.
 
 Un index sans révision (posé avant la référence du registre, §5.4 —
-`idx_tool_calls_org_tool_ok`, les deux index de la recherche dans les valeurs) n'a pas de
+`idx_tool_calls_org_tool_ok`) n'a pas de
 commande : sur une base vivante il existe déjà, et sa procédure reste le SQL brut
 (`SET statement_timeout = 0; SET lock_timeout = '5min'; DROP INDEX CONCURRENTLY IF EXISTS
 <nom>; CREATE INDEX CONCURRENTLY …;` puis vérifier `indisvalid`).

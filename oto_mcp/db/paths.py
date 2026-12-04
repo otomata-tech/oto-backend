@@ -212,12 +212,15 @@ ROW_VALUES_TEXT_SQL = (
 # contient — d'où ce choix, et le `ORDER BY` de l'agrégat : sans lui, l'ordre des
 # feuilles dépendrait du plan, et la fonction ne serait immuable que de nom.
 #
-# ⚠️ **Le corps est FIGÉ, le nom est VERSIONNÉ.** Deux index d'expression en dépendent
-# (`db/search.py::INDEX_VALEURS`). Changer le corps sous le même nom laisserait ces
-# index décrire l'ANCIENNE règle — PostgreSQL ne le détecte pas, et une ligne serait
-# trouvée ou non selon que le plan passe par l'index. Changer la règle, c'est donc
-# une `_v2`, ses propres index, et le retrait des anciens. C'est aussi pourquoi le
-# démarrage ne la pose que si elle MANQUE (`CREATE`, jamais `CREATE OR REPLACE`).
+# ⚠️ **Le corps est FIGÉ, le nom est VERSIONNÉ.** Le texte MATÉRIALISÉ de chaque ligne
+# en dépend (`db/valeurs_servies.py`, colonnes `valeurs_texte`/`valeurs_vec` remplies
+# par déclencheur), comme en dépendaient deux index d'expression jusqu'à leur retrait
+# (révision `20261201_2100_valeurs_sans_expr`). Changer le corps sous le même nom
+# laisserait les lignes déjà remplies décrire l'ANCIENNE règle — PostgreSQL ne le
+# détecte pas, et une ligne serait trouvée ou non selon qu'elle a été réécrite depuis.
+# Changer la règle, c'est donc une `_v2` et le recalcul de toutes les lignes. C'est
+# aussi pourquoi le démarrage ne la pose que si elle MANQUE (`CREATE`, jamais
+# `CREATE OR REPLACE`).
 #
 # ⚠️ **`SET jit = off`, et c'est mesuré** (PostgreSQL 17, JIT actif par défaut) : le
 # planificateur estime le corps à plus de `jit_above_cost` (ses fonctions de

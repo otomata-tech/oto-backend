@@ -256,31 +256,45 @@ def test_la_portee_inconnue_est_refusee_par_le_store(tableau):
             appel()
 
 
+#: Les deux GIN d'expression retirés (révision `20261201_2100_valeurs_sans_expr`).
+INDEX_EXPRESSION_RETIRES = ("idx_datastore_rows_valeurs_fts", "idx_datastore_rows_valeurs_trgm")
+
 # ── les index servent la requête (vrai PostgreSQL) ─────────────────────────────
 
 def test_les_index_des_valeurs_sont_poses_et_valides(live):
+    """Une base neuve reçoit les index de la lecture des colonnes (les deux GIN et
+    l'index des lignes vides), et plus les deux GIN d'expression retirés."""
     from oto_mcp.db import index_concurrent as ic
+    from oto_mcp.db import valeurs_servies as vs
     from oto_mcp.db._conn import _connect
-    from oto_mcp.db.search import INDEX_VALEURS
 
     with _connect() as conn:
-        for index in INDEX_VALEURS:
-            assert ic.scalaire_de(conn)(index.sql_validite) is True, index.nom
+        scalaire = ic.scalaire_de(conn)
+        for index in vs.INDEX_LECTURE:
+            assert scalaire(index.sql_validite) is True, index.nom
+        for nom in INDEX_EXPRESSION_RETIRES:
+            assert scalaire(f"SELECT to_regclass('{nom}')") is None, nom
 
 
-def test_values_passe_par_ses_deux_index(live):
-    """La source unique index ↔ requête : le prédicat d'un mot de `values` se résout sur
-    les DEUX GIN de la portée (le sens, le fragment). Une expression recopiée de
-    travers ne casserait rien de visible — elle ferait parcourir la table."""
+def test_values_passe_par_ses_index(live):
+    """La source unique index ↔ requête : le prédicat d'un mot de `values`, colonnes
+    lues, se résout sur ses TROIS index réunis (`BitmapOr`) — le sens, le fragment, et
+    les lignes encore vides. Sans index sur cette dernière branche, le planificateur ne
+    réunirait plus rien et parcourrait la table."""
+    from dataclasses import replace
+
+    from oto_mcp.db import valeurs_servies as vs
     from oto_mcp.db._conn import _connect
-    from oto_mcp.db.search import INDEX_VALEURS, lignes_trouvees_sql
+    from oto_mcp.db.search import lignes_trouvees_sql
 
-    clause, params = lignes_trouvees_sql(R.recherche("cahiers", "values"))
+    clause, params = lignes_trouvees_sql(replace(R.recherche("cahiers", "values"),
+                                                 colonnes=True))
     with _connect() as conn:
         conn.execute("SET LOCAL enable_seqscan = off")
         plan = "\n".join(next(iter(r.values())) for r in conn.execute(
             f"EXPLAIN SELECT 1 FROM datastore_rows WHERE {clause}", params).fetchall())
-    for index in INDEX_VALEURS:
+    assert "BitmapOr" in plan, plan
+    for index in vs.INDEX_LECTURE:
         assert index.nom in plan, plan
 
 

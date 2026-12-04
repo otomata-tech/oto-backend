@@ -49,7 +49,7 @@ def _assert_nothing_billed(client):
 
 # --- surface : les anciens noms ont bien disparu -------------------------------
 
-def test_the_surface_is_the_six_consolidated_tools():
+def test_the_surface_is_the_consolidated_tools():
     """Une consolidation qui laisserait traîner un ancien tool doublerait la
     surface au lieu de la réduire (et l'agent choisirait au hasard)."""
     from fastmcp import FastMCP
@@ -61,6 +61,7 @@ def test_the_surface_is_the_six_consolidated_tools():
     assert names == {
         "cognism_search", "cognism_redeem", "cognism_enrich_contact",
         "cognism_enrich_account", "cognism_entitlement", "cognism_filter_values",
+        "cognism_opt_out",  # Compliance API (04/12/2026), new endpoints, not an old name
     }
 
 

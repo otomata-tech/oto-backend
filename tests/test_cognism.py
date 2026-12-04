@@ -23,6 +23,7 @@ EXPECTED_TOOLS = {
     "cognism_enrich_account",
     "cognism_entitlement",       # op=contact|account
     "cognism_filter_values",     # vocabulaire `kind` propre : laissé seul
+    "cognism_opt_out",           # Compliance API — gratuit
 }
 
 

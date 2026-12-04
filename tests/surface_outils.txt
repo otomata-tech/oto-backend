@@ -163,11 +163,12 @@ clay_search_reference	-	7d858c9e8cb2c78e
 clay_tables_query	-	234489f17e5b515b
 cloro_ask	-	30979787e955fdd8
 cloro_google	news serp	ff14f60eb157e6d3
-cognism_enrich_account	-	2480f8a43cb4c2d6
-cognism_enrich_contact	-	e6ad9562c119c145
+cognism_enrich_account	-	b7873f1127fdb867
+cognism_enrich_contact	-	8a9a0892d976cc0b
 cognism_entitlement	account contact	0836884a07dcae6a
 cognism_filter_values	-	8a197fb8821e5d1f
-cognism_redeem	account contact	28c4fe55e0a918e1
+cognism_opt_out	email id list	693e64246831f4c0
+cognism_redeem	account contact	349c98b8bbd992b1
 cognism_search	account contact	b78d5ef6baaa3556
 compliance	check_mutual_termination screen_asset_freeze	5025aba9fe01a8f3
 crisp	conversation conversation_meta conversations helpdesk helpdesk_content helpdesk_entry helpdesk_locales helpdesk_metadata helpdesk_pages helpdesk_tree inbox inboxes messages people person person_conversations person_data search_conversations search_people website	a06f342b70caec3f

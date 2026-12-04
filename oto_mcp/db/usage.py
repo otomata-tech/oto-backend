@@ -1313,15 +1313,20 @@ def run_content_archived(run_id: str, *, org_id: Optional[int] = None) -> Option
 
     Arbitrage du 23/09/2026, option B : passé la rétention, un run garde ses bornes
     (`run_start`/`run_finish` ne sont jamais archivés) et perd son corps, parti au
-    froid par mois calendaire entier. Sa page doit alors le DIRE — « contenu archivé
-    le … » — et non servir deux lignes de bornes sous une issue « done », qui est la
-    page vide de #289 revenue à une autre borne.
+    froid par jour calendaire entier (par mois avant le 30/11/2026). Sa page doit alors
+    le DIRE — « contenu archivé le … » — et non servir deux lignes de bornes sous une
+    issue « done », qui est la page vide de #289 revenue à une autre borne.
 
     Lu dans le registre `journal_archives` (écrit par l'archive elle-même, avant de
     supprimer), jamais déduit d'un corps absent : un run sans appel entre ses bornes
-    n'est pas un run archivé. Les mois consultés vont de l'ouverture du run à sa
+    n'est pas un run archivé. Les périodes consultées vont de l'ouverture du run à sa
     clôture — à AUJOURD'HUI s'il est resté ouvert, puisque son corps a pu continuer
-    après la dernière ligne qui reste. Même scope d'org que `get_run`."""
+    après la dernière ligne qui reste. Même scope d'org que `get_run`.
+
+    ⚠️ Le registre porte deux grains dans la même colonne `mois` : `AAAA-MM` (inscriptions
+    d'avant le 30/11/2026) et `AAAA-MM-JJ`. Chaque inscription se compare au run À SON
+    GRAIN : une inscription d'un jour comparée au seul mois dirait archivé un run du 25
+    dont seul le 3 est parti."""
     clauses = ["run_id = %s"]
     params: list[Any] = [run_id]
     if org_id is not None:
@@ -1331,15 +1336,18 @@ def run_content_archived(run_id: str, *, org_id: Optional[int] = None) -> Option
         rows = conn.execute(
             f"""
             WITH b AS (
-                SELECT date_trunc('month', min(created_at)) AS lo,
+                SELECT min(created_at) AS lo,
                        CASE WHEN bool_or(tool = 'run_finish')
-                            THEN date_trunc('month', max(created_at))
-                            ELSE date_trunc('month', NOW()) END AS hi
+                            THEN max(created_at) ELSE NOW() END AS hi
                   FROM tool_calls WHERE {" AND ".join(clauses)}
             )
             SELECT a.mois, a.archived_at
               FROM journal_archives a, b
-             WHERE a.mois BETWEEN to_char(b.lo, 'YYYY-MM') AND to_char(b.hi, 'YYYY-MM')
+             WHERE (length(a.mois) = 7
+                    AND a.mois BETWEEN to_char(b.lo, 'YYYY-MM') AND to_char(b.hi, 'YYYY-MM'))
+                OR (length(a.mois) = 10
+                    AND a.mois BETWEEN to_char(b.lo, 'YYYY-MM-DD')
+                                   AND to_char(b.hi, 'YYYY-MM-DD'))
              ORDER BY a.mois
             """,
             tuple(params),

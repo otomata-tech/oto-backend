@@ -1,16 +1,18 @@
 """Le journal garde 30 jours en ligne, et cette borne n'a qu'une déclaration (22/10/2026).
 
 Décision du 22/10/2026 : la rétention EN LIGNE de `tool_calls` passe de 90 à 30 jours ;
-l'archive S3 mensuelle (export, relecture, puis suppression) ne change pas. Ce que ces
+l'archive S3 (export, relecture, puis suppression) ne change pas. Ce que ces
 bancs verrouillent :
 
 - **le défaut est 30**, lu par le script d'archive ET par la maintenance depuis la même
   déclaration (`oto_mcp/maintenance.py`) — deux constantes divergeraient en silence, et
   la plus courte gagnerait (#426) ;
-- **les mois choisis** : le mois entier doit être sorti de la fenêtre. À 30 jours, au
-  22/10 juillet et août partent, pas septembre (le 30/09 n'a pas 30 jours) ; septembre
-  part le 31/10. L'horloge de la base est figée par une fonction `now()` placée devant
-  `pg_catalog` dans le `search_path` : c'est la vraie requête qui est jouée.
+- **les jours choisis** (grain du JOUR depuis le 30/11/2026 ; c'était le mois, et la
+  base gardait alors de 30 à 61 jours) : le jour entier doit être sorti de la fenêtre.
+  À 30 jours, le 22/10 à midi, tout jour antérieur au 22/09 part ; le 30/09 attend le
+  31/10, le 01/10 le 01/11 — au grain du mois, octobre entier attendait le 01/12.
+  L'horloge de la base est figée par une fonction `now()` placée devant `pg_catalog`
+  dans le `search_path` : c'est la vraie requête qui est jouée.
 """
 from __future__ import annotations
 
@@ -62,10 +64,10 @@ def _au(conn, instant: str) -> None:
     conn.execute("SET search_path TO horloge_ret30, pg_catalog, public")
 
 
-def _mois(arch, conn, instant: str, jours: int) -> list[str]:
+def _jours(arch, conn, instant: str, jours: int) -> list[str]:
     _au(conn, instant)
     try:
-        return [m for m, _ in arch._months_to_archive(conn, jours)]
+        return [j for j, _ in arch._jours_a_archiver(conn, jours)]
     finally:
         conn.execute("RESET search_path")
 
@@ -91,29 +93,35 @@ def test_le_script_d_archive_prend_la_retention_du_backend(base, monkeypatch, en
         monkeypatch.setenv("OTO_JOURNAL_RETENTION_DAYS", env)
     arch = _script()
     vues: list[int] = []
-    monkeypatch.setattr(arch, "_months_to_archive",
+    monkeypatch.setattr(arch, "_jours_a_archiver",
                         lambda conn, jours: vues.append(jours) or [])
     monkeypatch.setattr("sys.argv", ["archive_tool_calls.py", "--dry-run"])
     assert arch.main() == 0
     assert vues == [attendu]
 
 
-def test_a_30_jours_le_22_10_juillet_et_aout_partent_pas_septembre(base, monkeypatch):
+def test_a_30_jours_chaque_jour_part_30_jours_apres_sa_fin(base, monkeypatch):
     monkeypatch.delenv("OTO_JOURNAL_RETENTION_DAYS", raising=False)
     arch = _script()
     jours = maintenance.journal_retention_days()
-    assert _mois(arch, base, "2026-10-22 12:00+00", jours) == ["2026-06", "2026-07", "2026-08"]
+    avant_septembre_fini = ["2026-06-15", "2026-07-15", "2026-08-31", "2026-09-01"]
+    assert _jours(arch, base, "2026-10-22 12:00+00", jours) == avant_septembre_fini
     # La veille du 31/10, le 30/09 23:59 n'a pas encore 30 jours.
-    assert _mois(arch, base, "2026-10-30 23:59+00", jours) == ["2026-06", "2026-07", "2026-08"]
-    # Le 31/10, septembre est entièrement sorti de la fenêtre ; octobre jamais.
-    assert _mois(arch, base, "2026-10-31 00:00+00", jours) == [
-        "2026-06", "2026-07", "2026-08", "2026-09"]
+    assert _jours(arch, base, "2026-10-30 23:59+00", jours) == avant_septembre_fini
+    assert _jours(arch, base, "2026-10-31 00:00+00", jours) == [
+        *avant_septembre_fini, "2026-09-30"]
+    # Le 01/10 part le 01/11 — au grain du mois, il attendait le 01/12 avec tout octobre.
+    assert _jours(arch, base, "2026-11-01 00:00+00", jours) == [
+        *avant_septembre_fini, "2026-09-30", "2026-10-01"]
+    assert "2026-10-21" not in _jours(arch, base, "2026-11-20 23:59+00", jours)
+    assert "2026-10-21" in _jours(arch, base, "2026-11-21 00:00+00", jours)
 
 
-def test_a_90_jours_le_22_10_seul_juin_partait(base):
-    """Le contraste : avec l'ancienne borne, septembre attendait la fin décembre."""
+def test_a_90_jours_le_22_10_seuls_juin_et_juillet_partaient(base):
+    """Le contraste : avec l'ancienne borne, la fenêtre gardait trois mois."""
     arch = _script()
-    assert _mois(arch, base, "2026-10-22 12:00+00", 90) == ["2026-06"]
-    assert _mois(arch, base, "2026-12-29 23:59+00", 90) == ["2026-06", "2026-07", "2026-08"]
-    assert _mois(arch, base, "2026-12-30 00:00+00", 90) == [
-        "2026-06", "2026-07", "2026-08", "2026-09"]
+    assert _jours(arch, base, "2026-10-22 12:00+00", 90) == ["2026-06-15", "2026-07-15"]
+    assert _jours(arch, base, "2026-12-29 23:59+00", 90) == [
+        "2026-06-15", "2026-07-15", "2026-08-31", "2026-09-01"]
+    assert _jours(arch, base, "2026-12-30 00:00+00", 90) == [
+        "2026-06-15", "2026-07-15", "2026-08-31", "2026-09-01", "2026-09-30"]

@@ -98,6 +98,28 @@ def test_le_scope_dorg_tient(conn):
     assert usage.run_content_archived("r-juin", org_id=7) is not None
 
 
+def test_une_inscription_du_jour_ne_vaut_que_pour_son_jour(conn):
+    """Grain du jour (30/11/2026) : le registre porte `AAAA-MM-JJ` à côté des `AAAA-MM`
+    d'avant. Une inscription du 03/06 ne dit pas archivé un run du 10/06 — comparée au
+    seul mois, elle le dirait."""
+    _run_de_juin(conn)  # le 10/06
+    _inscrire(conn, "2026-06-03", datetime(2026, 7, 4, tzinfo=timezone.utc))
+    assert usage.run_content_archived("r-juin") is None
+    _inscrire(conn, "2026-06-10", datetime(2026, 7, 11, 4, 50, tzinfo=timezone.utc))
+    etat = usage.run_content_archived("r-juin")
+    assert etat["months"] == ["2026-06-10"]
+    assert etat["message"].startswith("Contenu archivé le 11/07/2026")
+
+
+def test_les_deux_grains_se_lisent_ensemble(conn):
+    """Un run ouvert depuis juin : le mois inscrit à l'ancienne et le jour inscrit au
+    nouveau grain sont tous deux dans sa fenêtre."""
+    _run_de_juin(conn, "r-ouvert", clos=False)
+    _inscrire(conn, "2026-06", datetime(2026, 8, 3, tzinfo=timezone.utc))
+    _inscrire(conn, "2026-07-02", datetime(2026, 12, 1, tzinfo=timezone.utc))
+    assert usage.run_content_archived("r-ouvert")["months"] == ["2026-06", "2026-07-02"]
+
+
 def test_les_deux_faces_servent_content_archived(conn):
     from oto_mcp.capabilities import org_monitoring, usage as cap_usage
     _run_de_juin(conn)
@@ -154,10 +176,10 @@ def test_main_inscrit_avant_de_supprimer_et_rien_sans_inscription(monkeypatch, i
     monkeypatch.setenv("DATABASE_URL", "postgresql://factice")
     monkeypatch.setattr(arch.psycopg, "connect", lambda *a, **k: _ConnVerrou())
     monkeypatch.setattr(arch, "_s3_client", lambda: object())
-    monkeypatch.setattr(arch, "_months_to_archive", lambda c, r: [("2026-06", 5)])
+    monkeypatch.setattr(arch, "_jours_a_archiver", lambda c, r: [("2026-06-10", 5)])
     monkeypatch.setattr(arch, "_inscription", lambda c, m: None)
     monkeypatch.setattr(arch, "_objet_present", lambda s, b, k: None)
-    monkeypatch.setattr(arch, "_export_month", lambda c, s, b, m: f"k/{m}")
+    monkeypatch.setattr(arch, "_export_jour", lambda c, s, b, m: f"k/{m}")
     monkeypatch.setattr(arch, "_verify_archive", lambda s, b, k, n: journal.append("relu"))
 
     def _record(c, m, k, n):
@@ -166,7 +188,7 @@ def test_main_inscrit_avant_de_supprimer_et_rien_sans_inscription(monkeypatch, i
         journal.append("inscrit")
 
     monkeypatch.setattr(arch, "_record_archive", _record)
-    monkeypatch.setattr(arch, "_delete_month", lambda c, m, p: journal.append("supprimé") or 5)
+    monkeypatch.setattr(arch, "_delete_jour", lambda c, m, p: journal.append("supprimé") or 5)
     monkeypatch.setattr("sys.argv", ["archive_tool_calls.py"])
     if inscription_ok:
         assert arch.main() == 0

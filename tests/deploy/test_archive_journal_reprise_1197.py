@@ -1,7 +1,8 @@
 """L'archive du journal se reprend sans jamais réécrire une archive, et purge par l'index (#1197).
 
-`deploy/archive_tool_calls.py` exporte au froid puis supprime les mois sortis de la
-rétention. Deux défauts, corrigés ici et verrouillés par ces bancs (vrai PostgreSQL, DDL
+`deploy/archive_tool_calls.py` exporte au froid puis supprime les jours sortis de la
+rétention (les mois avant le 30/11/2026 : les bancs portent sur UN jour, celui du
+fixture, qui tient tout entier dans le 1er mars). Deux défauts, corrigés ici et verrouillés par ces bancs (vrai PostgreSQL, DDL
 réel, Object Storage factice qui répond comme boto3) :
 
 - **la reprise détruisait l'archive** : un passage interrompu pendant la suppression
@@ -28,8 +29,8 @@ from botocore.exceptions import ClientError
 
 from oto_mcp.db import _schema
 
-MOIS = "2025-03"
-CLE = f"journal/tool_calls/{MOIS}.csv.gz"
+JOUR = "2025-03-01"
+CLE = f"journal/tool_calls/{JOUR}.csv.gz"
 ORDINAIRES = 30
 
 
@@ -95,7 +96,7 @@ def base(pg_module_dsn, monkeypatch):
         debut = datetime(2025, 3, 1, tzinfo=timezone.utc)
         for i in range(ORDINAIRES):
             c.execute("INSERT INTO tool_calls (created_at, sub, tool, args) VALUES (%s, 'u1', "
-                      "'fr_search', %s)", (debut + timedelta(hours=i * 20),
+                      "'fr_search', %s)", (debut + timedelta(minutes=i * 20),
                                            '{"q": "a\\nb", "n": %d}' % i))
         for tool in ("run_start", "run_finish"):
             c.execute("INSERT INTO tool_calls (created_at, sub, tool) VALUES (%s, 'u1', %s)",
@@ -157,7 +158,7 @@ def test_nominal_exporte_inscrit_et_purge_le_mois_sans_toucher_aux_faits(base, s
     entete, lignes = _lire(s3.objets[CLE])
     assert entete == colonnes
     assert sorted(int(l[entete.index("id")]) for l in lignes) == ids
-    assert [(r["mois"], r["cle"], r["lignes"]) for r in _registre(base)] == [(MOIS, CLE, ORDINAIRES)]
+    assert [(r["mois"], r["cle"], r["lignes"]) for r in _registre(base)] == [(JOUR, CLE, ORDINAIRES)]
     assert _ordinaires_du_mois(base) == []
     restes = base.execute("SELECT tool FROM tool_calls ORDER BY id").fetchall()
     assert sorted(r["tool"] for r in restes) == ["fr_search", "run_finish", "run_start"]
@@ -254,13 +255,13 @@ def test_un_mois_inscrit_dont_l_objet_a_disparu_leve(base, s3, monkeypatch):
 
 
 def test_une_ligne_restante_absente_de_l_archive_leve(base, s3, monkeypatch):
-    """Une ligne entrée dans le mois après l'export : la supprimer la perdrait."""
+    """Une ligne entrée dans le jour après l'export : la supprimer la perdrait."""
     arch = _script()
     _interrompre_apres_le_premier_lot(arch, monkeypatch)
     with pytest.raises(_Interrompu):
         _lancer(arch, s3, monkeypatch)
     base.execute("INSERT INTO tool_calls (created_at, sub, tool) "
-                 "VALUES ('2025-03-15', 'u1', 'fr_search')")
+                 "VALUES ('2025-03-01 12:00+00', 'u1', 'fr_search')")
     arch = _script()
     with pytest.raises(arch.ArchiveIncoherente, match="ne sont PAS dans"):
         _lancer(arch, s3, monkeypatch)
@@ -271,7 +272,7 @@ def test_l_export_refuse_d_ecraser_un_objet(base, s3):
     arch = _script()
     s3.objets[CLE] = b"existant"
     with pytest.raises(arch.ArchiveIncoherente, match="jamais écrasée"):
-        arch._export_month(base, s3, "seau", MOIS)
+        arch._export_jour(base, s3, "seau", JOUR)
     assert s3.objets[CLE] == b"existant" and s3.ecritures == []
 
 
@@ -284,16 +285,16 @@ def test_un_refus_d_acces_n_est_pas_une_absence(base, s3, monkeypatch):
     assert s3.ecritures == [] and len(_ordinaires_du_mois(base)) == ORDINAIRES
 
 
-# ── La suppression se sert de l'index, sur le même découpage de mois que le compte ─────
+# ── La suppression se sert de l'index, sur le même découpage de jours que le compte ────
 
 def test_le_lot_et_l_export_se_servent_de_l_index_created_at(base):
     arch = _script()
-    debut, fin = arch._bornes(base, MOIS)
+    debut, fin = arch._bornes(base, JOUR)
     params = {"facts": list(arch.RUN_FACTS), "curseur": debut, "debut": debut, "fin": fin,
               "lot": arch.DELETE_BATCH}
     base.execute("SET enable_seqscan = off")
     try:
-        for requete in (arch._SQL_LOT, f"SELECT * FROM tool_calls WHERE {arch._DU_MOIS}"):
+        for requete in (arch._SQL_LOT, f"SELECT * FROM tool_calls WHERE {arch._DU_JOUR}"):
             base.execute("BEGIN")
             plan = "\n".join(r["QUERY PLAN"] for r in base.execute(
                 "EXPLAIN (COSTS OFF) " + requete, params).fetchall())
@@ -304,22 +305,22 @@ def test_le_lot_et_l_export_se_servent_de_l_index_created_at(base):
         base.execute("RESET enable_seqscan")
 
 
-def test_la_plage_du_mois_est_le_mois_compte_quel_que_soit_le_fuseau(base):
+def test_la_plage_du_jour_est_le_jour_compte_quel_que_soit_le_fuseau(base):
     """Les bornes viennent de la base, dans le fuseau de la session — comme le
-    `date_trunc` qui compte les mois : aux limites, les deux voient les mêmes lignes."""
+    `date_trunc` qui compte les jours : aux limites, les deux voient les mêmes lignes."""
     arch = _script()
     base.execute("SET TIME ZONE 'Europe/Paris'")
     try:
         for instant in ("2025-03-31 22:30+00", "2025-02-28 23:30+00"):  # 1er à 00:30, Paris
             base.execute("INSERT INTO tool_calls (created_at, sub, tool) VALUES (%s, 'u1', 'x')",
                          (instant,))
-        comptes = dict(arch._months_to_archive(base, 90))
-        for mois, lignes in comptes.items():
-            debut, fin = arch._bornes(base, mois)
+        comptes = dict(arch._jours_a_archiver(base, 90))
+        for jour, lignes in comptes.items():
+            debut, fin = arch._bornes(base, jour)
             dans_la_plage = base.execute(
-                f"SELECT count(*) AS n FROM tool_calls WHERE {arch._DU_MOIS}",
+                f"SELECT count(*) AS n FROM tool_calls WHERE {arch._DU_JOUR}",
                 {"facts": list(arch.RUN_FACTS), "debut": debut, "fin": fin}).fetchone()["n"]
-            assert dans_la_plage == lignes, mois
-        assert comptes["2025-03"] == ORDINAIRES + 1 and comptes["2025-04"] == 1
+            assert dans_la_plage == lignes, jour
+        assert comptes["2025-03-01"] == ORDINAIRES + 1 and comptes["2025-04-01"] == 1
     finally:
         base.execute("RESET TIME ZONE")

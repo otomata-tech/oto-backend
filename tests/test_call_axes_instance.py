@@ -216,6 +216,46 @@ def test_resolution_explicit_instance_beats_project_binding(resolution, monkeypa
     assert rc.secret == "SECRET-EXPLICITE"
 
 
+def test_resolution_call_account_naming_the_bound_account_keeps_the_binding(resolution,
+                                                                             monkeypatch):
+    resolution[("org", "5", "zoho", "team2")] = "SECRET-BOUND"
+    _bind_project(monkeypatch, 7, [
+        {"target_type": "connecteur", "target_ref": "zoho",
+         "config": {"instance_ref": "org:5:zoho:team2"}}])
+    monkeypatch.setattr(roles, "is_org_member", lambda sub, org: True)
+    tok = session_org.set_call_account("team2")
+    try:
+        rc = access._resolve_credential_impl("zoho", "auto", "u")
+    finally:
+        session_org.reset_call_account(tok)
+    assert rc.secret == "SECRET-BOUND" and rc.account == "team2"
+
+
+def test_resolution_call_account_beats_project_binding(resolution, monkeypatch):
+    """Régression (30/11/2026) : un agent à qui l'on dit `_account="Team 1"`, dans un
+    projet lié à l'instance Team 2, agissait sur Team 2 à chaque run — le binding du
+    projet passait avant le compte nommé par l'appel. Le compte nommé est servi."""
+    resolution[("org", "5", "zoho", "team2")] = "SECRET-BOUND"
+    resolution[("org", "5", "zoho", "team1")] = "SECRET-TEAM1"
+    _bind_project(monkeypatch, 7, [
+        {"target_type": "connecteur", "target_ref": "zoho",
+         "config": {"instance_ref": "org:5:zoho:team2"}}])
+    monkeypatch.setattr(roles, "is_org_member", lambda sub, org: True)
+    # Le palier org du parcours, sans base : la clé org de chaque compte.
+    monkeypatch.setattr(access, "current_org", lambda sub: 5)
+    monkeypatch.setattr(access, "current_group", lambda sub: None)
+    monkeypatch.setattr(access.db, "get_member_api_key", lambda *a, **k: None)
+    monkeypatch.setattr(access.org_store, "get_org_secret",
+                        lambda oid, prov, account="": resolution.get(
+                            ("org", str(oid), prov, account)))
+    tok = session_org.set_call_account("team1")
+    try:
+        rc = access._resolve_credential_impl("zoho", "auto", "u")
+    finally:
+        session_org.reset_call_account(tok)
+    assert rc.secret == "SECRET-TEAM1" and rc.account == "team1"
+
+
 def test_resolution_multiple_bindings_actionable_error(resolution, monkeypatch):
     # 2 bindings zoho dans le projet, pas d'instance= → erreur qui LISTE les choix.
     _bind_project(monkeypatch, 7, [

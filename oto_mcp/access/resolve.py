@@ -185,11 +185,11 @@ def _resolve_credential_impl(provider: str, want: str, sub: str,
 
     # PROJECT binding (ADR 0038 B5): the call's project (`_project=`) binds an
     # instance for this provider → HARD resolution, RE-GUARDED for the CALLER (the
-    # binding was guarded for whoever set it; the caller of a shared project
-    # may be another member). Explicit `_instance=` (above) takes precedence — the
-    # most specific token of the call.
+    # binding was guarded for whoever set it; the caller of a shared project may be
+    # another member). `_instance=` (above) and another named `_account=` win (30/11/2026).
     bound = scope.project_pinned_instance(porteur)
-    if bound is not None:
+    nomme = account if account is not None else session_org.current_call_account()
+    if bound is not None and not (nomme and nomme != bound.account):
         if not heritage.instance_heritee(sub, bound):   # lent by a share (#480)
             rbac.guard_instance_access(sub, bound)
         return _resolve_pinned_instance(porteur, sub, bound)

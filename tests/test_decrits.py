@@ -6,7 +6,8 @@ mounted on an adapter, no network): the pair and its schemas, the call with the 
 `strip` and `projection`, the pages, the probe, the effects and batches derived (`effect: send` and `destroy`
 included), recipes and the call log, the inscription that changes nothing else; then the real Search Console
 description, its service account key and its probe; then the real SE Ranking description, a key and its act side;
-then the real Demodesk description, read only; then the real Metricool description, a token and its act side.
+then the real Demodesk description, read only; then the real Metricool description, a token and its act side;
+then the real Alma description, read only, the customer never served.
 """
 from __future__ import annotations
 
@@ -1147,3 +1148,61 @@ def test_demodesk_probe_reads_who_the_key_is(demodesk, vendeur):
     vendeur.answers.append((401, {"error": {"message": "Invalid"}}))
     with pytest.raises(connector_verify.NonAutorise):
         sonde({"key": "k"}, {})
+
+
+# --- Alma: the organization's key, read only, the customer never served ----------------------------------------------
+
+_ALMA_LIT = ["list_payments", "get_payment", "list_balance_transactions"]
+
+
+@pytest.fixture
+def alma(vendeur, monkeypatch):
+    """The real description mounted as the registry inscribes it, the caller's key resolved by `resolve_api_key`."""
+    monkeypatch.setattr(decrits.access, "resolve_api_key", lambda nom, *a, **k: (f"key-of-{nom}", False))
+    yield {t.name: t for t in decrits.monter(FastMCP("alma"), "alma", descriptions.charger("alma"))}
+    connector_verify._REGISTRY.pop("alma", None)
+    connector_verify._COUVERTURE.pop("alma", None)
+
+
+def test_alma_is_inscribed_with_the_organizations_key_and_closed():
+    c = providers.REGISTRY["alma"]
+    assert (c.namespaces, c.auth_modes, c.secret_kind, c.keyed, c.decrit) == (
+        ("alma",), frozenset({"byo_org"}), "api_key", True, True)
+    assert [(f.name, f.secret) for f in c.secret_fields] == [("key", True)]
+    assert descriptions.refus_de_montage(descriptions.charger("alma")) == []
+    assert "alma" not in providers.DEFAULT_ACTIVE_CONNECTORS
+
+
+def test_alma_serves_one_reading_tool_and_no_act(alma):
+    """An Alma key can move money; nothing that does is served."""
+    assert set(alma) == {"alma"}
+    assert alma["alma"].parameters["properties"]["op"]["enum"] == _ALMA_LIT
+    assert alma["alma"].annotations == LECTURE
+    assert "alma_act" not in effets.EFFETS
+
+
+def test_alma_lists_payments_with_its_header_and_never_serves_the_customer(alma, vendeur):
+    vendeur.answers.append((200, {"data": [{
+        "id": "payment_0", "purchase_amount": 120000, "kind": "P3X",
+        "payment_plan": [{"due_date": 1790805600, "date_paid": 1790805600, "state": "paid"}],
+        "customer": {"first_name": "Jane", "last_name": "Doe", "email": "jane@example.test", "phone": "+33000000000"},
+        "billing_address": {"line1": "1 rue de Test"}, "url": "https://pay.example.test/payment_0",
+        "seller": {"id": "user_0", "name": "Seller", "email": "seller@example.test"},
+        "custom_data": {"customer_name": "Jane Doe"}, "cart": {"items": []},
+        "orders": [{"merchant_reference": "inv-0", "customer_url": "https://shop.example.test/o/0"}]}],
+        "has_more": False}))
+    rendu = _appel(alma["alma"], op="list_payments", created_after=1790805600, state="paid", limit=100)
+    texte = json.dumps(rendu)
+    assert "inv-0" in texte and "1790805600" in texte
+    for fuite in ("Jane", "Doe", "example.test", "Seller", "+33000000000", "rue de Test"):
+        assert fuite not in texte, fuite
+    envoi = essai.envoyee(vendeur.requests[0])
+    assert (envoi["method"], envoi["url"]) == ("GET", "https://api.getalma.eu/v1/payments")
+    assert dict(envoi["query"]) == {"created_after": "1790805600", "state": "paid", "limit": "100"}
+    assert envoi["headers"]["authorization"] == "Alma-Auth key-of-alma"
+
+
+def test_alma_names_a_refused_key(alma, vendeur):
+    e = _refus(alma["alma"], vendeur, (401, {"error": "invalid key"}), op="list_payments")
+    assert e.code == "key_refused" and error_taxonomy.credential_rejected_in_chain(e)
+

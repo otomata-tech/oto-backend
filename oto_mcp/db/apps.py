@@ -116,6 +116,14 @@ def get_for_call(app_id: int) -> Optional[dict]:
             f"SELECT {_CARTE}, manifest FROM apps WHERE id = %s", (app_id,)).fetchone()
 
 
+def carte(app_id: int) -> Optional[dict]:
+    """La CARTE d'une app (titre, propriétaire, archivage), sans manifeste ni HTML : ce
+    que relit une liste qui la nomme sans l'ouvrir (les favoris d'une org,
+    `capabilities/orgs/favoris.py`). None = l'app n'existe pas."""
+    with _connect() as conn:
+        return conn.execute(f"SELECT {_CARTE} FROM apps WHERE id = %s", (app_id,)).fetchone()
+
+
 def _archives(archived: bool) -> str:
     return "a.archived_at IS NOT NULL" if archived else "a.archived_at IS NULL"
 

@@ -246,22 +246,24 @@ CREATE TABLE IF NOT EXISTS org_service_accounts (
 );
 """
 
-# les FAVORIS d'une org : pages et tableaux épinglés pour tous ses membres, ou pour soi
+# les FAVORIS d'une org : pages, tableaux et apps épinglés pour tous ses membres, ou pour soi
 ORG_FAVORITES = """
 -- Les favoris d'une org (`capabilities/orgs/favoris.py`, 13/11/2026) : une page
--- (`kind = 'doc'`, `ref_id` = `docs.id`) ou un tableau (`kind = 'table'`, `ref_id` =
--- `user_datastores.id`) épinglé dans l'org. `owner_sub` NULL = favori PARTAGÉ, que tous
+-- (`kind = 'doc'`, `ref_id` = `docs.id`), un tableau (`kind = 'table'`, `ref_id` =
+-- `user_datastores.id`) ou une app (`kind = 'app'`, `ref_id` = `apps.id`, révision
+-- 20261128_2210_favoris_apps) épinglé dans l'org. `owner_sub` NULL = favori PARTAGÉ, que tous
 -- les membres voient ; `owner_sub` posé = favori PERSONNEL de ce membre dans cette org,
 -- que lui seul voit — retiré quand il quitte l'org (`org_store.remove_org_member`) ou
 -- quand son compte disparaît (FK). Chacun n'en LIT que ce que ses droits lui ouvrent :
 -- un favori n'accorde rien. `added_by` = l'auteur du geste (colonne d'AUTEUR). Aucune
 -- FK vers l'objet : supprimer une page ou un tableau retire ses lignes dans la même
--- transaction (`db/favoris.purger`) ; une ligne morte restée est retirée à la lecture.
+-- transaction (`db/favoris.purger`) ; une ligne morte restée (une app n'a pas de
+-- suppression : seules les purges d'org ou de tenant en retirent) part à la lecture.
 -- Unicité NULLS NOT DISTINCT : un seul favori partagé par objet et par org.
 CREATE TABLE IF NOT EXISTS org_favorites (
     org_id BIGINT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
     owner_sub TEXT REFERENCES users(sub) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind IN ('doc', 'table')),
+    kind TEXT NOT NULL CHECK (kind IN ('doc', 'table', 'app')),
     ref_id BIGINT NOT NULL,
     added_by TEXT,
     added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

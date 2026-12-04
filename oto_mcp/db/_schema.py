@@ -102,7 +102,7 @@ ASSEMBLAGE: tuple[str, ...] = (
     schema.guides.GUIDE_REVISIONS,   # versions gardées des guides et readmes, et leur rétention
     schema.connectors.ACCOUNT_RULES,  # règles d'accès des comptes de connecteur, et leur journal
     schema.runs.AGENT_ALERT_SETTINGS,  # où une org est prévenue qu'un agent ne fonctionne plus
-    schema.orgs.ORG_FAVORITES,       # pages et tableaux épinglés pour tous les membres d'une org
+    schema.orgs.ORG_FAVORITES,       # pages, tableaux et apps épinglés dans une org
     schema.usage.USAGE_ORG,          # compteur du jour d'une org sur une clé plateforme à quota par org
     schema.credits.SPEND_BLOCKS,     # blocages du jour poussés par le commerce (limites de dépense)
     schema.runs.AGENT_CAUSES,        # le catalogue des causes de panne d'agent, une par empreinte

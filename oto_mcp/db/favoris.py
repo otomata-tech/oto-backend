@@ -1,9 +1,9 @@
 """Les favoris d'une org (`org_favorites`) — le stockage seul, sans aucun droit.
 
-Une ligne = une page (`doc`) ou un tableau (`table`) épinglé dans une org, avec qui l'a
-épinglé et quand. `owner_sub` None = favori PARTAGÉ (portée `org`) ; posé = favori
-PERSONNEL de ce membre (portée `me`). Qui peut LIRE quoi se juge dans la capacité
-(`capabilities/orgs/favoris.py`) : ce module ne filtre rien.
+Une ligne = une page (`doc`), un tableau (`table`) ou une app (`app`) épinglé dans une
+org, avec qui l'a épinglé et quand. `owner_sub` None = favori PARTAGÉ (portée `org`) ;
+posé = favori PERSONNEL de ce membre (portée `me`). Qui peut LIRE quoi se juge dans la
+capacité (`capabilities/orgs/favoris.py`) : ce module ne filtre rien.
 """
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from typing import Any, Optional
 
 from ._conn import _connect
 
-KINDS = ("doc", "table")
+#: Ce que la table accepte (CHECK `org_favorites_kind_check`), et ce que les trois routes
+#: annoncent (`kinds`) : le front n'épingle un genre que si la liste le nomme.
+KINDS = ("doc", "table", "app")
 
 _COLS = "org_id, owner_sub, kind, ref_id, added_by, added_at"
 

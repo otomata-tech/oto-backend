@@ -1,5 +1,5 @@
-"""Les favoris d'une org : des pages et des tableaux épinglés pour tous ses membres
-(portée `org`), ou pour soi seul dans cette org (portée `me`).
+"""Les favoris d'une org : des pages, des tableaux et des apps épinglés pour tous ses
+membres (portée `org`), ou pour soi seul dans cette org (portée `me`).
 
 Trois routes REST, pour la barre latérale du tableau de bord :
 
@@ -10,15 +10,19 @@ Trois routes REST, pour la barre latérale du tableau de bord :
 - `DELETE /api/orgs/{id}/favorites/{kind}/{ref_id}?scope=me`   — membres : désépingler
   (`scope` = `org` par défaut, en query string).
 
-Chacune rend la liste à jour, `{"favorites": [...]}`, dans l'ordre où ils ont été posés,
-chaque favori portant sa `scope`. Le même objet peut être favori partagé ET personnel :
-deux lignes, rendues toutes deux, et retirer l'une laisse l'autre.
+Chacune rend la liste à jour, `{"favorites": [...], "kinds": [...]}`, dans l'ordre où ils
+ont été posés, chaque favori portant sa `scope`. Le même objet peut être favori partagé ET
+personnel : deux lignes, rendues toutes deux, et retirer l'une laisse l'autre. `kinds` =
+les genres que ce serveur accepte (`db.favoris.KINDS`) : le front n'épingle une app qu'une
+fois `app` nommé, un serveur d'avant la refusant en 400 `invalid_favorite_kind`.
 
 **Un favori n'accorde rien.** Chaque membre n'en LIT que ce que ses droits lui ouvrent
 déjà : la page par `docs.common.acces_a_la_page` (son projet, ou un partage de la page),
-le tableau par `ownership.can_access` — les deux portes de lecture du produit, jamais
-recopiées ici. Le tableau perso d'un collègue épinglé par lui pour l'org reste invisible
-aux autres ; les favoris PERSONNELS d'un membre ne sont jamais rendus à un autre.
+le tableau et l'app par `ownership.can_access` (l'app : le kind `app` que
+`capabilities/apps.py` enregistre, la porte de `oto_apps`) — les portes de lecture du
+produit, jamais recopiées ici. Le tableau perso d'un collègue épinglé par lui pour l'org
+reste invisible aux autres ; les favoris PERSONNELS d'un membre ne sont jamais rendus à un
+autre.
 
 **Épingler exige de lire la cible.** Pour l'org, elle doit AUSSI être de l'org : elle y
 VIT (`ownership.org_ou_vit`, ADR 0071 — l'org de son propriétaire, ou de rangement pour
@@ -29,7 +33,8 @@ privé). Sinon 404 `favorite_target_unknown`, la même réponse pour « n'existe
 
 **Épingler pour l'org exige que d'autres puissent la lire.** Une cible lisible par son
 seul auteur — un objet PERSONNEL (propriétaire `user`, rangé dans l'org ou non) que rien
-ne partage, ni lui ni, pour une page, son projet — est refusée en `org` : 409
+ne partage, ni lui ni, pour une page, son projet (le projet où une app est RANGÉE ne
+l'ouvre pas : seuls ses partages comptent) — est refusée en `org` : 409
 `favorite_target_private`. En `me`, elle s'épingle. Un seul partage vivant (à l'org, à une
 équipe, à une personne) suffit à la lever : la règle lit `resource_grants`, rien d'autre.
 
@@ -43,9 +48,11 @@ l'appelant, idempotent.
 
 Une cible supprimée sort de la liste : ses lignes, toutes portées et toutes orgs, partent
 dans la transaction de la suppression (`db.delete_doc`, `db.delete_datastore_by_id`) ;
-une ligne morte qui aurait échappé à ces chemins est retirée à la lecture (filet). Une
-page ARCHIVÉE, ou dont le projet l'est, sort de la liste sans être retirée. Quitter l'org
-retire ses favoris personnels (`org_store.remove_org_member`).
+une ligne morte qui aurait échappé à ces chemins est retirée à la lecture (filet). Une app
+n'a pas de suppression (elle s'archive) : celle qui disparaît quand même (effacement de son
+org, purge d'un tenant) sort par ce filet. Une page ARCHIVÉE, ou dont le projet l'est, et
+une app archivée sortent de la liste sans être retirées. Quitter l'org retire ses favoris
+personnels (`org_store.remove_org_member`).
 """
 from __future__ import annotations
 
@@ -63,7 +70,10 @@ from ..registry import CAPABILITIES
 
 _ID = {"id": "org_id"}
 
-DOC, TABLE = "doc", "table"
+DOC, TABLE, APP = "doc", "table", "app"
+#: Le type de ressource d'une app pour `ownership` : le kind que `capabilities/apps.py`
+#: enregistre (`register_kind`), importé avec le registre des capacités.
+APP_RTYPE = "app"
 ORG, ME = "org", "me"
 SCOPES = (ORG, ME)
 
@@ -77,8 +87,9 @@ class FavoritesInput(BaseModel):
 
 class FavoriteAddInput(BaseModel):
     org_id: int
-    kind: str = Field(description="`doc` (a memory page) or `table` (a datastore).")
-    id: int = Field(description="The page id or the table id.")
+    kind: str = Field(description="`doc` (a memory page), `table` (a datastore) or `app` "
+                                  "(an app).")
+    id: int = Field(description="The page id, the table id or the app id.")
     scope: str = Field(default=ORG, description=(
         "`org` (default) = shared with every member of the organization; `me` = only "
         "for you, in this organization."))
@@ -98,7 +109,7 @@ class Favorite(BaseModel):
     title: str
     # `org` = partagé avec l'org ; `me` = le favori personnel de l'appelant.
     scope: str
-    # Le projet dont la mémoire porte la page ; None pour un tableau.
+    # Le projet dont la mémoire porte la page ; None pour un tableau ou une app.
     project_id: Optional[int] = None
     added_by: Optional[str] = None
     added_at: str
@@ -106,6 +117,9 @@ class Favorite(BaseModel):
 
 class Favorites(BaseModel):
     favorites: list[Favorite]
+    # Les genres que ce serveur accepte (`db.favoris.KINDS`) : le front n'épingle une app
+    # qu'une fois `app` nommé ici.
+    kinds: list[str]
 
 
 def _kind(kind: str) -> str:
@@ -160,6 +174,9 @@ def _lisible_par_son_seul_auteur(kind: str, ref_id: int) -> bool:
         portes = [(docs_common.PROJECT_RTYPE, str(page["project_id"])),
                   (docs_common.DOC_RTYPE, rid)]
         owner = ownership.owner_of(docs_common.DOC_RTYPE, rid)
+    elif kind == APP:
+        portes = [(APP_RTYPE, rid)]
+        owner = ownership.owner_of(APP_RTYPE, rid)
     else:
         portes = [(ownership.TYPE_RESSOURCE_DATASTORE, rid)]
         owner = ownership.owner_of(ownership.TYPE_RESSOURCE_DATASTORE, rid)
@@ -188,6 +205,18 @@ def _resoudre(sub: str, org_id: int, kind: str, ref_id: int, scope: str) -> Any:
         if docs_common.acces_a_la_page(sub, page) is None:
             return None
         return {"title": page.get("title") or "", "project_id": int(page["project_id"])}
+    if kind == APP:
+        app = db.apps.carte(int(ref_id))
+        if app is None:
+            return DISPARU
+        if app.get("archived_at"):
+            return None
+        rid = str(ref_id)
+        if scope == ORG and not _de_l_org(org_id, APP_RTYPE, rid):
+            return None
+        if not ownership.can_access(sub, APP_RTYPE, rid, "read"):
+            return None
+        return {"title": app.get("title") or "", "project_id": None}
     tableau = db.get_datastore_by_id(int(ref_id))
     if tableau is None:
         return DISPARU
@@ -222,16 +251,22 @@ def _vue(sub: str, org_id: int) -> dict:
                     "added_by": f.get("added_by"), "added_at": _iso(f["added_at"])})
     for kind, ids in morts.items():
         store.retirer_morts(kind, sorted(ids))
-    return {"favorites": out}
+    return {"favorites": out, "kinds": list(store.KINDS)}
 
 
 def _lister(ctx: ResolvedCtx, inp: FavoritesInput) -> dict:
     return _vue(ctx.sub, inp.org_id)
 
 
+_AUCUN = {DOC: "Aucune page", TABLE: "Aucun tableau", APP: "Aucune app"}
+_TOI_SEUL = {DOC: "Cette page est visible par toi seul : partage-la d'abord.",
+             TABLE: "Ce tableau est visible par toi seul : partage-le d'abord.",
+             APP: "Cette app est visible par toi seul : partage-la d'abord."}
+
+
 def _inconnue(kind: str, ref_id: int, scope: str) -> AuthzDenied:
     return AuthzDenied(404, "favorite_target_unknown",
-                       f"Aucun{'e page' if kind == DOC else ' tableau'} #{ref_id} "
+                       f"{_AUCUN[kind]} #{ref_id} "
                        + ("lisible dans cette org." if scope == ORG else "lisible."))
 
 
@@ -240,10 +275,7 @@ def _ajouter(ctx: ResolvedCtx, inp: FavoriteAddInput) -> dict:
     if not isinstance(_resoudre(ctx.sub, inp.org_id, kind, inp.id, scope), dict):
         raise _inconnue(kind, inp.id, scope)
     if scope == ORG and _lisible_par_son_seul_auteur(kind, inp.id):
-        raise AuthzDenied(409, "favorite_target_private",
-                          "Cette page est visible par toi seul : partage-la d'abord."
-                          if kind == DOC else
-                          "Ce tableau est visible par toi seul : partage-le d'abord.")
+        raise AuthzDenied(409, "favorite_target_private", _TOI_SEUL[kind])
     store.poser(inp.org_id, _proprietaire(ctx, scope), kind, inp.id, ctx.sub)
     return _vue(ctx.sub, inp.org_id)
 
@@ -275,12 +307,13 @@ def _retirer(ctx: ResolvedCtx, inp: FavoriteRemoveInput) -> dict:
     return _vue(ctx.sub, inp.org_id)
 
 
-_KIND_INVALIDE = DeclaredError(400, "invalid_favorite_kind", "`kind` n'est ni `doc` ni `table`")
+_KIND_INVALIDE = DeclaredError(400, "invalid_favorite_kind",
+                               "`kind` n'est ni `doc`, ni `table`, ni `app`")
 _SCOPE_INVALIDE = DeclaredError(400, "invalid_favorite_scope",
                                 "`scope` n'est ni `org` ni `me`")
 _CIBLE_INCONNUE = DeclaredError(
     404, "favorite_target_unknown",
-    "la page ou le tableau n'existe pas, ou l'appelant ne le lit pas ; en portée `org`, "
+    "la page, le tableau ou l'app n'existe pas, ou l'appelant ne le lit pas ; en portée `org`, "
     "aussi quand la cible n'est pas de l'org (ni rangée dedans, ni partagée à l'org ou à "
     "une de ses équipes)")
 

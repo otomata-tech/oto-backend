@@ -20,6 +20,13 @@ Et : un objet supprimé emporte ses lignes, toutes portées, dans la transaction
 suppression, et une ligne morte restée est retirée à la lecture (filet) ; une page
 archivée sort de la liste ; `kind` ou `scope` inconnus sont refusés ; un non-membre
 n'entre pas.
+
+Les apps (`kind = app`) suivent les mêmes règles, jugées par la porte de lecture des apps
+(`ownership.can_access`, kind `app`) : épinglées pour l'org ou pour soi, 404 pour qui ne
+les lit pas, 409 pour l'app perso que rien ne partage, une app d'une autre org seulement
+pour soi (sauf partagée à l'org), une app archivée hors de la liste sans perdre sa ligne,
+une app disparue retirée à la lecture (une app n'a pas de suppression). Et les trois
+routes disent les genres acceptés (`kinds`).
 """
 from __future__ import annotations
 
@@ -38,6 +45,7 @@ def _nom() -> str:
 @pytest.fixture(scope="module")
 def monde(live):
     from oto_mcp import db, org_store, ownership
+    from oto_mcp.capabilities import apps as _kind_app  # noqa: F401 — enregistre `app`
     from oto_mcp.capabilities.docs import common as _kind_doc  # noqa: F401 — enregistre `doc`
     for sub in (ADMIN, MOI, VOISIN, DEHORS, PARTANT):
         db.upsert_user(sub, email=f"{sub}@t.invalid", name=sub)
@@ -79,7 +87,25 @@ def monde(live):
     ownership.grant(tds, str(t["b_partage_a"]), "org", str(a), "read", granted_by=ADMIN)
     ownership.grant(tds, str(t["perso_admin"]), "user", ADMIN, "read", granted_by=MOI)
     ownership.grant(tds, str(t["perso_partage_a"]), "org", str(a), "read", granted_by=MOI)
-    return {"a": a, "b": b, "p_org": p_org, "d": d, "t": t}
+
+    def app(owner, org, title, by):
+        return int(db.apps.create(owner, org, title=title, manifest={}, html="",
+                                  thumbnail=None, by=by)["id"])
+
+    ap = {
+        "org": app(("org", str(a)), a, "App de l'org", ADMIN),
+        "archivee": app(("org", str(a)), a, "App archivée", ADMIN),
+        "supprimee": app(("org", str(a)), a, "App supprimée", ADMIN),
+        "perso": app(("user", MOI), a, "Mon app", MOI),
+        "perso_admin": app(("user", MOI), a, "App pour l'admin", MOI),
+        "perso_partage_a": app(("user", MOI), a, "Mon app pour l'org", MOI),
+        "b": app(("org", str(b)), b, "App de B", ADMIN),
+        "b_partage_a": app(("org", str(b)), b, "App de B pour A", ADMIN),
+    }
+    ownership.grant("app", str(ap["perso_admin"]), "user", ADMIN, "read", granted_by=MOI)
+    ownership.grant("app", str(ap["perso_partage_a"]), "org", str(a), "read", granted_by=MOI)
+    ownership.grant("app", str(ap["b_partage_a"]), "org", str(a), "read", granted_by=ADMIN)
+    return {"a": a, "b": b, "p_org": p_org, "d": d, "t": t, "ap": ap}
 
 
 @pytest.fixture(autouse=True)
@@ -428,9 +454,9 @@ def test_une_page_archivee_sort_de_la_liste_sans_perdre_sa_ligne(monde):
 
 def test_un_kind_ou_un_scope_inconnu_est_refuse(monde, rest):
     a, t = monde["a"], monde["t"]
-    r = _post(rest, MOI, a, {"kind": "app", "id": 1})
+    r = _post(rest, MOI, a, {"kind": "agent", "id": 1})
     assert (r.status_code, r.json()["error"]) == (400, "invalid_favorite_kind")
-    r = _delete(rest, MOI, a, "app", 1)
+    r = _delete(rest, MOI, a, "agent", 1)
     assert (r.status_code, r.json()["error"]) == (400, "invalid_favorite_kind")
     r = _post(rest, MOI, a, {"kind": "table", "id": t["org"], "scope": "team"})
     assert (r.status_code, r.json()["error"]) == (400, "invalid_favorite_scope")
@@ -444,3 +470,122 @@ def test_un_non_membre_n_entre_pas(monde, rest):
     assert rest.get(f"/api/orgs/{a}/favorites", headers=_h(DEHORS)).status_code == 403
     assert _post(rest, DEHORS, a, {"kind": "table", "id": t["org"]}).status_code == 403
     assert _delete(rest, DEHORS, a, "table", t["org"]).status_code == 403
+
+
+# ── les apps ─────────────────────────────────────────────────────────────────────
+
+def test_une_app_s_epingle_pour_l_org_et_pour_soi_et_se_desepingle(monde, rest):
+    a, ap = monde["a"], monde["ap"]
+    r = _post(rest, MOI, a, {"kind": "app", "id": ap["org"]})      # scope omis = org
+    assert r.status_code == 200, r.text
+    r = _post(rest, MOI, a, {"kind": "app", "id": ap["perso"], "scope": "me"})
+    assert r.status_code == 200, r.text
+    vue = _get(rest, MOI, a)
+    assert _cles(vue) == [("app", ap["org"], "org"), ("app", ap["perso"], "me")]
+    assert [f["title"] for f in vue] == ["App de l'org", "Mon app"]
+    assert all(f["project_id"] is None and f["added_by"] == MOI for f in vue)
+    # Le favori partagé se voit de tous les membres ; le personnel, de MOI seul.
+    assert _cles(_get(rest, VOISIN, a)) == [("app", ap["org"], "org")]
+    r = _delete(rest, MOI, a, "app", ap["perso"], scope="me")
+    assert r.status_code == 200, r.text
+    assert _cles(r.json()["favorites"]) == [("app", ap["org"], "org")]
+    r = _delete(rest, VOISIN, a, "app", ap["org"])
+    assert (r.status_code, r.json()["error"]) == (403, "favorite_not_yours"), r.text
+    r = _delete(rest, MOI, a, "app", ap["org"])
+    assert r.status_code == 200, r.text
+    assert r.json()["favorites"] == []
+
+
+def test_une_app_que_l_appelant_ne_lit_pas_rend_404_et_un_favori_ne_l_ouvre_pas(monde, rest):
+    """L'app perso de MOI partagée à ADMIN seul, épinglée par MOI pour l'org : MOI et ADMIN
+    la voient, VOISIN non, et VOISIN ne peut ni l'épingler ni la désépingler — le même 404
+    qu'une app absente ou que l'app perso de MOI."""
+    a, ap = monde["a"], monde["ap"]
+    _poser(MOI, a, "app", ap["perso_admin"])
+    attendu = [("app", ap["perso_admin"], "org")]
+    assert _cles(_get(rest, MOI, a)) == attendu
+    assert _cles(_get(rest, ADMIN, a)) == attendu
+    assert _get(rest, VOISIN, a) == []
+    for ref in (ap["perso_admin"], ap["perso"], 10 ** 12):
+        for scope in ("org", "me"):
+            r = _post(rest, VOISIN, a, {"kind": "app", "id": ref, "scope": scope})
+            assert (r.status_code, r.json()["error"]) == (404, "favorite_target_unknown"), (
+                ref, scope, r.text)
+    r = _delete(rest, VOISIN, a, "app", ap["perso_admin"])
+    assert (r.status_code, r.json()["error"]) == (404, "favorite_target_unknown"), r.text
+    assert _cles(_lire(MOI, a)) == attendu
+
+
+def test_une_app_lisible_par_son_seul_auteur_ne_s_epingle_que_pour_soi(monde, rest):
+    """L'app perso de MOI que rien ne partage : 409 en `org`, acceptée en `me`. Son app
+    perso partagée à l'org s'épingle en `org`, et tous les membres la voient."""
+    a, ap = monde["a"], monde["ap"]
+    r = _post(rest, MOI, a, {"kind": "app", "id": ap["perso"], "scope": "org"})
+    assert (r.status_code, r.json()["error"]) == (409, "favorite_target_private"), r.text
+    r = _post(rest, MOI, a, {"kind": "app", "id": ap["perso"], "scope": "me"})
+    assert r.status_code == 200, r.text
+    r = _post(rest, MOI, a, {"kind": "app", "id": ap["perso_partage_a"], "scope": "org"})
+    assert r.status_code == 200, r.text
+    assert _cles(_get(rest, MOI, a)) == [("app", ap["perso"], "me"),
+                                         ("app", ap["perso_partage_a"], "org")]
+    assert _cles(_get(rest, VOISIN, a)) == [("app", ap["perso_partage_a"], "org")]
+
+
+def test_une_app_d_une_autre_org_ne_s_epingle_pour_l_org_que_partagee(monde):
+    """MOI lit l'app de B (il en est membre) : pour A, seulement pour lui. L'app de B
+    partagée à A s'épingle pour A et s'y voit."""
+    from oto_mcp.capabilities._types import AuthzDenied
+    a, ap = monde["a"], monde["ap"]
+    with pytest.raises(AuthzDenied) as e:
+        _poser(MOI, a, "app", ap["b"])
+    assert (e.value.status, e.value.code) == (404, "favorite_target_unknown")
+    _poser(MOI, a, "app", ap["b"], scope="me")
+    _poser(MOI, a, "app", ap["b_partage_a"])
+    assert _cles(_lire(MOI, a)) == [("app", ap["b"], "me"), ("app", ap["b_partage_a"], "org")]
+    assert _cles(_lire(VOISIN, a)) == [("app", ap["b_partage_a"], "org")]
+
+
+def test_une_app_archivee_sort_de_la_liste_sans_perdre_sa_ligne(monde):
+    from oto_mcp import db
+    from oto_mcp.capabilities._types import AuthzDenied
+    a, ap = monde["a"], monde["ap"]
+    _poser(MOI, a, "app", ap["archivee"])
+    db.apps.set_archived(ap["archivee"], True)
+    try:
+        assert _lire(MOI, a) == []
+        assert _restes(a) == [("app", ap["archivee"])]
+        with pytest.raises(AuthzDenied) as e:
+            _poser(VOISIN, a, "app", ap["archivee"], scope="me")
+        assert (e.value.status, e.value.code) == (404, "favorite_target_unknown")
+    finally:
+        db.apps.set_archived(ap["archivee"], False)
+    # Désarchivée, elle revient : la ligne n'était pas partie.
+    assert _cles(_lire(MOI, a)) == [("app", ap["archivee"], "org")]
+
+
+def test_une_app_disparue_sort_de_la_liste_et_de_la_table_a_la_lecture(monde):
+    """Aucun geste ne supprime une app (elle s'archive) ; celle qui disparaît quand même
+    (effacement de son org) a ses lignes, toutes portées, retirées par le filet de la
+    première lecture."""
+    from oto_mcp.db._conn import _connect
+    a, ap = monde["a"], monde["ap"]
+    _poser(MOI, a, "app", ap["supprimee"])
+    _poser(VOISIN, a, "app", ap["supprimee"], scope="me")
+    _poser(MOI, a, "app", ap["org"])
+    with _connect() as conn:
+        conn.execute("DELETE FROM apps WHERE id = %s", (ap["supprimee"],))
+    assert _cles(_lire(MOI, a)) == [("app", ap["org"], "org")]
+    assert _restes(a) == [("app", ap["org"])]
+
+
+def test_les_trois_routes_disent_les_genres_acceptes(monde, rest):
+    a, ap = monde["a"], monde["ap"]
+    genres = ["doc", "table", "app"]
+    r = rest.get(f"/api/orgs/{a}/favorites", headers=_h(MOI))
+    assert (r.status_code, r.json()) == (200, {"favorites": [], "kinds": genres}), r.text
+    r = _post(rest, MOI, a, {"kind": "app", "id": ap["org"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["kinds"] == genres
+    r = _delete(rest, MOI, a, "app", ap["org"])
+    assert r.status_code == 200, r.text
+    assert r.json()["kinds"] == genres

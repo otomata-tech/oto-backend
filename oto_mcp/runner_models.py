@@ -49,6 +49,14 @@ class Modele(NamedTuple):
     #: cher de la liste (le tour est journalisé à SON coût réel, `tours_au_cout`). Vide =
     #: le fournisseur route où il veut (toute autre famille).
     providers: tuple[str, ...] = ()
+    #: Les régions où OpenRouter SERT ce modèle par son routage dans la région
+    #: (`eu.openrouter.ai`, `us.openrouter.ai`, offre Business ; 30/11/2026) — une org qui
+    #: n'autorise que des régions (`orgs.openrouter_regions`) ne peut poser que ceux-là :
+    #: OpenRouter fait ÉCHOUER une requête vers un modèle qu'il n'a pas embarqué dans la
+    #: région, sans jamais la laisser sortir. Lu sur `GET https://<région>.openrouter.ai/
+    #: api/v1/models` le 30/11/2026. Vide = aucun routage dans une région (toute autre
+    #: famille, ou un modèle ouvert absent des deux listes).
+    regions: frozenset[str] = frozenset()
 
 
 #: ⚠️ L'ORDRE est la préférence : le modèle proposé par défaut est le premier
@@ -99,16 +107,19 @@ MODELES: tuple[Modele, ...] = (
     # procédures, s'arrête sur une donnée manquante, ~×0,2 le coût de Claude. Contexte 1M.
     Modele("deepseek/deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash", "openrouter",
            effort="medium", max_output_tokens=16000,
-           providers=("stepfun/fp8", "streamlake/fp8", "deepinfra/fp8")),
+           providers=("stepfun/fp8", "streamlake/fp8", "deepinfra/fp8"),
+           regions=frozenset({"eu", "us"})),
     Modele("deepseek/deepseek-v4-pro", "DeepSeek V4 Pro", "openrouter",
            effort="medium", max_output_tokens=16000,
-           providers=("streamlake/fp8", "baidu/fp8", "gmicloud/fp8")),
+           providers=("streamlake/fp8", "baidu/fp8", "gmicloud/fp8"),
+           regions=frozenset({"us"})),
     # GLM-5.3 (z-ai/glm-5.3) RETIRÉ le 12/11/2026 : sur un run long (60 tours), il conclut
     # par du texte après une écriture au lieu d'enchaîner (20 tours sur 60), ce qui
     # termine le travail dans la boucle. À ne remettre qu'après un run long qui enchaîne.
     Modele("minimax/minimax-m3", "MiniMax M3", "openrouter",
            effort="medium", max_output_tokens=16000,
-           providers=("parasail/fp8", "streamlake/fp8", "gmicloud/fp8")),
+           providers=("parasail/fp8", "streamlake/fp8", "gmicloud/fp8"),
+           regions=frozenset({"us"})),
     # ⚠️ L'ABONNEMENT de la personne (OTO-130), pas une clé : ces travaux tournent
     # dans SON sandbox, sur le programme Claude Code officiel où elle s'est
     # connectée elle-même. La famille est donc un dépôt qu'AUCUNE org ne dépose et
@@ -192,17 +203,79 @@ _HOTE_DE_LA_FAMILLE = {"anthropic": "anthropic", "claude_subscription": "anthrop
 _ORDRE_DES_REGIONS = ("cn", "us", "eu")
 
 
-def hebergement(model: Optional[str]) -> Optional[dict]:
+#: Les routes d'OpenRouter qu'une org AUTORISE (`orgs.openrouter_regions`, un ensemble) :
+#: `global` = le compte classique et les hôtes épinglés ; `eu` / `us` = le routage dans
+#: la région. Par défaut `{global}`, l'état de toutes les orgs d'avant.
+ROUTE_GLOBALE = "global"
+#: L'ordre de PRÉFÉRENCE (oto-backend#2055, 01/12/2026 : « chaque modèle, première région ») : un
+#: modèle ouvert tourne dans la PREMIÈRE région autorisée qui le sert — l'UE d'abord, les
+#: États-Unis ensuite, le routage global en dernier. C'est aussi l'ordre où l'API rend
+#: l'ensemble.
+ROUTES = ("eu", "us", ROUTE_GLOBALE)
+#: La famille que la route concerne — la seule servie par un routeur qui sait router
+#: dans une région.
+FAMILLE_ROUTEE = "openrouter"
+
+
+def region_du_modele(model: Optional[str], regions) -> Optional[str]:
+    """LE résolveur : où tourne `model` pour une org qui autorise `regions` (itérable de
+    `eu`/`us`/`global`). Pour un modèle ouvert (famille routée), la PREMIÈRE région de
+    `ROUTES` qui est autorisée ET le sert (`global` sert tout ; `eu`/`us` selon
+    `Modele.regions`) ; None = aucune région autorisée ne le sert (ensemble vide compris).
+    Tout autre modèle, ou `regions` None (aucune org, réglage non lu) : `global` — la
+    route ne le touche pas."""
+    m = _PAR_ID.get(model or "")
+    if not m or m.family != FAMILLE_ROUTEE or regions is None:
+        return ROUTE_GLOBALE
+    permises = set(regions)
+    for r in ROUTES:
+        if r in permises and (r == ROUTE_GLOBALE or r in m.regions):
+            return r
+    return None
+
+
+def route_effective(model: Optional[str], regions) -> Optional[str]:
+    """La région (`eu`/`us`) où OpenRouter route `model` pour une org qui autorise
+    `regions`, ou None quand il ne tourne pas dans une région (routage global, autre
+    famille, ou hors route — cf. `hors_route`)."""
+    r = region_du_modele(model, regions)
+    return r if r in ("eu", "us") else None
+
+
+def hors_route(model: Optional[str], regions) -> bool:
+    """`model` est-il INDISPONIBLE pour l'org : aucune des régions qu'elle autorise ne le
+    sert (OpenRouter ne l'a pas embarqué dans ses régions, et le global n'est pas
+    autorisé ; ou l'ensemble est vide) ?"""
+    return region_du_modele(model, regions) is None
+
+
+def hebergement(model: Optional[str], regions=None) -> Optional[dict]:
     """Où tourne `model` : `{region, hosts: [{name, region, role}], maker: {name,
     country}, router: {name, region} | None}`, None pour un modèle inconnu.
 
     `region` est la PIRE région de ses hôtes, routeur compris — `cn` dès qu'UN hôte de la
     liste est en Chine, même en secours (MiniMax M3 : premier hôte aux US). `role` :
     `only` (un seul hôte), sinon `first`, `backup`, et `last_backup` pour le dernier —
-    l'ordre de `provider.order`. Lève `KeyError` sur un hôte que `HOTES` ne connaît pas."""
+    l'ordre de `provider.order`. Lève `KeyError` sur un hôte que `HOTES` ne connaît pas.
+
+    `regions` (`orgs.openrouter_regions`, 01/12/2026) : quand un modèle ouvert y tourne
+    dans une région (`route_effective` : `eu` ou `us`), la région est celle-là, `hosts`
+    est vide (OpenRouter choisit parmi ses hôtes de la région) et `in_region` est vrai.
+    Sinon (routage global, hors route, aucune org), ce qui précède."""
     m = _PAR_ID.get(model or "")
     if not m:
         return None
+    region = route_effective(model, regions)
+    if region:
+        # ROUTÉ DANS LA RÉGION par OpenRouter : il choisit l'hôte parmi ceux qu'il a
+        # embarqués là, aucun épinglé. La région est garantie (il échoue plutôt que d'en
+        # sortir), les hôtes ne se nomment pas d'avance.
+        cle = m.id.split("/", 1)[0]
+        fabricant = FABRICANTS[cle]
+        return {"region": region, "hosts": [],
+                "maker": {"name": fabricant[0], "country": fabricant[1]},
+                "router": {"name": ROUTEURS[m.family][0], "region": region},
+                "in_region": True}
     slugs = ([p.split("/", 1)[0] for p in m.providers] if m.providers
              else [_HOTE_DE_LA_FAMILLE[m.family]])
     roles = (["only"] if len(slugs) == 1
@@ -359,7 +432,7 @@ def familles_de_repli(vers_famille: Optional[str]) -> frozenset[str]:
         and famille(repli_api(m.id)) == vers_famille)
 
 
-def catalogue(familles_servies, familles_sans_cle=()) -> list[dict]:
+def catalogue(familles_servies, familles_sans_cle=(), regions=None) -> list[dict]:
     """Le catalogue tel qu'un écran le propose : chaque modèle, s'il est SERVI —
     une famille dont un worker a sondé la file dans la fenêtre de présence — et
     celui à proposer par DÉFAUT.
@@ -396,5 +469,5 @@ def catalogue(familles_servies, familles_sans_cle=()) -> list[dict]:
     defaut = next((m.id for m in MODELES if m.family in proposables), None)
     return [{"id": m.id, "label": m.label, "family": m.family,
              "default": m.id == defaut, "served": m.family in servies,
-             "hosting": hebergement(m.id)}
+             "hosting": hebergement(m.id, regions)}
             for m in MODELES]

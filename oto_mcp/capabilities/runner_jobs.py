@@ -94,6 +94,11 @@ class JobsInput(BaseModel):
         "platform's, or its primary tenant's), whose calls are settled in the credit "
         "ledger: a worker that does not declare "
         "it never receives one."))
+    routes_by_region: bool = Field(False, description=(
+        "claim: this worker calls OpenRouter on the in-region endpoint a job names "
+        "(`openrouter_region`: `eu` or `us`). Only such a worker, claiming the "
+        "`openrouter` provider, is served a job its org routes in a region: any other "
+        "worker gets it back in the queue, never on the global route."))
     forfait_sonde: bool = Field(False, description=(
         "claim: this worker probes the Claude plan and reports it with `op=forfait` "
         "before running a job served with `forfait_a_sonder: true`. Such a worker is "
@@ -645,7 +650,7 @@ def _charge_servie(job: dict) -> dict:
 
 def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
               worker: bool, org_key_only: bool = False, metre: bool = False,
-              ferme: bool = False) -> Optional[dict]:
+              ferme: bool = False, par_region: bool = False) -> Optional[dict]:
     """Le travail, augmenté de la clé de modèle de son org — à la RÉSERVATION.
 
     Le worker fait partie du backend et a le droit de lire les clés que les orgs
@@ -690,11 +695,13 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
         # déclarée. La pose le refuse désormais (`_modele.exige_un_modele`) ; ceci
         # arrête ce qui a été posé avant, ou enfilé à la main, raison écrite.
         return _refuser_sans_cle(job, appelant, _SANS_MODELE)
-    if _modele.region_bloquee(job["org_id"], (job.get("payload") or {}).get("model")):
-        # L'org a ÉCARTÉ la région où tourne ce modèle (`orgs.allow_cn_models`) depuis
-        # que le travail a été posé : il n'est servi sur AUCUNE clé, la sienne comme la
-        # nôtre — ses données ne partent pas là où l'org l'a refusé. Arrêté, raison écrite.
-        return _refuser_sans_cle(job, appelant, _modele.RAISON_REGION_CN)
+    if (raison := _modele.refus_de_region(job["org_id"],
+                                          (job.get("payload") or {}).get("model"))):
+        # Aucune région que l'org autorise pour ses modèles ouverts ne sert ce modèle
+        # (`orgs.openrouter_regions`) depuis que le travail a été posé : il n'est
+        # servi sur AUCUNE clé, la sienne comme la nôtre — ses données ne sortent pas de
+        # la région que l'org a choisie. Arrêté, raison écrite.
+        return _refuser_sans_cle(job, appelant, raison)
     if _modele.modele_eteint(job["org_id"], (job.get("payload") or {}).get("model")):
         # Un admin a ÉTEINT ce modèle (`orgs.disabled_models`) depuis que le travail a été
         # posé. Il ne part sur aucun autre modèle : il est arrêté, raison écrite. Les
@@ -713,6 +720,26 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
         # laissait un simple membre ARRÊTER DÉFINITIVEMENT le travail d'un collègue
         # non connecté, et lui rendait le sandbox d'un autre.
         return _avec_abonnement(job, famille, appelant)
+    if famille == runner_models.FAMILLE_ROUTEE:
+        # LA ROUTE OPENROUTER DU TRAVAIL (`orgs.openrouter_regions`, 01/12/2026), appliquée
+        # ICI et pas à la pose : un réglage changé vaut pour les travaux déjà en file.
+        route = runner_models.route_effective(
+            (job.get("payload") or {}).get("model"),
+            db.regions_de_modeles.regions_openrouter(job["org_id"]))
+        if route is not None and (depot != runner_models.FAMILLE_ROUTEE or not par_region):
+            # Routé dans une région, il ne part que chez un worker qui réserve `openrouter`
+            # ET déclare savoir appeler la route de la région (`routes_by_region`). Un
+            # autre — sans dépôt, ou d'avant la route — l'appellerait en global, hôtes
+            # libres : l'inverse du réglage de l'org. Rendu à la file, ni servi ni arrêté.
+            db.rendre_a_la_file(job["id"], appelant, _ROUTE_NON_SERVIE.format(route=route))
+            logger.warning("travail %s (org %s) : routé `%s`, worker sans la route de "
+                           "région — rendu à la file", job.get("id"), job["org_id"], route)
+            return None
+        if route is not None:
+            routage = _route_openrouter(job, depot, appelant, route)
+            if routage is None:
+                return None  # coffre illisible : rendu à la file (`_doute_du_coffre`)
+            job, depot = routage
     # ⚠️ LA GARDE D'ARGENT (`_cle_exigee`), et seulement pour un WORKER : c'est lui
     # qui retombe sur la clé de SON environnement — la nôtre — quand le travail
     # n'en porte pas. Un membre qui réserve tourne sur ce qu'il a, pas sur nous.
@@ -859,7 +886,9 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
             # a pas accès (jamais accordée, ou retirée). Servi sans
             # clé, le travail tournerait sur la clé de l'ENVIRONNEMENT du worker :
             # payée par nous, mesurée nulle part. Arrêté, la raison dit les deux issues.
-            return _refuser_sans_cle(job, appelant, _cle_exigee.raison_sans_acces(depot))
+            return _refuser_sans_cle(job, appelant, (
+                _SANS_ACCES_BUSINESS if depot == DEPOT_OPENROUTER_REGION
+                else _cle_exigee.raison_sans_acces(depot)))
     if not cle and depose and (org_key_only or _cle_exigee.cle_exigee(job["org_id"], depot)):
         # ⚠️ DÉPOSÉE MAIS ILLISIBLE (21/10/2026) : la ligne du coffre existe, et sa
         # lecture n'a rien rendu. Les deux refus d'en dessous diraient « elle n'en a
@@ -883,6 +912,11 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
         if _cle_exigee.cle_exigee(job["org_id"], depot):
             return _refuser_sans_cle(job, appelant,
                                      _cle_exigee.raison_du_refus([depot]))
+        if (job.get("payload") or {}).get("openrouter_region"):
+            # Routé dans une région sans aucune clé Business (ni celle de l'org, ni une de
+            # plateforme posée) : servi sans clé, il tournerait sur celle de
+            # l'environnement du worker, payée par nous et mesurée nulle part. Arrêté.
+            return _refuser_sans_cle(job, appelant, _SANS_CLE_BUSINESS)
         return job
     # Trace de REMISE : qui, quelle org, quel dépôt, quel travail — jamais la clé.
     # Sans elle, une remise anormale ne laisse aucune trace : le seul endroit où
@@ -896,6 +930,39 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
             # Le worker rapporte alors CHAQUE appel au modèle (`op=meter`) avant de
             # continuer : c'est ce que ce drapeau lui demande.
             **({"meter_usage": True} if payeur else {})}
+
+
+#: Le dépôt de clé d'un compte OpenRouter sur l'offre Business, la seule qu'OpenRouter
+#: sert sur ses routes dans une région (`providers/openrouter_business.py`).
+DEPOT_OPENROUTER_REGION = "openrouter_business"
+
+
+def _route_openrouter(job: dict, depot: str, appelant: str,
+                      route: str) -> Optional[tuple[dict, str]]:
+    """Le travail d'un modèle ouvert et le dépôt qui le paiera, selon la région où tourne
+    SON modèle : la première que l'org autorise et qui le sert (`orgs.openrouter_regions`,
+    `runner_models.region_du_modele`, ordre eu, us, global). Décidé PAR TRAVAIL : une org
+    qui autorise `{eu, us}` envoie Flash en UE et V4 Pro aux États-Unis. None = coffre
+    illisible, travail rendu à la file (`_doute_du_coffre`).
+
+    - `global` : rien ne change — compte classique, hôtes épinglés.
+    - `eu` / `us` : la charge servie porte UNE `openrouter_region` (le worker appelle
+      `https://<région>.openrouter.ai/api/v1`), et perd ses hôtes épinglés
+      (`providers`) : OpenRouter choisit parmi ceux qu'il a embarqués dans la région,
+      et un hôte épinglé hors région ferait échouer chaque tour. Le dépôt devient
+      `openrouter_business` — SAUF si l'org a déposé SA clé `openrouter` : elle reste
+      servie, et c'est à son compte d'être sur l'offre Business (OpenRouter refuse
+      sinon, et le tour le dit).
+
+    ⚠️ La route se lit à la RÉSERVATION : un réglage changé vaut pour les travaux déjà
+    en file. Le modèle hors de la région a déjà été arrêté plus haut
+    (`_modele.refus_de_region`)."""
+    sienne = _depot_pose(job["org_id"], depot)
+    if sienne is None:
+        return _doute_du_coffre(job, appelant, depot)
+    p = {k: v for k, v in (job.get("payload") or {}).items() if k != "providers"}
+    p["openrouter_region"] = route
+    return {**job, "payload": p}, (depot if sienne else DEPOT_OPENROUTER_REGION)
 
 
 def _postes_du_resultat(r: dict) -> dict:
@@ -1112,9 +1179,13 @@ def _journaliser_un_tour(job_id: int, tour: int, usage: dict, postes: dict,
             uid, model=prise["model"], sub=prise["sub"], org=prise["org_id"],
             run_id=prise.get("run_id"), servi=usage.get("model"), cout_usd=cout,
             tokens={k: v for k, v in postes.items() if v is not None},
-            key_mode=est.get("mode"),
+            key_mode=est.get("mode"), depot=est.get("depot"),
             meta={"runner_job_id": int(job_id), "attempt": prise["attempts"],
                   "turn": int(tour),
+                  # La route OpenRouter du tour (celle du travail), si elle n'est
+                  # pas globale : où le tour a été traité.
+                  **({"region": usage["usage_region"]}
+                     if usage.get("usage_region") in ("eu", "us") else {}),
                   # L'hôte qui a servi ce tour (OpenRouter le nomme) : où il est parti.
                   **({"host": usage["usage_host"]}
                      if isinstance(usage.get("usage_host"), str) else {})})
@@ -1258,6 +1329,19 @@ def _avec_abonnement(job: dict, famille: str, appelant: str) -> dict:
     return {**job, "sandbox_id": sandbox}
 
 
+_ROUTE_NON_SERVIE = (
+    "routé dans la région `{route}` : ce travail attend un worker qui appelle la route "
+    "OpenRouter de la région. Ni exécuté ni arrêté, réessai.")
+_SANS_CLE_BUSINESS = (
+    "région OpenRouter sans clé : ni l'organisation ni la plateforme n'ont de clé "
+    "`openrouter_business` (compte Business) pour la route de la région. Travail non "
+    "exécuté. Déposez une clé OpenRouter Business (Connecteurs) ou demandez l'accès à "
+    "la clé de la plateforme ; l'agent repartira à sa prochaine échéance.")
+_SANS_ACCES_BUSINESS = (
+    "région OpenRouter sans accès : la clé partagée `openrouter_business` (compte "
+    "Business, route de la région) n'est pas ouverte à cette organisation. Déposez une "
+    "clé OpenRouter Business (Connecteurs) ou demandez l'accès à qui administre la clé "
+    "partagée ; l'agent repartira à sa prochaine échéance.")
 _SANS_DEPOT = (
     "ce worker ne nomme aucun fournisseur de clé : il tournerait sur la clé de son "
     "propre environnement, et cette organisation exige que ses agents tournent sur "
@@ -1943,7 +2027,7 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
         return {"job": _avec_cle(
             _delegue(_charge_servie(job), bail, ctx.sub), inp.provider,
             ctx.sub, worker=ctx.platform_worker, org_key_only=inp.org_key_only,
-            metre=inp.meters_usage, ferme=ferme)}
+            metre=inp.meters_usage, ferme=ferme, par_region=inp.routes_by_region)}
 
     if inp.op == "summary":
         return _resume(ctx, inp.days)

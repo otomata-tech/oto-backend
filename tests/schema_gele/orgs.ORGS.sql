@@ -18,5 +18,7 @@ default_sharing JSONB,
 auto_created BOOLEAN NOT NULL DEFAULT FALSE,
 slack_mention_only BOOLEAN NOT NULL DEFAULT TRUE,
 allow_cn_models BOOLEAN NOT NULL DEFAULT TRUE,
+openrouter_regions TEXT[] NOT NULL DEFAULT '{global}'
+CHECK (openrouter_regions <@ ARRAY['global', 'eu', 'us']::TEXT[]),
 disabled_models TEXT[] NOT NULL DEFAULT '{}'
 );

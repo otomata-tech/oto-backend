@@ -1186,7 +1186,7 @@ l'épingle rend le tour prévisible et borne son prix. Les modèles
 ouverts sont placés APRÈS les familles d'avant : le défaut proposé ne bouge pas tant qu'une
 famille antérieure est servie.
 
-### Où tourne un modèle, et l'org qui écarte la Chine (12/11/2026)
+### Où tourne un modèle (12/11/2026)
 
 Chaque modèle du catalogue dit OÙ il tourne (`runner_models.hebergement`, servi par
 `runner.models[].hosting`) : ses hôtes dans l'ordre où ils sont essayés, chacun avec sa
@@ -1198,11 +1198,58 @@ conditions des hôtes, lus le 12/11/2026 (`runner_models.HOTES`) ; un hôte épi
 région fait échouer un banc. Le worker rapporte l'hôte qui a servi chaque tour
 (`usage_host`), écrit au journal du tour au coût (`args.host`).
 
-Une org peut écarter les modèles qui tournent en Chine (`orgs.allow_cn_models`, TRUE par
-défaut ; `oto_org_settings domain=model_regions`, REST `/api/orgs/{id}/model-regions`,
-admin de l'org). Écartés : `allowed: false` au catalogue (l'écran ne les propose pas),
-refusés à la pose (`model_region_blocked`, 403), et un travail déjà en file sur l'un d'eux
-est arrêté à la réservation, sur la clé de l'org comme sur la nôtre, raison écrite.
+L'interrupteur « écarter la Chine » (`orgs.allow_cn_models`, 12/11/2026) est RETIRÉ le
+30/11/2026, remplacé par la route OpenRouter ci-dessous : une org qui ne veut aucun hôte en
+Chine n'autorise que `eu` et/ou `us`. La révision `20261209_1027_openrouter_region` a rangé en `{us}`
+chaque org qui l'avait éteint ; la colonne n'est plus lue ni écrite, et une révision à
+venir la supprime.
+
+### Les régions OpenRouter de l'org : UE, États-Unis, global (30/11 → 01/12/2026)
+
+OpenRouter sert, sur son offre **Business**, un routage DANS UNE RÉGION : une requête
+envoyée à `https://eu.openrouter.ai/api/v1` (ou `us.`) n'est traitée que par des hôtes de
+la région, et ÉCHOUE plutôt que d'en sortir quand le modèle n'y est pas embarqué. La
+région se choisit par l'URL de base, à chaque requête, sur la même clé. Les données de
+compte, de facturation et de sécurité d'OpenRouter restent hors de cette garantie.
+
+Une org AUTORISE un ensemble de régions (`orgs.openrouter_regions`, `{global}` par défaut,
+vide permis ; `oto_org_settings domain=model_regions`, REST `/api/orgs/{id}/model-regions`,
+champ `openrouter_regions`, rendu dans l'ordre eu, us, global ; admin de l'org) :
+
+- `global` : compte classique, hôtes épinglés (`Modele.providers`), Chine comprise.
+- `eu` / `us` : chaque modèle déclare les régions où OpenRouter le sert
+  (`Modele.regions`, lu sur `/<région>.openrouter.ai/api/v1/models`).
+
+**Chaque modèle, sa première région** (oto-backend#2055, 01/12/2026) : un modèle ouvert tourne dans
+la PREMIÈRE région autorisée qui le sert, dans l'ordre eu, us, global
+(`runner_models.region_du_modele`, le seul résolveur). `{eu, us}` → DeepSeek V4.1 Flash en
+UE, V4 Pro et MiniMax M3 aux États-Unis ; `{global, eu}` → Flash en UE, les deux autres
+en global (hôtes épinglés). Un modèle qu'aucune région autorisée ne sert — tous quand
+l'ensemble est vide — est écarté (`allowed: false`, `model_region_blocked` à la pose,
+arrêt à la réservation, raison écrite). L'hébergement servi dit la région du modèle, sans
+hôtes nommés quand elle est `eu`/`us` (`hosting.in_region`).
+
+**À la réservation** (`runner_jobs._route_openrouter`), un travail `openrouter` dont le
+modèle se résout en `eu`/`us` part avec UNE `openrouter_region` dans sa charge et SANS hôtes épinglés (un hôte hors
+région ferait échouer chaque tour) ; le worker appelle l'URL de la région. Il tourne sur
+le dépôt **`openrouter_business`** (`providers/openrouter_business.py`, un second compte
+OpenRouter, sur l'offre Business) — sauf si l'org a déposé SA clé `openrouter` : elle reste
+servie, à son compte d'être sur l'offre Business. Deux dépôts, pas deux clés d'un même
+dépôt, parce que les deux comptes ne se paient pas pareil (frais d'OpenRouter différents
+sur les crédits) : l'accord, son quota du jour et la ligne de chaque tour nomment la clé
+qui a payé (`args.key`, `args.region` au journal au coût, `tours_au_cout`), le quota
+débité est celui de ce dépôt, et le commerce les tarife à part. Le dépôt se décide PAR
+TRAVAIL, selon la région de son modèle : une même org peut payer Flash sur le compte
+Business et un autre modèle sur le compte classique. Les régions se lisent à chaque
+réservation : un réglage changé vaut pour les travaux déjà en file.
+
+Un tel travail ne part que chez un worker qui réserve `openrouter` **et** déclare savoir
+appeler la route de la région (`routes_by_region: true` à la réservation) : tout autre
+worker (sans dépôt, ou d'avant la route) le rend à la file, ni servi ni arrêté, plutôt
+que de l'appeler en global. Sans aucune clé Business (ni celle de l'org, ni une de
+plateforme posée), il est arrêté, raison écrite : jamais servi sur la clé de
+l'environnement du worker. Une clé de plateforme posée mais non ouverte à l'org l'arrête
+avec un motif propre au compte Business.
 
 Une org peut aussi éteindre un modèle à la fois (`orgs.disabled_models`, vide par défaut ;
 `oto_org_settings domain=models`, REST `GET|PUT /api/orgs/{id}/models` avec

@@ -407,6 +407,7 @@ _DECLARATIONS: tuple[str, ...] = (
     "anthropic",
     "mistral",
     "openrouter",
+    "openrouter_business",
 )
 
 _MODULES: dict = {}

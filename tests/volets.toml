@@ -528,7 +528,7 @@ sources = [
   "oto_mcp/tours_au_cout.py",
   # Le tour d'un modèle Anthropic compté en jetons au journal (runner et agent intégré).
   "oto_mcp/tours_en_jetons.py",
-  # Où une org laisse tourner les modèles de ses agents (`orgs.allow_cn_models`).
+  # Où OpenRouter peut router les modèles ouverts d'une org (`orgs.openrouter_regions`).
   "oto_mcp/db/regions_de_modeles.py",
   # Les modèles qu'un admin a éteints pour les agents de l'org (`orgs.disabled_models`).
   "oto_mcp/db/modeles_eteints.py",

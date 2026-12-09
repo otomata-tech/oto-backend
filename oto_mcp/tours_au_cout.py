@@ -76,14 +76,22 @@ def cout_declare(brut: Any) -> Optional[float]:
 
 def journaliser_tour(uid: str, *, model: str, sub: Optional[str], org: Optional[int],
                      run_id: Optional[str], servi: Optional[str], cout_usd: float,
-                     tokens: dict, key_mode: Optional[str], meta: dict) -> dict:
+                     tokens: dict, key_mode: Optional[str], meta: dict,
+                     depot: Optional[str] = None) -> dict:
     """Writes the journal line of one call to `model` (the catalogue id the job names; its
     family is the line's tool), `servi` being what the provider says it served, and on
     the platform key debits its cost on the grant's quota — both in ONE transaction, on
     the line's first write only. Returns `{journaled, microdollars}`, `journaled: False`
     when that turn is already written (nothing is debited then).
     Raises when the journal cannot be written, when `model` is not journaled at cost, or
-    when a platform-key turn names no one to debit."""
+    when a platform-key turn names no one to debit.
+
+    `depot` = the key carrier that paid (the job's stamp), when it is not the family's own
+    one: `openrouter_business` for an org routed in the EU or the US (30/11/2026). The
+    line keeps the family as its tool (its key, `index_releve.TOUR_AU_COUT`, is per
+    family), names that carrier in `args.key` — the commerce prices the two OpenRouter
+    accounts apart — and the cost is debited on THAT carrier's grant quota, the one the
+    claim and each turn check."""
     tool = runner_models.famille(model)
     if tool not in FAMILLES_AU_COUT:
         raise ValueError(f"{model!r} is not billed at cost ({sorted(FAMILLES_AU_COUT)})")
@@ -96,11 +104,12 @@ def journaliser_tour(uid: str, *, model: str, sub: Optional[str], org: Optional[
         "key_mode": key_mode,
         # À plat : `truncated_args` rend un objet imbriqué en texte.
         "args": truncated_args({**meta, **tokens, "model": servi or model,
-                                "cost_usd": cout_usd}),
+                                "cost_usd": cout_usd,
+                                **({"key": depot} if depot and depot != tool else {})}),
     }
     with db.transaction_d_ecriture():
         if not usage.inserer_tour_au_cout(ligne):
             return {"journaled": False, "microdollars": 0}
         if key_mode == RANG_A_QUOTA and montant > 0:
-            access.debiter_plateforme(sub, tool, montant)
+            access.debiter_plateforme(sub, depot or tool, montant)
     return {"journaled": True, "microdollars": montant}

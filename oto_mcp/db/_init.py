@@ -1587,10 +1587,15 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
     # même que pose la révision `20261109_2100_slack_mention_only` : ordre indifférent.
     if _colonne_absente(conn, "orgs", slack_reglage.COLONNE):
         conn.execute(slack_reglage.DDL_COLONNE)
-    # Les modèles qui tournent en Chine, permis ou non (`db/regions_de_modeles.py`) — la
-    # même que pose la révision `20261112_1900_allow_cn_models` : ordre indifférent.
+    # L'ancien interrupteur Chine (`db/regions_de_modeles.py`), plus lu ni écrit depuis la
+    # route OpenRouter, retiré par une révision à venir — la même que pose la révision
+    # `20261112_1900_allow_cn_models` : ordre indifférent.
     if _colonne_absente(conn, "orgs", regions_de_modeles.COLONNE):
         conn.execute(regions_de_modeles.DDL_COLONNE)
+    # Où OpenRouter peut router les modèles ouverts (`db/regions_de_modeles.py`) — la même que
+    # pose la révision `20261209_1027_openrouter_region` : ordre indifférent.
+    if _colonne_absente(conn, "orgs", regions_de_modeles.COLONNE_ROUTE):
+        conn.execute(regions_de_modeles.DDL_ROUTE)
     # Les modèles éteints par un admin de l'org (`db/modeles_eteints.py`) — la même que
     # pose la révision `20261115_2100_disabled_models` : ordre indifférent.
     if _colonne_absente(conn, "orgs", modeles_eteints.COLONNE):

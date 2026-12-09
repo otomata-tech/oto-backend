@@ -586,7 +586,8 @@ class RunnerModel(BaseModel):
     #: Où tourne le modèle (`runner_models.hebergement`) : ce que l'écran affiche pour
     #: que le client sache dans quel pays partent les données de son agent.
     hosting: Optional["RunnerModelHosting"] = None
-    #: False quand l'org a écarté la région où il tourne (`orgs.allow_cn_models`) ou
+    #: False quand aucune région que l'org autorise pour ses modèles ouverts ne le sert
+    #: (`orgs.openrouter_regions`) ou
     #: éteint le modèle (`orgs.disabled_models`) : l'écran ne le propose pas, et la pose
     #: le refuse (`model_region_blocked`, `model_disabled`).
     allowed: bool = True
@@ -619,6 +620,9 @@ class RunnerModelHosting(BaseModel):
     hosts: list[RunnerModelHost]
     maker: RunnerModelMaker
     router: Optional[RunnerModelRouter] = None
+    #: True quand l'org route ses modèles ouverts dans une région (`eu`/`us`) : OpenRouter
+    #: choisit l'hôte parmi ceux de la région, `hosts` est vide.
+    in_region: bool = False
 
 
 RunnerArme.model_rebuild()

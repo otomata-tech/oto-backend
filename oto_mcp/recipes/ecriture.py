@@ -206,15 +206,17 @@ class Parents:
             {"field": c, "op": "not_empty", "value": True} for c in self.requises]
 
 
-def _ouvrir_tableau(datastore: Any, *, ecrire: bool) -> tuple[Any, str, dict]:
+def _ouvrir_tableau(datastore: Any, *, ecrire: bool,
+                    sub: Optional[str] = None) -> tuple[Any, str, dict]:
     """Le store, l'adresse et le schéma d'un tableau, le droit vérifié (écrire ou lire)
-    AVANT tout appel au connecteur ; chaque refus nommé."""
+    AVANT tout appel au connecteur ; chaque refus nommé. `sub` : juger pour cette
+    personne plutôt que pour l'appelant (le propriétaire d'un agent-recette)."""
     from ..datastore import jetons
     from ..datastore.core import DatastoreNotFound
     from ..datastore.errors import TableauParNom
     datastore = str(datastore)
     try:
-        store, adresse = pr.tableau(datastore, ecrire=ecrire)
+        store, adresse = pr.tableau(datastore, ecrire=ecrire, sub=sub)
         return store, adresse, store.get_schema(adresse) or {}
     except jetons.JetonMalPlace as e:
         raise TableauIndisponible("invalid_datastore", str(e))

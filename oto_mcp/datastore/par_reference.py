@@ -101,16 +101,18 @@ class Lot:
                                      filters=self.filtres)
 
 
-def tableau(datastore: Any, *, ecrire: bool) -> tuple[Any, str]:
+def tableau(datastore: Any, *, ecrire: bool,
+            sub: Optional[str] = None) -> tuple[Any, str]:
     """Le store de l'appelant et l'adresse du tableau, le droit vérifié AVANT tout appel
     au connecteur : ÉCRIRE si `ecrire` (la vérification même que fera `update_row` à
-    l'écriture en retour), lire sinon.
+    l'écriture en retour), lire sinon. `sub` : le store de cette personne plutôt que
+    celui de l'appelant (même org).
 
     Lève `jetons.JetonMalPlace`, `DatastoreNotFound` et `DatastoreReadOnly` tels quels :
     chaque outil les dit à sa façon."""
     adresse, _ = jetons.resoudre(datastore, None,
                                  resoudre_slot=access.resolve_datastore_ref)
-    store = make_store(access.current_user_sub_or_raise())
+    store = make_store(sub or access.current_user_sub_or_raise())
     store._resolve(adresse, write=ecrire)
     return store, adresse
 

@@ -57,7 +57,7 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from .. import session_org, tool_alias, tool_registry
+from .. import garde_admin, session_org, tool_alias, tool_registry, verrou_org
 from ..db import recipes as db_recipes
 from ..functions import executor as bac
 from ..functions import places as places_bac
@@ -456,7 +456,51 @@ def _borne_s(corps: dict) -> float:
             + places_bac.attente_max_s())
 
 
+def _exiger_la_recette_du_travail(inp: RecipeInput, job_id: int) -> None:
+    """Sync (base) : sous un jeton de DÉLÉGATION sur la face REST, le seul corps servi est
+    le run de la recette épinglée du travail (`payload.recipe`, posée par le serveur à
+    l'enfilage d'un agent-recette). Ailleurs, ce jeton n'a pas de face REST
+    (`api.base.ROUTES_DE_LA_DELEGATION`) ; ici non plus, hors de ce run-là."""
+    from .. import db
+    charge = db.charge_du_travail(int(job_id)) or {}
+    r = charge.get("recipe") if isinstance(charge, dict) else None
+    attendu = r if isinstance(r, dict) else {}
+    meme = (inp.op == "run" and attendu
+            and inp.slug == attendu.get("slug")
+            and (inp.scope or "org") == "org"
+            and inp.version == attendu.get("version")
+            and (inp.params or {}) == (attendu.get("params") or {})
+            and str(inp.datastore or "") == str(attendu.get("datastore") or ""))
+    if not meme:
+        raise AuthzDenied(
+            403, "delegation_recipe_mismatch",
+            f"A hosted job's token runs only its own pinned recipe over REST (job "
+            f"{job_id}): `op=run` with the job's slug, version, params and table. "
+            "Anything else goes through the MCP tool `oto_recipe`, under the job's "
+            "tool list.")
+
+
+def _garder_le_jeton_rest(inp: RecipeInput) -> None:
+    """La garde REST se ferme sur le GENRE du jeton : un jeton délégué sert sa recette
+    épinglée, et rien sans travail connu. Un jeton d'utilisateur ou une session passent
+    comme avant. Synchrone (lire le porteur peut toucher la base) : appelée hors boucle,
+    le contexte de la requête suit le thread."""
+    porteur = garde_admin.courant()
+    travail = verrou_org.travail_de_la_requete()
+    du_travail = travail.job_id if travail is not None else None
+    if (porteur is not None and porteur.nature == garde_admin.DELEGATION
+            and du_travail is None):
+        raise AuthzDenied(
+            403, "delegation_recipe_mismatch",
+            "A hosted job's token runs only its own pinned recipe over REST, and "
+            "this token names no job.")
+    if du_travail is not None:
+        _exiger_la_recette_du_travail(inp, du_travail)
+
+
 async def _recipe(ctx: ResolvedCtx, inp: RecipeInput) -> dict:
+    if ctx.channel == "rest":
+        await run_in_threadpool(_garder_le_jeton_rest, inp)
     if ctx.channel == "rest" and inp.op not in OPS_REST:
         raise AuthzDenied(
             400, "op_not_served_over_rest",
@@ -599,7 +643,11 @@ CAPABILITIES += [
         # page après page et tient la requête jusqu'à son reçu.
         rest=RestBinding(verb="POST", path="/api/me/recipes", provisoire=True),
         errors=(_REFUS_HORS_REST, _REFUS_PLATEFORME, _code_humain.REFUS, _REFUS_DELAI,
-                _REFUS_SLUG_RESERVE, _REFUS_AMBIGU, _bac_occupe.REFUS),
+                _REFUS_SLUG_RESERVE, _REFUS_AMBIGU, _bac_occupe.REFUS,
+                DeclaredError(403, "delegation_recipe_mismatch",
+                              "REST sous le jeton de délégation d'un agent-recette, "
+                              "autre chose que `op=run` de SA recette épinglée (slug, "
+                              "version, params, tableau)")),
     ),
 ]
 

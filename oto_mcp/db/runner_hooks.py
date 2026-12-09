@@ -68,6 +68,21 @@ REFUSE_REQUIRES = "refused_requires"
 #: est consommée, rien n'est enfilé, aucun repli sur un autre modèle. L'agent repart
 #: quand le modèle est rallumé, ou quand il en déclare un autre (16/11/2026).
 REFUSE_MODEL_DISABLED = "refused_model_disabled"
+#: La recette d'un agent-recette ne peut plus partir telle qu'épinglée : supprimée,
+#: dépubliée, version épinglée introuvable, ou params qui ne tiennent plus
+#: (`capabilities/_declencheur_recette.motif_de_refus`). L'occurrence est consommée, rien
+#: n'est enfilé ; re-épingler (`oto_trigger op=update recipe=…`) la fait repartir.
+REFUSE_RECIPE_UNAVAILABLE = "refused_recipe_unavailable"
+
+#: Le MOTIF d'un refus, pour le propriétaire (revue #2018, 29/11/2026) : la source qui
+#: tient l'adresse ne reçoit que le code ; la page de l'agent lit la cause ici. NULL pour
+#: toute livraison d'avant et pour toute issue qui n'en écrit pas. Posée par la révision
+#: `20261209_1007_triggers_recette` ET par le démarrage (même DDL, sous garde de catalogue).
+COLONNE_MOTIF = "reason"
+DDL_COLONNE_MOTIF = (f"ALTER TABLE runner_hook_deliveries ADD COLUMN IF NOT EXISTS "
+                     f"{COLONNE_MOTIF} TEXT")
+#: Un motif est une phrase, pas un dépôt : borné à l'écriture.
+_MOTIF_MAX = 500
 
 #: Ce qu'on rend du corps reçu quand on RELIT une livraison — borné parce qu'une
 #: page de livraisons en sert jusqu'à 200, et qu'un corps entier × 200 n'est plus
@@ -271,8 +286,10 @@ def liberer_les_creneaux(trigger_id: int) -> int:
 
 def enregistrer(conn, trigger_id: int, org_id: int, outcome: str,
                 job_id: Optional[int] = None, source: Optional[str] = None,
-                due_at: Any = None, external_id: Optional[str] = None) -> int:
-    """Écrit la livraison. Rend son id.
+                due_at: Any = None, external_id: Optional[str] = None,
+                reason: Optional[str] = None) -> int:
+    """Écrit la livraison. Rend son id. `reason` : le motif d'un refus, lu par le
+    propriétaire sur la page de l'agent (jamais renvoyé à la source).
 
     Prend aussi la connexion de l'appelant : la livraison et le travail qu'elle
     produit sont posés ENSEMBLE ou pas du tout. Sans ça, un incident entre les
@@ -282,12 +299,12 @@ def enregistrer(conn, trigger_id: int, org_id: int, outcome: str,
     row = conn.execute(
         """
         INSERT INTO runner_hook_deliveries (trigger_id, org_id, outcome, job_id,
-                                            source, due_at, external_id)
-             VALUES (%s, %s, %s, %s, %s, %s::timestamptz, %s)
+                                            source, due_at, external_id, reason)
+             VALUES (%s, %s, %s, %s, %s, %s::timestamptz, %s, %s)
           RETURNING id
         """,
         (trigger_id, org_id, outcome, job_id, (source or None), due_at,
-         (external_id or None)),
+         (external_id or None), (reason[:_MOTIF_MAX] if reason else None)),
     ).fetchone()
     return int(row["id"])
 
@@ -391,7 +408,7 @@ def livraisons(trigger_id: int, org_id: int, limit: int = 50,
     with _connect() as conn:
         rows = conn.execute(
             f"""
-            SELECT d.id, d.trigger_id, d.received_at, d.outcome, d.job_id, d.source,
+            SELECT d.id, d.trigger_id, d.received_at, d.outcome, d.reason, d.job_id, d.source,
                    j.status AS job_status, j.due_at AS job_due_at,
                    {corps}
                    j.attempt_errors AS job_attempt_errors

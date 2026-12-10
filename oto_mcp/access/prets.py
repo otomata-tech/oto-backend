@@ -14,6 +14,13 @@ it, with no signal at all. Two rules close it, written once here:
 2. **Every response says which account served and, for a loan, whose it is**: the
    descriptor `rappel_du_compte` (`_account`, `lent_by`, `lent_via_group`), rendered by
    `middleware/call_context._echo_account`.
+3. **What a person is shown puts her own first, the loans last, and a loan never speaks
+   for her card** (`sert_sans_nom`, `ordre_d_affichage`): a list of accounts served to
+   her (card, REST, MCP) reads her own accounts (default at their head), then the team's
+   and the org's, then the loans, marked with their lender; a card's state and hint count
+   only what serves her without a name — a lent account alone does not link the card,
+   and a lent account whose sign-in lapsed does not ask its borrower to reconnect it (its
+   line says whose it is: its lender reconnects it).
 
 A candidate is a dict `{account, lent_by?, via_group?, via_org?, …}`: `lent_by` = the
 sub of the lender (absent = not a loan), `via_group` = `{id, name}` of the borrowing team,
@@ -75,6 +82,24 @@ def etiquette_du_pret(candidat: dict, libelles: dict) -> str:
     return (f"lent by {libelles[candidat['lent_by']]}"
             + (f" via the team {via.get('name') or '#' + str(via['id'])}" if via else "")
             + (f" to the whole org {org.get('name') or '#' + str(org['id'])}" if org else ""))
+
+
+def sert_sans_nom(compte: dict) -> bool:
+    """Does this listed account serve a call that names none? Yes for one's own and for
+    the team's or the org's own; no for a loan (`lent_by`, on the candidate or in its
+    `meta` for a team's listed row) — rule 1. The one test a card's state, its hint and a
+    listing share: a loan neither links a card nor alerts its borrower, its lender
+    reconnects it."""
+    return not (compte.get("lent_by") or (compte.get("meta") or {}).get("lent_by"))
+
+
+def ordre_d_affichage(compte: dict) -> tuple:
+    """Sort key of an account list served to a person (card, REST, MCP): her own accounts
+    first, her default at their head; then the team's and the org's (`shared`, in the
+    cascade's order the list already carries: the sort is stable); the loans last.
+    Pure."""
+    return (not sert_sans_nom(compte), bool(compte.get("shared")),
+            not (compte.get("meta") or {}).get("is_default"))
 
 
 def pret_a_servir(candidats: list[dict], nom: Optional[str], *, quoi: str) -> Optional[dict]:

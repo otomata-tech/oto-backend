@@ -75,7 +75,11 @@ class Identity(BaseModel):
     # status reported by the provider can stay « OK » while the session
     # is dead (#236). Fail-soft: a probe incident leaves `ok`. On an OAuth account
     # (Google, Microsoft), `reauth_required` = its vault row carries the health mark
-    # (`health_ko`, refused refresh): the card offers « Reconnect » on its line.
+    # (`health_ko`, refused refresh): the card offers « Reconnect » on its line — on the
+    # caller's own line only: a LENT account (`granted`) is its lender's (`owner`) to
+    # reconnect, and its lapse never alerts the borrower's card (`access.sert_sans_nom`).
+    # The list comes in the order of `access.ordre_d_affichage`: own accounts (default
+    # first), then the team's and the org's (`shared`), then the loans (`granted`).
     status: Optional[str] = None
     # Identity actually operated on ITS channel. Several entries can therefore
     # be `is_default` at the same time on a multi-channel connector (one per channel).

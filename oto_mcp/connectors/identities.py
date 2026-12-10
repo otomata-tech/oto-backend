@@ -723,11 +723,12 @@ def _keyed_list(sub: str, connector: str, scope: str = "member") -> list[dict]:
     ent = keyed_entity(sub, scope)
     if ent is None:
         return []
-    from .. import group_store
+    from .. import access, group_store
     rows = (group_store.list_group_accounts(int(ent[1]), connector) if ent[0] == "group"
             else credentials_store.list_accounts(ent[0], ent[1], connector))
     out = []
-    for row in rows:
+    # The default at the head, the loans last (`access.ordre_d_affichage`).
+    for row in sorted(rows, key=access.ordre_d_affichage):
         acct = row["account"]
         meta = row.get("meta") or {}
         entry = {

@@ -800,8 +800,11 @@ def _touch_platform_worker_presence(worker_sub: str, depot: Optional[str],
         # La présence PAR FAMILLE — ce que `runner_arme` rend en `families`.
         # Seules les familles du catalogue se notent : `provider` est une
         # chaîne libre, et un dépôt que rien ne route n'a rien à promettre.
-        from ..runner_models import FAMILLES
-        if depot in FAMILLES:
+        from ..runner_models import FAMILLES, FAMILLES_PRIVEES
+        # ⚠️ Une famille PRIVÉE ne se note qu'avec sa portée `@org:` : nue, elle se
+        # lirait servie par toutes les orgs. Le claim sans `org_ids` est déjà refusé
+        # (`private_family_without_org_ids`) ; ce second verrou tient l'écriture.
+        if depot in FAMILLES and (org_ids or depot not in FAMILLES_PRIVEES):
             base = f"{depot}{_MARQUE_FERME}" if ferme else depot
             depots = ([f"{base}{_PORTEE_ORG}{int(o)}" for o in org_ids]
                       if org_ids else [base])

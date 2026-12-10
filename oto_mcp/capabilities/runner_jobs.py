@@ -1878,6 +1878,16 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
                 "`org_key_only` exige `provider` : un worker qui ne tourne que sur "
                 "la clé de l'organisation doit nommer QUEL dépôt il consomme — "
                 "sans lui, il n'y a aucune clé à attendre et rien à servir.")
+        if inp.provider in runner_models.FAMILLES_PRIVEES and not inp.org_ids:
+            # Une famille PRIVÉE (le GPU de l'instance) n'est servie qu'aux orgs que son
+            # worker nomme. Sans `org_ids`, sa présence se lirait nue et TOUTES les orgs
+            # verraient le modèle servi : la réserve ne tiendrait qu'à une variable
+            # d'environnement bien écrite. Refusé ici, avant toute lecture de la file.
+            raise AuthzDenied(
+                400, "private_family_without_org_ids",
+                f"`provider={inp.provider}` est une famille privée : un worker qui la "
+                "sert nomme les organisations qu'il sert (`org_ids`). Sans elles, il "
+                "la servirait à toutes.")
         ferme = _engine_ferme(ctx, inp)
         bail = max(30, min(inp.lease_seconds, 3600))
         # ⚠️ Un worker d'ABONNEMENT ne prend QUE sa famille, qu'il l'ait demandé ou

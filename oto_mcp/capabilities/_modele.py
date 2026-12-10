@@ -70,7 +70,7 @@ def famille_declaree(model: Optional[str],
         return None
     f = runner_models.famille(model)
     if f is None:
-        connus = ", ".join(m.id for m in runner_models.MODELES)
+        connus = ", ".join(runner_models.IDS_PUBLICS)
         raise AuthzDenied(
             400, "invalid_model",
             f"modèle inconnu : `{model}`. Modèles servis par la plateforme : {connus}.")
@@ -147,7 +147,7 @@ def exige_un_modele(famille: Optional[str]) -> None:
     """
     if famille:
         return
-    connus = ", ".join(m.id for m in runner_models.MODELES)
+    connus = ", ".join(runner_models.IDS_PUBLICS)
     raise AuthzDenied(
         400, "model_required",
         "un agent hébergé déclare son modèle : il tourne sur la clé de modèle de son "

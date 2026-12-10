@@ -75,8 +75,8 @@ def basculer(org_id: int, model: str, allume: bool) -> dict:
     """Allume ou éteint UN modèle pour l'org. Partagé par le REST et la console MCP."""
     m = next((x for x in runner_models.MODELES if x.id == model), None)
     if m is None or m.family in runner_models.FAMILLES_PERSONNELLES:
-        connus = ", ".join(x.id for x in runner_models.MODELES
-                           if x.family not in runner_models.FAMILLES_PERSONNELLES)
+        connus = ", ".join(i for i in runner_models.IDS_PUBLICS
+                           if runner_models.famille(i) not in runner_models.FAMILLES_PERSONNELLES)
         raise AuthzDenied(400, "unknown_model",
                           f"`{model}` n'est pas un modèle que l'org peut allumer ou éteindre "
                           f"(modèles : {connus}).")

@@ -11,6 +11,7 @@ posé :
   (`unipile_connect._default_limit`, qui lit `OTO_MCP_UNIPILE_DEFAULT_LIMIT` ; son `0`
   « pas de plafond » s'écrit `unlimited`) ;
 - `members_max` : `unlimited` — le cœur ne plafonne pas les membres ;
+- `large_project_files` : `0` — les gros fichiers de projet s'ouvrent org par org ;
 - `platform_key:*` : `0` — sans droit, pas d'accès à nos clés de plateforme ;
 - `platform_key:<connecteur>` pour chaque connecteur ouvert sans droit
   (`platform_key_open` du registre) : son quota par jour (`quotas.quota_for`, qui lit
@@ -42,6 +43,7 @@ def defauts() -> dict:
         catalogue.PLATFORM_UNMETERED: 0,
         catalogue.UNIPILE_SEATS: _nombre(unipile_connect._default_limit()),
         catalogue.MEMBERS_MAX: _SANS_PLAFOND,
+        catalogue.LARGE_PROJECT_FILES: 0,
         catalogue.PLATFORM_KEY_JOKER: 0,
     }
     for nom in sorted(providers.REGISTRY):

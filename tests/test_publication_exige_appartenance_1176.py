@@ -165,7 +165,7 @@ def test_gerant_exterieur_ne_rend_pas_un_fichier_public(depublie, monkeypatch):
     monkeypatch.setattr(media_store, "make_public",
                         lambda key: ouverts.append(key) or "https://exemple.test/f.pdf")
     monkeypatch.setattr(media_store, "make_private", lambda key: None)
-    monkeypatch.setattr(media_store, "presign_get", lambda key: "https://exemple.test/s")
+    monkeypatch.setattr(media_store, "presign_get", lambda key, **kw: "https://exemple.test/s")
     monkeypatch.setattr(access, "current_org", lambda sub: _org_de(sub, m))
     inp = F.ProjectFilePublicInput(project_id=m["org"], file_id=m["fichier"], public=True)
     r = _essai(lambda: F._file_public(ResolvedCtx(sub=EXTERNE), inp))

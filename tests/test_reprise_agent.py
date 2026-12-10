@@ -27,8 +27,8 @@ from oto_mcp.capabilities import runner_triggers as RT
 from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
 
 _ORG = 196
-_ADMIN = "tulina:admin"
-_ANCIEN = "tulina:ancien"
+_ADMIN = "hote:admin"
+_ANCIEN = "hote:ancien"
 
 
 def _agent(**extra):
@@ -41,7 +41,7 @@ def _agent(**extra):
 def monde(monkeypatch):
     """L'org, ses admins, le déclencheur stocké, et la TRACE de ce qui s'écrit."""
     # `_ANCIEN` a QUITTÉ l'org : c'est le cas pour lequel la reprise existe.
-    etat = {"admins": {_ADMIN}, "membres": {_ADMIN, "tulina:membre"},
+    etat = {"admins": {_ADMIN}, "membres": {_ADMIN, "hote:membre"},
             "agent": _agent(), "reprises": [], "gardes": []}
 
     monkeypatch.setattr(RT.roles, "is_org_admin",
@@ -78,7 +78,7 @@ def _reprendre(sub=_ADMIN, trigger_id=1):
 
 def test_un_simple_membre_ne_reprend_pas(monde):
     with pytest.raises(AuthzDenied) as e:
-        _reprendre(sub="tulina:membre")
+        _reprendre(sub="hote:membre")
     assert (e.value.status, e.value.code) == (403, "org_admin_required")
     assert monde["reprises"] == []
 
@@ -122,7 +122,7 @@ def test_un_simple_membre_ne_reprend_pas_meme_l_agent_d_un_parti(monde):
     pas si le propriétaire est encore là."""
     monde["membres"].add(_ANCIEN)
     with pytest.raises(AuthzDenied) as e:
-        _reprendre(sub="tulina:membre")
+        _reprendre(sub="hote:membre")
     assert e.value.code == "org_admin_required"
 
 

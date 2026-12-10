@@ -80,6 +80,51 @@ def image_format(octets: bytes) -> Optional[str]:
     return None
 
 
+#: JPEG start-of-frame markers that carry the size: C0-CF except DHT (C4), JPG (C8), DAC (CC).
+_JPEG_SOF = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+
+
+def image_dimensions(octets: bytes) -> Optional[tuple[int, int]]:
+    """`(width, height)` read from the HEADER of a png, jpeg or webp, else None.
+
+    No decoding (no Pillow in the backend): the size is a field of the header —
+    PNG's IHDR, a JPEG start-of-frame segment, a WebP `VP8 `/`VP8L`/`VP8X` chunk."""
+    fmt = image_format(octets)
+    if fmt == "png":
+        if octets[12:16] != b"IHDR" or len(octets) < 24:
+            return None
+        return int.from_bytes(octets[16:20], "big"), int.from_bytes(octets[20:24], "big")
+    if fmt == "jpeg":
+        i = 2
+        while i + 9 < len(octets):
+            if octets[i] != 0xFF:
+                return None
+            marker = octets[i + 1]
+            if marker == 0xFF:                      # fill byte
+                i += 1
+                continue
+            if marker == 0x01 or 0xD0 <= marker <= 0xD9:   # standalone markers
+                i += 2
+                continue
+            if marker in _JPEG_SOF:
+                return (int.from_bytes(octets[i + 7:i + 9], "big"),
+                        int.from_bytes(octets[i + 5:i + 7], "big"))
+            i += 2 + int.from_bytes(octets[i + 2:i + 4], "big")
+        return None
+    if fmt == "webp" and len(octets) >= 30:
+        chunk = octets[12:16]
+        if chunk == b"VP8 " and octets[23:26] == b"\x9d\x01\x2a":
+            return (int.from_bytes(octets[26:28], "little") & 0x3FFF,
+                    int.from_bytes(octets[28:30], "little") & 0x3FFF)
+        if chunk == b"VP8L" and octets[20] == 0x2F:
+            bits = int.from_bytes(octets[21:25], "little")
+            return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+        if chunk == b"VP8X":
+            return (int.from_bytes(octets[24:27], "little") + 1,
+                    int.from_bytes(octets[27:30], "little") + 1)
+    return None
+
+
 class MediaUnavailable(RuntimeError):
     """Le stockage temporaire (S3) requis pour servir un binaire/gros fichier en
     URL signée est indisponible — l'appelant traduit en erreur de tool."""
@@ -188,7 +233,7 @@ def _joindre_le_brut(out: dict, data: bytes, filename: str, mime: str, *, sub: s
 
 def render_attachment_for_agent(data: bytes, filename: str, mime: str, *, sub: str,
                                 prefix: str, sheet: Optional[Union[int, str]] = None,
-                                max_rows: Optional[int] = None):
+                                max_rows: Optional[int] = None, lien: bool = False):
     """Rendu d'une PIÈCE JOINTE d'e-mail (outlook, gmail) : `render_for_agent`, sauf
     pour ce qu'un modèle lit en image.
 
@@ -208,14 +253,20 @@ def render_attachment_for_agent(data: bytes, filename: str, mime: str, *, sub: s
     non convertible sans moteur de rendu) — jamais une URL seule sans raison.
 
     La ligne de texte est du texte libre, pas du JSON : comme `web_image`, aucun
-    middleware ne réémet alors la réponse depuis un JSON qui perdrait le bloc image."""
+    middleware ne réémet alors la réponse depuis un JSON qui perdrait le bloc image.
+
+    `lien=True` (outlook) : TOUJOURS un lien vers le fichier ORIGINAL, par le dépôt
+    privé de `render_for_agent` (`_joindre_le_brut`, sous `tmp/`, purgé en un jour) —
+    dans la ligne de texte d'une réponse en images, en `raw_url` d'un texte rendu en
+    ligne. Un stockage absent le DIT (`raw_unavailable`), le rendu n'échoue pas."""
     raison = None
     if sheet is None and max_rows is None and not is_spreadsheet(filename, mime):
         fmt = image_format(data)
         if fmt is not None:
             if len(data) <= INLINE_IMAGE_CAP:
                 return _en_images(filename, mime, len(data), f"{fmt} image",
-                                  [(fmt, data)])
+                                  [(fmt, data)], _brut_en_texte(
+                                      lien, data, filename, mime, sub=sub, prefix=prefix))
             raison = (f"image of {len(data)} bytes, over the "
                       f"{INLINE_IMAGE_CAP // 1_000_000} MB served as image content")
         elif file_extract.is_pdf(filename, mime):
@@ -226,20 +277,38 @@ def render_attachment_for_agent(data: bytes, filename: str, mime: str, *, sub: s
                     return _en_images(
                         filename, mime, len(data),
                         f"scanned PDF without text, {ex.pages} page(s), "
-                        f"{len(images)} page image(s) in JPEG", images)
+                        f"{len(images)} page image(s) in JPEG", images, _brut_en_texte(
+                            lien, data, filename, mime, sub=sub, prefix=prefix))
     out = render_for_agent(data, filename, mime, sub=sub, prefix=prefix, sheet=sheet,
                            max_rows=max_rows)
+    if lien and not ({"url", "raw_url", "raw_unavailable"} & out.keys()):
+        _joindre_le_brut(out, data, filename, mime, sub=sub, prefix=prefix)
     if raison is not None:
         out["image_unavailable"] = f"{raison} — served as a signed URL instead."
     return out
 
 
-def _en_images(filename: str, mime: str, size: int, quoi: str, images: list):
+def _brut_en_texte(lien: bool, data: bytes, filename: str, mime: str, *, sub: str,
+                   prefix: str) -> Optional[str]:
+    """`lien=True` : le fichier original déposé (`_joindre_le_brut`) et dit en une phrase
+    pour la ligne de texte d'une réponse en images ; sinon None (rien n'est déposé)."""
+    if not lien:
+        return None
+    out: dict = {}
+    _joindre_le_brut(out, data, filename, mime, sub=sub, prefix=prefix)
+    if "raw_url" in out:
+        return (f"Original file: {out['raw_url']} (signed link, expires in "
+                f"{out['raw_expires_in']} s).")
+    return "Original file not stored: temporary storage unavailable, no link."
+
+
+def _en_images(filename: str, mime: str, size: int, quoi: str, images: list,
+               brut: Optional[str] = None):
     from fastmcp.tools.tool import ToolResult
     from fastmcp.utilities.types import Image
     from mcp.types import TextContent
     ligne = (f"Attachment « {filename} » ({mime or 'unknown type'}, {size} bytes): "
-             f"{quoi}, below as image content. Nothing was stored.")
+             f"{quoi}, below as image content. {brut or 'Nothing was stored.'}")
     return ToolResult(content=[TextContent(type="text", text=ligne),
                                *(Image(data=octets, format=fmt).to_image_content()
                                  for fmt, octets in images)])

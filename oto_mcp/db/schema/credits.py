@@ -130,3 +130,13 @@ CREATE TABLE IF NOT EXISTS spend_blocks (
     CHECK ((group_id IS NOT NULL) = (scope = 'group'))
 );
 """
+
+# La CAUSE d'un blocage, posée par le commerce qui le pousse : une limite de dépense du
+# jour atteinte (`daily_limit`, le défaut : toute ligne d'avant la colonne, et tout
+# blocage poussé sans cause, l'est), ou les crédits qui paient épuisés
+# (`credits_exhausted`). Le refus servi la dit (`access/limite_du_jour`). Les valeurs
+# sont celles de `db/spend_blocks.CAUSES` (garde : `tests/test_limites_du_jour.py`).
+CAUSE_DES_BLOCAGES = """
+ALTER TABLE spend_blocks ADD COLUMN IF NOT EXISTS cause TEXT NOT NULL DEFAULT 'daily_limit'
+    CHECK (cause IN ('daily_limit', 'credits_exhausted'));
+"""

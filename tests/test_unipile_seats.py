@@ -166,7 +166,7 @@ def test_console_mcp_release_exige_un_compte(monkeypatch):
 # ── `force` : reprendre un siège EN SERVICE (22/09/2026) ─────────────────────
 #
 # Le refus par défaut reste la règle. `force` existe pour l'appelant qui a DÉJÀ
-# décidé — le service de facturation de Tulina coupe une org qui a épuisé son
+# décidé — le service de facturation de l'hôte coupe une org qui a épuisé son
 # enveloppe, et le propriétaire, lui, ne débranchera pas. Cette face n'a pas
 # d'avis sur le QUAND : elle exécute, et elle le journalise.
 

@@ -165,7 +165,7 @@ def test_les_recettes_se_lisent_mais_ne_se_lancent_pas_en_consultation(client):
 
 @pytest.mark.parametrize("chemin", [
     "/api/me/tokens", "/api/me/connector-accounts/grants", "/api/me/datastores/shared",
-    "/api/me/model-subscriptions", "/api/me/connector-instances", "/api/me/billing",
+    "/api/me/model-subscriptions", "/api/me/connector-instances",
     "/api/admin/users", "/api/datastore/namespaces", "/api/me/legal"])
 def test_les_listes_compte_entier_sont_refusees(client, chemin):
     assert _get(client(ADMIN), chemin) == (403, "view_as_hors_org")

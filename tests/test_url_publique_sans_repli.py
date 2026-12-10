@@ -54,7 +54,7 @@ def _fabricants():
 
     Importées ici plutôt qu'en tête : plusieurs tirent des modules lourds, et un banc
     qui décrit un refus n'a pas à payer le catalogue entier pour le dire."""
-    from oto_mcp import billing, outreach_optout, subdomain_org
+    from oto_mcp import outreach_optout, subdomain_org
     from oto_mcp.auth import flow, google
     return [
         ("redirection OAuth générique", lambda: flow.redirect_uri("/api/x/callback"),
@@ -65,8 +65,6 @@ def _fabricants():
          f"{_BASE}/o/d"),
         ("redirection OAuth Google", google._redirect_uri,
          f"{_BASE}/api/google/oauth/callback"),
-        ("rappel de paiement", billing.webhook_url,
-         f"{_BASE}/api/billing/webhook"),
         ("suffixe d'hôte qui épingle une org", subdomain_org._suffix,
          "--mcp.partenaire.example"),
     ]

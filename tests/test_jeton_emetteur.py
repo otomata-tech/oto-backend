@@ -174,6 +174,8 @@ def socle(monkeypatch):
     monkeypatch.setattr(at.db, "revoke_api_token",
                         lambda sub, tid, **kw: vus.append(("revoke", sub, tid, kw)) or True)
     monkeypatch.setattr(at.org_store, "org_du_compte_de_service", lambda sub: None)
+    monkeypatch.setattr(at.db, "nature_api_token",
+                        lambda tid: {"kind": "user", "created_by": None})
 
     class _Store:
         def list_datastores(self):
@@ -401,3 +403,35 @@ def test_un_emetteur_ne_revoque_pas_le_jeton_d_un_autre(base):
     assert not db.revoke_api_token("u-1", vid, revoked_by="u-1", reason=None,
                                    parent_id=pid)
     assert db.verify_api_token(voisin) is not None
+
+
+def test_l_enfant_d_un_jeton_emis_pour_un_tiers_est_un_jeton_de_tiers(socle, emetteur,
+                                                                      monkeypatch):
+    """Un jeton émis POUR une personne par un opérateur ne lui donne jamais, par ses
+    enfants, un jeton qui passerait pour le sien : l'enfant hérite du type et de
+    l'émetteur."""
+    monkeypatch.setattr(at.db, "nature_api_token",
+                        lambda tid: {"kind": at.db.KIND_TIERS, "created_by": "operateur"})
+    code, out = call("me.token.create",
+                     body={"scopes": {"namespaces": {"12": "write"}}, "ttl_days": 30})
+    assert code == 201, out
+    assert socle[-1][2]["kind"] == at.db.KIND_TIERS
+    assert socle[-1][2]["created_by"] == "operateur"
+
+
+def test_l_enfant_d_un_jeton_de_la_personne_reste_le_sien(socle, emetteur):
+    code, out = call("me.token.create",
+                     body={"scopes": {"namespaces": {"12": "write"}}, "ttl_days": 30})
+    assert code == 201, out
+    assert (socle[-1][2]["kind"], socle[-1][2]["created_by"]) == ("user", None)
+
+
+def test_un_emetteur_introuvable_echoue_ferme(socle, emetteur, monkeypatch):
+    """Le parent d'un jeton émis par un émetteur est lu en base : introuvable, rien n'est
+    émis (jamais un enfant « user » par défaut)."""
+    monkeypatch.setattr(at.db, "nature_api_token", lambda tid: None)
+    n = len(socle)
+    with pytest.raises(RuntimeError, match="introuvable"):
+        call("me.token.create", body={"scopes": {"namespaces": {"12": "write"}},
+                                      "ttl_days": 30})
+    assert len(socle) == n

@@ -129,12 +129,17 @@ def register(mcp: FastMCP) -> None:
                 # 429 and not as McpError: the taxonomy then classifies it
                 # `rate_limited` / `retryable: true`, the only right verdict here (an
                 # McpError would be `invalid_input` / `retryable: false`).
+                # oto-core already replayed once (`KasprRateLimited`) and carries the
+                # wait Kaspr asked for: it is given as is, never guessed.
                 from oto.tools.common.errors import UpstreamHTTPError
+                retry_after = getattr(e, "retry_after", None)
+                attente = (f"wait {retry_after:g} s (what Kaspr asks)"
+                           if retry_after is not None else "wait a few seconds")
                 raise UpstreamHTTPError(429, (
                     "Kaspr is rate limiting (429) — neither the profile nor `data_to_get` "
-                    "has anything to do with it. Space out your calls: wait a few "
-                    "seconds, then replay the exact same call."),
-                    service="kaspr") from e
+                    f"has anything to do with it. Space out your calls: {attente}, then "
+                    "replay the exact same call."),
+                    service="kaspr", retry_after=retry_after) from e
             elif status in (401, 403):
                 # 401/403 = Kaspr refuses the KEY, not the profile. Seen on
                 # 2026-10-06: a burst of 403 on an org key, the same profiles refused

@@ -26,7 +26,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from oto_mcp.mcp_errors import McpError
-EXPECTED_TOOLS = {"drive_file", "drive_access"}
+EXPECTED_TOOLS = {"drive_file", "drive_access", "drive_act"}
 
 # Les méthodes qu'on ne veut JAMAIS voir appelées par erreur : elles écrivent,
 # suppriment ou changent le partage.
@@ -84,8 +84,9 @@ def client(monkeypatch):
 
 # --- la surface elle-même ------------------------------------------------------
 
-def test_surface_is_exactly_the_two_consolidated_tools():
-    """Un tool oublié en route (ou resté en double) se voit ici, pas en prod."""
+def test_surface_is_exactly_the_consolidated_tools_and_the_actor():
+    """Un tool oublié en route (ou resté en double) se voit ici, pas en prod. `drive_act`
+    (remplacer un contenu, `tests/test_drive_act.py`) est l'acteur à part."""
     assert {t.name for t in asyncio.run(_register()._list_tools())} == EXPECTED_TOOLS
 
 

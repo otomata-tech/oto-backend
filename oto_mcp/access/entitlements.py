@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 import os
 from datetime import datetime
 from typing import NamedTuple, Optional
@@ -39,6 +40,7 @@ PLATFORM_UNMETERED = catalogue.PLATFORM_UNMETERED
 MEMBERS_MAX = catalogue.MEMBERS_MAX
 
 _VAR_DEFAUTS_DROITS = "OTO_ENTITLEMENT_DEFAULTS"
+logger = logging.getLogger(__name__)
 # In the declaration, "unlimited" is spelled out in full.
 _SANS_PLAFOND_DECLARE = "unlimited"
 
@@ -50,16 +52,23 @@ def _declaration_defauts() -> str:
             f"{_VAR_DEFAUTS_DROITS} is missing: the instance must declare the value of each catalogue "
             "right for whoever has none set (JSON, e.g. "
             '{"unipile": 0, "platform_unmetered": 0, "unipile_seats": 5, '
-            '"members_max": "unlimited", "platform_key:*": 0}). '
+            '"members_max": "unlimited", "large_project_files": 0, "platform_key:*": 0}). '
             "`scripts/defauts_des_droits.py` prints those of the historical instance.")
     return brut
 
 
-@functools.lru_cache(maxsize=4)
 def _analyser_defauts(brut: str) -> dict[str, int]:
+    """The declaration, verified IN FULL (`_analyser`): the defaults."""
+    return _analyser(brut)[0]
+
+
+@functools.lru_cache(maxsize=4)
+def _analyser(brut: str) -> tuple[dict[str, int], tuple[str, ...]]:
     """The declaration, verified IN FULL: a JSON object, every key from the catalogue (or the
     `platform_key:*` wildcard), every value matching its key's kind, and every fixed
-    catalogue key covered. Otherwise `RuntimeError`, naming everything that is missing."""
+    catalogue key covered — except a key marked "closed if not declared"
+    (`Droit.ferme_si_non_declare`), which then takes `0`. Otherwise `RuntimeError`,
+    naming everything that is missing. Returns `(defaults, keys closed by default)`."""
     try:
         donnees = json.loads(brut)
     except ValueError as e:
@@ -75,6 +84,10 @@ def _analyser_defauts(brut: str) -> dict[str, int]:
             defauts[cle] = catalogue.valeur_de_defaut(cle, valeur)
         except ValueError as e:
             fautes.append(str(e))
+    fermees = tuple(sorted(c for c, d in catalogue.FIXES.items()
+                           if c not in defauts and d.ferme_si_non_declare))
+    for cle in fermees:
+        defauts[cle] = 0
     manquantes = sorted(set(catalogue.FIXES) - set(defauts))
     if catalogue.PLATFORM_KEY_JOKER not in defauts:
         sans = sorted(c for c in providers.REGISTRY
@@ -86,7 +99,7 @@ def _analyser_defauts(brut: str) -> dict[str, int]:
         fautes.append(f"default not declared for: {', '.join(manquantes)}")
     if fautes:
         raise RuntimeError(f"{_VAR_DEFAUTS_DROITS} rejected — " + " ; ".join(fautes))
-    return defauts
+    return defauts, fermees
 
 
 def defauts_de_l_instance() -> dict[str, int]:
@@ -97,8 +110,11 @@ def defauts_de_l_instance() -> dict[str, int]:
 
 def verifier_defauts() -> None:
     """The startup guard: a catalogue key without a declared default is an error
-    AT STARTUP, never a silent 0 on first use."""
-    defauts_de_l_instance()
+    AT STARTUP, never a silent 0 on first use — except a key "closed if not declared",
+    which is closed and said once in the log here."""
+    _defauts, fermees = _analyser(_declaration_defauts())
+    for cle in fermees:
+        logger.warning("%s not declared in %s: closed by default", cle, _VAR_DEFAUTS_DROITS)
 
 
 def defaut_du_droit(key: str) -> int:

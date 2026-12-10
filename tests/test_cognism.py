@@ -23,6 +23,7 @@ EXPECTED_TOOLS = {
     "cognism_enrich_account",
     "cognism_entitlement",       # op=contact|account
     "cognism_filter_values",     # vocabulaire `kind` propre : laissé seul
+    "cognism_opt_out",           # Compliance API — gratuit
 }
 
 
@@ -114,7 +115,7 @@ def _register_and_get(name: str):
 @pytest.fixture(autouse=True)
 def _fake_key(monkeypatch):
     monkeypatch.setattr(
-        "oto_mcp.access.resolve_api_key", lambda provider, account=None: ("k", False)
+        "oto_mcp.access.resolve_api_key", lambda provider, account=None, units=1: ("k", False)
     )
 
 

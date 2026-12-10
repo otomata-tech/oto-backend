@@ -169,9 +169,51 @@ def _before_send(event, hint):
     if exc_info and (_is_expected_error(exc_info[1]) or _is_client_disconnect(exc_info[1])):
         return None
     _redact_sensitive_query(event)
+    _redact_secret_path(event)
     _redact_hook_request(event)
     _redact_urls_in_messages(event)
+    _taire_lecture_sensible(event)
     return event
+
+
+def _before_breadcrumb(crumb, hint):
+    """Aucune miette n'est enregistrée pendant l'appel d'un outil qui tait ses erreurs
+    (`lectures_sensibles/garde.en_cours`) : l'URL d'une requête à l'amont peut porter une
+    recherche par nom, et une miette reste sur la portée après l'appel."""
+    from .lectures_sensibles import garde
+    return None if garde.outil_en_cours() is not None else crumb
+
+
+#: Ce qui remplace tout texte d'un événement né pendant une lecture sensible.
+TU = "[sensitive read: withheld]"
+
+
+def _taire_lecture_sensible(event) -> None:
+    """Un événement né PENDANT l'appel d'un outil marqué lecture sensible (#2029,
+    `lectures_sensibles/garde.en_cours`, ou le tag `mcp.tool` d'un outil marqué) ne
+    part qu'avec sa FORME : le type de l'exception et la pile (les variables locales
+    ne partent déjà jamais), sans aucun message, miette, extra ni corps de requête —
+    le message d'un amont peut recopier le contenu d'un dossier."""
+    from .lectures_sensibles import garde, marque
+    if not isinstance(event, dict):
+        return
+    outil = (event.get("tags") or {}).get("mcp.tool") if isinstance(
+        event.get("tags"), dict) else None
+    if garde.outil_en_cours() is None and not garde.erreur_tue(outil):
+        return
+    for exc in ((event.get("exception") or {}).get("values") or []):
+        if isinstance(exc, dict) and exc.get("value"):
+            exc["value"] = TU
+    if isinstance(event.get("logentry"), dict):
+        event["logentry"] = {"message": TU}
+    if event.get("message"):
+        event["message"] = TU
+    event.pop("breadcrumbs", None)
+    event.pop("extra", None)
+    req = event.get("request")
+    if isinstance(req, dict):
+        for champ in ("data", "query_string"):
+            req.pop(champ, None)
 
 
 def _redact_urls_in_messages(event) -> None:
@@ -197,8 +239,36 @@ def _redact_urls_in_messages(event) -> None:
 
 def _before_send_transaction(event, hint):
     _redact_sensitive_query(event)
+    _redact_secret_path(event)
     _redact_hook_request(event)
     return event
+
+
+def _redact_secret_path(event) -> None:
+    """Le segment d'un paramètre de route SECRET masqué dans l'adresse de la requête —
+    `/api/files/<jeton>`, `/api/upload/<jeton>`… —, comme au journal d'accès
+    (`journal_secrets.chemin_pour_journal_acces`, dérivé de la table servie).
+    `send_default_pii=False` ne couvre pas le chemin, et un lien de fichier de
+    l'instance s'ouvre jusqu'à son échéance avec ce seul segment."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    from .journal_secrets import chemin_pour_journal_acces
+    req = (event or {}).get("request") if isinstance(event, dict) else None
+    if not isinstance(req, dict):
+        return
+    url = str(req.get("url") or "")
+    if not url:
+        return
+    parts = urlsplit(url)
+    chemin = chemin_pour_journal_acces(parts.path)
+    if chemin != parts.path:
+        req["url"] = urlunsplit((parts.scheme, parts.netloc, chemin, parts.query,
+                                 parts.fragment))
+
+
+#: La route du webhook Logto (`api/logto_webhook.PATH`, figée par un test) : son corps
+#: ne part jamais chez Sentry.
+WEBHOOK_LOGTO = "/api/logto/webhook"
 
 
 def _redact_hook_request(event) -> None:
@@ -213,6 +283,12 @@ def _redact_hook_request(event) -> None:
         return
     url = str(req.get("url") or "")
     parts = urlsplit(url)
+    if parts.path == WEBHOOK_LOGTO:
+        # Le corps du webhook Logto est l'entité utilisateur (adresse, téléphone) : lu
+        # par l'intégration Starlette AVANT le handler, il partirait sur toute erreur
+        # de la route. Le chemin, lui, ne porte rien.
+        req.pop("data", None)
+        return
     if not parts.path.startswith("/api/hooks/"):
         return
     req["url"] = f"{parts.scheme}://{parts.netloc}/api/hooks/[redacted]" if parts.netloc \
@@ -287,6 +363,8 @@ def init_sentry() -> bool:
         # Ne pas reporter les erreurs gérées (4xx amont + refus d'entrée/config
         # user McpError) : pas des bugs backend.
         before_send=_before_send,
+        # Pendant l'appel d'un outil qui tait ses erreurs, aucune miette.
+        before_breadcrumb=_before_breadcrumb,
         # Une transaction (si le traçage est activé) porte aussi l'URL de la requête.
         before_send_transaction=_before_send_transaction,
         # oto-backend#869 — le SDK AUTO-ACTIVE `MCPIntegration` dès `mcp>=1.15.0`

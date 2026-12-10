@@ -108,13 +108,11 @@ def test_un_envoi_plus_ancien_est_un_409(monkeypatch):
 
 # ── la fiche d'admin lit l'état poussé, jamais la table figée ────────────────
 
-def _fiche(monkeypatch, etat, *, drapeau="0"):
-    from oto_mcp import access, billing, db
+def _fiche(monkeypatch, etat):
+    from oto_mcp import access, db
     from oto_mcp.capabilities.orgs import reads
     org = {"id": 7, "name": "Acme", "description": "", "domain": None, "industry": "",
            "location": "", "logo_url": None}
-    # Le drapeau de l'ancienne facturation du cœur ne décide de rien ici.
-    monkeypatch.setenv("OTO_BILLING_ENABLED", drapeau)
     monkeypatch.setattr(org_store, "get_org", lambda i: org if i == 7 else None)
     monkeypatch.setattr(org_store, "get_trial_ends_at", lambda i: None)
     monkeypatch.setattr(org_store, "get_org_role", lambda i, sub: None)
@@ -125,10 +123,6 @@ def _fiche(monkeypatch, etat, *, drapeau="0"):
     monkeypatch.setattr(access, "is_platform_operator", lambda sub: True)
     monkeypatch.setattr(db, "list_option_comps", lambda *a: [])
     monkeypatch.setattr(db, "_connect", lambda: contextlib.nullcontext("conn"))
-
-    def _figee(i):
-        raise AssertionError("la fiche d'admin a lu la facturation figée du cœur")
-    monkeypatch.setattr(billing, "status", _figee)
     lus = []
 
     def _lire(conn, i):
@@ -142,10 +136,10 @@ def _fiche(monkeypatch, etat, *, drapeau="0"):
     return reads, lus
 
 
-def _get(monkeypatch, etat, **kw):
+def _get(monkeypatch, etat):
     from oto_mcp.capabilities import admin_console as ac
     from oto_mcp.capabilities._types import ResolvedCtx
-    reads, lus = _fiche(monkeypatch, etat, **kw)
+    reads, lus = _fiche(monkeypatch, etat)
     out = ac._org(ResolvedCtx(sub="op"), ac.OrgAdminInput(op="get", org_id=7))
     reads.OrgAdminDetail.model_validate(out)
     # La fiche est ENTIÈRE dans les deux formes.
@@ -179,31 +173,24 @@ def test_rien_pousse_la_fiche_est_rendue_et_nomme_l_absence_sans_rien_deviner(mo
 
 
 def test_le_bloc_d_admin_garde_la_forme_lue_par_la_console_d_avant():
-    """Le contrat épinglé de la console lit `OrgBilling` sous `billing` : `subscribed`
-    booléen toujours présent, et les champs d'avant déclarés (jamais servis)."""
-    from oto_mcp.capabilities.orgs.reads import OrgAdminBilling, OrgBilling
+    """Le contrat épinglé de la console lit l'ancien bloc de la facturation du cœur sous
+    `billing` : `subscribed` booléen toujours présent, et les champs d'avant déclarés
+    (jamais servis)."""
+    from oto_mcp.capabilities.orgs.reads import OrgAdminBilling
 
     admin = OrgAdminBilling.model_json_schema()
-    avant = OrgBilling.model_json_schema()
     assert "subscribed" in admin["required"]
-    assert admin["properties"]["subscribed"] == avant["properties"]["subscribed"]
-    for champ, forme in avant["properties"].items():
-        assert admin["properties"].get(champ) == forme, champ
+    assert admin["properties"]["subscribed"]["type"] == "boolean"
+    for champ in ("plans", "plan", "label", "amount", "currency", "interval", "status",
+                  "method", "provider", "comp", "contract", "current_period_end",
+                  "next_billing_at", "grace_until", "canceled_at"):
+        assert champ in admin["properties"], champ
+        assert champ not in admin.get("required", []), champ
 
 
-@pytest.mark.parametrize("drapeau", ["0", "1"])
-def test_le_drapeau_de_facturation_ne_change_rien_a_la_fiche(monkeypatch, drapeau):
-    b, lus = _get(monkeypatch, BLOQUE, drapeau=drapeau)
-    assert lus == [7] and b["state"] == "pushed"
-    b, lus = _get(monkeypatch, None, drapeau=drapeau)
-    assert lus == [7] and b["state"] == "missing"
-
-
-@pytest.mark.parametrize("drapeau", ["0", "1"])
-def test_la_route_est_toujours_montee(monkeypatch, drapeau):
+def test_la_route_est_toujours_montee():
     from _datastore_rest import cap
     c = cap("service.org.subscription_state")
-    monkeypatch.setenv("OTO_BILLING_ENABLED", drapeau)
     assert c.gate is None and c.is_exposed()
 
 

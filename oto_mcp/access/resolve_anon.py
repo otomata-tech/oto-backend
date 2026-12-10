@@ -19,7 +19,7 @@ from ..mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import credentials_store, org_store, providers
-from . import cascade, platform_rate, quotas, tenant_budget
+from . import cascade, credits, limite_du_jour, platform_rate, quotas, tenant_budget
 from .resolved_credential import ResolvedCredential
 
 
@@ -96,6 +96,10 @@ def _resolve_credential_anon(provider: str, want: str, org_id: Optional[int],
         # Served by a live edge (never otherwise for the anonymous caller): its per-org
         # budget applies — the whole org draws from it, anonymous included.
         tenant_budget.enforce(win.entity_id, providers.credential_provider(provider), org_id)
+        if check_usage and credits.rang_refacture(win.mode, win.entity_id) is not None:
+            # The PRIMARY tenant's key, re-billed like the platform's: the owner org's
+            # spend block refuses it, as on the identified path (`limite_du_jour`).
+            limite_du_jour.exiger_a_l_appel(None, org_id, provider)
         return ResolvedCredential(provider, win.payload, False, "tenant",
                                   credentials_store.TENANT, win.entity_id,
                                   account=win.account)
@@ -106,6 +110,9 @@ def _resolve_credential_anon(provider: str, want: str, org_id: Optional[int],
         # Per-org fairness on the shared key (F-051): the anonymous visitors of a
         # published project draw on their owner org's share, like its members.
         platform_rate.enforce(provider, None, org_id)
+        # The owner org's spend block (a daily limit, credits used up): the platform's
+        # key is re-billed to it, whoever calls — refused like every other door.
+        limite_du_jour.exiger_a_l_appel(None, org_id, provider)
     # Same rule as at the platform rung of the identified path: the secret stays
     # in the `CascadeRung` (redacted repr), never in a bare dict of this frame.
     return ResolvedCredential(provider, win.payload["secret"], True, "platform",

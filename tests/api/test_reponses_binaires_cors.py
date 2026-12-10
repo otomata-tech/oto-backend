@@ -1,6 +1,6 @@
 """Une réponse FICHIER porte son CORS — sinon le navigateur la jette (2026-09-09).
 
-Le défaut, mesuré en production : `GET /api/me/billing/invoices/1/pdf` répondait
+Le défaut, mesuré en production : le PDF d'une facture (route retirée depuis) répondait
 **200** (journal `oto-mcp@green`, 09/09 14:40) et le dashboard n'affichait qu'un
 « Failed to fetch ». Ce serveur n'a pas de `CORSMiddleware` : le CORS se pose
 réponse par réponse, et seuls `_json`, `_json_error` et `options_handler` le
@@ -61,34 +61,25 @@ def liste_declaree(monkeypatch):
     monkeypatch.setenv("OTO_MCP_CORS_ORIGINS", ORIGINE)
 
 
-# ── le PDF d'une facture ─────────────────────────────────────────────────────
+# ── une réponse fichier par la primitive commune ─────────────────────────────
+#
+# La route qui a montré le défaut (le PDF d'une facture) est partie avec la facturation
+# du cœur (#1104) ; le banc sert la primitive elle-même, `base._file`, derrière une route
+# minimale, sur un vrai socket.
 
-def _app_pdf(monkeypatch, *, pdf: bytes = b"%PDF-1.4 test", nom: str = "F-2026-01-1.pdf"):
-    """La route RÉELLE d'`api/billing.py`, avec les vraies primitives de `base`."""
-    from oto_mcp import roles
+def _app_fichier(*, contenu: bytes = b"%PDF-1.4 test", nom: str = "F-2026-01-1.pdf"):
     from oto_mcp.api import base
-    from oto_mcp.api import billing as api_billing
-    from oto_mcp.db import billing_invoices as db_invoices
 
-    monkeypatch.setenv("OTO_BILLING_ENABLED", "1")
-    monkeypatch.setattr(db_invoices, "get_billing_invoice_pdf",
-                        lambda _id: {"id": _id, "org_id": 42, "kind": "invoice",
-                                     "number": "F-2026-01-1", "pdf": pdf,
-                                     "pdf_filename": nom})
-    monkeypatch.setattr(roles, "is_org_member", lambda *a, **k: True)
+    async def _fichier(request):
+        return base._file(request, contenu, media_type="application/pdf", filename=nom)
 
-    async def _auth(_req, _verifier, **kw):
-        return "u-1", None
-
-    return Starlette(routes=api_billing.make_routes(
-        base.options_handler, verifier=None, authenticate=_auth,
-        json_error=base._json_error))
+    return Starlette(routes=[Route("/api/banc/fichier", _fichier, methods=["GET"])])
 
 
-def test_le_pdf_sort_avec_son_cors_sur_un_vrai_socket(monkeypatch, liste_declaree):
+def test_le_fichier_sort_avec_son_cors_sur_un_vrai_socket(liste_declaree):
     """LE test du lot : la réponse qui répondait 200 sans que le front la voie."""
-    with _servi(_app_pdf(monkeypatch)) as base_url:
-        rep = requests.get(f"{base_url}/api/me/billing/invoices/1/pdf",
+    with _servi(_app_fichier()) as base_url:
+        rep = requests.get(f"{base_url}/api/banc/fichier",
                            headers={"Origin": ORIGINE}, timeout=10)
 
     assert rep.status_code == 200 and rep.content.startswith(b"%PDF")
@@ -101,21 +92,20 @@ def test_le_pdf_sort_avec_son_cors_sur_un_vrai_socket(monkeypatch, liste_declare
     assert "Content-Disposition" in rep.headers.get("access-control-expose-headers", "")
 
 
-def test_une_origine_hors_liste_nobtient_toujours_rien(monkeypatch, liste_declaree):
+def test_une_origine_hors_liste_nobtient_toujours_rien(liste_declaree):
     """Poser le CORS n'est pas l'ouvrir : l'allowlist décide, comme pour le JSON."""
-    with _servi(_app_pdf(monkeypatch)) as base_url:
-        rep = requests.get(f"{base_url}/api/me/billing/invoices/1/pdf",
+    with _servi(_app_fichier()) as base_url:
+        rep = requests.get(f"{base_url}/api/banc/fichier",
                            headers={"Origin": ETRANGERE}, timeout=10)
 
     assert rep.status_code == 200
     assert "access-control-allow-origin" not in rep.headers
 
 
-def test_un_nom_de_fichier_ne_compose_pas_un_entete(monkeypatch, liste_declaree):
-    """Le numéro vient du FOURNISSEUR : CR/LF et guillemets n'atteignent pas le fil."""
-    app = _app_pdf(monkeypatch, nom='F-2026\r\nX-Injecte: 1"')
-    with _servi(app) as base_url:
-        rep = requests.get(f"{base_url}/api/me/billing/invoices/1/pdf",
+def test_un_nom_de_fichier_ne_compose_pas_un_entete(liste_declaree):
+    """Un nom venu d'un tiers : CR/LF et guillemets n'atteignent pas le fil."""
+    with _servi(_app_fichier(nom='F-2026\r\nX-Injecte: 1"')) as base_url:
+        rep = requests.get(f"{base_url}/api/banc/fichier",
                            headers={"Origin": ORIGINE}, timeout=10)
 
     assert rep.status_code == 200

@@ -144,6 +144,9 @@ CLASSEMENT: dict[str, Table] = {
     "project_activity": indirecte(_PROJETS),
     "project_links": indirecte(_PROJETS),
     "project_files": indirecte(_PROJETS, hors_base=("s3_key", "public_url")),
+    "large_upload_slots": exclue(_PROJETS, "dépôt de gros fichier en cours : un état "
+                                 "éphémère, compté pour le plafond de l'org, qui ne "
+                                 "survit pas à une bascule (son lien signé non plus)"),
     "project_file_texts": indirecte(Via("project_files", ("file_id",))),
     "docs": indirecte(_PROJETS, secrets=("public_token_enc",)),
     "doc_revisions": indirecte(_DOCS),
@@ -153,8 +156,14 @@ CLASSEMENT: dict[str, Table] = {
     "app_revisions": indirecte(_APPS),
     "app_consents": indirecte(_APPS, "le journal des gestes d'app part avec son app",
                               comptes=("sub",)),
+    "app_table_access": indirecte(_APPS, "l'accès par l'app part avec son app, si son "
+                                  "principal est du périmètre", comptes=("granted_by",),
+                                  destinataire=ParEntite("principal_type", "principal_id")),
+    "app_reads": indirecte(_APPS, "le journal des lectures d'app part avec son app",
+                           comptes=("sub",)),
     "doc_links": indirecte(Via("docs", ("from_doc",))),
     "doc_change_requests": indirecte(_DOCS),
+    "doc_comments": indirecte(_DOCS),
     "doc_embeddings": indirecte(_DOCS),
     "doc_chunk_embeddings": indirecte(_DOCS),
     "aux_embeddings": indirecte(
@@ -310,6 +319,14 @@ CLASSEMENT: dict[str, Table] = {
     "tool_calls": possedee(_ORG_OU_COMPTE, "tout l'historique (décision du 28/09/2026) ; "
                            "ses mois archivés au froid ne partent pas ; au jour J, il "
                            "voyage à part, par tranches (`JOURNAL`)"),
+    # Le journal des lectures sensibles (#2029) est la preuve du responsable de
+    # traitement : il part avec l'org. `utilisateur_id` trace l'AUTEUR d'une lecture, pas
+    # un compte dans l'org : pas une colonne-compte. `xact_id` est dérivé (vidé à
+    # l'import, `transformation.DERIVEES`) : un xid n'a de sens que dans son cluster.
+    "lectures_sensibles": possedee(ParOrg(), "journal des lectures sensibles : la preuve "
+                                   "de l'org, en ajout seul"),
+    "lectures_sensibles_conservation": possedee(ParOrg(), "durée de conservation de ce "
+                                                "journal, posée par la plateforme"),
     "journal_archives": instance("registre des mois archivés au froid : les archives "
                                  "mêlent tous les propriétaires, hors base"),
     "embed_sources": instance("file d'indexation sémantique de l'instance : réservations "
@@ -381,6 +398,9 @@ CLASSEMENT: dict[str, Table] = {
     "empreintes_2fa": exclue(ParSub(), "empreinte des facteurs de double authentification "
                              "d'un compte de NOTRE annuaire : la cible a le sien, et la "
                              "pose à la première livraison de son webhook"),
+    "revocations_comptes": exclue(ParSub(), "instant avant lequel les jetons d'un compte "
+                                  "de NOTRE annuaire sont refusés : ces jetons ne sont "
+                                  "pas servis par la cible"),
     "org_erasures": exclue(ParOrg(), "la preuve de NOS effacements d'org (RGPD art. 5 "
                            "§2) : elle reste chez l'instance qui a effacé"),
     # Le budget d'unités (`docs/credits-au-moment-de-l-appel.md`) est VERSÉ par le

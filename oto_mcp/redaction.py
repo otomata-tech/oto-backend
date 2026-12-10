@@ -258,6 +258,30 @@ def est_un_comptage(tool_name: str, arguments: dict | None) -> bool:
     return v is True or (isinstance(v, str) and v.strip().lower() == "true")
 
 
+#: Les LECTURES servies telles quelles, vides comprises : outil -> (argument, valeur).
+#: Une plage lue sans valeur rend `{"rows": [], "count": 0}`, la MEME forme que toute
+#: autre plage : la phrase de recherche vide n'a pas de sens pour une plage (on lit des
+#: cellules, on ne cherche rien) et obligeait l'agent a gerer deux formes pour un seul
+#: appel (signal 1471). Le constat des connecteurs orphelins rend `total: 0` dans son
+#: etat SAIN, a cote du detail par table et de `total_renommes` : rendu en phrase de
+#: vide, il effacait justement ces deux-la. Liste FERMEE, declaree.
+LECTURES_STRUCTUREES: dict[str, tuple[str, str]] = {
+    "sheets_spreadsheet": ("op", "read"),
+    "oto_admin_monitoring": ("op", "connecteurs_orphelins"),
+}
+
+
+def est_une_lecture_structuree(tool_name: str, arguments: dict | None) -> bool:
+    """Vrai quand l'appel est une lecture de `LECTURES_STRUCTUREES` : son resultat vide
+    se sert tel quel. `arguments` = ceux de l'outil vise, comme `est_un_comptage`."""
+    decl = LECTURES_STRUCTUREES.get(tool_name)
+    if not decl or not isinstance(arguments, dict):
+        return False
+    arg, valeur = decl
+    v = arguments.get(arg)
+    return isinstance(v, str) and v.strip().lower() == valeur
+
+
 def empty_message(tool_name: str) -> str:
     """Phrase à servir pour un résultat vide de `tool_name` : son gabarit déclaré,
     sinon la phrase générique."""
@@ -300,7 +324,7 @@ def is_empty_payload(payload) -> bool:
     - une **clé de collection reconnue** (`_COLLECTION_KEYS`) dont la valeur est une
       liste sans élément.
 
-    Quatre contradictions le disqualifient, parce qu'elles portent une information que
+    Cinq contradictions le disqualifient, parce qu'elles portent une information que
     la phrase effacerait :
     - une collection reconnue NON vide, ou un compteur non nul — la structure est
       alors rendue telle quelle plutôt que d'affirmer un vide qu'elle dément ;
@@ -308,6 +332,8 @@ def is_empty_payload(payload) -> bool:
       un plafond, ou assortie d'un conseil, n'est pas une absence de résultat ;
     - un **accusé d'écriture** (`ok`, `deleted`, `failed`, `imported`, `would_*`…) :
       « opération réussie, 0 élément » n'est pas « rien trouvé ».
+    - un **`result` peuplé** à la racine (objet, nombre, texte) : la valeur rendue par
+      `oto_function op=run` à côté d'un `files: []` n'est pas « rien trouvé ».
 
     Une clé de collection reconnue dont la valeur n'est PAS une liste (`data` porte
     souvent un objet) n'est ni un signal ni une contradiction : elle est ignorée. Le
@@ -336,7 +362,17 @@ def is_empty_payload(payload) -> bool:
         vide = True
     if not vide:
         return False
-    return not _porte_une_notice(payload) and not _est_un_accuse_d_ecriture(payload)
+    return (not _porte_une_notice(payload) and not _est_un_accuse_d_ecriture(payload)
+            and not _porte_un_resultat(payload))
+
+
+def _porte_un_resultat(payload: dict) -> bool:
+    """A root `result` that holds a VALUE (an object, a number, a non-empty string…)
+    contradicts an empty sibling collection: `oto_function op=run` answers
+    `{result: {...}, files: [], …}` for every function that writes no file, and the
+    empty `files` used to turn that whole answer into the "no result" sentence. Only
+    None / [] / {} / "" leave it silent; a populated list already returned above."""
+    return "result" in payload and payload["result"] not in (None, [], {}, "")
 
 
 def _enveloppe_vide(payload) -> bool:

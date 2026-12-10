@@ -9,10 +9,12 @@ DB (colonnes `users.avatar_url` / `orgs.logo_url`), jamais dans le coffre chiffr
 Config 100% par env de process :
 - `OTO_MCP_S3_ENDPOINT`         ex. https://s3.fr-par.scw.cloud
 - `OTO_MCP_S3_REGION`           défaut "fr-par"
-- `OTO_MCP_S3_BUCKET`           ex. oto-media
+- `OTO_MCP_S3_BUCKET`           ex. <seau>
 - `OTO_MCP_S3_ACCESS_KEY` / `OTO_MCP_S3_SECRET_KEY`  clé API Scaleway (Object Storage)
 - `OTO_MCP_S3_PUBLIC_BASE_URL`  (optionnel) base publique/CDN ; sinon dérivée virtual-hosted
 - `OTO_MCP_S3_MAX_IMAGE_BYTES`  (optionnel) défaut 2 Mo
+- `OTO_MCP_FILES_BASE_URL`      (optionnel) les liens SIGNÉS servis sous le domaine de
+                                l'instance au lieu de l'hôte du stockage (`liens_fichiers`)
 
 Import paresseux de boto3 + client mis en cache au 1er usage : le module se
 charge proprement même si le stockage n'est pas configuré (l'erreur ne tombe
@@ -21,11 +23,15 @@ qu'à l'upload, jamais au boot ni sur `/api/me`).
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import secrets
 from dataclasses import dataclass
+from typing import Callable
 from urllib.parse import quote, unquote, urlsplit
+
+from . import retrait_seau
 
 # Type sniffé → extension stockée. On ne fait JAMAIS confiance au Content-Type
 # déclaré par le client : l'extension dérive des magic bytes.
@@ -218,6 +224,413 @@ def type_servi(data: bytes, declare: str | None) -> TypeServi:
     return TypeServi(_NEUTRE, attachment=True)
 
 
+# --- Les fichiers qu'un PROJET accepte (CASA 5.2.1) ------------------------------
+# `type_servi` ne refuse rien : il neutralise. Un fichier de projet — déposé depuis le
+# tableau de bord (`POST /api/me/projects/{id}/files`), par un lien signé
+# (`oto_upload_url` target=project_file, `PUT|POST /api/upload/{token}`) ou importé
+# depuis une source (`oto_import` target=project_file) — est jugé sur l'EXTENSION de son
+# nom et sur ses OCTETS : l'extension doit figurer dans `PROJECT_FILE_EXTENSIONS`, et
+# les octets doivent passer le contrôle que la table lie à cette extension. Sinon 415
+# `file_type`, rien n'est écrit. Le type DÉCLARÉ (par le navigateur, le jeton, la
+# source) n'entre jamais dans la décision. La table est la seule source de vérité.
+#
+# Servi : une image, un PDF, un audio ou une vidéo de la table est servi sous son type ;
+# tout le reste est servi `application/octet-stream` et en téléchargement, y compris
+# les fichiers déjà rangés (`presign_fichier_projet`).
+
+_NEUTRE_EN_TELECHARGEMENT = "application/octet-stream"
+_SIGNATURE_OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+# Le nom (UTF-16LE) d'un flux que le répertoire OLE de chaque format porte : sa présence
+# confirme le format ; un fichier OLE qui ne le porte pas est refusé.
+_OLE_FLUX = {
+    "application/msword": ("WordDocument",),
+    "application/vnd.ms-excel": ("Workbook", "Book"),
+    "application/vnd.ms-powerpoint": ("PowerPoint Document",),
+    "application/vnd.ms-outlook": ("__properties_version1.0",),
+}
+# Une trame MP3 (MPEG-1/2/2.5 couche III) : `FF` puis l'un de ces octets.
+_MP3_TRAME = frozenset({0xFB, 0xFA, 0xF3, 0xF2, 0xE3, 0xE2})
+# Les marques majeures (`ftyp`) d'une image ISO ; les autres sont de l'audio ou de la vidéo.
+_MARQUES_HEIF = frozenset({b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis",
+                           b"mif1", b"msf1"})
+_MARQUES_AVIF = frozenset({b"avif", b"avis"})
+# Un texte : au moins 95 % de ses caractères sont imprimables ou des blancs.
+_TAUX_IMPRIMABLE = 0.95
+_TEXTE_ECHANTILLON = 100_000
+# Un message RFC 822 : l'en-tête est lu sur 64 Ko au plus.
+_ENTETE_LU = 64 * 1024
+_CHAMP = re.compile(rb"[!-9;-~]+:")
+_CHAMPS_DE_MESSAGE = frozenset({b"from", b"to", b"date", b"subject", b"message-id",
+                                b"received", b"mime-version", b"return-path"})
+
+
+# Contrôles des OCTETS, un par format.
+
+def _pdf(data: bytes) -> bool:
+    return data[:5] == b"%PDF-"
+
+
+def _image(attendu: str) -> Callable[[bytes], bool]:
+    return lambda data: _sniff_content_type(data) == attendu
+
+
+def _iso(data: bytes) -> bytes | None:
+    """La marque majeure d'un conteneur ISO (`ftyp`), None sinon."""
+    return data[8:12] if len(data) >= 12 and data[4:8] == b"ftyp" else None
+
+
+def _heif(data: bytes) -> bool:
+    return _iso(data) in _MARQUES_HEIF
+
+
+def _avif(data: bytes) -> bool:
+    return _iso(data) in _MARQUES_AVIF
+
+
+def _iso_media(data: bytes) -> bool:
+    marque = _iso(data)
+    return marque is not None and marque not in _MARQUES_HEIF | _MARQUES_AVIF
+
+
+def _mp3(data: bytes) -> bool:
+    return data[:3] == b"ID3" or (len(data) >= 2 and data[0] == 0xFF
+                                  and data[1] in _MP3_TRAME)
+
+
+def _aac(data: bytes) -> bool:
+    # Flux ADTS : synchronisation `FFF` et couche `00`, qu'aucune trame MP3 ne porte.
+    return len(data) >= 7 and data[0] == 0xFF and data[1] & 0xF6 == 0xF0
+
+
+def _wav(data: bytes) -> bool:
+    return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE"
+
+
+def _ogg(data: bytes) -> bool:
+    return data[:4] == b"OggS"
+
+
+def _flac(data: bytes) -> bool:
+    return data[:4] == b"fLaC"
+
+
+def _ebml(data: bytes) -> bool:  # WebM
+    return data[:4] == b"\x1a\x45\xdf\xa3"
+
+
+def _zip(data: bytes) -> bool:
+    return data[:4] in (b"PK\x03\x04", b"PK\x05\x06")
+
+
+def _gzip(data: bytes) -> bool:
+    return data[:2] == b"\x1f\x8b"
+
+
+def _dwg(data: bytes) -> bool:
+    return data[:4] == b"AC10" and data[4:6].isdigit()
+
+
+def _ooxml(racine: str) -> Callable[[bytes], bool]:
+    def juge(data: bytes) -> bool:
+        noms = _noms_du_zip(data)
+        return (noms is not None and "[Content_Types].xml" in noms
+                and any(n.startswith(racine) for n in noms))
+    return juge
+
+
+def _odf(ctype: str) -> Callable[[bytes], bool]:
+    def juge(data: bytes) -> bool:
+        import io
+        import zipfile
+        import zlib
+        if not _zip(data):
+            return False
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                if "mimetype" not in z.namelist():
+                    return False
+                # Lecture BORNÉE : une entrée `mimetype` gonflée ne se lit jamais en
+                # entier.
+                with z.open("mimetype") as f:
+                    lu = f.read(len(ctype) + 2)
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, ValueError,
+                KeyError, OSError, RuntimeError, NotImplementedError):
+            return False
+        return lu.strip().decode("ascii", "replace") == ctype
+    return juge
+
+
+def _noms_du_zip(data: bytes) -> list[str] | None:
+    import io
+    import zipfile
+    if not _zip(data):
+        return None
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return z.namelist()
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, ValueError, OSError,
+            RuntimeError, NotImplementedError):
+        return None
+
+
+def _ole(ctype: str) -> Callable[[bytes], bool]:
+    return lambda data: (data[:8] == _SIGNATURE_OLE and any(
+        nom.encode("utf-16-le") in data for nom in _OLE_FLUX[ctype]))
+
+
+def _message_rfc822(data: bytes) -> bool:
+    """Un en-tête de champs `Nom: valeur` (suites indentées admises), clos par une ligne
+    vide, qui porte au moins deux champs d'un message."""
+    tete = data[:_ENTETE_LU]
+    if b"\x00" in tete:
+        return False
+    lignes = re.split(rb"\r?\n", tete)
+    if lignes[0].startswith(b"From "):  # ligne de séparation d'une boîte mbox
+        lignes = lignes[1:]
+    champs = set()
+    for i, ligne in enumerate(lignes):
+        if not ligne:
+            break
+        if ligne[:1] in (b" ", b"\t"):
+            if i == 0:
+                return False
+            continue
+        if not _CHAMP.match(ligne):
+            return False
+        champs.add(ligne.split(b":", 1)[0].lower())
+    else:
+        # Pas de ligne vide : un en-tête sans corps, entier seulement s'il a été lu entier.
+        if len(data) > _ENTETE_LU:
+            return False
+    return len(champs & _CHAMPS_DE_MESSAGE) >= 2
+
+
+# Contrôles C0 qu'un texte ne porte pas (hors tabulation, saut de ligne, retour, saut
+# de page) : un binaire sans octet nul se lit « en cp1252 », pas en texte propre.
+_CONTROLES = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\x7f]")
+
+
+def _texte_non_utf8(data: bytes) -> str | None:
+    """Un texte en UTF-16 (avec BOM) ou cp1252 (l'export Excel sous Windows), décodé —
+    les encodages qu'`oto_import` lit déjà (`csv_tolerant.decode`). None si ce n'est
+    pas un texte propre."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            texte = data.decode("utf-16")
+        except UnicodeDecodeError:
+            return None
+    else:
+        if b"\x00" in data:
+            return None
+        try:
+            texte = data.decode("cp1252")
+        except UnicodeDecodeError:
+            return None
+    return None if _CONTROLES.search(texte.lstrip("\ufeff")) else texte
+
+
+def _imprimable(texte: str) -> bool:
+    echantillon = texte[:_TEXTE_ECHANTILLON]
+    if not echantillon:
+        return True
+    bons = sum(1 for c in echantillon if c.isprintable() or c in "\t\n\r\f")
+    return bons / len(echantillon) >= _TAUX_IMPRIMABLE
+
+
+def _texte(data: bytes) -> bool:
+    """Du texte : UTF-8 valide sans octet nul (ou, à défaut, UTF-16 à BOM / cp1252
+    propre), assez imprimable, et sans signature d'un format binaire de la table."""
+    if any(juge(data) for juge in _SIGNATURES_BINAIRES):
+        return False
+    if b"\x00" not in data:
+        try:
+            return _imprimable(data.decode("utf-8"))
+        except UnicodeDecodeError:
+            pass
+    texte = _texte_non_utf8(data)
+    return texte is not None and _imprimable(texte)
+
+
+# Les signatures binaires qu'un texte ne porte pas en tête.
+_SIGNATURES_BINAIRES = (_pdf, _image("image/png"), _image("image/jpeg"),
+                        _image("image/gif"), _image("image/webp"), _iso, _ebml, _wav,
+                        _ogg, _flac, _zip, _gzip, lambda d: d[:8] == _SIGNATURE_OLE)
+
+
+@dataclass(frozen=True)
+class FichierAdmis:
+    """Ce qu'une extension admise dit d'un fichier de projet : son type (rangé en base),
+    le contrôle que ses octets doivent passer, et s'il est servi sous ce type (`en_ligne`)
+    ou `application/octet-stream` en téléchargement."""
+    type: str
+    octets: Callable[[bytes], bool]
+    en_ligne: bool = False
+
+
+_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+_PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+_ODT = "application/vnd.oasis.opendocument.text"
+_ODS = "application/vnd.oasis.opendocument.spreadsheet"
+_ODP = "application/vnd.oasis.opendocument.presentation"
+
+
+def _en_ligne(ctype: str, octets: Callable[[bytes], bool]) -> FichierAdmis:
+    return FichierAdmis(ctype, octets, en_ligne=True)
+
+
+# LA TABLE : extension → type, contrôle des octets, service. Une extension absente est
+# refusée 415. Admettre un format de plus, c'est une ligne ici.
+PROJECT_FILE_EXTENSIONS: dict[str, FichierAdmis] = {
+    # Documents
+    ".pdf": _en_ligne("application/pdf", _pdf),
+    ".docx": FichierAdmis(_DOCX, _ooxml("word/")),
+    ".xlsx": FichierAdmis(_XLSX, _ooxml("xl/")),
+    ".pptx": FichierAdmis(_PPTX, _ooxml("ppt/")),
+    ".odt": FichierAdmis(_ODT, _odf(_ODT)),
+    ".ods": FichierAdmis(_ODS, _odf(_ODS)),
+    ".odp": FichierAdmis(_ODP, _odf(_ODP)),
+    ".doc": FichierAdmis("application/msword", _ole("application/msword")),
+    ".xls": FichierAdmis("application/vnd.ms-excel", _ole("application/vnd.ms-excel")),
+    ".ppt": FichierAdmis("application/vnd.ms-powerpoint",
+                         _ole("application/vnd.ms-powerpoint")),
+    ".dwg": FichierAdmis("image/vnd.dwg", _dwg),
+    # Messages
+    ".msg": FichierAdmis("application/vnd.ms-outlook", _ole("application/vnd.ms-outlook")),
+    ".eml": FichierAdmis("message/rfc822", _message_rfc822),
+    # Texte, données et code
+    ".txt": FichierAdmis("text/plain", _texte),
+    ".text": FichierAdmis("text/plain", _texte),
+    ".log": FichierAdmis("text/plain", _texte),
+    ".csv": FichierAdmis("text/csv", _texte),
+    ".tsv": FichierAdmis("text/tab-separated-values", _texte),
+    ".md": FichierAdmis("text/markdown", _texte),
+    ".markdown": FichierAdmis("text/markdown", _texte),
+    ".json": FichierAdmis("application/json", _texte),
+    ".ndjson": FichierAdmis("application/x-ndjson", _texte),
+    ".jsonl": FichierAdmis("application/x-ndjson", _texte),
+    ".xml": FichierAdmis("application/xml", _texte),
+    ".html": FichierAdmis("text/html", _texte),
+    ".htm": FichierAdmis("text/html", _texte),
+    ".py": FichierAdmis("text/x-python", _texte),
+    ".sql": FichierAdmis("application/sql", _texte),
+    ".ps1": FichierAdmis("text/x-powershell", _texte),
+    ".sh": FichierAdmis("application/x-sh", _texte),
+    ".patch": FichierAdmis("text/x-diff", _texte),
+    # Archives
+    ".zip": FichierAdmis("application/zip", _zip),
+    ".gz": FichierAdmis("application/gzip", _gzip),
+    ".tgz": FichierAdmis("application/gzip", _gzip),
+    # Images
+    ".png": _en_ligne("image/png", _image("image/png")),
+    ".jpg": _en_ligne("image/jpeg", _image("image/jpeg")),
+    ".jpeg": _en_ligne("image/jpeg", _image("image/jpeg")),
+    ".gif": _en_ligne("image/gif", _image("image/gif")),
+    ".webp": _en_ligne("image/webp", _image("image/webp")),
+    ".heic": _en_ligne("image/heic", _heif),
+    ".heif": _en_ligne("image/heic", _heif),
+    ".avif": _en_ligne("image/avif", _avif),
+    # Audio
+    ".mp3": _en_ligne("audio/mpeg", _mp3),
+    ".aac": _en_ligne("audio/aac", _aac),
+    ".wav": _en_ligne("audio/wav", _wav),
+    ".ogg": _en_ligne("audio/ogg", _ogg),
+    ".oga": _en_ligne("audio/ogg", _ogg),
+    ".opus": _en_ligne("audio/ogg", _ogg),
+    ".flac": _en_ligne("audio/flac", _flac),
+    ".m4a": _en_ligne("audio/mp4", _iso_media),
+    ".weba": _en_ligne("audio/webm", _ebml),
+    # Vidéo
+    ".mp4": _en_ligne("video/mp4", _iso_media),
+    ".m4v": _en_ligne("video/mp4", _iso_media),
+    ".mov": _en_ligne("video/quicktime", _iso_media),
+    ".webm": _en_ligne("video/webm", _ebml),
+}
+PROJECT_FILE_TYPES = frozenset(f.type for f in PROJECT_FILE_EXTENSIONS.values())
+# Les types servis sous leur nom ; tout autre type est servi neutre, en téléchargement.
+_TYPES_EN_LIGNE = frozenset(f.type for f in PROJECT_FILE_EXTENSIONS.values() if f.en_ligne)
+
+# Refus de principe, quels que soient les octets : ce qu'un double-clic lance ou monte
+# (Windows, macOS, Linux), en binaire comme en texte, et le SVG. Aucune ne peut entrer
+# dans la table (garde de test).
+EXTENSIONS_REFUSEES = frozenset({
+    # Lanceurs binaires
+    ".exe", ".msi", ".com", ".scr", ".pif", ".cpl", ".dll", ".jar", ".lnk", ".chm",
+    ".msix", ".appx", ".iso", ".img", ".vhd", ".vhdx", ".dmg", ".pkg",
+    # Lanceurs en texte
+    ".bat", ".cmd", ".hta", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".wsc", ".sct",
+    ".scf", ".url", ".inf", ".ins", ".isp", ".reg", ".msc", ".settingcontent-ms",
+    ".appref-ms", ".application", ".library-ms", ".search-ms", ".desktop", ".command",
+    ".terminal",
+    # Image active
+    ".svg",
+})
+
+
+def extension_finale(filename: str | None) -> str:
+    """L'extension du nom tel qu'il est RANGÉ (`nom_sur` : points et espaces de fin
+    retirés, caractères sûrs seuls), en minuscules — la dernière seule compte :
+    `rapport.pdf.js` est un `.js`, `x.js.` aussi."""
+    return os.path.splitext(nom_sur(filename))[1].lower()
+
+
+def type_de_fichier_projet(data: bytes, declare: str | None,
+                           filename: str | None = None) -> str:
+    """Le type sous lequel un fichier de projet est rangé : celui que la table lie à
+    l'extension du nom RANGÉ (`extension_finale`), si ses octets passent le contrôle de
+    cette extension ; sinon
+    `MediaError(415, "file_type")`, avant toute écriture. `declare` (le type annoncé)
+    n'entre pas dans la décision."""
+    del declare  # jamais une preuve : seuls l'extension et les octets décident
+    ext = extension_finale(filename)
+    admis = None if ext in EXTENSIONS_REFUSEES else PROJECT_FILE_EXTENSIONS.get(ext)
+    if admis is None:
+        raise MediaError(415, "file_type", (
+            f"A project doesn't accept this file name's extension ({ext or 'none'}). "
+            f"Accepted: {' '.join(sorted(PROJECT_FILE_EXTENSIONS))}. Nothing was written."))
+    if not admis.octets(data):
+        raise MediaError(415, "file_type", (
+            f"The content of this file isn't a {ext} file (judged on its bytes): name it "
+            "after what it is. Nothing was written."))
+    return admis.type
+
+
+def servi_en_ligne(ctype: str | None) -> bool:
+    """Un fichier de projet de ce type est-il servi sous son type (image, PDF, audio,
+    vidéo de la table) ? Sinon : `application/octet-stream`, en téléchargement."""
+    return (ctype or "").split(";")[0].strip().lower() in _TYPES_EN_LIGNE
+
+
+def upload_fichier_projet(project_id: int | str, data: bytes, ctype: str,
+                          filename: str, *, max_bytes: int) -> str:
+    """Range un fichier de projet déjà jugé (`type_de_fichier_projet`) et rend sa clé :
+    écrit sous son type s'il est servi en ligne, sinon neutre et en téléchargement."""
+    return upload_object("project-files", str(project_id), data, ctype, filename,
+                         max_bytes=max_bytes, servi=servi_fichier_projet(ctype))
+
+
+def servi_fichier_projet(ctype: str) -> TypeServi:
+    """Les en-têtes qu'un objet de fichier de projet reçoit à son écriture : son type
+    s'il est servi en ligne, sinon neutre et en téléchargement — la même règle que
+    `presign_fichier_projet`, pour l'objet lui-même (un fichier rendu public est servi
+    sur ses propres en-têtes)."""
+    if servi_en_ligne(ctype):
+        return TypeServi(ctype, attachment=False)
+    return TypeServi(_NEUTRE_EN_TELECHARGEMENT, attachment=True)
+
+
+def presign_fichier_projet(key: str, ctype: str | None, filename: str | None, *,
+                           expiry: int | None = None) -> str:
+    """L'URL signée d'un fichier de projet, NEUF OU DÉJÀ RANGÉ : la signature porte le
+    type servi (`ResponseContentType`) — son type s'il est servi en ligne, sinon
+    `application/octet-stream` en téléchargement (`ResponseContentDisposition`) —, quels
+    que soient les en-têtes que l'objet a reçus à son écriture."""
+    if servi_en_ligne(ctype):
+        return presign_get(key, expiry=expiry, content_type=ctype)
+    return presign_get(key, expiry=expiry, content_type=_NEUTRE_EN_TELECHARGEMENT,
+                       download_as=filename or "file")
+
+
 def public_base() -> str:
     """La base publique de CETTE instance, sans `/` final : celle sous laquelle
     `public_url` sert chaque clé. L'export par périmètre la relit pour réécrire, à
@@ -248,10 +661,12 @@ def _entetes_publics(data: bytes) -> dict:
     return {"ContentType": sniffed, **_ENTETES_PUBLICS}
 
 
-def _entetes_durables(data: bytes, declare: str, name: str) -> dict:
-    """Les en-têtes d'un blob durable : le type SERVI (`type_servi`, #562), et le
-    téléchargement forcé quand il est neutralisé. Privé : aucune ACL."""
-    servi = type_servi(data, declare)
+def _entetes_durables(data: bytes, declare: str, name: str,
+                      servi: TypeServi | None = None) -> dict:
+    """Les en-têtes d'un blob durable : le type SERVI (`type_servi`, #562, ou celui que
+    l'appelant a déjà jugé), et le téléchargement forcé quand il est neutralisé. Privé :
+    aucune ACL."""
+    servi = servi or type_servi(data, declare)
     entetes = {"ContentType": servi.content_type}
     if servi.attachment:
         entetes["ContentDisposition"] = f"attachment; filename*=UTF-8''{name}"
@@ -321,11 +736,12 @@ _NOM_MAX = 120
 
 
 def nom_sur(filename: str | None) -> str:
-    """Le dernier segment d'une CLÉ tiré d'un nom de fichier : caractères sûrs seuls
-    (`A-Z a-z 0-9 . _ -`, le reste devient `_`), sans `/` ni point de tête (ni `..`),
-    borné à `_NOM_MAX` en gardant l'extension. Jamais `quote` : un `%` littéral dans la
-    clé, boto le ré-encode (`%5B` → `%255B`) dans l'URL qu'il signe."""
-    nom = _CARACTERE_NON_SUR.sub("_", filename or "").lstrip("._")
+    """Le dernier segment d'une CLÉ tiré d'un nom de fichier : sans points ni espaces de
+    fin (comme Windows enregistre le fichier), caractères sûrs seuls (`A-Z a-z 0-9 . _ -`,
+    le reste devient `_`), sans `/` ni point de tête (ni `..`), borné à `_NOM_MAX` en
+    gardant l'extension. Jamais `quote` : un `%` littéral dans la clé, boto le ré-encode
+    (`%5B` → `%255B`) dans l'URL qu'il signe."""
+    nom = _CARACTERE_NON_SUR.sub("_", (filename or "").rstrip(". ")).lstrip("._")
     if len(nom) > _NOM_MAX:
         racine, ext = os.path.splitext(nom)
         ext = ext[:16]
@@ -369,11 +785,8 @@ def upload_private(prefix: str, owner_id: str, data: bytes, content_type: str,
     try:
         client = _get_client()
         client.put_object(Bucket=_bucket(), Key=key, Body=data, **entetes)
-        return client.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": _bucket(), "Key": key},
-            ExpiresIn=expiry or presign_expiry(),
-        )
+        return _lien_de_lecture({"Bucket": _bucket(), "Key": key},
+                                expiry or presign_expiry(), client)
     except MediaError:
         raise
     except Exception as e:  # boto / réseau
@@ -451,7 +864,7 @@ def delete_by_url(url: str) -> None:
 
 def upload_object(prefix: str, owner_id: str, data: bytes, content_type: str,
                   filename: str | None = None, *, max_bytes: int | None = None,
-                  propre_au_depot: bool = False) -> str:
+                  propre_au_depot: bool = False, servi: TypeServi | None = None) -> str:
     """Stocke un blob DURABLE (hors `tmp/`, pas d'ACL public) et renvoie sa **clé**
     S3 (à persister). L'URL d'accès se génère à la lecture via `presign_get`. Clé
     par hash de contenu → ré-upload identique idempotent. `max_bytes` (optionnel)
@@ -465,7 +878,9 @@ def upload_object(prefix: str, owner_id: str, data: bytes, content_type: str,
 
     ⚠️ `content_type` est un type DÉCLARÉ : l'objet est écrit sous `type_servi`
     (#562), décidé sur le contenu — neutre et en téléchargement s'il est actif ou
-    non reconnu. C'est ce que serviront son URL présignée et son URL publique."""
+    non reconnu. C'est ce que serviront son URL présignée et son URL publique.
+    `servi` : le type servi déjà jugé par l'appelant (un fichier de projet,
+    `upload_fichier_projet`), écrit tel quel."""
     if prefix not in PREFIXES_DURABLES:
         raise MediaError(500, "unknown_prefix", f"Préfixe de blob durable inconnu : {prefix!r}.")
     if not data:
@@ -478,7 +893,8 @@ def upload_object(prefix: str, owner_id: str, data: bytes, content_type: str,
         digest = f"{digest}-{secrets.token_hex(8)}"
     key = f"{prefix}/{quote(owner_id, safe='')}/{digest}/{nom_sur(filename)}"
     # Le nom ENCODÉ va dans l'en-tête (RFC 5987, c'est sa place), jamais dans la clé.
-    entetes = _entetes_durables(data, content_type, quote(filename or "file", safe=""))
+    entetes = _entetes_durables(data, content_type, quote(filename or "file", safe=""),
+                                servi)
     try:
         _get_client().put_object(Bucket=_bucket(), Key=key, Body=data, **entetes)
         return key
@@ -576,18 +992,45 @@ def lire_objet(key: str, *, max_bytes: int | None = None) -> ObjetLu:
 
 
 def presign_get(key: str, *, expiry: int | None = None,
-                download_as: str | None = None) -> str:
+                download_as: str | None = None, content_type: str | None = None) -> str:
     """URL GET signée et expirante pour une clé privée (lecture à la demande).
     `download_as` : le navigateur TÉLÉCHARGE sous ce nom au lieu d'afficher
-    (`Content-Disposition: attachment`, porté par la signature)."""
+    (`Content-Disposition: attachment`, porté par la signature). `content_type` : le
+    type servi (`Content-Type`, porté par la signature), quel que soit celui de l'objet."""
     params = {"Bucket": _bucket(), "Key": key}
+    if content_type:
+        params["ResponseContentType"] = content_type
     if download_as:
         params["ResponseContentDisposition"] = (
             f"attachment; filename*=UTF-8''{quote(download_as, safe='')}")
     try:
+        return _lien_de_lecture(params, expiry or presign_expiry())
+    except Exception as e:
+        raise MediaError(500, "presign_failed", str(e))
+
+
+def _lien_de_lecture(params: dict, expiry: int, client=None) -> str:
+    """Le lien de LECTURE qu'on rend, la seule bifurcation de tous ceux qu'oto donne
+    (`presign_get`, `upload_private`) : l'URL présignée du stockage, ou — quand
+    l'instance sert ses liens elle-même (`OTO_MCP_FILES_BASE_URL`) — le lien de
+    l'instance qui scelle ces mêmes paramètres pour la même durée (`liens_fichiers`)."""
+    from . import liens_fichiers
+    if liens_fichiers.actif():
+        return liens_fichiers.lien(liens_fichiers.LECTURE, params, expiry=expiry)
+    return (client or _get_client()).generate_presigned_url(
+        "get_object", Params=params, ExpiresIn=expiry,
+    )
+
+
+def url_presignee_du_stockage(operation: str, cible: dict, expiry: int) -> str:
+    """L'URL présignée DU STOCKAGE, toujours — jamais un lien de l'instance : ce que la
+    route des liens de l'instance (`api/fichiers.py`) rejoue, sur les paramètres scellés
+    dans le jeton (`cible`, sans le seau) et pour quelques secondes."""
+    try:
         return _get_client().generate_presigned_url(
-            "get_object", Params=params, ExpiresIn=expiry or presign_expiry(),
-        )
+            operation, Params={"Bucket": _bucket(), **cible}, ExpiresIn=expiry)
+    except MediaError:
+        raise
     except Exception as e:
         raise MediaError(500, "presign_failed", str(e))
 
@@ -603,26 +1046,45 @@ def delete_by_key(key: str) -> None:
         pass
 
 
-def client_et_seau():
-    """(client S3, seau) de l'instance — pour un travail de fond qui lit et réécrit des
-    objets privés hors des gestes ci-dessus (la réécriture des archives du journal par
-    l'effacement d'une org)."""
-    return _get_client(), _bucket()
-
-
-def supprimer_objet(key: str) -> None:
-    """Supprime un objet par sa clé et LÈVE (`MediaError`) s'il n'est pas supprimé —
-    le pendant strict de `delete_by_key`, pour l'effacement d'une org : un objet resté
-    est une donnée que l'effacement promettait d'avoir retirée. Un objet déjà absent
-    n'est pas un refus (S3 rend 204 sur une clé inconnue)."""
+def supprimer_toutes_versions(key: str) -> int:
+    """Supprime DÉFINITIVEMENT `key` : chacune de ses versions et chacun de ses marqueurs
+    de suppression (`retrait_seau`). Un `delete_object` sans version ne fait que poser un
+    marqueur dans un seau versionné : le contenu y resterait. Rend le nombre de versions
+    retirées ; lève `MediaError` si le stockage refuse (l'appelant retente, rien n'est
+    perdu de vue)."""
     if not key:
-        return
+        return 0
     try:
-        _get_client().delete_object(Bucket=_bucket(), Key=key)
-    except MediaError:
-        raise
+        return retrait_seau.supprimer_toutes_versions(_get_client(), _bucket(), key)
     except Exception as e:  # boto / réseau
-        raise MediaError(500, "delete_failed", str(e))
+        raise MediaError(500, "delete_failed", str(e)) from None
+
+
+def retirer_fichier_projet(fichier: dict) -> bool:
+    """Retire du stockage l'objet d'un fichier de projet — LA voie de toutes les
+    suppressions (à la main, par l'outil ou la route, et à échéance). Un gros fichier
+    (`expires_at` renseigné, `large_uploads`) part avec TOUTES ses versions, sinon le
+    seau versionné garderait ses Go ; un fichier ordinaire, par sa clé (best-effort).
+    Rend False si le stockage a refusé, journalisé — jamais levé."""
+    key = fichier.get("s3_key")
+    if fichier.get("expires_at") is None:
+        delete_by_key(key)
+        return True
+    try:
+        supprimer_toutes_versions(key)
+        return True
+    except MediaError as e:
+        logging.getLogger(__name__).warning(
+            "fichier de projet %s : versions du gros fichier non retirées : %s",
+            fichier.get("id"), e)
+        return False
+
+
+def client_et_seau():
+    """(client S3, seau) de l'instance — pour un travail de fond qui lit, réécrit et
+    retire des objets privés hors des gestes ci-dessus (l'effacement d'une org : ses
+    objets, les archives du journal, la sonde de ses droits)."""
+    return _get_client(), _bucket()
 
 
 def make_public(key: str) -> str:
@@ -650,3 +1112,193 @@ def make_private(key: str) -> None:
         _get_client().put_object_acl(Bucket=_bucket(), Key=key, ACL="private")
     except Exception as e:
         raise MediaError(500, "acl_failed", str(e))
+
+
+# --- Gros fichiers : dépôt multipart DIRECT vers le stockage -------------------------
+# Un fichier de projet de plusieurs Go (une vidéo) ne passe jamais par le backend : le
+# client envoie chaque partie au stockage sur une URL présignée (`presign_partie`), le
+# backend ne fait qu'ouvrir, lister et clore (`large_uploads.py`). Limites Scaleway :
+# 1 000 parties, 5 Mo à 5 Go chacune (la dernière exceptée), 5 To par objet.
+
+def ouvrir_multipart(key: str, servi: TypeServi, filename: str) -> str:
+    """Ouvre un dépôt multipart sur `key` (privé, durable) → son `UploadId`. Le type
+    servi et le téléchargement forcé sont posés ICI : un objet multipart les reçoit à
+    l'ouverture (`servi_fichier_projet`)."""
+    if key.split("/", 1)[0] not in PREFIXES_DURABLES:
+        raise MediaError(500, "unknown_prefix", f"Préfixe durable inconnu : {key!r}.")
+    entetes = {"ContentType": servi.content_type}
+    if servi.attachment:
+        entetes["ContentDisposition"] = (
+            f"attachment; filename*=UTF-8''{quote(filename or 'file', safe='')}")
+    try:
+        out = _get_client().create_multipart_upload(Bucket=_bucket(), Key=key, **entetes)
+        return out["UploadId"]
+    except Exception as e:  # boto / réseau
+        raise MediaError(500, "upload_failed", str(e))
+
+
+def presign_partie(key: str, upload_id: str, numero: int, taille: int, *,
+                   expiry: int) -> str:
+    """URL PUT présignée d'UNE partie (1-based), bornée en durée (`expiry`) et en TAILLE :
+    `Content-Length` est dans la signature (`X-Amz-SignedHeaders=content-length;host`),
+    le stockage refuse tout corps d'une autre longueur. Le corps y va brut.
+
+    Quand l'instance sert ses liens elle-même (`OTO_MCP_FILES_BASE_URL`), c'est le lien
+    de l'instance qui scelle ces mêmes paramètres (`liens_fichiers.PARTIE`) : la route le
+    relaie au stockage, à la même longueur exacte."""
+    from . import liens_fichiers
+    try:
+        params = {"Bucket": _bucket(), "Key": key, "UploadId": upload_id,
+                  "PartNumber": int(numero), "ContentLength": int(taille)}
+        if liens_fichiers.actif():
+            return liens_fichiers.lien(liens_fichiers.PARTIE, params, expiry=expiry)
+        return _get_client().generate_presigned_url(
+            "upload_part", Params=params, ExpiresIn=expiry)
+    except Exception as e:
+        raise MediaError(500, "presign_failed", str(e))
+
+
+def parties_recues(key: str, upload_id: str) -> list[dict]:
+    """Les parties que le stockage a reçues, toutes pages lues : `[{n, etag, size}]`,
+    par numéro croissant. Le client n'a donc jamais à renvoyer les ETag."""
+    client, parties, marqueur = _get_client(), [], 0
+    try:
+        while True:
+            page = client.list_parts(Bucket=_bucket(), Key=key, UploadId=upload_id,
+                                     PartNumberMarker=marqueur, MaxParts=1000)
+            parties += [{"n": int(p["PartNumber"]), "etag": p["ETag"],
+                         "size": int(p["Size"])} for p in page.get("Parts") or []]
+            if not page.get("IsTruncated"):
+                break
+            marqueur = int(page.get("NextPartNumberMarker") or 0)
+    except Exception as e:  # boto / réseau / upload inconnu
+        code = (getattr(e, "response", None) or {}).get("Error", {}).get("Code")
+        if code == "NoSuchUpload":
+            raise MediaError(404, "upload_not_found", "dépôt inconnu ou déjà clos") from None
+        raise MediaError(500, "list_failed", str(e))
+    return sorted(parties, key=lambda p: p["n"])
+
+
+def clore_multipart(key: str, upload_id: str, parties: list[dict]) -> None:
+    try:
+        _get_client().complete_multipart_upload(
+            Bucket=_bucket(), Key=key, UploadId=upload_id,
+            MultipartUpload={"Parts": [{"PartNumber": p["n"], "ETag": p["etag"]}
+                                       for p in parties]})
+    except Exception as e:  # boto / réseau
+        raise MediaError(500, "complete_failed", str(e))
+
+
+def abandonner_multipart(key: str, upload_id: str) -> None:
+    """Abandonne un dépôt multipart (best-effort : un dépôt déjà clos ou purgé n'est pas
+    un refus). Ce qui échoue ici est repris par la boucle `fichiers_echus`
+    (`abandonner_depots_anciens`) ; la règle de cycle de vie du seau (7 jours) reste un
+    dernier filet."""
+    try:
+        _get_client().abort_multipart_upload(Bucket=_bucket(), Key=key, UploadId=upload_id)
+    # noqa: SILENT — best-effort : le cycle de vie du seau purge ce qui resterait
+    except Exception:
+        pass
+
+
+def depots_multipart(prefix: str) -> list[dict]:
+    """Les dépôts multipart ouverts sous `prefix`, toutes pages lues :
+    `[{"key", "upload_id", "initiated"}]`."""
+    client, depots = _get_client(), []
+    params = {"Bucket": _bucket(), "Prefix": prefix}
+    try:
+        while True:
+            page = client.list_multipart_uploads(**params)
+            depots += [{"key": d["Key"], "upload_id": d["UploadId"],
+                        "initiated": d["Initiated"]} for d in page.get("Uploads") or []]
+            if not page.get("IsTruncated"):
+                return depots
+            params["KeyMarker"] = page.get("NextKeyMarker") or ""
+            params["UploadIdMarker"] = page.get("NextUploadIdMarker") or ""
+    except Exception as e:  # boto / réseau
+        raise MediaError(500, "list_failed", str(e)) from None
+
+
+def abandonner_depots_anciens(prefix: str, age_s: int) -> int:
+    """Abandonne les dépôts multipart ouverts sous `prefix` depuis plus de `age_s`
+    secondes (leurs parties sont libérées) ; rend combien. Le nettoyage ne dépend pas
+    d'une règle de cycle de vie posée à la main sur le seau."""
+    from datetime import datetime, timedelta, timezone
+    limite = datetime.now(timezone.utc) - timedelta(seconds=age_s)
+    vieux = [d for d in depots_multipart(prefix) if d["initiated"] < limite]
+    for d in vieux:
+        abandonner_multipart(d["key"], d["upload_id"])
+    return len(vieux)
+
+
+def lire_debut(key: str, n: int = 65536) -> bytes:
+    """Les `n` premiers octets d'un objet (lecture par plage) : de quoi juger le type
+    d'un fichier qu'on ne charge jamais en entier."""
+    try:
+        body = _get_client().get_object(Bucket=_bucket(), Key=key,
+                                        Range=f"bytes=0-{n - 1}")["Body"]
+        return body.read(n)
+    except Exception as e:  # boto / réseau / clé absente
+        if _absent(e):
+            raise MediaError(404, "not_found", "objet absent") from None
+        raise MediaError(500, "fetch_failed", str(e))
+
+
+def taille_objet(key: str) -> int:
+    try:
+        return int(_get_client().head_object(Bucket=_bucket(), Key=key)
+                   .get("ContentLength") or 0)
+    except Exception as e:  # boto / réseau / clé absente
+        if _absent(e):
+            raise MediaError(404, "not_found", "objet absent") from None
+        raise MediaError(500, "fetch_failed", str(e))
+
+
+# Un GROS fichier de projet (dépôt par parties, `large_uploads`) n'est jamais relu en
+# entier : n'y entrent que les MÉDIAS de `PROJECT_FILE_EXTENSIONS` — image, audio, vidéo,
+# PDF —, dont le contrôle d'octets est une signature de format en tête du fichier. Le
+# reste (texte, conteneurs, messages, archives, code) passe par le dépôt ordinaire, qui
+# lit tout. Même table, même contrôle, même service : seule la liste des extensions est
+# plus courte (garde de test : chacune est dans la table, servie en ligne, et aucune
+# n'est refusée).
+GROS_FICHIER_EXTENSIONS = frozenset({
+    ".pdf",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".avif",
+    ".mp3", ".aac", ".wav", ".ogg", ".oga", ".opus", ".flac", ".m4a", ".weba",
+    ".mp4", ".m4v", ".mov", ".webm",
+})
+
+
+def extension_de_gros_fichier(filename: str | None) -> str:
+    """L'extension du nom RANGÉ (`extension_finale`) d'un gros fichier de projet, jugée
+    à l'OUVERTURE du dépôt, avant le moindre octet : hors de `GROS_FICHIER_EXTENSIONS`
+    (ou refusée par principe), `MediaError(415, "file_type")`. Le type déclaré n'entre
+    pas dans la décision ; les octets la confirment à la clôture (`debut_atteste`)."""
+    ext = extension_finale(filename)
+    if ext in EXTENSIONS_REFUSEES or ext not in GROS_FICHIER_EXTENSIONS:
+        raise MediaError(415, "file_type", (
+            f"A large upload doesn't accept this file name's extension ({ext or 'none'}). "
+            f"Accepted: {' '.join(sorted(GROS_FICHIER_EXTENSIONS))} (video, audio, images, "
+            "PDF). Any other file goes through the regular upload. Nothing was opened."))
+    return ext
+
+
+def debut_atteste(ext: str, data: bytes) -> bool:
+    """Le DÉBUT d'un gros fichier (`lire_debut`) passe-t-il le contrôle d'octets que la
+    table lie à son extension ? (Une signature de format, lue en tête.)"""
+    if ext not in GROS_FICHIER_EXTENSIONS:
+        return False
+    return PROJECT_FILE_EXTENSIONS[ext].octets(data)
+
+
+def origines_de_depot() -> list[str]:
+    """Les origines où un navigateur PUT les parties d'un gros fichier : celle du
+    point d'accès S3 (adresse par chemin) et celle du seau (adresse par hôte virtuel) —
+    ou, quand l'instance sert ses liens elle-même, la seule origine de ces liens."""
+    from . import liens_fichiers
+    if liens_fichiers.actif():
+        return [liens_fichiers.origine()]
+    from .config import require_env
+    point = urlsplit(require_env("OTO_MCP_S3_ENDPOINT"))
+    seau = urlsplit(public_base())
+    return sorted({f"{point.scheme}://{point.netloc}", f"{seau.scheme}://{seau.netloc}"})

@@ -19,8 +19,9 @@ Les handlers vivent par DOMAINE, chacun une fonction de module appelable seule :
 | `api/uploads.py`    | réception d'un upload signé (`/api/upload/{token}`)   |
 | `api/pennylane_firm.py` | relais d'upload vers la GED Pennylane (`/api/relay/{token}`, manifeste d'un lot `/api/relay/batch/{token}`) |
 | `api/wttj.py` | lien DURABLE vers le CV d'un candidat WTTJ (`/api/wttj/resume/{token}`, 302 vers une URL fraîchement signée) |
+| `api/fichiers.py` | liens de fichiers signés servis par l'instance (`/api/files/{token}`, `/api/files/part/{token}`), relayés en flux au stockage |
 
-Les modules ANTÉRIEURS à la découpe gardent leur forme : sirene, accords, billing —
+Les modules ANTÉRIEURS à la découpe gardent leur forme : sirene, accords —
 ils exposent un `make_routes(...)` qui reçoit les primitives en paramètres. Les retours
 de consentement des connecteurs vivent dans `api/oauth_returns.py` (un par
 fournisseur, un seul code, oto-backend#1908). (`api/connectors.py` a
@@ -59,7 +60,6 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import db, journal_secrets, session_org, tenancy
 from . import (accords as api_routes_accords,
-               billing as api_routes_billing,
                hooks as api_routes_hooks,
                slack as api_routes_slack,
                logto_webhook as api_routes_logto_webhook,
@@ -89,6 +89,7 @@ from . import copilot as api_copilot
 from . import uploads
 from . import pennylane_firm as api_pennylane_firm
 from . import wttj as api_wttj
+from . import fichiers as api_fichiers
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +163,9 @@ _READ_OPS = frozenset({
     "validate",  # juger un manifeste d'app sans rien écrire (`me.app`)
     "read_file",  # un agent lit un fichier de l'app, sans rien écrire (`me.app`)
     "revision",  # une version entière d'une app, pour la lire (`me.app`)
+    "roles",     # les rôles d'une app et ses partages (`me.app`)
+    "reads",     # le journal des lectures d'une app (`me.app`)
+    "source",  # le HTML d'une app par morceaux, pour le lire (`me.app`)
     "plan", "status",  # ce qu'un effacement d'org ferait, et où il en est (`org.erasure`)
 })
 
@@ -216,7 +220,7 @@ async def _peek_op(receive):
 # Chaque entrée est une lecture VÉRIFIÉE bornée à O. Les absences sont voulues :
 # jetons API, grants de comptes connecteurs, tableaux partagés « avec moi »,
 # abonnements de modèles, instances de connecteurs (elles portent les clés membre des
-# AUTRES orgs), facturation, légal, bibliothèques, gouvernance de ressources, alias
+# AUTRES orgs), légal, bibliothèques, gouvernance de ressources, alias
 # `/api/datastore/namespaces/*`, admin — toutes « compte entier » ou hors du sujet.
 _LECTURES_VUE_BORNEE: dict[tuple[str, str], frozenset | None] = {
     # Surfaces sans donnée de compte.
@@ -224,7 +228,6 @@ _LECTURES_VUE_BORNEE: dict[tuple[str, str], frozenset | None] = {
     ("GET", "/api/mcp/catalog"): None,
     ("GET", "/api/connectors"): None,
     ("GET", "/api/openapi.json"): None,
-    ("GET", "/api/billing/plans"): None,
     # Les recettes de la plateforme : les mêmes pour tout compte, aucune donnée d'org.
     ("GET", "/api/platform/recipes"): None,
     # Le compte, vu dans O.
@@ -272,9 +275,13 @@ _LECTURES_VUE_BORNEE: dict[tuple[str, str], frozenset | None] = {
         "handoff"}),
     ("GET", "/api/me/projects/{project_id}"): None,
     ("GET", "/api/me/projects/{project_id}/files"): None,
+    # Un fichier de la même liste, par son id : même garde de lecture bornée à O.
+    ("GET", "/api/me/projects/{project_id}/files/{file_id}"): None,
     ("GET", "/api/me/projects/{id}/export"): None,
     ("POST", "/api/me/docs"): frozenset({
         "get", "list", "revisions", "backlinks", "search", "shared_with_me"}),
+    # Les commentaires d'une page : le droit de LECTURE de la page.
+    ("GET", "/api/me/docs/{doc_id}/comments"): None,
     ("GET", "/api/me/nodes/{node_id}"): None,
     ("GET", "/api/me/nodes/{node_id}/rows"): None,
     ("POST", "/api/me/functions"): frozenset({"list", "get", "versions"}),
@@ -296,6 +303,7 @@ _LECTURES_VUE_BORNEE: dict[tuple[str, str], frozenset | None] = {
     ("GET", "/api/datastores/{datastore}/rows/{row_id}/history"): None,
     ("GET", "/api/datastores/{datastore}/rows/{row_id}/activity"): None,
     ("GET", "/api/datastores/{datastore}/rows/{row_id}/comments"): None,
+    ("GET", "/api/datastores/{datastore}/columns/{column}/comments"): None,
     ("GET", "/api/datastores/{datastore}/comments/counts"): None,
     ("GET", "/api/datastores/{datastore}/schema"): None,
     ("GET", "/api/datastores/{datastore}/activity"): None,
@@ -850,15 +858,7 @@ def make_routes(verifier: JWTVerifier, mcp_instance=None) -> Iterable:
         _cap_registry.CAPABILITIES, stream_response=_file_stream,
     )
 
-    # Billing écrit à la main (ADR 0043, #488) : le webhook Mollie (non authentifié)
-    # et le téléchargement du PDF d'une facture (authentifié — un octet n'est pas du
-    # JSON, il ne peut donc pas passer par la couche capacité).
-    billing_webhook_routes = api_routes_billing.make_routes(
-        options_handler, verifier=verifier, authenticate=_authenticate,
-        json_error=_json_error)
-
-    # Le webhook des AGENTS (12/09/2026), à la main pour la même raison que celui
-    # de Mollie : il accepte un corps JSON LIBRE, que l'adaptateur de capacité
+    # Le webhook des AGENTS (12/09/2026), à la main : il accepte un corps JSON LIBRE, que l'adaptateur de capacité
     # refuserait champ par champ (`unknown_fields`). Il porte sa propre
     # authentification — un secret par déclencheur, `Authorization: Bearer otoh_…`
     # — et ne passe donc pas par `_authenticate`.
@@ -870,8 +870,7 @@ def make_routes(verifier: JWTVerifier, mcp_instance=None) -> Iterable:
     receveur_routes = api_routes_receveurs.make_routes(options_handler)
 
     # Le webhook LOGTO (10/11/2026) : un mot de passe changé révoque les jetons `oto_`
-    # du compte et ferme ses sessions Logto. À la main pour la raison de celui de
-    # Mollie : la preuve est un HMAC du corps BRUT (`logto-signature-sha-256`), aucun
+    # du compte et ferme ses sessions Logto. À la main : la preuve est un HMAC du corps BRUT (`logto-signature-sha-256`), aucun
     # JWT (`auth/revocation_mot_de_passe.py`).
     logto_webhook_routes = api_routes_logto_webhook.make_routes()
 
@@ -916,6 +915,12 @@ def make_routes(verifier: JWTVerifier, mcp_instance=None) -> Iterable:
         Route("/api/upload/{token}", uploads.upload_receive, methods=["PUT", "POST"]),
         Route("/api/upload/{token}", uploads.upload_form, methods=["GET"]),
         Route("/api/upload/{token}", options_handler, methods=["OPTIONS"]),
+        # Gros fichier de projet (`large_uploads`) : les octets vont au stockage par
+        # parties présignées, jamais ici. `{token}` n'avale pas de `/` : aucune collision.
+        Route("/api/upload/large/{token}", uploads.large_form, methods=["GET"]),
+        Route("/api/upload/large/{token}", uploads.large_abort, methods=["DELETE"]),
+        Route("/api/upload/large/{token}/part/{n:int}", uploads.large_part, methods=["GET"]),
+        Route("/api/upload/large/{token}/complete", uploads.large_complete, methods=["POST"]),
         # Relais d'upload vers la GED Pennylane (cabinet) — route SŒUR de la précédente,
         # jeton `typ="relay"` : multipart débordé sur disque, relayé en flux, jamais
         # lu en mémoire (`api/pennylane_firm.py`). Un `curl -F`, aucun formulaire.
@@ -927,6 +932,15 @@ def make_routes(verifier: JWTVerifier, mcp_instance=None) -> Iterable:
         # réutilisable) : rejoue compte / org / équipe scellés, redemande le candidat à
         # WTTJ et redirige (302) vers son `resume_url` signé à l'instant (`api/wttj.py`).
         Route("/api/wttj/resume/{token}", api_wttj.resume_open, methods=["GET"]),
+        # Liens de fichiers SIGNÉS servis sous le domaine de l'instance
+        # (`OTO_MCP_FILES_BASE_URL`, `liens_fichiers.py`) au lieu de l'hôte du stockage :
+        # jeton `typ="file_get"` / `"file_part"`, aucun JWT, relais en flux de la
+        # présignature scellée (`api/fichiers.py`). `{token}` n'avale pas de `/` : la
+        # partie (`part/…`) ne collisionne pas avec la lecture.
+        Route("/api/files/{token}", api_fichiers.fichier_lire, methods=["GET"]),
+        Route("/api/files/{token}", api_fichiers.fichiers_preflight, methods=["OPTIONS"]),
+        Route("/api/files/part/{token}", api_fichiers.partie_deposer, methods=["PUT"]),
+        Route("/api/files/part/{token}", api_fichiers.fichiers_preflight, methods=["OPTIONS"]),
         # Page de partage publique server-rendered (lisible par un agent, ADR gap
         # « pages SPA non lisibles »). Servie sous dashboard.oto.ninja via Caddy.
         Route("/p/d/{token}", public.public_doc_view, methods=["GET"]),
@@ -964,7 +978,6 @@ def make_routes(verifier: JWTVerifier, mcp_instance=None) -> Iterable:
         *accords_routes,
         *slack_routes,
         *capability_routes,
-        *billing_webhook_routes,
         *hook_routes,
         *receveur_routes,
         *logto_webhook_routes,

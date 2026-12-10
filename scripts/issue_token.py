@@ -4,7 +4,7 @@ Le token brut est imprimé une seule fois sur stdout. À copier dans le SOPS
 du user comme `OTO_API_KEY`.
 
 Usage :
-    ssh tuls.me ".venv/bin/python -m scripts.issue_token <sub> [label]"
+    ssh <hôte> ".venv/bin/python -m scripts.issue_token <sub> [label]"
 """
 from __future__ import annotations
 

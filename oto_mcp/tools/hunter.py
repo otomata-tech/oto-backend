@@ -1,7 +1,9 @@
 """Hunter.io — emails by domain + email finder + verifier.
 
-Key resolved per call: user key (`/account`) first, otherwise platform
-key + daily quota (member). A guest must set their own key.
+Key resolved per call: the caller's own key first, then their team's or their
+org's, then the instance's platform key if its vault holds one (granted, daily quota).
+An instance without a platform Hunter key refuses a caller who has none of these, with
+the link to the connector's card.
 """
 from __future__ import annotations
 
@@ -86,6 +88,36 @@ def register(mcp: FastMCP) -> None:
         key, is_platform = access.resolve_api_key("hunter")
         return HunterClient(api_key=key), is_platform
 
+    def _appel(fn, is_platform: bool, **kwargs) -> dict:
+        """Run a Hunter call; a 429 (the plan's credits are used up) names who acts.
+
+        oto-core raises `HunterQuotaExhausted` with a NEUTRAL message: it does not know
+        whose key it is. Here we do: the caller's own key, their team's or their org's —
+        the gesture is the account holder's, top up or upgrade at Hunter — or the
+        instance's shared key, whose credits the caller cannot top up. Re-raised as a
+        `HunterError` 429 that keeps `retryable=False`, so the error taxonomy still
+        says `quota_exhausted`. A platform call is metered (`note_call_trace`)."""
+        from oto.tools.hunter.client import HunterError, HunterQuotaExhausted
+        try:
+            result = fn(**kwargs)
+        except HunterQuotaExhausted as e:
+            attente = (f" Hunter says the quota frees up in {e.retry_after:g} s."
+                       if e.retry_after is not None else "")
+            if is_platform:
+                quoi = ("Hunter: the shared key this instance provides has used its "
+                        "plan's credits for the period. Connect your own Hunter key (or "
+                        "your org's) to go on now, or ask this instance's admins; "
+                        "retrying on the shared key changes nothing until then.")
+            else:
+                quoi = ("Hunter: the account behind this key (yours, your team's or your "
+                        "org's) has used its plan's credits for the period. Top up the "
+                        "account or upgrade its plan at Hunter; retrying changes nothing "
+                        "until then.")
+            raise HunterError(quoi + attente, status_code=429, retryable=False) from e
+        if is_platform:
+            session_org.note_call_trace(units=1)
+        return result
+
     @mcp.tool()
     def hunter_domain_search(domain: str, limit: int = 10,
                              full: bool = False) -> dict:
@@ -104,9 +136,7 @@ def register(mcp: FastMCP) -> None:
                 from (a real need under GDPR).
         """
         client, is_platform = _client()
-        result = client.domain_search(domain=domain, limit=limit)
-        if is_platform:
-            session_org.note_call_trace(units=1)
+        result = _appel(client.domain_search, is_platform, domain=domain, limit=limit)
         # Tightened default (#36): a saving that has to be asked for serves no one
         # — measured, no agent ever passed the old `compact=True`.
         if not full:
@@ -128,11 +158,10 @@ def register(mcp: FastMCP) -> None:
         Cost: 1 Hunter credit per call.
         """
         client, is_platform = _client()
-        result = client.email_finder(
-            domain=domain, first_name=first_name, last_name=last_name, full_name=full_name,
+        result = _appel(
+            client.email_finder, is_platform, domain=domain, first_name=first_name,
+            last_name=last_name, full_name=full_name,
         )
-        if is_platform:
-            session_org.note_call_trace(units=1)
         return result
 
     @mcp.tool()
@@ -142,7 +171,5 @@ def register(mcp: FastMCP) -> None:
         Cost: 1 Hunter credit per call.
         """
         client, is_platform = _client()
-        result = client.email_verifier(email=email)
-        if is_platform:
-            session_org.note_call_trace(units=1)
+        result = _appel(client.email_verifier, is_platform, email=email)
         return result

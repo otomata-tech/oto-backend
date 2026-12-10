@@ -50,6 +50,40 @@ def public_host() -> str:
     return hote
 
 
+def files_base_url() -> Optional[str]:
+    """La base sous laquelle CETTE instance sert elle-même les liens de fichiers signés
+    (`OTO_MCP_FILES_BASE_URL`, `liens_fichiers.py`), sans barre finale — ou `None` :
+    variable absente ou vide, chaque lien reste l'URL présignée du stockage objet.
+
+    Une valeur posée mais inutilisable (sans schéma http(s) ni hôte) LÈVE, au premier
+    lien fabriqué : se replier en silence sur l'hôte du stockage rendrait des liens
+    qu'un bac à sable filtré ne joint pas, sans que rien ne dise pourquoi."""
+    brut = (os.environ.get("OTO_MCP_FILES_BASE_URL") or "").strip()
+    if not brut:
+        return None
+    morceaux = urlparse(brut)
+    # Un ORIGINE seule : un chemin (`https://hôte/prefixe`) ferait des liens que la route
+    # (`/api/files/…`) ne sert pas sans réécriture au proxy, et que le journal ne
+    # masquerait plus (les segments secrets se comptent depuis la racine du chemin).
+    if (morceaux.scheme not in ("http", "https") or not morceaux.hostname
+            or morceaux.username is not None or morceaux.password is not None
+            or morceaux.path.strip("/") or morceaux.params or morceaux.query
+            or morceaux.fragment):
+        raise RuntimeError(
+            f"OTO_MCP_FILES_BASE_URL n'est pas une origine ({brut!r}) : attendu "
+            "https://fichiers.exemple.tld, schéma compris, sans identifiants ni chemin.")
+    # Un lien porte son accès (le jeton) dans son chemin : en `http`, il passerait en
+    # clair sur le réseau. `http` ne se dit que d'un poste de développement.
+    if morceaux.scheme == "http" and morceaux.hostname not in _HOTES_LOCAUX:
+        raise RuntimeError(
+            f"OTO_MCP_FILES_BASE_URL en http hors du poste local ({brut!r}) : un lien "
+            "porteur passerait en clair ; attendu https://.")
+    return brut.rstrip("/")
+
+
+_HOTES_LOCAUX = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
 def project_domain() -> str:
     """Domaine racine des endpoints de PROJET publiés — `<slug>.mcp.<D>` (annuaire, mode
     anonymous) et `<slug>.share.<D>` (partage navigable, mode secret). **PROD = `oto.cx`,
@@ -147,7 +181,7 @@ def est_la_production() -> bool:
             "impossible de dire si ce process est la production : OTO_ENV est absente. "
             f"Pose-la ({PROD!r} ou {PREPROD!r}) sur cette instance, ou éteins les boucles "
             "qui agissent sur un tiers (OTO_SCHEDULER_ENABLED=0, "
-            "OTO_BILLING_RUNNER_ENABLED=0, OTO_TRANSCRIPTION_WORKER_ENABLED=0, "
+            "OTO_TRANSCRIPTION_WORKER_ENABLED=0, "
             "OTO_JEV_JOBS_WORKER_ENABLED=0).")
     sentry = os.environ.get("OTO_SENTRY_ENV", "").strip().lower()
     if sentry and (sentry == "production") != (origine == PROD):

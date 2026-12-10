@@ -75,6 +75,13 @@ def base(live, pg_module_dsn):
             "INSERT INTO grants (resource_id, grantor_kind, grantor_id, grantee_kind, "
             "grantee_id, parent_id) VALUES ('1', 'org', %s, 'user', %s, %s) RETURNING id",
             (str(b["org"]), b["alice"], racine)).fetchone()["id"]
+        # Une lecture sensible dans l'org effacée, et sa durée de conservation : la preuve
+        # reste (`disposition.EXCEPTIONS`), seule sa purge datée la retire.
+        c.execute("INSERT INTO lectures_sensibles (org_id, utilisateur_id, outil, connecteur, "
+                  "nature, patient, call_uid) VALUES (%s, %s, 'fictif_dossier', 'fictif', "
+                  "'visits', %s, 'c')", (a["org"], a["bob"], f"p-{A}"))
+        c.execute("INSERT INTO lectures_sensibles_conservation (org_id, jours, pose_par) "
+                  "VALUES (%s, 365, %s)", (a["org"], f"plateforme {A}"))
         avant_b = _marquees(c, B)
         yield {"dsn": pg_module_dsn, A: a, B: b, "carol": carol, "avant_b": avant_b,
                "derive": derive}
@@ -171,15 +178,15 @@ def test_la_repetition_ne_laisse_aucune_trace(base):
         assert _marquees(c, A) == avant
 
 
-def test_un_abonnement_qui_preleve_refuse(base):
+def test_un_abonnement_ne_retient_plus_l_effacement(base):
+    """Le cœur ne connaît ni plan ni paiement : résilier est l'affaire du back de
+    l'exploitant. Une ligne d'abonnement, même « active », ne refuse rien."""
     with _conn(base) as c:
         o = org(c, f"payante {A}", base[A]["tenant"])
         membre(c, o, f"payeur-{A}")
         c.execute("INSERT INTO org_subscriptions (org_id, plan, status) VALUES (%s, 'pro', "
                   "'active')", (o,))
-        with pytest.raises(EffacementRefuse) as e:
-            figer(c, o)
-    assert e.value.code == "subscription_active"
+        assert figer(c, o).org_id == o
 
 
 def test_un_compte_d_operateur_qui_partirait_refuse(base):
@@ -209,6 +216,9 @@ def test_la_purge_efface_l_org_et_rien_d_autre(base):
         # La preuve d'acceptation de bob reste, sous son seul identifiant (qui porte le
         # marqueur), sans IP ni navigateur (`test_l_acceptation_legale_reste…`).
         assert reste.pop("legal_acceptance_events") == 1
+        # Le journal des lectures sensibles et sa durée restent, entiers (#2029).
+        assert reste.pop("lectures_sensibles") == 1
+        assert reste.pop("lectures_sensibles_conservation") == 1
         # Ce qui est à alice, qui garde son compte : sa fiche, son ex-org perso, son projet
         # personnel, son droit « partout », son statut d'admin de tenant — et le tenant.
         attendu = {"users", "orgs", "projects", "org_entitlements", "tenant_admins",

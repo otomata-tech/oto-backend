@@ -140,7 +140,10 @@ CREATE TABLE IF NOT EXISTS docs (
     -- explicite. Base existante : révision `20261024_0900_docs_archivage`.
     archived_at TIMESTAMPTZ,
     verified_at TIMESTAMPTZ,
-    verified_by TEXT
+    verified_by TEXT,
+    -- La personne à qui s'adresser au sujet de la page (`db/responsables.py`) : un NOM,
+    -- pas un droit. NULL = son auteur (`created_by`), lu comme tel.
+    owner_sub TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_docs_project ON docs(project_id);
 CREATE INDEX IF NOT EXISTS idx_docs_parent ON docs(parent_id);
@@ -295,4 +298,50 @@ CREATE TABLE IF NOT EXISTS project_file_texts (
 -- qu'elle sert (barreau suivant), jamais « par symétrie » avec les autres sources.
 CREATE INDEX IF NOT EXISTS idx_project_file_texts_retry
     ON project_file_texts(file_id) WHERE status = 'failed';
+"""
+
+
+# Les dépôts de gros fichiers OUVERTS (`large_uploads`), une ligne par dépôt : posée sous
+# le verrou de l'org avant d'ouvrir le dépôt au stockage, retirée à la clôture (avec la
+# ligne du fichier), à l'abandon, ou passée la vie d'un dépôt (`fichiers_echus`). Le
+# plafond de dépôts ouverts d'une org se compte ICI, jamais sur la liste du stockage.
+# `perimetre` = la clé du verrou (`org:<id>`, ou `project:<id>` pour un projet sans org).
+GROS_DEPOTS_OUVERTS = """
+CREATE TABLE IF NOT EXISTS large_upload_slots (
+    id BIGSERIAL PRIMARY KEY,
+    project_id BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    perimetre TEXT NOT NULL,
+    s3_key TEXT NOT NULL UNIQUE,
+    opened_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS idx_large_upload_slots_perimetre
+    ON large_upload_slots (perimetre, opened_at);
+"""
+
+# commentaires des personnes sur une page de mémoire
+COMMENTAIRES = """
+-- COMMENTAIRES d'une page (doc) : ce que les personnes qui la lisent en disent, à côté
+-- de son texte (`docs/commentaires-de-procedure.md` §Pages de mémoire). Même forme que
+-- `procedure_comments`, sans `version` (une page n'a pas de numéro de version). Ce
+-- n'est PAS une écriture de la page : ni révision, ni `updated_at`.
+-- FK vers la PAGE, en cascade : une page supprimée emporte ses commentaires.
+-- `deleted_at` : retrait doux, l'index des lectures est donc PARTIEL ; l'index sur
+-- `auteur_sub` sert la fusion de comptes (`migrate_sub` repointe la colonne).
+CREATE TABLE IF NOT EXISTS doc_comments (
+    id BIGSERIAL PRIMARY KEY,
+    doc_id BIGINT NOT NULL REFERENCES docs(id) ON DELETE CASCADE,
+    parent_id BIGINT REFERENCES doc_comments(id) ON DELETE CASCADE,
+    quote TEXT,
+    quote_prefix TEXT,
+    auteur_sub TEXT,
+    body TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    deleted_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_doc_comments_page
+    ON doc_comments (doc_id, id) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_doc_comments_parent
+    ON doc_comments (parent_id) WHERE parent_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_doc_comments_auteur
+    ON doc_comments (auteur_sub);
 """

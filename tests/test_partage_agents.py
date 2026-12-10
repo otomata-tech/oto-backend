@@ -155,29 +155,23 @@ def test_chaque_agent_servi_dit_qui_le_voit(org):
         "org": "editor", "people": 2}
 
 
-# ── naître : privé, sauf le réglage de l'org (`partage_par_defaut`) ───────────
+# ── naître : privé, toujours ─────────────────────────────────────────────────
 
 @pytest.fixture
 def creation(org, monkeypatch):
-    """Une création : la procédure se lit, rien ne tourne déjà dessus ; le réglage de
-    l'org est `org["reglage"]` (la valeur STOCKÉE), et chaque partage posé garde son
-    `granted_by`."""
+    """Une création : la procédure se lit, rien ne tourne déjà dessus, et chaque partage
+    posé est relevé. Le réglage de l'org n'est pas lu : un agent n'a pas de partage par
+    défaut (01/12/2026)."""
     db = RT.db
     org["partages"].clear()
-    org["reglage"] = None
-    org["auteurs"] = {}
     org["cree"] = False
     monkeypatch.setattr(db, "partage_par_defaut_stocke",
-                        lambda o: org["reglage"] if o == ORG else None)
-    monkeypatch.setattr(db, "preset_agent_partage", lambda sub, org: False)
+                        lambda o: pytest.fail("un agent ne lit pas le partage par défaut"))
     monkeypatch.setattr(db, "triggers_for_procedure", lambda o, p: [])
     monkeypatch.setattr(db, "create_trigger", lambda o, sub, **k: org.update(cree=True) or {
         "id": 7, "org_id": o, "sub": sub, **k})
-
-    def _grant(kind, rid, ptype, pid, role=None, granted_by=None, **k):
-        org["partages"][(ptype, pid)] = role
-        org["auteurs"][(ptype, pid)] = granted_by
-    monkeypatch.setattr(ownership, "grant", _grant)
+    monkeypatch.setattr(ownership, "grant", lambda kind, rid, ptype, pid, role=None, **k:
+                        org["partages"].__setitem__((ptype, pid), role))
     return org
 
 
@@ -191,87 +185,71 @@ def _creer(monkeypatch, **kw):
                   tools=["a"], model="claude-sonnet-5", **kw)["trigger"]
 
 
-def test_sans_reglage_un_agent_nait_prive(creation, monkeypatch):
+def test_un_agent_nait_prive_et_rien_ne_l_ouvre_d_office(creation, monkeypatch):
+    """Partager un agent, c'est laisser d'autres agir avec les connecteurs de son
+    propriétaire : seul un geste nommé le fait (`op=share`), jamais un réglage."""
     t = _creer(monkeypatch)
-    assert creation["partages"] == {}, "le code ne partage jamais d'office un objet neuf"
+    assert creation["cree"] is True
+    assert creation["partages"] == {}, "le code ne partage jamais d'office un agent neuf"
     assert t["visibility"] == {"org": None, "people": 0}
-    creation["reglage"] = {}
-    _creer(monkeypatch, private=False)
-    assert creation["partages"] == {}, "`private=false` n'ouvre pas au-delà du réglage"
-
-
-def test_en_lecture_l_org_voit_l_agent_sans_pouvoir_le_modifier(creation, monkeypatch):
-    creation["reglage"] = {"agent": "lecture"}
-    t = _creer(monkeypatch)
-    assert creation["partages"] == {("org", str(ORG)): "viewer"}
-    assert creation["auteurs"] == {("org", str(ORG)): RT.db.MARQUE_PARTAGE_PAR_DEFAUT}, (
-        "le partage né du réglage est MARQUÉ : il se retire sans toucher aux autres")
-    assert t["visibility"] == {"org": "viewer", "people": 0}
-    vu, = _appel(AUTRE, op="list")["triggers"]
-    assert (vu["my_access"], vu["can_edit"]) == ("viewer", False)
     e = _refus(AUTRE, op="update", trigger_id=7, label="renommé")
-    assert (e.status, e.code) == (403, "trigger_edit_forbidden")
+    assert (e.status, e.code) == (404, "trigger_not_found")
 
 
-def _preset(monkeypatch, valeur):
-    monkeypatch.setattr(RT.db, "preset_agent_partage",
-                        lambda sub, org: valeur == "shared" and org == ORG)
+@pytest.mark.parametrize("kw,geste", [
+    ({"op": "default_sharing"}, "`op=default_sharing`"),
+    ({"op": "default_sharing", "default_sharing": "shared"}, "`op=default_sharing`"),
+    ({"op": "create", "default_sharing": "private"}, "`default_sharing`"),
+    ({"op": "list", "default_sharing": "shared"}, "`default_sharing`"),
+])
+def test_le_partage_d_office_retire_est_refuse_nommement(creation, monkeypatch, kw, geste):
+    """Le préréglage personnel est retiré (01/12/2026) : refusé NOMMÉMENT, jamais accepté
+    puis ignoré — et rien n'est créé."""
+    for nom in ("famille_declaree", "exige_un_modele", "exige_un_runner", "exige_servi"):
+        monkeypatch.setattr(RT._modele, nom, lambda *a, **k: None)
+    e = _refus(PROPRIETAIRE, procedure="veille", cron="0 8 * * *", tools=["a"], **kw)
+    assert (e.status, e.code) == (410, "agent_default_sharing_removed")
+    assert geste in e.message and "op=share" in e.message
+    assert creation["cree"] is False and creation["partages"] == {}
 
 
-def test_le_preset_shared_partage_et_prete_a_la_naissance(creation, monkeypatch):
-    _preset(monkeypatch, "shared")
-    prets = []
-    monkeypatch.setattr(RT.db, "poser_pret_du_forfait",
-                        lambda i, o, sub, m: prets.append((sub, m)) or None)
-    monkeypatch.setattr(RT.runner_models, "MODELES_PERSONNELS", {"claude-sonnet-5"})
-    _creer(monkeypatch)
-    assert creation["partages"] == {("org", str(ORG)): "editor"}
-    assert creation["auteurs"] == {("org", str(ORG)): PROPRIETAIRE}, (
-        "un geste du propriétaire, pas le partage marqué d'un réglage d'admin")
-    assert prets == [(PROPRIETAIRE, "claude-sonnet-5")]
-
-
-def test_le_preset_ne_prete_rien_hors_abonnement(creation, monkeypatch):
-    _preset(monkeypatch, "shared")
-    monkeypatch.setattr(RT.db, "poser_pret_du_forfait",
-                        lambda *a: pytest.fail("rien à prêter"))
-    monkeypatch.setattr(RT.runner_models, "MODELES_PERSONNELS", set())
-    _creer(monkeypatch)
-    assert creation["partages"] == {("org", str(ORG)): "editor"}
-
-
-def test_private_l_emporte_sur_le_preset(creation, monkeypatch):
-    _preset(monkeypatch, "shared")
-    _creer(monkeypatch, private=True)
-    assert creation["partages"] == {}
-
-
-def test_le_refus_de_l_admin_l_emporte_sur_le_preset(creation, monkeypatch):
-    """Le préréglage ignoré, l'agent suit le réglage de l'org — ici, privé."""
-    _preset(monkeypatch, "shared")
-    creation["reglage"] = {"preset_agent": "refuse"}
-    _creer(monkeypatch)
-    assert creation["partages"] == {}
-
-
-def test_private_l_emporte_sur_le_reglage(creation, monkeypatch):
-    creation["reglage"] = {"agent": "lecture"}
-    t = _creer(monkeypatch, private=True)
-    assert creation["partages"] == {}
+@pytest.mark.parametrize("private", [True, False])
+def test_private_passe_sans_effet_true_comme_false(creation, monkeypatch, private):
+    """Un front envoie `private: false` à CHAQUE création : le refuser n'y créerait plus
+    aucun agent. `private` est accepté sans effet, `true` comme `false`, jusqu'à son
+    retrait (#2080) : l'agent naît privé, rien n'est partagé."""
+    t = _creer(monkeypatch, private=private)
+    assert creation["cree"] is True and creation["partages"] == {}
     assert t["visibility"] == {"org": None, "people": 0}
 
 
-@pytest.mark.parametrize("stocke", [{"agent": "ecriture"}, {"agent": "tous"},
-                                    {"tableau": "lecture"}, ["agent"], "lecture"])
-def test_un_reglage_illisible_leve_avant_toute_creation(creation, monkeypatch, stocke):
-    """Ni `aucun` ni autre chose : un réglage qu'on ne sait pas lire ne se devine pas —
-    et aucun agent n'est créé derrière le refus. `ecriture` stocké pour un agent est
-    illisible : rien ne peut l'avoir posé."""
-    creation["reglage"] = stocke
-    with pytest.raises(AuthzDenied) as e:
-        _creer(monkeypatch)
-    assert (e.value.status, e.value.code) == (409, "default_sharing_unreadable")
-    assert creation["cree"] is False and creation["partages"] == {}
+def test_le_refus_est_declare_au_contrat():
+    cap = next(c for c in RT.CAPABILITIES if c.key == "runner.triggers")
+    assert ("agent_default_sharing_removed", 410) in {(e.code, e.status) for e in cap.errors}
+
+
+# ── la face REST garde les trois champs retirés, toujours à vide ──────────────
+
+@pytest.mark.parametrize("canal,attendu", [
+    ("rest", {"default_sharing": "private", "default_sharing_refused": None,
+              "preset_applied": False}),
+    ("mcp", {}),
+])
+def test_les_champs_retires_ne_sont_servis_qu_en_rest_et_a_vide(org, canal, attendu):
+    rep = asyncio.run(RT._triggers(ResolvedCtx(sub=PROPRIETAIRE, org_id=ORG, channel=canal),
+                                   RT.TriggerInput(op="list")))
+    servis = {k: rep[k] for k in ("default_sharing", "default_sharing_refused",
+                                  "preset_applied") if k in rep}
+    assert servis == attendu
+    assert len(rep["triggers"]) == 1
+
+
+def test_le_contrat_rest_porte_toujours_les_trois_champs():
+    """Les fronts les épinglent (contrat avant déploiement) : le schéma de la réponse les
+    garde, et dit qu'ils sont vides depuis le 01/12/2026."""
+    props = RT.TriggerOut.model_json_schema()["properties"]
+    for champ in ("default_sharing", "default_sharing_refused", "preset_applied"):
+        assert "01/12/2026" in props[champ]["description"], champ
 
 
 # ── modifier ─────────────────────────────────────────────────────────────────

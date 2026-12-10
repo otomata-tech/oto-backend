@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS orgs (
     -- gagné des agents (`time_saved.py`) : `{"record": 2, …}`. NULL = les défauts.
     -- Base existante : révision `0066_orgs_time_saved_minutes`.
     time_saved_minutes JSONB,
-    -- Ce qu'un objet NEUF de l'org reçoit d'office, par type (`{"agent": "lecture"}`,
+    -- Ce qu'un objet NEUF de l'org reçoit d'office, par type (`{"app": "lecture"}`,
     -- `capabilities/orgs/partage_par_defaut.py`). NULL = rien. Base existante :
     -- révision `20261024_1101_default_sharing`.
     default_sharing JSONB,
@@ -89,9 +89,6 @@ CREATE TABLE IF NOT EXISTS org_members (
     org_role TEXT NOT NULL DEFAULT 'org_member',
     is_active BOOLEAN NOT NULL DEFAULT FALSE,
     joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    -- Ses agents neufs naissent partagés à l'org (`capabilities/preset_agents.py`).
-    -- Base existante : révision `20261031_0040_agent_preset`.
-    agent_preset_shared BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (org_id, sub)
 );
 CREATE INDEX IF NOT EXISTS idx_org_members_sub ON org_members(sub);

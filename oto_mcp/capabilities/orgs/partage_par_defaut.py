@@ -1,15 +1,19 @@
 """Le partage par défaut d'une org : ce qu'un objet NEUF reçoit d'office, par type.
 
 **Privé par défaut, toujours.** Le code ne partage jamais d'office un objet neuf : seul
-ce réglage, posé par un admin de l'org, le fait pour tous ; une personne ne le fait que
-pour SES agents (`preset_agents`). Une valeur par type d'objet,
-`{"agent": "aucun" | "lecture", "app": "aucun" | "lecture" | "ecriture"}` ; lu par
-`oto_trigger op=create` et `oto_apps op=create`. Sans réglage : `aucun` pour chaque type.
+ce réglage, posé par un admin de l'org, le fait pour tous. Une valeur par type d'objet,
+`{"app": "aucun" | "lecture" | "ecriture"}` ; lu par `oto_apps op=create`. Sans
+réglage : `aucun` pour chaque type.
 
-`preset_agent` (`permis` par défaut | `refuse`) n'est pas un type d'objet : c'est la
-porte de l'admin sur ces préréglages personnels. `refuse` interdit d'en poser un en
-`shared` et l'ignore à la création ; il ne touche à aucun agent déjà né, et un préréglage
-déjà posé reprend effet si l'admin rouvre.
+⚠️ **Un agent n'a pas de partage par défaut** (01/12/2026) : ce qui se partage, ce sont
+les connecteurs de quelqu'un, et partager un agent, c'est laisser d'autres agir avec les
+siens. Aucun réglage, ni d'org ni personnel, ne le partage à sa naissance : il naît
+privé, et son propriétaire le partage nommément (`oto_trigger op=share`). Poser la clé
+`agent` (ou `preset_agent`) est refusé nommément (`agent_default_sharing_removed`) ; une
+telle clé encore stockée est ignorée à la lecture, et la révision
+`20261201_1720_agents_sans_office` les retire. Les partages qu'un réglage avait posés
+d'office restent tels quels, en écriture et marqués (décision du 03/12/2026) : leur sort
+se règle avec celui du réglage.
 
 Une app accepte `ecriture` : elle n'a pas d'identité à elle — chaque geste d'une app
 ouverte agit au nom de son LECTEUR, borné par les droits de son AUTEUR (le dernier à
@@ -19,50 +23,35 @@ boutons (View ; un geste exige Use, `contributor`). C'est le sens du mot — « 
 et celui du défaut : privé, puis le moins qui serve. Ouvrir les boutons à l'org est un
 partage Use nommé (`oto_resource_v2 op=share role=contributor`), ou `ecriture`.
 
-⚠️ **`ecriture` est REFUSÉ pour un agent** (`default_sharing_write_unsupported`). Un agent
-tourne sous l'identité de son propriétaire à chaque run d'horloge ou de webhook
-(`runner_tick` et `runner_hook` enfilent avec `sub=t["sub"]`) : un membre qui le modifie
-ferait exécuter SES consignes avec les connexions personnelles du propriétaire au
-prochain run, sans personne qui « lance ». Seul `oto_trigger op=run` tourne sous celui
-qui lance (`sub=ctx.sub`). Tant qu'un run planifié n'a pas d'autre identité que le
-propriétaire, une écriture accordée d'office à toute l'org confierait son identité sans
-qu'il l'ait voulu — le partage en écriture reste un geste nommé (`op=share`).
-
 **Une valeur stockée illisible LÈVE** (`default_sharing_unreadable`) : un réglage qu'on ne
 sait pas lire n'est ni `aucun` ni autre chose — le deviner ouvrirait ou fermerait en
 silence. L'admin le repose.
 
 Le partage né du réglage est MARQUÉ (`db.MARQUE_PARTAGE_PAR_DEFAUT` en `granted_by`) : il
-se retire sans toucher aux partages faits à la main. Il ne prête jamais un forfait
-personnel : prêter est un geste du TITULAIRE (nommer un éditeur, `oto_trigger op=lend`
-pour une équipe ou l'org, ou son propre préréglage, `preset_agents`, consenti une fois
-pour ses agents à venir), et `db._forfait_prete` ne lit que les partages posés par le
-propriétaire. Aucun réglage d'admin ne partage en écriture ni ne prête un forfait à sa
-place.
+se retire sans toucher aux partages faits à la main.
 
 MCP seul, par la console `oto_org_settings domain=partage_par_defaut` (`org_console.py`) :
-`get` membre (l'admin de l'org y lit aussi qui a posé `shared`), `set` admin de l'org.
+`get` membre, `set` admin de l'org.
 """
 from __future__ import annotations
 
 from typing import Optional
 
 from ... import db
+from .. import _acces_agent
 from .._types import AuthzDenied
 
 AUCUN, LECTURE, ECRITURE = "aucun", "lecture", "ecriture"
-VALEURS = (AUCUN, LECTURE, ECRITURE)
-PRESET, PERMIS, REFUSE = "preset_agent", "permis", "refuse"
 
-#: Par clé du réglage : les valeurs qu'elle accepte. `ecriture` est une valeur CONNUE du
-#: réglage, refusée pour un agent (tête de module) — d'où un refus nommé, pas
-#: « valeur inconnue ».
-TYPES: dict[str, tuple[str, ...]] = {"agent": (AUCUN, LECTURE),
-                                     "app": (AUCUN, LECTURE, ECRITURE),
-                                     PRESET: (PERMIS, REFUSE)}
+#: Par type d'objet : les valeurs qu'il accepte.
+TYPES: dict[str, tuple[str, ...]] = {"app": (AUCUN, LECTURE, ECRITURE)}
 
-#: Ce que vaut une clé non posée. Égale à son défaut, elle ne se stocke pas.
-DEFAUTS: dict[str, str] = {"agent": AUCUN, "app": AUCUN, PRESET: PERMIS}
+#: Les clés d'agent retirées le 01/12/2026 : les poser est refusé NOMMÉMENT
+#: (`agent_default_sharing_removed`), pas comme un type inconnu.
+RETIRES = ("agent", "preset_agent")
+
+#: Ce que vaut un type non posé. Égal à son défaut, il ne se stocke pas.
+DEFAUTS: dict[str, str] = {"app": AUCUN}
 
 #: Le rôle du partage posé à la naissance, par valeur.
 ROLES = {LECTURE: "viewer", ECRITURE: "editor"}
@@ -78,7 +67,8 @@ def _illisible(org_id: int, stocke) -> AuthzDenied:
 
 def lire(org_id: int) -> dict[str, str]:
     """Le réglage de l'org, une valeur par clé connue (`DEFAUTS` quand rien n'est posé).
-    Lève `default_sharing_unreadable` sur une valeur stockée qu'on ne sait pas lire."""
+    Ignore les clés d'agent retirées (`RETIRES`) ; lève `default_sharing_unreadable` sur
+    toute autre valeur stockée qu'on ne sait pas lire."""
     stocke = db.partage_par_defaut_stocke(org_id)
     reglage = dict(DEFAUTS)
     if stocke is None:
@@ -86,6 +76,11 @@ def lire(org_id: int) -> dict[str, str]:
     if not isinstance(stocke, dict):
         raise _illisible(org_id, stocke)
     for t, v in stocke.items():
+        # Une clé d'agent retirée encore stockée (l'ancien code a pu la reposer entre la
+        # révision et la montée) ne règle plus rien : ignorée, jamais un refus qui
+        # bloquerait l'org. Le prochain `poser` la fait disparaître.
+        if t in RETIRES:
+            continue
         if t not in TYPES or v not in TYPES[t]:
             raise _illisible(org_id, stocke)
         reglage[t] = v
@@ -105,17 +100,14 @@ def poser(org_id: int, partage: Optional[dict]) -> dict[str, str]:
                           "`partage` requis pour set : {type: valeur}, "
                           f"types : {', '.join(TYPES)}.")
     for t, v in partage.items():
+        if t in RETIRES:
+            raise AuthzDenied(410, "agent_default_sharing_removed",
+                              _acces_agent.motif_partage_d_office(
+                                  f"La clé `{t}` du partage par défaut"))
         if t not in TYPES:
             raise AuthzDenied(400, "unknown_type",
                               f"Type inconnu : {t} — connus : {', '.join(TYPES)}. "
                               "Rien n'a été modifié.")
-        if t == "agent" and v == ECRITURE:
-            raise AuthzDenied(
-                400, "default_sharing_write_unsupported",
-                "Un agent ne naît pas partagé en écriture : à chaque run planifié, il "
-                "tourne sous l'identité de son propriétaire, et un membre qui le modifie "
-                "agirait avec ses connexions. Partage en écriture un agent nommément "
-                "(`oto_trigger op=share`). Rien n'a été modifié.")
         if v not in TYPES[t]:
             raise AuthzDenied(400, "invalid_default_sharing",
                               f"`{t}` vaut {' | '.join(TYPES[t])} (reçu {v!r}). "

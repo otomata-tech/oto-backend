@@ -69,7 +69,7 @@ def bac():
 def stockage(monkeypatch):
     poses = {}
 
-    def _poser(prefixe, proprietaire, contenu, mime, nom, *, max_bytes=None):
+    def _poser(prefixe, proprietaire, contenu, mime, nom, *, max_bytes=None, servi=None):
         cle = f"{prefixe}/{proprietaire}/{nom}"
         poses[cle] = contenu
         return cle

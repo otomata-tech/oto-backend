@@ -26,3 +26,13 @@ def test_la_moitie_secrete_d_un_credential_d_annuaire_est_un_secret():
     assert env_secrets.est_secret("OTO_MCP_LOGTO_M2M_SECRET")
     assert not env_secrets.est_secret("OTO_MCP_LOGTO_M2M_ID")
     assert not env_secrets.est_secret("OTO_ENV")
+
+
+def test_un_secret_conditionnel_est_un_secret_facultatif_de_l_inventaire():
+    for secret, declencheur in env_secrets.REQUIS_SI.items():
+        assert secret in env_secrets.SECRETS and secret not in env_secrets.secrets_requis()
+        assert inv.par_nom()[secret].classe is inv.Classe.REGLAGE
+        assert declencheur in inv.par_nom() and not env_secrets.est_secret(declencheur)
+    assert env_secrets.secrets_conditionnels({"OTO_FERME_URL": "http://x"}) == ("OTO_FERME_TOKEN",)
+    assert env_secrets.secrets_conditionnels({"OTO_FERME_URL": ""}) == ()
+    assert env_secrets.secrets_conditionnels({}) == ()

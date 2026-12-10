@@ -157,6 +157,12 @@ def _pipecorn_company(res, inputs):
     }, ("name",))
 
 
+def _pipecorn_opened() -> bool:
+    """The instance opened the company lookup on its shared Pipecorn key (`platform.ops`)."""
+    from ..tools import pipecorn_shared
+    return pipecorn_shared.served("pipecorn", "company")
+
+
 def _theirstack_company(res, inputs):
     for rec in (_get(res, "data") or [])[:3]:
         if isinstance(rec, dict) and _same_company(inputs, rec.get("name"),
@@ -248,6 +254,20 @@ def _one_row(key: str, label: str, cost: str, *variants: Step, explains: str,
 
 
 COMPANY_STEPS: tuple[Step, ...] = (
+    # First in the table: the first PAID record tried — the free and own-key steps still
+    # run ahead of a shared key (`ordre._plan`). A synchronous lookup outside the units
+    # budget: on a shared key only where the instance opens it (`platform.ops`,
+    # `tools/pipecorn_shared.py`), its credits traced on its call.
+    Step("pipecorn", "pipecorn", (("domain",), ("company_name",)),
+         lambda i: ({"op": "company", "domain": i["domain"]} if i.get("domain")
+                    else {"op": "company", "company_name": i["company_name"]}),
+         _pipecorn_company,
+         "1 Pipecorn credit per company found, nothing on a miss",
+         asks="company", own_key_only=True, shared_serves=_pipecorn_opened,
+         bounded_by_deadline=True,
+         explains=(
+             "Pipecorn's company record — industry, headcount and its growth, size band, "
+             "headquarters, LinkedIn page; billed only when a company is found.")),
     _one_row(
         "fr", "French registry", "free (French open data)",
         Step("fr_siren", "fr_get", (("siren",),),
@@ -262,7 +282,8 @@ COMPANY_STEPS: tuple[Step, ...] = (
             "The French company registry — legal name, SIREN, address, NAF code, size "
             "band; free, France only."),
     ),
-    # Ahead of every paid record: it bills no credits (one call of the key's quota).
+    # Ahead of every paid record but Pipecorn's: it bills no credits (one call of the key's
+    # quota); on the caller's own lemlist key, the default order puts it ahead of all.
     Step("lemlist", "lemlist_database", (("domain",),),
          _lemlist_company_args, _lemlist_company,
          "free search (no lemlist credits; one call of the key's search quota)",
@@ -276,17 +297,6 @@ COMPANY_STEPS: tuple[Step, ...] = (
          explains=(
              "LinkedIn-sourced company profile — industry, headcount, revenue range, "
              "phone.")),
-    # The caller's own Pipecorn key only: a synchronous lookup is outside the units
-    # budget, the shared key does not serve it (`tools/pipecorn.py`).
-    Step("pipecorn", "pipecorn", (("domain",), ("company_name",)),
-         lambda i: ({"op": "company", "domain": i["domain"]} if i.get("domain")
-                    else {"op": "company", "company_name": i["company_name"]}),
-         _pipecorn_company,
-         "1 Pipecorn credit per company found, nothing on a miss (own key only)",
-         asks="company", own_key_only=True, bounded_by_deadline=True,
-         explains=(
-             "Pipecorn's company record — industry, headcount and its growth, size band, "
-             "headquarters, LinkedIn page. Your own Pipecorn key only.")),
     Step("apollo", "apollo_enrich_organization", (("domain",),),
          lambda i: {"domain": i["domain"]}, _apollo_company, "1 Apollo credit",
          explains=(

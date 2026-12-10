@@ -194,8 +194,7 @@ def test_le_document_derive_sert_les_memes_routes_que_le_serveur(monkeypatch):
     source du montage. Une route écrite à la main (hors capacité) et une route de
     sous-domaine de projet y figurent : sans elles, un consommateur qui les appelle
     rougirait pour une route pourtant servie (mesuré le 25/09 : 43 « disparues »)."""
-    monkeypatch.setenv("OTO_BILLING_ENABLED", "1")
     from oto_mcp import openapi, server
     chemins = openapi.build(server.routes_rest(object()))["paths"]
-    for attendu in ("/api/public/mcp-projects", "/api/billing/webhook", "/api/me/billing"):
+    for attendu in ("/api/public/mcp-projects", "/api/logto/webhook", "/api/me"):
         assert attendu in chemins, attendu

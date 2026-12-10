@@ -180,6 +180,8 @@ FREE_TIER_OTHERS = ("serper", "hunter", "reddit", "sirene", "kaspr",
 
 # Vague 2 (23/08) : chaînés SANS toucher leur flag — arêtes semées au boot, révocation
 # vraie, metering d'arête ; un appelant sans arête retombe sur le chemin ouvert.
+# `hunter` en est sorti le 29/11/2026 et y est revenu le 30/11 : la clé commune Hunter
+# est un choix d'instance (présence d'une clé plateforme dans son coffre), pas du produit.
 WAVE2 = ("serper", "hunter", "apollo", "serpapi", "kaspr", "reddit")
 
 # Jamais chaînés, et pourquoi : unipile (mode plateforme gouverné par option comp +

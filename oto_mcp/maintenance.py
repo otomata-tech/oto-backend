@@ -40,6 +40,8 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                           ses jours de dépense de plus de 30 jours
     oto-mcp maintenance app-files     purge des fichiers déposés dans une app depuis
                                           30 jours (l'objet d'abord, puis la ligne)
+    oto-mcp maintenance app-reads     purge du journal des lectures d'app au-delà de
+                                          180 jours (jours UTC)
     oto-mcp maintenance apify-runs    relève le coût des runs Apify de la clé plateforme
                                           que personne n'a relus, sous l'org qui les a
                                           lancés, et compare le mois à ce qu'Apify compte
@@ -94,11 +96,19 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                             la joue AVANT `migrer upgrade head`
                                             (une révision de renommage lit ces
                                             copies) — PAS un travail : voir plus bas
-    oto-mcp maintenance partages-office --dry-run|--appliquer|--retablir
-                                            les partages d'org posés d'office sur les
-                                            agents : aperçu par org (lecture seule),
-                                            passage en lecture, retour arrière — un
-                                            GESTE sur décision, PAS un travail
+    oto-mcp maintenance agents-sans-office
+                                            compte à blanc (lecture seule) : partages
+                                            d'agents posés d'office encore en écriture,
+                                            leurs agents et orgs, forfaits prêtés,
+                                            réglages d'org qui portent encore une clé
+                                            d'agent, partages en écriture sans marque —
+                                            des nombres, rejouable, PAS un travail
+    oto-mcp maintenance empreintes-2fa [--appliquer]
+                                            pose l'empreinte de double authentification
+                                            des comptes qui n'en ont pas, lue chez
+                                            Logto, sans jamais fermer de session —
+                                            À BLANC par défaut — PAS un travail : voir
+                                            plus bas
     oto-mcp maintenance key-index-rebuild   (#421 — voir plus bas, PAS dans `all`)
     oto-mcp maintenance journal-tokens      purge rétroactive des jetons écrits en
                                             clair dans le journal (#558) — À BLANC
@@ -735,6 +745,17 @@ def slack_agent_posts(*, dry_run: bool = False) -> dict:
     return {"purged": db_posts.purger()}
 
 
+def lectures_sensibles(*, dry_run: bool = False) -> dict:
+    """Purge le journal des lectures sensibles (#2029, `docs/lectures-sensibles.md`) au-delà
+    de la durée posée pour CHAQUE org, ou d'un an sans durée posée — la seule suppression
+    de ce journal en ajout seul. Timer quotidien, prod seulement : la préprod partage la
+    base."""
+    from .db import lectures_sensibles as journal
+    if dry_run:
+        return {"purgeables": journal.compter_purgeables()}
+    return {"purged": journal.purger()}
+
+
 #: Ce que l'agent intégré garde d'une conversation sans vie, et de sa dépense d'un jour.
 COPILOT_RETENTION_JOURS = 30
 
@@ -784,6 +805,19 @@ def app_files(*, dry_run: bool = False) -> dict:
         media_store.delete_by_key(r["s3_key"])
     return {"retention_days": APP_FILES_RETENTION_JOURS,
             "purged": store.delete_files(r["id"] for r in rows)}
+
+
+def app_reads(*, dry_run: bool = False) -> dict:
+    """Purge le journal des lectures d'app (`app_reads`, `docs/apps.md` § Journal des
+    lectures) au-delà de `db.apps.READS_RETENTION_DAYS` jours. La lecture du journal
+    est déjà bornée à cette fenêtre (`oto_apps op=reads`, `days` ≤ 180) : ce travail
+    retire ce qu'on ne sert plus. Une ligne par app, tableau, lecteur, accès et jour :
+    une passe quotidienne retire un jour."""
+    from .db import apps as store
+    jours = store.READS_RETENTION_DAYS
+    if dry_run:
+        return {"retention_days": jours, "purgeables": store.count_purgeable_reads(jours)}
+    return {"retention_days": jours, "purged": store.purge_reads(jours)}
 
 
 def digest_lecteurs(*, dry_run: bool = False) -> dict:
@@ -849,10 +883,12 @@ _TRAVAUX: dict[str, Callable[..., dict]] = {
     "digest-lecteurs": digest_lecteurs,
     "copilot": copilot,
     "app-files": app_files,
+    "app-reads": app_reads,
     "slack-agent-posts": slack_agent_posts,
     "apify-runs": apify_runs,
     "higgsfield-jobs": higgsfield_jobs,
     "effacements": effacements,
+    "lectures-sensibles": lectures_sensibles,
 }
 # Travaux dont l'écriture est un ACTE, pas une routine : à blanc par défaut, et
 # c'est `--apply` qui écrit. Ils ne sont dans aucun timer et jamais dans `all`.
@@ -878,7 +914,8 @@ _ACTES = ("journal-tokens", "residu-projete", "cles-plateforme-au-format")
 # qu'un travail plus long (re-projection, index) ne consomme la fenêtre du timer.
 _ALL = ("journal-jour", "retention", "revisions", "blocks", "key-indexes", "alertes-credential",
         "instagram-tokens", "unipile-fin-de-droit", "apollo-phones", "activation", "digest-lecteurs", "copilot",
-        "app-files", "slack-agent-posts", "apify-runs", "higgsfield-jobs", "effacements")
+        "app-files", "app-reads", "slack-agent-posts", "apify-runs", "higgsfield-jobs", "effacements",
+        "lectures-sensibles")
 
 
 def run(noms: list[str], *, dry_run: bool = False, strict: bool = False) -> int:
@@ -1233,50 +1270,75 @@ def apps_lecteurs_actifs(argv: list[str]) -> int:
     return LECTEURS_RESTE if lecteurs.reste(rapport) else LECTEURS_FAIT
 
 
-# Codes de sortie de `partages-office`. Pas un travail : un geste d'exploitant, jamais
-# joué par le démarrage, une révision ni le timer, dont l'issue se lit au code.
-PARTAGES_OFFICE_FAIT = 0
-PARTAGES_OFFICE_ERREUR = 2     # base injoignable, lecture ou écriture en échec (annulée)
+# Codes de sortie d'`agents-sans-office`. Pas un travail : une lecture d'exploitant, jouée
+# sur une instance avant comme après la révision, dont l'issue se lit au code.
+AGENTS_SANS_OFFICE_FAIT = 0
+AGENTS_SANS_OFFICE_ERREUR = 2   # base injoignable ou lecture en échec
 
 
-def partages_office(argv: list[str]) -> int:
-    """`oto-mcp maintenance partages-office --dry-run | --appliquer | --retablir` : les
-    partages d'org posés d'office sur les agents (`db.partages_office`). `--dry-run`
-    compte par org sans rien écrire (transaction `READ ONLY`, `statement_timeout` 15 s) ;
-    `--appliquer` les rabat en lecture ; `--retablir` défait exactement ce geste. Un des
-    trois est exigé : rien ne s'écrit par défaut."""
-    from .db import partages_office as po
+def agents_sans_office(argv: list[str]) -> int:
+    """`oto-mcp maintenance agents-sans-office` : le compte à blanc des partages d'agents
+    posés d'office encore en écriture et des réglages d'org qui portent encore une clé
+    d'agent (`db.agents_sans_office`). Lecture seule (`READ ONLY`, `statement_timeout`
+    15 s) ; imprime des nombres, jamais un identifiant ni un contenu."""
+    from .db import agents_sans_office as aso
+    argparse.ArgumentParser(
+        prog="oto-mcp maintenance agents-sans-office",
+        description=("Compte à blanc, en lecture seule, avant comme après la révision "
+                     "20261201_1720_agents_sans_office, qui ne touche aucun partage : les "
+                     "partages d'agents posés d'office encore en écriture (marque de la "
+                     "révision 0035 ou de l'ancien réglage d'org), leurs agents, leurs "
+                     "orgs, ceux dont le forfait est prêté, les réglages d'org qui portent "
+                     "encore une clé d'agent, et les partages d'agents à l'org en écriture "
+                     "sans marque (posés par le propriétaire, ou par un autre)."
+                     )).parse_args(argv)
+    logging.basicConfig(
+        level=os.environ.get("LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        compte = aso.compter_a_blanc()
+    except Exception:
+        logger.error("agents-sans-office : ERREUR — lecture en échec", exc_info=True)
+        return AGENTS_SANS_OFFICE_ERREUR
+    print(" ".join(f"{k}={compte[k]}" for k in aso.CLES_DU_COMPTE))
+    return AGENTS_SANS_OFFICE_FAIT
+
+
+# Codes de sortie d'`empreintes-2fa` — ceux d'`orphelins`. Un geste d'exploitant joué
+# une fois depuis le commit, hors `all` et hors timer.
+EMPREINTES_FAIT = 0
+EMPREINTES_ERREUR = 2  # base injoignable, écriture en échec (les empreintes déjà posées
+                       # le restent : la commande est idempotente)
+EMPREINTES_RESTE = 3   # à blanc : il y a des empreintes à poser ; dans les deux cas : un
+                       # compte dont Logto n'a pas rendu les facteurs (relancer, ou
+                       # constater qu'il n'existe plus dans l'annuaire)
+
+
+def empreintes_2fa(argv: list[str]) -> int:
+    """`oto-mcp maintenance empreintes-2fa` : pose l'empreinte de double authentification
+    des comptes qui n'en ont pas (`auth/empreintes_2fa_pose.py`), sans jamais fermer de
+    session. À blanc par défaut."""
     p = argparse.ArgumentParser(
-        prog="oto-mcp maintenance partages-office",
-        description=("Les partages d'org posés d'office sur les agents d'avant le "
-                     "02/10/2026 : aperçu par org (--dry-run, n'écrit rien), passage en "
-                     "lecture (--appliquer), retour arrière exact (--retablir)."))
-    mode = p.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--dry-run", action="store_true",
-                      help="compte par org, en lecture seule ; n'écrit rien")
-    mode.add_argument("--appliquer", action="store_true",
-                      help="rabat ces partages en lecture (viewer/read), sous sa marque")
-    mode.add_argument("--retablir", action="store_true",
-                      help="remet en écriture ce que --appliquer a rabattu")
+        prog="oto-mcp maintenance empreintes-2fa",
+        description=("Pose l'empreinte des facteurs de double authentification des "
+                     "comptes de l'annuaire primaire qui n'en ont pas encore, lue par la "
+                     "Management API de Logto. Ne ferme aucune session, n'écrase aucune "
+                     "empreinte posée. À blanc par défaut ; n'imprime que des nombres."))
+    p.add_argument("--appliquer", action="store_true",
+                   help="écrit ; sans lui, lit et compte, sans rien écrire")
     args = p.parse_args(argv)
     logging.basicConfig(
         level=os.environ.get("LOG_LEVEL", "INFO"),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    if args.dry_run:
-        geste, verbe = po.compter_a_blanc, "à rabattre"
-    elif args.appliquer:
-        geste, verbe = po.rabattre, "rabattus en lecture"
-    else:
-        geste, verbe = po.retablir, "remis en écriture"
+    from .auth import empreintes_2fa_pose as pose
     try:
-        compte = geste()
+        rapport = pose.poser_les_absentes(appliquer=args.appliquer)
     except Exception:
-        logger.error("partages-office : ERREUR — rien n'est écrit (transaction annulée)",
-                     exc_info=True)
-        return PARTAGES_OFFICE_ERREUR
-    print(f"partages d'org d'office {verbe} :")
-    print("\n".join(po.lignes_du_compte(compte)))
-    return PARTAGES_OFFICE_FAIT
+        logger.error("empreintes-2fa : ERREUR — les empreintes déjà posées le restent ; "
+                     "relancer à blanc pour voir ce qui reste", exc_info=True)
+        return EMPREINTES_ERREUR
+    print("\n".join(pose.lignes_du_rapport(rapport)))
+    return EMPREINTES_RESTE if pose.reste(rapport) else EMPREINTES_FAIT
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1295,8 +1357,10 @@ def main(argv: list[str] | None = None) -> int:
         return copies_du_coffre(argv[1:])
     if argv and argv[0] == "apps-lecteurs-actifs":
         return apps_lecteurs_actifs(argv[1:])
-    if argv and argv[0] == "partages-office":
-        return partages_office(argv[1:])
+    if argv and argv[0] == "agents-sans-office":
+        return agents_sans_office(argv[1:])
+    if argv and argv[0] == "empreintes-2fa":
+        return empreintes_2fa(argv[1:])
     p = argparse.ArgumentParser(
         prog="oto-mcp maintenance",
         description="Les travaux de maintenance du backend (ADR 0065, lot 0).")

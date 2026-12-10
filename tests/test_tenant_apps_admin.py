@@ -5,10 +5,10 @@ anyone else ». Deux faces à tenir pour que ce soit vrai :
 
 1. **L'usage** : `google_oauth.app_for` lit le slug SUR LE SUB — figé dans
    `tests/auth/test_google_tenant_app.py` (un autre tenant, un sub nu, ne voient jamais
-   l'app de Tulina).
+   l'app de l'hôte).
 2. **La pose** (ici) : la clé de l'app est le slug DE LA ROUTE, et la route n'accepte que
    l'admin de CE tenant (ou l'opérateur). Un admin de `pilote` ne pose, ne lit, ne retire
-   rien sous `tulina`. La pose est REST seule (un secret brut ne traverse pas un outil),
+   rien sous `hote`. La pose est REST seule (un secret brut ne traverse pas un outil),
    et la réponse nomme le rappel EXACT à déclarer chez le fournisseur.
 """
 from __future__ import annotations
@@ -26,8 +26,8 @@ from oto_mcp.capabilities._types import AuthzDenied, RawCtx, ResolvedCtx
 from oto_mcp.capabilities.registry import CAPABILITIES
 
 CTX = ResolvedCtx(sub="operateur", role="super_admin")
-TULINA = "tulina"
-RAPPEL_TULINA = "https://mcp.tulina.ai/api/google/oauth/callback"
+HOTE = "hote"
+RAPPEL_HOTE = "https://mcp.hote.test/api/google/oauth/callback"
 
 
 def _cap(key: str):
@@ -37,10 +37,10 @@ def _cap(key: str):
 @pytest.fixture
 def registre(monkeypatch):
     monkeypatch.setenv("OTO_MCP_PUBLIC_URL", "https://mcp.oto.cx")
-    monkeypatch.setattr(tk.db, "tenant_exists", lambda slug: slug in (TULINA, "pilote", "oto"))
-    entree = tenancy.TenantIssuer(slug=TULINA, issuer="https://auth.tulina.ai/oidc",
-                                  jwks_uri="https://auth.tulina.ai/oidc/jwks",
-                                  hosts=("mcp.tulina.ai",))
+    monkeypatch.setattr(tk.db, "tenant_exists", lambda slug: slug in (HOTE, "pilote", "oto"))
+    entree = tenancy.TenantIssuer(slug=HOTE, issuer="https://auth.hote.test/oidc",
+                                  jwks_uri="https://auth.hote.test/oidc/jwks",
+                                  hosts=("mcp.hote.test",))
     pilote = tenancy.TenantIssuer(slug="pilote", issuer="https://auth.pilote.test/oidc",
                                   jwks_uri="https://auth.pilote.test/oidc/jwks", hosts=())
     monkeypatch.setattr(tenancy, "_INSTALLED", tenancy.IssuerRegistry(
@@ -68,17 +68,17 @@ def test_l_admin_du_tenant_passe_chez_lui_et_nulle_part_ailleurs(registre, monke
     monkeypatch.setattr(access, "current_org", lambda sub: None)
     monkeypatch.setattr(access, "get_user_role", lambda sub: "member")
     monkeypatch.setattr(_authz.db, "is_tenant_admin",
-                        lambda slug, sub: (slug, sub) == (TULINA, "tulina:admin"))
+                        lambda slug, sub: (slug, sub) == (HOTE, "hote:admin"))
     for key in ("admin.tenant_apps", "admin.tenant_app_set", "admin.tenant_app_clear"):
         rule = _cap(key).authz
-        assert rule(RawCtx(sub="tulina:admin"), SimpleNamespace(slug=TULINA)).sub == "tulina:admin"
+        assert rule(RawCtx(sub="hote:admin"), SimpleNamespace(slug=HOTE)).sub == "hote:admin"
         with pytest.raises(AuthzDenied) as e:
-            rule(RawCtx(sub="tulina:admin"), SimpleNamespace(slug="pilote"))
+            rule(RawCtx(sub="hote:admin"), SimpleNamespace(slug="pilote"))
         assert e.value.status == 403, key
         with pytest.raises(AuthzDenied):
-            rule(RawCtx(sub="tulina:membre"), SimpleNamespace(slug=TULINA))
+            rule(RawCtx(sub="hote:membre"), SimpleNamespace(slug=HOTE))
         with pytest.raises(AuthzDenied):
-            rule(RawCtx(sub="nu-sub"), SimpleNamespace(slug=TULINA))
+            rule(RawCtx(sub="nu-sub"), SimpleNamespace(slug=HOTE))
 
 
 def test_l_operateur_lit_mais_seul_le_super_admin_pose(registre, monkeypatch):
@@ -87,10 +87,10 @@ def test_l_operateur_lit_mais_seul_le_super_admin_pose(registre, monkeypatch):
     monkeypatch.setattr(access, "current_org", lambda sub: None)
     monkeypatch.setattr(access, "get_user_role", lambda sub: "admin")
     monkeypatch.setattr(_authz.db, "is_tenant_admin", lambda slug, sub: False)
-    assert _cap("admin.tenant_apps").authz(RawCtx(sub="op"), SimpleNamespace(slug=TULINA)).sub == "op"
+    assert _cap("admin.tenant_apps").authz(RawCtx(sub="op"), SimpleNamespace(slug=HOTE)).sub == "op"
     for key in ("admin.tenant_app_set", "admin.tenant_app_clear"):
         with pytest.raises(AuthzDenied) as e:
-            _cap(key).authz(RawCtx(sub="op"), SimpleNamespace(slug=TULINA))
+            _cap(key).authz(RawCtx(sub="op"), SimpleNamespace(slug=HOTE))
         assert e.value.status == 403
 
 
@@ -103,11 +103,11 @@ def test_la_pose_ecrit_sous_le_slug_de_la_route_et_nomme_le_rappel_du_tenant(
                         lambda connector, key, fields, set_by=None:
                         vu.update(connector=connector, key=key, fields=fields, set_by=set_by))
     out = tap._set_app(CTX, tap.TenantAppSetInput(
-        slug=TULINA, connector="google", client_id=" cid ", client_secret=" sec "))
-    assert vu == {"connector": "google", "key": "tenant:tulina",
+        slug=HOTE, connector="google", client_id=" cid ", client_secret=" sec "))
+    assert vu == {"connector": "google", "key": "tenant:hote",
                   "fields": {"client_id": "cid", "client_secret": "sec"}, "set_by": "operateur"}
-    assert out == {"ok": True, "slug": TULINA, "connector": "google",
-                   "callback_url": RAPPEL_TULINA}
+    assert out == {"ok": True, "slug": HOTE, "connector": "google",
+                   "callback_url": RAPPEL_HOTE}
     assert "sec" not in repr(out).replace("secret", "")
 
 
@@ -133,7 +133,7 @@ def test_un_connecteur_qui_ne_lit_pas_l_app_du_tenant_est_refuse(registre, monke
     monkeypatch.setattr(credentials_store, "set_editor_app", lambda *a, **k: ecrit.append(a))
     with pytest.raises(AuthzDenied) as e:
         tap._set_app(CTX, tap.TenantAppSetInput(
-            slug=TULINA, connector="hunter", client_id="cid", client_secret="sec"))
+            slug=HOTE, connector="hunter", client_id="cid", client_secret="sec"))
     assert e.value.status == 400 and e.value.code == "tenant_app_unsupported"
     assert ecrit == []
 
@@ -141,7 +141,7 @@ def test_un_connecteur_qui_ne_lit_pas_l_app_du_tenant_est_refuse(registre, monke
 def test_un_champ_vide_est_refuse_en_400(registre, monkeypatch):
     with pytest.raises(AuthzDenied) as e:
         tap._set_app(CTX, tap.TenantAppSetInput(
-            slug=TULINA, connector="google", client_id="cid", client_secret="  "))
+            slug=HOTE, connector="google", client_id="cid", client_secret="  "))
     assert e.value.status == 400 and e.value.code == "invalid_app"
 
 
@@ -157,18 +157,18 @@ def test_un_slug_inconnu_est_un_404(registre, monkeypatch):
 
 def test_la_liste_ne_montre_que_les_apps_du_slug_et_aucun_secret(registre, monkeypatch):
     monkeypatch.setattr(credentials_store, "list_editor_apps", lambda connector=None: [
-        {"connector": "google", "data_center": "tenant:tulina", "set_at": "2026-09-23T10:00:00+00:00"},
+        {"connector": "google", "data_center": "tenant:hote", "set_at": "2026-09-23T10:00:00+00:00"},
         {"connector": "google", "data_center": "tenant:pilote", "set_at": "2026-09-23T10:00:00+00:00"},
         {"connector": "zoho", "data_center": "eu", "set_at": "2026-09-23T10:00:00+00:00"}])
-    out = tap._list_apps(CTX, tap.TenantAppsInput(slug=TULINA))
-    assert out["slug"] == TULINA and out["host"] == "mcp.tulina.ai"
+    out = tap._list_apps(CTX, tap.TenantAppsInput(slug=HOTE))
+    assert out["slug"] == HOTE and out["host"] == "mcp.hote.test"
     assert out["apps"] == [{"connector": "google", "set_at": "2026-09-23T10:00:00+00:00",
-                            "callback_url": RAPPEL_TULINA}]
+                            "callback_url": RAPPEL_HOTE}]
     assert "google" in out["eligible"]
     assert "client" not in repr(out)
 
 
 def test_le_retrait_est_idempotent(registre, monkeypatch):
     monkeypatch.setattr(credentials_store, "clear_editor_app", lambda connector, key: False)
-    out = tap._clear_app(CTX, tap.TenantAppClearInput(slug=TULINA, connector="google"))
-    assert out == {"ok": True, "slug": TULINA, "connector": "google", "deleted": False}
+    out = tap._clear_app(CTX, tap.TenantAppClearInput(slug=HOTE, connector="google"))
+    assert out == {"ok": True, "slug": HOTE, "connector": "google", "deleted": False}

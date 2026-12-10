@@ -9,7 +9,7 @@ impossible — et rien, dans la réponse, ne dit sous quel nom il est parti.
 Règle : un seul jeton → il sert ; les deux → l'appelant nomme l'auteur, sinon
 refus ; un auteur sans son jeton → refus, jamais un repli sur l'autre. Et la
 réponse dit qui a écrit et OÙ (nom du canal, partagé avec l'extérieur ou non) —
-le 02/09, une réponse destinée à Tulina est partie sur le canal d'une autre personne.
+le 02/09, une réponse destinée à un client est partie sur le canal d'une autre personne.
 """
 import asyncio
 from unittest.mock import patch
@@ -97,7 +97,7 @@ def test_poster_tient_l_auteur_choisi_et_dit_qui_et_ou(monkeypatch):
         client = cls.return_value
         client.post_message.return_value = {"ok": True, "ts": "1.2"}
         client.channel_info.return_value = {"ok": True, "channel": {
-            "id": "C1", "name": "oto-tulina", "is_im": False, "is_ext_shared": True}}
+            "id": "C1", "name": "oto-hote", "is_im": False, "is_ext_shared": True}}
         out = _fn(m, "slack_post_message")(channel="C1", text="bonjour", author="app")
     finally:
         patcher.stop()
@@ -105,7 +105,7 @@ def test_poster_tient_l_auteur_choisi_et_dit_qui_et_ou(monkeypatch):
     # parce que son jeton existe ».
     assert cls.call_args.kwargs["default_as_user"] is False
     assert out["_author"] == "app"
-    assert out["_channel"] == {"id": "C1", "name": "oto-tulina", "is_dm": False,
+    assert out["_channel"] == {"id": "C1", "name": "oto-hote", "is_dm": False,
                                "shared_externally": True}
 
 

@@ -42,7 +42,6 @@ SECRETS: frozenset[str] = frozenset({
     "OTO_SCRUB_MODEL_KEY",
     "OTO_MAILER_SEND_BEARER",
     "OTO_TEM_SECRET_KEY",
-    "MOLLIE_API_KEY",
     "OTO_LOGTO_WEBHOOK_SIGNING_KEY",
     "OTO_SENTRY_DSN",
     "OTO_EXPORT_CLE_CIBLE",
@@ -51,6 +50,12 @@ SECRETS: frozenset[str] = frozenset({
 # Familles dynamiques dont chaque membre est un secret (la moitié `_SECRET` d'un
 # credential de management d'annuaire, `OTO_MCP_LOGTO_M2M_SECRET` pour le primaire).
 FAMILLES_SECRETES: frozenset[str] = frozenset({"credential_management_annuaire_secret"})
+
+# Secrets CONDITIONNELS : un réglage facultatif qui, posé, rend son secret indispensable.
+# Le lanceur tire le secret dès que sa variable déclencheuse est posée (non vide), sans
+# déclaration ; il ne se déclare donc jamais dans `OTO_SECRETS_OPTIONNELS`. Une instance
+# qui a sa ferme garde ainsi son jeton tel quel ; une instance sans ferme n'en tire aucun.
+REQUIS_SI: dict[str, str] = {"OTO_FERME_TOKEN": "OTO_FERME_URL"}
 
 # Secrets qui n'entrent JAMAIS dans l'environnement du serveur : la clé de la cible d'un
 # export ne vit que le temps d'une commande (`oto-mcp perimetre export`).
@@ -72,3 +77,10 @@ def secrets_requis() -> tuple[str, ...]:
     l'inventaire — ce que le lanceur tire toujours."""
     return tuple(v.nom for v in inv.NOMS_FIXES
                  if v.classe is inv.Classe.REQUISE and v.nom in SECRETS)
+
+
+def secrets_conditionnels(env) -> tuple[str, ...]:
+    """Les secrets CONDITIONNELS que cet environnement rend indispensables : ceux dont la
+    variable déclencheuse est posée (non vide), dans l'ordre de `REQUIS_SI`."""
+    return tuple(secret for secret, declencheur in REQUIS_SI.items()
+                 if env.get(declencheur))

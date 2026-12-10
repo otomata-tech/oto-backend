@@ -51,7 +51,7 @@ def _journaliser(lg, exc):
         lg.exception("Error calling tool 'serper_scrape'")
 
 
-def test_un_refus_explicite_perd_sa_trace_et_garde_son_message(journal):
+def test_un_refus_explicite_perd_sa_trace_et_s_ecrit_par_son_code(journal):
     lg, collecte = journal
     refus = McpError(ErrorData(code=INVALID_REQUEST,
                                message="Scrape impossible : cette page n'existe pas"))
@@ -60,7 +60,8 @@ def test_un_refus_explicite_perd_sa_trace_et_garde_son_message(journal):
 
     (r,) = collecte.records
     assert r.exc_info is None and r.levelno == logging.INFO
-    assert "Scrape impossible : cette page n'existe pas" in r.getMessage()
+    assert "refus : INVALID_REQUEST" in r.getMessage()
+    assert "Scrape impossible" not in r.getMessage()   # rédigé par l'outil : au client seul
 
 
 def test_une_panne_habillee_en_refus_garde_son_nom_sur_la_ligne(journal):
@@ -76,7 +77,22 @@ def test_une_panne_habillee_en_refus_garde_son_nom_sur_la_ligne(journal):
 
     (r,) = collecte.records
     assert r.exc_info is None and r.levelno == logging.INFO
-    assert "refus : SIREN introuvable — cause : KeyError('siren')" in r.getMessage()
+    assert "refus : INVALID_PARAMS — cause : KeyError" in r.getMessage()
+    assert "siren" not in r.getMessage().lower()
+
+
+def test_une_panne_enveloppee_ne_laisse_pas_son_message(journal):
+    """Une panne amont ou SQL relevée en refus : ni son message ni celui du refus."""
+    lg, collecte = journal
+    try:
+        try:
+            raise RuntimeError("SENTINELLE-2067 dans la réponse amont")
+        except RuntimeError as e:
+            raise McpError(ErrorData(code=INVALID_PARAMS, message=f"échec : {e}")) from e
+    except McpError:
+        lg.exception("Error calling tool 'fr_get'")
+    (r,) = collecte.records
+    assert "SENTINELLE" not in r.getMessage() and "cause : RuntimeError" in r.getMessage()
 
 
 def test_un_refus_sans_origine_ne_nomme_aucune_cause(journal):

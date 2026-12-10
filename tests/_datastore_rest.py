@@ -44,7 +44,8 @@ def call(key: str, *, path_params: Optional[dict] = None, body=None,
          query: bytes = b"", sub: str = "u-1", no_body: bool = False,
          binding_index: int = 0,
          headers: Optional[list] = None,
-         client: Optional[tuple] = None) -> tuple[int, dict]:
+         client: Optional[tuple] = None,
+         principal: Optional[dict] = None) -> tuple[int, dict]:
     """Joue la route de la capacité `key` et rend `(code HTTP, corps décodé)`.
 
     `no_body=True` = requête SANS corps du tout (le geste de supervision du dashboard,
@@ -55,6 +56,10 @@ def call(key: str, *, path_params: Optional[dict] = None, body=None,
     pose, donc elle ne se teste qu'en passant par ici. `client` = le pair TCP
     `(hôte, port)` : sans lui, aucune adresse (les en-têtes ne se lisent que derrière
     un proxy de confiance, `client_trace.pick_ip`).
+
+    `principal` = le porteur que l'authentification publie dans le scope
+    (`api.base._publier_principal` : `{sub, token_id, token_kind}`), que l'adaptateur
+    lit pour le geste et le porteur REST.
     """
     capability = cap(key)
     binding = capability.rest_bindings()[binding_index]
@@ -75,6 +80,9 @@ def call(key: str, *, path_params: Optional[dict] = None, body=None,
         # `**kw` : l'adaptateur passe `allow_api_token=False` sur les bindings réservés
         # à une session interactive (gestion des jetons). Le stub l'accepte sans
         # l'appliquer — c'est `test_api_tokens_capability.py` qui vérifie qu'il PART.
+        if principal is not None:
+            from oto_mcp.api import base as api_base
+            _req.scope[api_base.CLE_PRINCIPAL] = principal
         return sub, None
 
     handler = _rest_adapter._make_handler(capability, binding, None, _auth,

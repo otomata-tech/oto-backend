@@ -228,12 +228,14 @@ demandée) à l'échéance de sa réservation (`credits_echeances`) : d'où la r
   seulement) → lemlist → dropcontact → fullenrich. Pas d'AI Ark. En tête de la table, mais
   l'ordre par défaut reste trié (propres clés d'abord, `ordre._plan`) : sur la clé
   partagée, pipecorn passe derrière une clé Kaspr ou Lusha de l'appelant.
-- **Société** : `fr` (le registre français, UNE ligne à deux entrées : `fr_get` par SIREN,
-  sinon `fr_search` par nom, France seulement, gratuit) → lemlist (`lemlist_database
-  op=companies`, par `currentCompanyWebsiteUrl` ; voir « La base de lemlist ») → aiark
-  (`linkedin_aiark_search op=companies`, domaine ou nom) → pipecorn (`op=company`, domaine,
-  sinon nom vérifié contre la société demandée ; clé de l'appelant seulement) → apollo
-  (domaine) → theirstack
+- **Société** : pipecorn (`op=company`, domaine, sinon nom vérifié contre la société
+  demandée ; EN TÊTE de la table, donc la première fiche payée — le tri par défaut garde
+  devant lui le registre gratuit et les propres clés de l'appelant ; sur une clé partagée
+  seulement si l'instance l'ouvre, voir « Pipecorn sur la clé partagée ») → `fr` (le
+  registre français, UNE ligne à deux entrées : `fr_get` par SIREN, sinon `fr_search` par
+  nom, France seulement, gratuit) → lemlist (`lemlist_database op=companies`, par
+  `currentCompanyWebsiteUrl` ; voir « La base de lemlist ») → aiark
+  (`linkedin_aiark_search op=companies`, domaine ou nom) → apollo (domaine) → theirstack
   (domaine) → cognism (domaine ou nom).
 - **Personne** : linkedin (`linkedin_unipile_profile`, le compte LinkedIn connecté de
   l'appelant, gratuit) → `lemlist_db` (`lemlist_database op=people`, par
@@ -247,10 +249,15 @@ demandée) à l'échéance de sa réservation (`credits_echeances`) : d'où la r
   société Forager, Cognism, Lusha, Unipile, le profil LinkedIn brut de lemlist, le domaine
   d'une société AI Ark. À confirmer sur une réponse réelle avant de s'y fier — et à figer
   alors par un test de son extraction.
-- **Pipecorn hors de la clé partagée** (personne, société, technologies) : une recherche
-  synchrone n'entre pas au budget d'unités (`access/credits.py` : une fonction par outil,
-  et un règlement synchrone lit la quantité dans la réponse, que Pipecorn ne donne pas) —
-  l'étape est `own_key_only`, sautée sans appel sur une clé partagée. Son appel est
+- **Pipecorn sur la clé partagée** (personne, société, technologies) : une recherche
+  synchrone n'entre pas au budget d'unités (aucune réponse de Pipecorn ne dit ce qu'elle a
+  coûté : rien ne réglerait une réservation ; `credits.declarer(quand=…)` n'y met que la
+  recherche de contact) — l'étape est `own_key_only`, sautée sans appel sur une clé
+  partagée, SAUF ce que l'instance ouvre par son réglage `platform.ops` de `pipecorn`
+  (`tools/pipecorn_shared.py`, `Step.shared_serves`) : la société (`pipecorn:company`)
+  et les recherches de personnes (`pipecorn:people`). Ouverte, la société se résout avec
+  les contrôles d'usage (équité par org, quota, blocages de dépense) et trace ses
+  crédits Pipecorn sur son appel, que le service de facturation règle. Son appel est
   borné au temps qui reste dans le budget de la cascade (`Step.bounded_by_deadline` :
   `timeout_s` posé juste avant l'appel, au plus 60 s ; moins de 3 s restantes → `skipped`
   `time_budget`, sans appel), le mode tableau compris ; sans réponse à temps, refus nommé
@@ -329,6 +336,19 @@ retrouvé les pages que les fournisseurs de données n'avaient pas, pour quelque
 
 ## Les gens d'une société (`waterfall_people`)
 
+**Pipecorn en tête** : sa base de personnes (`pipecorn op=people`, `live: false` — jamais une
+session LinkedIn) ne coûte aucun crédit et nomme les gens en entier, à la page LinkedIn de la
+société. Une recherche puise dans les limites d'extraction du plan de la clé : l'étape est
+`quota_only`, comme la base de lemlist — en tête sur la propre clé Pipecorn de l'appelant,
+derrière ses propres clés sur une clé partagée (`ordre._plan`), jamais comptée dans
+`max_paid_steps`. Elle exige `company_linkedin_url` (Pipecorn
+ne prend pas de domaine : sans la page, sautée — `waterfall_company` la rend) et un filtre
+de personnes au moins : les `roles` comme filtre de titre (non re-filtrés ici, la leçon de
+lemlist), sinon toutes ses séniorités. Asynchrone : soumise, relevée par
+`pipecorn op=people_result` à la cadence de Pipecorn (`PIPECORN_POLL`), toujours en cours
+→ la cascade continue (`falls_through`). Sur une clé partagée, seulement si l'instance
+l'ouvre (`platform.ops`), et au plus `SHARED_LIMIT_MAX` personnes par recherche.
+
 ⚠️ **Des noms masqués ne stoppent pas la cascade** (`Step.weak`) : la recherche d'Apollo
 est gratuite mais rend des noms de famille masqués ; elle est gardée comme REPLI, la
 cascade continue (google → aiark → employés LinkedIn), et ce repli n'est rendu que si rien
@@ -337,7 +357,7 @@ de mieux ne vient. Le reçu marque l'étape `weak`.
 Une société en entrée (domaine, nom, page LinkedIn), des `roles` facultatifs, une
 `limit` (≤ 25) ; la première source qui rend au moins une personne gagne. Une personne
 n'est gardée que si elle a un nom et si son titre correspond à l'un des `roles` (quand il
-y en a) : apollo (recherche gratuite ; les noms y sont masqués — on révèle par
+y en a) : pipecorn (ci-dessus) → apollo (recherche gratuite ; les noms y sont masqués — on révèle par
 `apollo_id`, JAMAIS par nom + société, qui facturerait une fiche vide) → lemlist
 (`lemlist_database op="people"`, la base partagée de lemlist, par `currentCompanyWebsiteUrl`
 sinon `currentCompanyLinkedInUrl`, et `currentTitle` = les `roles` ; voir ci-dessous) → aiark (domaine ;

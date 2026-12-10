@@ -17,7 +17,7 @@ description: >-
 
 inputs:
   python-version:
-    description: "Interpréteur (3.12 pour la suite, 3.10 = celui de la box)."
+    description: "Interpréteur (3.12 : la suite, et le plancher de la box)."
     required: true
   extra:
     description: "Extra du projet à installer en plus (`dev`), vide = le jeu du service."

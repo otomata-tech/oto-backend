@@ -67,7 +67,7 @@ def _un_appel(monkeypatch, flux, atteint=False):
     notes: list = []
     monkeypatch.setattr(depense, "atteint", lambda sub: atteint)
     monkeypatch.setattr(depense, "noter", lambda sub, m, usage: notes.append(dict(usage)))
-    monkeypatch.setattr(cle, "reserver", lambda *a: None)
+    monkeypatch.setattr(cle, "reserver", lambda *a, **k: None)
     monkeypatch.setattr(cle, "clore", lambda *a: None)
     monkeypatch.setattr(cle, "regler", lambda *a: None)
     monkeypatch.setattr(modele, "flux", flux)

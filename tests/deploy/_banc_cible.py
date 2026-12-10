@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -138,6 +139,15 @@ class Banc:
             shutil.copy2(DEPOT / "oto_mcp" / f, self.tag / "oto_mcp" / f)
         for f in ("pyproject.toml", "uv.lock"):
             shutil.copy2(DEPOT / f, self.tag / f)
+        # Le banc éprouve la MÉCANIQUE du plancher (naissance, écart, migration), pas le
+        # plancher du dépôt : ses récits sont écrits sous `>=3.10`, qu'on fige ici pour
+        # qu'un relèvement du `requires-python` (3.12 le 29/11/2026) ne les réécrive pas.
+        # Un récit qui veut un autre plancher le pose lui-même (`_plancher`).
+        py = self.tag / "pyproject.toml"
+        texte, n = re.subn(r'^requires-python\s*=\s*"[^"]*"', 'requires-python = ">=3.10"',
+                           py.read_text(encoding="utf-8"), count=1, flags=re.M)
+        assert n == 1, "requires-python introuvable dans le pyproject du dépôt"
+        py.write_text(texte, encoding="utf-8")
         for script in (self.tag / "deploy" / "cible").glob("*.sh"):
             texte = script.read_text(encoding="utf-8")
             for p in PREFIXES:

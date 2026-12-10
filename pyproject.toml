@@ -2,7 +2,7 @@
 name = "oto-mcp"
 version = "0.1.0"
 description = "MCP server exposing selected oto-cli connectors as tools (Streamable HTTP, OAuth 2.1)."
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
     # ⚠️ **Plancher ET PLAFOND.** « Plancher = dernier », sans borne haute, s'est
@@ -39,9 +39,17 @@ dependencies = [
     # étrangère → refusé des deux côtés. `auth.oto.cx/oidc/jwks` ne sert aujourd'hui
     # qu'une clé (EC/ES384) : la panne d'authentification est LATENTE, elle part le
     # jour où le fournisseur d'identité publie une clé EdDSA. Ce plancher ne touche
-    # PAS `mcp` (non déclarée, tirée par fastmcp en `>=1.24,<2.0`) : aucun des
-    # comportements de transport de mcp 1.30.0 n'arrive avec lui.
+    # pas `mcp`, déclarée juste en dessous.
     "fastmcp[apps]>=3.4.7,<3.5",
+    # `mcp` — le SDK sous fastmcp (qui l'accepte en `>=1.24,<2.0`), déclaré parce que
+    # `oto_mcp/sessions_mcp.py` et `oto_mcp/borne_session.py` l'importent et
+    # s'accrochent à son gestionnaire de session. 1.30.0 — plancher monté le
+    # 25/11/2026 : CVE-2026-59951 et quatre autres avis sur 1.28.1 (pip-audit : 0 sur
+    # 1.30.0). Ses nouveaux défauts de transport (corps 4 MiB → 413, inactivité 30 min,
+    # 10 000 sessions → 503) sont REPRIS par nos réglages au démarrage
+    # (`borne_session.plafonner`) : corps 32 MiB (au-dessus du proxy), inactivité
+    # inchangée, plafond de sessions gardé. Plafond `<2.0` : 2.x est une autre API.
+    "mcp>=1.30.0,<2.0",
     # lib connecteurs (oto.tools) — PLUS de dép à la CLI (otomata#13). PINNÉ sur un
     # tag git (≠ @main flottant) : une version déployée = une coordonnée reproductible
     # (SHA backend + ce pin). PyPI ne reçoit pas chaque merge (publish manuel, lag) →
@@ -51,6 +59,72 @@ dependencies = [
     # branche : on n'écrit pas dans le dépôt d'autrui (l'API Contents rend 404 dessus).
     # Le mainteneur bump ici, puis `update-branch` la PR. L'atomicité du revert cède
     # devant ça. Cf. docs/contributions-forks.md (amendement du 2026-09-01).
+    # v1.271.0 = 403 Google nommés par la raison (slides, docs, drive, calendar, sheets), refus .pptx
+    # v1.270.0 = google_slides 1.0.0 (connectors #371) : lire et modifier une présentation Google Slides sur
+    # place, en `oauth2_user`, servi ici par le lecteur générique sur la carte `drive` (`providers/google_slides.py`).
+    # v1.268.0 = cognism : liste des opt-out et recherche par email ou redeemId (Compliance API,
+    # connectors #363), qui sert `cognism_opt_out` ; échec fermé sur un 404 qui n'est pas la réponse
+    # de Cognism ; gmail 2.1.3 (#368) et lemlist 1.6.3 (#369) : formules françaises de recherche.
+    # v1.267.0 = google_drive 1.4.2 (connectors #367) : `list_comments` déclare sa projection (les clés
+    # demandées à Drive par `fields`), ce que juge `test_un_outil_neuf_qui_pagine_declare_sa_projection`.
+    # v1.266.0 = google_docs 1.0.0 (connectors #351) : lire et compléter un Google Doc sur place, en
+    # `oauth2_user`, servi ici par le lecteur générique sur la carte `drive` ; google_drive 1.4.1 (#358) :
+    # `list_comments` et `reply_comment`, servis seuls sous `google_drive` ; `personal: true` sur les
+    # destinataires et le contenu de gmail, google_calendar et google_sheets (#366) ; pennylane 2.4.1
+    # (#365) : `list_changes` déclare sa pagination par curseur. Passe v1.265.0 : fod 3.1.0 (#362),
+    # famille `ip_` (marques de l'INPI). Aucun extra.
+    # v1.264.0 = alma 1.0.1 → 1.0.3 (connectors #359, #360) : `list_balance_transactions` déclare
+    # sa projection (liste blanche, sans le commentaire libre), ce que juge
+    # `test_un_outil_neuf_qui_pagine_declare_sa_projection` ; la suite d'une liste se lit à une
+    # page pleine, pas à `has_more`, que le lecteur ne sert pas. Aucun extra.
+    # v1.263.0 = google_drive 1.3.1 (connectors #349) : `delete_file` met à la corbeille au lieu
+    # d'effacer (`trashed: true`), texte de `drive_file op=delete` aligné ; gmail 2.1.1 (#342) :
+    # `get_attachment` retrouve une pièce par son nom en NFC, à défaut sans casse ni espaces ;
+    # format `output.keep` (#353), exécuté dans la lib. Passe v1.262.0 : microsoft 3.2.3 (#343,
+    # une lecture Graph réessaie une fois sur 502/503/504). nextmotion 1.3.4 → 3.2.0 (#344,
+    # #348, #355, #357) : servi ici par `tools/nextmotion*.py`, dont rien ne change. Aucun extra.
+    # v1.261.0 = pennylane 2.4.0 (connectors #341) : `get_trial_balance(auxiliary=)`, la
+    # balance par compte auxiliaire (une ligne par tiers 401…/411…). Aucun extra.
+    # v1.260.0 = metricool 1.0.0 (connectors #326) : marques, planning et statistiques des
+    # réseaux sociaux, par jeton ; servi par le lecteur générique. Formules françaises dans
+    # les descriptions (#302), `logo_domain` (#303). Aucun extra.
+    # v1.259.0 = pennylane 2.3.0 (connectors #322) : `create_customer_invoice(installments=)`,
+    # l'échéancier et ses moyens de paiement.
+    # v1.258.0 = nextmotion 1.3.3 (connectors #321) : un lien sans `//` est retiré lui aussi
+    # du dossier du patient, un mot de note collé par un point et un slash reste tel quel.
+    # v1.257.0 = nextmotion 1.3.2 (connectors #319) : le dossier du patient ne garde que des
+    # scalaires, et tout lien ou fichier en ligne y est remplacé par un marqueur ;
+    # `nextmotion_dossier` sert ce que la lib rend, sans rien y ajouter.
+    # v1.256.0 = hunter : un 429 lève `HunterQuotaExhausted` (connectors #316), au message
+    # neutre — `tools/hunter.py` dit qui agit (le titulaire de la clé : recharger ou monter
+    # d'offre) ; kaspr : `KasprRateLimited` porte `retry_after` après un rejeu borné
+    # (connectors #317), repris tel quel par `tools/kaspr.py` ; nextmotion 1.3.0.
+    # v1.255.0 = microsoft : `MailClient.get_attachment_content` (connectors #312 : une pièce
+    # jointe lue en flux, bornée par `max_bytes`, refusée d'avance trop grosse ou non fichier)
+    # et `session=` sur tous les clients Graph, le jeton envoyé à chaque requête — la session
+    # gardée du backend leur est passée ; fod 3.0.0 (#309 : `company_search` rend une identité
+    # courte), relu : le backend ne sert pas cette fonction décrite (`fr_search` passe par
+    # `oto.tools.fod.compact`, inchangé).
+    # v1.254.0 = brevo 2.0.0 (connectors #305) : `get_account` sans login du relais SMTP ni
+    # clé d'automatisation (retirés par le client), `delete_contact` et `delete_list`
+    # (sensibles, effet destroy, confirmation — NON servis ici : les suppressions restent
+    # dans l'interface Brevo), pagination des listes décrite, `create_campaign` servi
+    # côté act chez oto 2 (même méthode du client ici). Saute v1.252.0 (fod 2.0.0 : accès
+    # OAuth d'une personne, `account_get`) et v1.253.0 (linkedin_unipile 1.4.0 : publications
+    # d'une page entreprise par son id numérique, adresses ouvertes retirées ; `free_read`),
+    # relues : aucun outil d'ici ne les sert autrement.
+    # v1.251.0 = gmail `update_draft` (connectors #294 : réécrire un brouillon existant,
+    # même id, même fil) et salesforce : login_url / instance_url limitées aux domaines
+    # Salesforce (#297, `SalesforceHostRefused` à la construction). Saute v1.246.0 à
+    # v1.250.0, relues : routes FOD décrites, sirene, scopes google/chat, boîtes Outlook
+    # partagées, `resource` OAuth, `session=` optionnel sur cinq clients.
+    # v1.245.0 = demodesk 1.0.1 : `list_users` et `list_meetings` projettent leur sortie
+    # (`output.projection`), `list_recordings` garde son `strip`. Aucun extra.
+    # v1.244.0 = demodesk 1.0.0 décrit (API publique v2, clé en jeton porteur, lecture seule) ;
+    # sert `demodesk`. higgsfield 1.1.2 : tarifs écrits « 1080p: $X » lus (Kling 3.0 Turbo,
+    # 4.0). Passe v1.243.0 : google_search_console 2.0.0 (deux accès, compte de service ou
+    # connexion Google ; `engine/accesses.py`), alma 1.0.0 décrit (non inscrit ici), fod :
+    # routes santé de la description. Aucun extra.
     # v1.242.0 = `oto.tools.fod.compact` (connectors#264) : compactage entreprise et ICPE,
     # repris de france-opendata (>=0.51.0, verrouillé en 0.54.0) ; sert fr_search, fr_get
     # et foncier_icpe, qui n'en gardent plus de copie. Aucun extra.
@@ -582,7 +656,7 @@ dependencies = [
     # antérieur, pip ignore un extra inconnu (avec un avertissement) — le
     # connecteur marcherait par accident, en tirant les deux libs du socle. Cette
     # ligne et ce tag se déplacent donc ENSEMBLE.
-    "oto-core[anonymize,planity] @ git+https://github.com/otomata-tech/oto-core.git@v1.242.0",
+    "oto-core[anonymize,planity] @ git+https://github.com/otomata-tech/oto-core.git@v1.271.0",
     # Patchright = client CDP qui pilote le Chrome HÉBERGÉ Browserbase (connect_over_cdp)
     # pour les connecteurs d'API privée cookie-bound (tools/brevo.py, tools/crunchbase.py).
     # AUCUN browser local sur la box (connect_over_cdp ne lance rien → pas de binaire Chrome
@@ -609,15 +683,18 @@ dependencies = [
     # Ce qu'on IMPORTE, on le DÉCLARE — garde-fou `tests/test_dependances_declarees.py`.
     "requests>=2.31",
     "httpx>=0.27",
+    # urllib3 : le transport épinglé de la garde d'egress (`oto_mcp/egress_transport.py`)
+    # sous-classe ses connexions et remplace `_new_conn` — un contrat interne d'urllib3 2.x,
+    # d'où le plafond : monter de majeure est un acte, épreuves `tests/test_egress_transport.py`.
+    "urllib3>=2.0,<3",
     "pydantic>=2.0",
     # jsonschema : le lecteur des descriptions (oto_mcp/tools/decrits.py) valide chaque appel contre le schéma
     # d'entrée servi. Tirée jusqu'ici par fastmcp seulement : déclarée parce qu'elle est lue en direct.
     "jsonschema>=4.20,<5",
-    # `oto_mcp/empreinte_deps.py` (#932) lit l'`uv.lock` (TOML) et en évalue les
-    # marqueurs PEP 508 pour dire si l'installé égale le verrou. `tomllib` n'existe
-    # qu'à partir de 3.11 : la box tourne en 3.10, d'où `tomli` sous ce marqueur.
+    # `oto_mcp/empreinte_deps.py` (#932) lit l'`uv.lock` (TOML, par `tomllib` de la
+    # bibliothèque standard) et en évalue les marqueurs PEP 508 pour dire si l'installé
+    # égale le verrou.
     "packaging>=23",
-    "tomli>=2.0; python_version < '3.11'",
     "google-api-python-client>=2.0",
     "google-auth>=2.0",
     # `oto.tools.google.credentials` importe `google_auth_oauthlib` au top-level

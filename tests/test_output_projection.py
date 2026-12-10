@@ -121,3 +121,16 @@ def test_missing_fields_suit_un_chemin_pointe():
 
     assert missing_fields({"data": {"rows": [{"x": 1}]}}, items_paths=("data.rows",),
                           fields=["x", "y"]) == ["y"]
+
+
+def test_project_object_garde_les_cles_d_un_objet_unique():
+    """Le pendant de `fields` pour un outil qui rend UNE chose : les clés du premier
+    niveau, sans descendre dans une sous-liste ; omis ou hors dict, rendu tel quel."""
+    from oto_mcp.output_projection import project_object
+
+    fiche = {"id": "m1", "subject": "Devis", "attachments": [{"id": "a1"}], "body": "…"}
+    assert project_object(fiche, fields=["subject", "attachments"]) == {
+        "subject": "Devis", "attachments": [{"id": "a1"}]}
+    assert project_object(fiche) is fiche
+    assert project_object(["x"], fields=["id"]) == ["x"]
+    assert "body" in fiche                                  # l'entrée n'est pas mutée

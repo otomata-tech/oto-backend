@@ -1,7 +1,7 @@
 """Le modèle d'un agent programmé SUR LA ROUTE SERVIE — refus rejoués, catalogue sérialisé.
 
-Les deux refus neufs de `runner.triggers` (`invalid_model`, `model_not_served`) sont
-DÉCLARÉS : une déclaration sans rejeu promet un statut que le serveur ne rend
+Les refus neufs de `runner.triggers` (`invalid_model`, `model_not_served`,
+`invalid_effort`) sont DÉCLARÉS : une déclaration sans rejeu promet un statut que le serveur ne rend
 peut-être pas. Et le bloc `runner.models` est ce qu'un écran lit pour proposer un
 modèle — un champ qui ne passe pas la sérialisation n'atteint aucun écran.
 """
@@ -76,7 +76,7 @@ def org(live):
     org_store.add_org_member(oid, membre, "org_admin")
     org_store.set_active_org(membre, oid)
     # Un agent ne se pose que sur une procédure que son propriétaire lit par nom (#1499).
-    for slug in ("veille-a", "veille-b", "veille-c"):
+    for slug in ("veille-a", "veille-b", "veille-c", "veille-d"):
         org_store.set_instruction("org", oid, slug, "Veille.")
     # Un worker de PLATEFORME a sondé, en nommant son dépôt : la file est vide, le
     # sondage n'écrit que la présence — et la famille qu'il sert.
@@ -116,3 +116,17 @@ def test_le_catalogue_marque_se_serialise_sur_list(client, org):
     servis = {m["id"]: m["served"] for m in runner["models"]}
     assert servis["claude-sonnet-5"] is True
     assert servis["mistral-large-2512"] is False
+
+
+def test_un_effort_que_le_modele_n_admet_pas_est_refuse_sur_la_route(client, org):
+    """`invalid_effort` à la pose, puis sur une retouche SANS `model` : jugé contre le
+    modèle stocké de l'agent (Claude : low à max), pas contre l'union du catalogue."""
+    r = _poser(client, org, procedure="veille-d", model="claude-opus-5", effort="none")
+    assert (r.status_code, r.json().get("error")) == (400, "invalid_effort"), r.text
+    r = _poser(client, org, procedure="veille-d", model="claude-opus-5", effort="high")
+    assert r.status_code == 200, r.text
+    tid = r.json()["trigger"]["id"]
+    assert r.json()["trigger"]["effort"] == "high"
+    r = client.post(ROUTE, headers=_h(org["membre"]),
+                    json={"op": "update", "trigger_id": tid, "effort": "none"})
+    assert (r.status_code, r.json().get("error")) == (400, "invalid_effort"), r.text

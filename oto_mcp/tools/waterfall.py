@@ -10,7 +10,7 @@ from fastmcp import FastMCP
 from ..waterfall.email import EMAIL_STEPS
 from ..waterfall.entrees import _company_inputs, _people_inputs, _person_inputs, _tech_inputs
 from ..waterfall.gens import PEOPLE_STEPS
-from ..waterfall.moteur import _limits, _run_cascade
+from ..waterfall.moteur import PaidSteps, _limits, _run_cascade
 from ..waterfall.personne import PERSON_STEPS
 from ..waterfall.qualification import _qualify_args
 from ..waterfall.societe import COMPANY_STEPS
@@ -86,8 +86,9 @@ _COMMON_ARGS = """            providers: the steps to try for THIS call, in this
                 calling anything. `planned` is not a promise: the connector's activation
                 for your org is only checked by the real call.
             max_paid_steps: at most this many PAID provider calls for this lookup (free
-                steps don't count); the steps past it are skipped. Omitted = no limit —
-                the default: set it when spend matters more than finding.
+                steps don't count); the steps past it are skipped. At least 1 — 0 is
+                refused (to spend nothing, use `dry_run`). Omitted = no limit — the
+                default: set it when spend matters more than finding.
             apify_max_usd: a cost ceiling for each Apify run of this lookup (≥ 0.50 —
                 Apify refuses less; above your organization's ceiling per run, $25
                 unless its admins set another, the step is refused). Omitted = the
@@ -128,7 +129,7 @@ def register(mcp: FastMCP) -> None:
         full_name: Optional[str] = None, domain: Optional[str] = None,
         company_name: Optional[str] = None, linkedin_url: Optional[str] = None,
         providers: Optional[list[str]] = None, dry_run: bool = False,
-        max_paid_steps: Optional[int] = None, apify_max_usd: Optional[float] = None,
+        max_paid_steps: PaidSteps = None, apify_max_usd: Optional[float] = None,
     ) -> dict:
         inputs = _person_inputs(first_name, last_name, full_name, domain,
                                 company_name, linkedin_url, None)
@@ -173,7 +174,7 @@ def register(mcp: FastMCP) -> None:
         last_name: Optional[str] = None, full_name: Optional[str] = None,
         domain: Optional[str] = None, company_name: Optional[str] = None,
         providers: Optional[list[str]] = None, dry_run: bool = False,
-        max_paid_steps: Optional[int] = None, apify_max_usd: Optional[float] = None,
+        max_paid_steps: PaidSteps = None, apify_max_usd: Optional[float] = None,
     ) -> dict:
         inputs = _person_inputs(first_name, last_name, full_name, domain,
                                 company_name, linkedin_url, None)
@@ -186,7 +187,10 @@ def register(mcp: FastMCP) -> None:
         industry / NAF, size, revenue, founding date, LinkedIn), trying sources in turn
         and stopping at the FIRST that identifies it (native waterfall).
 
-        Steps (default order): fr (the French registry, free — by SIREN, else by name for a
+        Steps (default order): pipecorn (domain or name — Pipecorn's company record:
+        industry, headcount and its growth, headquarters, LinkedIn page; billed only when
+        found; the first PAID record, the free and own-key steps still run ahead of a
+        shared key) → fr (the French registry, free — by SIREN, else by name for a
         French company) → lemlist (domain — lemlist's company database: headcount, size
         band, industry, headquarters, LinkedIn page; no credits, one call of the key's
         search quota) → aiark (domain or name) → apollo (domain) →
@@ -216,7 +220,7 @@ def register(mcp: FastMCP) -> None:
         company_name: Optional[str] = None, domain: Optional[str] = None,
         siren: Optional[str] = None, country: Optional[str] = None,
         providers: Optional[list[str]] = None, dry_run: bool = False,
-        max_paid_steps: Optional[int] = None, apify_max_usd: Optional[float] = None,
+        max_paid_steps: PaidSteps = None, apify_max_usd: Optional[float] = None,
         qualify: Optional[dict] = None, qualify_min: Optional[float] = None,
         show_unqualified: bool = False,
     ) -> dict:
@@ -263,7 +267,7 @@ def register(mcp: FastMCP) -> None:
         full_name: Optional[str] = None, domain: Optional[str] = None,
         company_name: Optional[str] = None,
         providers: Optional[list[str]] = None, dry_run: bool = False,
-        max_paid_steps: Optional[int] = None, apify_max_usd: Optional[float] = None,
+        max_paid_steps: PaidSteps = None, apify_max_usd: Optional[float] = None,
         qualify: Optional[dict] = None, qualify_min: Optional[float] = None,
         show_unqualified: bool = False,
     ) -> dict:
@@ -279,7 +283,10 @@ def register(mcp: FastMCP) -> None:
         give roles — trying sources in turn and stopping at the FIRST that returns at
         least one matching person (native waterfall).
 
-        Steps (default order): apollo (domain — a free search; last names come back
+        Steps (default order): pipecorn (the company's LinkedIn page — Pipecorn's people
+        database: full names, current titles, LinkedIn URLs; no credits; `roles` are its
+        title filter; asynchronous, read for you, the cascade goes on if it is still
+        running) → apollo (domain — a free search; last names come back
         MASKED, reveal one by its `apollo_id` with `apollo_match_person`, a paid match:
         masked names alone do NOT stop the cascade, they are its fallback) → lemlist
         (domain or LinkedIn page — lemlist's people database: full names, current titles,
@@ -322,7 +329,7 @@ def register(mcp: FastMCP) -> None:
         roles: Optional[list[str]] = None, country: Optional[str] = None,
         limit: int = 10,
         providers: Optional[list[str]] = None, dry_run: bool = False,
-        max_paid_steps: Optional[int] = None, apify_max_usd: Optional[float] = None,
+        max_paid_steps: PaidSteps = None, apify_max_usd: Optional[float] = None,
         qualify: Optional[dict] = None, qualify_min: Optional[float] = None,
         show_unqualified: bool = False, full: bool = False,
     ) -> dict:
@@ -375,7 +382,7 @@ def register(mcp: FastMCP) -> None:
         domain: Optional[str] = None, company_name: Optional[str] = None,
         technologies: Optional[list[str]] = None,
         providers: Optional[list[str]] = None, dry_run: bool = False,
-        max_paid_steps: Optional[int] = None, apify_max_usd: Optional[float] = None,
+        max_paid_steps: PaidSteps = None, apify_max_usd: Optional[float] = None,
     ) -> dict:
         inputs = _tech_inputs(company_name, domain, technologies)
         return await _run_cascade(mcp, "waterfall_tech", "tech", TECH_STEPS, inputs,

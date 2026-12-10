@@ -322,3 +322,145 @@ def test_un_texte_contenant_404_n_est_pas_un_404(client):
     client.get_dossier.side_effect = UpstreamHTTPError(400, "(404) dans le texte")
     with pytest.raises(McpError, match=r"refused the request \(HTTP 400\)"):
         _tool("inqom_dossier")(op="get", dossier_id=12)
+
+
+# --- export des pièces ---------------------------------------------------------
+
+def _piece(id_, compte, entry, doc, ref="F1", debit=10, date="2026-11-05"):
+    return {**_ligne(id_, compte, entry, date), "DebitAmount": debit,
+            "AccountingDocument": {"Id": doc, "Reference": ref} if doc else None,
+            "Journal": {"Id": 3, "Code": "HA"}}
+
+
+@pytest.fixture
+def depot(monkeypatch):
+    """Le dépôt privé temporaire : capture les octets déposés, rend une URL."""
+    from oto_mcp import media_store
+
+    deposes = []
+
+    def upload_private(prefix, owner, data, ctype, filename=None, **kw):
+        deposes.append({"prefix": prefix, "owner": owner, "data": data, "ctype": ctype,
+                        "filename": filename})
+        return "https://s3.exemple/signe"
+
+    monkeypatch.setattr(media_store, "upload_private", upload_private)
+    monkeypatch.setattr("oto_mcp.access.current_user_sub_or_raise", lambda: "sub-1")
+    return deposes
+
+
+def _zip(depot):
+    import io
+    import zipfile
+
+    z = zipfile.ZipFile(io.BytesIO(depot[-1]["data"]))
+    return {n: z.read(n) for n in z.namelist()}
+
+
+def _manifest(fichiers):
+    import csv
+    import io
+
+    texte = fichiers["manifest.csv"].decode("utf-8")
+    assert texte.startswith("﻿")
+    return list(csv.DictReader(io.StringIO(texte[1:]), delimiter=";"))
+
+
+def _export(**kw):
+    return _tool("inqom_document")(op="export", dossier_id=12, start_date="2026-11-01",
+                                   end_date="2026-11-30", account_prefixes=["6"], **kw)
+
+
+def test_export_zippe_les_pieces_par_tiers_avec_le_manifeste(client, depot):
+    _periode(client, [
+        _piece(1, "606100", 10, 501, "FAC-9", debit=30), _piece(2, "607000", 10, 501, "FAC-9", debit=12),
+        _piece(3, "401DUPONT", 10, 501, "FAC-9"),
+        _piece(4, "611000", 11, 502, "B/7"), _piece(5, "401ACME", 11, 502, "B/7"),
+        _piece(6, "622000", 12, None), _piece(7, "512000", 13, 503),
+    ])
+    client.download_document.side_effect = lambda d, doc: {
+        "content": f"%PDF {doc}".encode(), "filename": f"scan {doc}.PDF",
+        "content_type": "application/pdf"}
+    out = _export()
+    assert [c.args for c in client.download_document.call_args_list] == [(12, 502), (12, 501)]
+    assert out["export"]["url"] == "https://s3.exemple/signe"
+    assert (out["part"], out["parts"], out["documents_total"], out["documents_in_part"]) == (1, 1, 2, 2)
+    assert out["lines_without_document"] == 1 and out["failed"] == []
+    (d,) = depot
+    assert (d["prefix"], d["owner"], d["ctype"]) == ("inqom-exports", "sub-1", "application/zip")
+    assert d["filename"] == "inqom-12-2026-11-01-2026-11-30-part1of1.zip"
+    fichiers = _zip(depot)
+    assert fichiers["401ACME/2026-11-05_B_7_502.pdf"] == b"%PDF 502"
+    assert fichiers["401DUPONT/2026-11-05_FAC-9_501.pdf"] == b"%PDF 501"
+    lignes = _manifest(fichiers)
+    assert [(r["document_id"], r["status"], r["accounts"], r["amount"], r["third_party"])
+            for r in lignes] == [("502", "ok", "611000", "10", "401ACME"),
+                                 ("501", "ok", "606100 607000", "42", "401DUPONT")]
+    assert lignes[1]["file"] == "401DUPONT/2026-11-05_FAC-9_501.pdf"
+
+
+def test_export_par_parties_le_manifeste_couvre_toute_la_periode(client, depot, monkeypatch):
+    from oto_mcp.tools import inqom as Q
+
+    monkeypatch.setattr(Q, "_EXPORT_PART", 2)
+    _periode(client, [_piece(i, "606", i, 600 + i) for i in range(1, 6)])
+    client.download_document.return_value = {"content": b"x", "filename": "a.pdf"}
+    out = _export(part=3)
+    assert (out["part"], out["parts"], out["documents_in_part"]) == (3, 3, 1)
+    assert [c.args[1] for c in client.download_document.call_args_list] == [605]
+    lignes = _manifest(_zip(depot))
+    assert [(r["part"], r["status"]) for r in lignes] == [
+        ("1", "in another part"), ("1", "in another part"), ("2", "in another part"),
+        ("2", "in another part"), ("3", "ok")]
+
+
+def test_export_une_piece_en_echec_est_dite_et_n_arrete_pas_le_lot(client, depot):
+    from oto.tools.common.errors import UpstreamHTTPError
+
+    _periode(client, [_piece(1, "606", 1, 701), _piece(2, "606", 2, 702)])
+
+    def telecharge(d, doc):
+        if doc == 701:
+            raise UpstreamHTTPError(403, {"error": "expired"}, service="inqom")
+        return {"content": b"ok", "filename": "b.pdf"}
+
+    client.download_document.side_effect = telecharge
+    out = _export()
+    assert out["documents_in_part"] == 1
+    assert out["failed"] == [{"document_id": 701, "error": "HTTP 403: {'error': 'expired'}"}]
+    statuts = {r["document_id"]: r["status"] for r in _manifest(_zip(depot))}
+    assert statuts["701"].startswith("failed: HTTP 403") and statuts["702"] == "ok"
+
+
+def test_export_sans_piece_ne_depose_rien(client, depot):
+    _periode(client, [_piece(1, "606", 1, None)])
+    out = _export()
+    assert out["export"] is None and out["lines_without_document"] == 1
+    assert depot == []
+    client.download_document.assert_not_called()
+
+
+def test_export_une_partie_hors_plage_est_refusee(client, depot):
+    _periode(client, [_piece(1, "606", 1, 801)])
+    with pytest.raises(McpError, match="part 2 does not exist"):
+        _export(part=2)
+    assert depot == []
+
+
+@pytest.mark.parametrize("kwargs,fragment", [
+    ({"op": "export", "dossier_id": 12, "end_date": "2026-11-30", "account_prefixes": ["6"]},
+     "start_date"),
+    ({"op": "export", "dossier_id": 12, "start_date": "2026-11-01", "end_date": "2026-11-30"},
+     "account_prefixes"),
+    ({"op": "export", "dossier_id": 12, "document_id": 5, "start_date": "2026-11-01",
+      "end_date": "2026-11-30", "account_prefixes": ["6"]}, "document_id"),
+    ({"op": "export", "dossier_id": 12, "start_date": "2026-11-01", "end_date": "2026-11-30",
+      "account_prefixes": ["6"], "part": 0}, "part starts at 1"),
+    ({"dossier_id": 12, "document_id": 5, "part": 1}, "part"),
+    ({"dossier_id": 12}, "document_id"),
+])
+def test_document_arguments_refuses_avant_tout_appel(client, depot, kwargs, fragment):
+    with pytest.raises(McpError, match=fragment):
+        _tool("inqom_document")(**kwargs)
+    client.count_entry_lines.assert_not_called()
+    client.get_accounting_document.assert_not_called()

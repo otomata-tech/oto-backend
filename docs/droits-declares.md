@@ -72,6 +72,7 @@ cœur ne sait pas appliquer.
 | `platform_unmetered` | oui/non | quotas levés sur les clés de plateforme — lue pour la personne par `access.quotas.plafond_du_jour` (refus, sonde, mode affiché, `/api/me`) |
 | `unipile_seats` | nombre | nombre de comptes de messagerie — **pas encore lue** : le plafond vient toujours de `orgs.unipile_account_limit` et `OTO_MCP_UNIPILE_DEFAULT_LIMIT` |
 | `platform_key:<connecteur>` | nombre (quota par jour, `0` = pas d'accès) | l'accès à notre clé de plateforme d'un connecteur du registre `providers` (suffixe vérifié) — **pas encore lue** : le registre (`platform_key_open`, `default_quota`) reste la règle appliquée |
+| `large_project_files` | oui/non | les gros fichiers de projet déposés par parties (`large_uploads`, vidéos de plusieurs Go) — FERMÉ par défaut, ouvert org par org (décision du 02/12/2026), et fermé s'il n'est pas déclaré dans les défauts de l'instance (03/12/2026) ; lu pour l'ORG où vit le projet (`org_has`) à l'ouverture du dépôt et à sa clôture, refus 403 `large_files_not_enabled` |
 | `members_max` | nombre | ⚠️ **hérité, sans lecteur** : le nombre de licences d'un abonnement réglé hors plateforme. Le cœur ne connaît aucun plafond de membres ; la clé sort du catalogue quand le commerce posera les droits payants par personne |
 
 Hors catalogue, délibérément : `beta`, `claude_subscription` (des drapeaux de population
@@ -156,6 +157,8 @@ avant.
   `option_comps`, pas un droit déclaré ; la lecture directe (`has_option_comp`,
   `user_has_option`) reste, et la marque de compte n'ouvre toujours aucune option
   payante ;
+- `large_project_files` : une question sur l'org où vit le projet, quel que soit le
+  déposant (`large_uploads._juger_droit`) ;
 - `unipile_seats` et `platform_key:<connecteur>` : **pas encore lues** (ci-dessus) ;
 - une lecture directe de la table, qui n'applique rien : le témoin « la table
   est-elle remplie ? » de la fin de droit (`db/unipile_fin_de_droit.py`, toutes
@@ -211,8 +214,8 @@ et en vue complète `org_name`, `org_created_at`, `email`, `granted_by`, `grante
 | fiche de compte | `GET /api/admin/users/{sub}`, `oto_admin_user op=get` | `entitlements` : les lignes posées sur la personne, dans ses orgs et partout, échues comprises, vue complète |
 
 Même contrôle d'accès que la fiche d'org : admin plateforme. ⚠️ **Rien ne lit
-`option_comps`, `org_subscriptions` ni `billing*`** — ils partent du cœur avec le lot 6
-(oto-backend#1104) ; le banc `tests/test_droits_admin_live.py` le juge sur le SQL
+`option_comps`, `org_subscriptions` ni `billing*`** — tables sans écrivain depuis le lot 6
+(oto-backend#1104), en attente de leur export puis de leur retrait ; le banc `tests/test_droits_admin_live.py` le juge sur le SQL
 réellement exécuté, et y borne le nombre de requêtes. Ces lectures n'appliquent rien.
 
 L'inventaire des sièges unipile (`oto_admin_unipile_seat op=list`) dit aussi **ce qui
@@ -229,8 +232,8 @@ identité de service (`docs/auth-logto.md` §Identité de service). REST seule, 
 
 | Route | Rend |
 |---|---|
-| `GET /api/service/orgs` | orgs non archivées par id, curseur `after_id` |
-| `GET /api/service/orgs/{id}/members` | membres **par ancienneté** (`joined_at`), email, langue choisie (`locale`, `null` si jamais choisie) ; par défaut les membres seuls, sans lire l'activité ; `?activity=true` : la dernière activité sous l'org, lue sur les totaux par jour (`docs/monitoring.md`), 503 `aggregate_incomplete` si le registre est en retard |
+| `GET /api/service/orgs` | orgs non archivées par id, curseur `after_id`, avec le compte créateur (`created_by`, `null` sans compte) et le tenant effectif |
+| `GET /api/service/orgs/{id}/members` | membres **par ancienneté** (`joined_at`), email, langue choisie (`locale`, `null` si jamais choisie), compte en pause (`suspended`, comme la fiche d'org : un membre en pause reste listé) ; par défaut les membres seuls, sans lire l'activité ; `?activity=true` : la dernière activité sous l'org, lue sur les totaux par jour (`docs/monitoring.md`), 503 `aggregate_incomplete` si le registre est en retard |
 | `GET /api/service/orgs/{id}/usage` | par personne sur `[since, until)` (défaut : le mois en cours) : appels réussis, dont sur clé de plateforme |
 | `GET /api/service/orgs/{id}/entitlements` | `list_for_org` |
 | `PUT /api/service/orgs/{id}/entitlements/{right_key}/{source}` | `grant`, `granted_by = service:<client_id>` ; rend la ligne |
@@ -245,7 +248,7 @@ identité de service (`docs/auth-logto.md` §Identité de service). REST seule, 
 | `GET /api/service/orgs/{id}/monitoring/runs` | une page de runs de l'org, comme `GET /api/orgs/{id}/monitoring/runs` à un org_admin (mêmes filtres, même curseur) |
 | `POST /api/service/orgs/{id}/connectors/{name}/bulk-select` | ajoute un connecteur au kit de l'org, comme `POST /api/orgs/{id}/connectors/{name}/bulk-select` |
 | `PUT /api/service/orgs/{id}/connectors/{name}/activation` | force un connecteur ON/OFF pour l'org (`{"enabled": bool}`), comme `PUT /api/orgs/{id}/connectors/{name}/activation` ; `set_by = service:<client_id>` |
-| `GET /api/service/billing/export` | **temporaire** (#1085) : l'état de facturation du cœur (factures et PDF compris), pour sa reprise par le commerce ; part avec le retrait |
+| `GET /api/service/billing/export` | **temporaire** (#1085) : l'état de facturation du cœur (factures et PDF compris), lu dans ses tables figées, pour sa reprise par le commerce ; part quand le commerce ne l'appelle plus |
 
 Les cinq routes-sœurs ci-dessus (usage par outil, connexions, runs, ajout au kit,
 activation) prennent le **même handler**, la même entrée et la même sortie que la route
@@ -259,10 +262,10 @@ dans toutes ses orgs : elle doit avoir un compte (`404 unknown_user`), pas une
 appartenance. **Chaque ligne se liste par une seule route** : une ligne d'org ou de
 personne dans l'org par l'org, une ligne de personne partout par la personne (la valeur
 effective ne liste pas : elle nomme les lignes valides qui entrent dans UNE lecture). `source`
-est prise dans la liste fermée `entitlements_catalogue.SOURCES`.
-Depuis la coupure du cœur (#1097), plus rien dans le cœur ne retire une ligne que le
-service a posée : il écrit sous n'importe quelle source de la liste fermée, à toutes les
-portées.
+est une étiquette OBLIGATOIRE, choisie par le producteur : le cœur n'en tient aucune liste
+(#1104) et refuse seulement une étiquette vide, bordée de blancs ou de plus de 64
+caractères (`400 invalid_source`). Depuis la coupure du cœur (#1097), plus rien dans le
+cœur ne retire une ligne que le service a posée.
 
 ### La valeur effective d'un droit (#1096)
 
@@ -288,7 +291,7 @@ appartenance n'est exigée (comme `value_for`, limite (e)). Rend :
 | `unipile`, `platform_unmetered` | `option_comps: {personne, org}` | `db.has_option_comp` sur le compte et sur l'org (`org` null hors org) — des dons qui n'ouvrent plus rien : la réconciliation qui traduisait ceux de l'org est retirée (#1097) |
 | `unipile_seats` | `plafond_messagerie: {plafond}` | `unipile_connect.plafond_de_comptes`, le plafond que le branchement applique (`0` = sans plafond) ; `lecture_directe` null hors org |
 | `platform_key:<connecteur>` | `registre: {cle_ouverte, quota_du_jour}` | `platform_key_open` du registre et `quotas.quota_for` (`0` = illimité) — sans l'arête de grant |
-| `members_max` | — | aucune lecture héritée : `null` |
+| `members_max`, `large_project_files` | — | aucune lecture héritée : `null` |
 
 ⚠️ **`lecture_directe` part avec la lecture héritée** : quand plus aucun point d'usage
 ne lit `option_comps`, le plafond de messagerie de l'org ni le registre pour ces clés,
@@ -308,14 +311,21 @@ par l'instance, clé par clé. Une variable d'environnement **requise**, en JSON
 
 ```json
 {"unipile": 0, "platform_unmetered": 0, "unipile_seats": 5,
- "members_max": "unlimited", "platform_key:*": 0, "platform_key:<connecteur>": 100}
+ "members_max": "unlimited", "large_project_files": 0, "platform_key:*": 0,
+ "platform_key:<connecteur>": 100}
 ```
 
 - `platform_key:*` est un **joker** : il couvre tout connecteur sans surcharge ;
 - `unlimited` s'écrit en toutes lettres ;
 - **une clé du catalogue ni déclarée ni couverte refuse le démarrage** (`server.main` →
   `verifier_defauts`, avant de préparer la base), de même qu'une clé inconnue ou une
-  valeur hors genre. Jamais un `0` silencieux au premier usage.
+  valeur hors genre. Jamais un `0` silencieux au premier usage ;
+- **sauf un droit « fermé si non déclaré »** (attribut `Droit.ferme_si_non_declare` du
+  catalogue) : absent de la déclaration, il vaut `0`, et le démarrage le dit une fois au
+  journal (`<clé> not declared in OTO_ENTITLEMENT_DEFAULTS: closed by default`). Déclaré
+  avec une valeur invalide, il refuse le démarrage comme les autres. Seul
+  `large_project_files` le porte (décision du 03/12/2026) : une même déclaration sert
+  ainsi une version qui ne connaît pas encore ce droit et une version qui le connaît.
 
 `python -m scripts.defauts_des_droits` imprime les défauts que le code applique
 aujourd'hui, dérivés du registre (`platform_key_open`, `default_quota` et sa surcharge
@@ -325,8 +335,8 @@ typiquement sans aucune de nos clés de plateforme.
 
 ## Le producteur : oto-commerce, et ce que la coupure a laissé en base
 
-oto-commerce pose et retire les droits par l'API de service, sous les étiquettes de la
-liste fermée `subscription`, `trial`, `offered`, `partner`, `contract`.
+oto-commerce pose et retire les droits par l'API de service, sous ses propres
+étiquettes (aujourd'hui `subscription`, `trial`, `offered`, `partner`, `contract`).
 
 ⚠️ **Les lignes posées AVANT la coupure restent** : la réconciliation interne en avait
 posé sous `subscription`, `offered`, `partner` et `contract`, à la portée org, et plus
@@ -348,19 +358,12 @@ seule fabrique, déclarée sur chaque capacité) :
 
 | capacité | refusé |
 |---|---|
-| `billing.subscribe`, `billing.confirm`, `billing.method_change{,_confirm}` | toujours |
-| `billing.cancel`, `billing.resume` | toujours |
-| `billing.admin_set_plan` (`oto_admin_set_plan`, plan offert ou retiré) | toujours |
-| `billing.admin_set_contract`, `billing.admin_cancel_contract` | toujours |
 | `platform.option.set` (`oto_admin_set_option`) | pour une clé du catalogue ; `beta`, `claude_subscription`… restent posables, org et personne |
 | `platform.connector.access_set` | pour un connecteur dont l'option est une clé du catalogue (`unipile`) ; la clé de plateforme se partage alors par `platform.org.grant_key` (une org) ou `platform.key.grant` (un compte) |
 
-Le runner de facturation est gelé (`OTO_BILLING_RUNNER_ENABLED=0`) ; s'il tourne quand
-même, il refuse chaque échéance due et le journalise en erreur, jamais un débit
-(`billing_runner._refuser_l_echeance`). `confirm` lui-même, encore atteint par le webhook
-et le rattrapage du runner, grave un encaissement puis refuse, sans ouvrir d'abonnement
-(une erreur au journal nomme l'org et le paiement). Restent servis : `billing.status`, le
-catalogue, les paiements, les factures, le webhook Mollie.
+Le code de facturation du cœur est retiré (#1104) : plus de capacité `billing*`, de
+runner, de webhook Mollie ni de route de facture. Ses tables restent en base, sans
+écrivain, jusqu'à leur export puis leur retrait.
 
 **Un seul écrivain** : seule l'API de service (`capabilities/service_commerce.py`)
 appelle `db/entitlements.grant` et `revoke` — un banc AST le tient, quel que soit l'alias

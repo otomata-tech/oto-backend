@@ -15,37 +15,72 @@ Deliberately removed, although the spec accepts them:
   package (`treatment_id`, `treatment_package_id`, `treatment_package_extract_id`);
 - **on the patient**: the practitioner's comments (`doctor_comments`) — only the
   identity can be written;
+- **what Nextmotion sends to patients on its own** (no sending to patients from oto,
+  owner's decision of 2026-12-03): the communication templates and a treatment type's
+  follow-up and reminder emails are read, never written; only the post-treatment delay
+  (`deal_lost_after_seconds`) is;
+- **any free text about a patient** (the patient's file stays read only, owner's
+  decision of 2026-12-03): an appointment's title and notes, a quote's or an
+  invoice's title, free text, rebate details and template text, the details of a
+  credit-note line, a lead's notes, a call's notes, summary, transcript and
+  recording, a document's questionnaire answers (`autocomplete`, free text on a
+  quote, an invoice, a payment or a credit note), an appointment's `subject` (free text; its visit type is set by id). A
+  staff event (absence, opening hour) keeps its title and notes;
 - **files**: they only go out as multipart (a call recording, an attachment
   of a follow-up email), which this connector does not send.
 
-A webhook's `headers` usually carry the recipient's secret: accepted on
-input, never returned (`_SECRETS`, masked even in the `dry_run` preview).
+A webhook is never created nor changed from oto (decision of 2026-12-03): it would
+send the clinic's events to a free address. `_SECRETS` masks a secret-bearing field
+in any `dry_run` preview.
 
-**Never an implicit notification**: a send flag that the spec sets to `true` by
-default goes out as `false` unless explicitly requested (`_NO_NOTIFY_APPOINTMENT`).
+**Never a notification to the patient from oto** (owner's decision of 2026-12-03): an
+appointment's notification flags, `true` by default in the spec, always go out as
+`false` and are refused by name if a caller sends them (`_NO_NOTIFY_APPOINTMENT`); the
+clinic tells the patient itself.
 """
 from __future__ import annotations
 
 _SECRETS = ("headers",)
+#: The fields written WHOLE, as a free object the spec does not describe, by kind: the
+#: clinic's configuration, never a patient's. None is left since templates,
+#: questionnaire models and webhooks stopped being written (decision of 2026-12-03).
+#: Every other field
+#: without a sub-list takes a value or a list of values, never an object
+#: (`nextmotion_garde._check_fields`).
+OBJETS_ENTIERS: dict = {}
+#: The longest `name` a write accepts (a credit-note line's label, a room's, a
+#: product's…): a label, not a text.
+LIBELLE_MAX = 200
 
 # --- calendar -------------------------------------------------------------------------
 
 _EVENT_BASE = ("title", "notes", "color", "doctors", "appointment_rooms",
                "appointment_devices", "start_time", "end_time")
+#: An appointment's event: a patient's, so neither title nor notes.
+_APPOINTMENT_EVENT = ("color", "doctors", "appointment_rooms", "appointment_devices",
+                      "start_time", "end_time")
 _IN_EVENT = _EVENT_BASE + ("recurrence", "custom_recurrence_step",
                            "custom_recurrence_interval", "custom_recurrence_week_days",
                            "custom_recurrence_month_by_day_number",
                            "custom_recurrence_end_date")
-#: `default: true` in the spec: an edit would notify the patient silently.
+#: `default: true` in the spec: an edit would notify the patient silently. Always sent
+#: as `false`, and absent from `_IN_APPOINTMENT`: no caller can ask for `true`.
 _NO_NOTIFY_APPOINTMENT = {"send_appointment_modified_email": False,
                           "send_appointment_modified_sms": False}
-_IN_APPOINTMENT = (("calendar_event", _EVENT_BASE), "visit_type", "sub_visit_type",
-                   "subject", "room", "device", "status", "statuses",
-                   "send_appointment_modified_email", "send_appointment_modified_sms",
-                   "custom_status")
-_IN_APPOINTMENT_REQUEST = ("doctor", "visit_type_opening_hour", "time_slot", "email",
-                           "first_name", "last_name", "birth_date", "phone_number",
-                           "gender")
+_IN_APPOINTMENT = (("calendar_event", _APPOINTMENT_EVENT), "visit_type", "sub_visit_type",
+                   "room", "device", "status", "statuses")
+#: Cancelling an appointment, marking it absent or confirming it is done in Nextmotion
+#: (decision of 2026-12-04: blocked while it is not known whether Nextmotion then
+#: notifies the patient). These values of `status` / `statuses` are refused by name; a
+#: clinic's own status (`custom_status`, a free label) is not accepted, its meaning
+#: being unknown.
+STATUTS_REFUSES = frozenset({"canceled_last_minute", "absent", "suspended", "deleted",
+                             "confirmed", "waiting_for_confirmation"})
+#: The values a write accepts, an allowlist: a value Nextmotion adds tomorrow is refused
+#: until it is reviewed.
+STATUTS_ADMIS = frozenset({"none", "waiting_room", "with_provider", "seen_by_provider"})
+ETIQUETTES_ADMISES = STATUTS_ADMIS | {"treatment_room", "paid", "late", "package",
+                                      "new_patient", "internet_booking"}
 _IN_ABSENCE = (("calendar_event", _IN_EVENT),)
 _IN_OPENING_HOUR = (("calendar_event", _IN_EVENT), "slots_count", "are_slots_unique",
                     "requires_available_doctor_and_room", "visit_types", "sub_visit_types")
@@ -88,11 +123,7 @@ _IN_PRICING = ("id", "price", "rebate", "details", "vat_rate",
 _IN_TREATMENT_TYPE_UPDATE = ("name", ("pricings", _IN_PRICING), "visit_type",
                              "sub_visit_type", "display_in_dashboard", "create_visit")
 _IN_TREATMENT_TYPE_CREATE = ("id",) + _IN_TREATMENT_TYPE_UPDATE
-_IN_TEMPLATE = ("template", ("html", "subject"))
-_IN_FOLLOW_UP_EMAIL = (("survey_form", ("name", "fields_tmpl", ("note_tmpl", (_IN_TEMPLATE,)))),
-                       "delay_seconds", "is_enabled")
-_IN_POST_TREATMENT = (("post_follow_up_email", _IN_FOLLOW_UP_EMAIL),
-                      ("reminder_email", _IN_FOLLOW_UP_EMAIL), "deal_lost_after_seconds")
+_IN_POST_TREATMENT = ("deal_lost_after_seconds",)
 _IN_PACKAGE = ("name", "price", "vat_rate", "accounting_distribution", "distributed_to")
 _IN_PACKAGE_ITEM = ("pricing", "sessions")
 _IN_PACKAGE_ITEMS = ("id",) + _IN_PACKAGE_ITEM
@@ -101,11 +132,9 @@ _IN_USER_DISTRIBUTION = ("user", "accounting_distribution")
 
 # --- sales ----------------------------------------------------------------------------
 
-_AUTOCOMPLETE = ("autocomplete", (("a", ("q_id", "val")),))
 _CUSTOM_MEDIUMS = ("custom_medium_list", ("id", "amount"))
-_BILLING = (_AUTOCOMPLETE, "document_template", "title", "issued_time", "rebate",
-            "rebate_percent", "rebate_details", "free_text")
-_IN_QUOTE = _BILLING + ("template_text", "tag", "next_step_date", "send_time",
+_BILLING = ("document_template", "issued_time", "rebate", "rebate_percent")
+_IN_QUOTE = _BILLING + ("tag", "next_step_date", "send_time",
                         "last_contact_time", "last_channel_used", "follow_up_count",
                         "last_follow_up_time", "next_follow_up_time", "response_received",
                         "response_time", "scheduled_appointment_time")
@@ -115,13 +144,13 @@ _IN_INVOICE_VALIDATE = ("issued_time", "invoiced_time")
 _SUBPAYMENT = ("subpayment", ("check", "cash", "card", "transfer", "voucher_code",
                               "voucher_amount", "other", _CUSTOM_MEDIUMS))
 _IN_PAY = ("check", "cash", "card", "transfer", "other", _CUSTOM_MEDIUMS, "deferred",
-           _AUTOCOMPLETE, "voucher_code", "voucher_amount", _SUBPAYMENT, "do_validate")
+           "voucher_code", "voucher_amount", _SUBPAYMENT, "do_validate")
 _IN_PAYMENT = ("check", "cash", "card", "transfer", "other", "voucher_code",
-               _CUSTOM_MEDIUMS, _SUBPAYMENT, "payment_time", "deferred", _AUTOCOMPLETE)
+               _CUSTOM_MEDIUMS, _SUBPAYMENT, "payment_time", "deferred")
 _IN_CREDIT_NOTE = (
-    _AUTOCOMPLETE, "document_template", "patient", "invoice",
-    ("items", ("name", "details", "amount",
-               ("subamount", ("price", "reimbursment", "subreimbursment", "details")),
+    "document_template", "patient", "invoice",
+    ("items", ("name", "amount",
+               ("subamount", ("price", "reimbursment", "subreimbursment")),
                "subpayment_amounts", "vat_rate", "reimbursment", "subreimbursment")),
     ("payments", ("check", "cash", "card", "transfer", "voucher", "other",
                   ("subpayment", ("check", "cash", "card", "transfer", "voucher", "other",
@@ -134,38 +163,18 @@ _IN_PRODUCT_CREATE = ("global_product",) + _IN_PRODUCT_UPDATE
 
 # --- CRM and settings -----------------------------------------------------------------
 
-_IN_LEAD = ("first_name", "last_name", "email", "phone_number", "notes", "source",
+_IN_LEAD = ("first_name", "last_name", "email", "phone_number", "source",
             "is_done", "desired_treatment", "treatment_zone", "status", "last_contact_time",
             "last_channel_used", "response_received", "response_time",
             "scheduled_appointment_time", "assigned_doctor", "follow_up_count",
             "messages_sent_count", "nurturing_time", "external_reference")
-_IN_CALL = ("patient", "phone_number", "time", "status", "notes",
-            ("transcript", ("role", "second", "text")), "recording_url", "direction",
-            "summary", "transcript_insights", "duration")
-_IN_COMMUNICATION_RECORD = ("communication_template_kind", "communication_template_type",
-                            "object", _IN_TEMPLATE)
-#: The message types a send can carry: commercial and administrative
-#: documents. Prescription, consent, a treatment's documents, a patient's free document
-#: or text stay outside the connector.
-_COMMUNICATION_TYPES = ("quote", "quote_checkout", "quote_info_documents", "invoice",
-                        "administrative_document")
-_IN_COMMUNICATION_TEMPLATE = ("sendgrid_template_id", "brevo_template_id", "template",
-                              "is_enabled")
-_DOCUMENT_TEMPLATE = ("master", "doctor", "name", "intro_text", _IN_TEMPLATE,
-                      "autocomplete_template", ("template_texts", ("name", "content")),
-                      "display_in_consultations", "autoshow")
-_IN_DOCUMENT_TEMPLATE_CREATE = _DOCUMENT_TEMPLATE + ("type",)
-_IN_DOCUMENT_TEMPLATE_UPDATE = _DOCUMENT_TEMPLATE
-_IN_SURVEY_FORM_UPDATE = ("name", "fields_tmpl", ("note_tmpl", (_IN_TEMPLATE,)))
-_IN_SURVEY_FORM_CREATE = ("type",) + _IN_SURVEY_FORM_UPDATE
-_IN_WEBHOOK_UPDATE = ("url", "target", "headers", "input")
-_IN_WEBHOOK_CREATE = ("action_type",) + _IN_WEBHOOK_UPDATE
+_IN_CALL = ("patient", "phone_number", "time", "status", "direction", "duration")
 
 # --- patient: the identity, without the practitioner's comments -----------------------
 
 _IN_PATIENT = ("email", "first_name", "last_name", "gender", "birth_date",
                "postal_address", "zip_code", "city", "phone_number", "patient_number",
-               "doctor", "is_archived", "has_email_contact_consent",
-               "has_phone_contact_consent", "has_sms_contact_consent",
-               "has_post_contact_consent")
+               "doctor", "is_archived")
+#: A consent comes from the patient (decision of 2026-12-03): the contact consents
+#: (email, phone, SMS, post) are read, never set from oto — refused by name.
 _REQUIRED_PATIENT = ("email", "first_name", "last_name", "gender")

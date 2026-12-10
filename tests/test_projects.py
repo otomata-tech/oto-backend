@@ -25,7 +25,7 @@ ROW = {"id": 7, "owner_type": "org", "owner_id": "99", "name": "Proj", "brief_md
 
 @pytest.fixture
 def seams(monkeypatch):
-    rec = {"create": [], "update": [], "archive": [], "folder": [], "position": [], "clear_position": [], "activity": []}
+    rec = {"create": [], "update": [], "archive": [], "folder": [], "icon": [], "position": [], "clear_position": [], "activity": []}
     monkeypatch.setattr(P.db, "create_project",
                         lambda ot, oid, name, brief, created_by=None, context_org_id=None: rec["create"].append((ot, oid, name, brief, created_by, context_org_id)) or 7)
     monkeypatch.setattr(P.db, "get_project_by_id", lambda pid: dict(ROW, id=pid) if pid in (7, 8) else None)
@@ -44,7 +44,8 @@ def seams(monkeypatch):
     monkeypatch.setattr(P.db, "update_project",
                         lambda pid, name=None, brief_md=None, is_template=None, icon=None, folder=None, position=None, clear_position=False: (
                             rec["update"].append((pid, name, brief_md, is_template)),
-                            rec["folder"].append(folder), rec["position"].append(position),
+                            rec["folder"].append(folder), rec["icon"].append(icon),
+                            rec["position"].append(position),
                             rec["clear_position"].append(clear_position)))
     rec["copy"] = []
     # `context_org_id` (ADR 0068) : une copie PERSONNELLE reste rangée dans l'org où
@@ -453,6 +454,104 @@ def test_update_folder_trop_long(seams):
                                        folder="x" * (P.FOLDER_MAX + 1)))
     assert (e.value.status, e.value.code) == (400, "folder_too_long")
     assert seams["update"] == []
+
+
+# ── Bornes du nom et de l'icône : refus nommé AVANT toute écriture ─────────────
+
+def test_create_nom_trop_long(seams):
+    with pytest.raises(AuthzDenied) as e:
+        P._project(CTX, P.ProjectInput(op="create", name="x" * (P.NAME_MAX + 1)))
+    assert (e.value.status, e.value.code) == (400, "name_too_long")
+    assert seams["create"] == []
+
+
+def test_create_nom_a_la_borne_rogne(seams):
+    """La borne se juge APRÈS rognage : les blancs autour ne comptent pas."""
+    P._project(CTX, P.ProjectInput(op="create", name="  " + "x" * P.NAME_MAX + "  "))
+    assert seams["create"][0][2] == "x" * P.NAME_MAX
+
+
+def test_create_icone_trop_longue(seams):
+    with pytest.raises(AuthzDenied) as e:
+        P._project(CTX, P.ProjectInput(op="create", name="X", icon="x" * (P.ICON_MAX + 1)))
+    assert (e.value.status, e.value.code) == (400, "icon_too_long")
+    assert seams["create"] == []
+
+
+def test_update_nom_trop_long(seams):
+    with pytest.raises(AuthzDenied) as e:
+        P._project(CTX, P.ProjectInput(op="update", project_id=7, folder="Clients",
+                                       name="x" * (P.NAME_MAX + 1)))
+    assert (e.value.status, e.value.code) == (400, "name_too_long")
+    assert seams["update"] == []
+
+
+@pytest.mark.parametrize("name", ["   ", "\t", " \n "])
+def test_update_nom_fait_de_blancs_refuse(seams, name):
+    """Un nom fait seulement de blancs effaçait le nom : refusé, rien n'est écrit."""
+    with pytest.raises(AuthzDenied) as e:
+        P._project(CTX, P.ProjectInput(op="update", project_id=7, name=name))
+    assert (e.value.status, e.value.code) == (400, "name_empty")
+    assert seams["update"] == []
+
+
+def test_update_nom_vide_reste_non_fourni(seams):
+    """`""` garde son sens historique à op=update : le nom n'est pas touché."""
+    P._project(CTX, P.ProjectInput(op="update", project_id=7, name="", folder="Clients"))
+    assert seams["update"] == [(7, None, None, None)]
+
+
+def test_update_nom_a_la_borne(seams):
+    P._project(CTX, P.ProjectInput(op="update", project_id=7, name="x" * P.NAME_MAX))
+    assert seams["update"] == [(7, "x" * P.NAME_MAX, None, None)]
+
+
+def test_update_icone_trop_longue(seams):
+    """Rien n'est écrit, pas même le nom valide passé avec elle."""
+    with pytest.raises(AuthzDenied) as e:
+        P._project(CTX, P.ProjectInput(op="update", project_id=7, name="New",
+                                       icon="x" * (P.ICON_MAX + 1)))
+    assert (e.value.status, e.value.code) == (400, "icon_too_long")
+    assert seams["update"] == []
+
+
+@pytest.mark.parametrize("icon", [
+    "🚀",
+    "👩‍👩‍👧‍👦",                  # séquence ZWJ (7 points de code)
+    "🇫🇷",                         # drapeau (2 indicateurs régionaux)
+    "🏴󠁧󠁢󠁳󠁣󠁴󠁿",                   # drapeau de sous-division (7 points de code)
+    "🧑🏽‍🤝‍🧑🏻",                  # ZWJ + teintes de peau
+    "mdi-folder-open-outline",     # un nom d'icône en texte (23), comme en écrivent des agents
+    "x" * 32,                      # la borne elle-même
+])
+def test_update_icone_acceptee(seams, icon):
+    assert len(icon) <= P.ICON_MAX
+    P._project(CTX, P.ProjectInput(op="update", project_id=7, icon=icon))
+    assert seams["icon"] == [icon]
+
+
+def test_update_icone_vide_efface(seams):
+    """`""` garde son sens : retirer l'icône (la couche db la stocke NULL)."""
+    P._project(CTX, P.ProjectInput(op="update", project_id=7, icon=""))
+    assert seams["icon"] == [""]
+
+
+def test_update_sans_le_champ_fautif_reste_possible(seams, monkeypatch):
+    """Un projet déjà hors borne reste modifiable : seule la valeur ÉCRITE se juge."""
+    monkeypatch.setattr(P.db, "get_project_by_id",
+                        lambda pid: dict(ROW, id=pid, name="x" * 500, icon="y" * 50)
+                        if pid in (7, 8) else None)
+    out = P._project(CTX, P.ProjectInput(op="update", project_id=7, folder="Clients"))
+    assert seams["folder"] == ["Clients"] and seams["icon"] == [None]
+    assert out["name"] == "x" * 500
+
+
+def test_copy_nom_trop_long(seams):
+    with pytest.raises(AuthzDenied) as e:
+        P._project(CTX, P.ProjectInput(op="copy", project_id=7,
+                                       name="x" * (P.NAME_MAX + 1)))
+    assert (e.value.status, e.value.code) == (400, "name_too_long")
+    assert seams["copy"] == []
 
 
 def test_update_position_seule(seams):

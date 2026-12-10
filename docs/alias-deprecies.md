@@ -469,6 +469,21 @@ le moteur) : l'appel compte l'alias dans le journal et l'avis tombe une fois en 
 la réponse qui joue la recette. ⚠️ Jusqu'au 18/11/2026, le pont cherchait l'ancien nom
 dans le catalogue et rendait `unknown_tool` — le même appel passait par `oto_call`.
 
+### Champs de réponse de la facturation du cœur (oto-backend#1104, 30/11/2026)
+
+La facturation du cœur est retirée (lot 6) : l'abonnement vit au commerce. Deux champs
+de réponse lus par des fronts déclarés restent **servis, même forme, marqués
+`deprecated` dans `/openapi.json`**, tant que leurs contrats épinglés les lisent (la
+garde « Contrat avant déploiement » rougirait sinon). Ils partent par une PR séparée,
+quand tous les consommateurs déclarés (`.github/contrat-consommateurs.json`) ont
+ré-épinglé un contrat qui ne les lit plus. Rien à compter dans `tool_calls` : un champ
+lu ne laisse pas de trace, c'est le contrat épinglé qui dit qui le lit.
+
+| Surface | Champ | Forme |
+| --- | --- | --- |
+| Clé de réponse de `GET /api/me` | `features` (`MeFeatures`, `billing: bool`) | servi `{"billing": false}`, sa valeur réelle depuis le retrait |
+| Clé de réponse de `GET /api/orgs/{id}` | `billing` (`OrgBilling`) | servi depuis l'état poussé par le commerce : `subscribed` (`active` ou `past_due`), `status`, `current_period_end`, `grace_until`, `canceled_at` ; rien de poussé = `subscribed: false` seul. `plans`, `plan`, `amount`, `provider`… restent déclarés, jamais servis |
+
 ### Pourquoi les clés de capacité n'ont pas d'alias
 
 Une clé de capacité ne sort du serveur qu'à deux endroits : `/api/admin/capabilities`

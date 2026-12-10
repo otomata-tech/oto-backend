@@ -1,4 +1,4 @@
-"""Partager UNE procédure par lien — « See who's reading » (Tulina).
+"""Partager UNE procédure par lien — « See who's reading ».
 
 Un propriétaire (org_admin de l'org de la procédure) publie un lien `/p/<token>`.
 Sans compte, on lit la VITRINE : titre, description, auteur, connecteurs, et la

@@ -143,7 +143,7 @@ borne du modèle pour une image), PDF (20 Mo), texte UTF-8 `text/plain`, `text/m
   `boucle._un_appel`) : au tour COURANT (le dernier message qui porte les mots de la
   personne, donc chaque étape de ce tour), une ligne `Attachment: <nom>` puis le contenu —
   image et PDF par une URL présignée que le fournisseur va lire (le stockage est joignable
-  d'internet), texte en document texte en ligne ; à un tour PRÉCÉDENT, une ligne qui dit
+  d'internet ; un lien de l'instance avec `OTO_MCP_FILES_BASE_URL`, `docs/liens-de-fichiers.md`), texte en document texte en ligne ; à un tour PRÉCÉDENT, une ligne qui dit
   qu'un fichier a été montré : il n'est pas refacturé à chaque tour suivant. Un bloc
   `oto_attachment` ne part jamais tel quel ; une pièce introuvable devient une ligne.
   ⚠️ L'URL est signée **une fois par jambe** (mémo de la jambe, jamais stocké) : une URL
@@ -296,6 +296,12 @@ différence d'un agent hébergé ; seul le mode `off`, choix explicite de l'opé
 passer. Une erreur HTTP du fournisseur libère la réservation ; un flux coupé la règle au
 montant réservé. La config de la clé partagée illisible (son workspace) REFUSE l'appel
 (`model_key_unreadable`), jamais un appel parti hors de son workspace.
+Chaque appel sur une clé refacturée s'écrit aussi au journal d'appels, EN JETONS, à ce que
+le fournisseur a rendu, appel fini ou coupé, quel que soit le mode du budget
+(`cle.journaliser`, `tours_en_jetons` ; `docs/credits-au-moment-de-l-appel.md`), sous la clé
+`copilot:<conversation>:<rang>` ; une ligne perdue se signale et ne lève jamais. Un appel
+coupé avant que le fournisseur dise son usage s'écrit à la clôture de sa réservation, au
+`max_tokens` réservé (`args.unreported: true`), sous la même clé : jamais deux lignes.
 
 ## Le plafond de dépense (`depense.py`)
 

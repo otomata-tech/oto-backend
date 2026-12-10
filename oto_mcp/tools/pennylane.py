@@ -357,6 +357,7 @@ def register(mcp: FastMCP) -> None:
         credited_invoice_id: Optional[int] = None,
         fields: Optional[dict] = None,
         categories: Optional[list] = None,
+        installments: Optional[dict | list] = None,
         max_pages: Optional[int] = None,
     ) -> dict | list:
         """SALES invoices (customer invoices) and CREDIT NOTES — the "revenue" side.
@@ -390,7 +391,11 @@ def register(mcp: FastMCP) -> None:
           match the transaction instead (`pennylane_match`). Installments need a
           plan that has them (`pennylane_ref(kind="features")`), else 403.
         - "create": sales invoice as a **draft**. The customer must exist
-          (`pennylane_customer`).
+          (`pennylane_customer`). Pass `installments` to choose how it is paid:
+          `payment_methods` "credit_card" / "e_transfer" put the online "pay"
+          button on the PDF. E.g. 1 200.00 excl. VAT at 20 % = 1440.00 incl. VAT:
+          `installments=[{"deadline": "2026-11-05", "amount": "1440.00",
+          "payment_methods": ["credit_card", "e_transfer"]}]`.
         - "credit_note": **standalone** credit note as a draft (v2 convention:
           negative amounts). Provide the lines as **POSITIVE** (the business action:
           195 credits at 1.45) — the negation that makes it a CREDIT NOTE is applied
@@ -403,7 +408,11 @@ def register(mcp: FastMCP) -> None:
           On a FINALIZED document the API only allows label /
           transaction_reference / external_reference — do not use it to
           "correct" an issued document. Typical use: switch a draft credit note
-          to the "Avoir" template before finalization.
+          to the "Avoir" template before finalization. `installments`
+          `{create, update, delete}` changes the schedule: a draft has one
+          installment (its `id` from op="installments") — to make it payable by
+          card or online transfer: `installments={"update": [{"id": 61,
+          "payment_methods": ["credit_card", "e_transfer"]}]}`.
         - "finalize" (`invoice_id`): gives the draft its definitive reference.
           ⚠️ Committing write — after explicit human validation ONLY.
         - Sending the finalized document to the customer is
@@ -461,6 +470,14 @@ def register(mcp: FastMCP) -> None:
                 set after creation (2nd call), never at create.
             fields: op="update" — fields to update.
             categories: op="categorize" — `[{"id", "weight"}]`, replaces everything.
+            installments: op="create" — LIST of 1 to 60 `{deadline, amount,
+                payment_methods?}`: `amount` incl. VAT as a STRING ("1440.00"), the
+                amounts sum to the invoice total incl. VAT; `payment_methods` among
+                "transfer", "e_transfer", "credit_card", "sepa", "cheque", "cash",
+                "lcr", "pro_account_pos". Absent: one installment, no payment
+                method, so no "pay" button. op="update" — OBJECT `{create, update,
+                delete}` (update/delete by installment `id`). Needs a plan with
+                installments (`pennylane_ref(kind="features")`), else 403.
             max_pages: op="list" — bounds the pagination (⚠️ see above); also the
                 other list ops.
         """
@@ -471,6 +488,8 @@ def register(mcp: FastMCP) -> None:
             inv = c.find_invoice_by_external_reference(
                 _need(external_reference, "external_reference", op))
             return inv if inv else {"found": False}
+        if installments is not None and op not in ("create", "update"):
+            raise _bad(f"op='{op}' does not take installments (op='create' or 'update')")
         if op in ("create", "credit_note"):
             kwargs = dict(
                 customer_id=_need(customer_id, "customer_id", op),
@@ -481,6 +500,11 @@ def register(mcp: FastMCP) -> None:
                 customer_invoice_template_id=customer_invoice_template_id,
                 draft=True)
             if op == "create":
+                if installments is not None:
+                    if not isinstance(installments, list):
+                        raise _bad("op='create': installments is a LIST of "
+                                   "{deadline, amount, payment_methods?}")
+                    kwargs["installments"] = installments
                 return _ecrit(lambda: c.create_customer_invoice(**kwargs), "invoice creation")
             note = _ecrit(lambda: c.create_credit_note(**kwargs), "credit note creation")
             if credited_invoice_id:
@@ -493,8 +517,17 @@ def register(mcp: FastMCP) -> None:
                                        "linking the credit note to its invoice")}
             return note
         if op == "update":
+            champs = dict(fields or {})
+            if installments is not None:
+                if not isinstance(installments, dict):
+                    raise _bad("op='update': installments is an OBJECT "
+                               "{create, update, delete}")
+                if "installments" in champs:
+                    raise _bad("op='update': installments given twice "
+                               "(parameter and fields)")
+                champs["installments"] = installments
             return _ecrit(lambda: c.update_invoice(_need(invoice_id, "invoice_id", op),
-                                           **(fields or {})), "invoice update")
+                                           **champs), "invoice update")
         if op == "finalize":
             return _ecrit(lambda: c.finalize_invoice(_need(invoice_id, "invoice_id", op)),
                           "invoice finalization")
@@ -721,14 +754,26 @@ def register(mcp: FastMCP) -> None:
         } for a in comptes]}
 
     @mcp.tool()
-    def pennylane_trial_balance(start_date: str, end_date: str) -> list:
+    def pennylane_trial_balance(start_date: str, end_date: str,
+                                auxiliary: bool = False) -> list:
         """Trial balance over a period.
+
+        For a balance or a general ledger by supplier or by customer (matching
+        invoice by invoice), set `auxiliary=True`: the auxiliary accounts come
+        back, one line per third party (`401…` per supplier, `411…` per
+        customer), its label the third party's name, instead of the collective
+        `401` / `411` alone. A line carries the account `number`, not its id:
+        resolve the id with `pennylane_ref(kind="ledger_accounts")`, then read
+        that account's lines with `pennylane_ledger_entry(op="search_lines",
+        clauses=[{"field": "ledger_account_id", "operator": "eq", "value": …}])`.
 
         Args:
             start_date: start of period (YYYY-MM-DD).
             end_date: end of period (YYYY-MM-DD).
+            auxiliary: True adds the auxiliary accounts, one per supplier and
+                per customer.
         """
-        return _client().get_trial_balance(start_date, end_date)
+        return _client().get_trial_balance(start_date, end_date, auxiliary=auxiliary)
 
     @mcp.tool()
     def pennylane_match(

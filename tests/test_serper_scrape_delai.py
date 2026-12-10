@@ -113,4 +113,5 @@ def test_le_refus_de_delai_tient_sur_une_ligne_de_journal_avec_sa_cause(scrape):
                                    "Error calling tool 'serper_scrape'", None, sys.exc_info())
     assert refus_journal.RefusSurUneLigne().filter(record)
     assert record.exc_info is None and record.levelno == logging.INFO
-    assert "— cause : ReadTimeout('Read timed out.')" in record.getMessage()
+    assert "— cause : requests.exceptions.ReadTimeout" in record.getMessage()
+    assert "acme.test" not in record.getMessage()   # le message du refus reste au client

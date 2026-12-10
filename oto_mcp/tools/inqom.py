@@ -15,12 +15,20 @@ the rights of this account: what it does not see, no tool sees.
   account prefixes;
 - `inqom_entry_create` — the NOT WIRED write: it returns the named refusal
   `inqom_write_not_wired`, which describes the entries it would have created;
-- `inqom_document` — the download URL of a document.
+- `inqom_document` (get/export) — the download URL of a document, or the
+  documents of a period as a ZIP.
 
 **No write is wired** (decision of 30/09/2026, same treatment as PayFit):
 `inqom_entry_create` does not resolve the key, does not build the client and never
 calls Inqom, whatever the argument — `ecriture_non_cablee.refus`. Accounting
 entry is done in Inqom itself.
+
+**Document export** (`inqom_document op="export"`): Inqom's API serves no invoice
+line (no article, quantity, unit price): that detail only exists in the attached
+document. The export gathers the documents of the lines of a period whose account
+starts with a prefix, one ZIP per part of `_EXPORT_PART` documents, with a
+`manifest.csv` of every document of the period; the agent (or its user) reads the
+files. oto does not read them: no model in a connector.
 
 **Prefix filter**: the API only filters on ONE exact account. For "accounts
 6 and 7", the tool reads all the lines of the period and keeps those
@@ -33,6 +41,9 @@ destination, so no egress guard (`oto_mcp/egress.py`) to set here.
 """
 from __future__ import annotations
 
+import csv
+import io
+import zipfile
 from decimal import Decimal, InvalidOperation
 from typing import Literal, Optional
 
@@ -51,6 +62,10 @@ _DECRITES_MAX = 20
 _PAGE = 1000  # lines per page, on the Inqom side as on the filter side
 _SCAN_PAGES_MAX = 50  # bound of a filtered read: beyond it, narrow the period
 _TIERS = ("40", "41")  # third-party accounts: suppliers, customers
+_EXPORT_PART = 30  # documents downloaded per call of op="export"
+_EXPORT_PREFIX = "inqom-exports"
+_MANIFEST = ("part", "file", "status", "document_id", "reference", "date", "third_party",
+             "label", "accounts", "amount", "journal")
 
 
 def _bad(msg: str) -> McpError:
@@ -175,6 +190,60 @@ def _filtrer(lines: list[dict], prefixes: tuple[str, ...]) -> list[dict]:
     return sorted(gardees, key=lambda ln: (str((ln.get("Entry") or {}).get("Date") or ""),
                                            (ln.get("Entry") or {}).get("Id") or 0,
                                            ln.get("Id") or 0))
+
+
+def _pieces(lines: list[dict]) -> tuple[list[dict], int]:
+    """The documents of filtered lines, one per `AccountingDocument.Id`, sorted by
+    third party, date, id — and the number of lines without a document. `amount` =
+    debit minus credit of the kept lines of that document."""
+    pieces: dict = {}
+    orphelines = 0
+    for ln in lines:
+        doc = (ln.get("AccountingDocument") or {}).get("Id")
+        if not doc:
+            orphelines += 1
+            continue
+        p = pieces.setdefault(doc, {
+            "document_id": doc,
+            "reference": (ln.get("AccountingDocument") or {}).get("Reference") or "",
+            "date": str((ln.get("Entry") or {}).get("Date") or "")[:10],
+            "label": ln.get("Label") or "", "journal": (ln.get("Journal") or {}).get("Code") or "",
+            "accounts": set(), "third_party": set(), "amount": Decimal(0)})
+        p["accounts"].add(str(ln.get("AccountNumber") or ""))
+        p["third_party"].update(ln.get("third_party_accounts") or ())
+        try:
+            p["amount"] += (Decimal(str(ln.get("DebitAmount") or 0))
+                            - Decimal(str(ln.get("CreditAmount") or 0)))
+        except InvalidOperation:
+            raise _bad(f"document {doc}: unreadable amount on line {ln.get('Id')}")
+    rows = [{**p, "accounts": " ".join(sorted(p["accounts"])),
+             "third_party": " ".join(sorted(p["third_party"])), "amount": str(p["amount"])}
+            for p in pieces.values()]
+    rows.sort(key=lambda r: (r["third_party"] or "~", r["date"], r["document_id"]))
+    return rows, orphelines
+
+
+def _segment(texte: str) -> str:
+    """A safe path segment inside the ZIP."""
+    from .. import media_store
+    return media_store.nom_sur(texte)[:60] or "_"
+
+
+def _chemin(piece: dict, filename: str) -> str:
+    """`<third party>/<date>_<reference>_<id><ext>` — grouped by supplier."""
+    ext = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
+    tiers = piece["third_party"].split(" ")[0] if piece["third_party"] else "no_third_party"
+    nom = "_".join(x for x in (piece["date"], piece["reference"], str(piece["document_id"])) if x)
+    return f"{_segment(tiers)}/{_segment(nom)}{ext[:10]}"
+
+
+def _manifest_csv(rows: list[dict]) -> bytes:
+    """`;`-separated, UTF-8 with BOM: opens as columns in a French spreadsheet."""
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=_MANIFEST, delimiter=";", extrasaction="ignore")
+    w.writeheader()
+    w.writerows(rows)
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 
 def register(mcp: FastMCP) -> None:
@@ -419,13 +488,104 @@ def register(mcp: FastMCP) -> None:
             ecritures=decrites, ecritures_non_decrites=(n - len(decrites)) or None)
 
     @mcp.tool()
-    def inqom_document(dossier_id: int, document_id: int) -> dict:
-        """The download URL of an accounting document — `document_id` is
-        the `AccountingDocument.Id` carried by an entry line.
+    def inqom_document(
+        dossier_id: int,
+        document_id: Optional[int] = None,
+        op: Literal["get", "export"] = "get",
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        account_prefixes: Optional[list[str]] = None,
+        part: Optional[int] = None,
+    ) -> dict:
+        """An accounting document (the scanned invoice attached to entry lines),
+        or all the documents of a period as a ZIP.
+
+        Inqom's API serves no invoice line (article, designation, quantity,
+        unit price): that detail is only in the document itself. To work on it,
+        export the documents and read them (this tool does not read them).
+
+        `op`:
+        - **"get"** (default): the download URL of ONE document — `document_id`
+          is the `AccountingDocument.Id` carried by an entry line.
+        - **"export"**: the documents of the lines dated in
+          `start_date`..`end_date` whose account starts with one of
+          `account_prefixes` (`["6"]` = expenses: the supplier invoices),
+          grouped by third party, as a ZIP behind a signed URL (expires,
+          `expires_in` seconds). At most 30 documents per ZIP: `part` (from 1)
+          picks the slice, `parts` says how many there are — call again with
+          `part=2`… Each ZIP carries `manifest.csv` (`;`, UTF-8): EVERY document
+          of the period, one row each — its `part`, its `file` in the ZIP,
+          `status` (`ok`, `failed: …`, or `in another part`), reference, date,
+          third-party accounts, label, accounts, amount (debit − credit), journal.
+          Lines without a document are counted in `lines_without_document`.
+          Reads the whole period upstream: a month or a quarter.
 
         Args:
             dossier_id: the dossier.
-            document_id: the accounting document id.
+            document_id: op="get" only, required.
+            op: get (default) | export.
+            start_date / end_date: op="export" only, required — yyyy-MM-dd.
+            account_prefixes: op="export" only, required — e.g. ["6"], ["606", "611"].
+            part: op="export" only — 1-indexed, default 1.
         """
-        return {"document": _run(lambda: _client().get_accounting_document(
-            dossier_id, document_id))}
+        if op == "get":
+            _refuse_ignored(op, "only exists on op='export'", start_date=start_date,
+                            end_date=end_date, account_prefixes=account_prefixes, part=part)
+            did = _need(document_id, "document_id", op)
+            return {"document": _run(lambda: _client().get_accounting_document(
+                dossier_id, did))}
+        if op != "export":
+            raise _bad("op must be 'get' or 'export'")
+        from .. import media_store
+        _refuse_ignored(op, "only exists on op='get'", document_id=document_id)
+        debut = _need(start_date, "start_date", op)
+        fin = _need(end_date, "end_date", op)
+        prefixes = _prefixes(_need(account_prefixes, "account_prefixes", op))
+        numero = 1 if part is None else part
+        if numero < 1:
+            raise _bad(f"part starts at 1 — got {numero}")
+        sub = access.current_user_sub_or_raise()
+        client = _client()
+        rows, orphelines = _pieces(_filtrer(
+            _periode_entiere(client, dossier_id, debut, fin, None), prefixes))
+        if not rows:
+            return {"export": None, "documents_total": 0,
+                    "lines_without_document": orphelines,
+                    "note": "no document attached to the lines of this period and accounts"}
+        parts = -(-len(rows) // _EXPORT_PART)
+        if numero > parts:
+            raise _bad(f"part {numero} does not exist — {len(rows)} documents make "
+                       f"{parts} part(s)")
+        for i, r in enumerate(rows):
+            r["part"] = i // _EXPORT_PART + 1
+            r["status"] = "in another part"
+        tranche = rows[(numero - 1) * _EXPORT_PART:numero * _EXPORT_PART]
+        buf = io.BytesIO()
+        echecs = []
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for r in tranche:
+                try:
+                    f = client.download_document(dossier_id, r["document_id"])
+                except UpstreamHTTPError as e:
+                    erreur = f"HTTP {e.status_code}: {str(e.body)[:200]}"
+                except ValueError as e:  # a download URL refused by the host check
+                    erreur = str(e)[:200]
+                else:
+                    r["file"] = _chemin(r, f.get("filename") or "")
+                    r["status"] = "ok"
+                    z.writestr(r["file"], f["content"])
+                    continue
+                r["status"] = f"failed: {erreur}"
+                echecs.append({"document_id": r["document_id"], "error": erreur})
+            z.writestr("manifest.csv", _manifest_csv(rows))
+        nom = f"inqom-{dossier_id}-{debut}-{fin}-part{numero}of{parts}.zip"
+        try:
+            url = media_store.upload_private(_EXPORT_PREFIX, sub, buf.getvalue(),
+                                             "application/zip", nom)
+        except media_store.MediaError as e:
+            raise _bad(f"export: temporary storage unavailable ({e}).") from None
+        return {"export": {"url": url, "filename": nom, "size": len(buf.getvalue()),
+                           "expires_in": media_store.presign_expiry()},
+                "part": numero, "parts": parts, "documents_total": len(rows),
+                "documents_in_part": len(tranche) - len(echecs), "failed": echecs,
+                "lines_without_document": orphelines}

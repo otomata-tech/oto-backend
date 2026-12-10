@@ -57,7 +57,7 @@ DESCRIPTION = (
 
 
 def service(name: str, *, label: str, help: str, href: str,
-            modules: tuple[str, ...] | None = None):
+            modules: tuple[str, ...] | None = None, **decrit):
     """A Google SERVICE connector — one card per service, on the shared account.
 
     What it shares with the other five — the auth mode, the credential delegation,
@@ -72,7 +72,10 @@ def service(name: str, *, label: str, help: str, href: str,
     ITS consent: `auth/google.SERVICE_SCOPES[name]`, and nothing else.
 
     `href` is the SERVICE's: what the person authorises is their Gmail or their
-    Drive. `publisher` stays Google — the publisher names who receives the call."""
+    Drive. `publisher` stays Google — the publisher names who receives the call.
+
+    `decrit`: what `_model._decrit` adds for a service served from its description
+    (`decrit`, `tool_note`, `google_service`), with `modules=()` — no tool file."""
     return _c(
         name, [name],
         auth_modes={"byo_user", "byo_org"},
@@ -81,5 +84,6 @@ def service(name: str, *, label: str, help: str, href: str,
         cardinality="multi", account_axis_static=True,
         publisher="Google",
         label=label, help=help, href=href,
-        modules=modules or (name,),
+        modules=(name,) if modules is None else modules,
+        **decrit,
     )

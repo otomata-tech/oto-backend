@@ -412,7 +412,8 @@ def main(argv: Optional[list] = None) -> int:
     e.add_argument("--etape", choices=ETAPES, help="une seule étape (défaut : toutes)")
     sous.add_parser("apercu", help="les contenus et les destinataires, sans rien envoyer")
     args = p.parse_args(argv)
-    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+    from . import journal_erreurs
+    journal_erreurs.configurer()
     if args.cmd == "essai":
         print(json.dumps(essai(args.tenant, args.operateur, args.etape),
                          ensure_ascii=False, indent=2))

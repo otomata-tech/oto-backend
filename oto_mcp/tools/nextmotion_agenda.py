@@ -28,9 +28,8 @@ from typing import Literal, Optional
 
 from fastmcp import FastMCP
 
-from .nextmotion_entrees import (_IN_ABSENCE, _IN_APPOINTMENT_REQUEST, _IN_DEVICE,
-                                 _IN_OPENING_HOUR, _IN_ROOM)
-from .nextmotion_garde import Kind, Write, _client, _crud, _need, _paging, _run, _serve
+from .nextmotion_entrees import _IN_ABSENCE, _IN_DEVICE, _IN_OPENING_HOUR, _IN_ROOM
+from .nextmotion_garde import Kind, _client, _crud, _need, _paging, _run, _serve
 from .nextmotion_socle import (_ABSENCE, _APPOINTMENT_REQUEST, _DEVICE, _JOURNEY,
                                _OPENING_HOUR, _PERSONNE, _ROOM, _TEXTES, _page, _shape)
 
@@ -73,12 +72,9 @@ _KINDS = {
         "appointment_requests", _shape(_APPOINTMENT_REQUEST),
         lambda c, cid, request_status, **p: c.list_appointment_requests(
             cid, status=request_status, **p),
-        lambda c, i: c.get_appointment_request(i), ("request_status",), _PERSONNE,
-        writes={"create": Write(
-            lambda c, _, b: c.create_appointment_request(body=b), "none",
-            _IN_APPOINTMENT_REQUEST,
-            ("visit_type_opening_hour", "time_slot", "email", "first_name", "last_name",
-             "birth_date", "phone_number"))}),
+        # Read only (decision of 2026-12-04): an online request created from oto may
+        # notify the requesting person; it is handled in Nextmotion.
+        lambda c, i: c.get_appointment_request(i), ("request_status",), _PERSONNE),
 }
 
 _journey = _shape(_JOURNEY)
@@ -109,14 +105,12 @@ def register(mcp: FastMCP) -> None:
 
         `kind`: "room" | "device" | "opening_hour" (filter `show_all`) | "absence"
         (filters `start_date`, `end_date`, `show_all`) | "appointment_request" (filter
-        `request_status`; the requesting person is NOT served back). Event titles,
+        `request_status`; read only, handled in Nextmotion; the requesting person is NOT
+        served back). Event titles,
         notes and reminder texts are withheld.
 
         `op`: "list" (default, `clinic_id`) | "get" (`item_id`) | "create" (`clinic_id`
         + `data`) | "update" (`item_id` + `data`) | "delete" (`item_id`).
-        appointment_request: create only, no `clinic_id`; `data` = a slot from
-        `nextmotion_availability` (`visit_type_opening_hour`, `time_slot`) and the
-        person (`first_name`, `last_name`, `email`, `phone_number`, `birth_date`).
         Required: room/device `name`; opening_hour/absence `calendar_event`
         (`start_time`, `end_time`, …) on create. `data` takes the fields the Nextmotion spec
         accepts for the op; any other field is refused.
@@ -162,10 +156,10 @@ def register(mcp: FastMCP) -> None:
         """Patient journeys of a Nextmotion clinic — for each appointment, the steps
         required and completed, visit type, room and schedule. Read only.
 
-        The patient is served by their ID ONLY — no name, email or phone; resolve it
-        with `nextmotion_patient(op="get")` when the identity is needed. The
-        consultation, event titles and notes are withheld; searching or sorting by
-        patient name is not offered.
+        The patient is served by id, without name, email or phone;
+        `nextmotion_patient(op="get")` shows the identity to a member of the org calling
+        directly. The consultation, event titles and notes are withheld; searching or
+        sorting by patient name is not offered.
 
         Args:
             clinic_id: the clinic.

@@ -32,10 +32,8 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import preset_agents
-from .orgs import partage_par_defaut
 from . import (_abonnement, _acces_agent, _cle_exigee, _instruction, _limites_du_run,
-               _modele, _portee, _procedure_du_travail, _projet_de_l_agent,
+               _modele, _procedure_du_travail, _projet_de_l_agent,
                _secret_par_lien, _source_du_hook, runner_jobs)
 from .. import (db, deprecations, org_store, outils_du_travail, ownership,
                 procedure_retiree, roles, runner_hook, runner_models, runner_tick,
@@ -147,10 +145,10 @@ class TriggerInput(BaseModel):
                 # est partagé en écriture, sous son modèle du moment (le prêt nommé, à
                 # une personne, n'en a pas besoin), et le reprendre — un geste du TITULAIRE seul, jamais d'un
                 # réglage d'admin ni d'un admin (`_acces_agent`, tête de module ; 29/10/2026).
-                # Seule exception : son propre préréglage (`preset_agents`), consenti d'avance.
                 "lend", "unlend",
-                # Comment naissent MES agents dans cette org (`preset_agents`) : une
-                # personne seulement, jamais un agent hébergé.
+                # RETIRÉ le 01/12/2026 : le préréglage personnel qui partageait d'office
+                # les agents de son auteur. Gardé dans l'énuméré pour être REFUSÉ
+                # nommément (`agent_default_sharing_removed`), jamais accepté puis ignoré.
                 "default_sharing"]
     trigger_id: Optional[int] = None
     trigger_ids: Optional[list[int]] = Field(None, description=(
@@ -216,21 +214,24 @@ class TriggerInput(BaseModel):
     # Le modèle de l'agent, pris dans le catalogue (`runner.models`). Absent = on
     # ne touche à rien ; `""` sur `update` = revenir au modèle du worker.
     model: Optional[str] = None
+    effort: Optional[str] = Field(None, description=(
+        "Reasoning effort for this agent's runs, overriding the model's catalogue default: "
+        "`none|minimal|low|medium|high|xhigh|max` as the model accepts (Claude: low-max; "
+        "open models: none-max; some models accept none). Higher = more thinking tokens, "
+        "slower and costlier per run. Omitted = the catalogue's; `\"\"` on update = back to "
+        "the catalogue's. Refused (`invalid_effort`) with the accepted values when the model "
+        "does not take it."))
     enabled: Optional[bool] = None
+    # RETIRÉS le 01/12/2026 avec le préréglage personnel : un agent naît privé, toujours.
+    # `default_sharing` est déclaré pour être refusé NOMMÉMENT
+    # (`agent_default_sharing_removed`) plutôt qu'ignoré. `private` est accepté sans effet,
+    # `false` compris : un front l'envoie à chaque création (retrait : #2080).
     private: Optional[bool] = Field(default=None, description=(
-        "create: `true` = only you (and org admins) see this agent, even when the "
-        "org shares new agents by default. Default: what the org's `partage_par_defaut` "
-        "says — private unless an admin set it — or your own `default_sharing`, if your "
-        "org admin allows it. Nothing else opens it at creation; share it later with "
-        "op=share."))
+        "Retired: an agent is always born private. Accepted and ignored, `true` or "
+        "`false`, until it is removed. Share an agent by name with op=share."))
     default_sharing: Optional[Literal["private", "shared"]] = Field(default=None, description=(
-        "op=default_sharing: YOUR preset for the agents you create in this org, from any "
-        "client. `shared` = each new agent is shared with the whole org as editor and, on "
-"a personal subscription, lends it (`private=true` on create still wins). "
-        "Omitted = read it. Yours only, never retroactive; a person sets it, not a hosted "
-        "agent; an org admin may refuse `shared` (`default_sharing_refused`). For an "
-        "agent a colleague GIVES you (op=give), `shared` only shares it with the whole "
-        "org as editor: it never lends your plan — you lend it yourself (op=lend)."))
+        "Retired with op=default_sharing: any value is refused "
+        "(`agent_default_sharing_removed`). Share an agent by name with op=share."))
     keep_previous_owner: Optional[bool] = Field(default=None, description=(
         "op=give only: keeps you as a named editor of the agent you give (default true; "
         "`false` leaves no share behind). That share never lends the new owner's plan: on "
@@ -441,6 +442,8 @@ class Trigger(BaseModel):
     #: Le modèle DÉCLARÉ. `null` = aucun : le worker qui prend le travail tourne
     #: sur le sien — c'est l'état de tout déclencheur posé avant le 12/09/2026.
     model: Optional[str] = None
+    #: L'effort que l'agent DÉCLARE ; `null` = celui du catalogue.
+    effort: Optional[str] = None
     cron: Optional[str] = None
     tz: Optional[str] = None
     enabled: Optional[bool] = None
@@ -688,10 +691,15 @@ class TriggerOut(BaseModel):
     #: posée est celle demandée, la personne la repose avec ceux-là si elle le veut.
     #: Absent quand rien ne manque.
     tools_to_add: Optional[list[str]] = None
-    #: `default_sharing` : ton préréglage (`private` | `shared`), et si l'admin de l'org
-    #: refuse les préréglages partagés — alors `shared` ne s'applique pas à la création.
-    default_sharing: Optional[str] = None
-    default_sharing_refused: Optional[bool] = None
+    #: Le partage d'office retiré (01/12/2026), rendu à la face REST seule pour les
+    #: fronts qui le lisent encore (`_PARTAGE_D_OFFICE_REST`).
+    default_sharing: Optional[str] = Field(default=None, description=(
+        "Always `private` since 01/12/2026: an agent is born private and nothing shares "
+        "it by default. Kept for the clients that still read it; removed once none "
+        "does."))
+    default_sharing_refused: Optional[bool] = Field(default=None, description=(
+        "Always null since 01/12/2026: there is no default sharing left to refuse. "
+        "Kept for the clients that still read it; removed once none does."))
     #: `link` / `unlink` : le lien posé ou retiré ; `links` / `graph` : ceux de l'org
     #: que l'appelant voit (les deux agents visibles). `{id, from_trigger_id,
     #: to_trigger_id, kind, condition, created_by, created_at}`.
@@ -751,11 +759,12 @@ class TriggerOut(BaseModel):
     previous_owner: Optional[str] = None
     jobs_moved: Optional[int] = None
     #: `give` seulement (`_apres_le_don`) : l'ancien propriétaire gardé en éditeur
-    #: nommé (`keep_previous_owner=true`) ; le préréglage du destinataire appliqué
-    #: (partage à l'org en éditeur, JAMAIS un prêt) ; le prêt de l'ancien propriétaire,
-    #: en vigueur, éteint par le don ; et la phrase qui dit qui peut encore le modifier.
+    #: nommé (`keep_previous_owner=true`) ; le prêt de l'ancien propriétaire, en
+    #: vigueur, éteint par le don ; et la phrase qui dit qui peut encore le modifier.
     kept_previous_owner: Optional[bool] = None
-    preset_applied: Optional[bool] = None
+    preset_applied: Optional[bool] = Field(default=None, description=(
+        "Always false since 01/12/2026: giving an agent shares nothing with the org. "
+        "Kept for the clients that still read it; removed once none does."))
     lend_ended: Optional[bool] = None
     handover_note: Optional[str] = None
     #: `shares` / `share` / `unshare` : avec qui l'agent est partagé.
@@ -1637,6 +1646,15 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     (`_ajouter_tool_warnings`)."""
     if not ctx.org_id:
         raise AuthzDenied(400, "org_required", "les automatisations sont org-scopées")
+    # Le partage d'office retiré (01/12/2026) : refusé nommément, AVANT toute branche —
+    # jamais un réglage qui semble enregistré et ne fait rien.
+    # `private`, lui, passe SANS EFFET, `true` comme `false` : un front l'envoie à chaque
+    # création, et le refuser n'y créerait plus aucun agent (retrait : #2080).
+    retire = ("`op=default_sharing`" if inp.op == "default_sharing"
+              else "`default_sharing`" if inp.default_sharing is not None else None)
+    if retire:
+        raise AuthzDenied(410, "agent_default_sharing_removed",
+                          _acces_agent.motif_partage_d_office(retire))
     inp = _noms_canoniques(ctx, inp)
     # Le lot ne vaut que pour `update` — refusé AVANT les branches `create` et `list`,
     # qui sinon l'ignoreraient sans rien dire (un rangement demandé, un autre geste fait).
@@ -1652,9 +1670,6 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         if getattr(inp, champ) is not None:
             raise AuthzDenied(400, "link_fields_link_only",
                               f"`{champ}` ne se passe qu'à `op=link`/`unlink`.")
-    if inp.default_sharing is not None and inp.op != "default_sharing":
-        raise AuthzDenied(400, "default_sharing_only_on_its_op",
-                          "`default_sharing` ne se passe qu'à `op=default_sharing`.")
     if inp.keep_previous_owner is not None and inp.op != "give":
         raise AuthzDenied(400, "keep_previous_owner_give_only",
                           "`keep_previous_owner` ne se passe qu'à `op=give`.")
@@ -1731,6 +1746,10 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         # Le modèle est OBLIGATOIRE (24/09/2026) : il se corrige dans l'appel, comme
         # un modèle inconnu, donc il se juge avec lui.
         _modele.exige_un_modele(famille)
+        try:
+            effort_pose = runner_models.valider_effort(inp.effort, inp.model)
+        except ValueError as e:
+            raise AuthzDenied(400, "invalid_effort", str(e))
         # Après la validation du cadencement, avant l'écriture : un cron fautif
         # se corrige, une org sans runner appelle un autre geste — les deux
         # refus ne se remplacent pas, et celui qu'on lit d'abord est celui qu'on
@@ -1761,10 +1780,10 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         secret = hache = None
         if webhook:
             secret, hache = runner_hook.nouveau_secret()
-        # Lu AVANT la création, même pour un agent privé : un réglage illisible lève
-        # (`default_sharing_unreadable`) sans laisser derrière lui un agent créé.
-        role = partage_par_defaut.role_a_la_naissance(ctx.org_id, "agent")
-        ouvert = not inp.private and preset_agents.ouvre_a_la_naissance(ctx.sub, ctx.org_id)
+        # Un agent NAÎT privé, toujours : aucun réglage, ni d'org ni personnel, ne le
+        # partage d'office (01/12/2026). Son propriétaire le partage nommément
+        # (`op=share`) — partager un agent, c'est laisser d'autres agir avec ses
+        # connecteurs.
         t = db.create_trigger(
             ctx.org_id, ctx.sub, procedure=inp.procedure,
             cron=inp.cron or None, tz=tz,
@@ -1778,6 +1797,7 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
             # dire « n'importe quel worker, sur le sien ». Écrire le défaut
             # refuserait la création dans une org servie par une autre famille.
             model=inp.model or None,
+            effort=effort_pose or None,
             kind=genre,
             payload_mode=inp.payload_mode or runner_hook.IGNORE,
             payload_fields=inp.payload_fields,
@@ -1789,30 +1809,6 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
             # naissait allumé, et la seule façon de le poser éteint était un
             # `update` juste après — donc une fenêtre où il pouvait tourner.
             enabled=inp.enabled is not False)
-        # Un agent NAÎT privé. Deux choses seulement l'ouvrent d'office : le réglage de
-        # son org (`partage_par_defaut`, posé par un admin, jamais en écriture), et le
-        # préréglage de son créateur, si l'admin ne le refuse pas. Le créateur peut rester
-        # privé (`private=true`), et sans préréglage il n'ouvre pas au-delà du réglage
-        # (`role`, lu avant la création).
-        if ouvert:
-            # Le réglage de la PERSONNE : ses propres gestes, faits d'avance
-            # (`preset_agents`). Le partage porte son `granted_by`, donc il prête.
-            ownership.grant(_acces_agent.KIND, str(t["id"]), "org", str(ctx.org_id),
-                            role="editor", granted_by=ctx.sub)
-            if t.get("model") in runner_models.MODELES_PERSONNELS:
-                prete = db.poser_pret_du_forfait(int(t["id"]), ctx.org_id, ctx.sub, t["model"])
-                if prete is None:
-                    logger.warning("préréglage : agent %s partagé mais forfait non prêté "
-                                   "(transfert ou modèle changé entre-temps)", t["id"])
-                t = prete or t
-            _portee.observer(ctx, ressource_type="runner_trigger", ressource_id=t["id"],
-                             ressource_nom=inp.label or inp.procedure, vers="org",
-                             geste="oto_trigger op=create")
-        elif role and not inp.private:
-            _acces_agent.ouvrir_a_l_org(ctx, t, role)
-            _portee.observer(ctx, ressource_type="runner_trigger", ressource_id=t["id"],
-                             ressource_nom=inp.label or inp.procedure, vers="org",
-                             geste="oto_trigger op=create")
         t = _acces_agent.avec_visibilites(ctx.org_id, [t])[0]
         # Sa procédure n'était rangée nulle part : elle l'est là où l'agent travaille.
         if a_ranger and projet is not None:
@@ -1835,11 +1831,6 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
                     **_secret_par_lien.remettre(ctx, t, secret),
                     **_a_ajouter(a_ajouter)}
         return {"trigger": t, **_a_ajouter(a_ajouter)}
-
-    if inp.op == "default_sharing":
-        if inp.default_sharing is not None:
-            preset_agents.poser(ctx.sub, ctx.org_id, inp.default_sharing)
-        return preset_agents.servi(ctx.sub, ctx.org_id)
 
     if inp.op == "list":
         # ⚠️ Filtré par OBJET quand `procedure` est fourni : l'écran d'une
@@ -2078,7 +2069,7 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         # ⚠️ Et une PERSONNE seule : donner change l'identité sous laquelle l'agent
         # agit et le forfait qui le paie. Sous un jeton de délégation, un agent qui lit
         # des données tierces le ferait sur une injection de prompt (le motif de
-        # `links_human_only` et de `agent_preset_human_only`).
+        # `links_human_only`).
         if verrou_org.travail_de_la_requete() is not None:
             raise AuthzDenied(403, "give_human_only",
                               "op=give hands the agent's identity and plan over: a person "
@@ -2097,7 +2088,7 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         # Lu AVANT le transfert, qui l'efface (`db.reprendre_trigger`).
         pret_avant = bool(t.get("subscription_lent"))
         donne = _transferer(ctx, t, destinataire, "DONNÉ")
-        return {**donne, **_apres_le_don(ctx, donne["trigger"], destinataire,
+        return {**donne, **_apres_le_don(ctx, donne["trigger"],
                                          garder=inp.keep_previous_owner is not False,
                                          pret_avant=pret_avant)}
 
@@ -2149,7 +2140,6 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         # le changer.
         _modele.exige_un_modele(famille)
         champs["model"] = inp.model
-
     # ⚠️ Le déclencheur se lit PARESSEUSEMENT, et seulement là où son GENRE ou son
     # état décident : l'ordre des refus est un contrat (« aucun runner » avant
     # « inconnu » sur un rallumage nu — voir plus bas), et un banc le tient en
@@ -2167,6 +2157,33 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
                 _acces_agent.exiger(ctx, lu["t"], _acces_agent.ECRIRE)
                 lu["juge"] = True
         return lu["t"]
+
+    if inp.effort is not None:
+        # Jugé contre le modèle que l'agent UTILISERA : celui que pose cette retouche,
+        # sinon celui qu'il porte (lu seulement quand un effort est posé). Un effort que ce
+        # modèle n'admet pas est refusé ici, là où il se corrige — pas écarté sans bruit
+        # à chaque run. L'écart au travail (`runner_models.charge`) reste pour le modèle
+        # changé APRÈS coup. Agent inconnu : le 404 vient plus bas, le juge retombe sur
+        # le catalogue.
+        modele_vise = inp.model if inp.model is not None else (_actuel() or {}).get("model")
+        try:
+            champs["effort"] = runner_models.valider_effort(inp.effort, modele_vise or None) or None
+        except ValueError as e:
+            raise AuthzDenied(400, "invalid_effort", str(e))
+    elif inp.model is not None:
+        # Le cas symétrique : la retouche change de modèle sans poser d'effort. L'effort que
+        # l'agent PORTE est jugé contre le nouveau modèle, ici, là où il se corrige (dans la
+        # même retouche) — sinon il resterait en base, affiché par `get` et écarté à chaque
+        # run. Agent inconnu : rien à juger, le 404 vient plus bas.
+        porte = (_actuel() or {}).get("effort")
+        admis = runner_models.efforts_admis(inp.model)
+        if porte and porte not in admis:
+            raise AuthzDenied(
+                400, "invalid_effort",
+                f"l'agent porte l'effort `{porte}`, que `{inp.model}` n'admet pas : repasse "
+                "`effort=\"\"` (celui du catalogue)"
+                + (f" ou l'une de ces valeurs : {', '.join(admis)}" if admis else "")
+                + " dans la même retouche.")
 
     def _est_webhook() -> bool:
         return ((_actuel() or {}).get("kind") or "schedule") == "webhook"
@@ -2477,38 +2494,25 @@ def _transferer(ctx: ResolvedCtx, t: dict, nouveau_sub: str, geste: str) -> dict
             "previous_owner": ancien, "jobs_moved": deplaces}
 
 
-def _apres_le_don(ctx: ResolvedCtx, t: dict, nouveau_sub: str, *, garder: bool,
-                  pret_avant: bool) -> dict:
+def _apres_le_don(ctx: ResolvedCtx, t: dict, *, garder: bool, pret_avant: bool) -> dict:
     """Ce que `give` fait APRÈS le transfert — et `take_over` jamais. Le transfert est
     écrit d'abord (`db.reprendre_trigger`, une transaction avec ses travaux) : ce qui
-    suit n'OUVRE que des partages, jamais un prêt, et un échec à mi-chemin laisse
-    l'agent au nouveau propriétaire, plus fermé que voulu, jamais plus ouvert.
+    suit n'OUVRE qu'un partage, jamais un prêt, et un échec à mi-chemin laisse l'agent
+    au nouveau propriétaire, plus fermé que voulu, jamais plus ouvert.
 
-    1. `garder=True` (`keep_previous_owner`, défaut True) : l'ancien propriétaire
-       (l'appelant) reste ÉDITEUR NOMMÉ. Le partage est MARQUÉ
-       (`db.MARQUE_GARDE_AU_DON`) : il ne prête jamais le forfait du nouveau
-       (`db._forfait_prete_nomme` exige `granted_by` = le propriétaire courant) ; sur
-       un abonnement personnel, pause seule ; dans une org qui sert la famille par son
-       pool exclusif, il lui ouvre l'écriture (`db._partage_ouvrant_le_pool`).
-    2. le PRÉRÉGLAGE du nouveau (`preset_agents`, sauf refus de l'admin) : partage
-       `editor` à l'org posé à SON nom, et RIEN d'autre. Le don ne prête jamais son
-       forfait : il le prête lui-même (`op=lend`). Ce partage, posé par le propriétaire,
-       compte dans une org qui sert la famille par son pool exclusif
-       (`db._forfait_prete_par_le_pool`), comme à la création.
+    `garder=True` (`keep_previous_owner`, défaut True) : l'ancien propriétaire
+    (l'appelant) reste ÉDITEUR NOMMÉ. Le partage est MARQUÉ (`db.MARQUE_GARDE_AU_DON`) :
+    il ne prête jamais le forfait du nouveau (`db._forfait_prete_nomme` exige
+    `granted_by` = le propriétaire courant) ; sur un abonnement personnel, pause seule ;
+    dans une org qui sert la famille par son pool exclusif, il lui ouvre l'écriture
+    (`db._partage_ouvrant_le_pool`). Rien n'est partagé à l'org : le nouveau propriétaire
+    le partage lui-même (`op=share`).
 
     L'agent servi l'est du point de vue de l'appelant (`can_edit` dit s'il garde la
     main)."""
-    rid = str(t["id"])
     if garder:
-        ownership.grant(_acces_agent.KIND, rid, "user", ctx.sub, role="editor",
+        ownership.grant(_acces_agent.KIND, str(t["id"]), "user", ctx.sub, role="editor",
                         granted_by=db.MARQUE_GARDE_AU_DON)
-    partage = preset_agents.ouvre_a_la_naissance(nouveau_sub, ctx.org_id)
-    if partage:
-        ownership.grant(_acces_agent.KIND, rid, "org", str(ctx.org_id),
-                        role="editor", granted_by=nouveau_sub)
-        _portee.observer(ctx, ressource_type="runner_trigger", ressource_id=t["id"],
-                         ressource_nom=t.get("label") or t.get("procedure"), vers="org",
-                         geste="oto_trigger op=give")
     lu = db.get_trigger(int(t["id"]), ctx.org_id)
     if lu is None:
         # Transféré à l'instant, introuvable ensuite : supprimé entre-temps. Rien à
@@ -2522,15 +2526,6 @@ def _apres_le_don(ctx: ResolvedCtx, t: dict, nouveau_sub: str, *, garder: bool,
     pool = personnel and int(lu["id"]) in db.servis_par_le_pool([int(lu["id"])])
     if not personnel:
         note = "It runs on the org's key: whoever holds a write share can edit it."
-    elif partage and pool:
-        note = ("The new owner's preset shared it with the whole org as editor, and the "
-                "org runs this model on its pool, never on the owner's plan: its members "
-                "can edit it. Nothing of the new owner's plan is lent.")
-    elif partage:
-        note = ("The new owner's preset shared it with the whole org as editor, but "
-                "nothing is lent: it runs on their personal plan, so only they and the "
-                "editors they name can change it; others can pause it, until they lend "
-                "it (op=lend).")
     else:
         note = ("Nothing is shared with the org or lent: it now runs on the new owner's "
                 "personal plan, so only they and the editors they name can change it; "
@@ -2540,8 +2535,8 @@ def _apres_le_don(ctx: ResolvedCtx, t: dict, nouveau_sub: str, *, garder: bool,
                  "until they lend it.")
     elif garder:
         note += " You stay an editor and can keep changing it, until they remove you."
-    return {"trigger": servi, "kept_previous_owner": garder, "preset_applied": partage,
-            "lend_ended": pret_avant, "handover_note": note}
+    return {"trigger": servi, "kept_previous_owner": garder, "lend_ended": pret_avant,
+            "handover_note": note}
 
 
 def _partager(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
@@ -3058,7 +3053,18 @@ async def _triggers(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     # d'écritures, dont la résolution des noms — est ICI hors de la
     # boucle (le serveur est mono-loop : `docs/event-loop-perf.md`).
     rep = await run_in_threadpool(_triggers_et_acces, ctx, inp)
-    return _sans_adresse_brute(await _ajouter_tool_warnings(ctx, rep))
+    rep = _sans_adresse_brute(await _ajouter_tool_warnings(ctx, rep))
+    if ctx.channel == "rest":
+        rep.update(_PARTAGE_D_OFFICE_REST)
+    return rep
+
+
+#: Les trois champs du partage d'office retiré (01/12/2026), servis à la face REST
+#: SEULE et toujours à vide, pour les fronts qui les lisent encore : un agent naît
+#: privé (`private`), aucun refus d'admin n'a plus d'objet (`None`), rien n'est
+#: partagé au don (`False`). À retirer quand plus aucun front ne les lit (#2080).
+_PARTAGE_D_OFFICE_REST = {"default_sharing": "private", "default_sharing_refused": None,
+                          "preset_applied": False}
 
 
 CAPABILITIES += [
@@ -3078,17 +3084,16 @@ CAPABILITIES += [
                           "opération sur une automatisation sans `trigger_id`, ou "
                           "`rerun` sans `job_id`"),
             DeclaredError(400, "bulk_unsupported", "`trigger_ids` sur un autre geste qu'`update`"),
+            DeclaredError(410, _acces_agent.PARTAGE_D_OFFICE_RETIRE,
+                          _acces_agent.PARTAGE_D_OFFICE_RETIRE_DECLARE),
             DeclaredError(400, "link_fields_link_only",
                           "`to_trigger_id`/`link_kind`/`condition`/`link_id` hors de "
                           "`op=link`/`unlink`"),
             DeclaredError(400, "link_self", "`link` d'un agent vers lui-même"),
-            DeclaredError(400, "default_sharing_only_on_its_op",
-                          "`default_sharing` hors de `op=default_sharing`"),
             DeclaredError(400, "keep_previous_owner_give_only",
                           "`keep_previous_owner` hors de `op=give`"),
             DeclaredError(403, "give_human_only",
                           "`op=give` depuis un agent hébergé (jeton de délégation)"),
-            *preset_agents.REFUS,
             DeclaredError(400, "link_cycle",
                           "`link` qui fermerait une boucle, les deux genres comptés ensemble"),
             DeclaredError(403, "links_human_only",
@@ -3136,6 +3141,11 @@ CAPABILITIES += [
             DeclaredError(400, "invalid_model",
                           "`model` hors du catalogue servi (`runner.models` sur "
                           "`list`/`get`)"),
+            DeclaredError(400, "invalid_effort",
+                          "`effort` que le modèle de l'agent n'admet pas (celui que pose "
+                          "la retouche, sinon celui qu'il porte), ou `model` changé sans "
+                          "`effort` quand l'agent porte un effort que le nouveau modèle "
+                          "n'admet pas : le refus nomme les valeurs admises"),
             DeclaredError(400, "model_required",
                           "aucun `model` déclaré : `create`, `update enabled=true` et "
                           "`update model=\"\"` sont refusés — un agent hébergé tourne "
@@ -3355,12 +3365,10 @@ CAPABILITIES += [
             "You stay a named editor (`keep_previous_owner`, default true; `false` "
             "leaves nothing): that share never lends THEIR plan, but in an org that "
             "runs the model on its pool it lets you keep changing the agent, until "
-            "they remove it (op=unshare). Give never lends their plan either: "
-            "if their `default_sharing` is `shared` (and the org admin allows it), "
-            "the agent is shared with the whole org as editor in their name, nothing "
-            "more — they lend it themselves (op=lend). The reply says "
-            "`kept_previous_owner`, `preset_applied`, `lend_ended` (your lend, ended "
-            "by the hand-over) and `handover_note`). "
+            "they remove it (op=unshare). Give never lends their plan nor shares the "
+            "agent with the org: they share and lend it themselves (op=share, op=lend). "
+            "The reply says `kept_previous_owner`, `lend_ended` (your lend, ended by the "
+            "hand-over) and `handover_note`). "
             "A webhook's TOKEN: `create` (kind=webhook) and `rotate_secret` return "
             "either `hook_secret_url` with `hook_secret: null` — the product has a page "
             "where the person gets the token: show `oto_webhook_app(trigger_id)` (a card "
@@ -3382,10 +3390,11 @@ CAPABILITIES += [
             "(`source_connected`). op=disconnect_source removes the registrations at "
             "the sender; `delete` does it too. Both return `remote_cleanup_failed` "
             "for any the sender would not remove. "
-            "ACCESS: an agent belongs to its owner and runs AS them. It is born "
-            "private, unless an org admin set `partage_par_defaut` (oto_org_settings) "
-            "to let the org see new agents — `private=true` on create keeps it to you "
-            "and org admins. list/get only "
+            "ACCESS: an agent belongs to its owner and runs AS them. It is always born "
+            "private (its owner and org admins): sharing an agent lets others act with "
+            "its owner's connectors, so only a named share opens it (op=default_sharing "
+            "and `default_sharing` are retired and refused: "
+            "`agent_default_sharing_removed`). list/get only "
             "return agents you own, that are shared with you, or all of them for an "
             "org admin; each carries `my_access` (owner/admin/editor/viewer), "
             "`can_edit`, `can_share`, and `visibility` ({org: editor|viewer|null, "
@@ -3401,16 +3410,11 @@ CAPABILITIES += [
             "model_subscriptions): its jobs never run on the owner's plan, so a "
             "write share the OWNER granted to a team or the whole org lets its members "
             "change it, at its current model, without op=lend (a share granted by an "
-            "admin or by an org setting never does; if the org leaves the pool, the "
+            "admin never does; if the org leaves the pool, the "
             "agents last changed by someone else than their owner are switched off and "
             "listed). op=lend (owner only) also lends "
             "it to the team or whole org the owner shared it with as editor, at its "
-            "current model only (another model ends it); op=unlend ends it. "
-            "op=default_sharing (no `trigger_id`) reads or sets (`default_sharing` "
-            "private|shared) YOUR preset for the agents you create in this org: `shared` "
-            "consents in advance to share each new one with the whole org as editor and, on "
-            "a personal subscription, to lend it. A person sets it, never a hosted agent; "
-            "an org admin may refuse it. Delete, share "
+            "current model only (another model ends it); op=unlend ends it. Delete, share "
             "and the webhook door stay with the owner and org admins. "
             "The tick only ENQUEUES a job at "
             "each due time; execution belongs to the worker. Floor between two "

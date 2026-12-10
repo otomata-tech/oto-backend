@@ -27,6 +27,8 @@ import os
 
 import pytest
 
+from oto_mcp.capabilities.connectors import api_apps as api_apps_cap
+
 ADMIN, LEAD, VENTE, SANS = "usr_app_admin", "usr_app_lead", "usr_app_vente", "usr_app_sans"
 _KEY = base64.b64encode(b"\x5a" * 32).decode()
 GQL = {"name": "graphql", "description": "Run a GraphQL query.", "method": "POST",
@@ -467,3 +469,579 @@ def test_oauth2_un_autre_token_url_ne_recoit_pas_le_secret_client(rest, monde, c
     assert (r.status_code, r.json()["stale_keys"]) == (200, 1), r.text
     with pytest.raises(Exception, match="not sent there"):
         comme(LEAD)._resolved("crm_oauth")
+
+
+# --- le mode `oauth2_user` : chaque membre se connecte lui-même -------------------
+
+SSO = {"base_url": "https://crm.example.test", "auth_mode": "oauth2_user",
+       "authorize_url": "https://crm.example.test/oauth/authorize",
+       "token_url": "https://crm.example.test/oauth/token",
+       "oauth_client_id": "client-public", "scope": "openid offline_access"}
+
+
+def _creer_sso(rest, monde, account: str, connection: dict = SSO):
+    r = rest.post(_apps(monde), json={"account": account, "connection": connection},
+                  headers=_h(ADMIN, monde["org"]))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_le_jeton_de_renouvellement_ne_se_pose_qu_au_palier_membre(rest, monde):
+    _creer_sso(rest, monde, "crm_sso_cles")
+    r = _cle_equipe(rest, monde, "crm_sso_cles", {"refresh_token": "rt-equipe"})
+    assert (r.status_code, r.json()["error"]) == (400, "refresh_token_member_only")
+    r = _cle_org(rest, monde, "crm_sso_cles", {"refresh_token": "rt-org"})
+    assert (r.status_code, r.json()["error"]) == (400, "refresh_token_member_only")
+    # Sans application non plus : une carte d'org en `oauth2_user` n'en porte pas.
+    r = _cle_org(rest, monde, "carte_sso", {**SSO, "refresh_token": "rt"})
+    assert (r.status_code, r.json()["error"]) == (400, "refresh_token_member_only")
+    r = _cle_perso(rest, monde, VENTE, "crm_sso_cles", {"refresh_token": "rt-vente"})
+    assert r.status_code == 200, r.text
+
+
+def _connecter(rest, monde, account: str, sub: str = VENTE):
+    return rest.post(f"{_apps(monde)}/{account}/connect", json={},
+                     headers=_h(sub, monde["org"]))
+
+
+@pytest.fixture
+def etat_secret(monkeypatch):
+    monkeypatch.setenv("OTO_MCP_OAUTH_STATE_SECRET", "test-secret")
+
+
+def test_connecter_rend_la_page_de_connexion_de_l_api_au_membre(rest, monde, etat_secret):
+    from urllib.parse import parse_qs, urlsplit
+    from oto_mcp.auth import api_oauth
+    _creer_sso(rest, monde, "crm_sso")
+    r = _connecter(rest, monde, "crm_sso")
+    assert r.status_code == 200, r.text
+    url = r.json()["auth_url"]
+    assert url.startswith(SSO["authorize_url"] + "?")
+    q = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+    assert q["client_id"] == "client-public" and q["code_challenge_method"] == "S256"
+    d = api_oauth.verify_state(q["state"])
+    assert (d["sub"], d["org"], d["account"]) == (VENTE, monde["org"], "crm_sso")
+    assert r.json()["redirect_uri"] == api_oauth.redirect()
+    # What the member is about to trust, shown before they leave for the sign-in page.
+    assert (r.json()["sign_in_host"], r.json()["api_host"]) == ("crm.example.test",
+                                                                "crm.example.test")
+
+
+def test_connecter_est_reserve_aux_membres_de_l_org(rest, monde, etat_secret):
+    from oto_mcp import db
+    db.upsert_user("usr_app_dehors", email="usr_app_dehors@t.invalid", name="dehors")
+    _creer_sso(rest, monde, "crm_sso_membres")
+    assert _connecter(rest, monde, "crm_sso_membres", sub="usr_app_dehors").status_code \
+        == 403
+
+
+def test_connecter_refuse_par_son_nom(rest, monde, etat_secret):
+    r = _connecter(rest, monde, "inexistante")
+    assert (r.status_code, r.json()["error"]) == (404, "api_app_not_found")
+    assert _creer(rest, monde, "crm_cle_fixe").status_code == 200
+    r = _connecter(rest, monde, "crm_cle_fixe")
+    assert (r.status_code, r.json()["error"]) == (409, "api_app_not_oauth_user")
+
+
+def test_connecter_respecte_l_interdiction_de_la_cle_perso(rest, monde, etat_secret):
+    from oto_mcp.connectors import cle_perso
+    _creer_sso(rest, monde, "crm_sso_interdit")
+    cle_perso.poser(monde["org"], "api", True, ADMIN)
+    try:
+        r = _connecter(rest, monde, "crm_sso_interdit")
+        assert (r.status_code, r.json()["error"]) == (403, "personal_key_forbidden")
+    finally:
+        cle_perso.poser(monde["org"], "api", False, ADMIN)
+
+
+class _Reponse:
+    def __init__(self, status: int, headers: dict | None = None):
+        self.status_code, self.headers = status, headers or {}
+
+    def iter_content(self, n):
+        return iter(())
+
+    def close(self):
+        pass
+
+
+MCP_SSO = {"base_url": "https://crm2.example.test/mcp", "protocol": "mcp",
+           "auth_mode": "oauth2_user"}
+
+
+def _sessions(monkeypatch, *, post, get=None):
+    """Discovery's pinned sessions (`mcp_discovery._session`) answer with these."""
+    from oto_mcp.auth import mcp_discovery
+
+    class _Session:
+        def __init__(self, what, *, annonce):
+            self.post, self.get = post, get
+    monkeypatch.setattr(mcp_discovery, "_session", _Session)
+
+
+def test_connecter_un_serveur_mcp_qui_annonce_une_adresse_interne_est_refuse(
+        rest, monde, etat_secret, monkeypatch, dns_simule):
+    from oto_mcp.auth import mcp_discovery
+    dns_simule.update({"interne.example.test": {"10.0.0.5"}})
+    _creer_sso(rest, monde, "mcp_interne", MCP_SSO)
+    def lire(*a, **k):
+        raise AssertionError("an address refused by the egress policy is never read")
+    _sessions(monkeypatch, post=lambda *a, **k: _Reponse(
+        401, {"WWW-Authenticate": 'Bearer resource_metadata="https://interne.example.test'
+                                  '/.well-known/oauth-protected-resource"'}), get=lire)
+    r = _connecter(rest, monde, "mcp_interne")
+    assert (r.status_code, r.json()["error"]) == (400, "egress_refused"), r.text
+
+
+def test_connecter_un_serveur_mcp_injoignable_le_dit(rest, monde, etat_secret,
+                                                     monkeypatch):
+    from oto_mcp.auth import mcp_discovery
+    _creer_sso(rest, monde, "mcp_muet", MCP_SSO)
+
+    def post(*a, **k):
+        raise mcp_discovery.requests.ConnectionError("x")
+    _sessions(monkeypatch, post=post)
+    r = _connecter(rest, monde, "mcp_muet")
+    assert (r.status_code, r.json()["error"]) == (409, "mcp_unreachable"), r.text
+
+
+# --- the client secret of a CONFIDENTIAL client ----------------------------------------
+
+def _app_vue(rest, monde, account: str, sub: str = ADMIN):
+    r = rest.get(f"{_apps(monde)}/{account}", headers=_h(sub, monde["org"]))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _patch(rest, monde, account: str, body: dict):
+    return rest.patch(f"{_apps(monde)}/{account}", json=body,
+                      headers=_h(ADMIN, monde["org"]))
+
+
+def test_le_secret_client_se_pose_sans_jamais_ressortir(rest, monde):
+    from oto_mcp.connectors import api_apps
+    from oto_mcp.db import api_apps as store
+    app = _creer_sso(rest, monde, "crm_conf")
+    assert app["client_secret_set"] is False
+    r = _patch(rest, monde, "crm_conf", {"oauth_client_secret": "s3cret-conf"})
+    assert r.status_code == 200, r.text
+    assert r.json()["client_secret_set"] is True and "s3cret-conf" not in r.text
+    for sub in (ADMIN, VENTE):
+        vue = rest.get(f"{_apps(monde)}/crm_conf", headers=_h(sub, monde["org"]))
+        assert "s3cret-conf" not in vue.text
+    assert "s3cret-conf" not in rest.get(_apps(monde), headers=_h(VENTE, monde["org"])).text
+    # Read back for the token endpoint it was set for — never served by the cascade.
+    vivante = store.vivante(monde["org"], "crm_conf")
+    assert api_apps.secret_client(vivante) == "s3cret-conf"
+    # An empty string removes it.
+    r = _patch(rest, monde, "crm_conf", {"oauth_client_secret": ""})
+    assert r.json()["client_secret_set"] is False
+    assert api_apps.secret_client(vivante) is None
+
+
+def test_le_secret_client_se_pose_a_la_creation(rest, monde):
+    app = rest.post(_apps(monde), json={"account": "crm_conf_crea", "connection": SSO,
+                                        "oauth_client_secret": "s3cret-crea"},
+                    headers=_h(ADMIN, monde["org"]))
+    assert app.status_code == 200, app.text
+    assert app.json()["client_secret_set"] is True and "s3cret-crea" not in app.text
+
+
+def test_un_membre_ne_pose_pas_le_secret_client(rest, monde):
+    _creer_sso(rest, monde, "crm_conf_membre")
+    r = rest.patch(f"{_apps(monde)}/crm_conf_membre",
+                   json={"oauth_client_secret": "x"}, headers=_h(VENTE, monde["org"]))
+    assert r.status_code == 403
+    assert _app_vue(rest, monde, "crm_conf_membre")["client_secret_set"] is False
+
+
+def test_le_secret_client_est_refuse_hors_du_mode_oauth2_user(rest, monde):
+    r = _creer(rest, monde, "crm_conf_bearer", oauth_client_secret="x")
+    assert (r.status_code, r.json()["error"]) == (400, "invalid_app_connection")
+
+
+@pytest.mark.parametrize("change", [
+    {"oauth_client_id": "another-client"},
+    {"token_url": "https://crm2.example.test/oauth/token",
+     "authorize_url": "https://crm2.example.test/oauth/authorize"},
+    {"token_url": "https://crm.example.test/other/oauth/token"},
+])
+def test_changer_le_client_ou_le_serveur_retire_le_secret(rest, monde, change):
+    account = "crm_conf_" + str(abs(hash(str(sorted(change.items())))) % 100_000)
+    _creer_sso(rest, monde, account)
+    assert _patch(rest, monde, account, {"oauth_client_secret": "s"}).status_code == 200
+    r = _patch(rest, monde, account, {"connection": change})
+    assert r.status_code == 200, r.text
+    assert r.json()["client_secret_set"] is False
+    assert r.json()["client_secret_removed"] is True
+
+
+def test_changer_autre_chose_garde_le_secret(rest, monde):
+    _creer_sso(rest, monde, "crm_conf_scope")
+    assert _patch(rest, monde, "crm_conf_scope", {"oauth_client_secret": "s"}).status_code \
+        == 200
+    r = _patch(rest, monde, "crm_conf_scope", {"connection": {"scope": "openid"}})
+    assert (r.json()["client_secret_set"], r.json()["client_secret_removed"]) == \
+        (True, False)
+
+
+def test_changer_le_client_perime_la_connexion_des_membres_et_ils_le_voient(rest, monde,
+                                                                          comme):
+    """Un autre client : le jeton de renouvellement du membre a été émis pour l'ancien.
+    Sa clé est comptée, marquée, sa vue le dit, et l'appel refuse sans rien envoyer."""
+    _creer_sso(rest, monde, "crm_sso_client")
+    assert _cle_perso(rest, monde, VENTE, "crm_sso_client",
+                      {"refresh_token": "rt-vente"}).status_code == 200
+    vue = _app_vue(rest, monde, "crm_sso_client", sub=VENTE)
+    assert (vue["access"], vue["access_health"], vue["access_issue"]) == \
+        ("member", "ok", None)
+    # Faire tourner le secret client ne périme aucune connexion.
+    r = _patch(rest, monde, "crm_sso_client", {"oauth_client_secret": "s"})
+    assert (r.status_code, r.json()["stale_keys"]) == (200, 0), r.text
+    r = _patch(rest, monde, "crm_sso_client",
+               {"connection": {"oauth_client_id": "client-neuf"}})
+    assert (r.status_code, r.json()["stale_keys"]) == (200, 1), r.text
+    vue = _app_vue(rest, monde, "crm_sso_client", sub=VENTE)
+    assert (vue["access"], vue["access_health"]) == ("member", "rejected")
+    assert "Connect" in vue["access_issue"]
+    listee = {a["account"]: a for a in rest.get(
+        _apps(monde), headers=_h(VENTE, monde["org"])).json()["apps"]}["crm_sso_client"]
+    assert listee["access_health"] == "rejected"
+    with pytest.raises(Exception) as e:
+        comme(VENTE)._resolved("crm_sso_client")
+    assert "Connect" in str(e.value) and "another client" in str(e.value)
+    # Se reconnecter (une clé reposée pour le client actuel) lève la marque.
+    assert _cle_perso(rest, monde, VENTE, "crm_sso_client",
+                      {"refresh_token": "rt-neuf"}).status_code == 200
+    assert _app_vue(rest, monde, "crm_sso_client", sub=VENTE)["access_health"] == "ok"
+
+
+def test_changer_le_client_avec_son_secret_le_garde(rest, monde):
+    from oto_mcp.connectors import api_apps
+    from oto_mcp.db import api_apps as store
+    _creer_sso(rest, monde, "crm_conf_rote")
+    _patch(rest, monde, "crm_conf_rote", {"oauth_client_secret": "old"})
+    r = _patch(rest, monde, "crm_conf_rote", {"connection": {"oauth_client_id": "c2"},
+                                              "oauth_client_secret": "new"})
+    assert r.json()["client_secret_set"] is True
+    assert api_apps.secret_client(store.vivante(monde["org"], "crm_conf_rote")) == "new"
+
+
+def test_retirer_l_application_retire_son_secret(rest, monde):
+    from oto_mcp import credentials_store
+    from oto_mcp.db import api_apps as store
+    _creer_sso(rest, monde, "crm_conf_retrait")
+    _patch(rest, monde, "crm_conf_retrait", {"oauth_client_secret": "s"})
+    app_id = store.vivante(monde["org"], "crm_conf_retrait")["id"]
+    r = rest.delete(f"{_apps(monde)}/crm_conf_retrait", headers=_h(ADMIN, monde["org"]))
+    assert r.status_code == 200
+    assert not credentials_store.api_app_client_set(monde["org"], app_id)
+
+
+def test_le_secret_client_n_est_pas_une_cle_de_la_cascade(rest, monde, outils):
+    """Set, the secret serves no one as a call credential: no key resolves for a
+    member, and no listing names its vault row."""
+    _creer_sso(rest, monde, "crm_conf_cascade")
+    statut = "/api/me/connectors?verbose=true&name=api"
+    avant = {sub: rest.get(statut, headers=_h(sub, monde["org"])).json()
+             for sub in (ADMIN, VENTE)}
+    assert _patch(rest, monde, "crm_conf_cascade",
+                  {"oauth_client_secret": "s3cret-cascade"}).status_code == 200
+    # The connector's state seen by anyone is unchanged: no "platform key" appears.
+    for sub in (ADMIN, VENTE):
+        assert rest.get(statut, headers=_h(sub, monde["org"])).json() == avant[sub]
+    vue = {c["account"]: c for c in outils(VENTE)("api")(op="list")["connectors"]}
+    assert vue["crm_conf_cascade"]["access"] is None
+    for sub in (ADMIN, VENTE):
+        h = _h(sub, monde["org"])
+        for path in ("/api/me/connector-instances?connector=api",
+                     "/api/me/connectors?verbose=true&name=api",
+                     f"/api/orgs/{monde['org']}/secrets"):
+            r = rest.get(path, headers=h)
+            assert "api_app:" not in r.text and "s3cret-cascade" not in r.text, path
+
+
+# --- `/test`: a member tries their OWN connection to an MCP server app -----------------
+
+def _tester(rest, monde, account: str, sub: str = VENTE):
+    return rest.post(f"{_apps(monde)}/{account}/test", json={},
+                     headers=_h(sub, monde["org"]))
+
+
+def _connecte(monde, sub: str, account: str, rt: str):
+    """The member's key as the sign-in return stores it (`api_oauth.exchange_and_persist`):
+    an MCP app has no token URL before discovery, so the settings route refuses it."""
+    from oto_mcp import credentials_store
+    from oto_mcp.auth import api_oauth
+    from oto_mcp.connectors import api_apps
+    eid = credentials_store.member_id(monde["org"], sub)
+    _, given, lien = api_apps.completer_la_pose(credentials_store.MEMBER, eid, "api",
+                                                account, None, {"refresh_token": rt})
+    credentials_store.set_credential(credentials_store.MEMBER, eid, "api",
+                                     api_oauth._pack(given), set_by=sub,
+                                     meta={**lien}, account=account)
+
+
+class _ClientMcp:
+    """Answers `tools/list` in two pages, like a server with a cursor."""
+
+    def __init__(self, pages):
+        self.pages, self.vus = list(pages), []
+
+    def request(self, method, params=None):
+        self.vus.append((method, params))
+        return self.pages.pop(0)
+
+
+def test_tester_sans_connexion_le_dit_sans_appeler_le_serveur(rest, monde, monkeypatch):
+    from oto_mcp.connectors import api_mcp
+
+    def jamais(*a, **k):
+        raise AssertionError("no key: the server is never called")
+    monkeypatch.setattr(api_mcp, "_une_fois", jamais)
+    _creer_sso(rest, monde, "mcp_test_vide", MCP_SSO)
+    r = _tester(rest, monde, "mcp_test_vide")
+    assert r.status_code == 200, r.text
+    assert (r.json()["ok"], r.json()["code"]) == (False, "not_connected")
+
+
+def test_tester_liste_les_outils_avec_la_cle_du_membre(rest, monde, monkeypatch):
+    from oto_mcp.connectors import api_mcp
+    _creer_sso(rest, monde, "mcp_test_ok", MCP_SSO)
+    assert _patch(rest, monde, "mcp_test_ok",
+                  {"mcp_tools": ["search"]}).status_code == 200
+    _connecte(monde, VENTE, "mcp_test_ok", "rt-vente")
+    client = _ClientMcp([
+        {"tools": [{"name": "search", "description": "Find  things\n" + "x" * 500},
+                   {"name": "bad name!"}, "not a tool"], "nextCursor": "p2"},
+        {"tools": [{"name": "write"}]}])
+    appels = []
+
+    def une_fois(fields, row, fn):
+        appels.append((fields, row))
+        return fn(client)
+    monkeypatch.setattr(api_mcp, "_une_fois", une_fois)
+    r = _tester(rest, monde, "mcp_test_ok")
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["ok"] is True and out["truncated"] is False
+    assert [t["name"] for t in out["tools"]] == ["search", "write"]
+    # Every tool, the allowlist apart (the admin chooses from the full list).
+    assert out["allowlist"] == ["search"]
+    assert out["tools"][0]["description"].startswith("Find things x")
+    assert len(out["tools"][0]["description"]) <= api_apps_cap._TEST_DESC + 1
+    assert out["tools"][1]["description"] is None
+    assert client.vus == [("tools/list", {}), ("tools/list", {"cursor": "p2"})]
+    # The member's OWN row, with the app's address.
+    (fields, row), = appels
+    assert row[0] == "member" and row[2] == "mcp_test_ok"
+    assert fields["base_url"] == MCP_SSO["base_url"] and fields["protocol"] == "mcp"
+    assert "rt-vente" not in r.text
+
+
+def test_tester_ne_prend_jamais_la_cle_d_un_autre(rest, monde, monkeypatch):
+    from oto_mcp.connectors import api_mcp
+    _creer_sso(rest, monde, "mcp_test_autre", MCP_SSO)
+    _connecte(monde, VENTE, "mcp_test_autre", "rt-vente")
+    monkeypatch.setattr(api_mcp, "_une_fois", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("another member's key is never used")))
+    r = _tester(rest, monde, "mcp_test_autre", sub=SANS)
+    assert (r.json()["ok"], r.json()["code"]) == (False, "not_connected")
+
+
+def test_tester_rend_le_refus_du_serveur_par_son_nom(rest, monde, monkeypatch):
+    from oto_mcp.connectors import api_mcp
+    _creer_sso(rest, monde, "mcp_test_refus", MCP_SSO)
+    _connecte(monde, VENTE, "mcp_test_refus", "rt")
+
+    def refuse(*a, **k):
+        raise api_mcp.McpRefused("mcp_unauthorized", "The server refused the token.")
+    monkeypatch.setattr(api_mcp, "_une_fois", refuse)
+    out = _tester(rest, monde, "mcp_test_refus").json()
+    assert (out["ok"], out["code"], out["message"]) == (
+        False, "mcp_unauthorized", "The server refused the token.")
+    assert not out.get("tools")
+
+    def casse(*a, **k):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(api_mcp, "_une_fois", casse)
+    r = _tester(rest, monde, "mcp_test_refus")
+    assert r.status_code == 200 and r.json()["code"] == "test_failed"
+    assert "boom" not in r.text
+
+
+def test_tester_une_cle_perimee_le_dit(rest, monde, monkeypatch):
+    from oto_mcp.connectors import api_mcp
+    _creer_sso(rest, monde, "mcp_test_perime", MCP_SSO)
+    _connecte(monde, VENTE, "mcp_test_perime", "rt")
+    assert _patch(rest, monde, "mcp_test_perime", {"connection": {
+        **MCP_SSO, "base_url": "https://crm.example.test/mcp"}}).status_code == 200
+    monkeypatch.setattr(api_mcp, "_une_fois", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("a stale key is never sent")))
+    out = _tester(rest, monde, "mcp_test_perime").json()
+    assert (out["ok"], out["code"]) == (False, "api_app_key_stale")
+
+
+def test_tester_est_refuse_hors_mcp_et_hors_org(rest, monde):
+    from oto_mcp import db
+    _creer_sso(rest, monde, "crm_sso_test")
+    r = _tester(rest, monde, "crm_sso_test")
+    assert (r.status_code, r.json()["error"]) == (409, "api_app_test_unavailable")
+    r = _tester(rest, monde, "inexistante")
+    assert (r.status_code, r.json()["error"]) == (404, "api_app_not_found")
+    db.upsert_user("usr_app_dehors", email="usr_app_dehors@t.invalid", name="dehors")
+    _creer_sso(rest, monde, "mcp_test_dehors", MCP_SSO)
+    assert _tester(rest, monde, "mcp_test_dehors", sub="usr_app_dehors").status_code == 403
+
+
+MCP_DECOUVERT = {**MCP_SSO, "authorize_url": "https://crm2.example.test/oauth/authorize",
+                 "token_url": "https://crm2.example.test/oauth/token",
+                 "oauth_client_id": "client-public", "scope": "openid offline_access"}
+
+
+class _ServeurMcp:
+    """A Streamable HTTP MCP server, through the REAL session (`api_mcp._session`)."""
+
+    def __init__(self):
+        self.auth: list[str] = []
+
+    def post(self, url, data=None, headers=None, _session=None, **_):
+        import json
+        assert url == MCP_DECOUVERT["base_url"]
+        self.auth.append({**_session.headers, **(headers or {})}.get("Authorization") or "")
+        msg = json.loads(data)
+        if "id" not in msg:
+            return _RepJson(202, None)
+        if msg["method"] == "initialize":
+            return _RepJson(200, {"jsonrpc": "2.0", "id": msg["id"],
+                                  "result": {"protocolVersion": "2025-06-18"}})
+        return _RepJson(200, {"jsonrpc": "2.0", "id": msg["id"], "result": {"tools": [
+            {"name": "search", "description": "Find records."}]}})
+
+    def delete(self, *a, **k):
+        return _RepJson(200, None)
+
+
+class _RepJson:
+    def __init__(self, status, body):
+        import json
+        self.status_code = status
+        self.headers = {"Content-Type": "application/json"}
+        self._raw = json.dumps(body).encode() if body is not None else b""
+
+    def iter_content(self, n):
+        yield self._raw
+
+
+@pytest.fixture
+def serveur_mcp(monkeypatch):
+    import requests
+    from oto_mcp.connectors import api_mcp
+    srv = _ServeurMcp()
+    monkeypatch.setattr("oto_mcp.egress.check_url", lambda *a, **k: None)
+    vraie = requests.Session
+
+    def session():
+        s = vraie()
+        s.post = lambda *a, **k: srv.post(*a, _session=s, **k)
+        s.delete = srv.delete
+        return s
+    monkeypatch.setattr(api_mcp.requests, "Session", session)
+    return srv
+
+
+def test_tester_de_bout_en_bout_renouvelle_le_jeton_du_membre(rest, monde, monkeypatch,
+                                                              serveur_mcp):
+    """No stub between the route and the token request: the member's stored key, served
+    with the app's discovered coordinates, renews its access and reaches the server."""
+    from oto_mcp.auth import api_oauth
+    _creer_sso(rest, monde, "mcp_test_bout", MCP_DECOUVERT)
+    _connecte(monde, VENTE, "mcp_test_bout", "rt-bout")
+    demandes = []
+
+    def jeton(url, data, **k):
+        demandes.append((url, dict(data)))
+        return {"access_token": "at-bout", "expires_in": 3600}
+    monkeypatch.setattr(api_oauth, "_token_request", jeton)
+    r = _tester(rest, monde, "mcp_test_bout")
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True, r.json()
+    assert [t["name"] for t in r.json()["tools"]] == ["search"]
+    (url, data), = demandes
+    assert url == MCP_DECOUVERT["token_url"]
+    assert (data["grant_type"], data["refresh_token"], data["client_id"]) == (
+        "refresh_token", "rt-bout", "client-public")
+    assert serveur_mcp.auth and set(serveur_mcp.auth) == {"Bearer at-bout"}
+
+
+def test_tester_dit_le_refus_du_serveur_de_connexion_en_clair(rest, monde, monkeypatch,
+                                                              serveur_mcp):
+    from oto_mcp.auth import api_oauth
+    from oto_mcp.auth import flow as oauth_flow
+    _creer_sso(rest, monde, "mcp_test_client", MCP_DECOUVERT)
+    _connecte(monde, VENTE, "mcp_test_client", "rt-client")
+
+    def refuse(url, data, **k):
+        e = oauth_flow.OAuthExchangeRefused(
+            "The sign-in server (crm2.example.test) refused:<fenced>")
+        e.status_code, e.body_text = 400, '{"error": "unauthorized_client"}'
+        e.ecran = ("The sign-in server (crm2.example.test) refused: unauthorized_client : "
+                   "grant type not allowed")
+        raise e
+    monkeypatch.setattr(api_oauth, "_token_request", refuse)
+    out = _tester(rest, monde, "mcp_test_client").json()
+    assert out["ok"] is False and out["code"] == "api_oauth_renewal_refused", out
+    assert "unauthorized_client : grant type not allowed. The access" in out["message"]
+    assert "<fenced>" not in out["message"] and "rt-client" not in str(out)
+    assert not serveur_mcp.auth
+
+
+def test_tester_un_client_refuse_invite_a_se_reconnecter(rest, monde, monkeypatch,
+                                                         serveur_mcp):
+    """`invalid_client` au renouvellement : le jeton du membre a été émis pour un client
+    que le serveur n'accepte plus pour lui — sa clé est marquée, il se reconnecte."""
+    from oto_mcp.auth import api_oauth
+    from oto_mcp.auth import flow as oauth_flow
+    _creer_sso(rest, monde, "mcp_test_client_ko", MCP_DECOUVERT)
+    _connecte(monde, VENTE, "mcp_test_client_ko", "rt-client-ko")
+
+    def refuse(url, data, **k):
+        e = oauth_flow.OAuthExchangeRefused(
+            "The sign-in server (crm2.example.test) refused:<fenced>")
+        e.status_code, e.body_text = 401, '{"error": "invalid_client"}'
+        raise e
+    monkeypatch.setattr(api_oauth, "_token_request", refuse)
+    out = _tester(rest, monde, "mcp_test_client_ko").json()
+    assert out["ok"] is False and out["code"] == "api_oauth_reconnect", out
+    assert "Connect" in out["message"] and "rt-client-ko" not in str(out)
+    assert not serveur_mcp.auth
+    vue = _app_vue(rest, monde, "mcp_test_client_ko", sub=VENTE)
+    assert vue["access_health"] == "rejected" and "Connect" in vue["access_issue"]
+
+
+def test_tester_un_connecteur_coupe_pour_l_org_est_refuse(rest, monde, serveur_mcp):
+    """La même garde que « Connect » : coupé pour l'org, rien n'est appelé."""
+    from oto_mcp.connectors import activation
+    _creer_sso(rest, monde, "mcp_test_coupe", MCP_DECOUVERT)
+    _connecte(monde, VENTE, "mcp_test_coupe", "rt-coupe")
+    activation.set_activation("api", False, org_id=monde["org"], set_by=ADMIN)
+    try:
+        r = _tester(rest, monde, "mcp_test_coupe")
+        assert (r.status_code, r.json()["error"]) == (403, "connector_disabled"), r.text
+        assert not serveur_mcp.auth
+    finally:
+        activation.clear_activation("api", monde["org"])
+
+
+def test_la_liste_et_la_fiche_disent_connexion_par_membre_et_test(rest, monde):
+    _creer_sso(rest, monde, "mcp_traits", MCP_SSO)
+    _creer_sso(rest, monde, "crm_traits")
+    assert _creer(rest, monde, "crm_traits_cle").status_code == 200
+    vus = {a["account"]: a for a in rest.get(_apps(monde),
+                                             headers=_h(VENTE, monde["org"])).json()["apps"]}
+    assert (vus["mcp_traits"]["per_member"], vus["mcp_traits"]["testable"]) == (True, True)
+    assert (vus["crm_traits"]["per_member"], vus["crm_traits"]["testable"]) == (True, False)
+    assert (vus["crm_traits_cle"]["per_member"], vus["crm_traits_cle"]["testable"]) == (
+        False, False)
+    fiche = _app_vue(rest, monde, "mcp_traits", sub=VENTE)
+    assert (fiche["per_member"], fiche["testable"]) == (True, True)

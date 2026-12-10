@@ -268,10 +268,12 @@ def test_runner_en_enforce_copilot_en_report_sous_le_solde(monkeypatch, registre
                        "runner/anthropic.messages:*=enforce, "
                        "copilot/anthropic.messages:*=report")
     with pytest.raises(tours.TourRefuse) as e:
-        tours.reserver_tour(tours.cle_du_tour(7, 1, 0), "s", 42, 400, "claude-sonnet-5")
+        tours.reserver_tour(tours.cle_du_tour(7, 1, 0), "s", 42, 400, "claude-sonnet-5",
+                            tour={})
     assert e.value.code == "insufficient_credits"
     from oto_mcp.capabilities.copilot.cle import uid_du_tour
-    assert tours.reserver_tour(uid_du_tour("th", 1), "s", 42, 400, "claude-sonnet-5") == \
+    assert tours.reserver_tour(uid_du_tour("th", 1), "s", 42, 400, "claude-sonnet-5",
+                               tour={}) == \
         {"held": True, "reserved": 40}
 
 

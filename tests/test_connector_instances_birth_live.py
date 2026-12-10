@@ -149,9 +149,9 @@ def test_poser_une_cle_cree_son_instance_sans_attendre_un_boot(live):
     redémarrage — une absence que la surface devait annoncer comme normale."""
     from oto_mcp import credentials_store as cs
 
-    cs.set_credential("member", MEMBER, "hunter", "k1", set_by=SUB)
+    cs.set_credential("member", MEMBER, "kaspr", "k1", set_by=SUB)
     insts = _instances(vivantes=True)
-    assert _quad(insts) == [("member", MEMBER, "hunter", "")]
+    assert _quad(insts) == [("member", MEMBER, "kaspr", "")]
     assert not _ecarts()
 
 
@@ -159,9 +159,9 @@ def test_reposer_la_meme_cle_ne_cree_pas_une_seconde_instance(live):
     """Une rotation de secret n'est pas une naissance : c'est la même instance."""
     from oto_mcp import credentials_store as cs
 
-    cs.set_credential("member", MEMBER, "hunter", "k1", set_by=SUB)
+    cs.set_credential("member", MEMBER, "kaspr", "k1", set_by=SUB)
     premier = _instances(vivantes=True)[0]["id"]
-    cs.set_credential("member", MEMBER, "hunter", "k2", set_by=SUB)
+    cs.set_credential("member", MEMBER, "kaspr", "k2", set_by=SUB)
     insts = _instances()
     assert len(insts) == 1 and insts[0]["id"] == premier
 
@@ -172,15 +172,15 @@ def test_les_quatre_paliers_naissent_par_le_meme_entonnoir(live):
     surfaces n'a de crochet à elle."""
     from oto_mcp import credentials_store as cs
 
-    cs.set_credential("member", MEMBER, "hunter", "k", set_by=SUB)
-    cs.set_credential("group", str(GROUP), "hunter", "k", set_by=SUB)
-    cs.set_credential("org", str(ORG), "hunter", "k", set_by=SUB)
-    cs.set_credential("platform", "env", "hunter", "k", set_by="system")
+    cs.set_credential("member", MEMBER, "kaspr", "k", set_by=SUB)
+    cs.set_credential("group", str(GROUP), "kaspr", "k", set_by=SUB)
+    cs.set_credential("org", str(ORG), "kaspr", "k", set_by=SUB)
+    cs.set_credential("platform", "env", "kaspr", "k", set_by="system")
     assert _quad(_instances(vivantes=True)) == [
-        ("group", str(GROUP), "hunter", ""),
-        ("member", MEMBER, "hunter", ""),
-        ("org", str(ORG), "hunter", ""),
-        ("platform", "env", "hunter", ""),
+        ("group", str(GROUP), "kaspr", ""),
+        ("member", MEMBER, "kaspr", ""),
+        ("org", str(ORG), "kaspr", ""),
+        ("platform", "env", "kaspr", ""),
     ]
     assert not _ecarts()
 
@@ -193,7 +193,7 @@ def test_un_proprietaire_hors_vocabulaire_est_un_refus_NOMME_et_n_ecrit_rien(liv
     from oto_mcp.db import connector_instances as ci
 
     with pytest.raises(ci.OwnerKindUnknown, match="tenant_draft"):
-        cs.set_credential("tenant_draft", "x", "hunter", "k", set_by=SUB)
+        cs.set_credential("tenant_draft", "x", "kaspr", "k", set_by=SUB)
     assert _rows("SELECT 1 FROM connector_credentials") == []
     assert _instances() == []
 
@@ -203,10 +203,10 @@ def test_une_ecriture_versionnee_devancee_ne_laisse_pas_d_instance(live):
     placée APRÈS ce verdict, donc rien ne survit à un conflit."""
     from oto_mcp import credentials_store as cs
 
-    cs.set_credential("member", MEMBER, "hunter", "k1", set_by=SUB)
+    cs.set_credential("member", MEMBER, "kaspr", "k1", set_by=SUB)
     _exec("DELETE FROM connector_instances")
     with pytest.raises(cs.ConcurrencyConflict):
-        cs.set_credential("member", MEMBER, "hunter", "k2", set_by=SUB,
+        cs.set_credential("member", MEMBER, "kaspr", "k2", set_by=SUB,
                           expected_version=99)
     assert _instances() == []
 
@@ -224,7 +224,7 @@ def test_la_naissance_participe_a_la_transaction_de_l_appelant(live):
     with pytest.raises(Boum):
         with _connect() as conn:
             with conn.transaction():
-                cs.set_credential("member", MEMBER, "hunter", "k", set_by=SUB,
+                cs.set_credential("member", MEMBER, "kaspr", "k", set_by=SUB,
                                   conn=conn)
                 raise Boum()
     assert _rows("SELECT 1 FROM connector_credentials") == []
@@ -236,9 +236,9 @@ def test_la_naissance_participe_a_la_transaction_de_l_appelant(live):
 def test_retirer_une_cle_archive_son_instance(live):
     from oto_mcp import credentials_store as cs
 
-    cs.set_credential("member", MEMBER, "hunter", "k", set_by=SUB)
+    cs.set_credential("member", MEMBER, "kaspr", "k", set_by=SUB)
     ident = _instances(vivantes=True)[0]["id"]
-    assert cs.clear_credential("member", MEMBER, "hunter") is True
+    assert cs.clear_credential("member", MEMBER, "kaspr") is True
     archivees = _instances(vivantes=False)
     assert [r["id"] for r in archivees] == [ident]
     assert archivees[0]["revoked_reason"] == "credential_removed", (
@@ -254,10 +254,10 @@ def test_reposer_apres_un_retrait_cree_une_instance_NEUVE(live):
     unique PARTIEL est précisément là pour permettre."""
     from oto_mcp import credentials_store as cs
 
-    cs.set_credential("member", MEMBER, "hunter", "k", set_by=SUB)
+    cs.set_credential("member", MEMBER, "kaspr", "k", set_by=SUB)
     ancienne = _instances(vivantes=True)[0]["id"]
-    cs.clear_credential("member", MEMBER, "hunter")
-    cs.set_credential("member", MEMBER, "hunter", "k2", set_by=SUB)
+    cs.clear_credential("member", MEMBER, "kaspr")
+    cs.set_credential("member", MEMBER, "kaspr", "k2", set_by=SUB)
 
     vivantes, archivees = _instances(vivantes=True), _instances(vivantes=False)
     assert len(vivantes) == 1 and len(archivees) == 1
@@ -273,12 +273,12 @@ def test_supprimer_un_groupe_archive_ses_instances(live):
     _exec("INSERT INTO orgs (id, name) VALUES (%s, 'o') ON CONFLICT DO NOTHING", (ORG,))
     _exec("INSERT INTO org_groups (id, org_id, name) VALUES (%s, %s, 'g') "
           "ON CONFLICT DO NOTHING", (GROUP, ORG))
-    cs.set_credential("group", str(GROUP), "hunter", "k", set_by=SUB)
-    cs.set_credential("member", MEMBER, "hunter", "k", set_by=SUB)
+    cs.set_credential("group", str(GROUP), "kaspr", "k", set_by=SUB)
+    cs.set_credential("member", MEMBER, "kaspr", "k", set_by=SUB)
 
     assert group_store.delete_group(GROUP) is True
-    assert _quad(_instances(vivantes=True)) == [("member", MEMBER, "hunter", "")]
-    assert _quad(_instances(vivantes=False)) == [("group", str(GROUP), "hunter", "")]
+    assert _quad(_instances(vivantes=True)) == [("member", MEMBER, "kaspr", "")]
+    assert _quad(_instances(vivantes=False)) == [("group", str(GROUP), "kaspr", "")]
     assert not _ecarts()
 
 
@@ -386,9 +386,9 @@ def test_le_backfill_de_boot_est_devenu_un_NO_OP(live):
     from oto_mcp.db import connector_instances as ci
     from oto_mcp.db._conn import _connect
 
-    cs.set_credential("member", MEMBER, "hunter", "k", set_by=SUB)
-    cs.set_credential("org", str(ORG), "hunter", "k", set_by=SUB)
-    cs.set_credential("platform", "env", "hunter", "k", set_by="system")
+    cs.set_credential("member", MEMBER, "kaspr", "k", set_by=SUB)
+    cs.set_credential("org", str(ORG), "kaspr", "k", set_by=SUB)
+    cs.set_credential("platform", "env", "kaspr", "k", set_by="system")
 
     with _connect() as conn:
         assert ci.name_vault_rows_as_instances(conn) == 0
@@ -407,7 +407,7 @@ def test_le_filet_garde_sa_garde_anti_resurrection_et_l_invariant_le_VOIT(live):
     from oto_mcp.db import connector_instances as ci
     from oto_mcp.db._conn import _connect
 
-    cs.set_credential("member", MEMBER, "hunter", "k", set_by=SUB)
+    cs.set_credential("member", MEMBER, "kaspr", "k", set_by=SUB)
     _exec("UPDATE connector_instances SET revoked_at = NOW()")
 
     with _connect() as conn:
@@ -420,7 +420,7 @@ def test_l_invariant_voit_aussi_l_instance_orpheline(live):
     instance qui désigne une clé qui n'existe pas est au moins aussi grave qu'une clé
     sans nom — c'est un objet qu'un binding ou une arête peuvent nommer."""
     _exec("INSERT INTO connector_instances (connector, owner_type, owner_id, account) "
-          "VALUES ('hunter', 'org', '99', '')")
+          "VALUES ('kaspr', 'org', '99', '')")
     assert [(e["owner_id"], e["ecart"]) for e in _ecarts()] == \
         [("99", "instance sans ligne de coffre")]
 
@@ -437,15 +437,15 @@ def test_une_bascule_de_compte_ne_detache_pas_l_instance_de_sa_ligne(live):
     _exec("INSERT INTO orgs (id, name) VALUES (%s, 'o') ON CONFLICT DO NOTHING", (ORG,))
     for s in (SUB, "usr_neuf"):
         _exec("INSERT INTO users (sub) VALUES (%s) ON CONFLICT DO NOTHING", (s,))
-    cs.set_credential("member", MEMBER, "hunter", "k", set_by=SUB)
+    cs.set_credential("member", MEMBER, "kaspr", "k", set_by=SUB)
     avant = _instances(vivantes=True)
 
     users.migrate_sub(SUB, "usr_neuf")
     nouveau = cs.member_id(ORG, "usr_neuf")
     apres = _instances(vivantes=True)
-    assert _quad(apres) == [("member", nouveau, "hunter", "")]
+    assert _quad(apres) == [("member", nouveau, "kaspr", "")]
     assert [i["id"] for i in apres] == [i["id"] for i in avant], "l'instance a changé d'id"
-    assert cs.get_credential("member", nouveau, "hunter") == "k"
+    assert cs.get_credential("member", nouveau, "kaspr") == "k"
     assert not _ecarts()
 
 
@@ -462,16 +462,16 @@ def test_l_orpheline_se_liste_et_s_archive_avec_son_motif(live):
     from oto_mcp import credentials_store as cs
     from oto_mcp.db import connector_instances as ci
 
-    cs.set_credential("member", MEMBER, "hunter", "k", set_by=SUB)   # celle-ci va bien
+    cs.set_credential("member", MEMBER, "kaspr", "k", set_by=SUB)   # celle-ci va bien
     _exec("INSERT INTO connector_instances (connector, owner_type, owner_id, account) "
-          "VALUES ('hunter', 'org', '99', '')")                      # l'orpheline
+          "VALUES ('kaspr', 'org', '99', '')")                      # l'orpheline
 
     orphelines = ci.list_orphan_instances()
-    assert _quad(orphelines) == [("org", "99", "hunter", "")]
+    assert _quad(orphelines) == [("org", "99", "kaspr", "")]
 
     assert ci.archive_orphan_instances() == 1
     assert ci.list_orphan_instances() == []
-    assert _quad(_instances(vivantes=True)) == [("member", MEMBER, "hunter", "")]
+    assert _quad(_instances(vivantes=True)) == [("member", MEMBER, "kaspr", "")]
     assert [i["revoked_reason"] for i in _instances(vivantes=False)] == \
         ["vault_row_missing"]
     assert not _ecarts()
@@ -484,7 +484,7 @@ def test_archiver_les_orphelines_est_IDEMPOTENT(live):
     from oto_mcp.db import connector_instances as ci
 
     _exec("INSERT INTO connector_instances (connector, owner_type, owner_id, account) "
-          "VALUES ('hunter', 'org', '99', '')")
+          "VALUES ('kaspr', 'org', '99', '')")
     assert ci.archive_orphan_instances() == 1
     assert ci.archive_orphan_instances() == 0
     assert len(_instances(vivantes=False)) == 1
@@ -496,8 +496,8 @@ def test_la_maintenance_ne_touche_PAS_une_instance_saine(live):
     from oto_mcp import credentials_store as cs
     from oto_mcp.db import connector_instances as ci
 
-    cs.set_credential("member", MEMBER, "hunter", "k", set_by=SUB)
-    cs.set_credential("org", str(ORG), "hunter", "k", set_by=SUB)
+    cs.set_credential("member", MEMBER, "kaspr", "k", set_by=SUB)
+    cs.set_credential("org", str(ORG), "kaspr", "k", set_by=SUB)
     assert ci.archive_orphan_instances() == 0
     assert len(_instances(vivantes=True)) == 2
     assert _instances(vivantes=False) == []

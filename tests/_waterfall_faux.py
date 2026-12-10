@@ -17,7 +17,7 @@ import asyncio
 import pytest
 from fastmcp import FastMCP
 
-from oto_mcp.tools import forager, meta
+from oto_mcp.tools import forager, meta, pipecorn_shared
 from oto_mcp.tools import waterfall as outils
 from oto_mcp.tools.meta import IssueCible
 from oto_mcp.waterfall import appel, moteur, ordre
@@ -43,10 +43,11 @@ def _servi(issue):
 def calls(monkeypatch):
     """Réponses par outil (`IssueCible`, liste d'`IssueCible` servies tour à tour, ou
     exception), réglage `steps`, modes de clé, ce que la clé partagée de Forager sert
-    (`forager_ops`, le réglage `platform.ops` de l'instance) — et le relevé des appels
-    faits."""
+    (`forager_ops`, le réglage `platform.ops` de l'instance) et ce que celle de Pipecorn
+    sert de plus (`pipecorn_ops`, le sien) — et le relevé des appels faits."""
     state = {"answers": {}, "made": [], "setting": None, "modes": {},
-             "forager_ops": forager.PLATFORM_OPS_DEFAULT}
+             "forager_ops": forager.PLATFORM_OPS_DEFAULT,
+             "pipecorn_ops": pipecorn_shared.PLATFORM_OPS_DEFAULT}
 
     async def resoudre(_mcp, name):
         return name
@@ -68,6 +69,8 @@ def calls(monkeypatch):
         t: state["modes"].get(t, "platform") for t in tools})
     monkeypatch.setattr(forager, "platform_ops",
                         lambda: forager.parse_platform_ops(state["forager_ops"]))
+    monkeypatch.setattr(pipecorn_shared, "platform_ops",
+                        lambda: pipecorn_shared.parse_platform_ops(state["pipecorn_ops"]))
     monkeypatch.setattr(appel, "POLL_FIRST_S", 0)
     monkeypatch.setattr(appel, "POLL_EVERY_S", 0)
     return state

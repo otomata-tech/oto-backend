@@ -17,8 +17,9 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, StrictInt
 
-from .. import (access, billing_grants, providers, credentials_store, db,
-                entitlements_catalogue as catalogue, group_store, org_store)
+from .. import (access, providers, credentials_store, db,
+                entitlements_catalogue as catalogue, garde_admin, group_store, org_store,
+                tenancy)
 from . import _facturation_externe as facturation_externe
 from . import _quota_d_octroi as quota_d_octroi
 from . import _identite
@@ -202,10 +203,9 @@ def _user_detail(ctx: ResolvedCtx, inp: UserGetInput) -> dict:
         "providers": status["providers"],
         "grants": db.list_grants_for_user(target),
         # Drapeaux posés sur le compte (`beta`, `claude_subscription`… : ceux que pose
-        # `oto_admin_set_option`), par leur seul nom. Un nom d'une clé du catalogue y est
-        # un don HÉRITÉ qui n'ouvre plus rien (#1097) : ce qui est ouvert se lit dans
-        # `entitlements`. Part avec le retrait de la facturation du cœur (#1104).
-        "option_comps": db.list_option_comps("user", target),  # couche 3 (comp user)
+        # `oto_admin_set_option`), par leur seul nom, hors clés du catalogue (dons
+        # hérités inertes, #1104) : ce qui est ouvert se lit dans `entitlements`.
+        "option_comps": catalogue.hors_catalogue(db.list_option_comps("user", target)),
         # Les droits DÉCLARÉS posés sur la personne — dans chacune de ses orgs et
         # partout —, datés et signés, échus compris (oto-app#13). Ceux de ses orgs
         # (portée org) sont sur la fiche de l'org.
@@ -221,6 +221,17 @@ def _set_role(ctx: ResolvedCtx, inp: SetRoleInput) -> dict:
     target = _resolve_target(inp.target)
     if not db.get_user(target):
         raise AuthzDenied(404, "unknown_user", f"Compte {target!r} inconnu.")
+    # Nul n'est nommé admin plateforme sans second facteur fort (`OTO_ADMIN_MFA`
+    # `report`/`enforce`) : le seul chemin servi qui écrit `users.role` — la route REST
+    # et `oto_admin_user op=set_role` passent tous deux ici.
+    refus = garde_admin.refus_promotion(target, inp.role)
+    if refus is not None:
+        # Codes EN LITTÉRAL (= `garde_admin.CODE_INVERIFIABLE` / `CODE_PROMOTION`) : les
+        # refus atteignables se lisent sur les littéraux (`tests/_refus_atteignables.py`).
+        # Facteurs illisibles : 403 `admin_mfa_unverifiable`, comme la garde par requête.
+        if refus.code == garde_admin.CODE_INVERIFIABLE:
+            raise AuthzDenied(403, "admin_mfa_unverifiable", refus.message)
+        raise AuthzDenied(409, "admin_mfa_required_for_promotion", refus.message)
     db.set_user_role(target, inp.role)
     return {"ok": True, "sub": target, "role": inp.role}
 
@@ -230,7 +241,8 @@ def _reset_mfa(ctx: ResolvedCtx, inp: ResetMfaInput) -> dict:
     target = _resolve_target(inp.target)
     if not db.get_user(target):
         raise AuthzDenied(404, "unknown_user", f"Compte {target!r} inconnu.")
-    from ..auth import annuaire, revocation_2fa, revocation_mot_de_passe
+    from ..auth import (alerte_facteurs_admin, annuaire, revocation_2fa,
+                        revocation_mot_de_passe)
     removed = annuaire.reset_user_mfa(target)
     # La Management API n'émet aucun webhook sur un facteur retiré : la fermeture qui suit
     # tout changement de double authentification est faite ici, session comprise.
@@ -241,7 +253,10 @@ def _reset_mfa(ctx: ResolvedCtx, inp: ResetMfaInput) -> dict:
         raise AuthzDenied(502, "logto_sessions_not_closed",
                           "Second factors were removed and API tokens revoked; closing "
                           "the Logto sessions failed. Retry the reset.") from e
+    role_admin = alerte_facteurs_admin.role_a_alerter(target)
     revocation_2fa.poser_aucun_facteur(target)
+    if role_admin:
+        alerte_facteurs_admin.alerter(target, role_admin, alerte_facteurs_admin.REMISE_A_ZERO)
     return {"ok": True, "sub": target, "removed": removed}
 
 
@@ -286,7 +301,11 @@ def _revoke_org_key(ctx: ResolvedCtx, inp: OrgRevokeKeyInput) -> dict:
 def _grant_group_key(ctx: ResolvedCtx, inp: GroupGrantKeyInput) -> dict:
     """The included key granted to a TEAM (#1239): its members resolve it while that team
     is their active one — with the org's personal-key policy, this is what reserves a
-    connector to the team."""
+    connector to the team.
+
+    Session seule (`_session_exigee`), sur les deux faces — la route et
+    `oto_admin_key_grant scope=group`."""
+    exiger_session("Accorder une clé plateforme à une équipe")
     if not group_store.get_group(inp.group_id):
         raise AuthzDenied(404, "unknown_group", f"Équipe #{inp.group_id} inconnue.")
     if not _has_platform_instance(inp.provider):
@@ -299,6 +318,7 @@ def _grant_group_key(ctx: ResolvedCtx, inp: GroupGrantKeyInput) -> dict:
 
 
 def _revoke_group_key(ctx: ResolvedCtx, inp: GroupRevokeKeyInput) -> dict:
+    exiger_session("Retirer une clé plateforme à une équipe")  # `_session_exigee`
     credentials_store.platform_revoke(inp.provider, f"group:{inp.group_id}")
     return {"ok": True, "group_id": inp.group_id, "provider": inp.provider}
 
@@ -344,6 +364,13 @@ def _set_unipile_limit(ctx: ResolvedCtx, inp: OrgUnipileLimitSetInput) -> dict:
     return _unipile_limit_view(inp.org_id)
 
 
+def _org_est_a_nous(org_id: int) -> bool:
+    """L'org est-elle une cliente directe, et non une org hébergée par un tenant tiers ?
+    Lu par `db.org_tenant_slug` (union de trois axes structurels). Une lecture qui
+    échoue LÈVE : on ne pose pas d'échéance sur une org dont on ignore le tenant."""
+    return db.org_tenant_slug(org_id) == tenancy.primary_slug()
+
+
 def _parse_expiry(inp: "OptionInput", eid: str) -> object:
     """L'échéance demandée, vers ce qu'attend `db.set_option_comp`.
 
@@ -363,7 +390,7 @@ def _parse_expiry(inp: "OptionInput", eid: str) -> object:
     brut = inp.expires_at.strip()
     if not brut:
         return None
-    if inp.entity_type == "org" and not billing_grants.org_is_ours(int(eid)):
+    if inp.entity_type == "org" and not _org_est_a_nous(int(eid)):
         raise AuthzDenied(
             409, "partner_org_out_of_scope",
             f"L'org #{eid} est hébergée par un tenant tiers : ses titulaires sont les "
@@ -383,6 +410,7 @@ def _parse_expiry(inp: "OptionInput", eid: str) -> object:
 
 
 def _set_option(ctx: ResolvedCtx, inp: OptionInput) -> dict:
+    exiger_session("Poser ou retirer une option")  # `_session_exigee`
     if catalogue.est_du_catalogue(inp.option):
         # Un droit du catalogue (`unipile`, `platform_unmetered`…) est un droit déclaré,
         # qu'oto-commerce pose seul (#1097) : un don d'option ne l'ouvrirait plus.
@@ -566,13 +594,15 @@ CAPABILITIES += [
                     "TEAM — its members resolve it while the team is their active one. "
                     "Optional per-day quota. With the org forbidding personal keys for the "
                     "connector, this reserves it to the team. " + quota_d_octroi.AIDE,
-        rest=RestBinding("POST", "/api/admin/groups/{id}/grants/{provider}", _GID),
+        rest=RestBinding("POST", "/api/admin/groups/{id}/grants/{provider}", _GID,
+                         allow_api_token=False),
     ),
     Capability(
         key="platform.group.revoke_key", handler=_revoke_group_key, Input=GroupRevokeKeyInput,
         Output=GroupKeyGrant, authz=SUPER_ADMIN,
         description="[super admin] Revoke a team's grant of a connector's platform key.",
-        rest=RestBinding("DELETE", "/api/admin/groups/{id}/grants/{provider}", _GID),
+        rest=RestBinding("DELETE", "/api/admin/groups/{id}/grants/{provider}", _GID,
+                         allow_api_token=False),
     ),
     Capability(
         key="platform.org.unipile_limit_get", handler=_get_unipile_limit,
@@ -608,7 +638,8 @@ CAPABILITIES += [
                     "on a user or org (e.g. option='beta', 'claude_subscription'). Read by "
                     "access.has_option. entity_type='user'|'org', entity_id=sub|org_id. "
                     "A key of the entitlements catalogue ('unipile', 'platform_unmetered', "
-                    "'unipile_seats', 'members_max', 'platform_key:<connector>') is REFUSED with "
+                    "'unipile_seats', 'members_max', 'large_project_files', 'platform_key:<connector>') is "
+                    "REFUSED with "
                     "409 `billing_moved`: those are declared rights, set by the billing service "
                     "(oto-commerce) only — offering one happens there, not here. "
                     "For a platform-mode connector this ALSO grants/revokes its platform key (so "
@@ -632,6 +663,7 @@ CAPABILITIES += [
             "seul le service de facturation (oto-commerce) pose."),
                 quota_d_octroi.declaration()),
         mcp="oto_admin_set_option",
-        rest=RestBinding("POST", "/api/admin/option-comps", {}),
+        # Session interactive seule (`_session_exigee`).
+        rest=RestBinding("POST", "/api/admin/option-comps", {}, allow_api_token=False),
     ),
 ]

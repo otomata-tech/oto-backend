@@ -9,7 +9,8 @@ Same decision order as a hosted agent's job (`runner_jobs._avec_cle`):
    RE-BILLED one (the platform's, or the primary tenant's — `credits.rang_refacture`),
    every model call is reserved BEFORE it is sent (its `max_tokens` of output, at the
    model's scale lines) and settled at the four token counts the provider answered —
-   the hosted-agent turn path (`access/credits_tours`), keyed `copilot:<thread>:<n>`.
+   the hosted-agent turn path (`access/credits_tours`), keyed `copilot:<thread>:<n>`;
+   and every such call is written to the call journal in tokens (`journaliser`).
 3. Neither: refused, named.
 
 **Never run free on a re-billed key.** A reservation that the ledger could not hold
@@ -24,6 +25,7 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
+from ... import tours_en_jetons
 from ...access import credits as budget
 from ...access import credits_tours as tours
 from ...access import limite_du_jour
@@ -97,15 +99,22 @@ def uid_du_tour(thread_id: str, rang: int) -> str:
 
 
 def reserver(cle: Cle, uid: str, sub: str, org_id: Optional[int], modele: str,
-             max_tokens: int) -> None:
+             max_tokens: int, *, thread_id: str, run_id: Optional[str]) -> None:
     """Reserves one call BEFORE it is sent, on a re-billed key. Raises `SansCle` when the
-    ledger refuses or cannot hold it (see the module's rule)."""
+    ledger refuses or cannot hold it (see the module's rule). The hold keeps what the
+    call's journal line needs if it is never settled (`credits_tours.contexte_du_tour`:
+    `clore`, or the hold's deadline)."""
     if cle.payeur is None:
         return
     if (bloc := limite_du_jour.refus(sub, org_id)) is not None:
-        raise SansCle(limite_du_jour.CODE, limite_du_jour.message(bloc), 429)
+        raise SansCle(limite_du_jour.code(bloc), limite_du_jour.message(bloc),
+                      limite_du_jour.statut(bloc))
     try:
-        r = tours.reserver_tour(uid, sub, org_id, max_tokens, modele)
+        r = tours.reserver_tour(uid, sub, org_id, max_tokens, modele,
+                                tour=tours.contexte_du_tour(
+                                    org=org_id, run_id=run_id,
+                                    key_mode=cle.payeur,
+                                    meta={"copilot_thread": thread_id}))
     except tours.TourRefuse as e:
         raise SansCle(e.code, str(e), {budget.INSUFFISANT: 402,
                                        budget.SANS_BAREME: 422}.get(e.code, 503)) from None
@@ -132,9 +141,24 @@ def regler(cle: Cle, uid: str, sub: str, org_id: Optional[int], modele: str,
                          "réservation le règlera au montant réservé", uid, jetons)
 
 
+def journaliser(cle: Cle, uid: str, sub: str, org_id: int, modele: str, usage: dict,
+                thread_id: str, run_id: Optional[str]) -> None:
+    """Writes one call on a re-billed key to the call journal, in tokens
+    (`tours_en_jetons.compter_tour`), whatever the units budget does with it — finished
+    or cut mid-stream, at what the provider reported. Never raises: the call has
+    happened; a line that cannot be written is reported (error tracker, counter)."""
+    if cle.payeur is None or not any(usage.get(u) for u in tours.UNITES_DU_MODELE):
+        return
+    tours_en_jetons.compter_tour(
+        uid, model=modele, sub=sub, org=org_id, run_id=run_id, tokens=usage,
+        key_mode=cle.payeur, meta={"copilot_thread": thread_id})
+
+
 def clore(cle: Optional[Cle], uid: str) -> None:
     """A call reserved and never settled (stopped mid-stream): settled at the amount
-    reserved — it has consumed. Never raises (`clore_les_tours`)."""
+    reserved — it has consumed — and, when `journaliser` had no usage to write, written
+    to the call journal at that amount (`clore_les_tours`; same key: never twice).
+    Never raises."""
     if cle is None or cle.payeur is None:
         return
     tours.clore_les_tours(uid, cle.payeur)

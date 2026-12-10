@@ -11,10 +11,13 @@ from ._model import CredentialField, _c
 # LinkedIn profile (or, for an email, a name and a company), Pipecorn running its own
 # cascade of providers behind ONE asynchronous lookup (submitted, then read back) — plus
 # synchronous reads of its database: a person's profile, a company's firmographics, its
-# technologies and its open job postings (served without any email or phone).
+# technologies and its open job postings (served without any email or phone) — and the
+# searches in its databases (the people at one company, the companies matching filters,
+# their previews), which spend no credit.
 # The client lives in the connector library (`oto.tools.pipecorn.PipecornClient`),
-# the tool in `tools/pipecorn.py` (one read tool, `pipecorn`: a lookup changes
-# nothing at Pipecorn, it spends credits). A third party's personal email is refused.
+# the tool in `tools/pipecorn.py` (one read tool, `pipecorn`: a lookup changes nothing
+# at Pipecorn, it spends credits; its people searches run in `tools/pipecorn_searches.py`).
+# A third party's personal email is refused.
 #
 # ONE key in the `X-API-KEY` header (`keyed=True`, vault field `key`).
 #
@@ -22,9 +25,10 @@ from ._model import CredentialField, _c
 # grant (`platform_key_open=False`, `default_quota=0`: an org without a grant never
 # reaches it, and none is set up by default — the connector starts closed). Granted, it
 # would serve the contact lookup (a phone, a work email), its worst case reserved on the
-# units budget (`access/credits.py`) and settled at the read; the synchronous lookups,
-# outside that budget, and the balance stay on the customer's own key. What a lookup
-# found and spent is traced (`tools/pipecorn.py`).
+# units budget (`access/credits.py`) and settled at the read, and what the instance opens
+# on it (`platform.ops`, `tools/pipecorn_shared.py`: the company lookup, the people and
+# company searches); the other lookups and the balance stay on the customer's own key. What a
+# lookup found and spent is traced.
 CONNECTOR = _c(
     "pipecorn", ["pipecorn"], auth_modes={"byo_user", "byo_org", "platform"},
     default_quota=0, platform_key_open=False,
@@ -37,8 +41,8 @@ CONNECTOR = _c(
     ),
     label="Pipecorn",
     help="waterfall contact enrichment (a person's mobile phone or work email), "
-         "profiles, company data, technologies and job postings, on your own Pipecorn "
-         "key",
+         "profiles, company data, technologies, job postings and the people at a "
+         "company, on your own Pipecorn key",
     href="https://www.pipecorn.com",
 )
 

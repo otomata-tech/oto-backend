@@ -87,7 +87,7 @@ le lire.)*
 Le backend porte l'ÉTAT du runner d'agents hébergé ; la BOUCLE vit dans le repo
 public **`otomata-tech/oto-runner`** (worker = client pur MCP+REST, ordonnanceur
 de flotte `fleet.py` — AUCUN kind serveur, la file reste uniforme ; déployé
-`/opt/oto-runner` sur **`oto-platform`** (⚠️ cette carte a dit « otomata-0 »
+`/opt/oto-runner` sur **`oto-platform`** (⚠️ cette carte a dit « l'ancienne box »
 jusqu'au 01/09/2026 : c'est faux et constaté sur la machine), gaté par le cran
 `OTO_RUNNER_ARMED`). Quatre tables + leurs capacités :
 - **fil des runs** `run_messages` — capacité `runs.thread` (MCP `oto_run_thread`
@@ -1065,7 +1065,7 @@ plafond de jetons), exactement comme `max_steps`. Atteinte, une limite conclut
 (écrit NULL). Charge du travail : `max_tokens`, `max_seconds` — présents seulement quand
 ils sont déclarés.
 
-### L'effort et le plafond de complétion appartiennent au MODÈLE (14/09/2026)
+### Le modèle porte son effort par défaut et son plafond de complétion (14/09/2026)
 
 Le catalogue porte, par modèle, l'effort de réflexion (`effort`) et le plafond de
 complétion d'un tour (`max_output_tokens`). `runner_models.charge()` n'envoie avec le
@@ -1098,6 +1098,42 @@ fournisseur.
 ⚠️ **Un `continue` relit l'effort et le plafond du `start`**, jamais le catalogue
 courant (`db.modele_du_run`). Les deux voyagent ensemble : relire l'effort sans le
 plafond faisait lever toute reprise d'un run qui raisonne (relevé en revue).
+
+### L'agent peut DÉCLARER son effort (29/11/2026)
+
+Le catalogue garde l'effort PAR DÉFAUT de chaque modèle ; un déclencheur (`oto_trigger`
+create/update) ou une flotte (`oto_fleet` create, figé comme le modèle) peut en déclarer un
+autre — le geste qu'un client fait depuis SON assistant, par les outils MCP, sans écran.
+`runner_models.charge(model, effort)` le fait l'emporter sur le catalogue **s'il est admis
+pour ce modèle** (`efforts_admis`) :
+
+| Famille / modèle | Efforts qu'un agent peut déclarer |
+|---|---|
+| `anthropic` (Claude 5 / 5.5) | `low` `medium` `high` `xhigh` `max` |
+| `claude-haiku-4-5` | aucun (il refuse tout effort) |
+| `openrouter` | `none` `minimal` `low` `medium` `high` `xhigh` `max` |
+| `mistral-medium-2604`, `mistral-small-2603` | `none` `high` |
+| `mistral-large-2512`, abonnements `sub:*` | aucun |
+
+- **Refusé à l'écriture** (`400 invalid_effort`) en nommant les valeurs admises ; `""` sur
+  `update` revient au catalogue. Il se juge contre le modèle que l'agent UTILISERA : celui
+  que pose la retouche, sinon celui qu'il porte (lu seulement quand un effort est posé) —
+  `effort=none` sur un agent Claude est refusé là où il se corrige, pas écarté sans bruit à
+  chaque run. Refus déclaré dans le contrat d'`oto_trigger` et d'`oto_fleet`.
+- **Changer de modèle juge aussi l'effort porté** : une retouche qui pose `model` sans
+  `effort` est refusée (`invalid_effort`) si l'agent porte un effort que le nouveau modèle
+  n'admet pas ; le refus propose `effort=""` ou les valeurs admises, dans la même retouche.
+- **Jamais refusé au travail** : un effort que le modèle de l'agent n'admet plus (le
+  catalogue a changé depuis) ne part pas, le catalogue reprend — plutôt qu'un 400 chez le
+  fournisseur — et le journal le dit (`runner_models.charge`, niveau `WARNING`).
+- **Le plafond de complétion reste celui du catalogue** : l'effort de l'agent ne l'ajoute
+  ni ne le retire (tous les modèles hors `anthropic` qui admettent un effort déclarent
+  déjà le leur).
+- **Le repli d'un abonnement sur une clé** (`db.claim_fallback_job`) repose l'effort du modèle d'ARRIVÉE,
+  celui du catalogue : l'effort déclaré ne voyage pas d'un modèle à l'autre.
+- **Stockage** : `runner_triggers.effort` et `runner_fleets.effort` (`TEXT`, NULL = le
+  catalogue), posées par la révision `20261209_0735_effort_agents` et par le démarrage sous
+  garde de catalogue (même DDL, ordre indifférent).
 
 ### La génération Claude 5.5 passe devant, et les agents la rejoignent (11/11/2026)
 
@@ -1264,6 +1300,11 @@ l'org à la réservation suivante, ses agents compris.
   travail lui revient avec `meter_usage: true`. Chaque appel est un TOUR, identifié au
   budget d'unités par `runner:<travail>:<tentative>:<tour>` (`access/credits_tours.py`),
   au prix du MODÈLE que nomme la charge du travail (`payload.model`, lu par le cœur) :
+  - **la tentative** : `op=reserve` et `op=meter` acceptent `attempt`, la tentative que
+    le claim a servie (`attempts`). Dite et différente de la tentative en cours (le tour
+    d'une tentative passée, arrivé après une nouvelle prise du travail par le même
+    worker) : 409 `attempt_mismatch`, rien n'est réservé, réglé ni journalisé, le worker
+    s'arrête. Absente : la tentative en cours, comme avant ;
   - **avant l'appel**, `op=reserve` (`turn`, `max_tokens`) réserve son `max_tokens` de
     SORTIE sous la ligne `anthropic` / `messages:<modèle>` / `output_tokens` du barème
     (le modèle sans sa date de version) — la seule borne connue avant l'appel ; l'entrée
@@ -1285,7 +1326,9 @@ l'org à la réservation suivante, ses agents compris.
     montant réservé (`from: unreported`), avec `runner_job_id`, `attempt`, `turn` et le
     `key_mode` de l'estampille. L'échéance (`OTO_CREDITS_HOLD_MAX_S`) règle ce qu'un
     worker mort a laissé ouvert : son mouvement dit le travail, la tentative et le tour
-    (lus dans la clé), pas le `key_mode`.
+    (lus dans la clé), pas le `key_mode`. Dans les deux cas, le tour s'écrit au journal
+    d'appels sous sa clé, au `max_tokens` réservé (`args.unreported: true`), une seule
+    fois même si son rapport arrive ensuite (`docs/credits-au-moment-de-l-appel.md`).
   **Le prix n'est pas ici** : le barème est en unités, le commerce le pose et facture.
 - **Ce qui ne reçoit JAMAIS une clé refacturée** : un worker qui ne promet pas la mesure
   (le travail retourne à la file sans compter la tentative, `rendre_a_la_file`) ; la
@@ -1303,8 +1346,12 @@ l'org à la réservation suivante, ses agents compris.
 - **Le contrôle qui ne fait pas confiance à la mesure** : `oto_admin_model_spend`
   (`GET /api/admin/platform-keys/model-spend?day=`, admin plateforme) lit le relevé
   d'usage d'Anthropic pour un jour UTC (clé d'admin `OTO_ANTHROPIC_ADMIN_KEY`) et le
-  rapproche, EN JETONS et unité par unité, des règlements `anthropic.messages:<modèle>`
-  du rang plateforme (`meta.tokens`). Il rend l'écart par unité, au total et par modèle
+  rapproche, EN JETONS et unité par unité, des tours de modèle que le JOURNAL D'APPELS
+  a comptés au rang plateforme (`tours_en_jetons` : une ligne `tool_calls`
+  `kind='settlement'`, outil `anthropic`, par tour du runner ou de l'agent intégré sur
+  une clé refacturée, quel que soit le mode du budget d'unités ; jetons et modèle dans
+  `args`). Un jour au-delà de la rétention en ligne du journal est refusé
+  (`day_beyond_journal_retention`). Il rend l'écart par unité, au total et par modèle
   (`by_model`, le modèle sans sa date des deux côtés), et les jetons de toute AUTRE clé
   de l'organisation Anthropic (un worker sur sa clé d'environnement, la Console) ;
   aucun tarif. La clé de plateforme est reconnue par son
@@ -1513,8 +1560,7 @@ qu'un **préréglage de webhook** : une entrée de `runner_hook.PREREGLAGES` qui
 schéma et ses paramètres. `runner_triggers.hook_auth` porte le **nom du préréglage** ; les
 deux modes historiques sont leurs propres préréglages, donc **aucune ligne ne
 change** et aucune colonne n'est ajoutée. Dans cette section, « préréglage » veut dire
-préréglage de webhook : rien à voir avec le **préréglage personnel de partage** d'un
-membre (`op=default_sharing`, `preset_agents`, plus bas).
+préréglage de webhook.
 
 | préréglage | schéma | la preuve | identifiant de livraison |
 |---|---|---|---|
@@ -2424,13 +2470,13 @@ pas (absent de `list`, 404 sur `get`, même 404 qu'un agent inconnu).
     alors modifiable par leurs membres, sans `op=lend`. Ouvre aussi l'écriture, à lui
     seul, le partage que le DON a laissé à celui qui donne (`MARQUE_GARDE_AU_DON`, voir
     `give`) : qui a construit et donné l'agent continue de le maintenir, tant que le
-    nouveau propriétaire ne le retire pas (`_partage_ouvrant_le_pool`). Compte aussi, en
-    pool seulement (03/11/2026, `MARQUES_D_ORG_EN_POOL`), le partage d'org que la révision
-    0035 a posé d'office sur les agents d'avant le 02/10 — sans quoi un agent d'avant le
-    partage nominatif restait en pause seule pour tous, faute d'un geste du propriétaire
-    sur chacun. Ne comptent jamais : un partage d'ADMIN (la séquence de l'admin qui se
-    partage l'agent d'un membre), celui du réglage `partage_par_defaut` (un réglage
-    d'admin, pas un geste du propriétaire) et les partages collectifs d'un ancien propriétaire — le
+    nouveau propriétaire ne le retire pas (`_partage_ouvrant_le_pool`). Compte aussi le
+    partage d'org que la révision 0035 a posé d'office sur les agents d'avant le 02/10
+    (03/11/2026, `MARQUES_D_ORG_EN_POOL`), gardé le 03/12/2026 : l'existant ne bouge pour
+    personne, pool compris. Ne comptent
+    jamais : un partage d'ADMIN (la séquence de l'admin qui se partage l'agent d'un
+    membre), le partage de l'ancien réglage d'org (marqué `reglage:partage_par_defaut`) et
+    les partages collectifs d'un ancien propriétaire — le
     pool retire le forfait du jeu, pas l'identité sous laquelle l'agent agit (ses
     connexions personnelles). Hors pool, rien ne change : seul le consentement du
     propriétaire prête son forfait. Sans un tel partage, pause seule. Lié au modèle comme le prêt collectif : qui modifie par le pool
@@ -2450,30 +2496,15 @@ pas (absent de `list`, 404 sur `get`, même 404 qu'un agent inconnu).
     glissé entre les deux soit rattrapé.
   - Ne prêtent jamais : un partage posé par un admin (`granted_by` ≠ propriétaire ;
     reposé par un admin, un partage perd le prêt — l'upsert réécrit `granted_by`), ceux
-    de la révision 0035 et du réglage `partage_par_defaut` (marqués), ceux d'un ancien
+    qu'une révision ou un réglage a posés d'office (marqués), ceux d'un ancien
     propriétaire.
-  - **Préréglage personnel de partage** (pas un préréglage de webhook) : `oto_trigger op=default_sharing` (`private`|`shared`), par
-    personne et par org (colonne `org_members.agent_preset_shared`, quitter l'org
-    l'efface), lu à `op=create` depuis toute face ; `shared` fait les deux gestes du
-    propriétaire à la naissance (`capabilities/preset_agents.py`) : c'est la seule
-    exception à « `op=lend` est le geste », un consentement donné d'avance par le
-    titulaire. `private=true` l'emporte, rien de rétroactif, aucun admin ne le pose pour
-    un autre. Une personne seule le pose (`agent_preset_human_only` sous un jeton de
-    délégation : un agent qui lit des données tierces se l'accorderait sur une injection
-    de prompt). Qui n'est pas membre de l'org reçoit `agent_preset_not_a_member`.
-  - **La porte de l'admin** : `oto_org_settings domain=partage_par_defaut` porte
-    `preset_agent` (`permis` par défaut | `refuse`). Sur `refuse`, poser `shared` rend
-    `403 agent_preset_refused`, `private` reste permis, et `create` ignore le préréglage
-    (l'agent suit le réglage de l'org). Ni agent né ni préréglage posé ne bougent : rouvrir
-    le rend effectif. L'admin lit dans `preset_agent_shared` qui l'a posé.
   - **Qui** : le propriétaire SEUL pose (`lend`) et retire (`unlend`) le prêt collectif —
     un admin d'org, un éditeur ou un admin de plateforme reçoit `403
     trigger_owner_required` ; qui ne voit pas l'agent, `404 trigger_not_found` ; un agent
     hors abonnement personnel, `400 lend_not_on_subscription` ; un transfert ou un
     changement de modèle glissé entre la lecture et l'écriture, `409 trigger_changed`.
   - **Jamais rétroactif** : la révision ne remplit rien ; un partage d'équipe ou d'org
-    posé avant ne prête qu'après le geste. Aucun réglage d'admin ne prête
-    (`partage_par_defaut` refuse toujours `ecriture`, ci-dessous).
+    posé avant ne prête qu'après le geste. Aucun réglage ne prête.
   - **Le transfert efface le prêt collectif** (`reprendre_trigger`, `take_over` comme
     `give`), et les partages de l'ancien ne prêtent plus (`granted_by`) : le repreneur
     prête le sien par son propre geste, ou pas.
@@ -2487,7 +2518,7 @@ pas (absent de `list`, 404 sur `get`, même 404 qu'un agent inconnu).
     sans éditeur nommé par le propriétaire ET sans prêt collectif vivant : dès le geste,
     la liste se ferme, qu'un partage atteigne déjà quelqu'un ou non. Sur un agent que
     l'org sert par son pool exclusif, elle se ferme dès qu'il porte un partage en
-    écriture vivant posé par son propriétaire ou par la révision 0035.
+    écriture vivant posé par son propriétaire.
   - **Qui a modifié** : chaque retouche (`update`) écrit son auteur dans
     `runner_triggers.updated_by` avec `updated_at` — servi sur `get`/`list`, c'est ce que
     le propriétaire lit pour savoir quel éditeur a changé son agent (§Dater un
@@ -2497,43 +2528,56 @@ pas (absent de `list`, 404 sur `get`, même 404 qu'un agent inconnu).
 - **Retirer un partage ne renouvelle pas le secret du webhook** : un éditeur ne l'a
   jamais vu (rendu une fois, à qui le pose — propriétaire ou admin, seuls à pouvoir le
   renouveler).
-- **Un agent naît privé ; l'org peut l'ouvrir d'office en lecture** (23/10/2026). Le
-  code ne partage jamais d'office un objet neuf. Un admin de l'org pose
-  `oto_org_settings domain=partage_par_defaut` (`{agent: aucun|lecture}`, colonne
-  `orgs.default_sharing`, défaut `aucun`, révision `20261024_1101_default_sharing`) ;
-  en `lecture`, `create` pose un partage `viewer` à l'org entière
-  (`_acces_agent.ouvrir_a_l_org`), sauf `private=true`. Le créateur ne peut pas ouvrir
-  au-delà, hors son préréglage personnel (ci-dessus). Le partage né du réglage est MARQUÉ (`granted_by = 'reglage:partage_par_defaut'`)
-  et se retire sans toucher aux partages faits à la main ; il ne prête pas un abonnement
-  personnel (ci-dessus) — prêter reste le geste du titulaire. Une valeur stockée illisible
-  lève `default_sharing_unreadable`, avant toute création.
-  - ⚠️ **`ecriture` est refusé pour un agent** (`default_sharing_write_unsupported`).
-    `oto_trigger op=run` enfile sous l'APPELANT (`sub=ctx.sub`), mais l'horloge
-    (`runner_tick`) et le webhook (`runner_hook`) enfilent sous le PROPRIÉTAIRE
-    (`sub=t["sub"]`), et le jeton de délégation est émis au porteur du travail
-    (`runner_jobs._delegue`). Un membre qui modifierait l'agent d'un collègue ferait donc
-    exécuter ses consignes, au prochain run planifié, avec les connexions personnelles du
-    propriétaire — sans « lanceur » à qui rattacher ce run. Une écriture d'office à toute
-    l'org confierait cette identité sans geste du propriétaire ; elle reste un partage
-    nommé (`op=share`).
-  - Les agents d'avant restent tels quels : rien ne les ouvre rétroactivement.
+- **Un agent naît privé, toujours** (01/12/2026). Ce qui se partage, ce sont les
+  connecteurs de quelqu'un : partager un agent, c'est laisser d'autres agir avec ceux de
+  son propriétaire. Aucun réglage ne le partage d'office — ni d'org, ni personnel : il
+  naît privé (son propriétaire et les admins de l'org), et seul un geste nommé l'ouvre
+  (`op=share`). Retirés ce jour-là : la clé `agent` du réglage d'org
+  `partage_par_defaut` (`aucun|lecture`, posée le 23/10/2026, qui reste pour les apps),
+  le préréglage personnel `oto_trigger op=default_sharing` (`private|shared`, posé le
+  31/10/2026, qui partageait en écriture à l'org et prêtait le forfait à la naissance)
+  avec sa porte d'admin (`preset_agent`), le champ `private` de `create`, et le partage à
+  l'org que `give` posait au nom du destinataire selon son préréglage (`preset_applied`).
+  Ce qui les posait est REFUSÉ nommément, jamais accepté puis ignoré :
+  `op=default_sharing` ou `default_sharing` sur `oto_trigger` (et
+  `POST /api/me/runner/triggers`), la clé `agent` ou `preset_agent` posée par
+  `oto_org_settings domain=partage_par_defaut` : 410 `agent_default_sharing_removed`,
+  déclaré au contrat. `private`, que des fronts envoient à chaque création, passe sans
+  effet, `true` comme `false`, jusqu'à son retrait (#2080) ; une clé `agent` encore
+  stockée dans le réglage d'org est ignorée à la lecture, jamais un refus. La face REST
+  rend encore `default_sharing` (`private`), `default_sharing_refused` (null) et
+  `preset_applied` (false), toujours à vide, pour les fronts qui les lisent ; ils partent
+  quand plus aucun ne les lit. La colonne `org_members.agent_preset_shared` n'est plus
+  lue ni posée ; une révision d'un lot suivant la retire, une fois ce code servi partout.
 - **Chaque agent servi dit qui le voit** : `visibility = {org: editor|viewer|null,
   people: n}` sur `list`/`get`/`create` (`db.visibilites_d_agents`, une lecture pour
   toute la liste). `org=null, people=0` = privé (propriétaire et admins seuls) ; le front
   l'affiche sur chaque ligne, comme les tableaux.
-- **Les agents d'avant restent visibles, plus modifiables par toute l'org** : la révision
-  `0035_agents_partages_a_l_org` a posé un partage `editor` à l'org sur chaque agent
-  existant au 02/10/2026, sans geste d'une personne ; le GESTE
-  `oto-mcp maintenance partages-office --appliquer` le rabat en `viewer`
-  (`db/partages_office.py`, sous sa propre marque, retour arrière exact par `--retablir`).
-  Les membres gardent la vue, l'écriture se confie nommément (`op=share`) ; le propriétaire
-  et les admins de l'org n'y perdent rien. Un partage reposé par une personne avait perdu la
-  marque et ne bouge pas. ⚠️ Un geste sur décision, jamais une révision ni le démarrage
-  (`migrer upgrade head` se joue après chaque tag) : d'abord l'aperçu par org,
-  `oto-mcp maintenance partages-office --dry-run` (lecture seule, `statement_timeout` 15 s,
-  même choix de lignes), lu en prod ; puis, sur décision, `--appliquer`. Une fois joué,
-  plus aucun partage d'org ne porte la marque 0035 en écriture : `MARQUES_D_ORG_EN_POOL`
-  n'ouvre plus rien.
+- **Les partages d'agents posés d'office restent tels quels** (décision du 03/12/2026) :
+  la révision `0035_agents_partages_a_l_org` avait posé un partage `editor` à l'org sur
+  chaque agent existant au 02/10/2026, et le réglage d'org un partage à la naissance, sans
+  geste d'une personne. Ils ne sont PAS rabattus : encore en écriture, ils y restent, et
+  gardent leur marque (`granted_by` = `migration:0035_agents_partages_a_l_org` ou
+  `reglage:partage_par_defaut`), qui les distingue d'un partage voulu ; leur sort se
+  règle plus tard, avec celui du réglage d'org. Un partage reposé par une personne a perdu
+  la marque (l'upsert réécrit `granted_by`) : il est voulu. Rien ne change pour eux, pool
+  compris : en pool exclusif, le partage de la révision 0035 ouvre toujours l'écriture
+  sans `op=lend` (`MARQUES_D_ORG_EN_POOL`, ci-dessus). La révision
+  `20261201_1720_agents_sans_office` ne touche aucun partage : elle retire les clés
+  `agent` et `preset_agent` des réglages `orgs.default_sharing` (le code les ignore), dans
+  un ordre indifférent avec le code de ce lot. `oto-mcp maintenance agents-sans-office`
+  en donne le compte à blanc (lecture seule, `db/agents_sans_office.py`), des nombres
+  seuls, rejouable avant comme après : `office_en_ecriture=` (les partages d'agents posés
+  d'office encore en écriture), leurs `agents=` et `orgs=`, `pretes=` (ceux dont le
+  forfait est prêté), `reglages=` (les réglages d'org qui portent encore une clé d'agent),
+  et les partages d'agents à l'org en écriture sans marque d'office,
+  `sans_marque_proprietaire=` (préréglage personnel ou partage nommé du propriétaire) et
+  `sans_marque_autres=` (reposés par un admin). Rejoué après la révision, il rend
+  `reglages=0` et les autres nombres inchangés ; sinon l'ancien code a reposé une clé
+  entre-temps, et la révision, idempotente, se rejoue. Le geste
+  `oto-mcp maintenance partages-office`, qui les rabattait sur décision, est retiré. Les
+  partages que le préréglage personnel a posés à la naissance portent le nom du
+  propriétaire : indiscernables d'un partage nommé, ils restent aussi.
 - **La file de l'org reste lisible, pas ce qu'un agent exécute** : `runner.jobs`
   (`list`, `get`) sert toujours les travaux de toute l'org, mais la charge d'un travail
   enfilé par un agent que l'appelant ne peut pas MODIFIER est réduite à de quoi le
@@ -2633,15 +2677,13 @@ previous_owner, jobs_moved}`.
   donneur, et à lui seul (`_partage_ouvrant_le_pool`). Il ferme les `oto_admin_*`
   (`outils_plateforme_du_travail`). Le nouveau propriétaire le retire (`op=unshare`) ;
   reposé par quiconque, il perd sa marque.
-- **Le don ne PRÊTE jamais le forfait du destinataire** (02/11/2026, `_apres_le_don`) :
-  son préréglage `default_sharing=shared` (et pas de refus de l'admin) pose au plus le
-  partage `editor` à l'org, à SON nom — il n'a pas écrit cette consigne, le prêt reste
-  son geste sur cet agent (`op=lend`). Dans une org qui sert la famille par son pool
-  exclusif, ce partage suffit à ses membres pour modifier l'agent, comme à la création.
-  `take_over` ne fait rien de cela. Ordre : le transfert d'abord (une transaction avec
-  ses travaux), puis les partages — un échec entre les deux laisse l'agent plus fermé
-  que voulu, jamais plus ouvert.
-- **Rendu** : `{trigger, previous_owner, jobs_moved, kept_previous_owner, preset_applied,
+- **Le don ne PRÊTE jamais le forfait du destinataire ni ne partage l'agent à l'org**
+  (02/11/2026, puis 01/12/2026, `_apres_le_don`) : il n'a pas écrit cette consigne ; le
+  partager et le prêter restent ses gestes sur cet agent (`op=share`, `op=lend`).
+  `take_over` ne garde pas non plus l'ancien propriétaire. Ordre : le transfert d'abord
+  (une transaction avec ses travaux), puis le partage gardé à l'ancien — un échec entre
+  les deux laisse l'agent plus fermé que voulu, jamais plus ouvert.
+- **Rendu** : `{trigger, previous_owner, jobs_moved, kept_previous_owner,
   lend_ended, handover_note}` — `lend_ended` = le prêt collectif de l'ancien, en
   vigueur, éteint par le don ; `trigger` est servi du point de vue du donneur (`can_edit`
   dit s'il garde la main) ; `handover_note` dit en une phrase qui peut encore le modifier.
@@ -2911,6 +2953,18 @@ programme du sandbox le code affiché — à usage unique, inutilisable hors du 
 session naît et reste dans le sandbox. Effacer (`?destroy=true`) DÉTRUIT le sandbox par la ferme
 avant d'oublier la ligne ; un échec se dit (502), la ligne reste, coupée. Le worker de la
 famille (oto-runner, `OTO_RUNNER_PROVIDER=claude-subscription`) tourne sur la même box.
+
+**Une instance sans ferme (08/12/2026).** `OTO_FERME_URL` et `OTO_FERME_TOKEN` sont
+facultatives : les deux posées, l'instance a sa ferme et rien ne change ; aucune, elle ne
+propose PAS l'abonnement personnel ; l'une sans l'autre lève (`ferme.configuree`). Sans
+ferme, `_abonnement.ouvert` rend faux pour tous (`/api/me` : `claude_subscription:
+false`, le front masque l'option), et tout geste qui en dépend — se connecter, prêter ou
+ouvrir son abonnement (`lent_to`, `used_in`), effacer un sandbox, poser un agent sur un
+modèle `sub:` par les quatre chemins de pose — refuse d'emblée en 403
+`subscription_not_offered` (`_abonnement.exiger_propose`), sans appel réseau. Se
+déconnecter, lire ses abonnements et régler son plafond restent ouverts : ils ne touchent
+que la base. Le jeton est un secret CONDITIONNEL (`env_secrets.REQUIS_SI`) : le lanceur
+le tire dès que `OTO_FERME_URL` est posée, sans déclaration, et ne le tire pas sinon.
 
 **Ce que ce dépôt ne fait PAS** : facturer — la famille portée par le run
 (`modele_du_run`) suffit au service d'usage pour ne compter aucun jeton sur ces

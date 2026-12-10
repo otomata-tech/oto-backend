@@ -53,8 +53,8 @@ def fiche(monkeypatch):
     return _fiche
 
 
-_PLATEFORME = access.CascadeRung("platform", "platform", "tulina",
-                                 {"label": "tulina", "daily_quota": None})
+_PLATEFORME = access.CascadeRung("platform", "platform", "hote",
+                                 {"label": "hote", "daily_quota": None})
 
 
 @pytest.mark.parametrize("gagnant, mode_attendu", [
@@ -72,7 +72,7 @@ def test_aucun_plafond_annonce_quand_une_cle_plus_proche_repond(fiche, gagnant, 
     # Le LABEL, lui, reste servi : « ce sur quoi tu retomberais » est une
     # information juste, et le front l'affiche depuis v1.12.0. Seul le PLAFOND
     # mentait, parce que lui se lit comme une contrainte présente.
-    assert st["platform_key_label"] == "tulina"
+    assert st["platform_key_label"] == "hote"
 
 
 def test_le_plafond_reste_annonce_quand_la_plateforme_repond(fiche):

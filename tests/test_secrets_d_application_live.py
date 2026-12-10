@@ -303,3 +303,46 @@ def test_sans_effacer_exige_appliquer(live):
     from oto_mcp import maintenance
     with pytest.raises(SystemExit):
         maintenance.main(["secrets-d-application", "--sans-effacer"])
+
+
+# ── la passe quotidienne d'instagram_meta ne prend pas le secret pour un jeton ─────
+
+def test_la_passe_instagram_ne_renouvelle_que_les_jetons_de_personne(live, monkeypatch):
+    """Le secret de l'application Meta vit au coffre sous le même connecteur que les
+    jetons des personnes (palier plateforme, `app:instance`). La passe quotidienne
+    `instagram-tokens` les lisait tous : la ligne du secret passait par
+    `get_credential_with_meta` au palier plateforme, que la garde refuse
+    (`'instagram_meta' does not accept a platform credential`) — un échec chaque nuit
+    en prod, où cette ligne était la seule. Elle ne lit plus que le palier membre, le
+    seul où ce connecteur pose un jeton (`auth/instagram_meta._scope`)."""
+    import sys
+    from datetime import datetime, timedelta, timezone
+
+    from test_instagram_meta_natif import _faux_coeur
+
+    from oto_mcp import credentials_store as cs
+    from oto_mcp.tools import instagram_meta_session as ig
+
+    coeur = _faux_coeur()
+    monkeypatch.setitem(sys.modules, "oto.tools.instagram_meta", coeur)
+
+    def _dans(jours):
+        return (datetime.now(timezone.utc) + timedelta(days=jours)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+
+    cs.set_app_secret("instagram_meta", "app_secret", "valeur-ig-C3")
+    # La prod du 30/11 : le secret seul, aucun jeton de personne.
+    assert ig.renouveler_les_jetons() == {
+        "examines": 0, "renouveles": 0, "expires": 0, "echecs": 0, "dry_run": False}
+
+    membre = cs.member_id(42, "u-ig")
+    cs.set_credential(cs.MEMBER, membre, "instagram_meta", "jeton-vieux", set_by="u-ig",
+                      meta={"user_id": "1784", "expires_at": _dans(40),
+                            "connected_at": _dans(-20)})
+    out = ig.renouveler_les_jetons()
+    assert (out["examines"], out["renouveles"], out["echecs"]) == (1, 1, 0)
+    assert cs.get_credential_with_meta(cs.MEMBER, membre, "instagram_meta")[
+        "secret"] == "jeton-neuf"
+    # Le secret de l'application est intact : ni lu comme un jeton, ni réécrit.
+    assert cs.get_app_secrets("instagram_meta", ["app_secret"]) == {
+        "app_secret": "valeur-ig-C3"}

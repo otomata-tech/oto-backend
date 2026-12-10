@@ -13,4 +13,5 @@ fill in these four fields in your oto connector keys under `inqom`
 - `inqom_entry_line(op="count")` then `op="list"` page by page (1,000 lines max, `page_number` starts at 1)
 - several accounts at once: `account_prefixes=["6", "7"]` (an income statement), `["401"]` (suppliers) — lines sorted by date, each with `third_party_accounts`, the third-party accounts (40x/41x) of its entry: that is where the supplier of an expense is. reads the whole period: a month or a quarter
 - `inqom_document` the download url of a document attached to a line
+- invoice detail (article, designation, quantity, unit price) is **not** in inqom's api: only in the attached document. `inqom_document(op="export", start_date=…, end_date=…, account_prefixes=["6"])` returns a zip of the period's documents (30 per zip, `part=2`… for the rest) grouped by supplier, with a `manifest.csv` of every document; the agent or its user reads the files
 - the connector **never writes** to inqom: `inqom_entry_create` returns the named refusal `inqom_write_not_wired`, which describes the entries it would have created — nothing is sent; entry is done in inqom itself

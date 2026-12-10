@@ -94,13 +94,13 @@ def test_la_map_de_quotas_repond_comme_la_lecture_UNITAIRE(monkeypatch):
     """
     from oto_mcp.db import usage
 
-    table = {"serper": 12, "hunter": 3}
+    table = {"serper": 12, "kaspr": 3}
     monkeypatch.setattr(usage, "get_usage_today",
                         lambda sub, tool: table.get(tool, 0))
     monkeypatch.setattr(usage, "usage_today_map", lambda sub: dict(table))
 
     m = usage.usage_today_map("u1")
-    for tool in ("serper", "hunter", "un_outil_sans_compteur"):
+    for tool in ("serper", "kaspr", "un_outil_sans_compteur"):
         assert m.get(tool, 0) == usage.get_usage_today("u1", tool), tool
 
 
@@ -114,14 +114,14 @@ def test_un_outil_ABSENT_de_la_map_vaut_zero_pas_None(monkeypatch):
     monkeypatch.setattr(access.group_store, "list_groups_for_user", lambda s, o: [])
     monkeypatch.setattr(access, "current_org", lambda s: 2)
     monkeypatch.setattr(access, "current_group", lambda s: None)
-    monkeypatch.setattr(access.db, "KEY_PROVIDERS", ("serper", "hunter"))
-    monkeypatch.setattr(access.providers, "REGISTRY", _registre("serper", "hunter"))
+    monkeypatch.setattr(access.db, "KEY_PROVIDERS", ("serper", "kaspr"))
+    monkeypatch.setattr(access.providers, "REGISTRY", _registre("serper", "kaspr"))
     out = access.status_for("u1")
-    # `hunter` est absent de la map préchargée : 0, pas None — sinon un None
+    # `kaspr` est absent de la map préchargée : 0, pas None — sinon un None
     # remonterait dans une comparaison de quota. Servi parce que le barreau
     # plateforme RÉPOND ici (cf. `_registre`).
-    assert out["providers"]["hunter"]["mode"] == "platform"
-    assert out["providers"]["hunter"]["quota_used_today"] == 0
+    assert out["providers"]["kaspr"]["mode"] == "platform"
+    assert out["providers"]["kaspr"]["quota_used_today"] == 0
     assert out["providers"]["serper"]["quota_used_today"] == 5
 
 

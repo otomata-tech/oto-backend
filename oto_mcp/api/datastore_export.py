@@ -1,15 +1,15 @@
 """`GET /api/datastores/{datastore}/rows/export.csv` — un tableau entier, en CSV.
 
-Écrit à la main pour la raison STRUCTURELLE que `api/billing.py` (le PDF d'une
-facture) et `api/projects.py` (l'export ZIP d'un projet) portent déjà : un
+Écrit à la main pour la raison STRUCTURELLE que `api/projects.py` (l'export ZIP
+d'un projet) porte déjà : un
 handler de capacité rend un `dict` que l'adaptateur emballe en `JSONResponse` —
 il ne peut pas servir `text/csv`. Même précédent, même exception, déclarée dans
 `tests/test_rest_modules_are_capabilities.py::_KNOWN`.
 
-Diffère des deux par la TAILLE : un tableau peut porter des dizaines de milliers
-de lignes, là où une facture ou un export projet tiennent en mémoire d'un bloc.
+Diffère de lui par la TAILLE : un tableau peut porter des dizaines de milliers
+de lignes, là où un export projet tient en mémoire d'un bloc.
 STREAMER est le point de ce fichier, pas un détail — c'est ce qui remplace la
-pagination CLIENT (tulina-app-front, `fetchAllRows` en pages de 500, plafonnée à
+pagination CLIENT (front d'un hôte, `fetchAllRows` en pages de 500, plafonnée à
 `MAX_SELECT_ALL=5000`) par une seule requête dont le serveur ne matérialise
 jamais le tableau entier en mémoire.
 
@@ -81,7 +81,7 @@ def _resolve_columns(schema: Optional[dict], sample_rows: list[dict]) -> list[di
     libre, ou colonne écrite sans être déclarée), puis `_id`/`_created_at`/
     `_updated_at` — mêmes trois colonnes que le "Show ID & dates" du front,
     toujours incluses ici : un fichier qui QUITTE l'app n'est pas "ce qui est
-    affiché à l'écran" (tulina-app-front, `download-csv-button.tsx`).
+    affiché à l'écran" (front d'un hôte, `download-csv-button.tsx`).
 
     ⚠️ Une colonne hors schéma qui apparaît pour la PREMIÈRE fois après le
     premier lot n'entre pas dans l'en-tête — même limite, assumée pour la même
@@ -108,7 +108,7 @@ def _resolve_columns(schema: Optional[dict], sample_rows: list[dict]) -> list[di
 
 def _cell_text(value: object) -> str:
     """Une cellule CSV, dans le MÊME dialecte que l'export déjà existant côté
-    front (tulina-app-front, `download-csv.ts`, et l'export du tableau de bord,
+    front (front d'un hôte, `download-csv.ts`, et l'export du tableau de bord,
     `lib/csv.ts` — cf. `docs/datastore.md` §« un CSV ne sait pas dire null ») :
     vide pour `None`/`""` (jamais la chaîne `"None"`), une liste jointe sur
     `"; "`, un objet en JSON. Diverger silencieusement créerait un second

@@ -32,12 +32,24 @@ les écritures (403 `apps_beta_only`) et `oto_apps` dans `BETA_TOOLS` sont tomb�
 borne une app n'a jamais été l'option : c'est le manifeste jugé contre la portée de
 l'AUTEUR, et à l'appel l'intersection auteur ∩ lecteur.
 
+**Un éditeur modifie l'app même sans ses tableaux** (`_auteur_garde`) : qui écrit et
+atteint tout ce que l'app déclare en devient l'auteur ; qui n'atteint pas tout écrit
+quand même — HTML, titre, vignette, hauteur, publication d'un brouillon — et l'auteur
+RESTE celui d'avant, dont les droits bornent toujours l'app (`edited_by` dit qui a
+écrit). Une seule borne : il ne change ni les tableaux (numéros, champs, `set`, `add`),
+ni les agents, ni le dépôt de fichiers (`files`), ni les rôles que l'app déclare, et
+l'auteur d'avant les atteint encore ; il ne publie ou ne restaure que ce que la version en
+ligne déclare déjà. Changer ces déclarations sans les atteindre reste refusé. L'auteur en
+est prévenu (`apps_auteur_prevenu`), et tant que la version servie est écrite par un
+autre que son auteur, chaque geste demande l'accord du lecteur (`apps_appel.accord_exige`).
+
 **Face REST : session interactive seule** (`allow_api_token=False`) — aucun jeton
 `oto_`, délégation d'agent hébergé comprise : une app s'écrit par un humain ou par son
 agent en MCP, pas par un script porteur de clé.
 """
 from __future__ import annotations
 
+import copy
 import os
 from typing import Any, Literal, Optional
 
@@ -46,7 +58,9 @@ from pydantic import BaseModel, Field
 from .. import db, interrupteurs, org_suspension, ownership
 from ._authz import SUB_ONLY
 from ._types import AuthzDenied, Capability, ResolvedCtx, RestBinding
-from .apps_html import avertissements
+from .apps_html import MAX_WARNINGS, avertissements
+from . import apps_auteur_prevenu
+from . import apps_source
 from . import apps_versions as V
 from .apps_manifeste import auteur, forme, org_de_l_app
 from .orgs import partage_par_defaut
@@ -60,14 +74,20 @@ MAX_HTML = 1_000_000
 MAX_TITLE = 200
 MAX_PROJECTS = 200
 _THUMB_KEYS = {"image", "color", "emoji", "design"}
+# Les rôles de partage qui MODIFIENT l'app (plan contenu `write`, `db/datastore_ns.py`).
+_ROLES_EDITEURS = frozenset({"editor", "manager"})
 _ECRITURES = frozenset({"create", "update", "patch", "archive", "unarchive", "restore",
-                        "file", "unfile", "publish", "delete_draft", "set_drafts"})
+                        "file", "unfile", "publish", "delete_draft", "set_drafts",
+                        "act_as", "set_role", "set_scope", "grant_through_app",
+                        "revoke_through_app"})
 
 
 class AppInput(BaseModel):
     op: Literal["list", "get", "create", "update", "patch", "archive", "unarchive",
                 "revisions", "revision", "restore", "validate", "file", "unfile",
-                "read_file", "put_file", "publish", "delete_draft", "set_drafts"]
+                "read_file", "put_file", "publish", "delete_draft", "set_drafts",
+                "act_as", "roles", "set_role", "set_scope", "grant_through_app",
+                "revoke_through_app", "reads", "source"]
     project_id: Optional[int] = Field(
         default=None, description="create: also file the new app in this project. "
         "file / unfile: the project. list: only the apps filed in it.")
@@ -89,7 +109,17 @@ class AppInput(BaseModel):
     archived: Optional[bool] = None
     draft: Optional[bool] = Field(
         default=None, description="get: read the app's DRAFT (its manifest, HTML and "
-        "rev) instead of its published version — editors only.")
+        "rev) instead of its published version — editors only. source: true = the "
+        "draft, false = the live text (default: the text a patch writes to).")
+    lines: Optional[list[int]] = Field(
+        default=None, description="source: [first, last] — those lines of the HTML, "
+        "numbered (1-based).")
+    search: Optional[str] = Field(
+        default=None, description="source: plain text to find in the HTML, any case "
+        "(2 to 300 characters) — the matching lines, numbered.")
+    context: Optional[int] = Field(
+        default=None, description="source with `search`: lines shown around each match "
+        "(0 to 10, default 2).")
     note: Optional[str] = Field(
         default=None, description="publish / restore: what this version changes, shown "
         "in the app's history (500 characters).")
@@ -98,7 +128,9 @@ class AppInput(BaseModel):
         "in the DRAFT, to preview it before publishing, instead of making it live.")
     enabled: Optional[bool] = Field(
         default=None, description="set_drafts: true = edits go to a draft that "
-        "op=publish makes live; false = every edit is live at once.")
+        "op=publish makes live; false = every edit is live at once. act_as: true = the "
+        "app shows what it declares with YOUR access to anyone it is shared with; "
+        "false = it lends nobody's access.")
     file_id: Optional[int] = Field(
         default=None, description="read_file: a file a person dropped in the app (its id "
         "comes with the run's input).")
@@ -113,6 +145,29 @@ class AppInput(BaseModel):
     media_type: Optional[str] = Field(
         default=None, description="put_file: its type (`text/csv`, `application/pdf`…); "
         "judged on the bytes anyway.")
+    principal_type: Optional[Literal["user", "group", "org"]] = Field(
+        default=None, description="set_role: who the app is shared with — a person "
+        "(`user`), a team (`group`) or an organization (`org`), as op=roles lists them.")
+    principal_id: Optional[str] = Field(
+        default=None, description="set_role: their id, as op=roles lists it.")
+    as_role: Optional[str] = Field(
+        default=None, description="get: see the app AS one of the roles its manifest "
+        "declares — that role's narrowed manifest, HTML without the sections it doesn't "
+        "open, and its `access` (editors only, to preview a role). Rows scoped by `$share` "
+        "come back empty in such a preview: it is no one's share.")
+    tables: Optional[list[str]] = Field(
+        default=None, description="grant_through_app: the app's table names to open "
+        "(default: every table it declares). reads: only these tables — the app's table "
+        "names, or table NUMBERS; without `app_id`, the numbers of tables you manage.")
+    days: Optional[int] = Field(
+        default=None, ge=1, le=180, description="reads: the last N days (UTC, today "
+        "included), 30 by default, at most 180 (what the journal keeps).")
+    role: Optional[str] = Field(
+        default=None, description="set_role: one of the roles the app's manifest declares "
+        "(`manifest.roles`); omit it to give them back the app's `default_role`.")
+    scope: Optional[dict] = Field(
+        default=None, description="set_scope: the rows they see in the app, per table — "
+        "`{table: {field: value}}`; omit it to remove their scope.")
 
 
 class AppCard(BaseModel):
@@ -129,11 +184,20 @@ class AppCard(BaseModel):
     # Peut-il en cliquer les boutons (Use, ou la modifier) ? Servi par `op=get` seul ;
     # absent d'une liste. Faux = View : le front désactive les gestes.
     can_use: Optional[bool] = None
+    # À qui peut la modifier : la personne dont l'app PRÊTE l'accès (`op=act_as`) —
+    # `{sub, email, current}`, `current` faux = prêt suspendu : quelqu'un d'autre a
+    # modifié l'app depuis que cette personne l'a approuvée.
+    # Absent = rien de prêté, ou un lecteur. Le détail par tableau : `op=get` (`acts_as`).
+    lends: Optional[dict] = None
     title: str
     thumbnail: Optional[dict] = None
     created_by: Optional[str] = None
     created_at: Optional[Any] = None
+    # L'AUTEUR : dont les droits bornent l'app (auteur ∩ lecteur).
     updated_by: Optional[str] = None
+    # Qui a écrit l'état vivant — l'auteur, sauf un éditeur qui n'atteint pas tous ses
+    # tableaux (il écrit sans en devenir l'auteur). NULL = l'auteur.
+    edited_by: Optional[str] = None
     updated_at: Optional[Any] = None
     archived_at: Optional[Any] = None
 
@@ -147,19 +211,31 @@ class AppView(AppCard):
     drafts_enabled: bool = False
     published_at: Optional[Any] = None
     version_note: Optional[str] = None
+    # Le rôle d'app qui borne l'appelant (`apps_roles.py`) : `role`, `role_label`,
+    # `sections` (None = tout) — ce que l'app lit par `oto.access()`. Le manifeste
+    # servi est déjà resserré à ce rôle.
+    access: Optional[dict] = None
+    # À ses éditeurs seuls : la personne dont l'app PRÊTE l'accès (`op=act_as`), et ce
+    # que ce prêt sert vraiment, tableau par tableau (`_pret_vu`). Absent = rien de prêté.
+    acts_as: Optional[dict] = None
 
 
 class AppDraft(BaseModel):
     """Le brouillon d'une app, sans son contenu — servi à ses seuls éditeurs."""
     rev: str
+    # L'auteur du brouillon (borne son aperçu), et qui l'a écrit.
     updated_by: Optional[str] = None
+    edited_by: Optional[str] = None
     updated_at: Optional[Any] = None
 
 
 class AppRevision(BaseModel):
     id: int
     title: str
+    # Qui a écrit cet état, et son AUTEUR (dont les droits le bornaient) ; `author`
+    # absent pour les révisions d'avant la colonne.
     edited_by: Optional[str] = None
+    author: Optional[str] = None
     # `created_at` : quand cet état a été REMPLACÉ (la révision s'écrit alors).
     created_at: Optional[Any] = None
     # Quand cet état a été ÉCRIT ; absent pour les révisions d'avant la colonne.
@@ -188,9 +264,24 @@ class AppOut(BaseModel):
     # create, update, restore, validate, patch : ce que le HTML demande hors du
     # manifeste (`apps_html.py`) — un avertissement, l'app est écrite quand même.
     warnings: Optional[list[str]] = None
+    # source : le HTML par morceaux (`apps_source.py`) — plan, recherche ou lignes ;
+    # avec `rev` et `target`, le texte qu'un `patch` écrirait.
+    source: Optional[dict] = None
     # patch : un reçu, jamais le HTML — l'op existe pour ne pas le faire transiter.
     rev: Optional[str] = None
     replaced: Optional[int] = None
+    # roles / set_role : les rôles que l'app déclare (`[{key, label}]`, `default_role`)
+    # et chacun de ses partages avec son rôle d'app (None = le rôle par défaut).
+    roles: Optional[list[dict]] = None
+    default_role: Optional[str] = None
+    # roles : chaque nom de tableau du manifeste → son numéro.
+    tables: Optional[dict] = None
+    grants: Optional[list[dict]] = None
+    # grant_through_app : les tableaux de l'app qu'on n'a pas pu ouvrir (pas gérant).
+    skipped: Optional[list[dict]] = None
+    # reads : le journal des lectures (`app_reads`), une ligne par app, tableau,
+    # lecteur, accès et jour UTC — `_lectures`.
+    reads: Optional[list[dict]] = None
 
 
 def _require(cond, code: str, msg: str, status: int = 400) -> None:
@@ -256,12 +347,65 @@ def _problemes(sub: str, org_id: Optional[int], raw: Optional[dict]) -> tuple[di
     return clean, problems
 
 
-def _checked_manifest(ctx: ResolvedCtx, org_id: Optional[int], raw: Optional[dict]) -> dict:
+# Ce qui, dans un manifeste normalisé, OUVRE quelque chose à ses lecteurs : les tableaux
+# (numéro, champs, `set`, `add`), les agents, le dépôt de fichiers (`files`) — et, dès
+# qu'une app déclare des rôles,
+# leur définition, leur ordre et le rôle par défaut (`apps_roles.py`) : élargir un rôle
+# ouvre à ceux qui le tiennent ce que l'auteur n'a pas choisi de leur montrer. Une clé
+# que le manifeste ne porte pas se compare comme absente des deux côtés.
+_CE_QUI_OUVRE = ("tables", "agents", "files", "roles", "role_order", "default_role")
+
+
+def _ouvre(clean: dict) -> dict:
+    return {k: clean.get(k) or None for k in _CE_QUI_OUVRE}
+
+
+def _declarations(manifest: Optional[dict]) -> dict:
+    """Ce qu'un manifeste ouvre (`_CE_QUI_OUVRE`), normalisé par `forme` — le reste
+    (titre, hauteur) n'ouvre rien."""
+    clean, _ = forme(manifest if manifest is not None else {})
+    return _ouvre(clean)
+
+
+def _auteur_garde(ctx: ResolvedCtx, org_id: Optional[int], base: dict,
+                  raw: Optional[dict], en_ligne: Optional[dict] = None) -> Optional[dict]:
+    """Un éditeur qui n'atteint pas tout ce que l'app déclare écrit-il SANS en devenir
+    l'auteur ? Oui si l'auteur de `base` (`{"manifest", "updated_by"}` : l'état vivant
+    ou le brouillon que l'écriture remplace) existe, atteint encore tout ce que `raw`
+    déclare, et que `raw` déclare exactement les mêmes tableaux, agents, fichiers et rôles
+    que `base` — et, pour une publication ou une restauration, que la version EN LIGNE
+    (`en_ligne`, son manifeste) : un éditeur qui n'est pas l'auteur ne met en ligne que ce
+    que la version servie déclare déjà, brouillon compris.
+    Rend alors le manifeste résolu par cet auteur ; sinon `None` (le refus de l'appelant
+    reste, nommé par SES problèmes : rien ne dit ce que l'auteur atteint)."""
+    a = base.get("updated_by")
+    if not a or a == ctx.sub:
+        return None
+    essai, problems = forme(copy.deepcopy(raw) if raw is not None else {})
+    if problems or auteur(a, org_id, essai):
+        return None
+    if _ouvre(essai) != _declarations(base.get("manifest")):
+        return None
+    if en_ligne is not None and _ouvre(essai) != _declarations(en_ligne):
+        return None
+    return essai
+
+
+def _checked_manifest(ctx: ResolvedCtx, org_id: Optional[int], raw: Optional[dict],
+                      base: Optional[dict] = None,
+                      en_ligne: Optional[dict] = None) -> tuple[dict, str]:
+    """Le manifeste jugé, et l'AUTEUR de l'écriture : l'appelant s'il atteint tout ce
+    qu'il déclare ; sinon, avec `base`, l'auteur d'avant quand l'écriture garde ses
+    déclarations (`_auteur_garde`)."""
     clean, problems = _problemes(ctx.sub, org_id, raw)
-    if problems:
-        raise AuthzDenied(400, "invalid_manifest",
-                          "The manifest isn't valid: " + " ".join(problems))
-    return clean
+    if not problems:
+        return clean, ctx.sub
+    if base is not None:
+        garde = _auteur_garde(ctx, org_id, base, raw, en_ligne)
+        if garde is not None:
+            return garde, base["updated_by"]
+    raise AuthzDenied(400, "invalid_manifest",
+                      "The manifest isn't valid: " + " ".join(problems))
 
 
 def _content(inp: AppInput, *, creating: bool) -> None:
@@ -307,38 +451,186 @@ def _cards(sub: str, rows: list[dict], writable: Optional[set[int]] = None) -> l
     lus = _projets_lisibles(sub, rangees)
     filed = {a: [p for p in pids if p in lus] for a, pids in rangees.items()}
     vis = db.apps.visibilites(_orgs_des_apps(rows))
-    return [{**r, "project_ids": filed.get(int(r["id"]), []),
-             "visibility": vis[int(r["id"])],
-             "can_edit": (int(r["id"]) in writable if writable is not None
-                          else _can(sub, r["id"], "write"))} for r in rows]
+    cartes = [{**r, "project_ids": filed.get(int(r["id"]), []),
+               "visibility": vis[int(r["id"])],
+               "can_edit": (int(r["id"]) in writable if writable is not None
+                            else _can(sub, r["id"], "write"))} for r in rows]
+    # Qui prête, aux éditeurs seuls — les adresses en UNE lecture pour la liste.
+    preteurs = {c["acts_as"] for c in cartes if c.get("can_edit") and c.get("acts_as")}
+    emails = db.emails_by_subs(list(preteurs)) if preteurs else {}
+    for c in cartes:
+        if c.get("can_edit") and c.get("acts_as"):
+            c["lends"] = {"sub": c["acts_as"], "email": emails.get(c["acts_as"]),
+                          "current": bool(c.get("acts_as_current"))}
+    return cartes
 
 
-def _view(sub: str, row: dict) -> dict:
-    from . import apps_appel
+def _view(sub: str, row: dict, as_role: Optional[str] = None) -> dict:
+    from . import apps_appel, apps_roles, apps_sections
+    pret = _pret_vu(row)
     row = _cards(sub, [row])[0]
     row["can_use"] = bool(row.get("can_edit")) or apps_appel.peut_cliquer(sub, int(row["id"]))
-    return {k: row[k] for k in AppView.model_fields if k in row}
+    if "manifest" in row:
+        # Un lecteur reçoit le manifeste de SON rôle, sans la définition des rôles ;
+        # qui peut modifier l'app le reçoit entier — sauf s'il l'ESSAIE sous un rôle
+        # (`as_role`) : il reçoit alors exactement ce que ce rôle reçoit.
+        entier = row["manifest"] or {}
+        essai = bool(as_role) and bool(row.get("can_edit"))
+        if as_role and not row.get("can_edit"):
+            raise AuthzDenied(403, "as_role_editors_only",
+                              "Only the app's editors can see it as another role.")
+        if essai and as_role not in (entier.get("roles") or {}):
+            raise AuthzDenied(400, "unknown_role", f"This app declares no role “{as_role}”.")
+        role = as_role if essai else (None if row.get("can_edit")
+                                      else apps_roles.role_du_lecteur(sub, row))
+        row["access"] = apps_roles.acces(entier, role)
+        if not row.get("can_edit") or essai:
+            row["manifest"] = apps_roles.resserrer(entier, role)
+            if "html" in row:
+                # Les éléments des sections que ce rôle n'ouvre pas ne partent pas
+                # (`apps_sections.py`) ; sans rôle ou sans `sections`, le HTML entier.
+                # Dernier recours du mode strict : une app écrite avant lui, ou dont le
+                # manifeste a changé sans le HTML, n'est pas servie à un lecteur borné
+                # tant que tout n'est pas classé — refus neutre, sans nom de section.
+                if apps_sections.strict(entier) and apps_sections.non_classes(row["html"]):
+                    raise AuthzDenied(403, "app_unavailable",
+                                      "This app can't be shown to you right now: ask its "
+                                      "editors.")
+                row["html"] = apps_sections.retirer(row["html"], row["access"]["sections"])
+    view = {k: row[k] for k in AppView.model_fields if k in row and k != "acts_as"}
+    if row.get("can_edit") and pret is not None:
+        view["acts_as"] = pret
+    return view
+
+
+def _pret_vu(row: dict) -> Optional[dict]:
+    """Ce que l'app prête, dit à ses éditeurs : qui, depuis quand, et pour CHAQUE tableau
+    déclaré, `null` s'il se prête à qui n'a pas d'accès propre, sinon pourquoi pas
+    (`apps_appel._preteur`, le jugement même de l'appel). `None` = rien de prêté."""
+    from . import apps_appel
+    qui = row.get("acts_as")
+    if not qui:
+        return None
+    tables = {}
+    for alias, t in ((row.get("manifest") or {}).get("tables") or {}).items():
+        if isinstance(t, dict) and str(t.get("table") or "").isdigit():
+            _, raison = apps_appel._preteur(row, str(t["table"]), t, "read")
+            tables[alias] = raison or None
+    return {"sub": qui, "email": db.emails_by_subs([qui]).get(qui),
+            "at": row.get("acts_as_at"),
+            "current": bool(row.get("acts_as_current")),
+            "tables": tables}
+
+
+def _avertir_pret(avant: dict, apres: Optional[dict]) -> list[str]:
+    """Le prêt vaut pour le code que la personne nommée a approuvé : une écriture de l'app
+    par quelqu'un d'autre le SUSPEND (`db.apps.ecrire_sous_verrou`), jusqu'à ce qu'elle
+    prête à nouveau. Dit à qui écrit."""
+    if not apres or not avant.get("acts_as"):
+        return []
+    if avant.get("acts_as_current") and not apres.get("acts_as_current"):
+        qui = db.emails_by_subs([avant["acts_as"]]).get(avant["acts_as"]) or "its lender"
+        return [f"This app no longer lends {qui}'s access: someone else changed it. People "
+                "without their own access to its tables can't read them until "
+                f"{qui} approves this version and lends it again (oto_apps op=act_as "
+                "enabled=true)."]
+    return []
+
+
+def _avec(extra: dict, avertis: list[str]) -> dict:
+    """`extra` (`_avertir`) avec des avertissements en plus."""
+    if not avertis:
+        return extra
+    return {**extra, "warnings": [*extra.get("warnings", []), *avertis]}
+
+
+def _preter(ctx: ResolvedCtx, row: dict, enabled: Optional[bool],
+            expected_rev: Optional[str] = None) -> dict:
+    """`op=act_as` : l'app montre ce qu'elle déclare avec les droits de l'APPELANT, à qui
+    elle est partagée (`enabled=true`), ou ne prête plus rien (`false`). On ne prête que
+    ses propres droits : la personne nommée est toujours l'appelant. Prêter appartient à
+    qui GOUVERNE l'app (propriétaire, gérant, admin) et à une org qui le permet, sur la
+    version qu'il a lue (`expected_rev`) : elle approuve ce code-là, et une écriture par
+    quelqu'un d'autre suspend le prêt jusqu'à un nouveau. Cesser de prêter, à qui la
+    gouverne et à la personne nommée elle-même. Un agent hébergé agit comme son
+    propriétaire : l'autorisation se juge sur l'identité, pas sur le canal."""
+    from .. import roles
+    from . import apps_appel
+    _require(enabled is not None, "missing_enabled",
+             "`enabled` is required: true lends your access, false stops lending.")
+    rid, sub = str(row["id"]), ctx.sub
+    gouverne = ownership.can_govern(sub, APP_RTYPE, rid)
+    if not enabled:
+        _require(gouverne or row.get("acts_as") == sub, "forbidden",
+                 "Only who manages this app, or the person it lends, stops the lending.", 403)
+        out = db.apps.set_acts_as(int(row["id"]), None)
+        return {"app": _view(sub, out)} if _can(sub, row["id"], "read") else {"ok": True}
+    org = org_de_l_app(row)
+    _require(gouverne, "forbidden",
+             "Only who manages this app (its owner, a manager) lends their access to it.", 403)
+    _require(org is not None and roles.is_org_member(sub, int(org)), "forbidden",
+             "You lend your access only to an app of an organization you belong to.", 403)
+    _require(apps_appel.prets_permis(org), "act_as_off",
+             "This app's organization doesn't let apps lend access: an org admin turns it "
+             "on (oto_org_settings domain=apps_act_as).", 403)
+    _require(expected_rev is not None, "missing_expected_rev",
+             "`expected_rev` is required (from op=get): you lend your access to the "
+             "version of the app you've read.")
+    try:
+        prete = db.apps.set_acts_as(int(row["id"]), sub, expected_rev)
+    except db.apps.AppConflict as e:
+        raise AuthzDenied(409, "conflict",
+                          f"This app changed since you read it (now at rev {e.current_rev}): "
+                          "read it again before lending your access to it.") from None
+    vue = _view(sub, prete)
+    refuses = {a: r for a, r in ((vue.get("acts_as") or {}).get("tables") or {}).items() if r}
+    out: dict = {"app": vue}
+    if refuses:
+        out["warnings"] = [f"Table “{a}” isn't lent: {r}." for a, r in sorted(refuses.items())]
+    return out
 
 
 def _avertir(manifest: Optional[dict], html: Optional[str]) -> dict:
     """`{"warnings": […]}` quand le HTML demande hors du manifeste, sinon `{}`.
     Appelé AVANT l'écriture : un défaut du lecteur de HTML refuse sans rien écrire,
     plutôt qu'un 500 après une création commitée qu'un agent rejouerait en doublon."""
-    w = avertissements(manifest or {}, html)
+    from . import apps_sections
+    m = manifest or {}
+    # Le mode strict des sections REFUSE (la seule exception à « le HTML avertit, ne
+    # refuse jamais ») : un script, une feuille ou un gestionnaire non classé partirait
+    # chez chaque lecteur borné. Jugé ici, avant toute écriture, sur le manifeste et le
+    # HTML qu'elle laissera — create, update, patch, restore, publish.
+    if apps_sections.strict(m):
+        nc = apps_sections.non_classes(html)
+        if nc:
+            raise AuthzDenied(400, "sections_not_classified",
+                              "Roles declare `sections`, so every <script>, <style> and on… "
+                              "handler must be marked with a section, or with "
+                              "data-oto-section=\"*\" when every role may read it (or set "
+                              "`strict_sections: false`). " + " ".join(nc))
+    w = (avertissements(m, html) + apps_sections.avertissements(m, html)
+         + apps_sections.noms_dans_le_commun(m, html))[:MAX_WARNINGS]
     return {"warnings": w} if w else {}
 
 
-def _devenir_auteur_ou_refus(ctx: ResolvedCtx, row: dict) -> None:
-    """Toute écriture fait de son auteur celui de l'app (`updated_by`), dont les droits
-    bornent chaque lecteur. Écrire sans pouvoir lire ce que l'app déclare la casserait
-    pour tous : rejugé, refusé nommé."""
-    if row.get("updated_by") != ctx.sub:
-        _, problems = _problemes(ctx.sub, org_de_l_app(row), row["manifest"])
-        if problems:
-            raise AuthzDenied(
-                403, "would_break_app",
-                "Saving would make you this app's author, and you can't reach "
-                "everything it uses: " + " ".join(problems))
+def _devenir_auteur_ou_refus(ctx: ResolvedCtx, row: dict) -> str:
+    """L'AUTEUR d'une écriture qui garde le manifeste de `row` (HTML, titre, vignette) :
+    l'appelant s'il atteint tout ce que l'app déclare — il en devient l'auteur
+    (`updated_by`), dont les droits bornent chaque lecteur ; sinon l'auteur d'avant,
+    s'il l'atteint encore (`_auteur_garde`) : l'éditeur écrit sans en devenir
+    l'auteur. Ni l'un ni l'autre : écrire casserait l'app pour tous, refusé nommé."""
+    if row.get("updated_by") == ctx.sub:
+        return ctx.sub
+    org = org_de_l_app(row)
+    _, problems = _problemes(ctx.sub, org, row["manifest"])
+    if not problems:
+        return ctx.sub
+    if _auteur_garde(ctx, org, row, row["manifest"]) is not None:
+        return row["updated_by"]
+    raise AuthzDenied(
+        403, "would_break_app",
+        "This app's author can no longer reach everything it uses, and neither can "
+        "you: " + " ".join(problems))
 
 
 def _org_list(ctx: ResolvedCtx, archived: bool) -> tuple[list[dict], set[int]]:
@@ -399,11 +691,26 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
         if app is not None:
             org_suspension.exiger(org)
         clean, problems = _problemes(sub, org, inp.manifest)
+        if problems and app is not None and _can(sub, app["id"], "write"):
+            # Un éditeur sans les tableaux de l'app : ce manifeste s'écrirait-il en
+            # gardant l'auteur (`_auteur_garde`) ? Alors il est bon, et on le dit.
+            base = _base_brouillon(app) if app.get("drafts_enabled") else app
+            garde = _auteur_garde(ctx, org, base, inp.manifest if inp.manifest is not None
+                                  else base.get("manifest"))
+            if garde is not None:
+                clean, problems = garde, []
         out: dict = {"ok": not problems, "problems": problems}
-        if not problems:
+        # Les avertissements lisent le manifeste ENTIER (rôles, sections) et le HTML
+        # entier : à qui peut modifier l'app seulement, jamais à un lecteur.
+        if not problems and (app is None or _can(sub, app["id"], "write")):
             manifeste = app["manifest"] if inp.manifest is None and app is not None else clean
             html = inp.html if inp.html is not None else (app or {}).get("html")
-            out.update(_avertir(manifeste, html))
+            try:
+                out.update(_avertir(manifeste, html))
+            except AuthzDenied as e:
+                if e.code != "sections_not_classified":
+                    raise
+                out = {"ok": False, "problems": [e.message]}
         return out
 
     if inp.op == "create":
@@ -413,7 +720,7 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
             _require(_can_project(sub, int(inp.project_id), "write"), "forbidden",
                      "You can't file an app in this project.", 403)
         _content(inp, creating=True)
-        manifest = _checked_manifest(ctx, int(ctx.org_id), inp.manifest)
+        manifest, _ = _checked_manifest(ctx, int(ctx.org_id), inp.manifest)
         extra = _avertir(manifest, inp.html)
         # À qui la crée, dans l'org active : privée, comme un agent — l'org l'ouvre
         # seulement si un admin l'a réglé (`partage_par_defaut`, type `app`).
@@ -427,14 +734,40 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
                             granted_by=db.MARQUE_PARTAGE_PAR_DEFAUT)
         return {"app": _view(sub, row), **extra}
 
+    if inp.op == "act_as" and inp.enabled is False and inp.app_id is not None:
+        # La personne nommée retire son prêt même si elle ne lit plus l'app : ses droits
+        # ne restent jamais ouverts faute d'y avoir accès.
+        prete = db.apps.get(int(inp.app_id))
+        if prete is not None and prete.get("acts_as") == sub:
+            return _preter(ctx, prete, False)
+
+    if inp.op == "reads":
+        return _lectures(sub, inp)
+
+    if inp.op == "revoke_through_app" and inp.app_id is not None and not _can(
+            sub, inp.app_id, "read"):
+        # Le GÉRANT d'un tableau retire ce qu'une app en ouvre, sans lire l'app.
+        return _retirer_par_le_tableau(sub, inp)
+
     row = _app_or_404(sub, inp.app_id,
-                      "read" if inp.op in ("get", "revisions", "read_file", "put_file") else "write")
+                      "read" if inp.op in ("get", "revisions", "read_file", "put_file",
+                                           "roles", "set_role", "set_scope",
+                                           "grant_through_app", "revoke_through_app",
+                                           "act_as", "source")
+                      else "write")
     # L'org de l'APP, en plus de celle de l'appel (gardée par l'adaptateur) : l'app d'une
     # org suspendue se ferme à tous, invités d'une autre org compris.
     org_suspension.exiger(org_de_l_app(row))
 
+    if inp.op in ("roles", "set_role", "set_scope", "grant_through_app", "revoke_through_app"):
+        return _roles(sub, row, inp)
+
     if inp.op == "get":
-        view = _view(sub, row)
+        # L'aperçu d'un rôle se fait sur l'app publiée : le brouillon remplacerait après
+        # coup le manifeste et le HTML resserrés par les siens, entiers.
+        _require(not (inp.draft and inp.as_role), "as_role_live_only",
+                 "A role preview opens the published app: publish the draft first.")
+        view = _view(sub, row, inp.as_role)
         if inp.draft:
             lu, courant = V.lire(row, view["can_edit"])
             return {"app": {**view, **{k: lu[k] for k in ("manifest", "html", "rev")}},
@@ -443,18 +776,52 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
         draft = V.resume(db.app_versions.draft(row["id"])) if view["can_edit"] else None
         return {"app": view, **({"draft": draft} if draft else {})}
 
+    if inp.op == "source":
+        # Le texte qu'un `patch` écrirait, par défaut : pour un éditeur d'une app à
+        # brouillon, le brouillon s'il y en a un (`V.base_du_patch`), sinon l'état vivant
+        # dont il naîtra — et le `rev` à passer au patch. `draft: true` exige le brouillon
+        # (éditeurs, `V.lire`), `draft: false` lit le vivant. Un lecteur ne lit que le vivant,
+        # et seulement le HTML que `get` lui sert : réduit aux sections de son rôle, avec
+        # les mêmes refus (`_view`, mode strict compris) — sinon `source` rendrait ce que
+        # `get` lui retire.
+        editeur = _can(sub, row["id"], "write")
+        if inp.draft:
+            lu, _ = V.lire(row, editeur)
+            html, rev, cible = lu["html"], lu["rev"], "draft"
+        else:
+            courant = (db.app_versions.draft(row["id"])
+                       if inp.draft is None and row.get("drafts_enabled") and editeur
+                       else None)
+            if courant is not None:
+                html, rev, cible = courant["html"], courant["rev"], "draft"
+            elif editeur:
+                html, rev, cible = row.get("html") or "", row["rev"], "live"
+            else:
+                html, rev, cible = _view(sub, row).get("html") or "", row["rev"], "live"
+        try:
+            morceau = apps_source.lire(html, lines=inp.lines, search=inp.search,
+                                       context=inp.context)
+        except apps_source.SourceRefusee as e:
+            raise AuthzDenied(400, "invalid_source", str(e)) from None
+        return {"source": morceau, "rev": rev, "target": cible}
+
     if inp.op == "revision":
         return {"revision": V.version(row, inp.revision_id)}
 
     if inp.op == "publish":
         out, extra = V.publier(ctx, row, inp.expected_rev, inp.note, _checked_manifest, _avertir)
-        return {"app": _view(sub, out), "target": "live", **extra}
+        apps_auteur_prevenu.prevenir(row, out)
+        return {"app": _view(sub, out), "target": "live",
+                **_avec(extra, _avertir_pret(row, out))}
 
     if inp.op == "delete_draft":
         return {"ok": V.supprimer(row, inp.expected_rev)}
 
     if inp.op == "set_drafts":
         return {"app": _view(sub, V.regler(row, inp.enabled))}
+
+    if inp.op == "act_as":
+        return _preter(ctx, row, inp.enabled, inp.expected_rev)
 
     if inp.op == "revisions":
         return {"revisions": db.apps.revisions(row["id"])}
@@ -517,21 +884,27 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
         _require(old is not None, "unknown_revision", "No such revision of this app.", 404)
         # Restaurer, c'est RÉÉCRIRE l'app sous son nom : le manifeste d'hier est rejugé
         # contre celui qui restaure (il devient l'auteur) et l'org de l'app d'aujourd'hui.
-        manifest = _checked_manifest(ctx, org_de_l_app(row), old["manifest"])
+        # Un éditeur sans les tableaux restaure une version qui déclare les mêmes
+        # tableaux, agents et fichiers que la version en ligne, brouillon compris
+        # (`_auteur_garde`).
+        manifest, a = _checked_manifest(ctx, org_de_l_app(row), old["manifest"],
+                                        base=_base_brouillon(row) if inp.to_draft else row,
+                                        en_ligne=row["manifest"])
         extra = _avertir(manifest, old["html"])
         if inp.to_draft:
             # Vers le brouillon : l'essayer avant de la rendre vivante. Le titre et la
             # vignette, la carte, n'en font pas partie.
             V.ecrire(ctx, row, expected_rev=inp.expected_rev, manifest=manifest,
-                     html=old["html"], auteur_ou_refus=_devenir_auteur_ou_refus)
+                     html=old["html"], auteur_ou_refus=_devenir_auteur_ou_refus, auteur=a)
             return {"app": _view(sub, row), "target": "draft",
                     "draft": V.resume(db.app_versions.draft(row["id"])), **extra}
         # Une restauration est une version PUBLIÉE : un retour en arrière délibéré, gardé
         # dans l'historique hors de la purge des révisions ordinaires.
-        changed = _update(sub, row, inp.expected_rev, title=old["title"], manifest=manifest,
-                          html=old["html"], thumbnail=old["thumbnail"], published=True,
-                          note=V._note(inp.note))
-        return {"app": _view(sub, changed), "target": "live", **extra}
+        changed = _update(sub, row, inp.expected_rev, auteur=a, title=old["title"],
+                          manifest=manifest, html=old["html"], thumbnail=old["thumbnail"],
+                          published=True, note=V._note(inp.note))
+        return {"app": _view(sub, changed), "target": "live",
+                **_avec(extra, _avertir_pret(row, changed))}
 
     if inp.op == "patch" and row.get("drafts_enabled"):
         # Une app à brouillon : le patch s'applique au BROUILLON (ou, sans lui, à l'état
@@ -556,25 +929,32 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
             html, n = appliquer(row.get("html") or "", inp.edits, max_len=MAX_HTML)
         except RemplacementRefuse as e:
             raise AuthzDenied(400, "invalid_edits", str(e)) from None
-        _devenir_auteur_ou_refus(ctx, row)
+        a = _devenir_auteur_ou_refus(ctx, row)
         # Le manifeste, un patch n'y touche pas : celui de l'app lue.
         extra = _avertir(row.get("manifest"), html)
         # Le HTML est calculé sur la révision LUE : sans `expected_rev`, on écrit contre
         # elle, sinon une écriture concurrente serait écrasée sans un mot.
-        changed = _update(sub, row, inp.expected_rev or row["rev"], html=html)
-        return {"rev": changed["rev"], "replaced": n, "target": "live", **extra}
+        changed = _update(sub, row, inp.expected_rev or row["rev"], auteur=a, html=html)
+        return {"rev": changed["rev"], "replaced": n, "target": "live",
+                **_avec(extra, _avertir_pret(row, changed))}
 
     # update
     _content(inp, creating=False)
+    au_brouillon = bool(row.get("drafts_enabled")) and (inp.manifest is not None
+                                                         or inp.html is not None)
+    a: Optional[str] = None
     if inp.manifest is not None:
-        manifest = _checked_manifest(ctx, org_de_l_app(row), inp.manifest)
+        # Jugé contre ce que l'écriture remplace : le brouillon, ou l'état vivant.
+        manifest, a = _checked_manifest(ctx, org_de_l_app(row), inp.manifest,
+                                        base=_base_brouillon(row) if au_brouillon else row)
     else:
         manifest = None
-    if row.get("drafts_enabled") and (manifest is not None or inp.html is not None):
-        return _update_brouillon(ctx, row, inp, manifest)
+    if au_brouillon:
+        return _update_brouillon(ctx, row, inp, manifest, a)
     if manifest is None:
-        # Changer le titre ou la vignette fait aussi de moi l'auteur.
-        _devenir_auteur_ou_refus(ctx, row)
+        # Changer le titre ou la vignette fait aussi de moi l'auteur — si j'atteins
+        # tout ce que l'app déclare ; sinon l'auteur reste.
+        a = _devenir_auteur_ou_refus(ctx, row)
     thumb: Any = ...
     if inp.clear_thumbnail:
         thumb = None
@@ -582,9 +962,272 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
         thumb = _thumbnail(inp.thumbnail)
     extra = _avertir(manifest if manifest is not None else row["manifest"],
                      inp.html if inp.html is not None else row["html"])
-    changed = _update(sub, row, inp.expected_rev, title=inp.title.strip() if inp.title else None,
+    changed = _update(sub, row, inp.expected_rev, auteur=a,
+                      title=inp.title.strip() if inp.title else None,
                       manifest=manifest, html=inp.html, thumbnail=thumb)
-    return {"app": _view(sub, changed), "target": "live", **extra}
+    return {"app": _view(sub, changed), "target": "live",
+            **_avec(extra, _avertir_pret(row, changed))}
+
+
+def _lectures(sub: str, inp: AppInput) -> dict:
+    """Le journal des lectures d'app (`app_reads`, `docs/apps.md` § Journal des
+    lectures), à qui gouverne ce qu'il concerne — et rien d'autre :
+    - avec `app_id`, à qui GOUVERNE l'app (propriétaire, admin, Manage) : toutes ses
+      lectures (`tables` : celles-là) ; à qui ne la gouverne pas, les seules lectures
+      des tableaux qu'il gouverne — sans même lire l'app, comme `revoke_through_app` ;
+    - sans `app_id`, `tables` = des NUMÉROS de tableaux qu'on gouverne : leurs lectures,
+      par toutes les apps."""
+    jours = int(inp.days or 30)
+    gere = lambda ns: ownership.can_govern(sub, ownership.TYPE_RESSOURCE_DATASTORE, str(ns))
+    if inp.app_id is None:
+        _require(bool(inp.tables) and all(str(t).isdigit() for t in inp.tables),
+                 "missing_tables", "Name an app (`app_id`), or tables by number in `tables`.")
+        ns_ids = sorted({int(t) for t in inp.tables})
+        _require(all(gere(n) for n in ns_ids), "forbidden",
+                 "Only who can share these tables reads who read them.", 403)
+        lignes = db.apps.reads_of_tables(ns_ids, jours)
+        titres = _apps_lisibles(sub, lignes)
+        return {"reads": [_ligne_lue(r, titres=titres) for r in lignes]}
+    app = db.apps.get(int(inp.app_id))
+    if app is not None and ownership.can_govern(sub, APP_RTYPE, str(app["id"])):
+        org_suspension.exiger(org_de_l_app(app))
+        decl = app.get("manifest", {}).get("tables") or {}
+        ns_ids = sorted(set(_numeros_de_tableaux(decl, inp.tables))) if inp.tables else None
+        alias = {str(t.get("table")): a for a, t in decl.items() if isinstance(t, dict)}
+        return {"reads": [_ligne_lue(r, alias) for r in
+                          db.apps.reads_of_app(int(app["id"]), jours, ns_ids)]}
+    # Pas gérant de l'app : les lectures des tableaux qu'on gouverne, seules — ceux que
+    # l'app déclare, ou qu'elle a lus. N'en gouverner aucun : le refus d'une app
+    # illisible (rien ne dit qu'elle existe), ou 403 à qui la lit sans la gérer.
+    _require(app is not None, "unknown_app",
+             f"App {inp.app_id} doesn't exist or isn't shared with you.", 404)
+    lignes = db.apps.reads_of_app(int(app["id"]), jours)
+    candidats = {int(r["ns_id"]) for r in lignes} | {
+        int(t["table"]) for t in ((app.get("manifest") or {}).get("tables") or {}).values()
+        if isinstance(t, dict) and str(t.get("table") or "").isdigit()}
+    if inp.tables:
+        candidats &= {int(t) for t in inp.tables if str(t).isdigit()}
+    gouvernes = {n for n in candidats if gere(n)}
+    if not gouvernes:
+        _require(_can(sub, int(app["id"]), "read"), "unknown_app",
+                 f"App {inp.app_id} doesn't exist or isn't shared with you.", 404)
+        raise AuthzDenied(403, "forbidden", "Only who manages this app, or the tables it "
+                          "reads, reads its journal.")
+    # Jugé APRÈS les refus ci-dessus : à qui ne gouverne rien, le même refus qu'avant.
+    _require(all(str(t).isdigit() for t in inp.tables or ()), "undeclared_table",
+             "Without managing the app, name its tables by number in `tables`.")
+    lues = [r for r in lignes if int(r["ns_id"]) in gouvernes]
+    titres = _apps_lisibles(sub, lues)
+    return {"reads": [_ligne_lue(r, titres=titres) for r in lues]}
+
+
+def _apps_lisibles(sub: str, lignes: list[dict]) -> set[int]:
+    """Les apps de ces lignes du journal que `sub` lit : leur titre se dit à lui seul —
+    le gérant d'un tableau qui ne lit pas une app voit qu'elle l'a lu, pas son nom."""
+    return {a for a in {int(r["app_id"]) for r in lignes} if _can(sub, a, "read")}
+
+
+def _numeros_de_tableaux(decl: dict, noms: list) -> list[int]:
+    """Des tableaux nommés par l'app (`decl`, son manifeste) ou par numéro ; un nom que
+    l'app ne déclare pas est refusé, jamais ignoré."""
+    inconnus = [str(t) for t in noms if t not in decl and not str(t).isdigit()]
+    _require(not inconnus, "undeclared_table",
+             f"This app declares no table named {', '.join(inconnus)}.")
+    return [int(decl[t]["table"]) if t in decl else int(t) for t in noms]
+
+
+def _ligne_lue(r: dict, alias: Optional[dict] = None,
+               titres: Optional[set[int]] = None) -> dict:
+    return {"app_id": r["app_id"],
+            "app_title": (r["app_title"] if titres is None or int(r["app_id"]) in titres
+                          else None),
+            "table_id": str(r["ns_id"]), "table_name": r["table_name"],
+            **({"table": alias.get(str(r["ns_id"]))} if alias is not None else {}),
+            "sub": r["sub"], "email": r["email"], "access": r["access"],
+            "day": str(r["day"]), "row_reads": r["row_reads"],
+            "aggregate_reads": r["aggregate_reads"], "rows_served": r["rows_served"],
+            "first_at": r["first_at"], "last_at": r["last_at"]}
+
+
+def _retirer_par_le_tableau(sub: str, inp: AppInput) -> dict:
+    """`revoke_through_app` par qui GOUVERNE les tableaux (`tables` : leurs NUMÉROS, tels
+    que `oto_resource op=get` les liste sous `through_app`), sans droit sur l'app."""
+    _require(inp.principal_type is not None and bool(inp.principal_id), "missing_principal",
+             "`principal_type` and `principal_id` name whose access to remove.")
+    _require(bool(inp.tables) and all(str(t).isdigit() for t in inp.tables), "missing_tables",
+             "Without access to the app, name the tables by number in `tables`.")
+    _require(all(ownership.can_govern(sub, ownership.TYPE_RESSOURCE_DATASTORE, str(t))
+                 for t in inp.tables), "forbidden",
+             "Only who can share these tables removes access to them.", 403)
+    n = db.apps.revoke_through_app_tables(int(inp.app_id), inp.principal_type,
+                                          str(inp.principal_id), [int(t) for t in inp.tables])
+    return {"ok": n > 0}
+
+
+def _roles(sub: str, row: dict, inp: AppInput) -> dict:
+    """Les rôles d'app de ses partages (`apps_roles.py`) : les lire, en poser un. Le
+    plan GOUVERNANCE, comme repartager (propriétaire, admin, Manage) : choisir ce qu'un
+    lecteur voit, c'est choisir à qui l'app s'ouvre. Un rôle se pose sur un partage
+    EXISTANT, et doit être déclaré par l'app (publiée, ou son brouillon : on prépare
+    les rôles avant de publier)."""
+    if inp.op == "revoke_through_app" and not ownership.can_govern(sub, APP_RTYPE,
+                                                                   str(row["id"])):
+        return _retirer_par_le_tableau(sub, inp)
+    _require(ownership.can_govern(sub, APP_RTYPE, str(row["id"])), "forbidden",
+             "Only who manages this app chooses its people's roles.", 403)
+    manifest = row.get("manifest") or {}
+    skipped = None
+    if inp.op in ("set_role", "set_scope", "grant_through_app", "revoke_through_app"):
+        _require(inp.principal_type is not None and bool(inp.principal_id), "missing_principal",
+                 "`principal_type` and `principal_id` name who the app is shared with.")
+    if inp.op == "grant_through_app" or (inp.op == "set_scope" and inp.scope):
+        # Qui MODIFIE l'app (Edit, Manage) n'est borné ni par un rôle ni par un
+        # périmètre, et l'app ne lui ouvre aucun tableau (`apps_appel._ouvre_par_l_app`) :
+        # le poser sur son partage ne vaudrait rien — refusé plutôt qu'ignoré.
+        partage = next((g for g in db.apps.app_role_grants(str(row["id"]))
+                        if (g["principal_type"], g["principal_id"])
+                        == (inp.principal_type, str(inp.principal_id))), None)
+        _require(partage is None or partage["role"] not in _ROLES_EDITEURS, "editor_share",
+                 "They can change this app (Edit or Manage): a scope or access through "
+                 "the app wouldn't bound them. Share the tables with them, or share the "
+                 "app with them as View or Use.")
+    if inp.op in ("grant_through_app", "revoke_through_app"):
+        vivants = {(g["principal_type"], g["principal_id"])
+                   for g in db.apps.app_role_grants(str(row["id"]))}
+        if inp.op == "revoke_through_app" and inp.tables:
+            # Des tableaux nommés (noms de l'app, ou numéros) : ceux-là seulement.
+            ns = _numeros_de_tableaux(manifest.get("tables") or {}, inp.tables)
+            db.apps.revoke_through_app_tables(int(row["id"]), inp.principal_type,
+                                              str(inp.principal_id), ns)
+        elif inp.op == "revoke_through_app":
+            db.apps.revoke_through_app(int(row["id"]), inp.principal_type, str(inp.principal_id))
+        else:
+            _require((inp.principal_type, str(inp.principal_id)) in vivants, "not_shared",
+                     "This app isn't shared with them: share it first.", 404)
+            declares = manifest.get("tables") or {}
+            noms = inp.tables if inp.tables is not None else list(declares)
+            inconnus = [n for n in noms if n not in declares]
+            _require(not inconnus, "undeclared_table",
+                     f"This app declares no table named {', '.join(inconnus)}.")
+            skipped = []
+            for alias in noms:
+                t = declares[alias]
+                ns = str(t.get("table"))
+                # Ouvrir un tableau, même par l'app seule, c'est le PARTAGER : il faut
+                # pouvoir le partager (gérant, propriétaire, admin).
+                if not ownership.can_govern(sub, ownership.TYPE_RESSOURCE_DATASTORE, ns):
+                    skipped.append({"table": alias, "reason": "you can't share this table"})
+                    continue
+                # Sous le partage vivant de l'app (son identité) : il a pu partir depuis
+                # la lecture de `vivants`, et rien ne s'écrit alors.
+                _require(db.apps.grant_through_app(
+                    int(row["id"]), int(ns), inp.principal_type, str(inp.principal_id),
+                    "write" if (t.get("set") or t.get("add")) else "read", sub),
+                    "not_shared", "This app isn't shared with them: share it first.", 404)
+    if inp.op == "set_role":
+        # Changer le rôle de qui tient des tableaux PAR L'APP, c'est changer ce qu'il en
+        # voit : il faut pouvoir partager chacun de ces tableaux.
+        ouverts = [a for a in db.apps.through_app_of(int(row["id"]))
+                   if (a["principal_type"], a["principal_id"])
+                   == (inp.principal_type, str(inp.principal_id))]
+        _require(all(ownership.can_govern(sub, ownership.TYPE_RESSOURCE_DATASTORE,
+                                          str(a["ns_id"])) for a in ouverts),
+                 "forbidden", "They see tables through this app that you can't share: "
+                 "only who can share them changes their role.", 403)
+        if inp.role is not None:
+            brouillon = db.app_versions.draft(int(row["id"]))
+            declares = set(manifest.get("roles") or {}) | set(
+                ((brouillon or {}).get("manifest") or {}).get("roles") or {})
+            _require(inp.role in declares, "unknown_role",
+                     f"This app declares no role “{inp.role}”: add it to `manifest.roles`.")
+        _require(db.apps.set_app_role(str(row["id"]), inp.principal_type,
+                                      str(inp.principal_id), inp.role),
+                 "not_shared", "This app isn't shared with them: share it first, then set "
+                 "their role.", 404)
+    if inp.op == "set_scope":
+        _poser_perimetre(sub, row, inp)
+    from .apps_roles import ordre
+    roles = manifest.get("roles") or {}
+    alias_de = {str(t.get("table")): a for a, t in (manifest.get("tables") or {}).items()}
+    par_l_app: dict[tuple, list] = {}
+    for a in db.apps.through_app_of(int(row["id"])):
+        par_l_app.setdefault((a["principal_type"], a["principal_id"]), []).append(
+            {"table": alias_de.get(str(a["ns_id"]), str(a["ns_id"])),
+             "permission": a["permission"]})
+    return {**({"skipped": skipped} if skipped is not None else {}),
+            # Pour l'écran de partage : ce que chaque rôle borne par lignes (`rows`, par
+            # nom de tableau : `$share` = la valeur à poser sur le partage, `$email` =
+            # l'adresse vérifiée) et ses sections ; les numéros des tableaux nommés.
+            "roles": [{"key": k, "label": roles[k].get("label") or k,
+                       "rows": roles[k].get("rows") or None,
+                       "sections": roles[k].get("sections")} for k in ordre(manifest)],
+            "tables": {a: str(t.get("table")) for a, t in (manifest.get("tables") or {}).items()},
+            "default_role": manifest.get("default_role"),
+            "grants": [{"principal_type": g["principal_type"], "principal_id": g["principal_id"],
+                        "share_role": g["role"], "app_role": g["app_role"],
+                        "scope": {alias_de.get(ns, ns): v
+                                  for ns, v in (g.get("app_scope") or {}).items()} or None,
+                        "expires_at": g["expires_at"],
+                        "through_app": par_l_app.get((g["principal_type"], g["principal_id"]), [])}
+                       for g in db.apps.app_role_grants(str(row["id"]))]}
+
+
+def _poser_perimetre(sub: str, row: dict, inp: AppInput) -> None:
+    """`op=set_scope` : le PÉRIMÈTRE DE LIGNES d'un partage (`resource_grants.app_scope`,
+    `docs/apps.md` § Périmètre de lignes) — `{tableau: {champ: valeur}}`, rangé par
+    NUMÉRO de tableau. Le poser, c'est choisir quelles lignes d'un tableau ce lecteur
+    voit ; le retirer ou le changer, c'est lui en ouvrir d'autres : il faut pouvoir
+    PARTAGER chaque tableau du périmètre posé ET de celui qu'il remplace. Chaque champ
+    est une colonne déclarée d'un type qu'une égalité compare ; chaque valeur un
+    scalaire non vide (une égalité sur le vide verrait les lignes de personne)."""
+    from ..datastore.core import make_store
+    from .apps_roles import TYPES_DE_PERIMETRE, _valeur_de_perimetre
+
+    brouillon = db.app_versions.draft(int(row["id"]))
+    declares = {**(((brouillon or {}).get("manifest") or {}).get("tables") or {}),
+                **((row.get("manifest") or {}).get("tables") or {})}
+    numeros = {str(t.get("table")) for t in declares.values() if isinstance(t, dict)}
+    raw = inp.scope or {}
+    _require(isinstance(raw, dict), "invalid_scope", "`scope` maps a table to {field: value}.")
+    neuf: dict[str, dict] = {}
+    problemes: list[str] = []
+    for nom, champs in raw.items():
+        t = declares.get(nom)
+        ns = str(t.get("table")) if isinstance(t, dict) else (nom if nom in numeros else None)
+        if ns is None or not ns.isdigit():
+            problemes.append(f"{nom}: this app declares no such table.")
+            continue
+        if not isinstance(champs, dict) or not champs:
+            problemes.append(f"{nom}: a scope maps a field to a value.")
+            continue
+        _require(ownership.can_govern(sub, ownership.TYPE_RESSOURCE_DATASTORE, ns), "forbidden",
+                 "Only who can share these tables chooses which of their rows someone "
+                 "sees.", 403)
+        schema = make_store(sub).get_schema(ns) or {}
+        types = {f.get("key"): f.get("type") for f in schema.get("fields") or []
+                 if isinstance(f, dict)}
+        for champ, v in champs.items():
+            if champ not in types:
+                problemes.append(f"{nom}.{champ}: the table declares no such field.")
+            elif types[champ] not in TYPES_DE_PERIMETRE:
+                problemes.append(f"{nom}.{champ}: a scope can't use a {types[champ]} column.")
+            elif not _valeur_de_perimetre(v):
+                problemes.append(f"{nom}.{champ}: the value must be a non-empty text, "
+                                 "number or boolean.")
+        neuf.setdefault(ns, {}).update(champs)
+    _require(not problemes, "invalid_scope", "; ".join(problemes))
+    ancien = next((g.get("app_scope") or {} for g in db.apps.app_role_grants(str(row["id"]))
+                   if (g["principal_type"], g["principal_id"])
+                   == (inp.principal_type, str(inp.principal_id))), None)
+    _require(ancien is not None, "not_shared",
+             "This app isn't shared with them: share it first, then set their scope.", 404)
+    touches = set(neuf) | set(ancien)
+    _require(all(ownership.can_govern(sub, ownership.TYPE_RESSOURCE_DATASTORE, ns)
+                 for ns in touches), "forbidden",
+             "Only who can share these tables chooses which of their rows someone sees.", 403)
+    _require(db.apps.set_app_scope(str(row["id"]), inp.principal_type, str(inp.principal_id),
+                                   neuf or None),
+             "not_shared", "This app isn't shared with them: share it first.", 404)
 
 
 def _thumb_of(inp: AppInput) -> Any:
@@ -593,8 +1236,17 @@ def _thumb_of(inp: AppInput) -> Any:
     return _thumbnail(inp.thumbnail) if inp.thumbnail is not None else ...
 
 
+def _base_brouillon(row: dict) -> dict:
+    """Ce qu'une écriture au brouillon remplace : le brouillon en cours (son manifeste,
+    son auteur), sinon l'état vivant dont il naîtra."""
+    courant = db.app_versions.draft(row["id"])
+    if courant is None:
+        return row
+    return {**row, "manifest": courant["manifest"], "updated_by": courant["by"]}
+
+
 def _update_brouillon(ctx: ResolvedCtx, row: dict, inp: AppInput,
-                      manifest: Optional[dict]) -> dict:
+                      manifest: Optional[dict], auteur_du_manifeste: Optional[str]) -> dict:
     """`update` d'une app à brouillon : le manifeste et le HTML vont au brouillon ; le
     titre et la vignette — la carte, que les lecteurs voient dans la liste — en direct,
     s'ils sont donnés aussi. `expected_rev` nomme le brouillon (ou, sans lui, l'état
@@ -608,25 +1260,31 @@ def _update_brouillon(ctx: ResolvedCtx, row: dict, inp: AppInput,
     # auteur qui casserait l'app publiée ne laisse pas un brouillon écrit à moitié.
     thumb = _thumb_of(inp)
     carte = inp.title is not None or thumb is not ...
-    if carte:
-        _devenir_auteur_ou_refus(ctx, row)
+    a_carte = _devenir_auteur_ou_refus(ctx, row) if carte else None
     V.ecrire(ctx, row, expected_rev=inp.expected_rev, manifest=manifest, html=inp.html,
-             auteur_ou_refus=_devenir_auteur_ou_refus)
+             auteur_ou_refus=_devenir_auteur_ou_refus, auteur=auteur_du_manifeste)
     if carte:
-        row = _update(ctx.sub, row, None, title=inp.title.strip() if inp.title else None,
-                      thumbnail=thumb)
+        avant = row
+        row = _update(ctx.sub, row, None, auteur=a_carte,
+                      title=inp.title.strip() if inp.title else None, thumbnail=thumb)
+        extra = _avec(extra, _avertir_pret(avant, row))
     return {"app": _view(ctx.sub, row), "target": "draft",
             "draft": V.resume(db.app_versions.draft(row["id"])), **extra}
 
 
-def _update(sub: str, row: dict, expected_rev: Optional[str], **fields) -> dict:
+def _update(sub: str, row: dict, expected_rev: Optional[str], *,
+            auteur: Optional[str] = None, **fields) -> dict:
+    """Écrit l'état vivant : `auteur` (défaut : `sub`) en devient l'auteur, `sub` l'a écrit.
+    L'auteur est prévenu quand une autre personne écrit (`apps_auteur_prevenu`)."""
     try:
-        out = db.apps.update(row["id"], by=sub, expected_rev=expected_rev, **fields)
+        out = db.apps.update(row["id"], by=auteur or sub, edited_by=sub,
+                             expected_rev=expected_rev, **fields)
     except db.apps.AppConflict as e:
         raise AuthzDenied(409, "conflict",
                           f"This app changed since you read it (now at rev {e.current_rev}): "
                           "read it again before writing.") from None
     _require(out is not None, "unknown_app", f"App {row['id']} doesn't exist.", 404)
+    apps_auteur_prevenu.prevenir(row, out)
     return out
 
 
@@ -686,7 +1344,15 @@ def description_app(liens: bool) -> str:
             "`expected_rev` from get → 409 if it changed) / patch (`app_id`, `edits`: "
             "exact find → replace in the HTML, each `find` unique, all or nothing; "
             "returns `rev`, `replaced` and `warnings`, never the HTML — prefer it to "
-            "update for any change smaller than the whole page) / archive / unarchive / "
+            "update for any change smaller than the whole page) / source (`app_id`: the "
+            "HTML in pieces, to change a large app WITHOUT op=get — alone: its outline, "
+            "each style, script, function, section and id with its line range and size; "
+            "`search` (plain text, any case) → the matching lines, numbered, `context` "
+            "lines around, and `exact` = how often that text matches as a `find`; `lines` "
+            "[first, last] → those lines, numbered like cat -n (leave the number and tab "
+            "out of a `find`); 40,000 characters a reply; with the `rev` and `target` a "
+            "patch writes to — on an app with drafts, its draft, or the live text a draft "
+            "starts from) / archive / unarchive / "
             "revisions (each with `published_at` and `note` when it was a published "
             "version) / revision (`revision_id`: one version in full, to read or compare "
             "before restoring; editors) / restore (`revision_id`, optional `note`; "
@@ -694,6 +1360,37 @@ def description_app(liens: bool) -> str:
             "unfile (`app_id`, `project_id`) / validate (`manifest`, and `app_id` for an "
             "existing app, optional `html`: the problems a create would refuse, nothing "
             "written).\n"
+            "Roles: the manifest may declare `roles` {name: {label, tables?: {table: true | "
+            "{fields?, set?, add?}}, rows?: {table: {field: \"$email\" | \"$share\"}}, "
+            "agents?: [names], files?, sections?: [names]}} and a "
+            "required `default_role`; each role only NARROWS the manifest (a key it omits "
+            "keeps the manifest's). A viewer who can't edit the app gets the role set on "
+            "their share (op=set_role `app_id`, `principal_type`, `principal_id`, `role`; "
+            "op=roles lists roles and shares; managers only), else `default_role` — enforced "
+            "on every app call; op=get returns the role's narrowed manifest and `access` {role, "
+            "sections}. Sections: mark markup with `data-oto-section=\"name\"` (several "
+            "names, space-separated: shown if the role opens any); op=get REMOVES every "
+            "marked element (with its content and inner scripts) whose sections the viewer's "
+            "role doesn't open — it never reaches them. Only marked markup is protected: data "
+            "in an unmarked <script> or built by JS still ships to everyone, so keep "
+            "section-only content inside marked elements. While a role declares `sections` (unless "
+            "`strict_sections: false`), every <script>, <style> and on… handler MUST be marked "
+            "— with a section, or `data-oto-section=\"*\"` for code every role gets — or the "
+            "write is refused (sections_not_classified). A role with `rows` can't add or set "
+            "its table's unique key. To let someone use the app WITHOUT any "
+            "access to its tables elsewhere: op=grant_through_app (`app_id`, "
+            "`principal_type`, `principal_id`, optional `tables`; you must be able to share "
+            "each table) — they then read and write those tables only inside this app, as "
+            "their role allows; op=revoke_through_app removes it. `rows` keeps a viewer to "
+            "rows matching their verified email or their share's value (op=set_scope, "
+            "same principal, `scope` {table: {field: value}}, which also limits alone; "
+            "share each table); unresolved = no rows. "
+            "op=reads (`app_id`, "
+            "optional `tables`, `days` ≤ 180, default 30): who read what through the app, "
+            "per day — counts of row reads, aggregates and rows served, and whether "
+            "through their own access, the app's, or an agent run (managers; a table's "
+            "manager sees that table only, also without `app_id` given `tables` by "
+            "number).\n"
             "Drafts: an app with `drafts_enabled` (op=set_drafts `enabled`) keeps its "
             "viewers on the PUBLISHED version — update and patch write its manifest and "
             "HTML to a DRAFT (`target: \"draft\"` in the reply; title and thumbnail stay "
@@ -701,14 +1398,28 @@ def description_app(liens: bool) -> str:
             "read the draft with op=get `draft: true` and write against ITS rev "
             "(409 draft_exists if you pass the published rev while a draft exists). "
             "op=publish (`expected_rev` = the draft's rev, optional `note`) makes the draft "
-            "live for everyone and you its author; op=delete_draft drops it. "
+            "live for everyone and you its author (unless you can't reach its tables: "
+            "then its author stays); op=delete_draft drops it.\n"
+            "Lending: an open app reads with its viewer's OWN access — someone it's shared "
+            "with who can't read its tables gets an error. op=act_as (`app_id`, `enabled`, "
+            "and `expected_rev` from get to lend) "
+            "makes it show what it declares with YOUR access to anyone it's shared with: "
+            "tables declared with a `fields` list that you could share yourself, writes "
+            "bounded by the manifest, never agents (a run stays the viewer's). It lends for "
+            "the version you approved — anyone else changing the app suspends it until you "
+            "lend again — and only where the org allows it (oto_org_settings "
+            "domain=apps_act_as). op=get shows editors `acts_as`, table by table.\n"
             "create, update, patch, restore, publish and validate also return `warnings`: "
             "oto.rows / oto.aggregate calls that sort, filter, group or measure on a "
             "field the manifest doesn't declare (`_created_at` / `_updated_at` are "
             "always sortable and filterable) — the open app would refuse them, so fix "
             "them first. Every declared "
             "table and agent must be within YOUR reach and in the app's organization: "
-            "otherwise 400 invalid_manifest, each problem listed.\n"
+            "otherwise 400 invalid_manifest, each problem listed. An editor who can't "
+            "reach an existing app's tables can still change its HTML, title, thumbnail "
+            "and layout (and publish or restore) as long as the declared tables and "
+            "agents stay exactly the same: its author, whose rights bound every viewer, "
+            "stays who it was.\n"
             "In the HTML, `window.oto`: rows(table, {filter, orderBy, limit}) / "
             "aggregate(table, {groupBy, metrics, filter}) / set(table, rowId, field, value) / "
             "add(table, values) / upload(file) → {id, name, mediaType, size} (manifest "

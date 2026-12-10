@@ -214,11 +214,16 @@ def renouveler_les_jetons(*, dry_run: bool = False) -> dict:
         # oto-core too old: the connector does not serve either, there is nothing
         # to renew. We SAY so rather than returning a reassuring zero.
         return {**sortie, "note": str(e)}
+    # The MEMBER tier only — the one tier this connector writes a token to (`_scope`).
+    # ⚠️ Not "every row of the connector": the Meta application's secret lives in
+    # the same vault under the same connector name (PLATFORM tier, `app:instance`,
+    # `auth/app_instance`). It is not a token — read as one, the vault gate refuses
+    # it (`does not accept a platform credential`) and the pass fails every night.
     with db_conn._connect() as conn:
         lignes = conn.execute(
             "SELECT entity_type, entity_id, account FROM connector_credentials "
-            "WHERE connector = %s",
-            (CONNECTOR,)).fetchall()
+            "WHERE connector = %s AND entity_type = %s",
+            (CONNECTOR, credentials_store.MEMBER)).fetchall()
     for ligne in lignes:
         sortie["examines"] += 1
         entity_type, entity_id = ligne["entity_type"], ligne["entity_id"]

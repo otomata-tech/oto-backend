@@ -281,6 +281,27 @@ class Connector:
     # description cannot say, such as which sibling connector of THIS platform to take
     # instead. Empty = the description's text alone. Set by `_decrit` only.
     tool_note: str = ""
+    # The Google service card (`auth/google.SERVICE_SCOPES`) whose consent a connector
+    # described with `auth: oauth2_user` borrows: its calls sign with the access token
+    # of the caller's Google account under THAT card (`credentials_for(service=…)`), its
+    # scopes and nothing else. Empty for every other connector. Set by `_decrit` only.
+    google_service: str = ""
+    # The functions of its description a described connector serves, named one by one
+    # (`connectors/descriptions.sous_ensemble`), when the others are served by a
+    # hand-written tool. Empty = every function. Set by `_decrit` only.
+    fonctions_servies: tuple[str, ...] = ()
+    # No tool of the connector leaves its error MESSAGE in the call log nor in Sentry,
+    # only its code (`lectures_sensibles.garde.erreur_tue`): an upstream answer quoted in
+    # a message may name a person.
+    erreurs_tues: bool = False
+    # Served without retention: a tool's result reaches its caller and is not kept
+    # afterwards (a run's thread, the built-in agent's stored conversation, a table) —
+    # `lectures_sensibles.garde.sans_conservation`. `conserves`: the tools that stay out
+    # (named one by one); `args_empreintes`: arguments fingerprinted in the call log for
+    # every other tool of the connector.
+    sans_conservation: bool = False
+    conserves: frozenset = frozenset()
+    args_empreintes: frozenset = frozenset()
 
     @property
     def org_shareable(self) -> bool:
@@ -605,7 +626,8 @@ def _c(name, namespaces, *, availability="self_serve", auth_modes=(), keyed=Fals
        account_noun="",
        field_discriminator="", credential_of=None, hosted_channel=None,
        spends_keys_of=(), grant_quota_unit="", grant_quota_per="",
-       decrit=False, tool_note="") -> Connector:
+       decrit=False, tool_note="", google_service="", fonctions_servies=(), erreurs_tues=False,
+       sans_conservation=False, conserves=(), args_empreintes=()) -> Connector:
     """Factory for a registry entry — called by `providers/<name>.py`.
 
     Adding a FIELD per connector = adding it to `Connector` AND here, then
@@ -629,11 +651,14 @@ def _c(name, namespaces, *, availability="self_serve", auth_modes=(), keyed=Fals
         credential_of=credential_of, hosted_channel=hosted_channel,
         spends_keys_of=tuple(spends_keys_of), grant_quota_unit=grant_quota_unit,
         grant_quota_per=grant_quota_per, decrit=decrit, tool_note=tool_note,
+        google_service=google_service, fonctions_servies=tuple(fonctions_servies),
+        erreurs_tues=erreurs_tues, sans_conservation=sans_conservation,
+        conserves=frozenset(conserves), args_empreintes=frozenset(args_empreintes),
     )
 
 
-def _decrit(name, *, help, href, key_help, platform_key_open=None, default_quota=None,
-            tool_note="") -> Connector:
+def _decrit(name, *, help, href, key_help=None, platform_key_open=None, default_quota=None,
+            tool_note="", google_service="", fonctions=(), label="", settings_help=None) -> Connector:
     """Registry entry of a connector served by the GENERIC READER of its description
     (`tools/decrits.py`), which runs it by the library's engine: its label, namespace,
     modes and credential fields are READ in the description (`oto.connectors.descriptions`),
@@ -650,22 +675,61 @@ def _decrit(name, *, help, href, key_help, platform_key_open=None, default_quota
     (`basic`) are two fields under the description's names, the login not secret
     (`secret_kind="fields"`); `key_help` is then `{field name: help}`, one per field.
 
+    The account's settings (`connector.settings`: an address, a tenant name, a closed choice) are NOT secret
+    fields of the same record, after the credential's, and `settings_help` is `{setting name: help}`, one per
+    setting (what to type: "the address you log in to, https://…"). A key beside settings is then kept under the
+    description's field name, as a login and a password are (`secret_kind="fields"`, resolved by
+    `access.resolve_credential_fields`): the account is one record. A `choice` setting is a closed select, its
+    default making it optional; a value is checked when it is written by the engine's own rule
+    (`credentials_store`), and again by the engine at each call, which guards an address built from one.
+
+    A person's consent (`oauth2_user`) has no field and no `key_help`: the entry is a
+    Google service of the account (`providers/google.service`: `credential_of="google"`,
+    several accounts, the `_account=` axis announced), and `google_service` names the oto 1
+    card whose consent it borrows (`auth/google.SERVICE_SCOPES`) — checked at mount by the
+    reader (`tools/decrits.py`), this module staying pure. Never the description's
+    `authorize_url`, never a scope of its own, never a setting (no record holds one). Any
+    other description takes no `google_service`.
+
     A description with mode `platform` takes `platform_key_open` and `default_quota`:
     whether the shared key serves every org or only the granted ones, and its daily
     quota, are the registry's decision, never a default. Without the mode, neither.
-    `tool_note`: one sentence added to the read tool's description (`Connector.tool_note`)."""
+    `tool_note`: one sentence added to the read tool's description (`Connector.tool_note`).
+
+    `fonctions`: the functions of the description served, named one by one, when the
+    others are served by a hand-written tool (`Connector.fonctions_servies`); empty =
+    all. A name the description does not declare is refused here, and what the reader
+    refuses is judged on the subset alone. `label`: the catalog's label, when the
+    description's would double the card of another entry; empty = the description's."""
     from ..connectors import descriptions  # lazy: this module stays pure
 
-    description = descriptions.charger(name)
+    description = descriptions.sous_ensemble(descriptions.charger(name), fonctions)
     descriptions.verifier(description)
-    connecteur = description["connector"]
+    connecteur = {**description["connector"], "label": label or description["connector"]["label"]}
+    servies = {"fonctions_servies": tuple(fonctions)}
     modes = set(connecteur["modes"])
     plateforme = {"platform_key_open": platform_key_open, "default_quota": default_quota}
     if "platform" in modes and None in plateforme.values():
         raise ValueError(f"{name}: mode platform, its `platform_key_open` and `default_quota` are to be given")
     if "platform" not in modes and set(plateforme.values()) != {None}:
         raise ValueError(f"{name}: no mode platform, no `platform_key_open` nor `default_quota`")
-    reglages = {k: v for k, v in plateforme.items() if v is not None}
+    plateforme_posee = {k: v for k, v in plateforme.items() if v is not None}
+    if descriptions.consentement(description):
+        if not google_service:
+            raise ValueError(f"{name}: a consent (oauth2_user) names the Google service card it borrows "
+                             "(`google_service`)")
+        if key_help is not None:
+            raise ValueError(f"{name}: a consent (oauth2_user) has no key, no `key_help`")
+        if settings_help is not None:
+            raise ValueError(f"{name}: a consent (oauth2_user) has no record to hold a setting, no `settings_help`")
+        from .google import service  # lazy: `google` builds on this module
+        return service(name, label=connecteur["label"], help=help, href=href, modules=(), decrit=True,
+                       tool_note=tool_note, google_service=google_service, **servies)
+    if google_service:
+        raise ValueError(f"{name}: only a consent (oauth2_user) borrows a Google service card")
+    if key_help is None:
+        raise ValueError(f"{name}: `key_help` says how to get the credential")
+    champs_de_reglage = _champs_de_reglage(name, description, settings_help)
     if descriptions.identifiant_et_mot_de_passe(description):
         champs = descriptions.champs_du_compte(description)
         if not isinstance(key_help, dict) or set(key_help) != {c["name"] for c in champs}:
@@ -675,15 +739,35 @@ def _decrit(name, *, help, href, key_help, platform_key_open=None, default_quota
             name, [connecteur["namespace"]], auth_modes=modes, keyed=False, secret_kind="fields",
             label=connecteur["label"], help=help, href=href, decrit=True, tool_note=tool_note,
             credential_fields=tuple(CredentialField(c["name"], c["label"], secret=c.get("secret") is True,
-                                                    help=key_help[c["name"]]) for c in champs),
-            **reglages,
+                                                    help=key_help[c["name"]]) for c in champs) + champs_de_reglage,
+            **plateforme_posee, **servies,
         )
     secret = descriptions.secret_unique(description)
     champ = CredentialField(descriptions.champ_du_coffre(description), secret["label"], secret=True,
                             help=key_help, whitespace_significant=descriptions.compte_de_service(description))
-    cle = not descriptions.compte_de_service(description)
+    cle = not descriptions.compte_de_service(description) and not champs_de_reglage
     return _c(
         name, [connecteur["namespace"]], auth_modes=modes, keyed=cle,
         secret_kind="api_key" if cle else "fields", label=connecteur["label"], help=help, href=href,
-        credential_fields=(champ,), decrit=True, tool_note=tool_note, **reglages,
+        credential_fields=(champ, *champs_de_reglage), decrit=True, tool_note=tool_note, **plateforme_posee,
+        **servies,
     )
+
+
+def _champs_de_reglage(name, description, settings_help) -> tuple:
+    """The NOT secret fields of the account's settings (`connector.settings`), one per setting, `settings_help`
+    naming the help of each; `()` without settings, where `settings_help` is refused."""
+    from ..connectors import descriptions  # lazy: this module stays pure
+
+    declares = descriptions.reglages(description)
+    noms = [r["name"] for r in declares]
+    if not declares:
+        if settings_help is not None:
+            raise ValueError(f"{name}: no setting in the description, no `settings_help`")
+        return ()
+    if not isinstance(settings_help, dict) or set(settings_help) != set(noms):
+        raise ValueError(f"{name}: `settings_help` names the help of each setting ({', '.join(noms)})")
+    return tuple(
+        CredentialField(r["name"], r["label"], secret=False, help=settings_help[r["name"]],
+                        required="default" not in r, choices=tuple(r.get("choices") or ()))
+        for r in declares)

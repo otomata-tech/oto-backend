@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..db import search, valeurs_servies
+from ..db import lectures_sensibles, search, valeurs_servies
 from .decouverte import Schema
 
 #: Les colonnes DÉRIVÉES du contenu d'une ligne, par table : une copie de ses valeurs,
@@ -40,6 +40,11 @@ DERIVEES: dict[str, tuple[str, ...]] = {t: (search.RANK_VECTOR_COLUMN,)
                                         for t in search.RANKED_SOURCES}
 DERIVEES[valeurs_servies.TABLE] = (*DERIVEES.get(valeurs_servies.TABLE, ()),
                                    *valeurs_servies.COLONNES)
+# La transaction qui a écrit une lecture sensible (`db/lectures_sensibles`, le curseur sans
+# perte de sa route de service) : un identifiant de transaction n'a de sens que dans le
+# cluster qui l'a émis — rapporté tel quel, il pourrait être au-delà de l'horizon de la
+# cible et cacher la ligne. Vide, la ligne est servie d'emblée, à l'origine du curseur.
+DERIVEES[lectures_sensibles.TABLE] = (lectures_sensibles.COLONNE_XACT,)
 
 
 @dataclass(frozen=True)

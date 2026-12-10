@@ -20,9 +20,11 @@ passer le plat :
 - les refus d'`op` et les arguments requis, qui doivent NOMMER ce qui manque.
 """
 import asyncio
+import base64
 from unittest.mock import patch
 
 import pytest
+import requests
 
 from oto_mcp import providers
 from oto_mcp.connectors import verify as connector_verify
@@ -86,6 +88,7 @@ class _Fake:
 
     def __init__(self, retour=None):
         self.calls = []
+        self.session = requests.Session()   # gardée par le backend (egress_transport)
         self._retour = retour if retour is not None else {"data": [], "page": {}}
 
     @staticmethod
@@ -553,3 +556,144 @@ def test_un_kind_identique_dans_les_deux_places_passe():
         _call("productlane", "productlane_docs", op="create_draft", kind="edit",
               fields={"kind": "edit", "title": "T"})
     assert fake.calls[-1][1][0] == {"kind": "edit", "title": "T"}
+
+
+# --- github_files op='write' : `source_url` (un binaire désigné par URL) ---------------
+#
+# Un agent hébergé n'a ni shell ni fichiers : l'image d'un article, il ne la tient que
+# par l'URL que l'outil d'image lui rend. Le serveur la télécharge (garde SSRF de
+# `file_source`) et commite ses octets tels quels. Le réseau est simulé au seul
+# `requests.Session.request` : la VRAIE garde, le VRAI client GitHub et son encodage
+# base64 s'exercent.
+
+_IMAGE = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
+
+
+def _reponse(status=200, contenu=b"", headers=None, url=""):
+    r = requests.Response()
+    r.status_code, r._content, r._content_consumed = status, contenu, True
+    r.headers.update(headers or {})
+    r.url = url
+    return r
+
+
+@pytest.fixture
+def reseau(monkeypatch):
+    """Réseau simulé : l'URL de l'image sert `reseau.image`, l'API GitHub
+    enregistre le PUT. L'hôte public résout vers une adresse globale (plage
+    documentaire) : un test unitaire n'affirme pas la connectivité du poste."""
+    from oto_mcp import egress
+    monkeypatch.setattr(egress, "resolved_addresses",
+                        lambda hote, port: {"93.184.216.34"})
+
+    class _Reseau:
+        image = _IMAGE
+        image_headers = {"Content-Type": "image/png"}
+        appels = []
+
+    def _request(self, method, url, **kw):
+        _Reseau.appels.append((method, url, kw))
+        if url.startswith("https://cdn.example.com/"):
+            return _reponse(200, _Reseau.image, _Reseau.image_headers, url)
+        if method == "PUT" and "/contents/" in url:
+            return _reponse(201, b'{"content": {"path": "p"}, "commit": {"sha": "c1"}}',
+                            {"Content-Type": "application/json"}, url)
+        pytest.fail(f"appel réseau inattendu : {method} {url}")
+
+    monkeypatch.setattr(requests.Session, "request", _request)
+    return _Reseau
+
+
+def _puts(reseau):
+    return [kw["json"] for m, _u, kw in reseau.appels if m == "PUT"]
+
+
+def test_ecrire_du_texte_reste_inchange(reseau):
+    out = _call("github", "github_files", op="write", owner="o", repo="r",
+                path="a.md", message="m", content="héllo")
+    assert _puts(reseau) == [{"message": "m",
+                              "content": base64.b64encode("héllo".encode()).decode()}]
+    assert "source" not in out
+
+
+def test_source_url_commite_le_base64_des_octets_telecharges(reseau):
+    out = _call("github", "github_files", op="write", owner="o", repo="r",
+                path="public/articles/x/hero.png", message="hero",
+                source_url="https://cdn.example.com/img/abc.png", branch="b")
+    (corps,) = _puts(reseau)
+    assert base64.b64decode(corps["content"]) == _IMAGE
+    assert corps["branch"] == "b" and corps["message"] == "hero"
+    assert out["source"] == {"bytes": len(_IMAGE), "content_type": "image/png"}
+    assert out["commit"] == {"sha": "c1"}
+
+
+def test_le_journal_masque_source_url():
+    """Une URL d'image est souvent pré-signée, son accès dans le chemin ou la query."""
+    from oto_mcp.calllog import truncated_args
+    logged = truncated_args({"op": "write", "path": "a.png",
+                             "source_url": "https://cdn.example.com/s/s3cr3t/a.png"},
+                            tool="github_files")
+    assert "s3cr3t" not in str(logged) and logged["path"] == "a.png"
+
+
+@pytest.mark.parametrize("kw", [
+    {"content": "x", "source_url": "https://cdn.example.com/a.png"},
+    {},
+])
+def test_content_et_source_url_un_et_un_seul(reseau, kw):
+    with pytest.raises(McpError, match="exactly one of `content`"):
+        _call("github", "github_files", op="write", owner="o", repo="r",
+              path="a.png", message="m", **kw)
+    assert reseau.appels == []
+
+
+@pytest.mark.parametrize("url", ["http://cdn.example.com/a.png", "ftp://x/a.png",
+                                 "file:///etc/passwd"])
+def test_source_url_hors_https_est_refusee_avant_tout_appel(reseau, url):
+    with pytest.raises(McpError, match="https://"):
+        _call("github", "github_files", op="write", owner="o", repo="r",
+              path="a.png", message="m", source_url=url)
+    assert reseau.appels == []
+
+
+@pytest.mark.parametrize("url", ["https://127.0.0.1/a.png",
+                                 "https://169.254.169.254/latest/meta-data",
+                                 "https://10.0.0.5/a.png",
+                                 "https://[::1]/a.png"])
+def test_source_url_vers_une_adresse_interne_est_refusee(monkeypatch, url):
+    # Sans la fixture `reseau` : la VRAIE résolution (une IP littérale ne touche pas
+    # le DNS), et aucune connexion ne doit partir.
+    monkeypatch.setattr(requests.Session, "request",
+                        lambda *a, **k: pytest.fail("aucune connexion vers l'interne"))
+    with pytest.raises(McpError, match="source_url"):
+        _call("github", "github_files", op="write", owner="o", repo="r",
+              path="a.png", message="m", source_url=url)
+
+
+def test_source_url_dont_le_nom_resout_en_interne_est_refusee(reseau, monkeypatch):
+    from oto_mcp import egress
+    monkeypatch.setattr(egress, "resolved_addresses",
+                        lambda hote, port: {"169.254.169.254"})
+    with pytest.raises(McpError, match="source_url"):
+        _call("github", "github_files", op="write", owner="o", repo="r",
+              path="a.png", message="m", source_url="https://cdn.example.com/a.png")
+    assert reseau.appels == []
+
+
+def test_source_url_trop_lourde_est_refusee_sans_commit(reseau):
+    from oto_mcp.tools import github as G
+    reseau.image = b"x" * (G.SOURCE_URL_MAX_BYTES + 1)
+    with pytest.raises(McpError, match="5 MB"):
+        _call("github", "github_files", op="write", owner="o", repo="r",
+              path="a.png", message="m", source_url="https://cdn.example.com/big.png")
+    assert _puts(reseau) == []
+
+
+def test_source_url_annoncee_trop_lourde_est_refusee_sans_commit(reseau):
+    from oto_mcp.tools import github as G
+    reseau.image_headers = {"Content-Type": "image/png",
+                            "Content-Length": str(G.SOURCE_URL_MAX_BYTES + 1)}
+    with pytest.raises(McpError, match="5 MB"):
+        _call("github", "github_files", op="write", owner="o", repo="r",
+              path="a.png", message="m", source_url="https://cdn.example.com/big.png")
+    assert _puts(reseau) == []

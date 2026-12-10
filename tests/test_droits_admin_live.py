@@ -337,7 +337,7 @@ def test_le_siege_lit_par_le_chemin_de_has_right(banc, monkeypatch):
     # Le défaut d'instance qui ouvre se dit, sans ligne.
     monkeypatch.setenv("OTO_ENTITLEMENT_DEFAULTS", json.dumps({
         "unipile": 1, "platform_unmetered": 0, "unipile_seats": 5,
-        "members_max": "unlimited", "platform_key:*": 0}))
+        "members_max": "unlimited", "large_project_files": 0, "platform_key:*": 0}))
     ouvert = unipile_seats._ouverture([_binding(_compte(), _org())])
     assert ouvert["instance_default"] is True and ouvert["rows"] == []
 

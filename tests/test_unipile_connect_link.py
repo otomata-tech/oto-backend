@@ -111,8 +111,8 @@ def test_option_gate_on_platform_key(monkeypatch):
         _run(hosted_auth_url("u1"))
     assert e.value.code == "unipile_option_required" and e.value.status == 402
     # QUI lève l'option, et OÙ — pas « un admin » sans autre précision (oto#108).
-    assert "administrateur de cette org" in e.value.message
-    assert "équipe de la plateforme" in e.value.message
+    assert "administrator of this org" in e.value.message
+    assert "platform team" in e.value.message
     assert "Admin Exemple" in e.value.message
     assert "admin@example.test" not in e.value.message      # le nom seul, jamais l'adresse
 

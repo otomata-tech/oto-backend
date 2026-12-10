@@ -249,6 +249,13 @@ OPS_DEPLACEES_ENVOIS: tuple[Renommage, ...] = (
 #: Tous les lecteurs MIXTES (envois, puis personas) : ce que le refus et l'annonce lisent.
 OPS_DEPLACEES: tuple[Renommage, ...] = OPS_DEPLACEES_ENVOIS + OPS_DEPLACEES_PERSONAS
 
+#: Les ops NÉES sur un acteur après les lots : aucun ancien outil ne les faisait, donc
+#: aucun refus ni annonce ne les nomme. Elles comptent dans ce que l'acteur fait
+#: (`ops_de_l_acteur`), pour qu'un ancien outil autorisé ne le donne jamais à tort.
+OPS_NEES_SUR_L_ACTEUR: dict[str, frozenset[str]] = {
+    "linkedin_unipile_act": frozenset({"invite_to_follow_page"}),
+}
+
 #: L'annonce est servie aux agents (`instructions`, section « Ton contexte oto » : au
 #: handshake et dans `oto_context`) jusqu'à ce jour inclus — deux mois après le dernier
 #: lot, la durée du préavis qu'elle remplace.
@@ -269,7 +276,8 @@ def remplacants(ancien: str) -> tuple[str, ...]:
 def ops_de_l_acteur(acteur: str) -> frozenset[str]:
     """Les ops que sert `acteur`, telles que les tables les lui donnent — la garde
     `test_convention_act` vérifie qu'elles sont TOUTES celles de sa signature."""
-    return frozenset(r.op for r in RENOMMAGES + OPS_DEPLACEES if r.outil == acteur)
+    return (frozenset(r.op for r in RENOMMAGES + OPS_DEPLACEES if r.outil == acteur)
+            | OPS_NEES_SUR_L_ACTEUR.get(acteur, frozenset()))
 
 
 def ops_en_plus(ancien: str, acteur: str) -> tuple[str, ...]:
@@ -466,8 +474,33 @@ def _retrait_decrit(ancien: str) -> Retrait:
     )
 
 
+# --- 24/11/2026 : la connexion menée par l'agent ----------------------------------------
+# `zoho_connect` et `salesforce_connect` rendaient une URL de consentement portant un `state`
+# à usage unique : un secret relayé par l'agent, et un verbe par connecteur. Un seul verbe
+# les remplace pour tous les connecteurs, `oto_connector_connect`, qui rend la page où la
+# personne fait son geste (contrat `refus-de-connexion.md` de la lib connectors). Les anciens
+# noms d'avant le 02/09/2026 (`oto_…`) refusent de même.
+def _retrait_connexion(ancien: str, connecteur: str) -> Retrait:
+    return Retrait(
+        message=(
+            f"`{ancien}` is retired: an agent no longer builds a consent URL. Call "
+            f"`oto_connector_connect(connector=\"{connecteur}\")`: it returns the page where "
+            "the person connects the account themselves (`url`, opening it starts nothing; "
+            "they click Connect there and approve at the provider — the Zoho region is asked "
+            "on that page), and who does it (`by`). Send them that `url`. If a procedure or a "
+            f"page told you to call `{ancien}`, it predates this change: take the path above "
+            "— this name only returns this refusal, called directly or through `oto_call`."),
+        hint=f'oto_connector_connect(connector="{connecteur}"), then send its url to the person',
+    )
+
+
+CONNEXION = {"zoho_connect": "zoho", "oto_zoho_connect": "zoho",
+             "salesforce_connect": "salesforce", "oto_salesforce_connect": "salesforce"}
+
+
 RETIRES: dict[str, Retrait] = {
     "oto_kb": KB,
+    **{a: _retrait_connexion(a, c) for a, c in CONNEXION.items()},
     **{a: _retrait_act(a) for a in dict.fromkeys(r.ancien for r in RENOMMAGES)},
     **{a: _retrait_decrit(a) for a in dict.fromkeys(r.ancien for r in RENOMMAGES_DECRITS)},
 }

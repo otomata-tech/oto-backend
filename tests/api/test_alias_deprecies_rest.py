@@ -72,7 +72,7 @@ def _exemple(chemin: str) -> str:
     return chemin.replace("{slug}", "un-slug").replace("{id}", "42") \
                  .replace("{namespace}", "leads").replace("{datastore}", "leads") \
                  .replace("{row_id}", "7").replace("{comment_id}", "9") \
-                 .replace("{scope}", "org")
+                 .replace("{scope}", "org").replace("{column}", "stage")
 
 
 _ALIAS = deprecations.alias_rest_derives()

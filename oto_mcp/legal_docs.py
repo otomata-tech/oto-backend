@@ -108,11 +108,9 @@ def docs_for(tenant_slug: str) -> dict[str, dict[str, str]]:
 
 # ── ce qui reste à accepter ──────────────────────────────────────────────────
 #
-# Un SEUL calcul du « reste à accepter », partagé par les deux gates qui s'en
-# servent : le gate d'accès du dashboard (`capabilities/me_legal`) et le gate
-# d'achat (`billing.subscribe`, #487). Deux calculs auraient divergé au premier
-# document ajouté à un contexte — et la divergence se serait vue en production,
-# sur un tunnel de paiement qui laisse passer ce que l'écran d'accès refuse.
+# Un SEUL calcul du « reste à accepter », celui du gate d'accès du dashboard
+# (`capabilities/me_legal`). Le gate d'achat qui le partageait (#487) est parti avec la
+# facturation du cœur (#1104) : l'achat se fait au commerce.
 
 def is_current(acceptances: dict, docs: dict, slug: str) -> bool:
     """Ce doc est-il accepté À LA VERSION COURANTE ? Une acceptation d'une version

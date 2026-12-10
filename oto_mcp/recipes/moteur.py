@@ -130,6 +130,10 @@ async def _outil(fastmcp, outil: str):
     if namespace_of(outil) in contrat.NAMESPACES_A_MODELE:
         raise RecetteRefusee("tool_not_allowed",
                              f"`{outil}` runs a model: a recipe never calls one.")
+    from ..lectures_sensibles import garde
+    non_conserve = garde.refus_recette(outil)
+    if non_conserve:
+        raise RecetteRefusee(garde.NON_CONSERVE, non_conserve)
     tool = await meta.resoudre_outil(fastmcp, outil)
     if tool is None:
         raise RecetteRefusee("unknown_tool", f"Unknown tool `{outil}`.")

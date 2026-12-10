@@ -1,11 +1,10 @@
-"""Le partage d'un agent par le réglage de son org (23/10/2026) — en base.
+"""Qui voit un agent, et le partage par défaut d'une org — en base.
 
 1. `visibilites_d_agents` dit, en UNE requête, qui voit chaque agent au-delà de son
    propriétaire : le rôle du partage VIVANT à l'org, et le nombre de personnes nommées.
 2. `orgs.default_sharing` se pose et se relit tel quel (la validation est au module de
-   capacité, `test_partage_par_defaut.py`).
-3. Le partage né du réglage est MARQUÉ : il se retire sans toucher aux partages faits à
-   la main, et il ne prête aucun forfait personnel.
+   capacité, `test_partage_par_defaut.py` ; un agent n'en a plus depuis le 01/12/2026,
+   une app oui).
 Joué sur une vraie base.
 """
 from __future__ import annotations
@@ -47,33 +46,8 @@ def test_le_reglage_se_pose_et_se_relit(live, pg_module_dsn):
         org = c.execute("INSERT INTO orgs (name) VALUES ('Réglage') RETURNING id"
                         ).fetchone()[0]
     assert db.partage_par_defaut_stocke(org) is None, "une org d'avant : rien de posé"
-    assert db.poser_partage_par_defaut(org, {"agent": "lecture"})
-    assert db.partage_par_defaut_stocke(org) == {"agent": "lecture"}
+    assert db.poser_partage_par_defaut(org, {"app": "lecture"})
+    assert db.partage_par_defaut_stocke(org) == {"app": "lecture"}
     assert db.poser_partage_par_defaut(org, None)
     assert db.partage_par_defaut_stocke(org) is None
-    assert db.poser_partage_par_defaut(10**12, {"agent": "lecture"}) is False
-
-
-def test_le_partage_du_reglage_est_marque_et_ne_prete_aucun_forfait(live):
-    from oto_mcp import db
-    t = _agent(db, model="sub:sonnet")
-    rid, tid = str(t["id"]), t["id"]
-    db.grant_resource("runner_trigger", rid, "org", str(ORG), role="viewer",
-                      granted_by=db.MARQUE_PARTAGE_PAR_DEFAUT)
-    db.grant_resource("runner_trigger", rid, "user", "nomme", role="editor",
-                      granted_by="proprio")
-    db.grant_resource("runner_trigger", rid, "group", "12", role="viewer",
-                      granted_by="proprio")
-    assert db.forfaits_pretes([tid], "quelqu-un-de-l-org") == set(), (
-        "le partage né du réglage ne prête pas le forfait du propriétaire")
-    assert db.forfaits_pretes([tid], "nomme") == {tid}, "le prêt nommé reste le seul"
-
-    # Le retirer — par sa marque — laisse les partages faits à la main.
-    from oto_mcp.db import _conn as dbconn
-    with dbconn._connect() as c:
-        retires = c.execute(
-            "DELETE FROM resource_grants WHERE resource_type = 'runner_trigger' "
-            "AND granted_by = %s AND resource_id = %s",
-            (db.MARQUE_PARTAGE_PAR_DEFAUT, rid)).rowcount
-    assert retires == 1
-    assert db.visibilites_d_agents([tid], ORG)[tid] == {"org": None, "people": 2}
+    assert db.poser_partage_par_defaut(10**12, {"app": "lecture"}) is False

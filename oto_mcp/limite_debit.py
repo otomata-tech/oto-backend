@@ -139,7 +139,7 @@ _SENSIBLES_EXACTS = frozenset({"/api/mcp/auth_callback"})
 _SENSIBLES_SUFFIXES = ("/oauth/callback",)
 
 _WEBHOOKS_PREFIXES = ("/api/hooks/", "/api/receivers/")
-_WEBHOOKS_EXACTS = frozenset({"/api/billing/webhook", "/api/logto/webhook"})
+_WEBHOOKS_EXACTS = frozenset({"/api/logto/webhook"})
 
 #: Le plafond d'une adresse sur TOUS ses crochets, en multiple du débit par crochet.
 _WEBHOOK_ADRESSE_FACTEUR = 10

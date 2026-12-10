@@ -2,7 +2,7 @@
 #
 # Refresh mensuel du parquet SIRENE depuis data.gouv.fr.
 #
-# À installer en cron mensuel sur tuls.me (le 1er du mois, après la publication
+# À installer en cron mensuel sur la box de prod (le 1er du mois, après la publication
 # INSEE qui sort en début de mois) :
 #
 #   5 4 1 * * /opt/oto-mcp/deploy/refresh_sirene_stock.sh >> /var/log/oto-mcp-sirene-refresh.log 2>&1

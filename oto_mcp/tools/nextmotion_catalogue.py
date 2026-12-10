@@ -11,7 +11,8 @@ The read ops beyond list/get, on the object they detail:
   instead of an id, the split of EVERY pricing of that treatment type;
 - `post_treatment` — a treatment type's post-treatment configuration (follow-up and
   reminder emails, their questionnaire model, delays): configuration, not patient
-  data.
+  data. Only its delay is written (`update_post_treatment`): the emails Nextmotion sends
+  to patients are never rewritten from oto.
 
 The writes, all `dry_run=True` by default, `data` passed through the input
 allowlist (`nextmotion_entrees`): `create` | `update` | `delete` on visit
@@ -274,7 +275,8 @@ def register(mcp: FastMCP) -> None:
         "reorder" (visit_type / visit_type_category, `clinic_id`, `data` =
         `[{"id"}, …]`); "add_item" | "set_items" (package); "set_distributions"
         (pricing / package, `[{user, accounting_distribution}]`);
-        "update_post_treatment" (treatment_type).
+        "update_post_treatment" (treatment_type, `deal_lost_after_seconds` only: the
+        follow-up and reminder emails are read, never written).
         ⚠️ These lists REPLACE everything, an omitted element is deleted:
         `sub_visit_types`, `pricings`, set_items, set_distributions.
 

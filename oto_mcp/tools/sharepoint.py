@@ -39,7 +39,7 @@ from fastmcp import FastMCP
 from .. import access, file_source
 from ._microsoft_graph import bad as _bad, need as _need, raw as _brut
 from ._microsoft_graph import refuse_ignored as _refuse_ignored
-from ._microsoft_graph import raise_refusal, run, token
+from ._microsoft_graph import client_for, raise_refusal, run
 from .lecture import ACTE, LECTURE
 
 # Read as PDF by default: Graph converts them, and it is the PDF's text that the agent
@@ -143,7 +143,7 @@ def register(mcp: FastMCP) -> None:
     def _client() -> FilesClient:
         """The Graph client of THIS caller, with their current token (renewed
         by `auth/microsoft.py` if it expires)."""
-        return FilesClient(token(_SERVICE))
+        return client_for(FilesClient, _SERVICE)
 
     def _run(fn):
         return run(fn, _LABEL, _CONFLIT)
@@ -279,8 +279,10 @@ def register(mcp: FastMCP) -> None:
           it never transits through your context: `{"kind":"project_file",
           "project_id":…,"file_id":…}`, `{"kind":"url","url":"https://…"}` — a
           signed URL from another tool —, `{"kind":"drive",…}`, `{"kind":"gmail",
-          …}`; `name` may be omitted, the source's filename is used). Up to 25 MB
-          whatever the form. An existing name is refused by default
+          …}`, an Outlook attachment `{"kind":"outlook","message_id":…,
+          "attachment_id":…}` (or `"filename":…` instead of `attachment_id`; the same
+          Microsoft account as this call, or `"account":…`); `name` may be omitted,
+          the source's filename is used). Up to 25 MB whatever the form. An existing name is refused by default
           (`conflict="fail"`); "rename" keeps both, "replace" overwrites.
         - **"create_folder"**: ⚠️ WRITES — a folder `name` inside `item_id`/
           `path` (root when omitted), same `conflict` rule.
@@ -299,7 +301,7 @@ def register(mcp: FastMCP) -> None:
             content_base64: op="upload" — the file, base64-encoded.
             content_text: op="upload" — the file as plain text, instead.
             source: op="upload" — a server-side file reference, instead
-                ({kind: project_file|url|drive|gmail, …}, ≤ 25 MB).
+                ({kind: project_file|url|drive|gmail|outlook, …}, ≤ 25 MB).
             conflict: op="upload"/"create_folder" — fail (default) | rename |
                 replace.
             as_pdf: op="download" — force (true) or skip (false) the PDF
@@ -405,7 +407,7 @@ def register(mcp: FastMCP) -> None:
         if not item_id and not path:
             raise _bad("the workbook is `item_id` or `path` (from sharepoint_file "
                        "op='list'/'search').")
-        return WorkbookClient(token(_SERVICE)), _drive_id(_client(), drive_id, user)
+        return client_for(WorkbookClient, _SERVICE), _drive_id(_client(), drive_id, user)
 
     @mcp.tool(annotations=LECTURE)
     def sharepoint_excel(

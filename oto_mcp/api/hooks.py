@@ -3,8 +3,7 @@
 Écrite à la main, hors de la couche capacité, et ce n'est pas un choix de style :
 **l'adaptateur REST refuse tout champ d'entrée qu'une capacité ne déclare pas**
 (400 `unknown_fields`). Un corps JSON LIBRE — la demande même de cette route — ne
-peut donc pas y passer. Le précédent existe et porte la même marque : le webhook
-Mollie (`api/billing.py`), non authentifié par JWT, monté à la main.
+peut donc pas y passer.
 
 ## Ce que la route fait, et ce qu'elle ne fait pas
 
@@ -15,7 +14,7 @@ charge, enfilage — vit là-bas, où elle se teste sans HTTP.
 ⚠️ **Tout le travail passe par `run_in_threadpool`.** Le serveur est mono-loop et
 psycopg est synchrone : une requête base faite dans la boucle bloque TOUTES les
 autres requêtes du process. Une rafale de webhooks ressemblerait alors à une panne
-de plateforme (`docs/event-loop-perf.md`, et le même geste dans le webhook Mollie).
+de plateforme (`docs/event-loop-perf.md`).
 
 ⚠️ **Aucun 5xx pour une raison métier.** Un envoyeur qui reçoit un 500 retente, et
 retente encore : c'est ainsi qu'une erreur de configuration devient une tempête.

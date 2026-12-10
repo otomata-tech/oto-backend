@@ -4,7 +4,7 @@ Préserve les `id` des tables à SERIAL (platform_keys, user_datastores,
 user_api_tokens) pour que les FKs et les références externes restent valides,
 puis resync les sequences PG sur `MAX(id) + 1`.
 
-Run depuis le serveur applicatif (tuls.me) où les deux DBs sont accessibles :
+Run depuis le serveur applicatif (<hôte>) où les deux DBs sont accessibles :
 
     cd /opt/oto-mcp
     set -a; . .env; set +a

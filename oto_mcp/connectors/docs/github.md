@@ -16,6 +16,7 @@ create a token in GitHub (Settings → Developer settings → Personal access to
 - "the open tickets" → `github_issues(op="search", state="open")`
 - "open a ticket" → `github_issues(op="create", fields={"title": "…", "body": "…"})`
 - "open a PR on a fix" → `github_act(op="create_branch", branch="fix/x", ref="main")`, then `github_files(op="write", branch="fix/x", …)` — `branch` required, otherwise the commit lands on the default branch — then `github_pulls(op="create")`; an existing branch is refused (422), never moved
+- "commit this image" → `github_files(op="write", path="public/x/hero.png", source_url="https://…", message="…")` — `content` is text only; for a binary, pass the file's https URL (public host, ≤ 5 MB): the server downloads it and commits its bytes unchanged
 - "the PRs awaiting review" → `github_pulls(op="search", state="open")` then `op="reviews"` on a number
 - "what does this PR change?" → `github_pulls(op="files", number=…)`
 - "why did CI fail?" → `github_actions(op="runs", status="failure")` → `op="jobs"` → `op="logs"`
@@ -42,6 +43,7 @@ create a token in GitHub (Settings → Developer settings → Personal access to
 - ⚠️ **`github_actions(op="dispatch")` triggers a real run** — thus potentially a build, a publication or a **deployment**. It is **dry-run by default**: `dry_run=false` to trigger. The workflow must declare `workflow_dispatch`, otherwise 404 ("not triggerable", not "does not exist"), and the response does not return the created run: find it by listing the runs right afterwards
 - ⚠️ **`github_pulls(op="merge")` writes to the target branch**, with no one-click undo. `merge` adds a merge commit, `squash` squashes the branch into a single commit, `rebase` rewrites the commits — three different effects on history. Passing `sha` protects against the race: if the head moved since the read, GitHub refuses instead of merging something else
 - ⚠️ **a review without `event` stays pending** (`PENDING`): nothing is published, nobody is notified, and it is only visible to its author. `APPROVE` can unblock a protected merge — it is an act of governance
+- **a logo or bytes already in hand → `github_files(op="write", …)`**: `content_base64` commits bytes the caller holds (≤ 5 MB decoded), as `source_url` does for a URL; `max_bytes` lowers the cap; `require_square=true` commits only a square png, jpeg or webp (read from its first bytes; svg and html refused, extension must match) and adds `type`, `width`, `height` to `source`. Same `sha` rule to overwrite
 - ⚠️ **`github_files(op="write")` on an existing file requires its `sha`** (read with `op="list"`): without it, 409. This is GitHub's concurrency control, which guarantees we replace the version read. Each write is a **real commit**, attributed to the token holder
 - ⚠️ **`github_issues(op="assign")` silently ignores** an account without write access to the repository: the response comes back as a success without having assigned it. Compare the returned list with the requested one
 

@@ -33,7 +33,7 @@ la composition qui tient, c'est la base : chaque boucle tierce a SOIT une réser
 ligne à ligne qui sort le travail de la file (`transcription_worker`, `jev_jobs_worker`,
 `runner_tick`), SOIT le verrou de boucle, qui ne laisse jouer un tour qu'à un processus
 à la fois (`db/verrou_de_boucle.py` : `scheduler`, `alerte_agents_bloques`,
-`medecin_agents`, `alertes_slack_agents`, `billing_runner`). `embed_worker`, qui
+`medecin_agents`, `alertes_slack_agents`). `embed_worker`, qui
 n'agit sur aucun tiers mais paie chaque appel, prend aussi le verrou de boucle. Une boucle tierce neuve
 choisit l'un ou l'autre : `tests/test_verrou_de_boucle.py` y veille.
 """
@@ -103,6 +103,11 @@ def _extraction() -> Fonction:
     return file_extract_worker.run_extract_loop
 
 
+def _fichiers_echus() -> Fonction:
+    from . import fichiers_echus
+    return fichiers_echus.run_fichiers_echus_loop
+
+
 def _classement() -> Fonction:
     from . import rank_backfill_worker
     return rank_backfill_worker.run_rank_backfill_loop
@@ -160,17 +165,6 @@ def _runner_tick() -> Fonction:
     return runner_tick.run_runner_tick_loop
 
 
-def _facturation_armee() -> bool:
-    from . import billing
-    return (billing.is_enabled()
-            and os.environ.get("OTO_BILLING_RUNNER_ENABLED", "1") != "0")
-
-
-def _facturation() -> Fonction:
-    from . import billing_runner
-    return billing_runner.run_billing_loop
-
-
 def _hang_watch_armee() -> bool:
     from . import hang_watch
     return hang_watch.enabled()
@@ -197,6 +191,11 @@ BOUCLES: tuple[Boucle, ...] = (
     # l'extraction ne dépend d'aucun service tiers : les deux pannes restent disjointes.
     Boucle(nom="file_extract_worker", tiers=False,
            armee=_interrupteur("OTO_FILE_EXTRACT_WORKER_ENABLED"), fonction=_extraction),
+    # Échéance des gros fichiers de projet (`fichiers_echus.py`) : retire l'objet et la
+    # ligne d'un fichier dont `expires_at` est passée. N'écrit qu'en base et au stockage
+    # de l'instance ; deux processus retirent au pire deux fois le même objet.
+    Boucle(nom="fichiers_echus", tiers=False,
+           armee=_interrupteur("OTO_FILES_EXPIRY_ENABLED"), fonction=_fichiers_echus),
     # Vecteurs de classement (#318) : remplit par tranches puis réconcilie. Hors du boot
     # par nécessité (la variante au boot tenait `datastore_rows` 7,55 s sous verrou).
     Boucle(nom="rank_backfill", tiers=False,
@@ -247,10 +246,6 @@ BOUCLES: tuple[Boucle, ...] = (
     # l'app Slack de l'org. Éteinte tant qu'elle n'est pas déclarée.
     Boucle(nom="alertes_slack_agents", tiers=True, armee=_alertes_slack_agents_armee,
            fonction=_alertes_slack_agents),
-    # Échéances d'abonnement, relances, réconciliation, factures (ADR 0043) : PRÉLÈVE
-    # via Mollie. Armée par le drapeau billing ET son interrupteur propre.
-    Boucle(nom="billing_runner", tiers=True,
-           armee=_facturation_armee, fonction=_facturation),
     # Watchdog de blocage d'event loop (`hang_watch.py`, `docs/event-loop-perf.md`) :
     # ne draine rien en base, aucun effet chez un tiers — `tiers=False` au sens le
     # plus net du mot, elle tourne dans TOUS les environnements, préprod comprise,

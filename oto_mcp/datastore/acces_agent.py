@@ -57,10 +57,10 @@ plus dangereux, puisque c'est celui de l'agent qui n'a pas suivi la consigne.
 propriétaire (le connecteur `api` pointé sur notre propre API, un script du client
 piloté par un modèle) n'est pas distingué de l'écran : sur REST, la clé du client et
 l'écran du client sont le même porteur. Le fermer demande une identité d'agent, pas une
-heuristique — la brique existe à moitié (`token_kind ∈ {user, delegation}`, frappé à la
-réservation d'un job runner), mais elle est jetée à la vérification du jeton MCP
-(`server.py`, `AccessToken` reconstruit sans `token_kind`) et aucun appel REST ne la
-porte aujourd'hui. Câbler ça est un lot d'authentification, pas de datastore.
+heuristique — la brique existe à moitié : `token_kind` (`user`, `delegation`…) voyage
+avec le jeton MCP (`server.py`) et le porteur REST (`hooks.porteur_rest`), mais une clé
+de personne pilotée par un modèle reste un jeton `user`. Câbler ça est un lot
+d'authentification, pas de datastore.
 
 ## Ce que le masquage n'est pas
 

@@ -6,6 +6,7 @@ conversation's state is written back to the base after every step, so a leg that
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import uuid
@@ -15,6 +16,7 @@ import anyio
 from starlette.concurrency import run_in_threadpool
 
 from ... import geste
+from ...lectures_sensibles import garde
 from ...db import copilot as store
 from . import annulation, carte, classement, cle as cles, depense, modele, palier, pieces
 from .outils import Boite, a_la_demande, executer
@@ -43,9 +45,10 @@ def ev(type_: str, **champs) -> dict:
 
 
 async def sauver(fil: dict) -> None:
-    await run_in_threadpool(store.enregistrer, fil["id"], {
-        k: fil[k] for k in (*store.CHAMPS_JSON, "project_id", "run_id", "model_calls", "mode",
-                            *(("model",) if fil.get("model") else ()))})
+    champs = {k: fil[k] for k in (*store.CHAMPS_JSON, "project_id", "run_id", "model_calls",
+                                  "mode", *(("model",) if fil.get("model") else ()))}
+    champs.update(sans_resultats_non_conserves(fil))
+    await run_in_threadpool(store.enregistrer, fil["id"], champs)
 
 
 def regler_interrompus(fil: dict, raison: str) -> None:
@@ -63,6 +66,22 @@ def regler_interrompus(fil: dict, raison: str) -> None:
         if resultats:
             fil["messages"].append({"role": "user", "content": resultats})
     fil["queue"], fil["results"], fil["pending"] = [], [], None
+
+
+def sans_resultats_non_conserves(fil: dict) -> dict:
+    """`messages` and `results` AS WRITTEN to the base: the result of every tool SERVED
+    WITHOUT RETENTION (`lectures_sensibles.garde.sans_conservation`) is a marker there, from
+    the very step that received it, errors included; the call (name, input) stays. The
+    conversation in memory keeps the result for the rest of the request — the model works
+    with what it was served —, and a later request reads the marker. A result whose call
+    cannot be found is not kept either."""
+    from ...lectures_sensibles import garde, resultats
+    appels = fil.get("messages") or []
+    prefixes = garde.prefixes_d_outils()
+    return {champ: resultats.retirer_de(fil.get(champ) or [], appels,
+                                        garde.sans_conservation, inconnus=True,
+                                        prefixes=prefixes)
+            for champ in ("messages", "results")}
 
 
 def _resultat(bloc_id: str, contenu: str, erreur: bool) -> dict:
@@ -109,12 +128,17 @@ async def _lancer_outil(fil: dict, b: Boite, bloc: dict) -> AsyncIterator[dict]:
             logger.warning("copilot : préparation de l'annulation impossible — l'appel "
                            "part sans annulation, et l'étape le dit", exc_info=True)
             sans_annulation = annulation.annulable(target)
-    try:
-        issue = await executer(b, fil["sub"], name, args, org=fil["org_id"],
-                               projet=fil["project_id"], run_id=fil["run_id"], geste_id=gid)
-    except Exception:
-        logger.exception("copilot : outil %s en échec inattendu", target)
-        issue = None
+    # A tool whose errors are withheld (`garde.erreur_tue`) runs, and fails, under
+    # `en_cours`: Sentry then takes neither its message nor its HTTP breadcrumbs.
+    taire = garde.en_cours(target) if garde.erreur_tue(target) else contextlib.nullcontext()
+    with taire:
+        try:
+            issue = await executer(b, fil["sub"], name, args, org=fil["org_id"],
+                                   projet=fil["project_id"], run_id=fil["run_id"],
+                                   geste_id=gid)
+        except Exception:
+            logger.exception("copilot : outil %s en échec inattendu", target)
+            issue = None
     if issue is None:
         texte, ok = f"Tool error: `{target}` failed unexpectedly.", False
     else:
@@ -225,7 +249,8 @@ async def _un_appel(fil: dict, b: Boite, cle: cles.Cle, sortie: dict) -> AsyncIt
     uid = cles.uid_du_tour(fil["id"], rang)
     nom = palier.modele_du_fil(fil)
     await run_in_threadpool(cles.reserver, cle, uid, fil["sub"], fil["org_id"],
-                            nom, modele.MAX_TOKENS)
+                            nom, modele.MAX_TOKENS, thread_id=fil["id"],
+                            run_id=fil.get("run_id"))
     fil["model_calls"] = rang
     await sauver(fil)
     tampon: list[dict] = []
@@ -269,6 +294,9 @@ async def _un_appel(fil: dict, b: Boite, cle: cles.Cle, sortie: dict) -> AsyncIt
         # The daily ceiling counts what the provider reported, the call finished or cut.
         with anyio.CancelScope(shield=True):
             await run_in_threadpool(_noter_depense, fil, nom, releve.get("usage") or {})
+            await run_in_threadpool(cles.journaliser, cle, uid, fil["sub"], fil["org_id"],
+                                    nom, releve.get("usage") or {}, fil["id"],
+                                    fil.get("run_id"))
             if not regle:
                 await run_in_threadpool(cles.clore, cle, uid)
 

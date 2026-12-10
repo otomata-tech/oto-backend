@@ -31,6 +31,7 @@ from starlette.routing import Route
 logger = logging.getLogger(__name__)
 
 from .. import client_trace, deprecations, geste
+from ..auth import hooks as auth_hooks
 from ..datastore.errors import (CODE_TABLEAU_PAR_NOM, est_un_nom_de_tableau,
                                refus_tableau_par_nom)
 from ..json_body import InvalidJsonBody, read_json_body
@@ -127,6 +128,28 @@ def _make_handler(cap: Capability, binding, verifier, authenticate, json_respons
             data[cle] = valeurs
             if cle not in champs_liste:
                 repetees_scalaires.append(cle)
+        # Un octet NUL (`%00`) dans une valeur est REFUSÉ, avant tout handler : aucune
+        # colonne texte de PostgreSQL ne peut le porter, et le pilote levait en pleine
+        # lecture — un 500 sur n'importe quel filtre (`?tool=%00`, durcissement CASA
+        # 6.2.1). Aucun usage légitime : une valeur de query string est un texte.
+        avec_nul = sorted({cle for cle in request.query_params.keys()
+                           if "\x00" in cle or any("\x00" in v for v in
+                                                   request.query_params.getlist(cle))})
+        if avec_nul:
+            return json_error(
+                request, 400, "invalid_query",
+                f"Octet NUL refusé dans le(s) paramètre(s) : "
+                f"{', '.join(repr(c) for c in avec_nul)}.")
+        # Même refus pour un paramètre de CHEMIN (`/rows/%00/claim`) : la valeur part au
+        # SQL comme celle d'un filtre — et avant le tampon `deprecations`, qui lit la
+        # base avec l'adresse du chemin. Le corps, lui, est jugé par `read_json_body`.
+        chemin_nul = sorted(ph for ph, v in request.path_params.items()
+                            if isinstance(v, str) and "\x00" in v)
+        if chemin_nul:
+            return json_error(
+                request, 400, "invalid_path",
+                f"Octet NUL refusé dans le chemin : "
+                f"{', '.join(repr(c) for c in chemin_nul)}.")
         if request.method in ("POST", "PUT", "PATCH") or binding.reads_body:
             # Un corps illisible est REFUSÉ, jamais ignoré — c'est le même principe
             # que la garde des champs inconnus vingt lignes plus bas, et il lui
@@ -248,6 +271,9 @@ def _make_handler(cap: Capability, binding, verifier, authenticate, json_respons
         # (un `authenticate` de test), rien n'est posé : l'écriture dira `system`.
         principal = request.scope.get(_CLE_PRINCIPAL)
         jeton_geste = None
+        # Le TYPE de ce porteur, pour qui doit juger qu'une personne appelle (la garde
+        # des lectures sensibles) : le jeton REST n'est pas celui de fastmcp.
+        jeton_porteur = auth_hooks.poser_porteur_rest(principal)
         if principal:
             jeton_geste = geste.poser(geste.source_rest(principal.get("token_kind")),
                                       principal.get("sub"))
@@ -326,6 +352,7 @@ def _make_handler(cap: Capability, binding, verifier, authenticate, json_respons
                 reset(jeton)
             if jeton_geste is not None:
                 geste.retirer(jeton_geste)
+            auth_hooks.retirer_porteur_rest(jeton_porteur)
             client_trace.reset(jeton_client)
         if isinstance(result, NotModified):
             # 304 : **sans corps**, c'est la spec et c'est tout l'intérêt — le client

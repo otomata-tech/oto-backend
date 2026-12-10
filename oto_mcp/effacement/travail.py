@@ -9,8 +9,11 @@ les étapes s'enchaînent dans cet ordre, chacune notée au reçu (`receipt`) qu
 est faite — un passage coupé reprend à la première étape non notée :
 
 0. `perimetre` — les partants revus (un compte entré dans une autre org reste) ;
+   `sonde`    — les droits de suppression du stockage éprouvés sur un objet témoin
+   (`archives.sonder`), avant tout geste irréversible ;
    `repetition` — la purge jouée puis ANNULÉE, avant tout geste irréversible ;
-1. `objets`   — les objets du stockage que l'org désigne (lus en base, donc AVANT elle) ;
+1. `objets`   — les objets du stockage que l'org désigne (lus en base, donc AVANT elle),
+   retirés pour de bon : sur un seau versionné, versions et marqueurs compris ;
 2. `unipile`  — les sièges de messagerie de l'org sur la clé plateforme ;
 3. `logto_org` — l'organisation Logto miroir de l'org ;
 4. `comptes`  — le compte de connexion de chaque partant, et ses jetons `oto_` ;
@@ -89,6 +92,12 @@ def avancer(d: dict) -> bool:
             inst = rafraichir(conn, inst)
             demandes.maj_snapshot(d["id"], inst.vers_json())
             noter("perimetre", {"partants": len(inst.partants), "restants": len(inst.restants)})
+        if "sonde" not in recu:
+            # Les droits de suppression du stockage, éprouvés AVANT tout geste
+            # irréversible : un refus découvert à l'étape `archives` laisserait l'org
+            # effacée en base et ses archives intactes.
+            s3, seau = media_store.client_et_seau()
+            noter("sonde", archives.sonder(s3, seau, d["id"]))
         if "repetition" not in recu:
             # La purge jouée puis annulée, AVANT tout geste irréversible hors base : une
             # clé étrangère qui la ferait échouer à mi-chemin lève ici.

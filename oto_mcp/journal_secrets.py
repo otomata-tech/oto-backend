@@ -59,7 +59,7 @@ import logging
 import os
 import re
 import secrets as _secrets
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 from urllib.parse import unquote_plus, urlsplit
 
 logger = logging.getLogger(__name__)
@@ -108,6 +108,9 @@ SECRET_TOOL_ARGS: dict[str, frozenset] = {
     # A signed download link carries its credential in the query string. (Every
     # `{kind: "url"}` source is masked anyway, whatever the tool: `masquer_urls_des_valeurs`.)
     "oto_import": frozenset({"url"}),
+    # A file committed by URL (an image tool's output) is often a presigned link,
+    # its access in the path or the query.
+    "github_files": frozenset({"source_url"}),
     # Masked by default in PayFit's OUTPUT (NIR, health data): the same values passed
     # as a write's arguments must not reach the log in clear either. `payfit_act`
     # carries the writes; the readers still take the arguments of their old write ops
@@ -115,6 +118,11 @@ SECRET_TOOL_ARGS: dict[str, frozenset] = {
     "payfit_act": frozenset({"social_security_number", "absence_type"}),
     "payfit_collaborator": frozenset({"social_security_number"}),
     "payfit_absence": frozenset({"absence_type"}),
+    # Payroll entries: who (the matricule) gets how much, for what. The amount, the
+    # value, the hours and a bonus's labels must not reach the log in clear; the
+    # matricule's fingerprint still correlates the calls of one employee.
+    "silae_act": frozenset({"matricule_salarie", "montant", "valeur_chaine", "nombre",
+                            "intitule_bulletin", "intitule_court"}),
 }
 
 _UUID_RE = re.compile(
@@ -417,7 +425,36 @@ def masquer_urls(texte: str) -> str:
     if not texte:
         return texte
     texte = _IDENTITE_D_URL_DANS_UN_TEXTE.sub(rf"\1{MASQUE_DE_REQUETE}@", texte)
+    texte = masquer_chemins(texte)
     return masquer_requetes(texte) if "?" in texte else texte
+
+
+# Une URL dans un texte libre, coupée en (schéma + autorité, chemin) ; même ancrage du
+# schéma que `_IDENTITE_D_URL_DANS_UN_TEXTE`, pour la même raison (coût linéaire).
+_CHEMIN_D_URL_DANS_UN_TEXTE = re.compile(
+    r"((?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]*://[^\s/?#\"'<>]+)(/[^\s?#\"'<>]*)")
+
+
+def masquer_chemins(texte: str) -> str:
+    """Chaque URL de `texte` dont le CHEMIN porte un paramètre de route secret — le lien
+    d'un fichier servi par l'instance (`/api/files/<jeton>`), celui d'un upload signé… —
+    ce segment devenu son masque, comme au journal d'accès (`chemin_pour_journal_acces`).
+    Une URL présignée du stockage porte son accès dans sa query, que `masquer_requetes`
+    masque ; un lien de l'instance le porte dans son chemin, et il ne doit pas s'écrire
+    plus en clair que l'URL qu'il remplace. Les routes viennent de la table servie
+    (`declare_routes`) : aucune liste de chemins ici."""
+    if not _SECRET_ROUTES or "://" not in texte:
+        return texte
+
+    def _masquer(m: re.Match) -> str:
+        segments = m.group(2).split("/")
+        secrets_a = _secret_indices(segments)
+        for i in secrets_a:
+            if i < len(segments) and segments[i]:
+                segments[i] = mask(segments[i])
+        return m.group(1) + "/".join(segments) if secrets_a else m.group(0)
+
+    return _CHEMIN_D_URL_DANS_UN_TEXTE.sub(_masquer, texte)
 
 
 def masquer_adresse(url: str) -> str:
@@ -585,15 +622,49 @@ def _arg_names() -> dict[str, frozenset]:
 
 
 def secret_arg_names_by_tool() -> dict:
-    """La table complète `{outil → champs secrets}` — pour la purge rétroactive."""
-    return dict(_arg_names())
+    """La table complète `{outil → champs secrets}` — pour la purge rétroactive. Les
+    arguments des lectures sensibles y sont ajoutés à la LECTURE, hors du cache : une
+    marque se pose au montage de son outil, qui peut suivre le premier appel d'ici."""
+    from .lectures_sensibles import marque
+    table = dict(_arg_names())
+    for outil in marque.outils_marques():
+        table[outil] = table.get(outil, frozenset()) | marque.args_empreintes(outil)
+    return table
 
 
 def secret_arg_names(tool: Optional[str]) -> frozenset:
-    """Noms d'arguments qu'un outil ne doit pas laisser passer en clair."""
+    """Noms d'arguments qu'un outil ne doit pas laisser passer en clair — dont ceux qu'une
+    LECTURE SENSIBLE déclare (`lectures_sensibles.marque`, `args_empreintes` : une
+    recherche par nom, par exemple), et ceux qu'un connecteur SERVI SANS CONSERVATION
+    déclare pour tous ses outils (`garde.args_sans_conservation`). Lus à chaque appel, hors
+    de la table mise en cache : une marque se pose à l'import de son outil."""
     if not tool:
         return frozenset()
-    return _arg_names().get(tool, frozenset())
+    from .lectures_sensibles import garde, marque
+    return (_arg_names().get(tool, frozenset()) | marque.args_empreintes(tool)
+            | garde.args_sans_conservation(tool))
+
+
+#: Ce qui reste en clair d'une écriture attribuée à un outil servi sans conservation : de
+#: quoi qualifier l'appel, rien de ce qui est écrit.
+_ATTRIBUTION_EN_CLAIR = frozenset({"via", "datastore", "op", "name"})
+
+
+def args_attribues(tool: Optional[str], arguments: Any) -> frozenset:
+    """Les arguments d'un appel qui attribue son écriture (`via=`) à un outil SERVI SANS
+    CONSERVATION, à ne pas journaliser en clair : tous, sauf `_ATTRIBUTION_EN_CLAIR`. La
+    cible d'un `oto_call` est lue dans son enveloppe. Vide pour tout autre appel."""
+    if not isinstance(arguments, dict):
+        return frozenset()
+    if tool == "oto_call" and isinstance(arguments.get("arguments"), dict):
+        arguments = arguments["arguments"]
+    via = arguments.get("via")
+    if not isinstance(via, str) or not via.strip():
+        return frozenset()
+    from .lectures_sensibles import garde
+    if not garde.sans_conservation(via.strip()):
+        return frozenset()
+    return frozenset(k for k in arguments if k not in _ATTRIBUTION_EN_CLAIR)
 
 
 # --------------------------------------------------------------------------- #

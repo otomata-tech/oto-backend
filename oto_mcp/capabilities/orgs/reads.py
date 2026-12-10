@@ -13,11 +13,11 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import logging
 
-from ... import access, billing, db, org_store, session_org
+from ... import access, db, entitlements_catalogue as catalogue, org_store, session_org
 from ...db import etat_abonnement
 from ...org_store import ORG_ROLES
 from ...tool_visibility import BETA_OPTION
@@ -124,7 +124,7 @@ class OrgMemberEntry(BaseModel):
     administrateur devant des documents signés par quelqu'un qui n'apparaît plus nulle
     part. Il ne compte en revanche dans aucune facture — non pas par décision de ce
     lot, mais parce qu'aucune facture ne compte les membres : l'abonnement est un
-    forfait par org (`billing.PLANS`), et le seul compteur de « sièges » du dépôt
+    forfait par org, et le seul compteur de « sièges » du dépôt
     (`db.count_unipile_accounts_for_org`) porte sur des comptes de messagerie."""
     sub: str
     # None quand aucune ligne `users` ne correspond (invité jamais connecté, compte
@@ -159,33 +159,24 @@ class OrgSecretEntry(BaseModel):
 
 
 class OrgBilling(BaseModel):
-    """Abonnement de l'org (ADR 0043). ⚠️ `subscribed: true` couvre **`active` ET
-    `past_due`** : un impayé en cours de relance reste « abonné » ici — c'est
-    `status` qu'il faut lire pour savoir s'il faut alerter. Sans abonnement, seuls
-    `subscribed:false` + `plans` reviennent (tous les autres champs absents).
-
-    ⚠️ Servi par la fiche d'un MEMBRE (`org.get`), qui lit encore le module de
-    facturation du cœur. La fiche d'ADMIN sert `OrgAdminBilling`, l'état poussé par le
-    commerce."""
+    """DÉPRÉCIÉ (#1104) : le bloc `billing` de la fiche d'un MEMBRE, hérité de la
+    facturation du cœur, retirée. Même forme qu'avant, servi tant que des fronts
+    l'épinglent (`docs/alias-deprecies.md`, « Champs de réponse de la facturation du
+    cœur »). Ce qui reste servi vient de l'état POUSSÉ par le commerce : `subscribed`
+    (`active` ou `past_due`), `status`, `current_period_end`, `grace_until`,
+    `canceled_at` ; rien de poussé = `subscribed: false` seul. Les autres champs sont
+    déclarés, jamais servis : le cœur ne connaît plus ni plan, ni montant, ni moyen."""
     subscribed: bool
-    # Catalogue public des paliers — présent UNIQUEMENT quand il n'y a pas
-    # d'abonnement (c'est l'écran « choisir un plan »).
     plans: Optional[list[dict]] = None
     plan: Optional[str] = None
     label: Optional[str] = None
-    amount: Optional[int] = None        # centimes
+    amount: Optional[int] = None
     currency: Optional[str] = None
     interval: Optional[str] = None
-    status: Optional[str] = None        # active | past_due | canceled | …
+    status: Optional[str] = None
     method: Optional[str] = None
-    # 'mollie' (payé sur la plateforme) | 'comp' (offert) | 'contract' (réglé hors
-    # plateforme : licences, fin et référence dans `contract`).
     provider: Optional[str] = None
-    # `true` = plan FORCÉ par un admin plateforme (offert), aucun paiement derrière
-    # et aucune échéance tirée. Ne pas le présenter comme un abonnement payant.
     comp: Optional[bool] = None
-    # Abonnement réglé hors plateforme : `seats`, `unit_amount`, `interval`,
-    # `starts_at`, `ends_at` (null = reconduction tacite), `reference`.
     contract: Optional[dict] = None
     current_period_end: Optional[str] = None
     next_billing_at: Optional[str] = None
@@ -208,9 +199,9 @@ class OrgAdminBilling(BaseModel):
       l'org : `code: "subscription_state_missing"`, `subscribed: false`, et aucun autre
       champ — pas de `status` deviné.
 
-    ⚠️ Compatibilité avec la console d'avant (son contrat épinglé lit `OrgBilling`) :
-    `subscribed` reste un booléen toujours présent, et les champs d'`OrgBilling`
-    (`plan`, `amount`, `provider`…) restent DÉCLARÉS, jamais servis — le cœur ne lit
+    ⚠️ Compatibilité avec la console d'avant (son contrat épinglé lit l'ancien bloc de la
+    facturation du cœur) : `subscribed` reste un booléen toujours présent, et les champs
+    de l'ancien bloc (`plan`, `amount`, `provider`…) restent DÉCLARÉS, jamais servis — le cœur ne lit
     plus sa table de facturation. Sous `state: "missing"`, `subscribed: false` n'affirme
     rien : c'est `state` qui dit si un état a été reçu. Les champs hérités se retirent
     quand la console a ré-épinglé ce bloc."""
@@ -219,7 +210,7 @@ class OrgAdminBilling(BaseModel):
     code: Optional[str] = None
     subscribed: bool
     status: Optional[str] = None
-    # Champs d'`OrgBilling`, déclarés pour la console d'avant, jamais servis.
+    # Champs de l'ancien bloc, déclarés pour la console d'avant, jamais servis.
     plans: Optional[list[dict]] = None
     plan: Optional[str] = None
     label: Optional[str] = None
@@ -272,17 +263,17 @@ class OrgDetail(BaseModel):
     org: OrgBrief
     members: list[OrgMemberEntry]
     secrets: list[OrgSecretEntry]
-    # Options payantes OFFERTES à l'org (comp admin), par nom d'option. Une liste vide
-    # ne veut pas dire « aucune option » : un plan payant en ouvre sans passer par là.
+    # Les drapeaux posés sur l'org (`beta`…), par nom d'option. Jamais une clé du
+    # catalogue des droits : ce qui est ouvert se lit dans les droits déclarés.
     option_comps: list[str]
-    billing: OrgBilling
+    billing: OrgBilling = Field(
+        deprecated="Hérité de la facturation du cœur, retirée : l'état d'abonnement "
+                   "vient du commerce.")
 
 
 class OrgAdminDetail(OrgDetail):
     """La fiche d'org vue par un admin plateforme : celle des membres, plus les DROITS
-    déclarés de l'org (oto-app#13). ⚠️ `entitlements` est à côté de `billing`, pas
-    dedans : `billing` et `option_comps` sont hérités et partent avec le retrait de la
-    facturation du cœur (oto-backend#1104) ; les droits restent.
+    déclarés de l'org (oto-app#13), et son `billing`.
 
     `billing` = l'état poussé par le commerce (`OrgAdminBilling`, deux formes : reçu ou
     jamais reçu)."""
@@ -380,7 +371,7 @@ def _list_all_orgs(ctx: ResolvedCtx, inp: NoInput) -> dict:
 
 def _fiche(ctx: ResolvedCtx, inp: OrgIdInput) -> dict:
     """La fiche d'org commune aux deux faces, SANS le bloc `billing` : chaque face
-    lit le sien (`_org_detail`, `_org_admin_detail`)."""
+    pose le sien (`_org_detail`, `_org_admin_detail`)."""
     org = org_store.get_org(inp.org_id)
     if not org:
         from .._types import AuthzDenied
@@ -415,16 +406,22 @@ def _fiche(ctx: ResolvedCtx, inp: OrgIdInput) -> dict:
         "org": brief,
         "members": membres,
         "secrets": org_store.list_org_secrets(inp.org_id),
-        # Options payantes offertes (comp admin) au niveau ORG (couche abonnement).
-        "option_comps": db.list_option_comps("org", str(inp.org_id)),
+        # Les drapeaux de l'org, hors clés du catalogue (dons hérités inertes, #1104).
+        "option_comps": catalogue.hors_catalogue(
+            db.list_option_comps("org", str(inp.org_id))),
     }
 
 
+_BILLING_MEMBRE = ("subscribed", "status", "current_period_end", "grace_until",
+                   "canceled_at")
+
+
 def _org_detail(ctx: ResolvedCtx, inp: OrgIdInput) -> dict:
-    fiche = _fiche(ctx, inp)
-    # Plan/abonnement de l'org (ADR 0043), lu au module de facturation du cœur.
-    # `subscribed=False` + `plans` si aucun abonnement.
-    return {**fiche, "billing": billing.status(inp.org_id)}
+    """La fiche d'un membre, avec le bloc `billing` DÉPRÉCIÉ (`OrgBilling`), réduit à
+    ce que le commerce a poussé."""
+    etat = _billing_du_commerce(inp.org_id)
+    billing = {k: etat[k] for k in _BILLING_MEMBRE if k in etat}
+    return {**_fiche(ctx, inp), "billing": billing}
 
 
 def _billing_du_commerce(org_id: int) -> dict:
@@ -484,6 +481,6 @@ CAPABILITIES += [
     # secrets via la fiche org (org.admin.get → _org_detail). Pose = dashboard-only.
     # org.entitlement.list (MCP-only) fusionné dans oto_admin_namespace_access(op=list, scope=org).
     # La fiche org d'un MEMBRE (`_org_detail`) ne porte PAS de droits : org, members,
-    # secrets, option_comps, billing (#437). La fiche ADMIN les ajoute
-    # (`_org_admin_detail`, oto-app#13).
+    # secrets, option_comps (#437), et le `billing` DÉPRÉCIÉ (`OrgBilling`). La fiche
+    # ADMIN porte son propre `billing` et les droits (`_org_admin_detail`, oto-app#13).
 ]

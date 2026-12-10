@@ -201,6 +201,12 @@ def _par_la_ferme(geste):
     """Un geste de la ferme, ou un refus nommé : l'échec d'un sandbox ne sort jamais en 500."""
     try:
         return geste()
+    except ferme.FermeNonConfiguree:
+        # Gardé en amont (`_abonnement.exiger_propose`) ; ici, la même phrase si un
+        # chemin l'a manqué — jamais un 500.
+        raise AuthzDenied(403, "subscription_not_offered",
+                          "cette instance n'a pas de ferme : l'abonnement personnel n'y "
+                          "est pas proposé.")
     except ferme.FermeIndisponible as e:
         if e.statut == 409:
             raise AuthzDenied(409, "login_failed",
@@ -258,6 +264,8 @@ def _retirer(ctx: ResolvedCtx, inp: AbonnementInput) -> dict:
     # la ligne reste, et le geste se refait.
     sandbox = ligne.get("sandbox_id")
     if sandbox:
+        # Sans ferme, rien à détruire ne se joint : le refus le dit AVANT de couper.
+        _abonnement.exiger_propose(inp.family)
         # D'abord couper : plus aucun travail ne part vers un sandbox en cours de destruction.
         db.user_subscriptions.marquer_statut(
             ctx.sub, inp.family, db.user_subscriptions.DECONNECTE)
@@ -380,6 +388,9 @@ CAPABILITIES += [
         errors=(
             DeclaredError(400, "unknown_family",
                           "une famille qui n'est pas servie par abonnement"),
+            DeclaredError(403, "subscription_not_offered",
+                          "l'instance n'a pas de ferme : l'abonnement personnel n'y est "
+                          "pas proposé"),
             DeclaredError(404, "not_connected",
                           "aucun abonnement de cette famille pour cette personne"),
             DeclaredError(502, "farm_unavailable",
@@ -396,6 +407,9 @@ CAPABILITIES += [
                           "une famille qui n'est pas servie par abonnement"),
             DeclaredError(400, "invalid_limit", "`limit_pct` hors de 1..95"),
             DeclaredError(400, "nothing_to_change", "ni `limit_pct`, ni `lent_to`, ni `used_in`"),
+            DeclaredError(403, "subscription_not_offered",
+                          "l'instance n'a pas de ferme : l'abonnement personnel n'y est "
+                          "pas proposé"),
             DeclaredError(403, "subscription_not_enabled",
                           "prêter n'est pas ouvert à cette personne"),
             DeclaredError(403, "not_org_member",
@@ -413,6 +427,9 @@ CAPABILITIES += [
         errors=(
             DeclaredError(400, "unknown_family",
                           "une famille qui n'est pas servie par abonnement"),
+            DeclaredError(403, "subscription_not_offered",
+                          "l'instance n'a pas de ferme : l'abonnement personnel n'y est "
+                          "pas proposé"),
             DeclaredError(403, "subscription_not_enabled",
                           "ce chemin n'est pas ouvert à cette personne"),
             DeclaredError(502, "farm_unavailable", "la ferme des sandboxes ne répond pas"),
@@ -426,6 +443,9 @@ CAPABILITIES += [
         errors=(
             DeclaredError(400, "unknown_family",
                           "une famille qui n'est pas servie par abonnement"),
+            DeclaredError(403, "subscription_not_offered",
+                          "l'instance n'a pas de ferme : l'abonnement personnel n'y est "
+                          "pas proposé"),
             DeclaredError(403, "subscription_not_enabled",
                           "ce chemin n'est pas ouvert à cette personne"),
             DeclaredError(409, "login_failed", "aucune connexion en attente"),

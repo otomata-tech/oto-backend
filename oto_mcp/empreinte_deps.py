@@ -46,10 +46,7 @@ from typing import Iterable, Optional
 from packaging.markers import Marker
 from packaging.version import InvalidVersion, Version
 
-if sys.version_info >= (3, 11):
-    import tomllib
-else:                                       # la box tourne en 3.10 (deploy.yml)
-    import tomli as tomllib
+import tomllib
 
 log = logging.getLogger(__name__)
 

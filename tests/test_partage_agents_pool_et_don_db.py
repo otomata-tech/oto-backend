@@ -5,16 +5,17 @@
    que le PROPRIÉTAIRE a posé à l'org le rend modifiable et rallumable par un membre,
    sans `op=lend` — la pose se juge alors sur le propriétaire, et le modèle reste celui
    du moment. Compte aussi le partage d'org de la révision 0035 (posé d'office sur les
-   agents d'avant le 02/10). Ne comptent jamais : un partage d'admin (la séquence de
-   l'admin qui se partage l'agent d'un membre) ni celui de `partage_par_defaut`.
+   agents d'avant le 02/10, gardé tel quel le 03/12/2026 : l'existant ne bouge pour
+   personne, pool compris). Ne comptent jamais : un partage d'admin (la séquence de
+   l'admin qui se partage l'agent d'un membre) ni celui de l'ancien réglage d'org.
 2. Une org en `personnel`, ou qui n'a rien réglé, garde la règle du prêt : le partage
    collectif du propriétaire, sans `op=lend`, ne donne que la pause.
 3. Sur un agent servi par le pool, un partage en écriture DU PROPRIÉTAIRE ferme ses
    `oto_admin_*` ; celui d'un admin non.
 4. QUITTER le pool éteint et liste les agents allumés qu'un autre que leur propriétaire
    a changés en dernier ; le propriétaire les rallume, et sa retouche le remet auteur.
-5. `give` ne prête jamais le forfait du destinataire : son préréglage pose au plus le
-   partage à l'org (rien si l'admin le refuse) ; un jeton de délégation ne donne pas ;
+5. `give` ne prête jamais le forfait du destinataire ni ne partage l'agent à l'org ; un
+   jeton de délégation ne donne pas ;
    l'ancien propriétaire reste éditeur (`keep_previous_owner`, défaut true) par un
    partage MARQUÉ qui ne prête rien : hors pool, la pause ; en pool, la main — à lui
    seul, jusqu'à ce que le nouveau le retire ou qu'un autre le repose.
@@ -31,7 +32,6 @@ from oto_mcp import org_store, verrou_org
 from oto_mcp.capabilities import runner_triggers as RT
 from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
 from oto_mcp.capabilities.orgs import model_subscriptions as MS
-from oto_mcp.capabilities.orgs import partage_par_defaut as P
 from oto_mcp.db import org_subscription_pool
 
 PROPRIO, ADMIN, MEMBRE, NOUVEAU = "pool-proprio", "pool-admin", "pool-membre", "pool-nouveau"
@@ -90,7 +90,7 @@ def test_en_pool_le_partage_du_PROPRIETAIRE_a_l_org_ouvre_l_ecriture(org_reelle)
     from oto_mcp import db
     org, poses = org_reelle
     org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
-    t = _creer(org, private=True)
+    t = _creer(org)
     _appel(org, op="share", trigger_id=t["id"], everyone=True, role="editor")
     assert not _appel(org, op="get", trigger_id=t["id"])["trigger"].get("subscription_lent")
 
@@ -118,7 +118,7 @@ def test_en_pool_l_admin_qui_se_partage_l_agent_d_un_membre_ne_le_modifie_pas(or
     from oto_mcp import db
     org, _ = org_reelle
     org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
-    t = _creer(org, private=True)
+    t = _creer(org)
     _appel(org, sub=ADMIN, op="share", trigger_id=t["id"], share_with_sub=ADMIN,
            role="editor")
     _appel(org, sub=ADMIN, op="share", trigger_id=t["id"], everyone=True, role="editor")
@@ -138,7 +138,7 @@ def test_en_pool_un_partage_d_admin_REPOSE_sur_celui_du_proprietaire_le_ferme(or
     du propriétaire."""
     org, _ = org_reelle
     org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
-    t = _creer(org, private=True)
+    t = _creer(org)
     _appel(org, op="share", trigger_id=t["id"], everyone=True, role="editor")
     assert _appel(org, sub=MEMBRE, op="get", trigger_id=t["id"])["trigger"]["can_edit"]
     _appel(org, sub=ADMIN, op="share", trigger_id=t["id"], everyone=True, role="editor")
@@ -148,12 +148,13 @@ def test_en_pool_un_partage_d_admin_REPOSE_sur_celui_du_proprietaire_le_ferme(or
 
 def test_en_pool_le_partage_de_la_revision_0035_ouvre_l_ecriture(org_reelle):
     """La révision 0035 (partage `editor` à l'org des agents d'avant le 02/10) : en
-    pool, il ouvre l'écriture comme celui du propriétaire (aucun forfait n'est en jeu)."""
+    pool, il ouvre l'écriture comme celui du propriétaire (aucun forfait n'est en jeu).
+    Gardé le 03/12/2026 : l'existant ne bouge pour personne, pool compris."""
     from oto_mcp import db
     assert db.MARQUES_D_ORG_EN_POOL == (MARQUE_0035,)
     org, _ = org_reelle
     org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
-    t = _creer(org, private=True)
+    t = _creer(org)
     db.grant_resource("runner_trigger", str(t["id"]), "org", str(org), role="editor",
                       granted_by=MARQUE_0035)
     vu = _appel(org, sub=MEMBRE, op="get", trigger_id=t["id"])["trigger"]
@@ -162,13 +163,63 @@ def test_en_pool_le_partage_de_la_revision_0035_ouvre_l_ecriture(org_reelle):
                   input="par un collègue")["trigger"]["updated_by"] == MEMBRE
 
 
-def test_en_pool_le_partage_du_reglage_n_ouvre_pas_l_ecriture(org_reelle):
-    """Le réglage `partage_par_defaut` est un réglage d'admin, pas un geste du
-    propriétaire : même en écriture, son partage ne donne que la pause en pool."""
+@pytest.mark.parametrize("qui", [MEMBRE, ADMIN])
+def test_en_pool_sous_le_partage_0035_un_membre_ou_un_admin_agit_encore(org_reelle, qui):
+    """Le chemin d'autorisation, de bout en bout (03/12/2026 : l'existant ne bouge pour
+    personne) : sous le partage d'org de la révision 0035, en pool, un membre comme un
+    admin d'org modifie l'agent (consigne, horaire), l'éteint ET le rallume, le lance et
+    vide sa file — rien n'y répond `subscription_personal_only`."""
     from oto_mcp import db
     org, _ = org_reelle
     org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
-    t = _creer(org, private=True)
+    t = _creer(org)
+    db.grant_resource("runner_trigger", str(t["id"]), "org", str(org), role="editor",
+                      granted_by=MARQUE_0035)
+    tid = t["id"]
+    assert _appel(org, sub=qui, op="update", trigger_id=tid,
+                  input="par un collègue")["trigger"]["updated_by"] == qui
+    assert _appel(org, sub=qui, op="update", trigger_id=tid,
+                  cron="0 9 * * *")["trigger"]["cron"] == "0 9 * * *"
+    assert _appel(org, sub=qui, op="update", trigger_id=tid,
+                  enabled=True)["trigger"]["enabled"] is True, "le rallumage reste ouvert"
+    assert _appel(org, sub=qui, op="update", trigger_id=tid,
+                  enabled=False)["trigger"]["enabled"] is False
+    assert _appel(org, sub=qui, op="run_now", trigger_id=tid)
+    assert _appel(org, sub=qui, op="clear_queue", trigger_id=tid)["cleared"] == 1
+
+
+def test_en_pool_un_agent_neuf_ne_recoit_jamais_la_marque_0035(org_reelle):
+    """La remise de `MARQUES_D_ORG_EN_POOL` ne rouvre rien pour un agent neuf : il naît
+    privé, sans aucun partage, et un membre n'y peut que rien (ni le voir, ni le
+    modifier). Et aucun code vivant n'écrit la marque : hors de sa définition et du
+    compte à blanc (lecture seule), elle n'apparaît que dans les révisions."""
+    import pathlib
+
+    from oto_mcp import db
+    org, _ = org_reelle
+    org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
+    t = _creer(org)
+    assert t["visibility"] == {"org": None, "people": 0}
+    assert _refus(org, MEMBRE, op="update", trigger_id=t["id"],
+                  input="x").code == "trigger_not_found"
+
+    racine = pathlib.Path(db.__file__).resolve().parent.parent
+    porteurs = sorted(
+        str(f.relative_to(racine)) for f in racine.rglob("*.py")
+        if "migrations" not in f.parts
+        and (MARQUE_0035 in f.read_text(encoding="utf-8")
+             or "MARQUE_MIGRATION_0035" in f.read_text(encoding="utf-8")))
+    assert porteurs == ["db/agents_sans_office.py", "db/runner_triggers.py"], porteurs
+
+
+def test_en_pool_le_partage_du_reglage_n_ouvre_pas_l_ecriture(org_reelle):
+    """L'ancien réglage `partage_par_defaut` était un réglage d'admin, pas un geste du
+    propriétaire : même en écriture (la révision `20261201_1720_agents_sans_office` l'y
+    laisse), son partage ne donne que la pause en pool."""
+    from oto_mcp import db
+    org, _ = org_reelle
+    org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
+    t = _creer(org)
     db.grant_resource("runner_trigger", str(t["id"]), "org", str(org), role="editor",
                       granted_by=db.MARQUE_PARTAGE_PAR_DEFAUT)
     vu = _appel(org, sub=MEMBRE, op="get", trigger_id=t["id"])["trigger"]
@@ -185,7 +236,7 @@ def test_hors_pool_un_partage_d_org_pose_d_avance_n_ouvre_rien(org_reelle, marqu
     """Hors pool, le forfait du propriétaire est en jeu : seul son consentement compte."""
     from oto_mcp import db
     org, _ = org_reelle
-    t = _creer(org, private=True)
+    t = _creer(org)
     db.grant_resource("runner_trigger", str(t["id"]), "org", str(org), role="editor",
                       granted_by=marque)
     vu = _appel(org, sub=MEMBRE, op="get", trigger_id=t["id"])["trigger"]
@@ -196,7 +247,7 @@ def test_hors_pool_un_partage_d_org_pose_d_avance_n_ouvre_rien(org_reelle, marqu
 def test_en_pool_sans_partage_en_ecriture_l_admin_ne_peut_que_l_eteindre(org_reelle):
     org, _ = org_reelle
     org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
-    t = _creer(org, private=True)
+    t = _creer(org)
     vu = _appel(org, sub=ADMIN, op="get", trigger_id=t["id"])["trigger"]
     assert (vu["my_access"], vu["can_edit"]) == ("admin", False)
     assert _refus(org, ADMIN, op="update", trigger_id=t["id"],
@@ -212,7 +263,7 @@ def test_un_editeur_ferme_par_le_forfait_demande_le_deblocage_au_proprietaire(or
     from oto_mcp import db
     from oto_mcp.capabilities import demandes_acces as D
     org, _ = org_reelle
-    t = _creer(org, private=True)
+    t = _creer(org)
     db.grant_resource("runner_trigger", str(t["id"]), "org", str(org), role="editor",
                       granted_by=MARQUE_0035)
     ctx = ResolvedCtx(sub=MEMBRE, org_id=org)
@@ -236,7 +287,7 @@ def test_un_editeur_ferme_par_le_forfait_ne_demande_que_le_role_editor(org_reell
     from oto_mcp import db
     from oto_mcp.capabilities import demandes_acces as D
     org, _ = org_reelle
-    t = _creer(org, private=True)
+    t = _creer(org)
     db.grant_resource("runner_trigger", str(t["id"]), "org", str(org), role="editor",
                       granted_by=MARQUE_0035)
     ctx = ResolvedCtx(sub=MEMBRE, org_id=org)
@@ -253,7 +304,7 @@ def test_hors_pool_le_partage_du_proprietaire_sans_pret_ne_donne_que_la_pause(or
     org, _ = org_reelle
     if mode:
         org_subscription_pool.poser_mode(org, FAMILLE, mode, ADMIN)
-    t = _creer(org, private=True)
+    t = _creer(org)
     _appel(org, op="share", trigger_id=t["id"], everyone=True, role="editor")
     vu = _appel(org, sub=MEMBRE, op="get", trigger_id=t["id"])["trigger"]
     assert vu["can_edit"] is False
@@ -284,7 +335,7 @@ def test_en_pool_le_partage_du_PROPRIETAIRE_ferme_les_outils_plateforme(org_reel
     db.grant_resource("runner_trigger", str(t["id"]), "org", str(org), role="editor",
                       granted_by=MARQUE_0035)
     assert db.outils_plateforme_du_travail(travail()) == [], (
-        "pool + partage d'org posé d'avance : il ouvre l'écriture, la liste se ferme")
+        "pool + partage d'org de la révision 0035 : il ouvre l'écriture, la liste se ferme")
     db.grant_resource("runner_trigger", str(t["id"]), "org", str(org), role="editor",
                       granted_by=ADMIN)
     assert db.outils_plateforme_du_travail(travail()) == liste, "reposé par l'admin : rouverte"
@@ -305,12 +356,12 @@ def test_quitter_le_pool_eteint_et_liste_ce_qu_un_autre_a_change(org_reelle):
     from oto_mcp import db
     org, _ = org_reelle
     org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
-    retouche = _creer(org, private=True, enabled=True, label="retouché")
+    retouche = _creer(org, enabled=True, label="retouché")
     _appel(org, op="share", trigger_id=retouche["id"], everyone=True, role="editor")
     _appel(org, sub=MEMBRE, op="update", trigger_id=retouche["id"],
            input="consigne du membre")
-    intact = _creer(org, private=True, enabled=True, label="intact")
-    du_proprio = _creer(org, private=True, enabled=True, label="du propriétaire")
+    intact = _creer(org, enabled=True, label="intact")
+    du_proprio = _creer(org, enabled=True, label="du propriétaire")
     _appel(org, op="update", trigger_id=du_proprio["id"], input="la sienne")
 
     rep = _quitter_le_pool(org)
@@ -340,59 +391,33 @@ def test_rester_hors_pool_n_eteint_rien(org_reelle):
 
 
 # ── 5. le don ──────────────────────────────────────────────────────────────────────
-def test_le_don_a_qui_partage_par_prereglage_partage_SANS_preter(org_reelle):
+def test_le_don_ne_partage_rien_a_l_org_ni_ne_prete(org_reelle):
+    """Aucun réglage ne partage un agent d'office (01/12/2026) : le don non plus. Le
+    destinataire le partage et le prête lui-même."""
     from oto_mcp import db
     org, _ = org_reelle
-    _appel(org, sub=NOUVEAU, op="default_sharing", default_sharing="shared")
-    t = _creer(org, private=True)
+    t = _creer(org)
 
-    rep = _appel(org, op="give", trigger_id=t["id"], share_with_sub=NOUVEAU)
+    rep = _appel(org, op="give", trigger_id=t["id"], share_with_sub=NOUVEAU,
+                 keep_previous_owner=False)
     assert rep["trigger"]["sub"] == NOUVEAU
-    assert (rep["preset_applied"], rep["kept_previous_owner"], rep["lend_ended"]) == (
-        True, True, False)
-    assert "lent" not in rep
-    assert rep["trigger"]["visibility"]["org"] == "editor"
+    assert "preset_applied" not in rep and "lent" not in rep
+    assert rep["trigger"]["visibility"] == {"org": None, "people": 0}
+    assert "Nothing is shared with the org or lent" in rep["handover_note"]
     assert not rep["trigger"].get("subscription_lent"), "le don ne prête pas"
     assert db.forfaits_pretes([t["id"]], MEMBRE) == set()
-    assert _refus(org, MEMBRE, op="update", trigger_id=t["id"],
-                  input="x").code == "subscription_personal_only"
 
-    # Le destinataire prête LUI-MÊME : son partage, à son nom, ouvre alors le prêt.
+    # Le destinataire partage et prête LUI-MÊME : son partage, à son nom, ouvre le prêt.
+    _appel(org, sub=NOUVEAU, op="share", trigger_id=t["id"], everyone=True, role="editor")
     assert _appel(org, sub=NOUVEAU, op="lend", trigger_id=t["id"])["trigger"][
         "subscription_lent"] is True
     assert db.forfaits_pretes([t["id"]], MEMBRE) == {t["id"]}
 
 
-def test_le_don_en_pool_le_partage_du_destinataire_ouvre_l_ecriture(org_reelle):
-    org, _ = org_reelle
-    org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
-    _appel(org, sub=NOUVEAU, op="default_sharing", default_sharing="shared")
-    t = _creer(org, private=True)
-    rep = _appel(org, op="give", trigger_id=t["id"], share_with_sub=NOUVEAU)
-    assert "its members can edit it" in rep["handover_note"]
-    assert _appel(org, sub=MEMBRE, op="update", trigger_id=t["id"],
-                  input="par un collègue")["trigger"]["updated_by"] == MEMBRE
-
-
-def test_le_don_quand_l_admin_refuse_le_prereglage_ne_partage_rien(org_reelle):
-    from oto_mcp import db
-    org, _ = org_reelle
-    _appel(org, sub=NOUVEAU, op="default_sharing", default_sharing="shared")
-    P.poser(org, {P.PRESET: P.REFUSE})
-    t = _creer(org, private=True)
-
-    rep = _appel(org, op="give", trigger_id=t["id"], share_with_sub=NOUVEAU,
-                 keep_previous_owner=False)
-    assert rep["preset_applied"] is False
-    assert rep["trigger"]["visibility"] == {"org": None, "people": 0}
-    assert "Nothing is shared with the org or lent" in rep["handover_note"]
-    assert db.forfaits_pretes([t["id"]], MEMBRE) == set()
-
-
 def test_le_don_par_un_jeton_de_delegation_est_refuse(org_reelle, monkeypatch):
     from oto_mcp import db
     org, _ = org_reelle
-    t = _creer(org, private=True)
+    t = _creer(org)
     monkeypatch.setattr(verrou_org, "travail_de_la_requete", lambda: object())
     e = _refus(org, PROPRIO, op="give", trigger_id=t["id"], share_with_sub=NOUVEAU)
     assert (e.status, e.code) == (403, "give_human_only")
@@ -403,7 +428,7 @@ def test_hors_pool_le_donneur_garde_ne_peut_que_mettre_en_pause(org_reelle):
     """Sur le forfait personnel du nouveau, le partage gardé ne prête rien."""
     from oto_mcp import db
     org, _ = org_reelle
-    t = _creer(org, private=True)
+    t = _creer(org)
     _appel(org, op="share", trigger_id=t["id"], everyone=True, role="editor")
     assert _appel(org, op="lend", trigger_id=t["id"])["trigger"]["subscription_lent"]
     rep = _appel(org, op="give", trigger_id=t["id"], share_with_sub=NOUVEAU)
@@ -421,7 +446,7 @@ def test_en_pool_le_donneur_garde_la_main_et_lui_seul(org_reelle):
     from oto_mcp import db
     org, _ = org_reelle
     org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
-    t = _creer(org, private=True)
+    t = _creer(org)
     rep = _appel(org, op="give", trigger_id=t["id"], share_with_sub=NOUVEAU)
     assert (rep["trigger"]["my_access"], rep["trigger"]["can_edit"]) == ("editor", True)
     assert "can keep changing it" in rep["handover_note"]
@@ -440,7 +465,7 @@ def test_en_pool_le_donneur_garde_la_main_et_lui_seul(org_reelle):
 def test_en_pool_le_partage_garde_REPOSE_par_un_admin_perd_sa_marque(org_reelle):
     org, _ = org_reelle
     org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
-    t = _creer(org, private=True)
+    t = _creer(org)
     _appel(org, op="give", trigger_id=t["id"], share_with_sub=NOUVEAU)
     _appel(org, sub=ADMIN, op="share", trigger_id=t["id"], share_with_sub=PROPRIO,
            role="editor")
@@ -450,7 +475,7 @@ def test_en_pool_le_partage_garde_REPOSE_par_un_admin_perd_sa_marque(org_reelle)
 def test_le_don_sans_garder_ne_laisse_rien(org_reelle):
     org, _ = org_reelle
     org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
-    t = _creer(org, private=True)
+    t = _creer(org)
     rep = _appel(org, op="give", trigger_id=t["id"], share_with_sub=NOUVEAU,
                  keep_previous_owner=False)
     assert rep["kept_previous_owner"] is False

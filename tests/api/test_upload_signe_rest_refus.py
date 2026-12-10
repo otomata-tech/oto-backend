@@ -43,7 +43,10 @@ from oto_mcp import db, upload_tokens
 from oto_mcp.api import uploads
 
 SECRET = "secret-de-banc-assez-long-pour-etre-credible"
-CIBLE = {"kind": "project_file", "project_id": 42, "filename": "rapport.pdf"}
+# Un `.txt` : les corps de ce banc sont du texte court (`b"charge utile"`, `b"o" * 64`),
+# et un fichier de projet doit être d'un type attendu, jugé sur ses octets (CASA 5.2.1,
+# `tests/test_project_file_types.py`) — un « PDF » sans `%PDF-` serait refusé 415.
+CIBLE = {"kind": "project_file", "project_id": 42, "filename": "notes.txt"}
 
 
 @pytest.fixture
@@ -122,6 +125,18 @@ def test_un_jeton_qui_ne_tient_pas_n_ecrit_rien(client, journal, cas, fabrique):
     r = client.put(f"/api/upload/{fabrique()}", content=b"charge utile")
     assert r.status_code == 401, cas
     assert r.json()["error"] == "invalid_or_expired_token"
+    _rien_n_a_ete_ecrit(journal)
+
+
+def test_le_refus_dit_si_le_lien_a_expire_ou_a_ete_altere(client, journal):
+    """Same code either way, but the sentence differs: a caller who minted the link
+    seconds ago must learn the URL it sent was altered, not that the TTL is short."""
+    expire = client.put(f"/api/upload/{_jeton(ttl=-1)}", content=b"x")
+    assert "expired" in expire.json()["detail"]
+    altere = client.put(f"/api/upload/{_jeton().split('.')[0][:-2]}AA."
+                        f"{_jeton().split('.')[1]}", content=b"x")
+    assert altere.json()["error"] == "invalid_or_expired_token"
+    assert "not the one that was issued" in altere.json()["detail"]
     _rien_n_a_ete_ecrit(journal)
 
 
@@ -345,7 +360,8 @@ def test_un_champ_file_textuel_est_un_400_pas_un_500(client, journal):
 
 def test_le_type_declare_par_la_partie_multipart_atteint_la_materialisation(client,
                                                                            journal):
-    r = client.post(f"/api/upload/{_jeton()}",
+    # Le nom rangé est celui du jeton : il porte l'extension du type attesté (CASA 5.2.1).
+    r = client.post(f"/api/upload/{_jeton(target={**CIBLE, 'filename': 'rapport.pdf'})}",
                     files={"file": ("rapport.pdf", b"%PDF-1.4 x", "application/pdf")})
     assert r.status_code == 200
     assert journal["materialises"][0][3] == "application/pdf"

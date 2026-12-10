@@ -32,7 +32,8 @@ from oto_mcp.capabilities import _rest_adapter, api_tokens as at
 
 _JETONS = [{"id": 7, "label": "cli", "created_at": "2026-08-01", "last_used_at": None,
             "expires_at": None, "scopes": None, "revoked_at": None,
-            "revoked_by": None, "revoked_reason": None, "parent_id": None}]
+            "revoked_by": None, "revoked_reason": None, "parent_id": None,
+            "kind": "user", "created_by": None}]
 _PORTEE = {"namespaces": {"12": "read"}}
 
 
@@ -40,7 +41,9 @@ _PORTEE = {"namespaces": {"12": "read"}}
 
 _SANS_JETON = ("me.token.list", "me.token.create", "me.token.delete",
                "platform.token.list", "platform.token.create", "platform.token.delete")
-_AVEC_JETON = ("platform.key.list", "platform.key.create", "platform.key.delete")
+# La lecture des clés plateforme reste ouverte au jeton. Les poser et les retirer est
+# réservé à une session depuis #1913 (`tests/test_session_exigee.py`).
+_AVEC_JETON = ("platform.key.list",)
 
 
 @pytest.mark.parametrize("cle", _SANS_JETON)
@@ -61,9 +64,9 @@ def test_les_six_routes_de_jetons_refusent_un_porteur_de_jeton(cle):
 
 @pytest.mark.parametrize("cle", _AVEC_JETON)
 def test_les_cles_plateforme_n_heritent_pas_de_la_garde(cle):
-    """Le cran est posé route par route, pas en bloc : les clés plateforme n'ont aucune
-    raison de refuser un jeton, et l'adaptateur ne doit donc RIEN passer pour elles sur
-    le jeton. La liste est en plus ouverte au service de facturation (`SERVICE_OU`)."""
+    """Le cran est posé route par route, pas en bloc : la liste des clés plateforme
+    n'hérite pas de la garde des jetons, l'adaptateur ne lui passe donc RIEN sur le
+    jeton. La liste est en plus ouverte au service de facturation (`SERVICE_OU`)."""
     attendu = {"allow_service": True} if cle == "platform.key.list" else {}
     assert _jouer_et_capturer_auth(cle) == attendu
 
@@ -96,17 +99,24 @@ def _jouer_et_capturer_auth(cle: str) -> dict:
 
 # --- Socle ------------------------------------------------------------------
 
+#: Le type et l'émetteur de chaque jeton créé par le socle, dans l'ordre.
+_NATURES: list = []
+
+
 @pytest.fixture()
 def socle(monkeypatch):
     vus: list = []
+    _NATURES.clear()
     monkeypatch.setattr(at.db, "get_user", lambda sub: {"sub": sub})
     monkeypatch.setattr(at.db, "list_api_tokens",
-                        lambda sub, include_revoked=False, parent_id=None:
+                        lambda sub, include_revoked=False, parent_id=None, kinds=("user",):
                         vus.append(("list", sub, include_revoked)) or list(_JETONS))
     monkeypatch.setattr(at.db, "create_api_token",
-                        lambda sub, label=None, ttl_days=None, scopes=None,
-                        parent_id=None, verrou_org=False, verrou_org_id=None:
-                        vus.append(("create", sub, label, ttl_days, scopes)) or "oto_SECRET")
+                        lambda sub, label=None, ttl_days=None, scopes=None, kind="user",
+                        parent_id=None, verrou_org=False, verrou_org_id=None,
+                        created_by=None:
+                        vus.append(("create", sub, label, ttl_days, scopes))
+                        or _NATURES.append((kind, created_by)) or "oto_SECRET")
     monkeypatch.setattr(at.db, "revoke_api_token",
                         lambda sub, tid, revoked_by, reason, parent_id=None:
                         vus.append(("revoke", sub, tid, revoked_by, reason)) or True)
@@ -299,6 +309,19 @@ def test_un_jeton_inconnu_est_un_404(monkeypatch, socle):
     monkeypatch.setattr(at.db, "revoke_api_token", lambda sub, tid, **kw: False)
     code, out = call("me.token.delete", path_params={"token_id": "7"})
     assert code == 404 and out["error"] == "unknown_token"
+
+
+def test_un_jeton_emis_pour_un_tiers_a_son_type_et_son_emetteur(monkeypatch, socle,
+                                                               super_admin):
+    """Émis par un opérateur POUR un autre compte, le jeton n'est pas celui de la
+    personne : type `tiers`, émetteur nommé. Le sien reste `user`, sans émetteur."""
+    from oto_mcp.lectures_sensibles import garde
+    call("platform.token.create", path_params={"sub": "u-9"}, body={})
+    call("me.token.create", body={})
+    assert _NATURES[0][0] == at.db.KIND_TIERS and _NATURES[0][1]
+    assert _NATURES[1] == ("user", None)
+    assert at.db.KIND_TIERS not in garde.JETONS_D_UNE_PERSONNE
+    assert at.db.KIND_TIERS in at.db.KINDS_DU_COMPTE
 
 
 def test_emettre_pour_un_compte_inexistant_est_refuse(monkeypatch, socle, super_admin):

@@ -15,7 +15,7 @@ from oto_mcp import boucles_de_fond, config
 _INTERRUPTEURS = ("OTO_SCHEDULER_ENABLED", "OTO_EMBED_WORKER_ENABLED",
                   "OTO_FILE_EXTRACT_WORKER_ENABLED", "OTO_RANK_BACKFILL_ENABLED",
                   "OTO_FORMULA_BACKFILL_ENABLED", "OTO_TRANSCRIPTION_WORKER_ENABLED",
-                  "OTO_RUNNER_TICK_ENABLED", "OTO_BILLING_RUNNER_ENABLED",
+                  "OTO_RUNNER_TICK_ENABLED",
                   "OTO_HANG_WATCH_ENABLED", "OTO_CREDITS_ECHEANCES_ENABLED",
                   "OTO_ALERTE_AGENTS_ENABLED", "OTO_MEDECIN_AGENTS_ENABLED",
                   "OTO_ALERTES_SLACK_AGENTS_ENABLED")
@@ -24,10 +24,9 @@ _PROD, _PREPROD = config.PROD, config.PREPROD
 
 @pytest.fixture
 def env(monkeypatch):
-    """Toutes les boucles armées, facturation comprise ; aucun environnement déclaré."""
+    """Toutes les boucles armées ; aucun environnement déclaré."""
     for var in _INTERRUPTEURS:
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("OTO_BILLING_ENABLED", "1")
     monkeypatch.setenv("OTO_ALERTE_AGENTS_ENABLED", "1")
     monkeypatch.setenv("OTO_MEDECIN_AGENTS_ENABLED", "1")
     monkeypatch.setenv("OTO_ALERTES_SLACK_AGENTS_ENABLED", "1")
@@ -51,8 +50,7 @@ def test_la_preprod_ne_compose_aucune_boucle_tierce(env):
     env.setenv("OTO_ENV", _PREPROD)
     env.setenv("OTO_SENTRY_ENV", "canari")
     composees = boucles_de_fond.composer()
-    from oto_mcp import billing_runner, scheduler
-    assert billing_runner.run_billing_loop not in composees
+    from oto_mcp import scheduler
     assert scheduler.run_scheduler_loop not in composees
     # Le reste tourne : la garde écarte ce qui touche un tiers, rien d'autre.
     assert set(composees) == _toutes(tiers=False)
@@ -96,7 +94,6 @@ def test_sentry_absent_ne_vote_pas(env):
 
 def test_sans_boucle_tierce_armee_la_question_nest_pas_posee(env):
     env.setenv("OTO_SCHEDULER_ENABLED", "0")
-    env.setenv("OTO_BILLING_ENABLED", "0")
     env.setenv("OTO_TRANSCRIPTION_WORKER_ENABLED", "0")
     env.setenv("OTO_JEV_JOBS_WORKER_ENABLED", "0")
     env.setenv("OTO_ALERTE_AGENTS_ENABLED", "0")
@@ -111,10 +108,8 @@ def test_un_interrupteur_eteint_partout_et_n_allume_jamais_hors_production(env):
     assert _fonction("scheduler") not in boucles_de_fond.composer()
     env.setenv("OTO_ENV", _PREPROD)
     env.setenv("OTO_SCHEDULER_ENABLED", "1")
-    env.setenv("OTO_BILLING_RUNNER_ENABLED", "1")
     composees = boucles_de_fond.composer()
     assert _fonction("scheduler") not in composees
-    assert _fonction("billing_runner") not in composees
 
 
 def test_la_declaration_tiers_est_obligatoire_et_booleenne():
@@ -129,9 +124,9 @@ def test_la_declaration_tiers_est_obligatoire_et_booleenne():
 def test_les_boucles_qui_touchent_un_tiers_le_declarent():
     noms = [b.nom for b in boucles_de_fond.BOUCLES]
     assert len(noms) == len(set(noms))
-    # Faits de code, pas de goût : l'une envoie des emails, l'autre prélève, la
-    # troisième fige dans la page d'un client le lien de l'environnement qui l'a écrite.
-    assert {"scheduler", "billing_runner", "transcription_worker", "jev_jobs_worker",
+    # Faits de code, pas de goût : l'une envoie des emails, l'autre fige dans la page
+    # d'un client le lien de l'environnement qui l'a écrite.
+    assert {"scheduler", "transcription_worker", "jev_jobs_worker",
             "alerte_agents_bloques", "medecin_agents", "alertes_slack_agents"} <= {
         b.nom for b in boucles_de_fond.BOUCLES if b.tiers}
 

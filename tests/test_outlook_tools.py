@@ -25,6 +25,7 @@ from unittest.mock import create_autospec
 
 import pytest
 from oto_mcp.mcp_errors import McpError
+from oto_mcp.tools._microsoft_graph import EXCHANGE_ATTACHMENT_MAX
 
 
 @pytest.fixture
@@ -33,10 +34,12 @@ def client(monkeypatch):
     import oto.tools.microsoft as coeur
 
     inst = create_autospec(coeur.MailClient, instance=True)
+    inst.sessions = []
     jetons = []
 
-    def fabrique(jeton):
+    def fabrique(jeton, *, session):
         jetons.append(jeton)
+        inst.sessions.append(session)
         return inst
 
     monkeypatch.setattr(coeur, "MailClient", fabrique)
@@ -64,6 +67,11 @@ def _tool(name):
     return asyncio.run(_mcp().get_tool(name)).fn
 
 
+def _contenu(nom, mime, octets):
+    from oto.tools.microsoft import AttachmentContent
+    return AttachmentContent(name=nom, content_type=mime, content=octets)
+
+
 def _upstream(status):
     from oto.tools.common.errors import UpstreamHTTPError
     return UpstreamHTTPError(status, {"error": {"message": "nope"}}, service="microsoft")
@@ -86,6 +94,10 @@ def test_le_client_porte_le_jeton_de_l_appelant(client):
     client.search_messages.return_value = []
     _tool("outlook")()
     assert client.jetons == ["AT-sub-1"]
+    # Et la session gardée de la plateforme (`auth/microsoft.graph_session`).
+    from oto_mcp.egress_transport import AdaptateurEpingle
+    (session,) = client.sessions
+    assert isinstance(session.get_adapter("https://graph.microsoft.com"), AdaptateurEpingle)
 
 
 def test_un_compte_sans_outlook_recoit_le_refus_du_porteur(client, monkeypatch):
@@ -154,41 +166,121 @@ def test_get_rend_le_corps_et_les_pieces(client):
                                    "isInline": None}]
 
 
-def test_piece_jointe_par_nom_rendue_pour_l_agent(client, monkeypatch):
+def test_get_garde_les_seuls_fields_demandes(client):
+    """`fields` sur op="get" : le message ouvert réduit à ces clés (vue resserrée ou brut)."""
+    client.get_message.return_value = {**MSG, "body": {"content": "Bonjour Jane"}}
     client.list_attachments.return_value = [{"id": "a1", "name": "f.pdf"}]
-    client.get_attachment.return_value = {
-        "name": "f.pdf", "contentType": "application/pdf",
-        "contentBytes": base64.b64encode(b"%PDF").decode()}
+    out = _tool("outlook")(op="get", message_id="m1", fields=["subject", "from", "body"])
+    assert out == {"subject": "Facture", "from": "Jane <jane@contoso.example>",
+                   "body": "Bonjour Jane"}
+    brut = _tool("outlook")(op="get", message_id="m1", full=True,
+                            fields=["subject", "internetMessageHeaders"])
+    assert brut == {"subject": "Facture", "internetMessageHeaders": ["lourd"]}
+
+
+@pytest.mark.parametrize("op, extra", [("attachment", {"message_id": "m1",
+                                                        "attachment_id": "a1"}),
+                                        ("folders", {})])
+def test_fields_refuse_hors_des_listes_et_de_get(client, op, extra):
+    with pytest.raises(McpError, match="only applies to op='search'/'drafts'/'get'"):
+        _tool("outlook")(op=op, fields=["id"], **extra)
+    assert client.jetons == []
+
+
+@pytest.fixture
+def depots(monkeypatch):
+    """Le dépôt privé du fichier original (`media_store.upload_private`) : chaque dépôt
+    noté, une URL signée factice rendue."""
+    vus = []
+
+    def deposer(prefix, sub, data, mime, filename=None, **kw):
+        vus.append((prefix, sub, data, filename))
+        return f"https://stockage.example/tmp/{prefix}/{filename}?sig=1"
+
+    monkeypatch.setattr("oto_mcp.media_store.upload_private", deposer)
+    return vus
+
+
+def test_piece_jointe_par_nom_rendue_pour_l_agent(client, monkeypatch, depots):
+    client.list_attachments.return_value = [{"id": "a1", "name": "f.pdf"}]
+    client.get_attachment_content.return_value = _contenu("f.pdf", "application/pdf",
+                                                          b"%PDF")
     vus = []
     monkeypatch.setattr("oto_mcp.file_content.render_for_agent",
                         lambda data, nom, mime, **kw: vus.append((data, nom, mime, kw))
                         or {"encoding": "text"})
-    _tool("outlook")(op="attachment", message_id="m1", filename="f.pdf")
-    client.get_attachment.assert_called_once_with("m1", "a1")
+    out = _tool("outlook")(op="attachment", message_id="m1", filename="f.pdf")
+    client.get_attachment_content.assert_called_once_with(
+        "m1", "a1", max_bytes=EXCHANGE_ATTACHMENT_MAX)
     data, nom, mime, kw = vus[0]
     assert (data, nom, mime) == (b"%PDF", "f.pdf", "application/pdf")
     assert kw["prefix"] == "outlook-attachments" and kw["sub"] == "sub-1"
+    # Désignée par son nom, la pièce revient avec la source qui la redésigne PAR SON ID.
+    assert out["source"] == {"kind": "outlook", "message_id": "m1", "attachment_id": "a1"}
 
 
-def test_piece_jointe_image_revient_en_image_sans_url(client, monkeypatch):
-    """#1522 — une image jointe revient en bloc image MCP, sans dépôt ni URL signée
-    (injoignable d'un bac à sable) ; les autres ops gardent leur dict."""
+def test_piece_jointe_texte_en_ligne_porte_aussi_un_lien(client, depots):
+    """Un texte rendu en ligne n'avait aucun lien : il en porte un (`raw_url`)."""
+    client.get_attachment_content.return_value = _contenu("notes.txt", "text/plain",
+                                                          b"bonjour")
+    out = _tool("outlook")(op="attachment", message_id="m1", attachment_id="a1")
+    assert out["encoding"] == "text" and out["content"] == "bonjour"
+    assert out["raw_url"].startswith("https://stockage.example/tmp/outlook-attachments/")
+    assert depots == [("outlook-attachments", "sub-1", b"bonjour", "notes.txt")]
+    assert out["source"]["attachment_id"] == "a1"
+
+
+def test_piece_jointe_image_revient_en_image_avec_lien_et_source(client, depots):
+    """#1522 — une image jointe revient en bloc image MCP ; signal #1486 — avec, dans
+    sa ligne de texte, le lien du fichier original et sa `source`."""
     from _pdf_texte import jpeg_minimal
     from fastmcp.tools.tool import ToolResult
     from mcp.types import ImageContent
 
     jpeg = jpeg_minimal()
-    client.get_attachment.return_value = {
-        "name": "photo.jpg", "contentType": "image/jpeg",
-        "contentBytes": base64.b64encode(jpeg).decode()}
-    monkeypatch.setattr("oto_mcp.media_store.upload_private",
-                        lambda *a, **k: pytest.fail("aucun dépôt attendu"))
+    client.get_attachment_content.return_value = _contenu("photo.jpg", "image/jpeg", jpeg)
     out = _tool("outlook")(op="attachment", message_id="m1", attachment_id="a1")
     assert isinstance(out, ToolResult)
     texte, image = out.content
     assert "photo.jpg" in texte.text
+    assert "https://stockage.example/tmp/outlook-attachments/photo.jpg?sig=1" in texte.text
+    assert '"kind": "outlook"' in texte.text and '"attachment_id": "a1"' in texte.text
     assert isinstance(image, ImageContent) and image.mimeType == "image/jpeg"
     assert base64.b64decode(image.data) == jpeg
+    assert depots and depots[0][2] == jpeg
+
+
+def test_piece_jointe_scannee_revient_en_images_avec_un_lien(client, depots):
+    """Signal #1486 — un PDF scanné (pages JPEG) revient en images ET avec un lien
+    téléchargeable vers le PDF original : l'agent peut le lire et le transmettre."""
+    from _pdf_texte import jpeg_minimal, pdf_scanne
+    from fastmcp.tools.tool import ToolResult
+    from mcp.types import ImageContent
+
+    scan = pdf_scanne([("/DCTDecode", jpeg_minimal())] * 2)
+    client.get_attachment_content.return_value = _contenu("arret.pdf", "application/pdf",
+                                                          scan)
+    out = _tool("outlook")(op="attachment", message_id="m1", attachment_id="a9")
+    assert isinstance(out, ToolResult)
+    texte, *images = out.content
+    assert len(images) == 2 and all(isinstance(i, ImageContent) for i in images)
+    assert "Original file: https://stockage.example/tmp/outlook-attachments/arret.pdf" \
+        in texte.text
+    assert depots == [("outlook-attachments", "sub-1", scan, "arret.pdf")]
+
+
+def test_piece_jointe_scannee_sans_stockage_le_dit(client, monkeypatch):
+    from _pdf_texte import jpeg_minimal, pdf_scanne
+    from oto_mcp import media_store
+
+    def panne(*a, **k):
+        raise media_store.MediaError(500, "upload_failed", "boom")
+
+    monkeypatch.setattr("oto_mcp.media_store.upload_private", panne)
+    client.get_attachment_content.return_value = _contenu(
+        "arret.pdf", "application/pdf", pdf_scanne([("/DCTDecode", jpeg_minimal())]))
+    out = _tool("outlook")(op="attachment", message_id="m1", attachment_id="a9")
+    assert "Original file not stored" in out.content[0].text
 
 
 def test_piece_jointe_ambigue_ou_non_fichier_refusee(client):
@@ -196,10 +288,43 @@ def test_piece_jointe_ambigue_ou_non_fichier_refusee(client):
                                                                         "name": "x"}]
     with pytest.raises(McpError, match="attachment_id"):
         _tool("outlook")(op="attachment", message_id="m1", filename="x")
-    client.get_attachment.return_value = {"name": "Fwd", "@odata.type":
-                                          "#microsoft.graph.itemAttachment"}
-    with pytest.raises(McpError, match="not a file attachment"):
+    from oto.tools.microsoft import UnsupportedAttachment
+
+    client.get_attachment_content.side_effect = UnsupportedAttachment(
+        "a1", "#microsoft.graph.itemAttachment")
+    with pytest.raises(McpError, match="« a1 » is not a file attachment "
+                                       r"\(#microsoft.graph.itemAttachment\)"):
         _tool("outlook")(op="attachment", message_id="m1", attachment_id="a1")
+
+
+def test_piece_jointe_par_nom_insensible_a_la_forme_unicode(client, depots):
+    """Le nom donné en NFC (« é » composé) désigne la pièce que Graph nomme en NFD
+    (« e » + accent combinant) — les deux s'affichent pareil dans le refus."""
+    import unicodedata
+
+    nom = "Devis signé été .pdf"
+    client.list_attachments.return_value = [
+        {"id": "a1", "name": unicodedata.normalize("NFD", nom)}]
+    client.get_attachment_content.return_value = _contenu(nom, "text/plain", b"x")
+    out = _tool("outlook")(op="attachment", message_id="m1",
+                           filename=unicodedata.normalize("NFC", nom))
+    client.get_attachment_content.assert_called_once_with(
+        "m1", "a1", max_bytes=EXCHANGE_ATTACHMENT_MAX)
+    assert out["source"]["attachment_id"] == "a1"
+
+
+def test_piece_jointe_par_nom_casse_et_espaces_si_une_seule():
+    """Casse et espaces autour ne comptent que faute de nom exact, et pour UNE pièce :
+    deux pièces qui ne diffèrent que par la casse restent distinguées par le nom exact,
+    et ambiguës (donc refusées, liste à l'appui) quand aucune n'est donnée exactement."""
+    from oto_mcp.tools._microsoft_graph import named_attachments
+
+    pieces = [{"id": "a1", "name": "Devis.pdf"}, {"id": "a2", "name": "devis.PDF"},
+              {"id": "a3", "name": "Note.txt"}]
+    assert [a["id"] for a in named_attachments(pieces, "devis.PDF")] == ["a2"]
+    assert [a["id"] for a in named_attachments(pieces, " note.TXT ")] == ["a3"]
+    assert [a["id"] for a in named_attachments(pieces, "DEVIS.pdf")] == ["a1", "a2"]
+    assert named_attachments(pieces, "autre.pdf") == []
 
 
 def test_argument_d_une_autre_op_refuse(client):
@@ -606,3 +731,172 @@ def test_un_deplacement_refuse_la_redaction_et_le_draft_id(client, op):
     with pytest.raises(McpError, match="does not use `draft_id`"):
         _tool("outlook_act")(op=op, message_ids=["m1"], draft_id="d1")
     client.move.assert_not_called()
+
+
+# --- boîte partagée ou déléguée (`mailbox`) ---------------------------------------
+#
+# Lire une autre boîte que celle de la personne exige le palier À LA DEMANDE d'Outlook
+# (`Mail.Read.Shared`, `auth/microsoft.SERVICE_ON_DEMAND_TIER`) : vérifié sur le compte
+# désigné, jeton renouvelé UNE fois s'il manque, puis refus avec le lien d'approbation
+# de la carte Outlook. Le `mailbox` va à la lib seulement quand il est donné.
+
+COURRIER = "Mail.ReadWrite Mail.Send User.Read offline_access"
+PARTAGE = COURRIER + " Mail.Read.Shared"
+BOITE = "contact@contoso.example"
+
+
+@pytest.fixture
+def boite(client, monkeypatch):
+    """Le compte désigné (`resolve_account`) et son `meta`, que le renouvellement peut
+    faire évoluer comme `access_token_for` relit `grant.scope` ; les jetons demandés
+    (`renew` compris) et les liens d'approbation construits."""
+    import types
+
+    etat = types.SimpleNamespace(meta={"scopes": COURRIER}, apres_renouvellement=None,
+                                 liens=[])
+
+    def jeton(sub, service, renew=False):
+        assert service == "outlook"
+        if renew and etat.apres_renouvellement is not None:
+            etat.meta = {**etat.meta, "scopes": etat.apres_renouvellement}
+        return "AT-neuf" if renew else "AT-cache"
+
+    def compte(sub, service, account=None):
+        assert service == "outlook"
+        return object(), dict(etat.meta)
+
+    def lien(sub, services, tenant=None, return_app="", connector=None):
+        etat.liens.append((services, tenant, connector))
+        return "https://login.example/adminconsent?x=1"
+
+    monkeypatch.setattr("oto_mcp.auth.microsoft.access_token_for", jeton)
+    monkeypatch.setattr("oto_mcp.auth.microsoft.resolve_account", compte)
+    monkeypatch.setattr("oto_mcp.auth.microsoft.admin_consent_url", lien)
+    etat.client = client
+    return etat
+
+
+def test_lire_une_boite_partagee_passe_la_boite_au_client(boite):
+    boite.meta = {"scopes": PARTAGE}
+    c = boite.client
+    c.search_messages.return_value = [MSG]
+    out = _tool("outlook")(query="facture", mailbox=f" {BOITE} ", limit=5)
+    c.search_messages.assert_called_once_with("facture", folder=None, top=5, unread=None,
+                                              mailbox=BOITE)
+    assert out["count"] == 1 and c.jetons == ["AT-cache"] and boite.liens == []
+    c.list_folders.return_value = []
+    _tool("outlook")(op="folders", mailbox=BOITE)
+    c.list_folders.assert_called_once_with(limit=25, mailbox=BOITE)
+    c.get_message.return_value = {**MSG, "body": {"content": "x"}}
+    c.list_attachments.return_value = [{"id": "a1", "name": "f.pdf"}]
+    out = _tool("outlook")(op="get", message_id="m1", mailbox=BOITE)
+    c.get_message.assert_called_once_with("m1", mailbox=BOITE)
+    c.list_attachments.assert_called_once_with("m1", mailbox=BOITE)
+    assert out["attachments"][0]["id"] == "a1"
+
+
+def test_piece_jointe_d_une_boite_partagee_et_sa_source(boite, depots):
+    boite.meta = {"scopes": PARTAGE}
+    c = boite.client
+    c.list_attachments.return_value = [{"id": "a1", "name": "notes.txt"}]
+    c.get_attachment_content.return_value = _contenu("notes.txt", "text/plain", b"bonjour")
+    out = _tool("outlook")(op="attachment", message_id="m1", filename="notes.txt",
+                           mailbox=BOITE)
+    c.list_attachments.assert_called_once_with("m1", mailbox=BOITE)
+    c.get_attachment_content.assert_called_once_with(
+        "m1", "a1", max_bytes=EXCHANGE_ATTACHMENT_MAX, mailbox=BOITE)
+    # La source redésigne la pièce DANS cette boîte : sans elle, le dépôt relirait la
+    # boîte de la personne.
+    assert out["source"] == {"kind": "outlook", "message_id": "m1",
+                             "attachment_id": "a1", "mailbox": BOITE}
+
+
+def test_sans_palier_un_renouvellement_puis_refus_avec_le_lien(boite):
+    boite.meta = {"scopes": COURRIER, "tenant": "contoso.onmicrosoft.com"}
+    with pytest.raises(McpError) as e:
+        _tool("outlook")(mailbox=BOITE)
+    assert "Reading a shared or delegated mailbox requires your Microsoft admin's " \
+           "approval" in str(e.value)
+    assert "Mail.Read.Shared" in str(e.value)
+    assert "https://login.example/adminconsent?x=1" in str(e.value)
+    assert boite.liens == [(("outlook",), "contoso.onmicrosoft.com", "outlook")]
+    assert boite.client.jetons == ["AT-neuf"], "UN renouvellement forcé avant de refuser"
+    boite.client.search_messages.assert_not_called()
+
+
+def test_une_approbation_donnee_depuis_est_vue_au_renouvellement(boite):
+    boite.apres_renouvellement = PARTAGE
+    boite.client.list_folders.return_value = []
+    _tool("outlook")(op="folders", mailbox=BOITE)
+    boite.client.list_folders.assert_called_once_with(limit=25, mailbox=BOITE)
+    assert boite.client.jetons == ["AT-neuf"] and boite.liens == []
+
+
+def _refus_de_boite(status, code):
+    from oto.tools.common.errors import UpstreamHTTPError
+    from oto.tools.microsoft import MailboxAccessError
+
+    return MailboxAccessError(BOITE, UpstreamHTTPError(
+        status, {"error": {"code": code, "message": "nope"}}, service="microsoft"))
+
+
+def test_une_boite_refusee_est_nommee_jamais_la_sienne_a_la_place(boite):
+    boite.meta = {"scopes": PARTAGE}
+    c = boite.client
+    c.get_message.side_effect = _refus_de_boite(404, "ErrorItemNotFound")
+    with pytest.raises(McpError, match=f"No access to mailbox {BOITE}"):
+        _tool("outlook")(op="get", message_id="m1", mailbox=BOITE)
+    assert c.jetons == ["AT-cache"], "un 404 ne renouvelle pas"
+    # Un 403 alors que le coffre connaît le palier : jeton d'avant l'approbation,
+    # renouvelé UNE fois, puis refus nommé.
+    c.get_message.reset_mock()
+    c.jetons[:] = []
+    c.get_message.side_effect = _refus_de_boite(403, "ErrorAccessDenied")
+    with pytest.raises(McpError, match=f"No access to mailbox {BOITE}.*HTTP 403"):
+        _tool("outlook")(op="get", message_id="m1", mailbox=BOITE)
+    assert c.jetons == ["AT-cache", "AT-neuf"] and c.get_message.call_count == 2
+    assert all(call.kwargs == {"mailbox": BOITE} for call in c.get_message.call_args_list)
+
+
+def test_piece_jointe_403_renouvele_une_fois_puis_lue(boite, depots):
+    boite.meta = {"scopes": PARTAGE}
+    c = boite.client
+    c.get_attachment_content.side_effect = [
+        _refus_de_boite(403, "ErrorAccessDenied"),
+        _contenu("notes.txt", "text/plain", b"bonjour")]
+    out = _tool("outlook")(op="attachment", message_id="m1", attachment_id="a1",
+                           mailbox=BOITE)
+    assert out["content"] == "bonjour" and c.jetons == ["AT-cache", "AT-neuf"]
+
+
+@pytest.mark.parametrize("op, extra", [("drafts", {}),
+                                       ("draft", {"body": "x", "to": ["m@f.example"]})])
+def test_les_brouillons_refusent_une_autre_boite(boite, op, extra):
+    with pytest.raises(McpError, match="person's own mailbox only"):
+        _tool("outlook")(op=op, mailbox=BOITE, **extra)
+    assert boite.client.jetons == []
+    boite.client.create_draft.assert_not_called()
+
+
+def test_une_boite_vide_est_refusee(boite):
+    with pytest.raises(McpError, match="`mailbox` is empty"):
+        _tool("outlook")(mailbox="  ")
+    assert boite.client.jetons == []
+
+
+def test_sans_boite_rien_ne_change(boite):
+    """La boîte de la personne : ni palier lu, ni `mailbox` passé à la lib."""
+    boite.client.search_messages.return_value = []
+    _tool("outlook")()
+    boite.client.search_messages.assert_called_once_with(None, folder=None, top=25,
+                                                         unread=None)
+    assert boite.client.jetons == ["AT-cache"] and boite.liens == []
+
+
+def test_la_description_dit_la_boite_partagee():
+    outil = asyncio.run(_mcp().get_tool("outlook"))
+    assert "shared or delegated mailbox" in outil.description
+    assert "shared or delegated mailbox" in \
+        outil.parameters["properties"]["mailbox"]["description"]
+    act = asyncio.run(_mcp().get_tool("outlook_act"))
+    assert "mailbox" not in act.parameters["properties"], "écrire reste sur sa boîte"

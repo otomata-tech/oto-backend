@@ -25,11 +25,28 @@ code, et le rattrapage est le filet.
 Rien ne peut mentir entre-temps : le classement lit `COALESCE(colonne, expression)`,
 donc une ligne non remplie se classe exactement comme avant. **Aucun silence n'est
 possible**, ce qui est la propriété qui a fait préférer cette forme à une bascule.
+
+## Pourquoi une source à jour est revue de moins en moins souvent
+
+Trouver les `NULL` n'est pas gratuit : la colonne n'a aucun index (`db/search.py`,
+`rank_column_ddl`, et c'est voulu — l'écriture la touche deux fois par ligne, un index
+lui retirerait ses mises à jour HOT). Quand moins de `_BATCH` lignes manquent, la
+tranche lit donc la table ENTIÈRE pour ne rien trouver. Mesuré en production : sur la
+table des lignes de tableau (plus de 750 000 lignes, 1,2 Go), un parcours complet toutes
+les ~17 s, soit l'essentiel des lectures de la base, pendant des jours où la
+réconciliation n'a rempli AUCUNE ligne — le maintien à l'écriture suffisait.
+
+Donc chaque source a sa cadence : un tour vide double son attente, jusqu'à
+`_PLAFOND_S` ; un tour qui remplit la ramène à `_POLL_S`. Une base neuve ou une colonne
+fraîchement ajoutée se remplit au rythme d'avant ; une base à jour paie un parcours par
+source tous les quarts d'heure. Le `COALESCE` couvre l'intervalle, sans rang faux.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from typing import Iterable, Optional
 
 from starlette.concurrency import run_in_threadpool
 
@@ -45,16 +62,29 @@ _POLL_S = 15
 # ligne. 43 782 lignes se rattrapent en une quinzaine de minutes à ce rythme, sans
 # que personne ne s'en aperçoive.
 _BATCH = 500
+# Attente maximale d'une source dont les tours reviennent vides (cf. docstring) : la
+# réconciliation reste vivante, sans relire une grande table toutes les 15 s.
+_PLAFOND_S = 15 * 60
 
 
-def _backfill_round() -> dict:
+def prochaine_attente(attente: float, remplies: int) -> float:
+    """L'attente avant le prochain tour d'une source : `_POLL_S` dès qu'elle a rempli
+    une ligne, sinon le double de l'actuelle, borné à `_PLAFOND_S`. Pure."""
+    if remplies:
+        return _POLL_S
+    return min(max(attente, _POLL_S) * 2, _PLAFOND_S)
+
+
+def _backfill_round(tables: Optional[Iterable[str]] = None) -> dict:
     """Un tour SYNC (threadpool) : une tranche par source qui en a besoin.
 
     Une source par tour plutôt que tout d'un coup : deux transactions courtes valent
     mieux qu'une longue, et une source en erreur n'empêche pas les autres d'avancer.
+    `tables` restreint le tour aux sources échues (défaut : toutes) ; le tour lui-même
+    ne garde aucun état — la cadence vit dans la boucle.
     """
     faits: dict = {}
-    for table in _search.RANKED_SOURCES:
+    for table in (_search.RANKED_SOURCES if tables is None else tables):
         try:
             with _connect() as conn:
                 cur = conn.execute(_search.rank_backfill_sql(table, _BATCH))
@@ -73,13 +103,23 @@ async def run_rank_backfill_loop(interval: int = _POLL_S) -> None:
     Séparée du worker d'extraction et de celui des embeddings, pour la raison qui vaut
     pour les trois : des domaines de panne disjoints. Celle-ci ne dépend d'aucun
     service tiers — elle ne fait que du SQL — donc rien ne doit pouvoir la taire."""
-    logger.info("rank_backfill: démarré (poll %ss, tranche %s).", interval, _BATCH)
+    logger.info("rank_backfill: démarré (poll %ss, plafond %ss, tranche %s).",
+                interval, _PLAFOND_S, _BATCH)
+    attente: dict[str, float] = {}
+    echeance: dict[str, float] = {}
     while True:
-        try:
-            faits = await run_in_threadpool(_backfill_round)
-            if faits:
-                logger.info("rank_backfill: %s",
-                            ", ".join(f"{t}+{n}" for t, n in faits.items()))
-        except Exception as e:  # noqa: BLE001 — un tour raté ne tue pas la boucle
-            logger.warning("rank_backfill: tour en échec : %s", e)
+        maintenant = time.monotonic()
+        dues = [t for t in _search.RANKED_SOURCES if echeance.get(t, 0) <= maintenant]
+        if dues:
+            try:
+                faits = await run_in_threadpool(_backfill_round, dues)
+                if faits:
+                    logger.info("rank_backfill: %s",
+                                ", ".join(f"{t}+{n}" for t, n in faits.items()))
+                fin = time.monotonic()
+                for t in dues:
+                    attente[t] = prochaine_attente(attente.get(t, interval), faits.get(t, 0))
+                    echeance[t] = fin + attente[t]
+            except Exception as e:  # noqa: BLE001 — un tour raté ne tue pas la boucle
+                logger.warning("rank_backfill: tour en échec : %s", e)
         await asyncio.sleep(interval)

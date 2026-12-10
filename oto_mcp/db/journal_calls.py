@@ -98,7 +98,9 @@ def call_filter_clauses(
         clauses.append("l.ok = FALSE")
     if since_days is not None:
         clauses.append("l.created_at >= NOW() - make_interval(days => %s)")
-        params.append(int(since_days))
+        # Écrêté à [1, 365] comme les agrégats de `usage` : au-delà d'un int4,
+        # `make_interval` n'existe pas ; au-delà du calendrier, le cast lève — deux 500.
+        params.append(max(1, min(int(since_days), 365)))
     if run_id:
         clauses.append("l.run_id = %s")
         params.append(run_id)
@@ -112,48 +114,6 @@ def call_filter_clauses(
         clauses.append("l.error ILIKE %s")
         params.append(f"%{error_contains}%")
     return clauses, params
-
-
-def count_org_mcp_calls(org_id: int, *, since: datetime) -> int:
-    """Appels d'OUTIL D'AGENT émis sous `org_id` depuis `since`. Le compteur d'usage.
-
-    Deux choix qui font tout, et qu'il ne faut pas défaire :
-
-    - **`kind = 'mcp'`** : on compte ce qu'un agent exécute, pas la navigation dans le
-      tableau de bord (`kind='rest'`) ni les handshakes (`'protocol'`). Les deux
-      volumes n'ont rien à voir — mélangés, le compteur mesurerait surtout le fait
-      d'avoir un onglet ouvert.
-    - **`l.org_id`**, le rattachement RÉEL posé par le seam `current_org` au moment de
-      l'appel. Jamais un préfixe de nom d'outil : un raccourci de ce genre a déjà
-      produit un faux résultat (les noms d'outils ne portent pas l'org, et un tenant
-      peut même les voir préfixés autrement, cf. `tool_alias`).
-
-    ⚠️ Plancher connu, hérité du scope d'org (cf. l'en-tête de ce module) : un appel
-    d'un run de l'org résolu sous une AUTRE org n'est pas compté ici. Le compteur
-    sous-estime donc plutôt qu'il ne surestime — ce qui est le bon sens de l'erreur
-    pour un chiffre montré à quelqu'un, et l'écart se mesure avec
-    `count_calls_of_org_runs_elsewhere`.
-
-    `since` OBLIGATOIRE, même raison que ci-dessous : le coût est linéaire en fenêtre.
-
-    **Lu sur les totaux par jour** (`journal_jour.source`, `kind='mcp'`, filtre
-    `org_id`) : les jours clos consolidés, plus le journal direct pour le reste (la
-    veille avant la maintenance, le jour courant). Le compte direct d'un mois relisait
-    au heap toutes les lignes du mois de l'org, REST du tableau de bord comprises —
-    jusqu'au `statement_timeout` de la fiche d'org, qui l'appelle à chaque vue. Un jour
-    clos manquant au registre lève `journal_jour.AgregatIncomplet`.
-    """
-    # Import différé : `journal_jour` importe ce module à son import.
-    from . import journal_jour
-    objet = "usage inclus d'une org"
-    with lecture_d_agregat(objet) as conn:
-        src, params = journal_jour.source(
-            conn, objet, kinds=("mcp",), mesures=("appels",),
-            filtres={"org_id": int(org_id)}, depuis=since)
-        row = conn.execute(
-            f"SELECT COALESCE(sum(s.appels), 0)::bigint AS n FROM ({src}) s",
-            params).fetchone()
-    return int(row["n"]) if row else 0
 
 
 def count_calls_of_org_runs_elsewhere(org_id: int, *, since: datetime,

@@ -3,7 +3,7 @@ en récupérer les OCTETS côté serveur (oto-backend#60).
 
 Un agent MCP n'a pas de système de fichiers : il ne peut pas désigner un PDF par un
 chemin disque. Ce module résout une **référence typée** vers le contenu binaire d'un
-fichier qu'oto sait atteindre — pièce Gmail, fichier Drive, URL, fichier d'un projet,
+fichier qu'oto sait atteindre — pièce Gmail ou Outlook, fichier Drive, URL, fichier d'un projet,
 fichier déposé en transit par un outil —
 pour qu'un tool (upload Pennylane, etc.) l'ingère sans passer par le disque.
 
@@ -86,6 +86,45 @@ def _from_gmail(src: dict) -> ResolvedFile:
                         att.get("mimeType") or "application/octet-stream")
 
 
+def _from_outlook(src: dict, max_bytes: int) -> ResolvedFile:
+    """Une pièce jointe d'un message Outlook (`outlook`, service du porteur `microsoft`),
+    désignée comme `outlook(op="attachment")` la désigne : `message_id` et
+    `attachment_id` OU `filename`. Le lecteur est celui de l'outil
+    (`_microsoft_graph.attachment`, mêmes refus) ; la taille déclarée par Graph est
+    jugée AVANT de lire le contenu, lu ensuite en flux et coupé au plafond. Le compte est celui de l'appel (`_account=`, épingle,
+    défaut) ; `account` en désigne un autre — la boîte d'un compte, la bibliothèque
+    SharePoint d'un autre. `mailbox` : la boîte partagée ou déléguée où la pièce a été lue
+    (`outlook(op="attachment", mailbox=…)` la met dans sa source), relue sous le même
+    palier (`_microsoft_graph.read_mailbox`) — sans elle, la pièce serait cherchée dans
+    la boîte de la personne. Nom et type : ceux que Graph sert."""
+    mid, aid, nom = src.get("message_id"), src.get("attachment_id"), src.get("filename")
+    compte, boite = src.get("account"), src.get("mailbox")
+    if not mid or (not aid) == (not nom):
+        raise FileSourceError(
+            "source outlook : `message_id` et `attachment_id` OU `filename` requis "
+            "(rendus par outlook op=get).")
+    if compte is not None and (not isinstance(compte, str) or not compte.strip()):
+        raise FileSourceError("source outlook : `account` est l'adresse d'un compte "
+                              "Microsoft lié.")
+    if boite is not None and (not isinstance(boite, str) or not boite.strip()):
+        raise FileSourceError("source outlook : `mailbox` est l'adresse de la boîte "
+                              "partagée ou déléguée où la pièce a été lue.")
+    boite = boite.strip() if boite is not None else None
+    from .mcp_errors import McpError
+    from .tools import _microsoft_graph as graph
+    try:
+        piece, data = graph.read_mailbox(
+            lambda client: graph.attachment(client, str(mid),
+                                            attachment_id=str(aid) if aid else None,
+                                            filename=str(nom) if nom else None,
+                                            max_bytes=max_bytes, mailbox=boite),
+            boite, account=compte or None)
+    except McpError as e:
+        raise FileSourceError(f"source outlook : {e.error.message}") from None
+    return ResolvedFile(data, os.path.basename(piece.get("name") or "") or str(nom or aid),
+                        piece.get("contentType") or "application/octet-stream")
+
+
 def _assert_public_host(host: str) -> None:
     """Anti-SSRF : refuse une cible qui résout vers une adresse non publique
     (boucle locale, privée, lien-local — dont les métadonnées cloud
@@ -102,7 +141,7 @@ def _assert_public_host(host: str) -> None:
     hote = f"[{host}]" if ":" in host else host
     try:
         egress.check_url(f"http://{hote}/", connector="source url", field="url",
-                         exceptions_declarees=False)
+                         titulaire=egress.AGENT)
     except egress.EgressRefused as e:
         raise FileSourceError(str(e)) from None
 
@@ -123,7 +162,7 @@ def _check_url(url: str) -> None:
 def _reste(deadline: Optional[float]) -> Optional[float]:
     """Seconds left before `deadline` (monotonic), or None without a deadline.
 
-    Refuses once it is past: the per-phase timeout of httpx bounds each read, not
+    Refuses once it is past: the per-socket timeout bounds each read, not
     the whole download — a server that drips one byte per read would otherwise
     hold a threadpool thread for as long as it likes (same class as the freeze
     of 21/09)."""
@@ -167,15 +206,27 @@ def _from_url(src: dict, max_bytes: int, follow_redirects: bool = False,
         explicite = os.path.basename(explicite.strip())
     from urllib.parse import unquote, urljoin, urlsplit
 
-    import httpx
+    import requests
+
+    from . import egress, egress_transport
     # Redirections DÉSACTIVÉES par défaut : un 3xx pourrait pointer une IP interne.
     # Opt-in (`follow_redirects`) : suivies à la main, chaque saut re-vérifié, jamais
-    # de https vers http.
-    with httpx.Client(follow_redirects=False, timeout=60.0) as c:
+    # de https vers http. La session est ÉPINGLÉE (`egress_transport`) : la garde
+    # décide à la connexion, sur les adresses mêmes que la socket joint — une
+    # résolution qui change après `_check_url` (DNS rebinding) est refusée là.
+    with egress_transport.session(connector="source url", field="url",
+                                  titulaire=egress.AGENT) as c:
         for _ in range(MAX_REDIRECTS + 1):
             reste = _reste(deadline)
-            with c.stream("GET", url,
-                          timeout=60.0 if reste is None else min(60.0, reste)) as r:
+            try:
+                r = c.get(url, stream=True, allow_redirects=False,
+                          timeout=60.0 if reste is None else min(60.0, reste))
+            except egress.EgressRefused as e:
+                raise FileSourceError(str(e)) from None
+            except requests.RequestException as e:
+                raise FileSourceError(
+                    f"source url: the URL could not be read ({type(e).__name__}).") from None
+            with r:
                 if 300 <= r.status_code < 400:
                     if not follow_redirects:
                         raise FileSourceError(
@@ -194,14 +245,18 @@ def _from_url(src: dict, max_bytes: int, follow_redirects: bool = False,
                 declared = r.headers.get("content-length")
                 if declared and int(declared) > max_bytes:
                     raise FileSourceError(
-                        f"fichier distant trop volumineux ({declared} > {max_bytes} octets).")
+                        f"source url: remote file too large ({declared} > {max_bytes} bytes).")
                 chunks, total = [], 0
-                for chunk in r.iter_bytes():
-                    _reste(deadline)
-                    total += len(chunk)
-                    if total > max_bytes:
-                        raise FileSourceError(f"fichier distant > {max_bytes} octets.")
-                    chunks.append(chunk)
+                try:
+                    for chunk in r.iter_content(chunk_size=65536):
+                        _reste(deadline)
+                        total += len(chunk)
+                        if total > max_bytes:
+                            raise FileSourceError(f"source url: remote file > {max_bytes} bytes.")
+                        chunks.append(chunk)
+                except requests.RequestException as e:
+                    raise FileSourceError(
+                        f"source url: the download was cut ({type(e).__name__}).") from None
                 data = b"".join(chunks)
                 mime = (r.headers.get("content-type")
                         or "application/octet-stream").split(";")[0].strip()
@@ -451,7 +506,8 @@ _RESOLVERS = {"drive": _from_drive, "gmail": _from_gmail}
 # Les résolveurs qui bornent la taille EUX-MÊMES, avant de matérialiser les octets.
 _RESOLVERS_BORNES = {"url": _from_url, "project_file": _from_project_file,
                      "api": _from_api, "content": _from_content,
-                     "unipile": _from_unipile, "transit": _from_transit}
+                     "unipile": _from_unipile, "transit": _from_transit,
+                     "outlook": _from_outlook}
 
 
 #: Les `kind` renommés, refusés en nommant le nouveau — aucun alias : le connecteur
@@ -466,10 +522,13 @@ def resolve(source: Any, *, max_bytes: int = DEFAULT_MAX_BYTES,
             deadline: Optional[float] = None) -> ResolvedFile:
     """Résout une référence de fichier côté oto vers ses octets + métadonnées.
 
-    `source` = dict `{"kind": "drive"|"gmail"|"url"|"project_file"|"api"|"content"|
-    "unipile"|"transit", …}` :
+    `source` = dict `{"kind": "drive"|"gmail"|"outlook"|"url"|"project_file"|"api"|
+    "content"|"unipile"|"transit", …}` :
       - drive        : `{file_id, account?}`
       - gmail        : `{message_id, filename, index?, account?}`
+      - outlook      : `{message_id, attachment_id | filename, account?, mailbox?}`
+                       (pièce jointe Outlook, ids d'`outlook op=get` ; `mailbox` : boîte
+                       partagée ou déléguée ; taille jugée avant lecture)
       - url          : `{url, filename?}` (http/https, redirections refusées ; nom :
                        `filename`, sinon `Content-Disposition`, sinon le chemin)
       - project_file : `{project_id, file_id}` (ids d'`oto_project_files op=list`)
@@ -494,8 +553,8 @@ def resolve(source: Any, *, max_bytes: int = DEFAULT_MAX_BYTES,
         fn = _RESOLVERS.get(kind)
         if fn is None:
             raise FileSourceError(
-                f"source `kind`={kind!r} inconnu (attendu : drive, gmail, url, project_file, "
-                f"api, content, unipile, transit).{_KINDS_RENOMMES.get(kind, '')}")
+                f"source `kind`={kind!r} inconnu (attendu : drive, gmail, outlook, url, "
+                f"project_file, api, content, unipile, transit).{_KINDS_RENOMMES.get(kind, '')}")
         try:
             rf = fn(source)
         except FileSourceError:

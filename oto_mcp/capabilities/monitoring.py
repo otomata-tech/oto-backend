@@ -97,11 +97,13 @@ class RateLimitTopRow(BaseModel):
     """Une clé HACHÉE que `enforce` refuse ou refuserait, un jour donné (#1232)."""
     jour: date                    # jour UTC
     env: str                      # `production` | `canari` | `inconnu`
-    limiteur: str                 # debit | platform_rate | corps | outil | sql | session | credits
+    limiteur: str                 # debit | platform_rate | corps | outil | sql | session | credits | spend_blocks
     # debit : la classe du seau ; platform_rate : le connecteur ; bornes du processus
     # (`bornes_processus`) : corps → defaut|upload, outil → l'outil, sql → la fonction
     # appelante, session → mcp ; credits (budget d'unités, des SIGNAUX : `refus` y
     # compte les signaux) → unpriced:<connector>.<function> | unreported:<outil>
+    # spend_blocks (lectures manquées de la liste des blocages de dépense) →
+    # relecture_illisible | jamais_lue
     classe: str
     cle: str                      # empreinte (sha256 tronqué) ; `*` = clés au-delà de la borne
     rang: int                     # 1 = la clé la plus refusée du (jour, env, limiteur)
@@ -153,6 +155,14 @@ class CallsInput(BaseModel):
     @classmethod
     def _cap_limit(cls, v):
         return cap_limit(v, db.CALLS_LIMITE_MAX)
+
+    # Écrêté à [1, 365] comme les agrégats du store, AVANT le plancher (`_horizon`) :
+    # `timedelta(days=…)` y déborde dès un million de jours, et la phrase du plancher
+    # doit dire la fenêtre réellement lue.
+    @field_validator("days")
+    @classmethod
+    def _cap_days(cls, v):
+        return None if v is None else max(1, min(int(v), 365))
 
 
 class CallInput(BaseModel):
@@ -604,6 +614,10 @@ CAPABILITIES += [
             "and per name (`lignes`). Such a row resolves nothing: an installation that "
             "mounts no tool, a key nobody reads. Every table is listed, an empty one "
             "included, so a zero reads as checked; `total` = 0 is the healthy state. "
+            "An OLD name of a renamed connector carries `renomme_en` (the new name): "
+            "its rows are leftovers of a copy under the new name, not keys whose "
+            "owners must be warned, counted apart in `total_renommes`, never in "
+            "`total`. "
             "Read only: nothing is moved or deleted here. / journal_archive (no "
             "filter): is the daily cold archive of the call journal running? Returns "
             "`last_success_at`, `last_failure_at`, `last_failure_detail` and `etat` "

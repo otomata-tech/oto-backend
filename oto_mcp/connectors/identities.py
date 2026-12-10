@@ -865,9 +865,12 @@ def _register_google_services() -> None:
         if con.credential_of != "google":
             continue
         # `_s` captured by value: without the argument default, the six backends
-        # would close over the same loop variable (hence over the last service).
+        # would close over the same loop variable (hence over the last service). A
+        # described connector that borrows a card (`google_service`) offers the accounts
+        # that authorized THAT card: its calls take its consent.
         _LISTERS[con.name] = (
-            lambda sub, scope="member", _s=con.name: _google_list(sub, service=_s))
+            lambda sub, scope="member", _s=con.google_service or con.name:
+            _google_list(sub, service=_s))
         _SELECTORS[con.name] = _google_select
 
 

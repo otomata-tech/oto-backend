@@ -69,6 +69,18 @@ def get_run_messages(run_id: str, after_seq: int = 0, limit: int = 200,
     return [dict(r) for r in rows]
 
 
+def derniers_bruts(run_id: str, role: str, limit: int = 20) -> list:
+    """Les segments provider des `limit` derniers tours `role` d'un run, du plus récent au
+    plus ancien — pour retrouver l'appel auquel répond un résultat d'outil."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT provider_raw FROM run_messages WHERE run_id = %s AND role = %s "
+            "AND provider_raw IS NOT NULL ORDER BY seq DESC LIMIT %s",
+            (run_id, role, max(1, int(limit))),
+        ).fetchall()
+    return [r["provider_raw"] for r in rows]
+
+
 def get_run_head(run_id: str) -> Optional[dict]:
     """`{sub, org_id, started_at}` du run — la base de l'autz du fil (le fil hérite
     des droits de SON run, aucun modèle de droits nouveau).

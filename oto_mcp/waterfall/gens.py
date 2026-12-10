@@ -6,9 +6,9 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from .etape import Step
-from .fournisseurs import (_APIFY_EMPLOYEES_TIMEOUT_S, _LEMLIST_EXCLUDES, _apify_items,
-                           _lemlist_lead)
+from .etape import Collect, Step
+from .fournisseurs import (_APIFY_EMPLOYEES_TIMEOUT_S, _LEMLIST_EXCLUDES, PIPECORN_POLL,
+                           _apify_items, _lemlist_lead)
 from .valeurs import _get, _norm_name, _person_key, _pick, _refused
 
 def _matches_roles(title, roles) -> bool:
@@ -229,6 +229,43 @@ def _employees(res, inputs):
     return _people_find(rows, inputs)
 
 
+#: Every seniority Pipecorn knows: its search needs one people filter at least, and a
+#: cascade asked for no role wants everyone (decision-makers ranked first by `_people_find`).
+_PIPECORN_EVERY_SENIORITY = ["100", "110", "120", "130", "200", "210", "220", "300", "310", "320"]
+
+
+def _pipecorn_args(i: dict) -> dict:
+    """Pipecorn's people database, the company by its LinkedIn page, the roles asked as its
+    title filter (else every seniority). Its search is free: under `qualify`, the pool's
+    size; otherwise twice `limit`, within what the shared key extracts at most."""
+    from ..tools.pipecorn_searches import SHARED_LIMIT_MAX
+    args = {"op": "people", "company_linkedin_url": i["company_linkedin_url"],
+            "limit": SHARED_LIMIT_MAX if i.get("_pool") else min(SHARED_LIMIT_MAX, i["limit"] * 2)}
+    if i.get("roles"):
+        args["job_titles"] = list(i["roles"])
+    else:
+        args["seniority_levels"] = list(_PIPECORN_EVERY_SENIORITY)
+    return args
+
+
+def _pipecorn_people(res, inputs):
+    """The people a finished search found — already AT the company asked (the search is
+    scoped to its page) and matching the roles (Pipecorn's own title filter, not matched
+    again here: lemlist's lesson, a stricter match drops « Head of Enterprise Sales »)."""
+    if not isinstance(res, dict) or not res.get("done"):
+        return None
+    rows = [{"full_name": p.get("full_name"), "title": p.get("title"),
+             "linkedin_url": p.get("linkedin_url"), "location": p.get("location")}
+            for p in res.get("people") or [] if isinstance(p, dict)]
+    return _people_find(rows, {**inputs, "roles": None})
+
+
+def _pipecorn_opened() -> bool:
+    """The instance opened the people searches on its shared key (`platform.ops`)."""
+    from ..tools import pipecorn_shared
+    return pipecorn_shared.served("pipecorn", "people")
+
+
 _LINKEDIN_RESULT = re.compile(r"^\s*(?P<name>[^|\-–—]+?)\s*[-–—]\s*(?P<rest>.+?)(?:\s*\|\s*LinkedIn.*)?$")
 
 
@@ -299,6 +336,28 @@ def _merge_organic(results: list) -> dict:
 
 
 PEOPLE_STEPS: tuple[Step, ...] = (
+    # First: Pipecorn's people database spends no credit, names people fully, at the
+    # company's page. A search draws on the key's extraction limits: `quota_only`, like
+    # lemlist's database below — first on the caller's own key, behind their own keys on a
+    # shared one (`ordre._plan`). Asynchronous: submitted, then read for its own wait;
+    # still running, the cascade goes on (`falls_through`). On a shared key only where the
+    # instance opens it (`tools/pipecorn_shared.py`).
+    Step("pipecorn", "pipecorn", (("company_linkedin_url",),),
+         _pipecorn_args, _pipecorn_people,
+         "free search (no Pipecorn credits; draws on the key's plan)",
+         needs="company_linkedin_url (the company's LinkedIn page — waterfall_company returns it)",
+         label="Pipecorn people database",
+         collect=Collect(
+             "pipecorn",
+             lambda submitted: ({"op": "people_result", "search_id": submitted["search_id"]}
+                                if isinstance(submitted, dict) and submitted.get("search_id")
+                                else None),
+             lambda res: isinstance(res, dict) and bool(res.get("done"))),
+         poll=PIPECORN_POLL, falls_through=True, quota_only=True,
+         own_key_only=True, shared_serves=_pipecorn_opened,
+         explains=(
+             "Pipecorn's people database — full names, current titles and LinkedIn URLs of "
+             "the people at the company's LinkedIn page; spends no credits.")),
     Step("apollo", "apollo_search_people", (("domain",),),
          lambda i: {k: v for k, v in {
              "domains": [i["domain"]], "titles": i.get("roles"),

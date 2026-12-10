@@ -14,8 +14,11 @@ from ..access import PORTEURS_A_SERVICES
 
 
 def services_du_porteur(porteur: str) -> list[str]:
-    """The services that borrow `porteur`'s account (`credential_of`), in name order."""
-    return sorted(c.name for c in providers.REGISTRY.values() if c.credential_of == porteur)
+    """The services that borrow `porteur`'s account (`credential_of`), in name order. A
+    described connector that borrows a service's card (`google_service`) is not one: it
+    has no consent of its own, a loan of its card lends it."""
+    return sorted(c.name for c in providers.REGISTRY.values()
+                  if c.credential_of == porteur and not c.google_service)
 
 
 def services_autorises(porteur: str, meta: dict) -> list[str]:

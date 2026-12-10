@@ -29,7 +29,7 @@ hors pool, en autocommit, tenu le temps d'UN tour** (`tour`). Chaque choix compt
 - `try` : le second processus n'attend pas, il SAUTE le tour. Le travail ne lui échappe
   pas : au tour suivant, celui qui tient la boucle l'aura fait, ou la boucle sera libre.
 
-**Clé** : la forme à deux entiers de PostgreSQL, comme `billing_reservation` et
+**Clé** : la forme à deux entiers de PostgreSQL, comme
 `runner_fleets` — le premier isole la FAMILLE (`_FAMILLE`, propre aux boucles), le second
 est un hachage FIGÉ du nom de la boucle (`crc32`, stable d'un processus et d'une version
 à l'autre, contrairement à `hash()`). Les verrous à un seul entier (`init_db`,
@@ -56,7 +56,7 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 # Famille de verrous propre aux boucles de fond (premier entier de la clé). Même
-# convention que `_VERROU_CAMPAGNE` (0x0704_0C41) et `_VERROU_ECHEANCE` (0x0B11_0043).
+# convention que `_VERROU_CAMPAGNE` (0x0704_0C41).
 _FAMILLE = 0x0704_0B0C   # « oto boucle »
 
 # Les boucles dont CE processus a déjà dit qu'un autre les tient : on le dit en INFO au

@@ -79,7 +79,6 @@ def _console_de_la_table() -> set[tuple[str, str]]:
 def test_le_document_admin_decrit_toute_la_console_de_la_table_figee(monkeypatch):
     """Complet contre la table figée des routes : pas « quelques-unes », pas « celles
     d'un consommateur » (décision du 09/10/2026)."""
-    monkeypatch.setenv("OTO_BILLING_ENABLED", "1")
     doc = openapi.build(_routes_vivantes(), admin=True)
     attendu = _console_de_la_table()
     assert len(attendu) >= 90, "la table figée a perdu sa console ?"
@@ -91,7 +90,6 @@ def test_le_document_admin_decrit_toute_la_console_de_la_table_figee(monkeypatch
 def test_le_document_admin_porte_toutes_les_operations_admin_et_elles_seules(monkeypatch):
     """Complet sans liste : chaque binding `/api/admin/*` d'une capacité exposée y est, et
     rien d'autre n'y entre."""
-    monkeypatch.setenv("OTO_BILLING_ENABLED", "1")
     doc = openapi.build(admin=True)
     attendues = {(m, p) for m, p in _bindings_exposes() if p.startswith(_ADMIN)}
     assert attendues and attendues <= _operations(doc)
@@ -107,7 +105,6 @@ def test_le_document_public_ne_porte_aucune_operation_admin_drapeau_omis_ou_faux
 def test_le_document_public_est_le_meme_avec_ou_sans_drapeau(monkeypatch):
     """Séparer l'administration n'a pas touché le document public : `build()` et
     `build(admin=False)` rendent le même texte, à l'octet."""
-    monkeypatch.setenv("OTO_BILLING_ENABLED", "1")
     routes = _routes_vivantes()
     sans = json.dumps(openapi.build(routes), sort_keys=True)
     faux = json.dumps(openapi.build(routes, admin=False), sort_keys=True)
@@ -115,7 +112,6 @@ def test_le_document_public_est_le_meme_avec_ou_sans_drapeau(monkeypatch):
 
 
 def test_les_deux_documents_se_partagent_le_prefixe_jamais_un_chemin(monkeypatch):
-    monkeypatch.setenv("OTO_BILLING_ENABLED", "1")
     routes = _routes_vivantes()
     public, admin = openapi.build(routes), openapi.build(routes, admin=True)
     assert not [p for p in public["paths"] if p.startswith(_ADMIN)]
@@ -135,7 +131,6 @@ def test_le_document_servi_egale_celui_que_la_ci_derive(monkeypatch):
     """Le handler ne voit pas la table de routes ; la CI dérive de `server.routes_rest`.
     Égaux tant qu'aucune route d'admin n'est écrite à la main — si l'une l'était, elle
     manquerait au document servi, et ce banc rougit avant."""
-    monkeypatch.setenv("OTO_BILLING_ENABLED", "1")
     cap = _admin_openapi()
     servi = cap.handler(ResolvedCtx(sub="admin-de-test"), cap.Input())
     assert servi == openapi.build(_routes_vivantes(), admin=True)
@@ -150,7 +145,6 @@ def test_la_route_est_derriere_la_garde_d_admin_plateforme():
 
 
 def test_chaque_operationId_est_unique_dans_le_document_admin(monkeypatch):
-    monkeypatch.setenv("OTO_BILLING_ENABLED", "1")
     doc = openapi.build(_routes_vivantes(), admin=True)
     ids = [op["operationId"] for item in doc["paths"].values()
            for verbe, op in item.items() if verbe in ("get", "post", "put", "patch", "delete")]
@@ -164,7 +158,6 @@ def test_une_capacite_admin_porte_son_id_de_capacite_meme_quand_le_verbe_a_un_ju
     public, un admin : membres d'org, secrets d'org). Le document admin ne porte que le
     binding admin, donc il est le premier de son verbe et garde l'id de la capacité —
     c'est ce que le dashboard a épinglé ; un id dérivé du chemin casserait son contrat."""
-    monkeypatch.setenv("OTO_BILLING_ENABLED", "1")
     doc = openapi.build(admin=True)
     pures, mixtes = 0, 0
     for cap in registry.CAPABILITIES:
@@ -211,7 +204,6 @@ _EPINGLEES = [("get", "/api/admin/users"), ("post", "/api/admin/orgs/{id}/member
 
 
 def test_le_controle_juge_le_contrat_admin_et_mord(tmp_path, monkeypatch):
-    monkeypatch.setenv("OTO_BILLING_ENABLED", "1")
     derive = openapi.build(admin=True)
     epingle = _epingler(derive, _EPINGLEES)
 

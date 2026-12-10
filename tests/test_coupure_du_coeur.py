@@ -1,15 +1,13 @@
 """La coupure du cœur (#1097) : le cœur ne pose plus aucun droit, oto-commerce les pose.
 
 Depuis la bascule, le service de facturation (oto-commerce) pose SEUL les droits déclarés
-(`org_entitlements`) par l'API de service. Ce fichier tient les trois faces de la coupure :
+(`org_entitlements`) par l'API de service. Ce fichier tient deux faces de la coupure :
 
 1. **la réconciliation interne ne revient pas** — ni son module, ni un appel, ni son
-   travail de maintenance ;
-2. **les gestes qui vendaient, offraient ou déclaraient un droit refusent**, nommément,
-   en 409 `billing_moved`, avant tout appel au domaine — et le refus est DÉCLARÉ ;
-3. les options hors catalogue restent posables (`test_option_compose.py`), la garde de
-   `has_option` (`test_billing_b4_entitlement.py`) et celle du runner
-   (`test_billing_b3_runner.py`) vivent avec leurs voisines.
+   travail de maintenance ; seule l'API du commerce écrit les droits ;
+2. **le code de facturation du cœur ne revient pas** (#1104) : ni module, ni capacité,
+   ni route. Les refus `billing_moved` des gestes qui écriraient une clé du catalogue
+   vivent avec leurs voisins (`test_option_compose.py`).
 """
 from __future__ import annotations
 
@@ -18,12 +16,10 @@ import pathlib
 
 import pytest
 
-from oto_mcp import billing, maintenance
-from oto_mcp.capabilities import billing as cap_billing
-from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
+from oto_mcp import maintenance
 from oto_mcp.capabilities.registry import CAPABILITIES
 
-PKG = pathlib.Path(billing.__file__).parent
+PKG = pathlib.Path(maintenance.__file__).parent
 _NOMS_INTERDITS = {"reconcilier", "reconcilier_tout", "reconcilier_droits",
                    "billing_droits", "droits_voulus", "_reposer_droits"}
 
@@ -164,91 +160,19 @@ def test_plus_aucun_travail_de_maintenance_ne_realigne_les_droits():
     assert "droits" not in maintenance._ALL
 
 
-def test_la_resiliation_et_la_reprise_n_ont_plus_de_domaine():
-    """Refusées à la capacité, elles n'ont plus rien à faire au domaine : un appel
-    qui les contournerait n'aurait rien à exécuter."""
-    assert not hasattr(billing, "cancel") and not hasattr(billing, "resume")
+# ── 2. le code de facturation ne revient pas (#1104) ─────────────────────────
 
-
-# ── 2. les gestes refusent, avant le domaine ─────────────────────────────────
-
-CTX = ResolvedCtx(sub="u-admin", org_id=7, role="admin")
-
-_GESTES = [
-    ("billing.subscribe", cap_billing._subscribe,
-     cap_billing.SubscribeInput(plan="standard", return_url="https://exemple.test/b")),
-    ("billing.confirm", cap_billing._confirm, cap_billing.ConfirmInput()),
-    ("billing.method_change", cap_billing._method_change_start,
-     cap_billing.MethodChangeInput(return_url="https://exemple.test/b")),
-    ("billing.method_change_confirm", cap_billing._method_change_confirm,
-     cap_billing.ConfirmInput()),
-    ("billing.admin_set_plan", cap_billing._admin_set_plan,
-     cap_billing.AdminPlanInput(org_id=7, plan="business")),
-    ("billing.admin_set_plan", cap_billing._admin_set_plan,
-     cap_billing.AdminPlanInput(org_id=7, plan=None)),
-    ("billing.admin_set_contract", cap_billing._admin_set_contract,
-     cap_billing.AdminContractInput(org_id=7, plan="standard", seats=3)),
-    ("billing.admin_cancel_contract", cap_billing._admin_cancel_contract,
-     cap_billing.AdminContractCancelInput(org_id=7)),
-    ("billing.cancel", cap_billing._cancel, cap_billing.NoInput()),
-    ("billing.resume", cap_billing._resume, cap_billing.NoInput()),
-]
-
-
-@pytest.fixture
-def domaine_interdit(monkeypatch):
-    """Aucun geste refusé ne touche le domaine, ni le prestataire de paiement."""
-    from oto_mcp import billing_method, mollie_client
-
-    def _jamais(*a, **k):
-        raise AssertionError("le refus doit tomber AVANT le domaine")
-
-    for nom in ("subscribe", "confirm", "status"):
-        monkeypatch.setattr(billing, nom, _jamais)
-    for nom in ("mark_cancel_at_period_end", "resume_canceled",
-                "upsert_org_subscription"):
-        monkeypatch.setattr(billing.db_billing, nom, _jamais)
-    for nom in ("start", "confirm"):
-        monkeypatch.setattr(billing_method, nom, _jamais)
-    for nom in ("create_first_payment", "get_payment", "create_recurring_payment"):
-        if hasattr(mollie_client, nom):
-            monkeypatch.setattr(mollie_client, nom, _jamais)
-
-
-@pytest.mark.parametrize("cle,handler,inp", _GESTES,
-                         ids=[f"{c}-{i}" for i, (c, _, _) in enumerate(_GESTES)])
-def test_chaque_geste_de_facturation_refuse_billing_moved(domaine_interdit, cle,
-                                                          handler, inp):
-    with pytest.raises(AuthzDenied) as e:
-        handler(CTX, inp)
-    assert (e.value.status, e.value.code) == (409, "billing_moved")
-    assert "oto-commerce" in e.value.message
-
-
-_REFUSANTES = sorted({c for c, _, _ in _GESTES}
-                     | {"platform.option.set", "platform.connector.access_set"})
-
-
-@pytest.mark.parametrize("cle", _REFUSANTES)
-def test_le_refus_est_declare(cle):
-    cap = next(c for c in CAPABILITIES if c.key == cle)
-    assert (409, "billing_moved") in {(e.status, e.code) for e in cap.errors}
-    assert "billing_moved" in (cap.description or "")
-
-
-@pytest.mark.parametrize("cle", ["billing.status", "billing.plans", "billing.payments"])
-def test_les_lectures_restent_servies(cle):
-    cap = next(c for c in CAPABILITIES if c.key == cle)
-    assert "billing_moved" not in {e.code for e in cap.errors}
-
-
-def test_la_route_rend_le_refus_dans_l_enveloppe(monkeypatch):
-    from _datastore_rest import call, stub_authz
-
-    stub_authz(monkeypatch, org_id=7, role="admin")
-    from oto_mcp.capabilities import _authz
-    monkeypatch.setattr(_authz.access, "is_super_admin", lambda sub: True)
-    code, corps = call("billing.admin_set_contract", path_params={"org_id": 7},
-                       body={"plan": "standard", "seats": 3})
-    assert (code, corps["error"]) == (409, "billing_moved"), corps
-    assert "oto-commerce" in corps["detail"]
+def test_le_code_de_facturation_du_coeur_ne_revient_pas():
+    """Retiré au lot 6 : ni module `billing*` au paquet (hors la lecture des tables
+    figées, `db/billing.py`), ni capacité de facturation, ni route Mollie."""
+    restes = {"db/billing.py", "db/schema/billing.py"}
+    revenus = sorted(f.relative_to(PKG).as_posix() for f in PKG.rglob("billing*")
+                     if "__pycache__" not in f.parts
+                     and f.relative_to(PKG).as_posix() not in restes)
+    assert not revenus, revenus
+    cles = sorted(c.key for c in CAPABILITIES
+                  if c.key.startswith(("billing.", "me.billing.", "admin.orgs.billing")))
+    assert not cles, cles
+    chemins = sorted(b.path for c in CAPABILITIES for b in c.rest_bindings()
+                     if "/billing" in b.path and b.path != "/api/service/billing/export")
+    assert not chemins, chemins

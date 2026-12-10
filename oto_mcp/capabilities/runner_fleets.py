@@ -141,6 +141,11 @@ class FleetInput(BaseModel):
     provider: Optional[str] = None
     model: Optional[str] = None
     temperature: Optional[float] = None
+    effort: Optional[str] = Field(None, description=(
+        "create: reasoning effort for this pass, overriding the model's catalogue default "
+        "(`none|minimal|low|medium|high|xhigh|max` as the model accepts). Frozen like the "
+        "model. Omitted = the catalogue's. Refused (`invalid_effort`) with the accepted "
+        "values when the model does not take it."))
     workers: Optional[int] = Field(None, description=(
         "Cap on this campaign's jobs in flight (pending + claimed), default 1. A "
         "ceiling, not a head count: the runners polling the queue decide how many "
@@ -186,6 +191,8 @@ class Fleet(BaseModel):
     row_filter: Optional[dict] = None
     provider: Optional[str] = None
     model: Optional[str] = None
+    #: L'effort que la campagne DÉCLARE ; `null` = celui du catalogue.
+    effort: Optional[str] = None
     #: DÉCLARÉ : le plafond de travaux en cours de la campagne (#907, oto#245) —
     #: jamais le nombre d'exécutants, que sert `RunnerArme.workers` (constaté).
     workers: Optional[int] = Field(None, description=(
@@ -533,6 +540,10 @@ def _fleets(ctx: ResolvedCtx, inp: FleetInput) -> dict:
         _outils_plateforme.exiger_outils_d_admin_a_sa_portee(ctx.sub, inp.tools)
         descriptions = _descriptions_outils.valider(inp.descriptions_outils, inp.tools)
         cible = _cible_a_la_declaration(ctx, inp.namespace)
+        try:
+            effort_pose = runner_models.valider_effort(inp.effort, inp.model)
+        except ValueError as e:
+            raise AuthzDenied(400, "invalid_effort", str(e))
         return {"fleet": db.create_fleet(
             ctx.org_id, ctx.sub, label=inp.label, procedure=inp.procedure,
             tools=inp.tools, namespace=cible, row_filter=inp.row_filter,
@@ -540,7 +551,7 @@ def _fleets(ctx: ResolvedCtx, inp: FleetInput) -> dict:
             input=inp.input or _instruction.de_file(
                 inp.procedure, cible, inp.row_filter),
             provider=famille, model=inp.model or None,
-            temperature=inp.temperature, workers=inp.workers or 1,
+            temperature=inp.temperature, effort=effort_pose or None, workers=inp.workers or 1,
             max_rows=inp.max_rows, max_tokens=inp.max_tokens,
             max_consecutive_failures=inp.max_consecutive_failures,
             max_tokens_per_row=inp.max_tokens_per_row,
@@ -852,6 +863,9 @@ CAPABILITIES += [
             DeclaredError(400, "invalid_model",
                           "`create` avec un `model` hors catalogue, un `provider` "
                           "qui le contredit, ou un `provider` sans `model`"),
+            DeclaredError(400, "invalid_effort",
+                          "`create` avec un `effort` que le `model` de l'automatisation n'admet "
+                          "pas : le refus nomme les valeurs admises"),
             DeclaredError(400, "no_runner_armed",
                           "`launch` dans une org où rien n'exécute les automatisations "
                           "pour l'instant : l'armement réussirait sans que rien ne "

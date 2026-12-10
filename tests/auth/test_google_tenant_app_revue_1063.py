@@ -56,22 +56,22 @@ def _env_google(monkeypatch):
 pytestmark = pytest.mark.usefixtures("connecteurs_tous_disponibles")
 
 CTX = ResolvedCtx(sub="operateur", role="super_admin")
-TULINA = tenancy.TenantIssuer(
-    slug="tulina", issuer="https://auth.tulina.ai/oidc",
-    jwks_uri="https://auth.tulina.ai/oidc/jwks", name="Tulina", hosts=("mcp.tulina.ai",))
+HOTE = tenancy.TenantIssuer(
+    slug="hote", issuer="https://auth.hote.test/oidc",
+    jwks_uri="https://auth.hote.test/oidc/jwks", name="Hote", hosts=("mcp.hote.test",))
 # Un tenant dont le slug est aussi une RÉGION zoho.
 EU = tenancy.TenantIssuer(
     slug="eu", issuer="https://auth.eu.test/oidc",
     jwks_uri="https://auth.eu.test/oidc/jwks", name="Eu", hosts=("mcp.eu.test",))
-# Déclare en PREMIER un host que Tulina tient déjà : sa réclamation est ignorée.
+# Déclare en PREMIER un host que l'hôte tient déjà : sa réclamation est ignorée.
 INTRUS = tenancy.TenantIssuer(
     slug="intrus", issuer="https://auth.intrus.test/oidc",
     jwks_uri="https://auth.intrus.test/oidc/jwks", name="Intrus",
-    hosts=("mcp.tulina.ai", "mcp.intrus.test"))
+    hosts=("mcp.hote.test", "mcp.intrus.test"))
 
-RAPPEL_TULINA = "https://mcp.tulina.ai/api/google/oauth/callback"
+RAPPEL_HOTE = "https://mcp.hote.test/api/google/oauth/callback"
 RAPPEL_NOTRE = "https://mcp.oto.cx/api/google/oauth/callback"
-APP_TULINA = {"client_id": "cid-tulina", "client_secret": "secret-tulina"}
+APP_HOTE = {"client_id": "cid-hote", "client_secret": "secret-hote"}
 APP_INTRUS = {"client_id": "cid-intrus", "client_secret": "secret-intrus"}
 
 
@@ -81,12 +81,12 @@ def registre(monkeypatch):
     monkeypatch.setenv("GOOGLE_WORKSPACE_CLIENT_SECRET", "secret-env")
     monkeypatch.setenv("OTO_MCP_OAUTH_STATE_SECRET", "state-secret-test")
     monkeypatch.setenv("OTO_MCP_PUBLIC_URL", "https://mcp.oto.cx")
-    # Tulina d'abord : c'est elle qui tient `mcp.tulina.ai`.
+    # L'hôte d'abord : c'est lui qui tient `mcp.hote.test`.
     monkeypatch.setattr(tenancy, "_INSTALLED", tenancy.IssuerRegistry(
-        {TULINA.issuer: TULINA, EU.issuer: EU, INTRUS.issuer: INTRUS}))
+        {HOTE.issuer: HOTE, EU.issuer: EU, INTRUS.issuer: INTRUS}))
     monkeypatch.setattr(access, "current_org", lambda sub: 7)
     monkeypatch.setattr(tk.db, "tenant_exists",
-                        lambda slug: slug in ("tulina", "eu", "intrus", "oto"))
+                        lambda slug: slug in ("hote", "eu", "intrus", "oto"))
 
 
 def _coffre(monkeypatch, apps: dict) -> list:
@@ -112,7 +112,7 @@ def test_un_tenant_ne_pose_pas_d_app_sur_un_connecteur_qui_ne_la_lit_pas(
     monkeypatch.setattr(credentials_store, "set_editor_app", lambda *a, **k: ecrit.append(a))
     with pytest.raises(AuthzDenied) as e:
         tap._set_app(CTX, tap.TenantAppSetInput(
-            slug="tulina", connector="zoho", client_id="cid", client_secret="sec"))
+            slug="hote", connector="zoho", client_id="cid", client_secret="sec"))
     assert e.value.status == 400 and e.value.code == "tenant_app_unsupported"
     assert ecrit == [], "rien ne doit être écrit au coffre"
 
@@ -133,7 +133,7 @@ def test_eligible_nomme_seulement_les_connecteurs_qui_lisent_l_app_du_tenant(
     from oto_mcp.connectors import flow as connector_flow
     assert connector_flow.supports("zoho"), "banc : le flux zoho doit être déclaré"
     monkeypatch.setattr(credentials_store, "list_editor_apps", lambda connector=None: [])
-    assert tap._list_apps(CTX, tap.TenantAppsInput(slug="tulina"))["eligible"] == ["google"]
+    assert tap._list_apps(CTX, tap.TenantAppsInput(slug="hote"))["eligible"] == ["google"]
 
 
 # ─── 2. un espace de noms à part ──────────────────────────────────────────────
@@ -162,9 +162,9 @@ def test_la_liste_du_tenant_ignore_une_region_homonyme(registre, monkeypatch):
 
 
 def test_app_for_lit_l_app_du_tenant_dans_son_espace_de_noms(registre, monkeypatch):
-    _coffre(monkeypatch, {("google", "tenant:tulina"): APP_TULINA,
-                          ("google", "tulina"): {"client_id": "piege", "client_secret": "x"}})
-    assert google_oauth.app_for("tulina:abc").client_id == "cid-tulina"
+    _coffre(monkeypatch, {("google", "tenant:hote"): APP_HOTE,
+                          ("google", "hote"): {"client_id": "piege", "client_secret": "x"}})
+    assert google_oauth.app_for("hote:abc").client_id == "cid-hote"
 
 
 def test_une_cle_de_region_n_est_jamais_lue_comme_un_slug(registre, monkeypatch):
@@ -175,8 +175,8 @@ def test_une_cle_de_region_n_est_jamais_lue_comme_un_slug(registre, monkeypatch)
         connector="zoho", data_center="eu", client_id="x", client_secret="y"))
     assert "mcp.eu.test" not in (region["callback_url"] or "")
     tenant = editor_apps._set(CTX, editor_apps.SetInput(
-        connector="google", data_center="tenant:tulina", client_id="x", client_secret="y"))
-    assert tenant["callback_url"] == RAPPEL_TULINA
+        connector="google", data_center="tenant:hote", client_id="x", client_secret="y"))
+    assert tenant["callback_url"] == RAPPEL_HOTE
 
 
 # ─── 3. un jeton émis par une autre app ───────────────────────────────────────
@@ -187,11 +187,11 @@ def cablage(registre, monkeypatch):
     from _coffre_google import installer
 
     # Le même compte, sous les deux sujets que ces bancs emploient.
-    env = installer(monkeypatch, org=7, sub="tulina:abc")
+    env = installer(monkeypatch, org=7, sub="hote:abc")
     env.coffre.poser("a@b.com", "RT", defaut=True, scopes="s1", access_token="at-valide")
     row = env.coffre.meta("a@b.com")
     env.coffre.lignes[("member", "7:nu-sub", "a@b.com")] = env.coffre.lignes[
-        ("member", "7:tulina:abc", "a@b.com")]
+        ("member", "7:hote:abc", "a@b.com")]
     # Le jeton d'accès est gardé en mémoire PAR LIGNE : celle de l'autre sujet aussi.
     google_oauth._garder(("member", "7:nu-sub", "a@b.com"), "RT", "s1", "at-valide",
                          4_102_444_800)
@@ -209,9 +209,9 @@ def test_un_jeton_d_avant_la_pose_demande_de_reconnecter(cablage, monkeypatch):
     """Jeton sans client émetteur noté = émis par NOTRE app. L'app du tenant est
     posée : il ne se rafraîchira plus → « reconnecte », compte marqué, aucun réseau."""
     row, appels = cablage
-    _coffre(monkeypatch, {("google", "tenant:tulina"): APP_TULINA})
+    _coffre(monkeypatch, {("google", "tenant:hote"): APP_HOTE})
     with pytest.raises(google_oauth.GoogleReauthRequired) as e:
-        google_oauth.credentials_for("tulina:abc", account="a@b.com")
+        google_oauth.credentials_for("hote:abc", account="a@b.com")
     assert isinstance(e.value, RuntimeError)
     assert "a@b.com" in str(e.value) and "reconnect" in str(e.value)
     assert appels["mark"] == ["a@b.com"] and appels["post"] == []
@@ -219,19 +219,19 @@ def test_un_jeton_d_avant_la_pose_demande_de_reconnecter(cablage, monkeypatch):
 
 def test_un_jeton_de_l_app_retiree_demande_de_reconnecter(cablage, monkeypatch):
     row, appels = cablage
-    row["client_id"] = "cid-tulina"
+    row["client_id"] = "cid-hote"
     _coffre(monkeypatch, {})
     with pytest.raises(google_oauth.GoogleReauthRequired):
-        google_oauth.credentials_for("tulina:abc", account="a@b.com")
+        google_oauth.credentials_for("hote:abc", account="a@b.com")
     assert appels["mark"] == ["a@b.com"]
 
 
 def test_un_jeton_de_l_app_courante_sert(cablage, monkeypatch):
     row, appels = cablage
-    row["client_id"] = "cid-tulina"
-    _coffre(monkeypatch, {("google", "tenant:tulina"): APP_TULINA})
-    creds = google_oauth.credentials_for("tulina:abc", account="a@b.com")
-    assert creds.client_id == "cid-tulina" and appels["mark"] == []
+    row["client_id"] = "cid-hote"
+    _coffre(monkeypatch, {("google", "tenant:hote"): APP_HOTE})
+    creds = google_oauth.credentials_for("hote:abc", account="a@b.com")
+    assert creds.client_id == "cid-hote" and appels["mark"] == []
 
 
 def test_un_jeton_d_avant_sans_app_de_tenant_sert_comme_avant(cablage, monkeypatch):
@@ -247,11 +247,11 @@ def test_la_pose_d_un_jeton_note_son_client_emetteur(registre, monkeypatch):
     monkeypatch.setattr(google_oauth, "_fetch_email", lambda at, scopes=(): "a@b.com")
     monkeypatch.setattr(google_oauth.db, "set_google_oauth",
                         lambda *a, **k: vu.update(k))
-    google_oauth.persist_token("tulina:abc", 7, {"refresh_token": "RT",
+    google_oauth.persist_token("hote:abc", 7, {"refresh_token": "RT",
                                                  "access_token": "at", "expires_in": 3600,
                                                  "scope": " ".join(google_oauth.IDENTITY_SCOPES)},
-                               client_id="cid-tulina")
-    assert vu["client_id"] == "cid-tulina"
+                               client_id="cid-hote")
+    assert vu["client_id"] == "cid-hote"
 
 
 class _Rep:
@@ -287,9 +287,9 @@ def test_un_client_refuse_au_refresh_est_un_refus_nomme(registre, monkeypatch, c
 def test_un_host_reclame_mais_tenu_par_un_autre_ne_recoit_jamais_le_rappel(
         registre, monkeypatch):
     _coffre(monkeypatch, {("google", "tenant:intrus"): APP_INTRUS,
-                          ("google", "tenant:tulina"): APP_TULINA})
-    assert google_oauth.app_for("intrus:x").redirect_uri != RAPPEL_TULINA
-    assert google_oauth.app_for("tulina:abc").redirect_uri == RAPPEL_TULINA
+                          ("google", "tenant:hote"): APP_HOTE})
+    assert google_oauth.app_for("intrus:x").redirect_uri != RAPPEL_HOTE
+    assert google_oauth.app_for("hote:abc").redirect_uri == RAPPEL_HOTE
 
 
 # ─── 5. scopes ────────────────────────────────────────────────────────────────
@@ -303,8 +303,8 @@ def test_l_app_d_un_tenant_demande_l_identite_seule_et_le_coffre_filtre(
     garanti, et se vérifie ailleurs : le COMPTE ne demande que l'identité sous l'app
     d'un tenant (`scopes_for`), et un scope étranger n'entre jamais au coffre
     (`persist_token` filtre sur `KNOWN_SCOPES`, `test_google_split.py`)."""
-    _coffre(monkeypatch, {("google", "tenant:tulina"): APP_TULINA})
-    tenant = _params(google_oauth.build_auth_url("tulina:abc"))
+    _coffre(monkeypatch, {("google", "tenant:hote"): APP_HOTE})
+    tenant = _params(google_oauth.build_auth_url("hote:abc"))
     assert set(tenant["scope"].split()) == set(google_oauth.IDENTITY_SCOPES)
     assert tenant["include_granted_scopes"] == "true"
     notre = _params(google_oauth.build_auth_url("nu-sub"))
@@ -316,7 +316,7 @@ def test_l_app_d_un_tenant_demande_l_identite_seule_et_le_coffre_filtre(
 
 def test_le_secret_de_l_app_n_apparait_pas_dans_son_repr(registre, monkeypatch):
     app = google_oauth.OAuthApp(client_id="cid", client_secret="un-secret-a-ne-pas-voir",
-                                redirect_uri=RAPPEL_TULINA, origin="tenant:tulina")
+                                redirect_uri=RAPPEL_HOTE, origin="tenant:hote")
     assert "un-secret-a-ne-pas-voir" not in repr(app)
 
 
@@ -324,7 +324,7 @@ def test_le_secret_de_l_app_n_apparait_pas_dans_son_repr(registre, monkeypatch):
 
 def test_credentials_for_ne_lit_l_app_qu_une_fois(cablage, monkeypatch):
     row, _ = cablage
-    row.update(client_id="cid-tulina")
+    row.update(client_id="cid-hote")
     google_oauth._JETONS.clear()      # aucun jeton gardé : l'appel renouvelle
 
     class _OK:
@@ -337,6 +337,6 @@ def test_credentials_for_ne_lit_l_app_qu_une_fois(cablage, monkeypatch):
             pass
     import requests
     monkeypatch.setattr(requests, "post", lambda *a, **k: _OK())
-    lectures = _coffre(monkeypatch, {("google", "tenant:tulina"): APP_TULINA})
-    google_oauth.credentials_for("tulina:abc", account="a@b.com")
+    lectures = _coffre(monkeypatch, {("google", "tenant:hote"): APP_HOTE})
+    google_oauth.credentials_for("hote:abc", account="a@b.com")
     assert len(lectures) == 1, lectures

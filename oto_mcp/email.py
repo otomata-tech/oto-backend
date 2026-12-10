@@ -387,7 +387,7 @@ def _bouton(app_url: str | None, libelle: str, brand: str | None = None) -> str:
 from . import email_templates as _gabarits  # noqa: E402
 _GABARITS = ("send_invite_email", "send_resource_shared_email",
              "send_resource_transferred_email", "send_signal_digest_email",
-             "send_process_readers_digest_email")
+             "send_process_readers_digest_email", "send_app_edited_email")
 
 
 def __getattr__(nom: str):

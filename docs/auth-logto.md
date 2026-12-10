@@ -186,6 +186,9 @@ Logto et, pour un mot de passe changé :
    management existant `OTO_MCP_LOGTO_M2M_ID`/`_SECRET` (ressource Management API,
    scope `all`, le seul que Logto OSS déclare).
 
+3. pose, avant les deux gestes ci-dessus et de nouveau après, l'instant « révoqué
+   avant » du compte (§ suivante, « Un jeton émis avant la fermeture est refusé »).
+
 **Ce qui déclenche** : `PostResetPassword` (« mot de passe oublié ») et
 `User.Data.Updated` émis par `PATCH /users/:userId/password` (le corps porte `method`
 et `matchedRoute`). Tout autre événement signé rend `200 {ignored: true}`, sauf un
@@ -207,8 +210,9 @@ Réponses : `401 invalid_signature`, `400 invalid_event`, `502 logto_sessions_no
 `500 logto_webhook_failed`. Classe `webhook` de la limite de débit.
 
 **Brancher une instance** : console Logto → Webhooks → endpoint
-`https://<instance>/api/logto/webhook`, événements `PostResetPassword` et
-`User.Data.Updated` ; recopier la clé de signature dans
+`https://<instance>/api/logto/webhook`, événements `PostResetPassword`,
+`User.Data.Updated`, `PostSignIn` et `PostRegister` (ces deux derniers APRÈS
+`oto-mcp maintenance empreintes-2fa --appliquer`, `docs/commands.md`) ; recopier la clé de signature dans
 `OTO_LOGTO_WEBHOOK_SIGNING_KEY`. Le credential M2M doit porter le rôle de Management API
 (scope `all`). Seul l'annuaire PRIMAIRE est couvert : un tenant à annuaire propre
 n'envoie pas ses webhooks ici.
@@ -223,8 +227,11 @@ autorisations Logto). Le compte se reconnecte avec ses facteurs du moment.
 
 **Le constat** (`auth/revocation_2fa.py`). Logto n'a aucun événement propre à la double
 authentification : un geste de l'Account API sur un facteur s'annonce par un
-`User.Data.Updated` sans route ni champ. À chaque `User.Data.Updated` qui ne dit pas un
-mot de passe, le webhook lit donc les facteurs du compte
+`User.Data.Updated` sans route ni champ, qui ne porte que l'entité APRÈS le geste (ni les
+facteurs, ni l'état d'avant). À chaque `User.Data.Updated` qui ne dit pas un mot de
+passe, et à chaque `PostSignIn` et `PostRegister` (le compte : `userId`, ou `user.id` —
+un facteur enrôlé pendant la connexion ne passe par aucun `User.Data.Updated`), le
+webhook lit donc les facteurs du compte
 (`GET /api/users/{id}/mfa-verifications`, une requête bornée à 10 s) et les réduit à une
 empreinte : le SHA-256 des couples `(id, type)` triés — les ids changent à l'ajout, au
 remplacement et à la régénération ; les codes restants, la date de dernier usage et le
@@ -233,18 +240,117 @@ nom d'une clé n'y entrent pas. L'empreinte est comparée à la dernière posée
 
 - différente, y compris d'aucun facteur à un premier facteur → fermeture
   (`200 {reason: "mfa_changed", …}`) ;
-- aucune posée (premier passage du compte) → posée sans fermer, sauf si un facteur a
-  été créé moins d'une heure avant la livraison ;
+- aucune posée (premier passage du compte) → **fermeture**, puis pose. La livraison ne
+  permet jamais d'exclure qu'un facteur vienne d'être RETIRÉ — un facteur ancien, enrôlé
+  par un tiers, que la personne retire —, et la date de création des facteurs n'en dit
+  rien : la règle sûre est de fermer, quelle que soit cette date. Seule exception,
+  `PostRegister` : un compte qui vient de naître n'a aucune session d'avant ; on pose
+  sans fermer. Pour que ce premier passage reste rare, `oto-mcp maintenance
+  empreintes-2fa` pose l'empreinte des comptes existants sans rien fermer
+  (`docs/commands.md`) ;
 - identique → `200 {ignored: true}`.
 
 L'empreinte neuve n'est posée qu'après une fermeture réussie : un `502` laisse l'écart,
-que la relivraison retrouve. Facteurs illisibles → `502 logto_mfa_not_read`, rien n'est
+que la relivraison retrouve. Deux livraisons concurrentes qui voient le même écart
+ferment deux fois — sans effet de plus — et posent la même empreinte.
+
+**La connexion qui enrôle un facteur** (`PostSignIn`). Logto ne dit pas si le webhook
+part avant ou après que le client a échangé son code contre ses jetons, et la fermeture
+(une à quelques secondes) court en parallèle de cet échange. La session de cette
+connexion peut donc être fermée elle aussi : si son jeton d'accès est émis avant la fin
+de la fermeture, il est refusé (§ suivante) et ses autorisations sont révoquées ; la
+personne se reconnecte une fois, et cette seconde connexion ne ferme plus rien
+(l'empreinte est posée). Émis après, il est servi jusqu'à son terme ; son autorisation,
+si la fermeture l'a vue, est révoquée et le rafraîchissement redemandera une connexion. Facteurs illisibles → `502 logto_mfa_not_read`, rien n'est
 fermé ni posé.
 
 **La remise à zéro par un opérateur** (`POST /api/admin/users/{sub}/reset-mfa`) passe
 par la Management API, qui n'émet aucun webhook : elle ferme elle-même (trace
 `revoked_by` = l'opérateur) et pose l'empreinte d'aucun facteur. Fermeture Logto en
 échec → `502 logto_sessions_not_closed`, à rejouer (le geste est idempotent).
+
+**L'alerte d'un compte d'administration** (`auth/alerte_facteurs_admin.py`). Quand le
+compte dont les facteurs ont changé — sur le webhook comme à la remise à zéro — a le rôle
+`admin` ou `super_admin` en base (`OTO_MCP_ADMIN_SUB` compris, lu hors de la garde de
+requête), quel que soit `OTO_ADMIN_MFA` :
+
+- **un courriel au titulaire** — le seul à savoir si le geste vient de lui —, dans sa
+  langue : quel compte, quel changement, quand (le `createdAt` de la livraison), et « si
+  ce n'est pas vous, répondez ou prévenez un autre administrateur » ; et un courriel
+  séparé, en français, à chacun des AUTRES admins de la plateforme
+  (`alertes_equipe.destinataires`), qui dit le geste à faire si le titulaire ne le
+  reconnaît pas. Par la voie des courriels transactionnels de la plateforme
+  (`email_templates.send_admin_facteurs_email`). Ni facteur, ni secret ;
+- **le canal d'exploitation** : une ligne WARNING au journal et un message au suivi
+  d'erreurs (Sentry, tag `oto.admin_facteurs` = l'événement Logto ou `reset_mfa`), avec
+  une **empreinte par événement** (`oto.admin_facteurs`, sub, `createdAt`) : chaque
+  changement ouvre son propre ticket et notifie, une relivraison du même événement
+  retombe sur le même. Le message ne porte que le sub, le rôle et l'événement. Il part
+  pendant la requête du webhook, dont l'intégration Starlette du SDK a lu le corps — l'entité
+  utilisateur de Logto, adresse et téléphone compris — et l'attache à tout événement :
+  le scope de l'alerte ne laisse partir que ses propres champs (liste blanche,
+  `_CHAMPS_GARDES`). Pour toute autre erreur de la route, `sentry_setup` retire le corps
+  de la requête `/api/logto/webhook` avant l'envoi.
+
+Ordre : le rôle se lit après la fermeture et AVANT la pose de l'empreinte (une base en
+panne rend `500`, l'écart reste, la relivraison refait le constat) ; l'alerte part APRÈS
+la pose. Un courriel refusé ou en échec (transport absent compris) se dit en ERREUR au
+journal et au suivi d'erreurs (tag `oto.admin_facteurs_courriel`), et le webhook répond
+`200` : un `500` ferait relivrer Logto, et chaque relivraison refermerait les sessions
+du compte sans rien envoyer de plus.
+
+## Un jeton émis avant la fermeture est refusé (25/11/2026)
+
+Fermer les sessions Logto et révoquer les jetons `oto_` ne coupait ni un JWT d'accès
+déjà émis — vérifié HORS LIGNE (`server.verify_token` : signature, émetteur, audience),
+il restait servi jusqu'à son terme, environ une heure —, ni un jeton `oto_` créé entre
+la liste et la révocation. Chaque fermeture (`fermer_tout` : mot de passe changé, double
+authentification changée ou remise à zéro) pose donc pour le compte un instant
+« révoqué avant » (table `revocations_comptes`, une ligne par sub de l'annuaire, jamais
+reculé), une fois avant de fermer et une fois après la fermeture chez Logto (un jeton
+rafraîchi pendant la fermeture est couvert).
+
+À chaque requête authentifiée, la date d'émission du jeton est comparée à cet instant :
+l'`iat` d'un JWT (absent : 0), la création d'un jeton `oto_`. Émis avant → refusé, code
+`session_revoked` (`session_revoquee.py`), par un **`401` HTTP sur les deux faces**. Émis
+après — la reconnexion — → servi.
+
+- **Face REST** : `api.base._authenticate` (`garde_identite.entree_du_jeton`, avant le drain
+  d'alias) rend `401 {"error": "session_revoked", "detail": …}`.
+- **Face MCP** : le refus tombe dans la couche HTTP, au backend d'authentification que
+  fastmcp pose devant l'app (`auth/entree_mcp.py`, `FournisseurOto` → `BackendOto`), juste
+  après la vérification du jeton, sur toute méthode de `/mcp` (`POST`, mais aussi le flux
+  `GET` et le `DELETE` de fin de session : un flux de notifications ne reste pas ouvert
+  sous un jeton révoqué). Réponse : `401` avec
+  `WWW-Authenticate: Bearer error="invalid_token", error_description="…",
+  resource_metadata="…"` (RFC 6750 §3.1 ; le même `resource_metadata` que les autres 401
+  de `/mcp`), et le corps `{"error": "invalid_token", "error_description", "code":
+  "session_revoked", "detail"}`. Un client MCP relance ainsi son OAuth tout de suite ; une
+  erreur JSON-RPC dans une réponse 200 le laissait réessayer le même jeton jusqu'à son terme.
+  La pause et le tenant désactivé, eux, restent des erreurs du protocole (`-32003`) servies
+  par `AccountSuspendedMiddleware`.
+
+**Coût : aucune requête de plus.** L'instant est joint (deux clés primaires, une jointure)
+à la lecture d'entrée du compte (`db.get_suspension`, la pause avec) ; la date d'un
+jeton `oto_` sort de l'`UPDATE … RETURNING` qui le vérifie. Sur la face MCP, cette
+lecture est faite UNE fois par requête `/mcp`, par le backend, et posée dans le `scope` de
+la requête : la garde (`AccountSuspendedMiddleware`) la reprend (`entree_mcp.entree_lue`)
+au lieu de la relire. Écarts : un `GET`/`DELETE /mcp` (pas de message, pas de garde) et un
+`POST` qui ne porte qu'une notification (`notifications/initialized`, une fois par
+session) la paient aussi, alors que la garde, qui ne voit que les requêtes, ne la faisait
+pas. La face REST la fait dans sa propre porte, une fois par requête. Aucun cache : une fermeture
+mord à la requête suivante, sur tous les processus, sans fenêtre de retard. Grain : l'`iat`
+est en secondes, l'instant en microsecondes — un jeton émis dans la seconde même de la
+fermeture, après elle, est refusé (il se réémet) ; l'instant vient de l'horloge de la base,
+l'`iat` de celle de Logto.
+
+Sub jugé : l'instant est posé sous le sub que nomme le webhook (l'identifiant Logto), et
+lui seul. Les deux faces le lisent sous le sub du jeton tel que vérifié, avant le drain
+d'alias (`garde_identite.entree_du_jeton`, partagé par `BackendOto` et
+`api.base._authenticate`) : c'est ce même identifiant. Pour un ancien identifiant redirigé
+par une bascule de tenant (`sub_aliases`), la garde lit en plus l'état du sub CANONIQUE
+(pause, tenant désactivé, révocation) : une lecture de plus, pour ce seul cas. Un ancien
+identifiant redirigé perd donc son jeton à la fermeture, en REST comme en MCP.
 
 ## Identité de service — un client machine, pas un compte (#1068, 24/09/2026)
 
@@ -292,7 +398,7 @@ secondaires, vide = no-op), resource Logto dédiée, PRM Host-aware
 
 Env requis : `LOGTO_ENDPOINT`, `MCP_AUDIENCE`, `OTO_MCP_PUBLIC_URL`,
 `OTO_MCP_ADMIN_SUB` (le sub Logto du compte admin **canonique**, pas celui du
-dual-sub gmail), `OTO_MCP_LOGTO_M2M_*` (M2M dédié à l'administration de l'annuaire). S3 Scaleway (`OTO_MCP_S3_*`, bucket `oto-media`)
+dual-sub gmail), `OTO_MCP_LOGTO_M2M_*` (M2M dédié à l'administration de l'annuaire). S3 Scaleway (`OTO_MCP_S3_*`, bucket média)
 pour les avatars/logos. Tous ces secrets sont dans SOPS `projects/oto-mcp.yaml`.
 
 ## L'inscription des clients MCP : CIMD, chez Logto (20/10/2026)
@@ -376,6 +482,118 @@ Logto, l'`iss` reste le sien (RFC 9207), et seuls trois chemins du domaine de l'
 - **Débit** : la limite globale (`limite_debit`, classe `anonyme`, par adresse) ; pas de
   borne propre à la route.
 
+## Administration de la plateforme : session interactive ET second facteur (CASA 3.3.1)
+
+**Réglage d'instance, éteint par défaut** (`OTO_ADMIN_MFA`, non posé = `off`) : la règle
+ci-dessous ne mord que sur une instance qui s'y inscrit — `report` d'abord, puis
+`enforce`. Sans déclaration, le tronc est inchangé : un opérateur exerce son rôle comme
+avant, sous jeton compris, et Logto n'est jamais lu.
+
+**La règle** (sous `enforce`) : un compte `admin` ou `super_admin` n'exerce son rôle plateforme que dans
+une **session Logto interactive** (JWT vérifié) d'un compte qui a un **second facteur
+fort enrôlé** (`Totp` ou `WebAuthn`). Sinon il lit `member`, à chaque requête. Exigence
+CASA AL1 3.3.1 (« le MFA est imposé à tout compte d'administration ») ; code :
+`oto_mcp/garde_admin.py`, tests : `tests/test_garde_admin.py`.
+
+- **Un seul point** : `access.scope.role_effectif`, d'où dérivent TOUS les prédicats
+  plateforme (`is_platform_operator`, `is_super_admin`, l'escalade
+  `roles.is_platform_admin` vers les orgs tierces, la consultation « en tant que » et son
+  écriture acceptée, la visibilité des `oto_admin_*`). La garde s'y applique en DERNIER,
+  après `OTO_MCP_ADMIN_SUB` et le verrou des jetons de délégation : le compte de
+  bootstrap n'y échappe pas. Couvre donc les routes `/api/admin/*`, les outils
+  `oto_admin_*` et toute règle future, sans drapeau par route. Un tripwire appelle toute
+  branche d'autz à plancher plateforme du registre sous un jeton d'API et exige le refus
+  nommé ; un second refuse une comparaison de rôle plateforme littérale hors du seam.
+- **Refusés** : un jeton `oto_` (utilisateur, clé d'org) — il ne passe aucun second
+  facteur ; une session dont le compte n'a aucun facteur fort (`BackupCode` seul ne compte
+  pas ; un code par SMS ou e-mail ne compte pas non plus, par choix : seuls TOTP et
+  WebAuthn ouvrent l'administration) ; une session dont
+  les facteurs sont illisibles (Logto injoignable, compte d'un tenant tiers dont nous
+  n'administrons pas l'annuaire) — **fail-closed**.
+- **Le seul chemin non interactif** : un jeton de **délégation** (travail du runner)
+  garde le rôle de son porteur PENDANT l'appel d'un `oto_admin_*` que son agent nomme
+  (`platform_tools`, `verrou_org.outil_admin_permis`, déjà tracé), et seulement si ce
+  porteur a lui-même un facteur enrôlé — quel que soit `OTO_VERROU_ROLES_PLATEFORME`.
+  Hors de ces outils, `member`. Les secrets de worker et les identités de service n'ont
+  aucun rôle de compte : rien ne change pour eux (`_require_sub` les refuse déjà).
+- **Le porteur seul** : la garde juge le rôle de celui qui a présenté le bearer de la
+  requête, jamais celui d'un tiers (lister les opérateurs reste exact). Il est posé
+  POSITIVEMENT à chaque branche de `api.base._authenticate` (rejeu compris) et lu, sur la
+  face MCP, sur le jeton vérifié par FastMCP (`client_id="oto_api_token"` / `token_id` =
+  jeton d'API). **Hors requête** (scripts, maintenance, boucles de fond) : aucun porteur,
+  rien n'est borné. Deux portes agissent sous un sub sans bearer et restent donc hors
+  de la garde : le worker des travaux Jev (`jev_jobs_worker`, sous le sub du travail
+  émis plus tôt) et l'upload signé (`api/uploads.py`, une URL frappée en session) —
+  aucune n'est une surface d'administration, mais un travail d'opérateur y garde son
+  rôle.
+- **Les facteurs** : `GET /api/users/{id}/mfa-verifications` (API de gestion, credential
+  `OTO_MCP_LOGTO_M2M_*`, `auth.annuaire.facteurs_2fa`), sur l'identifiant Logto du JWT
+  (avant le drain d'alias), délai 5 s par appel (jeton de gestion compris), une seule
+  lecture à la fois par compte. Cache par compte : 5 min positif, 1 min « aucun
+  facteur », 10 s panne. `reset_user_mfa` le vide, comme toute empreinte de facteurs
+  posée (`revocation_2fa.poser`, changement constaté par le webhook Logto). Payé
+  uniquement pour un compte dont le rôle EN BASE est `admin`/`super_admin`.
+- **Le refus se dit** : `PLATFORM_ADMIN`, `SUPER_ADMIN`, `LIBRARY_PUBLISHER`,
+  `PLATFORM_OPERATOR_OPT` et les règles de tenant rendent `403` avec un code nommé —
+  `admin_interactive_session_required`, `admin_mfa_required` (enrôler TOTP ou clé
+  d'accès, se reconnecter), `admin_mfa_unverifiable` (réessayer) — au lieu de « réservé à
+  un admin plateforme ».
+- **`OTO_ADMIN_MFA`** : non posé ou vide = `off` (défaut du tronc) ; `report`
+  (journalise ce qui serait retiré, ne retire rien) ; `enforce`. Une valeur POSÉE mais
+  inconnue vaut `enforce`, sur le modèle des verrous de délégation : une faute de frappe
+  dans une déclaration qui voulait fermer n'ouvre pas l'administration. Lu à chaque
+  requête ; en changer demande un redémarrage du processus (environnement).
+- **S'inscrire** (une instance) : poser `OTO_ADMIN_MFA=report`, relever dans le journal
+  (`garde admin (report)`) les opérateurs qui perdraient le rôle ; quand chaque
+  `admin`/`super_admin` a enrôlé TOTP ou une clé d'accès ET s'est reconnecté, passer à
+  `enforce`.
+- **La nomination** (`garde_admin.refus_promotion`) : sous `report` ou `enforce`, nul
+  n'est NOMMÉ `admin` ou `super_admin` sans facteur fort enrôlé — sinon un compte
+  porterait un rôle qu'il ne peut exercer, et le relevé de `report` le découvrirait après
+  coup. Lecture fraîche chez Logto (le cache n'est pas consulté). `enforce` refuse en
+  `409 admin_mfa_required_for_promotion`, et les facteurs illisibles en
+  `403 admin_mfa_unverifiable` (fail-closed, réessayer) ;
+  `report` journalise (`garde admin (report) : … nommé`) et laisse passer ; `off` ne lit
+  rien. Rétrograder vers `member` passe toujours. Les chemins qui écrivent `users.role` :
+  - `platform.user.set_role` (`users_admin._set_role`) — la route
+    `POST /api/admin/users/{sub}/role` et `oto_admin_user op=set_role` partagent ce
+    handler : gardé ;
+  - `scripts/migrate_admin_to_super.py` (maintenance, `admin` → `super_admin`) : chaque
+    compte jugé ; en `enforce`, un seul refus et rien n'est écrit ;
+  - `OTO_MCP_ADMIN_SUB` n'écrit rien en base : c'est un rôle effectif, borné à chaque
+    requête par la garde ci-dessus (le compte d'amorçage n'y échappe pas) ;
+  - la fusion de deux identifiants (`db.users.migrate_sub`, bascule de tenant) reporte
+    le rôle le plus fort sur le nouvel identifiant : elle transporte un rôle existant,
+    elle n'en nomme pas — non gardée, et bornée à la requête comme tout opérateur.
+- **L'alerte** : tout changement de facteur d'un compte `admin`/`super_admin` (webhook
+  Logto, remise à zéro par un opérateur) part par courriel au titulaire et aux autres
+  admins, au journal et au suivi d'erreurs (une empreinte par événement), quel que soit
+  `OTO_ADMIN_MFA` (§ Double authentification changée).
+
+**Pourquoi « enrôlé » et pas « utilisé dans cette session »** : Logto re-vérifie le
+facteur enrôlé à chaque connexion (§ MFA par org, `guardMfaVerificationStatus`), et le
+jeton d'accès ne porte pas le niveau d'authentification (pas d'`amr`, pas de step-up
+`acr_values`). Le lire demanderait un claim posé par le script de claims du tenant — un
+changement de configuration Logto, hors de ce lot. Limites restantes, à dire telles
+quelles :
+
+- une session ouverte **avant** l'enrôlement continue de produire des jetons par
+  rafraîchissement sans avoir vu le facteur : après l'enrôlement, se déconnecter partout ;
+- la garde vérifie qu'un facteur fort est ENRÔLÉ, pas qu'il a servi à la connexion : une
+  connexion par un fournisseur social (Google) d'un compte qui a un facteur enrôlé peut
+  ne pas le présenter. Une évolution prévue lira le contexte d'authentification du jeton
+  (`acr`) ;
+- la récupération par lien magique (e-mail) reste mono-facteur (§ MFA par org, Limite) ;
+- les agents hébergés d'un opérateur qui appellent un `oto_admin_*` doivent le nommer
+  dans `platform_tools` : hors de cette liste, ils lisent `member` même en mode
+  `report` du verrou des rôles ;
+- **prérequis d'`enforce`** : tout compte `admin`/`super_admin`, et le sub de
+  `OTO_MCP_ADMIN_SUB`, doit avoir enrôlé TOTP ou une clé d'accès AVANT le passage à
+  `enforce` — sinon il perd l'administration à la première requête (récupérable :
+  enrôler, se reconnecter ; ou revenir à `OTO_ADMIN_MFA=report` le temps de le faire).
+  Un opérateur dont le seul second facteur est un code par SMS doit enrôler TOTP ou une
+  clé d'accès en plus.
+
 ## MFA par org## MFA par org (« une org impose le 2ᵉ facteur à ses membres »)
 
 But : un `org_admin` peut rendre le MFA **obligatoire** pour tous les membres de
@@ -446,7 +664,7 @@ jeton API (`oto_`), jeton sans le claim ou d'une autre forme qu'un booléen (jou
 > `mcp.oto.cx`** (:9103, audience canonique `mcp.oto.cx/mcp`, dashboard `manage.oto.cx`) et
 > **PREPROD = `mcp.oto.ninja`** (:9105, audience `mcp.oto.ninja/mcp`, dashboard `manage.oto.ninja`).
 > DB découplée (backends inchangés, seuls domaines/audiences/dashboards ont basculé ; prod
-> reste sur `otomata-main`). ⚠️ **Logto = 2 instances** : la vraie prod/preprod = **`auth.oto.ninja`**
+> reste sur l'instance PG managée). ⚠️ **Logto = 2 instances** : la vraie prod/preprod = **`auth.oto.ninja`**
 > (creds SOPS `LOGTO_NINJA_MGMT_*`), PAS `auth.oto.zone`. Les mentions `mcp.oto.ninja=prod`
 > ailleurs dans ce fichier sont **antérieures au cutover**.
 >

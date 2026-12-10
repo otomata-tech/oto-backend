@@ -55,7 +55,7 @@ Adapté ici, sur le même patron mais pas la même sortie :
   cœur**. Sans commune mesure avec le coût d'un aller-retour réseau ou DB qu'un vrai
   handler paierait de toute façon. Le nom suit le patron déjà en place pour les
   boucles de fond
-  (`OTO_SCHEDULER_ENABLED`, `OTO_BILLING_RUNNER_ENABLED`… — `boucles_de_fond.py`),
+  (`OTO_SCHEDULER_ENABLED`, `OTO_RUNNER_TICK_ENABLED`… — `boucles_de_fond.py`),
   pas celui de `OTO_SLOW_CALLBACK_WARN`/`_SENTRY` (des seuils, pas des interrupteurs).
 
 Le seuil de déclenchement reste `OTO_SLOW_CALLBACK_WARN` (déf. 1.0s) — même sonde,

@@ -67,7 +67,10 @@ async def transcription_upload(request: Request, *, verifier: JWTVerifier) -> JS
             vocabulary=(str(form.get("vocabulary") or "").strip() or None),
             vocabulary_replace=remplace)
     except AuthzDenied as d:
-        return _json_error(request, d.status, d.code, d.message or None, d.details)
+        refus = _json_error(request, d.status, d.code, d.message or None, d.details)
+        if d.retry_after is not None:  # un refus qui passe dit quand réessayer
+            refus.headers["Retry-After"] = str(d.retry_after)
+        return refus
     return _json(request, ref, status=202)
 
 

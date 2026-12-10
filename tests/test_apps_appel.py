@@ -8,6 +8,8 @@ stockage. Assertions sur le CODE des refus.
 import asyncio
 import types
 
+from types import SimpleNamespace
+
 import pytest
 from pydantic import ValidationError
 from starlette.requests import Request
@@ -38,7 +40,10 @@ def seams(monkeypatch):
     rec = {"list": [], "agg": []}
     # Ce que chacun peut : par défaut, tout ; un test retire ce qu'il éprouve.
     droits = {(LECTEUR, "app"): True, (AUTEUR, "12", "read"): True,
-              (AUTEUR, "13", "read"): True}
+              (AUTEUR, "13", "read"): True,
+              # Le lecteur a son propre accès aux tableaux : l'app ne prête rien
+              # (`test_apps_pret.py` éprouve le prêt).
+              (LECTEUR, "12", "read"): True, (LECTEUR, "13", "read"): True}
     org_des_tableaux = {"12": ORG_DU_PROJET, "13": ORG_DU_PROJET}
 
     def can_access(sub, rtype, rid, want="read"):
@@ -51,6 +56,10 @@ def seams(monkeypatch):
     monkeypatch.setattr(ownership, "has_role_grant",
                         lambda sub, rtype, rid, roles: droits.get((sub, "app_role")) in roles)
     monkeypatch.setattr(db.apps, "get_for_call", lambda i: dict(APP) if i == 5 else None)
+    # Les partages de l'app (rôle, périmètre de lignes) : aucun ici.
+    monkeypatch.setattr(db.apps, "app_shares_of", lambda rid, principaux: [])
+    monkeypatch.setattr(ownership, "accessor_scope", lambda sub: SimpleNamespace(
+        principal_pairs=lambda: [("user", sub)]))
     monkeypatch.setattr(C, "org_de_l_app", lambda app: ORG_DU_PROJET if app.get("id") == 5 else None)
     monkeypatch.setattr(C, "tableau_de_l_org",
                         lambda ns, org: org is not None and org_des_tableaux.get(ns) == org)
@@ -230,7 +239,8 @@ def apercu(seams, monkeypatch):
     monkeypatch.setattr(ownership, "can_access", can_access)
     etat = {"draft": {"manifest": {"tables": {"seul": {"table": "13", "fields": None,
                                                          "set": {}, "add": []}}},
-                      "html": "<p>d</p>", "by": "brouillonneur", "at": "t", "rev": "d1"}}
+                      "html": "<p>d</p>", "by": "brouillonneur",
+                      "edited_by": "brouillonneur", "at": "t", "rev": "d1"}}
     monkeypatch.setattr(db.app_versions, "draft", lambda i: etat["draft"])
     droits[("brouillonneur", "13", "read")] = True
     return etat

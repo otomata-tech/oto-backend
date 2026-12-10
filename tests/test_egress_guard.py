@@ -106,14 +106,14 @@ def test_le_deballage_v4_dans_v6_precise_la_RAISON():
 def test_une_destination_publique_passe(monkeypatch):
     monkeypatch.setattr(egress, "resolved_addresses",
                         _resolution(**{"api.acme.test": ["93.184.216.34"]}))
-    egress.check_url("https://api.acme.test/v1", connector="api")
+    egress.check_url("https://api.acme.test/v1", connector="api", titulaire=egress.PLATEFORME)
 
 
 def test_une_adresse_interne_ecrite_en_clair_est_refusee(monkeypatch):
     monkeypatch.setattr(egress, "resolved_addresses",
                         _resolution(**{"127.0.0.1": ["127.0.0.1"]}))
     with pytest.raises(egress.EgressRefused):
-        egress.check_url("http://127.0.0.1:9001/config", connector="api")
+        egress.check_url("http://127.0.0.1:9001/config", connector="api", titulaire=egress.PLATEFORME)
 
 
 def test_le_deguisement_par_nom_de_domaine_est_refuse(monkeypatch):
@@ -122,7 +122,7 @@ def test_le_deguisement_par_nom_de_domaine_est_refuse(monkeypatch):
     monkeypatch.setattr(egress, "resolved_addresses",
                         _resolution(**{"interne.acme.test": ["127.0.0.1"]}))
     with pytest.raises(egress.EgressRefused) as pris:
-        egress.check_url("https://interne.acme.test/", connector="api")
+        egress.check_url("https://interne.acme.test/", connector="api", titulaire=egress.PLATEFORME)
     message = str(pris.value)
     # Le refus doit montrer les DEUX : le nom saisi ET l'adresse jointe. Sans le
     # nom, il paraît absurde ; sans l'adresse, il ne dit pas ce qui cloche.
@@ -144,7 +144,7 @@ def test_un_hote_qui_resout_public_ET_interne_est_refuse(monkeypatch):
     monkeypatch.setattr(egress, "resolved_addresses",
                         _resolution(**{"double.acme.test": ["1.1.1.1", "192.168.1.10"]}))
     with pytest.raises(egress.EgressRefused) as pris:
-        egress.check_url("https://double.acme.test/", connector="n8n")
+        egress.check_url("https://double.acme.test/", connector="n8n", titulaire=egress.PLATEFORME)
     assert "192.168.1.10" in str(pris.value)
 
 
@@ -161,7 +161,7 @@ def test_un_schema_hors_http_est_refuse(monkeypatch, url):
     monkeypatch.setattr(egress, "resolved_addresses",
                         _resolution(**{"api.acme.test": ["93.184.216.34"]}))
     with pytest.raises(egress.EgressRefused):
-        egress.check_url(url, connector="api")
+        egress.check_url(url, connector="api", titulaire=egress.PLATEFORME)
 
 
 def test_un_hote_qui_ne_resout_pas_n_est_pas_appele(monkeypatch):
@@ -170,7 +170,7 @@ def test_un_hote_qui_ne_resout_pas_n_est_pas_appele(monkeypatch):
         raise OSError("Name or service not known")
     monkeypatch.setattr(egress, "resolved_addresses", casse)
     with pytest.raises(egress.EgressRefused):
-        egress.check_url("https://nulle-part.acme.test/", connector="make")
+        egress.check_url("https://nulle-part.acme.test/", connector="make", titulaire=egress.PLATEFORME)
 
 
 def test_le_refus_nomme_sa_destination(monkeypatch):
@@ -181,7 +181,7 @@ def test_le_refus_nomme_sa_destination(monkeypatch):
                         _resolution(**{"pont.acme.test": ["127.0.0.1"]}))
     with pytest.raises(egress.EgressRefused) as pris:
         egress.check_url("http://pont.acme.test:9000/healthz",
-                         connector="api", field="base_url")
+                         connector="api", field="base_url", titulaire=egress.PLATEFORME)
     message = str(pris.value)
     assert egress.ALLOW_VAR in message
     assert "nom=adresse:port" in message
@@ -197,7 +197,7 @@ def test_une_destination_interne_declaree_passe(monkeypatch):
     monkeypatch.setattr(egress, "resolved_addresses",
                         _resolution(**{"127.0.0.1": ["127.0.0.1"]}))
     monkeypatch.setenv(egress.ALLOW_VAR, "pont-local=127.0.0.1:9000")
-    egress.check_url("http://127.0.0.1:9000/healthz", connector="api")
+    egress.check_url("http://127.0.0.1:9000/healthz", connector="api", titulaire=egress.PLATEFORME)
 
 
 def test_une_exception_n_ouvre_QUE_son_port(monkeypatch):
@@ -207,7 +207,7 @@ def test_une_exception_n_ouvre_QUE_son_port(monkeypatch):
                         _resolution(**{"127.0.0.1": ["127.0.0.1"]}))
     monkeypatch.setenv(egress.ALLOW_VAR, "pont-local=127.0.0.1:9000")
     with pytest.raises(egress.EgressRefused):
-        egress.check_url("http://127.0.0.1:9001/config", connector="api")
+        egress.check_url("http://127.0.0.1:9001/config", connector="api", titulaire=egress.PLATEFORME)
 
 
 def test_une_exception_ne_vaut_pas_pour_une_autre_adresse(monkeypatch):
@@ -215,19 +215,20 @@ def test_une_exception_ne_vaut_pas_pour_une_autre_adresse(monkeypatch):
                         _resolution(**{"10.0.0.7": ["10.0.0.7"]}))
     monkeypatch.setenv(egress.ALLOW_VAR, "pont-local=127.0.0.1:9000")
     with pytest.raises(egress.EgressRefused):
-        egress.check_url("http://10.0.0.7:9000/", connector="api")
+        egress.check_url("http://10.0.0.7:9000/", connector="api", titulaire=egress.PLATEFORME)
 
 
 def test_le_defaut_est_vide():
     """Aucune destination réelle n'est écrite dans ce dépôt public : la liste se
     déclare au déploiement. Un défaut non vide ferait de ce fichier l'inventaire
     des services internes de la plateforme."""
-    assert egress.declared_exceptions("") == {}
+    assert egress.declared_exceptions("", titulaire=egress.PLATEFORME) == {}
 
 
 def test_la_liste_accepte_plusieurs_entrees_nommees():
     lue = egress.declared_exceptions(
-        "pont-local=127.0.0.1:9000,\n service-interne=10.0.0.5:9002")
+        "pont-local=127.0.0.1:9000,\n service-interne=10.0.0.5:9002",
+        titulaire=egress.PLATEFORME)
     assert lue == {("127.0.0.1", 9000): "pont-local",
                    ("10.0.0.5", 9002): "service-interne"}
 
@@ -242,7 +243,7 @@ def test_la_liste_accepte_plusieurs_entrees_nommees():
 def test_une_declaration_illisible_leve_au_lieu_d_etre_lue_comme_vide(brut):
     """Une politique de sécurité qu'on ne sait pas lire ne s'interprète pas."""
     with pytest.raises(ValueError) as pris:
-        egress.declared_exceptions(brut)
+        egress.declared_exceptions(brut, titulaire=egress.PLATEFORME)
     assert egress.ALLOW_VAR in str(pris.value), "le refus doit nommer la variable"
 
 
@@ -252,7 +253,7 @@ def test_une_declaration_illisible_n_atteint_pas_le_trafic_public(monkeypatch):
     monkeypatch.setattr(egress, "resolved_addresses",
                         _resolution(**{"api.acme.test": ["93.184.216.34"]}))
     monkeypatch.setenv(egress.ALLOW_VAR, "n'importe quoi")
-    egress.check_url("https://api.acme.test/", connector="api")
+    egress.check_url("https://api.acme.test/", connector="api", titulaire=egress.PLATEFORME)
 
 
 # ── 4. le câblage, cran 1 : l'inventaire DÉRIVÉ du registre ──────────────────
@@ -411,6 +412,94 @@ def test_ce_qui_est_ecarte_de_l_inventaire_est_justifie():
         assert raison.strip(), f"{cle} écarté sans raison"
 
 
+# ── 4 bis. les connecteurs DÉCRITS : un réglage d'adresse ────────────────────
+#
+# Un connecteur décrit n'a pas de fichier d'outil : son chemin d'appel est le
+# lecteur générique (`tools/decrits.py`) et le moteur de la lib. Une adresse bâtie
+# sur un réglage `url` ou `text` y vient de ce qu'a tapé un administrateur. La garde
+# du moteur ne juge que « https, et publique » : elle laisse passer oto lui-même
+# (#1499) et résout l'hôte une seconde fois (rebinding). Le lecteur passe donc au
+# moteur une session de la garde d'oto (`egress_transport.session`), à l'appel
+# comme à la sonde. L'inventaire se DÉRIVE du registre, comme au cran 1.
+
+_LECTEUR = _TOOLS / "decrits.py"
+
+
+def _reglages_de_destination() -> dict[str, set[str]]:
+    """Connecteur décrit → ses réglages `url` ou `text` (une adresse tapée)."""
+    from oto_mcp.connectors import descriptions
+    trouve: dict[str, set[str]] = {}
+    for c in descriptions.inscrits():
+        for r in descriptions.reglages(descriptions.servie(c)):
+            if r["type"] in ("url", "text"):
+                trouve.setdefault(c.name, set()).add(r["name"])
+    return trouve
+
+
+def test_un_champ_de_destination_d_un_connecteur_decrit_est_un_reglage():
+    """Un champ non secret d'un connecteur décrit qui désigne une destination est
+    un réglage `url` ou `text` : c'est ce qui le fait passer par la session gardée
+    du lecteur, jamais un champ que personne ne garderait."""
+    from oto_mcp.connectors import descriptions
+    reglages = _reglages_de_destination()
+    for c in descriptions.inscrits():
+        for champ in c.secret_fields:
+            if not champ.secret and any(m in champ.name.lower() for m in ("url", "host", "domain")):
+                assert champ.name in reglages.get(c.name, set()), (c.name, champ.name)
+
+
+def _appelle_la_session_gardee(noeud) -> bool:
+    return any(
+        isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "session" and isinstance(n.func.value, ast.Name)
+        and n.func.value.id == "egress_transport"
+        for n in ast.walk(noeud))
+
+
+def appels_du_moteur_non_gardes(source: str, chemin: str = "<mémoire>") -> list[str]:
+    """Fonctions qui appellent `engine.execute` sans `session=`, ou sans session de
+    la garde sur leur chemin (`egress_transport.session`, directement ou par une
+    fonction du module qui l'appelle)."""
+    arbre = ast.parse(source)
+    fonctions = [f for f in ast.walk(arbre)
+                 if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    porteurs = {f.name for f in fonctions if _appelle_la_session_gardee(f)}
+    fautes = []
+    for fn in fonctions:
+        appels = [n for n in ast.walk(fn) if isinstance(n, ast.Call)
+                  and isinstance(n.func, ast.Attribute) and n.func.attr == "execute"
+                  and isinstance(n.func.value, ast.Name) and n.func.value.id == "engine"]
+        if not appels:
+            continue
+        sans_session = any("session" not in {k.arg for k in a.keywords} for a in appels)
+        gardee = _appelle_la_session_gardee(fn) or any(
+            _nom_appele(n) in porteurs for n in ast.walk(fn) if isinstance(n, ast.Call))
+        if sans_session or not gardee:
+            fautes.append(f"{chemin}:{fn.lineno} {fn.name}()")
+    return fautes
+
+
+def test_le_lecteur_generique_passe_une_session_gardee_au_moteur():
+    source = _LECTEUR.read_text(encoding="utf-8")
+    fautes = appels_du_moteur_non_gardes(source, "oto_mcp/tools/decrits.py")
+    assert not fautes, (
+        "appel(s) du moteur hors session gardée — une adresse bâtie sur un réglage "
+        "échapperait à la garde d'oto :\n  " + "\n  ".join(fautes))
+    # l'appel ET la sonde : un détecteur qui ne trouverait plus rien serait vert à vide
+    assert source.count("engine.execute(") >= 2
+
+
+def test_le_detecteur_du_lecteur_voit_un_appel_sans_session():
+    assert appels_du_moteur_non_gardes(
+        "def f(d):\n    engine.execute(d, 'x', {}, credential={})\n") == ["<mémoire>:1 f()"]
+    assert appels_du_moteur_non_gardes(
+        "def f(d, s):\n    engine.execute(d, 'x', {}, credential={}, session=s)\n") == ["<mémoire>:1 f()"]
+    assert appels_du_moteur_non_gardes(
+        "def g(t):\n    return egress_transport.session(connector='x', titulaire=t)\n"
+        "def f(d, t):\n    with g(t) as s:\n"
+        "        engine.execute(d, 'x', {}, credential={}, session=s)\n") == []
+
+
 # ── 5. le câblage, cran 2 : l'APPEL, pas seulement sa présence ───────────────
 #
 # Le cran 1 lit du texte. Ces épreuves-ci appellent le vrai code des sondes avec
@@ -444,10 +533,12 @@ def test_salesforce_garde_son_serveur_d_auth(monkeypatch):
     monkeypatch.setattr(egress, "resolved_addresses",
                         _resolution(**{"10.0.0.7": ["10.0.0.7"]}))
     monkeypatch.delenv(egress.ALLOW_VAR, raising=False)
-    with pytest.raises(egress.EgressRefused):
-        salesforce._login_url("http://10.0.0.7/services/oauth2")
+    for titulaire in (egress.PLATEFORME, ("org", "1"), egress.AUCUN):
+        with pytest.raises(egress.EgressRefused):
+            salesforce._login_url("http://10.0.0.7/services/oauth2", titulaire=titulaire)
     # Le défaut, lui, est une constante du module : rien à contrôler.
-    assert salesforce._login_url("") == "https://login.salesforce.com"
+    assert salesforce._login_url("", titulaire=egress.AUCUN) == \
+        "https://login.salesforce.com"
 
 
 def _carte(fields: dict) -> SimpleNamespace:
@@ -458,7 +549,9 @@ def _carte(fields: dict) -> SimpleNamespace:
 
 def test_api_refuse_la_carte_et_le_dit_en_McpError(monkeypatch):
     """Le vecteur le plus large, de bout en bout : credential résolu → refus
-    traduit pour l'appelant, sans qu'aucun client ne soit construit."""
+    traduit pour l'appelant, sans qu'aucun client ne soit construit. La carte est
+    celle d'une org : les exceptions de l'opérateur ne la concernent pas, le refus ne
+    les propose donc pas comme remède."""
     from oto_mcp.mcp_errors import McpError
     from oto_mcp.tools import api as tool_http
 
@@ -471,7 +564,8 @@ def test_api_refuse_la_carte_et_le_dit_en_McpError(monkeypatch):
     monkeypatch.delenv(egress.ALLOW_VAR, raising=False)
     with pytest.raises(McpError) as pris:
         tool_http._client()
-    assert egress.ALLOW_VAR in str(pris.value)
+    assert "destination refusée" in str(pris.value)
+    assert "base_url" in str(pris.value)
 
 
 def test_api_garde_aussi_le_serveur_de_jetons_oauth2(monkeypatch):
@@ -519,22 +613,21 @@ def test_api_laisse_passer_une_carte_publique(monkeypatch):
     "https://acme.mcp.exemple.test/api/hooks/h_abc",
     "https://acme--mcp.exemple.test/mcp",
 ])
-@pytest.mark.parametrize("exceptions_declarees", [True, False])
-def test_l_instance_elle_meme_est_refusee(monkeypatch, url, exceptions_declarees):
+@pytest.mark.parametrize("titulaire", [egress.PLATEFORME, ("org", "1"), egress.AGENT])
+def test_l_instance_elle_meme_est_refusee(monkeypatch, url, titulaire):
     """Un agent n'appelle pas oto par un connecteur : `api_post` sur une carte dont la
     `base_url` vise l'instance joignait `/api/hooks/…` avec un porteur obtenu ailleurs, et
     réveillait un agent hors de toute liste d'outils."""
     monkeypatch.setattr(egress, "resolved_addresses", lambda h, p: {"93.184.216.34"})
     with pytest.raises(egress.EgressRefused) as pris:
-        egress.check_url(url, connector="api",
-                         exceptions_declarees=exceptions_declarees)
+        egress.check_url(url, connector="api", titulaire=titulaire)
     assert "OTO_MCP_PUBLIC_URL" in str(pris.value)
 
 
 def test_un_hote_qui_ne_fait_que_ressembler_a_l_instance_passe(monkeypatch):
     monkeypatch.setattr(egress, "resolved_addresses", lambda h, p: {"93.184.216.34"})
-    egress.check_url("https://xmcp.exemple.test/v1", connector="api")
-    egress.check_url("https://exemple.test/v1", connector="api")
+    egress.check_url("https://xmcp.exemple.test/v1", connector="api", titulaire=egress.PLATEFORME)
+    egress.check_url("https://exemple.test/v1", connector="api", titulaire=egress.PLATEFORME)
 
 
 def test_sans_adresse_publique_declaree_la_garde_leve(monkeypatch):
@@ -543,7 +636,7 @@ def test_sans_adresse_publique_declaree_la_garde_leve(monkeypatch):
     monkeypatch.setattr(egress, "resolved_addresses", lambda h, p: {"93.184.216.34"})
     monkeypatch.delenv("OTO_MCP_PUBLIC_URL", raising=False)
     with pytest.raises(RuntimeError, match="OTO_MCP_PUBLIC_URL"):
-        egress.check_url("https://api.acme.test/v1", connector="api")
+        egress.check_url("https://api.acme.test/v1", connector="api", titulaire=egress.PLATEFORME)
 
 
 def test_api_refuse_une_carte_qui_vise_l_instance(monkeypatch):
@@ -656,3 +749,73 @@ def test_le_detecteur_de_sites_voit_LE_site_retire_quand_l_autre_reste():
 def test_le_detecteur_de_sites_ignore_une_fonction_sans_client():
     src = 'def _excerpt(r):\n    return r.text[:500]\n'
     assert sites_non_gardes(src) == []
+
+
+# ── 7. l'adresse d'un réglage, sur le VRAI transport ─────────────────────────
+# Le moteur juge l'adresse publique (sa résolution est remplacée) : seule la garde
+# d'oto, à la connexion, peut refuser. Aucune socket ne s'ouvre, aucune requête ne
+# part, et le refus ne cite pas l'hôte tapé.
+
+def _decrit_a_adresse() -> dict:
+    import _decrit_d_essai as essai
+    d = essai.description()
+    d["connector"]["base_url"] = "{instance_url}/api"
+    d["connector"]["settings"] = [{"name": "instance_url", "label": "Instance address", "type": "url"}]
+    return d
+
+
+@pytest.fixture
+def lecteur_a_adresse(monkeypatch):
+    import socket
+
+    import _decrit_d_essai as essai
+    from fastmcp import FastMCP
+    from oto.connectors import engine
+    from oto.tools.common import url_guard
+    from oto_mcp import egress_transport
+    from oto_mcp.connectors import verify as connector_verify
+    from oto_mcp.tools import decrits
+
+    champs = {"api_key": "key-0"}
+    monkeypatch.setattr(decrits.access, "resolve_credential_fields", lambda nom, *a, **k: dict(champs))
+    monkeypatch.setattr(url_guard.socket, "getaddrinfo", lambda host, port, *a, **k: [
+        (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))])
+    vendeur = essai.Vendeur()     # la session propre du moteur : elle noterait un envoi
+    monkeypatch.setattr(engine.run, "_session", vendeur.session)
+    ouvertes: list = []
+
+    def _ouvrir(*a, **k):
+        ouvertes.append(a)
+        raise AssertionError("une socket s'est ouverte")
+    monkeypatch.setattr(egress_transport, "_ouvrir", _ouvrir)
+    monkeypatch.delenv(egress.ALLOW_VAR, raising=False)
+    outils = {t.name: t for t in decrits.monter(FastMCP("essai"), "essai", _decrit_a_adresse())}
+    yield SimpleNamespace(outil=outils["essai"], champs=champs, vendeur=vendeur, ouvertes=ouvertes,
+                          sonde=connector_verify._REGISTRY["essai"])
+    connector_verify._REGISTRY.pop("essai", None)
+    connector_verify._COUVERTURE.pop("essai", None)
+
+
+@pytest.mark.parametrize("adresse, resolue", [
+    ("https://mcp.exemple.test", "93.184.216.34"),        # oto lui-même (#1499)
+    ("https://acme--mcp.exemple.test", "93.184.216.34"),  # un hôte épinglé d'org
+    ("https://rebind.acme.test", "10.0.0.7"),             # la connexion résout vers l'intérieur
+])
+def test_une_adresse_de_reglage_refusee_par_la_garde_ne_part_pas(lecteur_a_adresse, monkeypatch,
+                                                                 adresse, resolue):
+    import asyncio
+    from urllib.parse import urlsplit
+
+    from oto_mcp.mcp_errors import McpError
+
+    lecteur = lecteur_a_adresse
+    monkeypatch.setattr(egress, "resolved_addresses", lambda h, p: {resolue})
+    hote = urlsplit(adresse).hostname
+    lecteur.champs["instance_url"] = adresse
+    with pytest.raises(McpError) as pris:
+        asyncio.run(lecteur.outil.run({"op": "get_account"}))
+    assert "settings stop this call" in str(pris.value) and hote not in str(pris.value)
+    with pytest.raises(RuntimeError) as pris:
+        lecteur.sonde({"api_key": "key-1", "instance_url": adresse}, {}, instance=("org", "1", ""))
+    assert "settings are refused" in str(pris.value) and hote not in str(pris.value)
+    assert lecteur.vendeur.requests == [] and lecteur.ouvertes == []

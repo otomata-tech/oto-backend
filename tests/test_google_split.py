@@ -35,6 +35,9 @@ SPLIT = ("gmail", "drive", "sheets", "calendar", "tasks", "chat")
 # Les services ajoutés DEPUIS : connecteurs neufs, jamais déménagés.
 POST_SPLIT = ("bigquery", "google_ads", "search_console")
 SERVICES = SPLIT + POST_SPLIT
+# Les connecteurs DÉCRITS qui empruntent la carte d'un service (`google_service`) : ils
+# empruntent le compte, mais ne sont pas une carte — aucun scope, aucun consentement à eux.
+EMPRUNTEURS = ("google_docs", "google_drive", "google_slides")
 EMAIL = "https://www.googleapis.com/auth/userinfo.email"
 
 def _lu(state):
@@ -89,9 +92,10 @@ def test_la_population_derivee_est_bien_celle_des_six_services():
     from oto_mcp.connectors import selection
     derives = tuple(sorted(n for n, c in providers.REGISTRY.items()
                            if c.credential_of == "google"))
-    assert derives == tuple(sorted(SERVICES))
+    assert derives == tuple(sorted(SERVICES + EMPRUNTEURS))
     assert tuple(sorted(selection.GOOGLE_SERVICES)) == tuple(sorted(SPLIT))
-    assert tuple(sorted(G.SERVICES)) == derives
+    cartes = tuple(sorted(n for n in derives if not providers.REGISTRY[n].google_service))
+    assert tuple(sorted(G.SERVICES)) == cartes == tuple(sorted(SERVICES))
 
 
 # ─── 2. les scopes ────────────────────────────────────────────────────────────
@@ -182,12 +186,15 @@ def test_google_ads_demande_adwords_seul_depuis_sa_carte():
 
 def test_search_console_demande_webmasters_readonly_seul_depuis_sa_carte():
     """search_console (2026-11-15) : même règle — `webmasters.readonly` seul, depuis sa
-    carte, jamais ajouté au consentement du compte ; jamais `webmasters` (écriture) ; le
-    coffre le connaît."""
+    carte, jamais ajouté au consentement du compte ; le coffre le connaît. `webmasters`
+    (écriture) n'est demandé qu'au niveau `full`, derrière un interrupteur d'instance
+    (`tests/test_search_console_write.py`) : il est connu du coffre, jamais demandé par
+    défaut ni par la carte du compte."""
     gsc = "https://www.googleapis.com/auth/webmasters.readonly"
     assert gsc not in G.scopes_for("google", _app("env"))
     assert G.scopes_for("search_console", _app("env")) == list(G.IDENTITY_SCOPES) + [gsc]
-    assert "https://www.googleapis.com/auth/webmasters" not in G.KNOWN_SCOPES
+    assert "https://www.googleapis.com/auth/webmasters" not in G.scopes_for("google", _app("env"))
+    assert "https://www.googleapis.com/auth/webmasters" in G.KNOWN_SCOPES
     assert gsc in G.KNOWN_SCOPES
     assert G.services_granted(f"{gsc} {EMAIL}") == ["search_console"]
     # Le nom de SA carte, que le refus « n'a pas encore autorisé … » cite : jamais celui
@@ -202,8 +209,12 @@ def test_un_connecteur_inconnu_nobtient_aucun_scope():
 
 def test_services_granted_lit_les_scopes_dun_compte():
     assert G.services_granted("https://www.googleapis.com/auth/drive " + EMAIL) == ["drive"]
-    # Chat a DEUX scopes : un seul ne suffit pas.
+    # Chat a TROIS scopes : un seul ne suffit pas.
     assert G.services_granted("https://www.googleapis.com/auth/chat.messages") == []
+    # L'ancienne paire (avant le 23/11/2026) ne couvre plus Chat : il faut reconsentir.
+    assert G.services_granted(
+        "https://www.googleapis.com/auth/chat.spaces.readonly "
+        "https://www.googleapis.com/auth/chat.messages") == []
     # Le consentement du COMPTE (`SCOPES`) couvre les six du split, pas les suivants.
     assert G.services_granted(" ".join(G.SCOPES)) == [s for s in G.SERVICES if s in SPLIT]
     assert G.services_granted(None) == []

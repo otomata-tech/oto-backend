@@ -1,0 +1,26 @@
+# Gabarit : l'agent de la ferme de recettes. Les valeurs propres à la box (adresse
+# privée, secret, places) vivent dans l'EnvironmentFile, jamais dans ce dépôt.
+[Unit]
+Description=oto — agent de la ferme de recettes (bac à sable distant)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=oto-ferme
+Group=oto-ferme
+WorkingDirectory=/opt/oto-ferme-recettes
+EnvironmentFile=/etc/oto-ferme-recettes/agent.env
+Environment=PYTHONPATH=/opt/oto-ferme-recettes
+# L'agent tourne SANS privilège : l'isolement est `bwrap` (espace de noms utilisateur
+# non privilégié, voir oto_mcp/functions/isolement.py) ; `systemd` exigerait un service
+# privilégié, et `direct` est refusé au démarrage. Placé APRÈS l'EnvironmentFile : il
+# l'emporte sur une valeur qui y traînerait.
+Environment=OTO_FUNCTIONS_ISOLATION=bwrap
+ExecStart=/usr/bin/python3 -m ferme_recettes.agent
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -31,6 +31,11 @@ CTX = ResolvedCtx(sub="membre", org_id=7)
 
 # ── La forme servie (store simulé) ─────────────────────────────────────────────
 
+#: Les champs d'un tour de modèle, nuls sur toute autre ligne.
+SANS_TOUR = {"model": None, "input_tokens": None, "output_tokens": None,
+             "cache_creation_input_tokens": None, "cache_read_input_tokens": None}
+
+
 def _fake(monkeypatch, *, calls, total, suivant=None, until="2026-09-01T10:00:00.0Z",
           inconnus=()):
     vu: dict = {}
@@ -59,7 +64,7 @@ def test_la_lentille_ne_rend_QUE_ce_qu_un_metrage_somme(monkeypatch):
                              "created_at": "2026-09-01T09:00:00.000000Z",
                              "quantity": 47, "provider_credits": 47,
                              "key_mode": "platform", "job_id": None,
-                             "found": None, "run_id": None}]
+                             "found": None, "run_id": None, **SANS_TOUR}]
     assert not {"sub", "email", "error"} & set(out["calls"][0])
 
 
@@ -78,8 +83,26 @@ def test_la_lentille_rend_le_job_d_un_releve_et_rien_d_autre_des_args(monkeypatc
                              "created_at": "2026-09-01T09:05:00.000000Z",
                              "quantity": 14, "provider_credits": None,
                              "key_mode": "platform", "job_id": "enr-0001",
-                             "found": trouve, "run_id": None}]
+                             "found": trouve, "run_id": None, **SANS_TOUR}]
     assert not {"args", "contacts", "found_phones"} & set(out["calls"][0])
+
+
+def test_la_lentille_rend_le_modele_et_les_jetons_d_un_tour(monkeypatch):
+    """Un exploitant tarife un tour de modèle sans lire `args` : le modèle et ses quatre
+    comptes de jetons sont des champs de la ligne."""
+    tour = {"model": "claude-sonnet-5", "input_tokens": 100, "output_tokens": 50,
+            "cache_creation_input_tokens": 0, "cache_read_input_tokens": 1000}
+    _fake(monkeypatch, total=1, calls=[{
+        "id": 12, "call_uid": "runner:9:1:0", "tool": "anthropic",
+        "created_at": "2026-09-01T09:06:00.000000Z", "key_mode": "platform",
+        "run_id": "r-1", **tour, "args": {"runner_job_id": 9}}])
+    out = om._billable_calls(CTX, om.OrgBillableCallsInput(org_id=7, tool="anthropic"))
+    assert out["calls"] == [{"call_id": 12, "call_uid": "runner:9:1:0", "tool": "anthropic",
+                             "created_at": "2026-09-01T09:06:00.000000Z",
+                             "quantity": None, "provider_credits": None,
+                             "key_mode": "platform", "job_id": None, "found": None,
+                             "run_id": "r-1", **tour}]
+    om.OrgBillableCalls(**out)
 
 
 @pytest.mark.parametrize("colonnes, attendu", [
@@ -333,6 +356,38 @@ def test_le_store_rend_le_job_d_un_releve_sans_aucun_autre_argument(live):
     assert [c["job_id"] for c in soumis["calls"]] == [None]
     assert [c["found"] for c in soumis["calls"]] == [None]
     assert "contacts" not in soumis["calls"][0] and "args" not in soumis["calls"][0]
+
+
+def test_le_store_rend_le_modele_et_les_jetons_des_seules_lignes_de_tour(live):
+    """Contre la base : une ligne de tour de modèle (`tours_en_jetons`) sert son modèle et
+    ses jetons en champs ; un appel ordinaire dont un argument s'appelle `model` n'en
+    sert rien, ni aucun autre argument."""
+    from oto_mcp import db, org_store, tours_en_jetons
+    from oto_mcp.calllog import truncated_args
+
+    sub = "sub-tour-" + uuid.uuid4().hex[:6]
+    org = org_store.create_org("Tours de modèle", created_by=sub)
+    run = f"r-{uuid.uuid4().hex[:8]}"
+    assert tours_en_jetons.journaliser_tour(
+        "copilot:fil:000001", model="claude-sonnet-5-20261001", sub=sub, org=org,
+        run_id=run, tokens={"input_tokens": 100, "output_tokens": 50,
+                            "cache_read_input_tokens": 1000},
+        key_mode="platform", meta={"copilot_thread": "fil"})
+    from datetime import datetime, timezone
+    _poser(sub, org, quand=datetime.now(timezone.utc).isoformat(), tool="une_ia", run_id=run,
+           args=truncated_args({"model": "un-modele", "input_tokens": 3}, tool="une_ia"))
+    lus = db.list_billable_calls_for_org(org, run_ids=[run])["calls"]
+    par_outil = {c["tool"]: c for c in lus}
+    assert {k: par_outil["anthropic"][k] for k in dbu_tour()} == {
+        "model": "claude-sonnet-5", "input_tokens": 100, "output_tokens": 50,
+        "cache_creation_input_tokens": 0, "cache_read_input_tokens": 1000}
+    assert {k: par_outil["une_ia"][k] for k in dbu_tour()} == dict.fromkeys(dbu_tour())
+    assert "args" not in par_outil["une_ia"]
+
+
+def dbu_tour():
+    from oto_mcp.db.usage import BILLABLE_TOUR_ARGS
+    return BILLABLE_TOUR_ARGS
 
 
 def test_le_store_rend_le_run_apify_releve_comme_job_et_pas_un_argument_run_id(live):

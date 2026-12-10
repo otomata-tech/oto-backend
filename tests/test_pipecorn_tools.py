@@ -63,6 +63,15 @@ def key(monkeypatch):
     return state
 
 
+@pytest.fixture(autouse=True)
+def ouvert(monkeypatch):
+    """Ce que l'instance ouvre sur la clé partagée (`platform.ops`) : rien par défaut ; un test
+    y ajoute ses paires `(outil, op)`."""
+    ops = set()
+    monkeypatch.setattr("oto_mcp.tools.pipecorn_shared.platform_ops", lambda: frozenset(ops))
+    return ops
+
+
 @pytest.fixture()
 def trace(monkeypatch):
     noted = {}
@@ -573,3 +582,63 @@ def test_un_timeout_s_qui_n_est_pas_un_delai_est_refuse(key, client, bad):
     with pytest.raises(McpError, match="`timeout_s` must be a positive number"):
         _fn()(op="company", domain="acme.com", timeout_s=bad)
     client.return_value.enrich_account.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["platform", "tenant"])
+def test_la_recherche_de_societe_ouverte_par_l_instance_est_servie_sur_la_cle_partagee(
+        key, trace, client, ouvert, mode):
+    """`platform.ops` = `pipecorn:company` : la recherche de société passe sur la clé partagée,
+    résolue AVEC les contrôles d'usage (équité, quota, blocage de dépense), hors du budget
+    d'unités ; elle trace ses crédits Pipecorn sur son appel, et une recherche sur la clé de
+    plateforme (`units`)."""
+    ouvert.add(("pipecorn", "company"))
+    key["mode"] = mode
+    client.return_value.enrich_account.return_value = {"company_name": "Acme", "domain": "acme.com"}
+    out = _fn()(op="company", domain="acme.com")
+    assert out["found"] is True and out["pipecorn_credits"] == 1
+    assert key["check_usage"] is True
+    assert trace == {"quantity": 1, "provider_credits": 1,
+                     **({"units": 1} if mode == "platform" else {})}
+
+
+@pytest.mark.parametrize("op, method", [
+    ("person", "enrich_person"), ("stack", "company_stack"), ("jobs", "company_hiring")])
+def test_ouvrir_la_societe_n_ouvre_rien_d_autre(key, trace, client, ouvert, op, method):
+    ouvert.add(("pipecorn", "company"))
+    key["mode"] = "platform"
+    with pytest.raises(McpError, match="needs your own Pipecorn key") as e:
+        _fn()(op=op, **_lookup_args(op))
+    assert "op='company'" in str(e.value)
+    getattr(client.return_value, method).assert_not_called()
+
+
+def test_sur_sa_propre_cle_la_societe_se_resout_sans_controle_d_usage(key, trace, client):
+    client.return_value.enrich_account.return_value = {"company_name": "Acme"}
+    _fn()(op="company", domain="acme.com")
+    assert key["check_usage"] is False
+
+
+def test_seule_la_recherche_de_contact_est_au_perimetre_du_budget():
+    """La recherche de société ouverte sur la clé partagée n'ouvre aucune réservation : seule
+    la soumission (et sa relève) paie `pipecorn.submit_enrichment`."""
+    _tools()
+    from oto_mcp.access import credits
+    quand = credits.perimetre()["pipecorn"].quand
+    assert quand({"op": "enrich"}) and quand({}) and quand({"op": "result"})
+    assert not any(quand({"op": op}) for op in ("person", "company", "stack", "jobs", "people",
+                                                 "people_result", "people_preview", "companies",
+                                                 "companies_result", "companies_preview", "credits"))
+
+
+@pytest.mark.parametrize("value, ok", [
+    ("pipecorn:company", True), ("pipecorn:people", True), ("pipecorn:people, pipecorn:company", True),
+    ("", True), ("pipecorn", False), ("pipecorn:jobs", False), ("pipecorn:credits", False),
+    ("forager_person", False), ("pipecorn:people_result", False), ("pipecorn_people", False),
+    ("pipecorn:companies", True), ("pipecorn:companies_preview", False)])
+def test_le_reglage_platform_ops_refuse_ce_qu_il_ne_sait_pas_ouvrir(value, ok):
+    from oto_mcp.tools import pipecorn_shared
+    if ok:
+        pipecorn_shared.parse_platform_ops(value)
+    else:
+        with pytest.raises(ValueError):
+            pipecorn_shared.parse_platform_ops(value)

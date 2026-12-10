@@ -133,6 +133,9 @@ CREATE TABLE IF NOT EXISTS runner_fleets (
     -- d'env s'applique à tout le monde sans distinction et ne se lit nulle part.
     -- NULL = on n'envoie rien, le fournisseur applique son défaut.
     temperature REAL,
+    -- L'effort de raisonnement DÉCLARÉ par le passage (`runner_models.efforts_admis`) :
+    -- il l'emporte sur celui du catalogue. NULL = celui du catalogue.
+    effort TEXT,
     -- Ce que l'agent LIT des outils (oto#241) : {defaut, entieres}, figé comme le reste du
     -- contexte d'exécution. NULL = rien ne part, le worker garde son défaut.
     descriptions_outils JSONB,
@@ -332,6 +335,9 @@ CREATE TABLE IF NOT EXISTS runner_triggers (
     -- 12/09/2026 : le modèle que l'agent DÉCLARE (catalogue `runner_models`).
     -- NULL = aucun : n'importe quel worker le sert, sur son propre modèle.
     model TEXT,
+    -- L'effort de raisonnement que l'agent DÉCLARE (`runner_models.efforts_admis`), qui
+    -- l'emporte sur celui du catalogue. NULL = celui du catalogue.
+    effort TEXT,
     -- 12/09/2026 : CE QUI DÉCLENCHE. `schedule` = l'horloge (`cron`/`next_due`),
     -- `webhook` = un tiers qui POSTe. Le reste de la ligne — procédure, outils,
     -- modèle, identité — est le même objet : un agent ne change pas de nature

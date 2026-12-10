@@ -70,6 +70,7 @@ def _faux_scopes():
     s.IDENTITY = ("offline_access", "User.Read")
     s.FILES = (G + "Files.ReadWrite.All", G + "Sites.ReadWrite.All")
     s.MAIL = (G + "Mail.ReadWrite", G + "Mail.Send")
+    s.MAIL_SHARED = (G + "Mail.Read.Shared",)
     s.CALENDAR = (G + "Calendars.ReadWrite",)
     s.TEAMS = (G + "Team.ReadBasic.All", G + "Chat.ReadWrite")
     s.NOTES = (G + "Notes.ReadWrite.All",)
@@ -82,8 +83,8 @@ def _faux_scopes():
     s.POWERBI = (PBI + "Workspace.Read.All", PBI + "Report.Read.All", PBI + "Dataset.Read.All")
     s.POWERBI_REFRESH = (PBI + ".default", "offline_access")
     canon = {n.removeprefix(G).lower(): n.removeprefix(G)
-             for t in (s.IDENTITY, s.FILES, s.MAIL, s.CALENDAR, s.TEAMS, s.NOTES, s.DIRECTORY,
-                       s.TEAMS_ADMIN, s.POWERBI)
+             for t in (s.IDENTITY, s.FILES, s.MAIL, s.MAIL_SHARED, s.CALENDAR, s.TEAMS, s.NOTES,
+                       s.DIRECTORY, s.TEAMS_ADMIN, s.POWERBI)
              for n in t}
 
     def _court(n):
@@ -661,6 +662,26 @@ def test_compte_inconnu_refuse_jamais_un_autre(env):
     env.coeur.auth.refresh.assert_not_called()
 
 
+def test_compte_inconnu_sur_outlook_suggere_la_boite_partagee(env):
+    """Une adresse passée en `_account` qui n'est pas un compte connecté est souvent une
+    boîte partagée : le refus d'Outlook dit de la lire par `mailbox`. Même classe, même
+    compte nommé ; les autres services gardent le refus commun, sans cette phrase."""
+    from oto_mcp import access
+
+    _deux_comptes(env)
+    with pytest.raises(access.CompteIntrouvable) as e:
+        env.sous_compte("equipe@contoso.example")(env.auth.access_token_for, SUB,
+                                                  "outlook")
+    message = str(e.value)
+    assert "not found for `outlook`" in message
+    assert 'mailbox="equipe@contoso.example"' in message and "read only" in message
+    assert e.value.account == "equipe@contoso.example"
+    with pytest.raises(access.CompteIntrouvable) as e:
+        env.sous_compte("equipe@contoso.example")(env.auth.access_token_for, SUB, SERVICE)
+    assert "not found" in str(e.value) and "mailbox" not in str(e.value)
+    env.coeur.auth.refresh.assert_not_called()
+
+
 def test_sans_compte_le_refus_dit_le_geste(env, monkeypatch):
     from oto_mcp import access
 
@@ -845,7 +866,37 @@ def test_la_fiche_teams_dit_le_palier_admin_qui_manque(env):
     env.coffre.meta("jane@contoso.example")["scopes"] += " ChannelMessage.Read.All"
     assert hint(SUB, None, None, {}) is None
     # Un service sans palier admin n'en dit rien.
-    assert env.auth.admin_scopes("outlook") == ()
+    assert env.auth.admin_scopes("onenote") == ()
+
+
+def test_le_palier_outlook_se_demande_a_l_usage_jamais_a_la_connexion(env):
+    """Lire une boîte partagée ou déléguée (`Mail.Read.Shared`) : un palier À LA
+    DEMANDE. Ni dans le consentement de la carte (un annuaire qui a approuvé Outlook
+    renverrait sinon chacun vers son administrateur, et les comptes déjà connectés ne
+    seraient plus reconnus), ni dans l'indice de la fiche (du bruit pour tous) ; mais
+    dans le lien d'approbation de la carte Outlook, et vu au renouvellement."""
+    s = env.coeur.scopes
+    assert env.auth.scopes_for("outlook") == s.IDENTITY + s.MAIL
+    assert env.auth.admin_scopes("outlook") == s.MAIL_SHARED
+    assert env.auth.services_granted(SCOPE_COURRIER) == ["outlook"], \
+        "un compte sans le palier reste un compte Outlook"
+    # La fiche Outlook ne dit rien du palier qui manque.
+    env.coffre.poser("jane@contoso.example", "RT1", {"scopes": SCOPE_COURRIER})
+    assert env.auth._etape_manquante_for("outlook")(SUB, None, None, {}) is None
+    # Le lien demandé depuis la carte Outlook l'approuve ; celui de SharePoint, non.
+    out = env.auth.admin_approval(SUB, connector="outlook")
+    assert out["services"] == ["outlook"]
+    demandes = set(env.coeur.auth.admin_consent_url.call_args.kwargs["scopes"])
+    assert demandes == set(s.IDENTITY + s.MAIL + s.MAIL_SHARED)
+    env.auth.admin_approval(SUB, connector="sharepoint")
+    assert not set(s.MAIL_SHARED) & set(
+        env.coeur.auth.admin_consent_url.call_args.kwargs["scopes"])
+    # Une fois approuvé, le renouvellement (`.default`) le fait entrer dans `meta.scopes`.
+    env.coeur.auth.refresh.return_value = _grant(
+        "AT2", "RT1", scope=SCOPE_COURRIER + " Mail.Read.Shared")
+    env.auth.access_token_for(SUB, "outlook")
+    assert env.auth.has_scopes(env.coffre.meta("jane@contoso.example"), s.MAIL_SHARED)
+    assert env.auth._etape_manquante_for("outlook")(SUB, None, None, {}) is None
 
 
 # ── Approbation d'un administrateur ─────────────────────────────────────────
@@ -922,6 +973,32 @@ def test_le_lien_d_approbation_servi_par_la_carte(env):
     assert out["services"] == ["outlook"] and out["tenant"] == "contoso.onmicrosoft.com"
     etat = env.auth.verify_admin_state(env.coeur.auth.admin_consent_url.call_args.args[2])
     assert etat.connector == "microsoft"
+
+
+def test_le_lien_d_approbation_d_une_carte_ne_couvre_que_son_service(env):
+    """L'approbation demandée depuis la carte SharePoint (corps `{connector}` du
+    dashboard, sans `services`) ne fait approuver que SharePoint : un annuaire qui a
+    approuvé SharePoint, Outlook, le calendrier et Teams mais jamais OneNote ne doit pas
+    renvoyer vers son administrateur une personne qui ne demande que SharePoint."""
+    from oto_mcp.capabilities.registry import CAPABILITIES
+
+    s = env.coeur.scopes
+    cap = next(c for c in CAPABILITIES if c.key == "me.microsoft_admin_consent")
+    ctx = types.SimpleNamespace(sub=SUB)
+    out = cap.handler(ctx, cap.Input(connector="sharepoint"))
+    assert out["services"] == ["sharepoint"]
+    appel = env.coeur.auth.admin_consent_url.call_args
+    assert set(appel.kwargs["scopes"]) == set(s.IDENTITY + s.FILES)
+    assert not set(s.NOTES) & set(appel.kwargs["scopes"])
+    etat = env.auth.verify_admin_state(appel.args[2])
+    assert etat.services == ("sharepoint",) and etat.connector == "sharepoint"
+    # Chaque carte, son service ; Teams y emporte son palier administrateur.
+    assert cap.handler(ctx, cap.Input(connector="outlook"))["services"] == ["outlook"]
+    assert cap.handler(ctx, cap.Input(connector="teams"))["services"] == ["teams"]
+    assert set(s.TEAMS_ADMIN) <= set(env.coeur.auth.admin_consent_url.call_args.kwargs["scopes"])
+    # La carte du compte (`microsoft`) garde l'approbation de tous les services.
+    tous = cap.handler(ctx, cap.Input(connector="microsoft"))["services"]
+    assert tous == ["sharepoint", "outlook", "outlook_calendar", "teams", "onenote"]
 
 
 @pytest.mark.parametrize("entree,motif", [

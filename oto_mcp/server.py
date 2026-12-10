@@ -126,7 +126,10 @@ class _IatGatedVerifier(JWTVerifier):
                                                 # posé par `middleware/verrou_org.py`.
                                                 "job_id": row.get("job_id"),
                                                 "verrou_org": row.get("verrou_org"),
-                                                "verrou_org_id": row.get("verrou_org_id")})
+                                                "verrou_org_id": row.get("verrou_org_id"),
+                                                # Sa date de création : la garde
+                                                # d'identité la juge (`session_revoquee`).
+                                                "cree_le": row.get("cree_le")})
 
     def _route(self, token) -> tuple:
         """`(slug du tenant, verifier)` pour ce jeton — sélection par le claim `iss`,
@@ -424,7 +427,11 @@ def _build_auth(verifier: JWTVerifier) -> RemoteAuthProvider:
     routes de PRM sensibles au host masquent celles-ci (montées avant, cf. `main`) ;
     ces valeurs-ci ne restent servies que derrière elles."""
     from .auth import decouverte
-    return RemoteAuthProvider(
+    from .auth.entree_mcp import FournisseurOto
+    # `FournisseurOto` : le `RemoteAuthProvider` de fastmcp, dont le backend lit l'état
+    # d'entrée du compte sur `POST /mcp` et rend le 401 d'un jeton émis avant la
+    # fermeture des sessions de son compte (`auth.entree_mcp`).
+    return FournisseurOto(
         token_verifier=verifier,
         authorization_servers=[AnyHttpUrl(decouverte.emetteur_primaire())],
         base_url=require_env("OTO_MCP_PUBLIC_URL").rstrip("/"),
@@ -955,6 +962,15 @@ def _build_mcp(transport: str, verifier: JWTVerifier | None = None) -> FastMCP:
     from .middleware.compat import CompatMiddleware
     instance.add_middleware(CompatMiddleware())
 
+    # Les LECTURES SENSIBLES (#2029, `lectures_sensibles/garde.py`) : la garde avant
+    # l'appel d'un outil marqué (direct, admin de l'org de l'appel) et le journal écrit
+    # AVANT de rendre. Sous le journal d'appels (le refus y a sa ligne, le `call_uid`
+    # du geste relie les deux journaux) et sous le tampon de compatibilité (la garde lit
+    # les arguments traduits) ; au-dessus du délai et de Sentry (un appel coupé n'écrit
+    # rien, Sentry capture sous la marque). Inerte pour un outil non marqué.
+    from .middleware.lecture_sensible import LectureSensibleMiddleware
+    instance.add_middleware(LectureSensibleMiddleware())
+
     # 8. Capture des exceptions de tools vers Sentry (no-op si OTO_SENTRY_DSN absent) —
     # INNERMOST des appels d'outil (la visibilité anonyme, sous lui, n'agit qu'au handshake) :
     # au plus près du handler, capture le vrai traceback AVANT le calllog
@@ -1080,14 +1096,15 @@ def main():
     # (lecture en `data::text`, multi-processus) restent sur l'issue pour plus tard.
     sys.setswitchinterval(0.001)
 
-    logging.basicConfig(
-        level=os.environ.get("LOG_LEVEL", "INFO"),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    # Hors préproduction, pas de niveau sous INFO ; toute trace d'exception sans son
+    # message (#2067). Déjà fait par `cli` avant l'import : rappelé ici, fastmcp importé.
+    from . import journal_erreurs
+    journal_erreurs.configurer()
     # Les clients HTTP écrivent une ligne INFO par requête (« HTTP Request: POST … 200 ») :
     # ~6 300 par heure pour le seul worker d'indexation le 23/11/2026, de quoi faire
-    # tourner le journal système. Leurs avertissements et erreurs restent.
-    for bavard in ("httpx", "httpcore"):
+    # tourner le journal système. Leurs avertissements et erreurs restent. `urllib3`
+    # (sous `requests`) écrit le chemin des requêtes sortantes en DEBUG : plafonné pareil.
+    for bavard in ("httpx", "httpcore", "urllib3"):
         logging.getLogger(bavard).setLevel(logging.WARNING)
 
     # Garde-fou (revue de sécurité 2026-08-29, oto-backend#572) : refuse de démarrer
@@ -1183,6 +1200,12 @@ def main():
     # écrit. Cf. `identite_instance`.
     from . import identite_instance
     identite_instance.verifier()
+
+    # Les exceptions de la garde d'egress (`OTO_EGRESS_ALLOW`) : une entrée mal formée
+    # refuse le démarrage ici, jamais un repli sur une liste partielle. Cf.
+    # `egress.verifier_reglages`.
+    from . import egress
+    egress.verifier_reglages()
 
     # Les réglages du tampon de compatibilité (`OTO_MCP_COMPAT_*`) : une valeur
     # illisible refuse le démarrage ici. Cf. `deprecations.verifier_reglages`.
@@ -1335,6 +1358,8 @@ def main():
             host=host,
             port=port,
             log_level=os.environ.get("LOG_LEVEL", "info").lower(),
+            # Le formateur d'uvicorn, sans message dans les traces (#2067).
+            log_config=journal_erreurs.config_uvicorn(),
             # Revue de sécurité 2026-08-29 (oto-backend#572, point informatif n°9) :
             # ne pas annoncer la pile en clair sur chaque réponse anonyme.
             server_header=False,

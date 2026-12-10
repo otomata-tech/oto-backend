@@ -171,3 +171,37 @@ def test_la_description_de_fields_nomme_toutes_les_cles_de_la_vue():
     for cle in set(personne) | set(societe):
         assert f"`{cle}`" in d, f"clé `{cle}` rendue par la vue, absente du texte servi"
     assert "silently discarded" in d
+
+
+def test_la_photo_revient_sur_demande():
+    """`with_photo=True` (26/11/2026) : `profile.picture` reste, la bannière non."""
+    p = aiark._shape(PAGE, "people", full=False, fields=None, with_photo=True)["content"][0]
+    assert p["profile"]["picture"]["source"].startswith("https://images.ai-ark.com/")
+    assert "background" not in p["profile"] and "summary" not in p["profile"]
+
+
+def test_la_photo_est_refusee_sur_les_societes_sans_appel():
+    """`with_photo=True` avec `op="companies"` : refus nommé, aucun appel à AI Ark."""
+    import asyncio
+    from unittest.mock import patch
+
+    from fastmcp import FastMCP
+
+    from oto_mcp import access
+    from oto_mcp.mcp_errors import McpError
+
+    async def go():
+        m = FastMCP("t")
+        aiark.register(m)
+        outil = next(t for t in await m._list_tools() if t.name == "linkedin_aiark_search")
+        with patch("oto.tools.aiark.client.requests.request") as req, \
+             patch.object(access, "resolve_api_key", return_value=("k", False)):
+            try:
+                await outil.run({"op": "companies", "size": 1, "with_photo": True})
+            except McpError as e:
+                return e, req
+        return None, req
+
+    exc, req = asyncio.run(go())
+    assert exc is not None and "with_photo" in str(exc) and "people" in str(exc)
+    assert not req.called

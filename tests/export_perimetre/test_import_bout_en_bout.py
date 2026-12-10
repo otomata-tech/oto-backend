@@ -298,7 +298,7 @@ def test_les_secrets_se_lisent_avec_la_cle_cible(cible):
         ("connector_credentials", "serper"): SECRET.format(A, "serper"),
         ("connector_credentials", "apollo"): SECRET.format(A, "apollo"),
         ("connector_credentials", "tavily"): SECRET.format(A, "tavily"),
-        ("connector_credentials", "hunter"): SECRET.format(A, "hunter"),
+        ("connector_credentials", "kaspr"): SECRET.format(A, "kaspr"),
         ("runner_triggers", None): SECRET.format(A, "hook"),
         ("transcription_jobs", None): SECRET.format(A, "transcription"),
         ("docs", None): SECRET.format(A, "page"),
@@ -315,12 +315,12 @@ def test_la_cle_du_tenant_devenu_primaire_est_une_instance_plateforme_ouverte(ci
                          "WHERE entity_type = 'tenant'").fetchone()["n"] == 0
         cle = c.execute("SELECT entity_id, share_mode, share_down, share_side "
                         "FROM connector_credentials WHERE entity_type = 'platform' "
-                        "AND connector = 'hunter'").fetchall()
+                        "AND connector = 'kaspr'").fetchall()
         assert cle == [{"entity_id": slug, "share_mode": "open", "share_down": [],
                         "share_side": []}]
         assert c.execute("SELECT count(*) AS n FROM grants WHERE resource_id = %s AND "
                          "grantee_kind = 'platform' AND grantee_id = 'platform' AND "
-                         "revoked_at IS NULL", (f"platform:hunter:{slug}",)
+                         "revoked_at IS NULL", (f"platform:kaspr:{slug}",)
                          ).fetchone()["n"] == 1
 
 

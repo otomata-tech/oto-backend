@@ -66,7 +66,7 @@ VERBES_EFFET = re.compile(
     r"^(send|reply|forward|publish|broadcast|invite|remind|trash|archive|move|delete|"
     r"remove|rm|create|update|upsert|set|add|cancel|trigger|activate|post|react|"
     r"comment|review|push|upload|share|unshare|lend|revoke|disable|enable|call|request|"
-    r"import|accept|decline|endorse)(_|$)")
+    r"import|accept|decline|endorse|replace)(_|$)")
 #: Les ops qui SIMULENT : elles écrivent ce que personne ne voit et que rien ne détruit.
 SIMULATIONS = frozenset({"draft"})
 #: Les paramètres qui feraient agir l'outil qui lit.
@@ -102,7 +102,7 @@ def _servis_decrits() -> dict[str, dict]:
     """`{ns: description}` des connecteurs servis par le lecteur générique."""
     out = {}
     for c in descriptions.inscrits():
-        d = descriptions.charger(c.name)
+        d = descriptions.servie(c)
         out[descriptions.espace(d)] = d
     return out
 
@@ -433,7 +433,7 @@ PAIRES_NEES = ("api", "slack", "linkedin_unipile")
 #: 21/10/2026) avant leur lecteur `<ns>` : leurs lecteurs gardent leur nom, ce qui atteint
 #: un tiers est dans `<ns>_act`, qui a déjà la forme cible.
 ACTEURS_NES = ("apollo", "lightfield", "luma", "pennylane", "signwell", "productlane",
-               "ahrefs", "lemlist")
+               "ahrefs", "lemlist", "drive")
 
 
 @pytest.mark.parametrize("ns", PAIRES_NEES)

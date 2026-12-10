@@ -57,8 +57,7 @@ connexion suivante atterrit sur l'org qui paie, pas sur le mur) ; les gestes de 
 (statut d'une connexion, déconnexion, effacer une clé) — jamais ce qui en ouvre un ni
 ce qui consomme. Raison : les `me.*` résolvent l'org par défaut du compte, et un
 membre dont l'espace perso est suspendu ne doit pas perdre ses réglages de compte
-alors qu'il travaille dans une org qui paie. La facturation de l'org (`billing.*`
-hors `admin_*`) reste ouverte : c'est par elle qu'un admin choisit un plan. Les
+alors qu'il travaille dans une org qui paie. Les
 opérations `admin.*` et `platform.*` restent ouvertes, et le service du commerce,
 sans org, n'est jamais gardé — c'est par eux qu'on suspend et qu'on lève. Côté
 outils hors capacité : `oto_whoami`, `oto_tool_schema` et `oto_call` lui-même (sa

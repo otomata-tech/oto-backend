@@ -149,7 +149,7 @@ def test_le_geste_reste_ouvert_dans_une_org_suspendue():
 # ── la fiche d'org la sert ───────────────────────────────────────────────────
 
 def _fiche(monkeypatch, fin):
-    from oto_mcp import access, billing, db
+    from oto_mcp import access, db
     from oto_mcp.capabilities.orgs import reads
     org = {"id": 7, "name": "Acme", "description": "", "domain": None, "industry": "",
            "location": "", "logo_url": None}
@@ -163,7 +163,6 @@ def _fiche(monkeypatch, fin):
     monkeypatch.setattr(org_store, "list_org_secrets", lambda i: [])
     monkeypatch.setattr(access, "is_platform_operator", lambda sub: True)
     monkeypatch.setattr(db, "list_option_comps", lambda *a: [])
-    monkeypatch.setattr(billing, "status", lambda i: {"subscribed": False})
     # Le `billing` de la fiche ADMIN est l'état poussé par le commerce.
     from oto_mcp.capabilities.orgs import reads as _reads
     monkeypatch.setattr(_reads, "_billing_du_commerce", lambda i: {"source": "commerce", "state": "missing",

@@ -1,10 +1,13 @@
 """Les routes qu'un FOURNISSEUR appelle pour livrer un résultat qu'oto a commandé.
 
-Une seule aujourd'hui : `POST /api/receivers/apollo/phones/{token}`, où Apollo livre
-les téléphones d'un reveal (`apollo_receiver.py` décide, cette route adapte).
+Deux aujourd'hui : `POST /api/receivers/apollo/phones/{token}`, où Apollo livre les
+téléphones d'un reveal (`apollo_receiver.py` décide, cette route adapte), et
+`POST /api/receivers/pipecorn/accounts/{token}`, où Pipecorn livre un import de
+sociétés qu'oto relit lui-même — la route accuse réception et ne garde rien
+(`pipecorn_receiver.py`).
 
 Écrite à la main, hors de la couche capacité, pour la raison du webhook des agents
-(`api/hooks.py`) et de celui de Mollie (`api/billing.py`) : le corps est du JSON LIBRE,
+(`api/hooks.py`) : le corps est du JSON LIBRE,
 que l'adaptateur de capacité refuserait champ par champ (`unknown_fields`), et
 l'appelant n'a pas de JWT. **L'autorisation EST le jeton du chemin** — 256 bits,
 propre à une commande, jamais stocké en clair, et masqué dans le journal comme tout
@@ -25,7 +28,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from .. import apollo_receiver
+from .. import apollo_receiver, pipecorn_receiver
 
 logger = logging.getLogger(__name__)
 
@@ -83,8 +86,23 @@ async def apollo_phones(request: Request) -> JSONResponse:
                          "duplicate": verdict == apollo_receiver.DOUBLON})
 
 
+async def pipecorn_accounts(request: Request) -> JSONResponse:
+    """Pipecorn livre un import de sociétés. oto le relit par `GET /lists/{id}` : on accuse
+    réception sans lire ni garder le corps.
+
+    Réponses :
+      200 `{received: true}` — jeton de la forme émise
+      404 jeton mal formé
+    """
+    if not pipecorn_receiver.forme_valide(str(request.path_params.get("token", ""))):
+        return _refus(404, "receiver_not_found", "Unknown receiver.")
+    return JSONResponse({"received": True})
+
+
 def make_routes(options_handler) -> list[Route]:
     return [
         Route(apollo_receiver.CHEMIN, apollo_phones, methods=["POST"]),
         Route(apollo_receiver.CHEMIN, options_handler, methods=["OPTIONS"]),
+        Route(pipecorn_receiver.CHEMIN, pipecorn_accounts, methods=["POST"]),
+        Route(pipecorn_receiver.CHEMIN, options_handler, methods=["OPTIONS"]),
     ]

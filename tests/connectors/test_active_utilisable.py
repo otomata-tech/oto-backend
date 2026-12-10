@@ -281,7 +281,7 @@ def test_une_cle_de_plateforme_n_efface_aucune_marque(live, monkeypatch):
     org = _org("org-cle-plateforme", sub)
     _instantane(monkeypatch, {})
     U.run_if_due(sub, org, None)
-    credentials_store.set_platform_key("cle-banc-usable", "hunter", "k-plateforme")
+    credentials_store.set_platform_key("cle-banc-usable", "serper", "k-plateforme")
     assert not U.due(sub, org)
 
 

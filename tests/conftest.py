@@ -107,6 +107,15 @@ def _0_etat_global_rendu(request: pytest.FixtureRequest) -> Iterator[None]:
             + "\n  ".join(ecarts), pytrace=False)
 
 
+# ── Le lecteur d'identité lié d'avance, pour toute la session (#1111) ───────────────
+# Complète la garde ci-dessus : sans cela, le premier import d'un module pendant le patch
+# d'`auth.hooks` lui laissait le faux lecteur, et la garde rougissait au gré de l'ordre
+# du worker (`tests/_etat_global.py::lier_les_lecteurs_d_avance`).
+@pytest.fixture(autouse=True, scope="session")
+def _lecteurs_d_identite_lies_d_avance() -> None:
+    _etat_global.lier_les_lecteurs_d_avance()
+
+
 # ── L'adresse publique de l'instance, gréée pour toute la suite ──────────────
 # Le code refuse de fabriquer une adresse qu'il n'a pas : `config.public_base_url()`
 # lève au lieu de retomber sur un domaine (redirection OAuth, rappel de paiement, jeton
@@ -150,6 +159,12 @@ _BASE_D_ENVIRONNEMENT = {
     # Le ménage d'une file vide à chaque sondage : les bancs constatent ses effets en
     # un claim. Son intervalle a son propre banc (`test_claim_sondage_a_vide_db.py`).
     "OTO_RUNNER_MENAGE_S": "0",
+    # Une instance QUI A SA FERME : l'abonnement personnel y est proposé, comme avant
+    # que les deux variables deviennent facultatives. L'adresse ne résout nulle part —
+    # les bancs doublent les gestes de la ferme. L'instance sans ferme a ses bancs
+    # (`test_ferme_facultative.py`), qui retirent les deux.
+    "OTO_FERME_URL": "http://ferme.exemple.test:8190",
+    "OTO_FERME_TOKEN": "jeton-de-banc",
 }
 
 
@@ -211,7 +226,7 @@ def dns_simule(monkeypatch: pytest.MonkeyPatch) -> dict[str, set[str]]:
 # historique (`scripts/defauts_des_droits.py`) pour les clés fixes, et `0` pour toute
 # clé de plateforme : ce que le code lisait avant le lot (aucun droit = non).
 DEFAUTS_DES_DROITS = ('{"unipile": 0, "platform_unmetered": 0, "unipile_seats": 5, '
-                      '"members_max": "unlimited", "platform_key:*": 0}')
+                      '"members_max": "unlimited", "large_project_files": 0, "platform_key:*": 0}')
 
 
 @pytest.fixture(autouse=True)
@@ -236,6 +251,23 @@ def _org_active_sans_base(monkeypatch: pytest.MonkeyPatch) -> None:
         return
     monkeypatch.setattr(org_store, "suspended_org_ids", lambda: [])
     monkeypatch.setattr(org_store, "get_org_suspension", lambda org_id: None)
+
+
+@pytest.fixture(autouse=True)
+def _aucun_blocage_de_depense_sans_base(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sans base, aucun blocage de dépense. La liste des blocages
+    (`access/limite_du_jour`) se relit en mémoire ; un processus qui ne l'a JAMAIS lue
+    refuse les appels payants (`spend_blocks_unavailable`). Un banc sans base la lit
+    donc VIDE ; un banc sur base réelle lit la vraie table ; un banc qui teste la porte
+    double lui-même la liste. Elle repart non lue à chaque banc : sans ça, un banc
+    hériterait des blocages lus par le précédent."""
+    from oto_mcp.access import limite_du_jour
+    from oto_mcp.db import spend_blocks
+    monkeypatch.setattr(limite_du_jour, "_cache",
+                        {"par_org": {}, "lu_a": None, "lue": False, "alerte_a": None})
+    if os.environ.get("DATABASE_URL"):
+        return
+    monkeypatch.setattr(spend_blocks, "actifs", lambda: [])
 
 
 @pytest.fixture(autouse=True)
@@ -283,6 +315,7 @@ def _palmares_neufs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(top, "PALMARES_BORNES",
                         {lim: top.Palmares(lim) for lim in top.PALMARES_BORNES})
     monkeypatch.setattr(top, "PALMARES_CREDITS", top.Palmares(top.CREDITS))
+    monkeypatch.setattr(top, "PALMARES_BLOCAGES", top.Palmares(top.BLOCAGES))
 
 
 #: La clé maître d'un banc qui scelle des jetons de lien (`db/jetons_de_lien.py`).
@@ -307,6 +340,19 @@ def _cle_perso_permise_sans_base(monkeypatch: pytest.MonkeyPatch) -> None:
         return
     from oto_mcp.connectors import cle_perso
     monkeypatch.setattr(cle_perso, "interdite", lambda org_id, connector: False)
+
+
+@pytest.fixture(autouse=True)
+def _operateurs_enroles_sans_logto(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Aucun banc ne parle à Logto : tout compte y a un second facteur fort enrôlé. La
+    garde des administrateurs (`garde_admin`, CASA 3.3.1) lit les facteurs d'un
+    opérateur en SESSION dès qu'un banc authentifie un JWT ; sans ce double, la garde
+    réseau sortante ferait lire `member` à tout opérateur de banc. Le cache est vidé à
+    chaque test. Les tests de la garde (`tests/test_garde_admin.py`) posent leur
+    propre double."""
+    from oto_mcp import garde_admin
+    garde_admin.oublier()
+    monkeypatch.setattr(garde_admin, "_facteurs_logto", lambda sub_logto: ["Totp"])
 
 
 @pytest.fixture(autouse=True)
@@ -776,16 +822,11 @@ def projets_sans_partages(monkeypatch):
 
 @pytest.fixture
 def agents_sans_partages(monkeypatch):
-    """Pour un banc qui double la base des agents et ne parle pas de leur partage : la
-    création lit le partage par défaut de l'org (`db.partage_par_defaut_stocke`, rendu
-    vide : l'agent naît privé) et le préréglage de son auteur (`db.preset_agent_partage`)
-    et chaque agent servi dit qui le voit
-    (`db.visibilites_d_agents`) — deux lectures qu'un tel banc n'a pas. Rend les
-    lectures de visibilité reçues."""
+    """Pour un banc qui double la base des agents et ne parle pas de leur partage :
+    chaque agent servi dit qui le voit (`db.visibilites_d_agents`) — une lecture qu'un
+    tel banc n'a pas. Rend les lectures de visibilité reçues."""
     from oto_mcp import db
     vus: dict[str, list] = {"visibilites": []}
-    monkeypatch.setattr(db, "partage_par_defaut_stocke", lambda org: None)
-    monkeypatch.setattr(db, "preset_agent_partage", lambda sub, org: False)
     monkeypatch.setattr(db, "visibilites_d_agents", lambda ids, org: (
         vus["visibilites"].append(list(ids))
         or {int(i): {"org": None, "people": 0} for i in ids}))

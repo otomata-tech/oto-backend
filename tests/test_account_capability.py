@@ -51,7 +51,6 @@ def socle(monkeypatch):
     monkeypatch.setattr(ma.group_store, "get_group",
                         lambda gid: {"id": gid, "name": "Growth", "org_id": 35})
     monkeypatch.setattr(ma.group_store, "get_active_group", lambda sub: 7)
-    monkeypatch.setattr(ma.billing, "is_enabled", lambda: True)
     monkeypatch.setattr(ma._abonnement, "ouvert", lambda sub: False)
     from oto_mcp import roles
     monkeypatch.setattr(roles, "effective_group_role", lambda sub, gid: "group_admin")
@@ -74,7 +73,7 @@ def socle(monkeypatch):
 
 def test_les_cles_de_api_me_sont_exactement_celles_servies(monkeypatch, socle):
     """La liste EXACTE, pas « au moins ». Un front lit `active_org_readonly` pour
-    passer un écran en lecture et `features.billing` pour masquer une entrée de nav :
+    passer un écran en lecture :
     une clé qui disparaît ne casse rien de visible côté serveur, elle casse le front."""
     stub_authz(monkeypatch)
     code, out = call("me.get")
@@ -91,7 +90,8 @@ def test_les_cles_de_api_me_sont_exactement_celles_servies(monkeypatch, socle):
         "home_group", "home_group_name",
         "features", "providers",
     ])
-    assert out["features"] == {"billing": True}
+    # Déprécié (#1104) : servi tant que des fronts l'épinglent, toujours `false`.
+    assert out["features"] == {"billing": False}
     assert out["providers"] == {"serper": {"mode": "platform"}}
 
 

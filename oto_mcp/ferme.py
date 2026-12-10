@@ -11,6 +11,13 @@ vérifieur, dans le sandbox. La session, elle, ne sort jamais du sandbox.
 
 L'agent n'écoute que sur le réseau privé du parc (`OTO_FERME_URL`), derrière un jeton
 partagé (`OTO_FERME_TOKEN`, 1Password « Ferme de Claude — jeton de l agent »).
+
+**Une instance sans ferme** (08/12/2026) : les deux variables sont FACULTATIVES. Toutes
+deux absentes, l'instance ne propose pas l'abonnement personnel (`configuree()` rend
+faux) : les gestes qui en dépendent refusent d'emblée (`_abonnement.exiger_propose`),
+sans un appel réseau, et `/api/me` rend `claude_subscription: false`. L'une sans
+l'autre LÈVE (`FermeMalConfiguree`) : une moitié de configuration n'est ni « ferme »
+ni « pas de ferme », et la taire ferait l'un ou l'autre en silence.
 """
 from __future__ import annotations
 
@@ -35,6 +42,26 @@ class FermeIndisponible(RuntimeError):
         self.statut = statut
 
 
+class FermeNonConfiguree(RuntimeError):
+    """L'instance n'a pas de ferme : l'abonnement personnel n'y est pas proposé."""
+
+
+class FermeMalConfiguree(RuntimeError):
+    """`OTO_FERME_URL` sans `OTO_FERME_TOKEN`, ou l'inverse."""
+
+
+def configuree() -> bool:
+    """L'instance a-t-elle une ferme ? Les deux variables posées : oui ; aucune : non ;
+    l'une sans l'autre : LÈVE. Lu à chaque appel, comme `_appel`."""
+    url, jeton = os.environ.get(_ENV_URL), os.environ.get(_ENV_JETON)
+    if bool(url) != bool(jeton):
+        posee, absente = (_ENV_URL, _ENV_JETON) if url else (_ENV_JETON, _ENV_URL)
+        raise FermeMalConfiguree(
+            f"{posee} est posée sans {absente} : une instance a sa ferme (les deux) ou "
+            "n'en a pas (aucune)")
+    return bool(url)
+
+
 def sandbox_de(sub: str) -> str:
     """Le sandbox d'une personne : un nom stable, qui ne dit pas qui elle est."""
     return "u" + hashlib.sha256(sub.encode()).hexdigest()[:20]
@@ -42,9 +69,9 @@ def sandbox_de(sub: str) -> str:
 
 def _appel(methode: str, chemin: str, corps: Optional[dict] = None, *,
            absent_ok: bool = False) -> dict:
-    url, jeton = os.environ.get(_ENV_URL), os.environ.get(_ENV_JETON)
-    if not url or not jeton:
-        raise FermeIndisponible(f"{_ENV_URL} / {_ENV_JETON} absents : la ferme n'est pas configurée")
+    if not configuree():
+        raise FermeNonConfiguree(f"{_ENV_URL} / {_ENV_JETON} absentes : cette instance n'a pas de ferme")
+    url, jeton = os.environ[_ENV_URL], os.environ[_ENV_JETON]
     try:
         r = requests.request(methode, f"{url.rstrip('/')}{chemin}", json=corps,
                              headers={"Authorization": f"Bearer {jeton}"}, timeout=_DELAI_S)

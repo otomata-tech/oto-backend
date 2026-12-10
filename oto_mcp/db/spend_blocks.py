@@ -19,6 +19,13 @@ from ._conn import _connect
 #: La valeur de `sub` d'un blocage de TOUTE l'org (la clé primaire n'accepte pas NULL).
 TOUTE_L_ORG = ""
 
+#: La CAUSE d'un blocage, posée par le commerce qui le pousse (`spend_blocks.cause`) :
+#: une limite de dépense du jour atteinte (le défaut : un blocage poussé sans cause),
+#: ou les crédits qui paient épuisés. Le refus servi la dit (`access/limite_du_jour`).
+LIMITE_DU_JOUR = "daily_limit"
+CREDITS_EPUISES = "credits_exhausted"
+CAUSES = (LIMITE_DU_JOUR, CREDITS_EPUISES)
+
 
 def _date(v) -> datetime:
     """La fabrique de lignes rend les dates en texte UTC sans fuseau (`_conn._str_dict_row`,
@@ -36,15 +43,15 @@ def _ligne(r) -> dict:
 
 
 def remplacer(org_id: int, blocs: list[dict]) -> list[dict]:
-    """Remplace les blocages de `org_id` par `blocs` (`{sub, scope, group_id, until}`,
-    `sub` = `TOUTE_L_ORG` pour l'org). Rend la liste posée, relue."""
+    """Remplace les blocages de `org_id` par `blocs` (`{sub, scope, group_id, until,
+    cause}`, `sub` = `TOUTE_L_ORG` pour l'org). Rend la liste posée, relue."""
     with _connect() as conn, conn.transaction():
         conn.execute("DELETE FROM spend_blocks WHERE org_id = %s", (org_id,))
         for b in blocs:
             conn.execute(
-                "INSERT INTO spend_blocks (org_id, sub, scope, group_id, until) "
-                "VALUES (%s, %s, %s, %s, %s)",
-                (org_id, b["sub"], b["scope"], b.get("group_id"), b["until"]))
+                "INSERT INTO spend_blocks (org_id, sub, scope, group_id, until, cause) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
+                (org_id, b["sub"], b["scope"], b.get("group_id"), b["until"], b["cause"]))
         return _de_l_org(conn, org_id)
 
 
@@ -56,15 +63,15 @@ def de_l_org(org_id: int) -> list[dict]:
 
 def _de_l_org(conn, org_id: int) -> list[dict]:
     return [_ligne(r) for r in conn.execute(
-        "SELECT org_id, sub, scope, group_id, until, set_at FROM spend_blocks "
+        "SELECT org_id, sub, scope, group_id, until, cause, set_at FROM spend_blocks "
         "WHERE org_id = %s ORDER BY sub", (org_id,)).fetchall()]
 
 
 def actifs() -> list[dict]:
     """Les blocages encore en cours, toutes orgs : `{org_id, sub, scope, group_id,
-    until}`."""
+    until, cause}`."""
     with _connect() as conn:
         return [_ligne(r) for r in conn.execute(
-            "SELECT org_id, sub, scope, group_id, until FROM spend_blocks "
+            "SELECT org_id, sub, scope, group_id, until, cause FROM spend_blocks "
             "WHERE until > NOW()").fetchall()]
 

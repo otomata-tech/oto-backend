@@ -24,12 +24,24 @@ def _tool(name: str):
     return asyncio.run(m.get_tool(name)).fn
 
 
+def _suivi(status, error=None):
+    """La réponse du proxy Unipile (`{object, headers, data}`) à un `batch_create` de
+    LinkedIn : le résultat PAR ÉLÉMENT (protocole Rest.li), dans une réponse 200."""
+    item = {"status": status}
+    if error is not None:
+        item["error"] = error
+    elif 200 <= status < 300:
+        item["id"] = "7001"
+    return {"object": "LinkedInRawResponse", "headers": {}, "data": {"elements": [item]}}
+
+
 @pytest.fixture
 def client(monkeypatch):
     """Faux client Unipile + `sub` résolu (les ops de scrape passent par `_scrape`)."""
     from oto_mcp.tools import unipile as U
 
     inst = MagicMock()
+    inst.invite_to_follow_company.return_value = _suivi(201)
     monkeypatch.setattr(U, "unipile_client", lambda *a, **k: inst)
     monkeypatch.setattr("oto_mcp.access.current_user_sub_or_raise", lambda: "sub-1")
     monkeypatch.setattr(U, "_rate_limit_guard", lambda sub: None)
@@ -181,10 +193,99 @@ def test_network_ops_route_to_the_right_client_method(client, op, kwargs, method
     ("decline_invitation", {"invitation_id": "i1", "shared_secret": "s1"},
      "handle_invitation"),
     ("cancel_invitation", {"invitation_id": "i1"}, "cancel_invitation"),
+    ("invite_to_follow_page", {"company_id": "12345", "provider_id": "ACoAA1"},
+     "invite_to_follow_company"),
 ])
 def test_invite_ops_route_to_the_right_client_method(client, op, kwargs, method):
     _tool("linkedin_unipile_act")(op=op, **kwargs)
     getattr(client, method).assert_called_once()
+
+
+def test_invite_to_follow_page_passes_the_ids_and_counts_as_an_invitation(client, monkeypatch):
+    """La page et le membre partent tels quels au client ; l'invitation passe sous la
+    limite d'invitations du propriétaire du compte, comme `invite`."""
+    from oto_mcp.tools import unipile as U
+    vues = []
+    monkeypatch.setattr(U, "_within_limits",
+                        lambda c, action, fn: (vues.append(action), fn())[1])
+    _tool("linkedin_unipile_act")(op="invite_to_follow_page", company_id=" 12345 ",
+                                  provider_id="ACoAAB1x2y3")
+    client.invite_to_follow_company.assert_called_once_with("12345", "ACoAAB1x2y3")
+    assert vues == ["invitation"]
+
+
+def test_invite_to_follow_page_reads_the_element_status(client):
+    out = _tool("linkedin_unipile_act")(op="invite_to_follow_page", company_id="12345",
+                                        provider_id="ACoAAB1x2y3")
+    assert out == {"invited": True, "company_id": "12345", "provider_id": "ACoAAB1x2y3",
+                   "status": 201, "invitation_id": "7001"}
+
+
+def test_invite_to_follow_page_reads_the_normalized_envelope_too(client):
+    client.invite_to_follow_company.return_value = {
+        "object": "LinkedInRawResponse", "headers": {},
+        "data": {"data": {"elements": [{"status": 201}]}, "included": []}}
+    out = _tool("linkedin_unipile_act")(op="invite_to_follow_page", company_id="12345",
+                                        provider_id="ACoAAB1x2y3")
+    assert out["invited"] is True and out["status"] == 201
+
+
+def test_a_failed_element_in_a_200_is_a_named_refusal(client):
+    """LinkedIn répond 200 avec un échec PAR ÉLÉMENT (membre hors du 1er degré, crédits
+    mensuels de la page épuisés) : jamais lu comme un succès."""
+    client.invite_to_follow_company.return_value = _suivi(
+        400, {"status": 400, "message": "Invitee is not a connection", "serviceErrorCode": 100})
+    with pytest.raises(McpError, match="linkedin_follow_invitation_refused") as e:
+        _tool("linkedin_unipile_act")(op="invite_to_follow_page", company_id="12345",
+                                      provider_id="ACoAAB1x2y3")
+    assert e.value.error.data["status"] == 400
+    assert e.value.error.data["service_error_code"] == 100
+    assert "Invitee is not a connection" in e.value.error.message
+
+
+@pytest.mark.parametrize("resp", [
+    {"object": "LinkedInRawResponse", "headers": {}, "data": {}},
+    {"object": "LinkedInRawResponse", "headers": {}, "data": {"elements": []}},
+    {"object": "LinkedInRawResponse", "headers": {}, "data": {"elements": [{"id": "1"}]}},
+    "<html></html>",
+])
+def test_an_answer_without_an_element_status_is_never_a_success(client, resp):
+    client.invite_to_follow_company.return_value = resp
+    with pytest.raises(McpError, match="linkedin_follow_invitation_unconfirmed"):
+        _tool("linkedin_unipile_act")(op="invite_to_follow_page", company_id="12345",
+                                      provider_id="ACoAAB1x2y3")
+
+
+@pytest.mark.exige_pin_oto_core
+def test_invite_to_follow_company_exists_on_the_pinned_library():
+    """L'op appelle `UnipileClient.invite_to_follow_company`, servie par la lib des
+    connecteurs ÉPINGLÉE (`pyproject.toml`) : une épingle qui ne la porte pas rend la CI
+    rouge, au lieu d'une `AttributeError` au premier appel servi."""
+    import inspect
+    from oto.tools.unipile import UnipileClient
+    method = getattr(UnipileClient, "invite_to_follow_company", None)
+    assert callable(method)
+    assert list(inspect.signature(method).parameters) == ["self", "company_id", "provider_id"]
+
+
+@pytest.mark.parametrize("kwargs,says", [
+    ({"company_id": "otomata", "provider_id": "ACoAA1"}, "numeric id"),
+    ({"company_id": "https://www.linkedin.com/company/x", "provider_id": "ACoAA1"},
+     "numeric id"),
+    ({"company_id": "12345", "provider_id": "marie-dupont"}, "provider id"),
+    ({"provider_id": "ACoAA1"}, "company_id"),
+    ({"company_id": "12345"}, "provider_id"),
+])
+def test_invite_to_follow_page_refuses_before_reaching_linkedin(monkeypatch, kwargs, says):
+    """Un identifiant mal formé est refusé AVANT que le client soit construit : rien ne
+    part vers LinkedIn."""
+    from oto_mcp.tools import unipile as U
+
+    def _jamais(*a, **k):
+        raise AssertionError("client built for a refused call")
+    monkeypatch.setattr(U, "unipile_client", _jamais)
+    with pytest.raises(McpError, match=says):
+        _tool("linkedin_unipile_act")(op="invite_to_follow_page", **kwargs)
 
 
 def test_network_relations_projection(client):
@@ -270,12 +371,12 @@ def test_network_relations_absent_sub_key_is_refused(client):
         _tool("linkedin_unipile_network")(op="relations", fields=["user.nickname"])
 
 
-def test_network_handle_requires_the_shared_secret(client):
-    """`invitation_id` et `shared_secret` viennent du MÊME item : sans le second,
-    l'appel amont échoue — autant le dire ici."""
-    with pytest.raises(McpError, match="shared_secret"):
-        _tool("linkedin_unipile_act")(op="accept_invitation", invitation_id="i1")
-    client.handle_invitation.assert_not_called()
+def test_accept_invitation_needs_only_the_item_id(client):
+    """The invitations listing serves no `shared_secret` and Unipile v2 answers by
+    the id alone: asking for it sent callers hunting for a field that isn't there."""
+    _tool("linkedin_unipile_act")(op="accept_invitation",
+                                  invitation_id="RECEIVED_1_abc")
+    client.handle_invitation.assert_called_once_with("RECEIVED_1_abc", "", "accept")
 
 
 # --- compte premium & recruiter -----------------------------------------------
@@ -324,6 +425,7 @@ def test_unknown_op_is_refused_with_the_allowed_list(client, tool):
     ("linkedin_unipile_act", "comment_post", "post_id"),
     ("linkedin_unipile_act", "update", "chat_id"),
     ("linkedin_unipile_act", "invite", "provider_id"),
+    ("linkedin_unipile_act", "invite_to_follow_page", "company_id"),
     ("linkedin_unipile_account", "select", "contract_id"),
     ("linkedin_unipile_job", "applicant", "applicant_id"),
 ])

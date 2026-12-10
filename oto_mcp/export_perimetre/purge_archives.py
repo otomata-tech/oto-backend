@@ -53,6 +53,9 @@ import tempfile
 from dataclasses import dataclass
 from typing import Callable, Iterator
 
+from .. import retrait_seau
+from ..retrait_seau import STATUTS_AVEC_FILET, statut_versionnement
+
 ESPACE_LIBRE_MIN = 2 * 1024**3
 
 
@@ -146,22 +149,6 @@ def _compter(corps, tenant: Tenant) -> tuple[int, int]:
 
 
 NULLE = "null"     # le versionId d'une version écrite sans gestion de versions active
-STATUTS_AVEC_FILET = ("Enabled", "Suspended")
-
-
-def statut_versionnement(s3, bucket: str) -> str | None:
-    """`Enabled`, `Suspended`, ou `None` : la gestion de versions n'a jamais été activée."""
-    return s3.get_bucket_versioning(Bucket=bucket).get("Status")
-
-
-def _versions(s3, bucket: str, cle: str) -> tuple[list[dict], list[dict]]:
-    """(versions, marqueurs de suppression) de la clé exacte."""
-    versions: list[dict] = []
-    marqueurs: list[dict] = []
-    for page in s3.get_paginator("list_object_versions").paginate(Bucket=bucket, Prefix=cle):
-        versions += [v for v in page.get("Versions", ()) if v["Key"] == cle]
-        marqueurs += [v for v in page.get("DeleteMarkers", ()) if v["Key"] == cle]
-    return versions, marqueurs
 
 
 def _courante(versions: list[dict]) -> str | None:
@@ -170,7 +157,7 @@ def _courante(versions: list[dict]) -> str | None:
 
 def verdict(s3, bucket: str, statut: str | None, cle: str) -> tuple[str | None, str | None]:
     """(versionId courant, raison du refus ou `None`) d'une archive à réécrire."""
-    versions, marqueurs = _versions(s3, bucket, cle)
+    versions, marqueurs = retrait_seau.versions(s3, bucket, cle)
     courante = _courante(versions)
     if statut not in STATUTS_AVEC_FILET:
         return courante, (f"gestion de versions jamais activée sur le seau ({statut!r}) : "
@@ -196,7 +183,7 @@ def _lire(s3, bucket: str, cle: str, version: str | None):
 def _anciennes(s3, bucket: str, cle: str) -> list[str]:
     """Les versionId des versions non courantes ; un marqueur ou un versionId absent
     refuse — on ne supprime que ce qu'on nomme."""
-    versions, marqueurs = _versions(s3, bucket, cle)
+    versions, marqueurs = retrait_seau.versions(s3, bucket, cle)
     if marqueurs:
         raise ArchiveDiscordante(f"{cle} : {len(marqueurs)} marqueur(s) de suppression, "
                                  "imprévu — rien n'est supprimé")
@@ -221,7 +208,7 @@ def compter(conn, s3, bucket: str, tenant: Tenant, extrait: str | None = None) -
     statut = statut_versionnement(s3, bucket)
     out = registre(conn)
     for m in out:
-        versions, _ = _versions(s3, bucket, m.cle)
+        versions, _ = retrait_seau.versions(s3, bucket, m.cle)
         m.version = _courante(versions)
         m.versions_anciennes = sum(1 for v in versions if not v.get("IsLatest"))
         m.total, m.tenant = _compter(_lire(s3, bucket, m.cle, m.version), tenant)
@@ -364,7 +351,7 @@ def _reecrire_mois(conn, s3, bucket: str, tenant: Tenant, m: Mois) -> dict:
         _echec(s3, bucket, m, ancienne, nouvelle,
                f"{detail}, pour {m.reste} et 0 attendus")
     _registre_suit(conn, m, m.reste)
-    versions, marqueurs = _versions(s3, bucket, m.cle)
+    versions, marqueurs = retrait_seau.versions(s3, bucket, m.cle)
     ids = sorted(v.get("VersionId") for v in versions)
     if marqueurs or ids != sorted([ancienne, nouvelle]) or _courante(versions) != nouvelle:
         raise ArchiveDiscordante(
@@ -390,7 +377,7 @@ def _echec(s3, bucket: str, m: Mois, ancienne: str, nouvelle: str, detail: str) 
             f"PAS retirée : examiner les versions de la clé, puis retirer {nouvelle} par "
             "son versionId une fois l'ancienne retrouvée") from e
     s3.delete_object(Bucket=bucket, Key=m.cle, VersionId=nouvelle)
-    versions, _ = _versions(s3, bucket, m.cle)
+    versions, _ = retrait_seau.versions(s3, bucket, m.cle)
     if _courante(versions) != ancienne:
         raise ArchiveDiscordante(f"{base} ; la nouvelle a été retirée mais la version "
                                  f"courante est {_courante(versions)} : à examiner")

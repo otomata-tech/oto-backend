@@ -16,7 +16,7 @@ description: >-
 
 Stock complet (~43M établissements, parquet ~2GB) interrogé via DuckDB :
 - **Source = Object Storage** (ADR 0002 résolu 2026-06-22) : la box dédiée n'est PAS
-  co-localisée avec le parquet → `SIRENE_STOCK_PARQUET_PATH=s3://oto-media/sirene/StockEtablissement.parquet`,
+  co-localisée avec le parquet → `SIRENE_STOCK_PARQUET_PATH=s3://<seau>/sirene/StockEtablissement.parquet`,
   lu en **httpfs** (range reads, pruning de row groups). Creds DuckDB via env
   `SIRENE_STOCK_S3_{ENDPOINT,REGION,KEY_ID,SECRET,URL_STYLE}` (url_style=`path` pour
   Scaleway — `vhost` 3× plus lent). Le module accepte aussi un chemin local ou une URL
@@ -25,7 +25,7 @@ Stock complet (~43M établissements, parquet ~2GB) interrogé via DuckDB :
   (API recherche-entreprises indexée, <1s, filtre `categorie_entreprise` PME/ETI/GE) ;
   le parquet = lookups ponctuels + **bulk** (cf. ci-dessous) + énumération exhaustive >10k.
 - Refresh : data.gouv republie mensuellement (URL datée → `deploy/refresh_sirene_stock_s3.sh`
-  résout l'URL via l'API data.gouv puis push S3, à lancer sur otomata-0 ; **cron non installé** —
+  résout l'URL via l'API data.gouv puis push S3, à lancer sur la box de prod ; **cron non installé** —
   le parquet bouge lentement, refresh manuel quand ça compte).
 - Query layer : `france_opendata.sirene_stock` (lib PyPI `france-opendata[stock]`, **>=0.11** = support s3:///httpfs).
 - MCP tools `fr_stock_*` (ex-`sirene_stock_*`, fusionnés dans le connecteur `sirene` le 2026-06-22 — même domaine entreprises FR, namespace `fr`) : **`fr_stock_enrich(sirens=[...])`** (bulk — sièges d'une LISTE en UN scan), `fr_stock_siege`, `fr_stock_etablissements`, `fr_stock_siret`, `fr_stock_search` (`sieges_only=True` = siège strict). Pendant parquet des `fr_*` live.

@@ -53,9 +53,10 @@ fin d'essai est la première à vouloir partir.
 
 ## Refus (avant le lien, et rejoués à la confirmation)
 
-`subscription_active` (un abonnement qui prélève : résilier d'abord), `operator_account`
-(un compte d'opérateur n'a que cette org), `tenant_admin_account` (un admin de tenant n'a
-que cette org), `no_owner` (aucun admin joignable), `already_erased`, `erasure_pending`.
+`operator_account` (un compte d'opérateur n'a que cette org), `tenant_admin_account` (un
+admin de tenant n'a que cette org), `no_owner` (aucun admin joignable), `already_erased`,
+`erasure_pending`. **Aucune garde d'abonnement** : le cœur ne connaît ni plan ni paiement ;
+résilier est l'affaire du back de l'exploitant (voir « Le commerce »).
 
 ## Le périmètre (`effacement/perimetre.py`)
 
@@ -101,11 +102,17 @@ travail liste ce qu'il ferait et n'écrit rien. Dans l'ordre, chaque étape not�
 0. **périmètre revu** : un partant qui a rejoint une autre org pendant le délai de grâce
    devient restant et garde son compte (la liste ne fait que rétrécir) ; les refus sur
    les comptes (opérateur, admin de tenant) se rejouent ;
+   **sonde** (`archives.sonder`) : un objet témoin déposé sous le préfixe des archives,
+   relu, supprimé, puis, sur un seau versionné, ses versions et marqueurs par leur versionId ;
+   un refus lève `DroitManquant`, qui nomme le droit en cause (`DeleteObject`,
+   `DeleteObjectVersion`…), AVANT la purge de la base ;
    **répétition** : la purge entière jouée puis ANNULÉE dans une seule transaction
    (journal sauté) — une clé étrangère qu'une ligne restante pose sur une ligne effacée
    lève ici, nommée, AVANT tout geste irréversible hors base ;
 1. **objets** du stockage que l'org désigne (clés de fichiers, pièces jointes de l'agent
-   intégré, avatar d'un partant, logo) — `media_store.supprimer_objet`, qui LÈVE ;
+   intégré, avatar d'un partant, logo) — retirés pour de bon (`retrait_seau` : sur un
+   seau versionné, chaque version et chaque marqueur par son versionId), puis contrôlés :
+   un refus ou un reste LÈVE, le reçu ne compte que ce qui n'est plus nulle part ;
 2. **Unipile** : un siège sur la clé plateforme que plus aucune org ne sert est rendu
    (supprimé chez Unipile — on le paierait, la session y survivrait) ; servi ailleurs, il
    est seulement délié ; sur la clé propre de l'org, il est à elle ;
@@ -126,7 +133,14 @@ travail liste ce qu'il ferait et n'écrit rien. Dans l'ordre, chaque étape not�
 6. **archives froides du journal** (`effacement/archives.py`) : chaque mois archivé depuis
    la création de l'org est relu en flux et redéposé SANS ses lignes, sous une clé neuve
    (une archive n'est jamais écrasée), recompté, repointé dans `journal_archives`, puis
-   l'ancien objet retiré — sous le verrou consultatif de l'archivage ;
+   l'ancien objet retiré — sous le verrou consultatif de l'archivage. Une suppression
+   coupée se rejoue au passage suivant ; un objet retiré l'est pour de bon (versions et
+   marqueurs compris sur un seau versionné) ; l'étape n'est notée que s'il ne reste rien
+   d'aucun objet d'origine (la chaîne entière, quand plusieurs effacements ont touché le
+   mois : ni objet, ni version — un marqueur sans version ne porte rien), sinon elle lève
+   en le nommant (marche à suivre plus bas). Une origine
+   laissée par un effacement ANTÉRIEUR n'est pas retirée d'office : elle arrête
+   l'effacement en cours, nommée ;
 7. **done**.
 
 Les objets du stockage sont ceux des colonnes de clé, des colonnes d'URL, ET de toute URL
@@ -142,6 +156,42 @@ leur rétention (dépôt `infra`) ; les événements **Sentry** selon la leur ; 
 sable** d'un abonnement de modèle (`user_model_subscriptions.sandbox_id`) vit hors base et
 n'est pas détruit par ce geste. Un passage en échec est journalisé (Sentry) et rejoué ;
 au-delà de 5, la demande passe en `failed` et attend un opérateur — aucune alerte dédiée.
+
+### Marche à suivre : une origine d'archive laissée par un effacement antérieur
+
+Avant le retrait par versions et la reprise des suppressions coupées, un effacement a pu
+se dire fait en laissant l'objet d'origine d'un mois réécrit (suppression coupée), ou ses
+versions sous un marqueur (seau versionné). Cette origine porte encore des lignes : elle
+arrête désormais tout effacement qui relit ce mois, avec `ArchiveNonReecrite` « objet(s)
+d'origine encore dans le seau … `<clé>` (remplacé par l'effacement `<id>`) ».
+
+1. **Ne pas remettre d'effacement en service tant que la sonde refuse** (`DroitManquant`
+   dans `last_error`) : chaque refus compte un essai sur 5, et la demande finit en
+   `failed`. Accorder d'abord le droit nommé à la clé du stockage.
+2. **Vérifier** la clé nommée : le registre du mois (`SELECT cle, lignes FROM
+   journal_archives WHERE mois = '<mois>'`) pointe une archive dont la chaîne
+   (`archives.origines`) contient la clé nommée, et cette archive se relit au compte
+   inscrit. Alors la clé nommée n'est plus qu'une copie remplacée.
+3. **La retirer avec ses versions**, depuis le commit déployé, sur la box de prod :
+
+   ```python
+   from oto_mcp import media_store, retrait_seau
+   s3, seau = media_store.client_et_seau()
+   cle = "journal/tool_calls/<mois>.csv.gz"           # la clé que nomme l'erreur
+   statut = retrait_seau.statut_versionnement(s3, seau)
+   print(statut, retrait_seau.versions(s3, seau, cle))  # ce qui va partir
+   retrait_seau.retirer(s3, seau, statut, cle)
+   assert not retrait_seau.reste(s3, seau, statut, cle)
+   ```
+
+4. **Remettre la demande en file.** Une demande `running` est reprise seule au tir
+   suivant. Une demande déjà `failed` ne l'est PAS : la repasser en `running`, essais
+   remis à zéro (le reçu est gardé, le passage reprend à la première étape non notée) :
+
+   ```sql
+   UPDATE org_erasures SET state = 'running', attempts = 0, last_error = NULL
+   WHERE id = <id> AND state = 'failed';
+   ```
 
 ## Le commerce
 

@@ -49,7 +49,7 @@ il devient impossible d'ajouter une route à la main sans le déclarer.
 | `POST /api/me/projects/{id}/transcriptions/upload` (audio à transcrire) | `api/transcription.py` | **multipart** → hors du moule (classé `NATURE`) ; la forme par référence est une capacité |
 | `/api/upload/{token}` (PUT/POST/GET) | `api/uploads.py` | **pas de JWT** : le jeton de l'URL fait foi |
 | `POST /api/logto/webhook` | `api/logto_webhook.py` | **pas de JWT** : HMAC-SHA256 du corps brut (`logto-signature-sha-256`, clé `OTO_LOGTO_WEBHOOK_SIGNING_KEY`) ; un mot de passe changé révoque les jetons `oto_` et ferme les sessions Logto (classé `NATURE`, `docs/auth-logto.md` §Mot de passe changé) |
-| SIRENE (`api/sirene.py`), accords (`api/accords.py`), webhook Mollie (`api/billing.py`) | `api/<nom>.py` (antérieurs à la découpe) | gardent leur patron : `make_routes(...)` reçoit les primitives en paramètres. ⚠️ `api/atlassian.py` et `api/folk.py` ont porté les deux callbacks fédérés jusqu'au **2026-09-09** : partis avec la fédération MCP (**ADR 0069**). ⚠️ **Le datastore n'y est plus** depuis le 2026-08-12 (#302) : ses 24 chemins sont des capacités (bloc ci-dessous) |
+| SIRENE (`api/sirene.py`), accords (`api/accords.py`) | `api/<nom>.py` (antérieurs à la découpe) | gardent leur patron : `make_routes(...)` reçoit les primitives en paramètres. ⚠️ `api/atlassian.py` et `api/folk.py` ont porté les deux callbacks fédérés jusqu'au **2026-09-09** : partis avec la fédération MCP (**ADR 0069**). ⚠️ **Le datastore n'y est plus** depuis le 2026-08-12 (#302) : ses 24 chemins sont des capacités (bloc ci-dessous) |
 | **callbacks OAuth** des connecteurs (`…/oauth/callback`, `/api/wordpress/connect/callback`) | `api/oauth_returns.py` | une route par fournisseur, un seul code (`auth/flow.py::callback_url`), déclarée par chaque `auth/<x>.py` (`oauth_flow.declare_return`) depuis oto-backend#1908 ; les modules `api/{datastore,zoho,salesforce,microsoft,hubspot,meta_ads,instagram_meta,ubersuggest,jefacture,linkedin_ads,wordpress}.py` ont disparu avec |
 
 - `GET /api/me` + `GET /api/me/calls` + `GET /api/me/activity-summary` — **le compte**,
@@ -57,7 +57,7 @@ il devient impossible d'ajouter une route à la main sans le déclarer.
   (`capabilities/me_account.py` ; `api_routes_account.py` supprimé). **Pas de face MCP** —
   l'identité d'une session MCP est `oto_whoami`, l'activité se lit par les lentilles de
   monitoring. `GET /api/me` rend profil + rôle plateforme + `providers` (accès effectif
-  par connecteur : mode/clé/quota) + `features.billing` + le couple **`active_*` / `home_*`** :
+  par connecteur : mode/clé/quota) + le couple **`active_*` / `home_*`** :
   `active_org`/`active_group` sont les valeurs EFFECTIVES de la requête (seam `current_org`,
   ADR 0023 — la consultation `X-Oto-Org` l'emporte), `home_*` le défaut persistant. Un front
   qui scope ses vues sur `home_org` affiche les données d'une autre org que celle qu'il
@@ -109,9 +109,16 @@ il devient impossible d'ajouter une route à la main sans le déclarer.
   et ré-hébergée comme avatar — **seulement sur un compte sans avatar** (un upload gagne,
   `imported: false`). Hôtes fermés : https et `*.googleusercontent.com`, aucune redirection
   hors de Google, garde d'egress « URL choisie » ; lecture bornée à la borne d'image.
-- `GET|DELETE /api/me/projects/{project_id}/files` + `POST …/files/{file_id}/public` —
-  **les fichiers bruts d'un projet**, capacités `me.project_file.{list,delete,set_public}`
-  depuis le 2026-08-27 (`capabilities/media_and_files.py`). Le **dépôt** (`POST …/files`,
+- `GET|DELETE /api/me/projects/{project_id}/files` + `GET …/files/{file_id}` + `POST
+  …/files/{file_id}/public` — **les fichiers bruts d'un projet**, capacités
+  `me.project_file.{list,delete,set_public}` depuis le 2026-08-27, `me.project_file.get`
+  depuis le 2026-12-03 (`capabilities/media_and_files.py`). La liste rend `{files, total,
+  next_offset}`, du plus récent au plus ancien ; `?name_contains=` filtre sur le nom et le
+  titre (casse et accents ignorés), `?limit=` (≤ 200) et `?offset=` découpent une page —
+  **opt-in sur cette face** : sans `limit`, tout le jeu filtré, comme le tableau de bord
+  l'a toujours lu. Filtre et page se font en base ; seules les lignes servies sont signées.
+  `GET …/files/{file_id}` rend `{file}` sous le droit de lecture de la liste ; un fichier
+  inconnu ou d'un AUTRE projet rend `404 unknown_file`. Le **dépôt** (`POST …/files`,
   multipart) et l'**export ZIP** (`GET /api/me/projects/{id}/export`) restent écrits à la
   main, classés `NATURE`. ⚠️ **`s3_key` ne sort jamais** : chaque ligne rend une
   `download_url` **signée et temporaire** (elle expire — ne pas la mettre en cache),
@@ -123,10 +130,15 @@ il devient impossible d'ajouter une route à la main sans le déclarer.
   privé », donc un client mal formé **départageait un fichier en silence, avec un 200**.
   Un corps sans `public` (ou illisible) rend maintenant `400 invalid_input` — on refuse
   plutôt qu'on agit.
-- ⚠️ **Duplication assumée** entre `me.project_file.{list,delete}` (REST, dashboard) et
+- ⚠️ **Duplication assumée** entre `me.project_file.{list,get,delete}` (REST, dashboard) et
   `me.project_files` (MCP `oto_project_files`, agent) : les RÉPONSES sont les mêmes, ce
-  qui diffère est la forme des REFUS (la face MCP joint un message à ses 404) et l'entrée
-  (`op` + `project_id` contre des paramètres de chemin). Les fusionner changerait les
+  qui diffère est la forme des REFUS (la face MCP joint un message à ses 404), l'entrée
+  (`op` + `project_id` contre des paramètres de chemin) et **le défaut de page** : la face
+  agent rend 50 fichiers par défaut (plafond 200) avec `total`/`next_offset`, la face REST
+  la liste entière sans `limit`. Un projet d'un millier de fichiers rendait plus d'un
+  million de caractères à l'agent, que son client coupait vers 100 000 : il ne retrouvait
+  jamais l'URL du fichier cherché (03/12/2026). Pour un fichier connu, `op=get file_id`
+  (le `ref` d'un hit `fichier` d'`oto_search`) ; pour chercher, `op=list name_contains`. Les fusionner changerait les
   corps servis au dashboard — même famille de décision que la toolbox (oto-backend#429).
 - `POST /api/me/projects/{project_id}/transcriptions` + `GET /api/me/transcriptions/{job_id}` —
   **la transcription d'un audio** (ADR 0074), capacités `me.transcription.{create,read}`
@@ -1130,6 +1142,19 @@ et que le corps illisible : refuser plutôt qu'ignorer. `filters` de
 erreur de forme, pas deux filtres. Une clé inconnue répétée reste `unknown_fields`.
 Garde : `tests/test_rest_query_repeated_param.py`.
 
+**Un octet NUL (`%00`) dans une clé ou une valeur de query string est REFUSÉ — `400
+invalid_query`, qui nomme la clé** — avant tout handler : aucune colonne texte de
+PostgreSQL ne le porte, le pilote levait en pleine lecture (un 500 sur n'importe quel
+filtre). Garde : `tests/test_query_valeurs_illisibles.py`. **Même règle dans le chemin
+et dans le corps** : un paramètre de chemin qui porte un NUL (`/rows/%00/claim`) est
+refusé `400 invalid_path` par l'adaptateur, avant le tampon `deprecations` (qui lit la
+base avec l'adresse du chemin) ; une chaîne du corps JSON — clé ou valeur, à toute
+profondeur — qui porte `\u0000` ou une moitié de paire de substitution seule
+(`\ud800`, ne s'encode pas en UTF-8) est refusée `400 invalid_body` par
+`json_body.read_json_body`, qui nomme son chemin (`filters[0].value`). Sans elle, la
+réservation, la libération, le commentaire ou l'écriture d'une ligne tombaient en 500
+dans le pilote. Garde : `tests/test_chemin_et_corps_illisibles.py`.
+
 **Garde au seam** : `tests/test_rest_query_list_fields.py` balaye le registre, exige une
 **valeur d'exemple valide** par champ liste (`EXEMPLES`) et exerce le vrai handler avec
 cette URL. Un champ liste neuf sans exemple fait rouge — c'est cette ligne qui oblige à
@@ -1299,8 +1324,7 @@ déploiement : **`docs/version-servie.md`**.
   `DELETE /api/orgs/{id}` et `DELETE /api/admin/orgs/{id}` (archiver une org),
   `POST|DELETE /api/orgs/{id}/members/{sub}` et leurs miroirs `/api/admin/…` (rôle,
   retrait), `POST|DELETE /api/groups/{id}/members/{sub}`, `PUT /api/orgs/{id}/mfa`,
-  `POST /api/admin/users/{sub}/role`, `POST /api/admin/users/{sub}/reset-mfa`, les six
-  gestes de paiement `POST /api/me/billing/{subscribe,confirm,cancel,resume,method,method/confirm}`
+  `POST /api/admin/users/{sub}/role`, `POST /api/admin/users/{sub}/reset-mfa`
   — en plus des jetons et clés ci-dessus. **Sur la face MCP** (qui accepte un jeton `oto_`
   non porté) et pour les gestes CONDITIONNELS, la même garde vit dans le handler, même code :
   `oto_org op=archive`, `oto_admin_org op=archive`, `oto_admin_org_member op=remove|set_role`,
@@ -1312,6 +1336,33 @@ déploiement : **`docs/version-servie.md`**.
   (le tableau de bord, un client MCP connecté par OAuth) n'est pas un jeton : elle passe.
   ⚠️ `GET /api/orgs/{id}` reste ouvert au jeton (lecture générale) : un service tiers qui y
   lit `my_role` pour autoriser une dépense doit refuser lui-même un porteur `oto_`/`otow_`.
+- **Gestes d'administration réservés à une session** (#1913), même mécanisme, même code
+  `403 api_token_forbidden`. Route entière (`allow_api_token=False`) :
+  `POST /api/admin/tenants/{slug}/admins` et `DELETE …/admins/{sub}` (admin de tenant),
+  `POST /api/admin/users/{sub}/suspension` (pause d'un compte et sa levée),
+  `POST /api/admin/tenants/{slug}/disablement`, `PUT|DELETE /api/admin/tenants/{slug}/keys/{provider}`
+  (le sous-chemin `…/grants` n'est pas concerné), `PUT|DELETE /api/admin/tenants/{slug}/apps/{connector}`,
+  `POST /api/admin/editor-apps` et `DELETE /api/admin/editor-apps/{connector}/{data_center}`,
+  `POST /api/admin/platform-keys` et `DELETE /api/admin/platform-keys/{provider}/{label}`,
+  `POST /api/admin/runner/workers`, `POST /api/admin/option-comps`.
+  Garde de handler, face MCP comprise : `oto_admin_tenant op=admin_add|admin_remove|disable|enable|key_clear`,
+  `oto_admin_account`, `oto_admin_set_option`. Création d'org par l'admin
+  plateforme, qui nomme un org_admin : `POST /api/admin/orgs` et `oto_admin_org op=create`
+  (la création en libre-service `POST /api/me/orgs` reste ouverte). Clé plateforme d'une
+  équipe et accès plateforme à un connecteur : `POST|DELETE /api/admin/groups/{id}/grants/{provider}`
+  et `oto_admin_key_grant op=grant|revoke scope=group`,
+  `POST /api/admin/connectors/{provider}/platform-access`. **Restent ouvertes au jeton**,
+  appelées sous jeton par un service d'instance (liste nominative tenue par
+  `tests/test_session_exigee.py`) : `GET /api/admin/tenants/{slug}`, `GET …/keys`,
+  `GET|PUT|DELETE …/keys/{provider}/grants[/{org_id}]` (et `oto_admin_tenant
+  op=org_grant|org_revoke`), `GET /api/admin/platform-keys`,
+  `GET /api/admin/connectors/{provider}/platform-access`,
+  `POST|DELETE /api/admin/orgs/{id}/grants/{provider}`, `GET|PUT /api/admin/orgs/{id}/unipile-limit`,
+  `GET /api/admin/usage/first-calls`, `POST /api/admin/orgs/{id}/suspension`,
+  `POST /api/admin/orgs/{id}/trial`, `GET /api/admin/orgs[/{id}]`,
+  `GET /api/admin/unipile/seats`, `DELETE /api/admin/unipile/seats/{account_id}`. Ouvertes
+  aussi, en attente de décision : `POST|DELETE /api/admin/users/{sub}/grants/{provider}`,
+  `PUT|DELETE /api/orgs/{id}/secrets/{provider}` et leur miroir `/api/admin/…`.
 - **Portée opt-in** (`auth/token_scopes.py`, colonne `user_api_tokens.scopes` JSONB) : à la
   création, `POST /api/me/tokens {"label":"scout", "scopes":{"datastores":{"leads":"read"}}}`
   rend un jeton **porté** — deny-by-default, il n'ouvre QUE les tableaux nommés, en `read`
@@ -1430,7 +1481,7 @@ lire en base, et lui fait payer un seau à jetons (débit régulier, rafale = la
 |---|---|---|---|
 | `jeton` | la requête porte `Authorization` | empreinte du jeton | 1 200 |
 | `sensible` | sans jeton : secret dans le chemin (`/api/invitations/*`, `/api/public/*`, `/p/d/*`, `/o/{u,d,r}/*`) ou geste d'auth interactif (`/api/mcp/auth_callback`, `*/oauth/callback`) | adresse | 60 |
-| `webhook` | `/api/hooks/*`, `/api/receivers/*`, `/api/billing/webhook`, `/api/logto/webhook` | (adresse, chemin), plus un plafond par adresse à 10 × ce débit (`webhook_adresse`) | 300 |
+| `webhook` | `/api/hooks/*`, `/api/receivers/*`, `/api/logto/webhook` | (adresse, chemin), plus un plafond par adresse à 10 × ce débit (`webhook_adresse`) | 300 |
 | `anonyme` | tout le reste sans jeton (`/.well-known/*`, inscription du shim anonyme d'un projet publié — un client hébergé s'inscrit à chaque connexion, depuis sa sortie partagée —, `/mcp` avant connexion, upload signé, relais) | adresse | 600 |
 | `echecs` | chaque 401/403 (et 404 sur `sensible`) en consomme un ; épuisé, l'adresse voit refuser ses jetons **inconnus** et ses requêtes `sensible` | adresse | 120 |
 

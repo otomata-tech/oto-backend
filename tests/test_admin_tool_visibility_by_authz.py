@@ -177,9 +177,6 @@ PLANCHERS = {
     "oto_admin_org_member": None,          # 4 ops ORG_ADMIN_OF, list PLATFORM
     "oto_admin_platform_instructions": "operator",
     "oto_admin_set_option": "super",
-    "oto_admin_set_plan": "super",
-    "oto_admin_set_contract": "super",
-    "oto_admin_cancel_contract": "super",
     # Épisodes de panne des agents de TOUTES les orgs, et leurs soins (relance) : un
     # geste d'exploitation de la plateforme, jamais d'une org.
     "oto_admin_agent_repair": "operator",

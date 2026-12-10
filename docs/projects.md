@@ -10,7 +10,7 @@ type: reference
 
 Conteneur de travail **possédé** (owned resource ADR 0030) : un but + ses entités. Tables
 `projects` (owner_type/owner_id, `brief_md` = doc d'entrée, soft-delete `archived_at`),
-`project_links` (pointeur typé `target_type∈{tableau,procedure,connecteur,base}` + `target_ref`
+`project_links` (pointeur typé `target_type∈{tableau,procedure,connecteur,recette,base}` + `target_ref`
 + label, pas de FK cross-store), `docs` (pages markdown **en arbre** `parent_id`, héritent de
 l'accès du projet — pas d'ownership propre), `project_activity` (journal best-effort).
 Capacités co-déclarées : **`oto_project`** (`capabilities/projects.py`, op create/list/get/
@@ -257,12 +257,123 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > `media_store.upload_object`/`fetch_object` retombent sur le plafond d'une IMAGE (2 Mo) —
 > jusqu'au 21/09/2026, un fichier de plus de 2 Mo était refusé au dépôt du tableau de bord
 > et finissait `object_too_large` à l'extraction (ADR 0074, étape 0).
+> ⚠️ **Une seule table pour un fichier de projet** (CASA 5.2.1) :
+> `media_store.PROJECT_FILE_EXTENSIONS`, extension → type rangé, contrôle des octets, service.
+> Documents (pdf, docx/xlsx/pptx, odt/ods/odp, doc/xls/ppt, dwg), messages (msg, eml),
+> texte, données et code (txt, text, log, csv, tsv, md, markdown, json, ndjson, jsonl, xml,
+> html, htm, py, sql, ps1, sh, patch), archives (zip, gz, tgz), images (png, jpg, jpeg,
+> gif, webp, heic, heif, avif), audio (mp3, aac, wav, ogg, oga, opus, flac, m4a, weba),
+> vidéo (mp4, m4v, mov, webm). `media_store.type_de_fichier_projet` juge l'EXTENSION du nom
+> puis les OCTETS qu'elle exige (signature ; structure du conteneur ZIP, lecture bornée ;
+> flux du répertoire OLE ; en-tête d'un message ; texte UTF-8 sans octet nul, ou UTF-16 à
+> BOM / cp1252 propre, 95 % imprimable) ; le type DÉCLARÉ n'entre jamais dans la décision
+> (un .pptx déclaré `application/zip`, un .json déclaré `application/octet-stream` passent
+> par leur extension et leurs octets). Extension hors table, ou octets qui ne sont pas
+> ceux de l'extension : **415 `file_type`**, rien n'est écrit, sur les trois chemins —
+> dépôt du tableau de bord, lien signé (jugé AVANT de consommer le jeton) et `oto_import`
+> (`deposer_fichier_projet`). L'extension jugée est celle du nom RANGÉ
+> (`extension_finale` : `nom_sur`, points et espaces de fin retirés, sans casse, la
+> dernière seule — `rapport.pdf.js` est un `.js`). Refus de principe
+> (`EXTENSIONS_REFUSEES`) : ce qu'un double-clic lance ou monte, en binaire (exe, msi,
+> com, scr, pif, cpl, dll, jar, lnk, chm, msix, appx, iso, img, vhd, vhdx, dmg, pkg) ou en texte
+> (bat, cmd, hta, vbs, vbe, js, jse, wsf, wsh, wsc, sct, scf, url, inf, ins, isp, reg, msc,
+> settingcontent-ms, appref-ms, application, library-ms, search-ms, desktop, command,
+> terminal), et le SVG. Office à macros (docm, xlsm, pptm, dotm, xltm, xlam, ppam) : hors
+> table.
+> **Service** : une image, un PDF, un audio ou une vidéo de la table est servi sous son
+> type ; tout le reste est écrit et signé `application/octet-stream` en téléchargement
+> (`upload_fichier_projet`, `presign_fichier_projet` : `ResponseContentType` et
+> `ResponseContentDisposition` dans la signature, donc aussi pour les fichiers rangés
+> avant). La lecture côté serveur (extraction, `html_source` d'Outlook, imports) lit les
+> octets et n'est pas concernée. Les fichiers PRODUITS par une fonction
+> (`functions._ranger_les_fichiers`) passent par la même table, tous jugés avant d'en
+> ranger un seul : un fichier refusé rend 415 `file_type` et rien n'est rangé. Une URL
+> sans extension importée par `oto_import` : le 415 dit de passer `filename`.
+>
+> **Un GROS fichier de projet (une vidéo de plusieurs Go) ne passe pas par ce plafond :
+> il ne passe pas par le backend du tout** (`large_uploads.py`). **Réservé aux orgs
+> autorisées** (décision du 02/12/2026) : le droit déclaré `large_project_files`
+> (`docs/droits-declares.md`), FERMÉ par défaut et ouvert org par org, se juge sur l'org
+> où vit le projet, à l'ouverture et à la clôture — sans lui, 403 `large_files_not_enabled`
+> (un projet sans org ne l'a jamais ; retiré pendant un dépôt, la clôture l'abandonne).
+> `oto_upload_url target=project_file large=true` ouvre un dépôt multipart S3 et scelle la clé et
+> l'`UploadId` dans un jeton `typ=upload_large` (24 h). L'EXTENSION du nom rangé
+> (`extension_finale`) se juge à l'ouverture, avant rien d'ouvrir au stockage :
+> `media_store.GROS_FICHIER_EXTENSIONS`, les MÉDIAS de `PROJECT_FILE_EXTENSIONS` (image,
+> audio, vidéo, PDF), dont le contrôle d'octets est une signature en tête du fichier —
+> tout autre fichier (texte, conteneur, message, archive, code) passe par le dépôt
+> ordinaire, qui lit tout. Hors liste ou refusée par principe : 415 `file_type`, le type
+> déclaré n'y entre pas. L'objet est ouvert avec les en-têtes de service de la table
+> (`servi_fichier_projet`). **Plafond d'une org** (l'org où vit le projet), jugé à
+> l'ouverture et à la clôture : `OTO_MCP_LARGE_UPLOAD_ORG_MAX_OPEN` dépôts ouverts (3 ;
+> 429 `too_many_large_uploads`) et `OTO_MCP_LARGE_UPLOAD_ORG_MAX_BYTES` octets de gros
+> fichiers non échus (20 Gio ; 413 `large_files_quota_exceeded`, qui ne dit que le
+> plafond — à la clôture, jugé avant de clore : rien n'est clos ni consommé, le même lien
+> reprend). Un dépôt compte tant qu'un lien peut le clore (vie du jeton + une heure d'URL
+> de partie + une heure de marge, 26 h), la même borne que leur abandon. Les dépôts
+> ouverts se comptent EN BASE, une ligne par dépôt (`large_upload_slots`, révision
+> `20261202_1800_large_upload_slots`), jamais sur la liste du stockage. **Un verrou
+> consultatif par org, pris DANS la transaction d'écriture** (`db.verrou_gros_fichiers`,
+> `transaction_d_ecriture` : une seule connexion du pool, les lectures imbriquées la
+> réutilisent), et **aucun appel au stockage dessous** : à l'ouverture, le droit, les
+> octets, le compte des dépôts ouverts et la ligne du nouveau dépôt se décident ensemble,
+> puis le dépôt s'ouvre au stockage (en échec, sa ligne est retirée) ; à la clôture, le
+> dépôt est clos et son début contrôlé hors verrou, puis le droit et le plafond se
+> rejugent, le jeton est consommé, la ligne du fichier écrite et celle du dépôt retirée,
+> ensemble. Attente du verrou bornée à 2 s : au-delà, 429 `large_upload_busy`, et le même
+> lien reprend. Le client demande l'URL présignée de chaque partie (`GET
+> /api/upload/large/<token>/part/<n>?size=<octets>`, en texte) et y `PUT` les octets
+> bruts : l'URL vit une heure et sa LONGUEUR est signée (`Content-Length`, de 1 à
+> `part_size`, la partie finissant sous le plafond) — un jeton ne peut donc rien déposer
+> au-delà de `max_bytes`. `OTO_MCP_LARGE_UPLOAD_PART_BYTES` (100 Mio), 1 000 parties au
+> plus (limite Scaleway), `OTO_MCP_LARGE_UPLOAD_MAX_BYTES` (10 Gio : une heure de vidéo 4K). La clôture (`POST
+> …/complete`) liste les parties CÔTÉ SERVEUR (aucun ETag à renvoyer), refuse un trou ou
+> une partie de mauvaise taille sans consommer le jeton (le même lien reprend), clôt,
+> consomme, relit les 64 premiers Kio : le contrôle d'octets que la table lie à
+> l'extension (CASA 5.2.1) — sinon l'objet est RETIRÉ, toutes versions comprises
+> (`media_store.supprimer_toutes_versions`), 415 `file_type` — et range
+> la ligne `project_files`. Identité et écriture du projet rejugées à chaque partie et à
+> la clôture. La page d'upload (`GET /api/upload/large/<token>`) découpe dans le
+> navigateur et envoie au stockage : elle exige une règle **CORS** du seau (PUT depuis
+> l'origine du backend) — sauf quand l'instance sert ses liens elle-même
+> (`OTO_MCP_FILES_BASE_URL`) : chaque partie part alors sur `PUT /api/files/part/<jeton>`,
+> relayée en flux au stockage à la longueur scellée (`docs/liens-de-fichiers.md`). Le début du fichier refusé (415 `file_type`), la clôture qui
+> consomme le jeton retire l'objet ; une lecture du stockage en échec ne touche à rien,
+> le même lien reprend. L'abandon (`DELETE`) libère la place, abandonne les parties et
+> retire un objet déjà clos. Un dépôt jamais rangé est abandonné par la boucle
+> `fichiers_echus` dès que plus aucun lien ne peut le clore (vie du jeton + une heure
+> d'URL de partie + une heure) : ses parties, l'objet clos qu'aucun fichier de projet ne
+> référence, puis sa place (le stockage refuse : la place reste pour la passe suivante).
+> À la clôture, seule la ligne refusée retire l'objet ; une erreur de la base avant elle
+> ou à la validation ne retire rien.
+> L'extraction de texte saute un fichier au-delà de `max_bytes()` (`unsupported`, sans le
+> télécharger).
+>
+> **Un gros fichier est un TRANSIT, pas une archive : il est gardé 14 jours après son
+> dépôt, puis supprimé automatiquement** (`OTO_MCP_LARGE_UPLOAD_KEEP_DAYS`, 1 à 365).
+> La clôture pose `project_files.expires_at` (révision `20261202_1132_file_expiry`, NULL =
+> gardé sans limite, tout autre fichier) ; la boucle `fichiers_echus` (horaire,
+> `OTO_FILES_EXPIRY_ENABLED`) retire l'objet — TOUTES ses versions, sinon le seau
+> versionné garderait le contenu — PUIS la ligne et l'écrit au journal du projet
+> (`project.file_expired`). La durée est DITE partout où le fichier se dépose : la réponse
+> d'`oto_upload_url` (`kept_days`, `notice`, et la consigne de le dire à l'utilisateur), la
+> page d'upload (avant et après le dépôt), l'accusé de clôture (`expires_at`, `notice`), et
+> `expires_at` dans les listes de fichiers (`oto_project_files`, REST). La copie d'un projet
+> ne recopie PAS un gros fichier (le droit et le plafond de l'org ne se jugent qu'au
+> dépôt) : un avertissement de la réponse le dit. Supprimé à la main (`oto_project_files
+> op=delete` ou `me.project_file.delete`), un gros fichier part aussi avec toutes ses
+> versions, l'objet D'ABORD puis la ligne (un refus du stockage garde la ligne : 500
+> `delete_failed`) — toutes les voies passent par `large_uploads.supprimer_fichier_projet`.
+> Un fichier échu que le stockage refuse de retirer plus d'un jour lève une alerte
+> (`fichiers_echus`). Il ne s'ouvre jamais au web
+> (`me.project_file.set_public` : 409 `large_file_not_public`) : il se partage par son URL
+> signée.
 
 > **Désigner un fichier du projet au lieu de le transporter (ADR 0074, étape 1).**
 > `file_source.resolve` (le résolveur « fichier côté oto » des outils qui prennent une
 > `source` : `lighton_*`, `pennylane_upload_file`, `gmail`/`gmail_act` `attachments`,
 > `lemlist_lead op=upload_audio`) connaît le kind `{"kind":"project_file","project_id":…,
-> "file_id":…}` (ids rendus par `oto_project_files op=list`) : les octets sont lus côté
+> "file_id":…}` (ids rendus par `oto_project_files op=list`, ou le `ref` d'un hit `fichier` d'`oto_search`) : les octets sont lus côté
 > serveur dans le stockage objet (`media_store.fetch_object`), jamais par le contexte de
 > l'agent. Garde = celle d'une lecture par-id d'un projet — `ownership.visible_in_org`
 > (org active, ADR 0023) ET `can_access(read)` — et ⚠️ **un refus répond mot pour mot
@@ -303,6 +414,23 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > refusée en 400/403 le dit : « link altered or expired — re-read / re-fetch ». Les noms de
 > fichier ne sont plus `quote`-és dans une clé (boto ré-encodait le `%` : `%255B`) mais
 > réduits à des caractères sûrs (`media_store.nom_sur`).
+
+> **Une pièce jointe Outlook comme source (signal #1486, 27/11/2026).** Une équipe RH
+> classait chaque jour des pièces reçues par mail dans SharePoint, sans chemin pour le
+> faire. `file_source` connaît `{"kind":"outlook","message_id":…,"attachment_id":…}` (ou
+> `"filename"` au lieu de l'id ; `"account"` pour un autre compte Microsoft que celui de
+> l'appel) : la pièce est lue chez Graph par le lecteur d'`outlook(op="attachment")`
+> (`_microsoft_graph.attachment`, mêmes refus : nom ambigu ou absent, id inconnu,
+> courriel joint sans octets), la taille LISTÉE jugée avant de demander le contenu
+> (Graph le sert en un seul corps JSON, sans flux), puis les octets. Tout consommateur
+> d'une `source` en hérite : `sharepoint_file op=upload` (même effet que tout dépôt),
+> `drive_file`, `oto_import`, les pièces d'`outlook`/`gmail`. `outlook(op="attachment")`
+> rend cette `source` sur chaque pièce, et TOUJOURS un lien vers l'original (dépôt
+> privé `upload_private`, comme le `raw_url` d'un PDF) — scans et images servis en
+> image compris, dans leur ligne de texte. ⚠️ Ce lien est une URL signée du stockage
+> objet, injoignable d'un bac à sable qui filtre sa sortie — sauf sur une instance qui sert
+> ses liens sous son propre domaine (`OTO_MCP_FILES_BASE_URL`, `docs/liens-de-fichiers.md`) :
+> c'est la `source` qui transmet sans passer par l'agent.
 
 > **Livraison d'un projet COMPLET vers l'org d'un client (otomata-private#52).**
 > `oto_resource` : share/unshare acceptent un principal **org** (`org_id`, sans exigence
@@ -615,6 +743,35 @@ ainsi ne le lirait plus.
 ⚠️ `can_access` ne change pas : la règle déplace la propriété, elle n'invente pas d'état
 « à l'org mais caché ».
 
+## Responsable d'une page — `owner_sub` (2026-11-25)
+
+**Le besoin.** Une équipe qui partage ses procédures et ses pages de mémoire veut savoir
+à qui poser une question sur l'une d'elles, sans demander à un agent qui l'a écrite.
+
+**La forme.** Colonne `owner_sub` (TEXT, nullable, sans défaut) sur `docs` et sur
+`org_instructions` (`oto_mcp/db/responsables.py`), posée par la révision
+`20261125_1700_responsables` et par le démarrage, sous garde de catalogue (même DDL).
+Elle nomme un compte. **C'est un nom, pas un droit** : elle n'ouvre ni ne ferme rien ;
+quiconque pouvait écrire la page ou la procédure le peut toujours, et peut la confier à
+quelqu'un d'autre. À ne pas confondre avec le palier propriétaire d'une procédure
+(`owner_type` / `owner_id`, ADR 0030) : `owner_sub` est une personne de ce palier.
+
+- **Lu** : chaque lecture de page (`oto_doc` / `POST /api/me/docs` : `list`, `get`, reçus
+  d'écriture) rend `owner_sub` ; `GET /api/me/instructions/{slug}` le rend sur la version
+  courante (pas sur `?version=N`).
+- **Par défaut** : tant que personne ne l'a posé (`NULL`), le responsable lu est
+  l'auteur — `created_by` pour une page, l'auteur de la première version rangée pour une
+  procédure (à défaut, `set_by` de la ligne vivante). Rien n'est rempli d'avance.
+- **Poser celui d'une page** : `oto_doc op=set_owner doc_id owner_sub`. Garde : `write`
+  sur le projet. Le compte doit pouvoir lire le projet, sinon 422 `owner_cannot_read`.
+  Ni le corps, ni `rev`, ni `updated_at`, ni les révisions ne bougent.
+- **Poser celui d'une procédure** : `POST /api/me/instructions/{slug}/owner
+  {owner_sub, org?}`, capacité `org.instruction.set_owner`. Garde : `ORG_ADMIN_OPT("org")`,
+  celle de l'écriture du corps. Le compte doit être membre de l'org, sinon 422
+  `owner_not_member`. La version ne bouge pas, aucun instantané n'est écrit.
+
+Les deux colonnes suivent la fusion de comptes (`db/users.py`).
+
 ## Lien public d'une page — le jeton est rangé chiffré (2026-11-19)
 
 `oto_doc op=set_public public=true` ouvre UNE page au web par un lien `/p/d/<jeton>`
@@ -632,6 +789,25 @@ l'instance cible (`export_perimetre/rechiffrement.py`) et emporte l'empreinte : 
 continue de répondre là-bas. La colonne d'avant `public_token` n'est plus écrite ;
 `oto-mcp maintenance jetons-de-lien` scelle ce qu'elle porte encore et la vide
 (`docs/commands.md`), une révision la retirera.
+
+## Nom et icône d'un projet — leurs bornes (2026-11-29)
+
+**Le besoin.** Le nom et l'icône s'affichent dans les listes et dans la barre du haut de
+chaque écran de projet, et le serveur n'en bornait aucun : une icône longue débordait de
+la barre.
+
+**La forme.** Même modèle que le dossier (`capabilities/_bornes_projet.py`, voisin de
+`_dossier.py`) : `name` au plus 200 caractères une fois rogné (`name_too_long`), `icon`
+au plus 32 points de code (`icon_too_long`) — de quoi passer tout emoji composé
+(séquence ZWJ, drapeau, teinte de peau) et les noms d'icône en texte que des agents en
+place écrivent déjà (jusqu'à 23 caractères relevés), pas un paragraphe. Jugés AVANT toute écriture par
+chaque geste qui reçoit la valeur : `create`, `update`, `copy` (le nom de la copie) ;
+refus nommés déclarés au document OpenAPI. `icon=""` garde son sens : retirer l'icône ;
+`name=""` aussi : à `update`, le nom n'est pas touché. Un nom fait SEULEMENT de blancs
+(`"   "`) effaçait le nom : il est refusé (`name_empty`).
+Seule la valeur ÉCRITE se juge : un projet déjà hors borne reste lisible, et modifiable
+tant qu'on ne repasse pas le champ fautif. Les noms posés par le serveur (« Découverte »,
+« Knowledge base ») sont des constantes courtes, hors de ce chemin.
 
 ## Dossier d'affichage d'un projet — `folder` (2026-10-16)
 
@@ -843,3 +1019,19 @@ tableau riche (recherche/tri/filtres). Son CTA « Ajouter à mon Oto » a été 
 13/09/2026 (oto#192), et avec lui la capacité `me.import_project`
 (`POST /api/me/projects/import`) qu'il servait.
 **Détail : `docs/projects.md`**.
+
+
+## Lien `recette` (27/11/2026)
+
+Une recette (`docs/recettes.md`) se lie à un projet par son **slug** : `op=link
+target_type="recette" target_ref="<slug>"`. Elle doit appartenir à une ORG de la portée du
+projet (`db.recettes_dans_la_portee` : l'org d'un projet d'org, l'org parente d'une équipe,
+l'org de contexte d'un projet perso) et le lieur doit être membre de cette org ; sinon 404
+`unknown_recipe`, même message pour « absente » et « ailleurs ». Une recette de la
+plateforme ou d'un membre ne se lie pas. La lecture pose `title` (le titre de la recette)
+sur un lien qui résout ; sans `title`, l'audit le rend dans `dead_links` (« la recette
+pointée n'existe plus dans l'org du projet »), audit léger compris. `make_private` ne s'y
+applique pas ; le partage d'un projet saute ses recettes (`external_or_unresolved`) : elles
+sont lues par les membres de l'org. La copie d'un projet garde le lien seulement si la
+recette résout dans la portée de la copie — une recette ne se recopie pas (c'est du code,
+publié par une personne).

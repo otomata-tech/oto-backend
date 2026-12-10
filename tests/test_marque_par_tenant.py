@@ -166,6 +166,8 @@ _GABARITS = {
         "x@y.test", org_name="Org", canaux=["LINKEDIN"],
         supprime_le=__import__("datetime").datetime(2026, 11, 1), app_url="https://u",
         brand="acme"),
+    "send_app_edited_email": lambda T: T.send_app_edited_email(
+        "x@y.test", name="n", editor="e@y.test", app_url="https://u", brand="acme"),
 }
 
 

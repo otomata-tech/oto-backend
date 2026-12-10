@@ -172,6 +172,7 @@ def test_ce_qu_emet_une_cle_emettrice_reste_verrouille(monkeypatch):
                      body={"scopes": {"namespaces": {"12": "write"}}, "ttl_days": 30})
     assert code == 201, out
     assert (vus[-1]["verrou_org"], vus[-1]["verrou_org_id"]) == (True, 2)
+    assert vus[-1]["kind"] == "org", "l'enfant d'une clé d'org est une clé d'org"
 
 
 # --- 3. La base -----------------------------------------------------------------
@@ -211,6 +212,20 @@ def test_le_compte_est_membre_de_son_org_sans_ligne_de_membre(base):
     assert sql("SELECT 1 FROM org_members WHERE sub = %s", (sub,)) == []
     autre = org_store.create_org("Clés d'org B")
     assert org_store.get_org_role(autre, sub) is None
+
+
+def test_le_compte_n_est_pas_membre_pour_une_lecture_sensible(base):
+    """Sur base : le compte de service d'une org n'est pas `membre` au sens des lectures
+    sensibles (aucune ligne `org_members`), quand une personne membre l'est."""
+    db, org_store, sql = base
+    from oto_mcp.lectures_sensibles import garde
+    org = org_store.create_org("Clés d'org lecture sensible")
+    sub = org_store.assurer_compte_de_service(org, by="admin-1")
+    assert org_store.get_org_role(org, sub) == "org_member"   # ce que l'union dirait
+    assert not garde.membre(sub, org)
+    db.upsert_user("personne-ls", "personne-ls@exemple.test")
+    org_store.add_org_member(org, "personne-ls", "org_member", actor="admin-1")
+    assert garde.membre("personne-ls", org)
 
 
 def test_le_compte_ne_recoit_pas_d_org_perso(base):

@@ -33,28 +33,26 @@ agent (`forfaits_pretes`) — c'est à lui seul de le prêter, agent par agent. 
   autre modèle le rend caduc (fail-closed), qui emprunte par lui n'y pose pas un autre
   modèle d'abonnement, et le transfert l'efface (`db.reprendre_trigger`). Il ne se pose
   ni ne se retire que par le titulaire (ni admin d'org, ni éditeur, ni admin de
-  plateforme), et n'est jamais rétroactif. `op=lend` est le geste, à une exception près :
-  le préréglage du titulaire (`preset_agents`) le fait d'avance sur ses agents à venir,
-  sur son consentement, et sauf refus de l'admin de l'org.
-Ne prêtent jamais : un partage posé par un admin (`granted_by` ≠ propriétaire), ceux de
-la révision 0035 et du réglage `partage_par_defaut` (marqués), ceux d'un ancien
-propriétaire.
+  plateforme), et n'est jamais rétroactif. `op=lend` est le geste.
+Ne prêtent jamais : un partage posé par un admin (`granted_by` ≠ propriétaire), ceux
+qu'une révision ou un réglage avait posés d'office (marqués), ceux
+d'un ancien propriétaire.
 ⚠️ **Quand son org le sert par son POOL exclusif** (l'org a réglé `mode = pool` pour la
 famille où l'agent tourne, `org_subscription_pool`), ses travaux ne tournent que sur des
 abonnements PRÊTÉS à l'org, jamais sur celui du propriétaire : un partage en écriture
 que le PROPRIÉTAIRE a posé à une équipe ou à l'org le rend modifiable par leurs membres
 sans `op=lend` (`db._forfait_prete_par_le_pool`), comme le partage d'org que la révision
-0035 a posé d'office (`db.MARQUES_D_ORG_EN_POOL`), et le partage que le don a laissé à
-celui qui donne (`db.MARQUE_GARDE_AU_DON`) le rend modifiable par lui. Ne comptent
-jamais (admin, `partage_par_defaut`, partages collectifs d'un ancien propriétaire) : le
+0035 a posé d'office (`db.MARQUES_D_ORG_EN_POOL`, gardé le 03/12/2026 : l'existant ne
+bouge pour personne), et le partage que le don a laissé à celui qui donne
+(`db.MARQUE_GARDE_AU_DON`) le rend modifiable par lui. Ne comptent jamais (admin,
+ancien réglage `partage_par_defaut`, partages collectifs d'un ancien propriétaire) : le
 pool retire le forfait du jeu, pas l'identité sous laquelle l'agent agit. Lié au modèle comme le prêt
 collectif (`collectif` dans `exiger_le_droit_de_modifier`). Le mode non réglé, où le pool
 ne fait que COMPLÉTER, garde la règle du prêt. Quitter le pool éteint et liste les
 agents qu'un autre que leur propriétaire a changés en dernier
 (`db.eteindre_les_retouches_d_autrui`).
-⚠️ **`give`** ne prête JAMAIS le forfait du destinataire : son préréglage
-(`preset_agents`, sauf refus de l'admin) pose au plus le partage `editor` à l'org, à son
-nom ; il prête lui-même (`op=lend`). `keep_previous_owner` (défaut true) garde l'ancien
+⚠️ **`give`** ne prête JAMAIS le forfait du destinataire ni ne partage l'agent à l'org :
+il le partage et le prête lui-même (`op=share`, `op=lend`). `keep_previous_owner` (défaut true) garde l'ancien
 propriétaire en éditeur nommé, partage MARQUÉ (`db.MARQUE_GARDE_AU_DON`) : il ne prête
 rien, et n'ouvre l'écriture qu'en pool exclusif. Un geste de personne (`give_human_only`).
 ⚠️ Le prêt ne change PAS l'identité d'exécution : l'agent tourne toujours sous son
@@ -69,6 +67,26 @@ from .. import db, group_store, ownership, roles, runner_models
 from ._types import AuthzDenied, ResolvedCtx
 
 KIND = "runner_trigger"
+
+#: Le refus de tout geste qui réglerait un partage d'agent posé d'office, retiré le
+#: 01/12/2026 : `oto_trigger op=default_sharing`, `default_sharing` envoyé à l'outil, la
+#: clé `agent` ou `preset_agent` du réglage d'org `partage_par_defaut`. (`private`, lui,
+#: passe sans effet : un front l'envoie à chaque création.) Refusé nommément, jamais accepté puis ignoré : un réglage qui
+#: semble enregistré mais ne fait rien trompe celui qui le pose.
+PARTAGE_D_OFFICE_RETIRE = "agent_default_sharing_removed"
+PARTAGE_D_OFFICE_RETIRE_DECLARE = (
+    "un partage d'agent posé d'office (`op=default_sharing`, `default_sharing`, clé "
+    "`agent` ou `preset_agent` de `partage_par_defaut`) : retiré le "
+    "01/12/2026, un agent naît privé et se partage nommément (`op=share`)")
+
+
+def motif_partage_d_office(geste: str) -> str:
+    """Le motif du refus `PARTAGE_D_OFFICE_RETIRE` (410), qui dit quoi faire à la place.
+    Chaque appelant lève lui-même `AuthzDenied(410, "agent_default_sharing_removed", …)` :
+    le refus déclaré reste atteignable depuis sa capacité."""
+    return (f"{geste} : retiré le 01/12/2026. Un agent naît privé, toujours ; son "
+            "propriétaire le partage nommément (`oto_trigger op=share`). Rien n'a été "
+            "modifié.")
 
 Acces = Literal["owner", "admin", "editor", "viewer"]
 ECRIRE: tuple[str, ...] = ("owner", "admin", "editor")
@@ -203,15 +221,6 @@ def avec_visibilites(org_id: int, agents: list[dict]) -> list[dict]:
     l'affiche sur chaque ligne (« Privé » / « Toute l'org »), comme les tableaux."""
     vis = db.visibilites_d_agents([int(t["id"]) for t in agents], org_id)
     return [{**t, "visibility": vis[int(t["id"])]} for t in agents]
-
-
-def ouvrir_a_l_org(ctx: ResolvedCtx, agent: dict, role: str) -> None:
-    """Le partage posé à la NAISSANCE d'un agent par le réglage de son org
-    (`orgs/partage_par_defaut`) : `role` à toute l'org. MARQUÉ
-    (`db.MARQUE_PARTAGE_PAR_DEFAUT`) : il se retire sans toucher aux partages faits à la
-    main. Ne prête PAS un abonnement personnel (cf. tête de module)."""
-    ownership.grant(KIND, str(agent["id"]), "org", str(ctx.org_id),
-                    role=role, granted_by=db.MARQUE_PARTAGE_PAR_DEFAUT)
 
 
 def _inconnu() -> AuthzDenied:

@@ -331,6 +331,16 @@ _PK_SUB_TABLES = (
     # lève et fait échouer TOUT le merge. Le compte Unipile de la ligne retirée n'est
     # pas supprimé chez le fournisseur : le relevé des sièges le montre orphelin.
     ("unipile_accounts", "sub", ("org_id", "provider", "slot")),
+    # Un tableau ouvert à une personne À TRAVERS une app (`app_table_access`, PK
+    # `(app_id, ns_id, principal_type, principal_id)`) : il suit la personne. Les deux
+    # comptes tenant la même ligne ⟹ celle du survivant reste. `principal_id` mêle sub et
+    # ids d'org/équipe, mais un sub n'est jamais un entier : seules les lignes user bougent.
+    ("app_table_access", "principal_id", ("app_id", "ns_id", "principal_type")),
+    # Le journal des lectures d'app (`app_reads`, PK `(app_id, day, ns_id, sub, access)`) :
+    # les compteurs suivent le lecteur. Les deux comptes ayant lu le même tableau par la
+    # même app le même jour ⟹ la ligne du survivant reste, ses compteurs seuls (ceux de
+    # l'absorbé pour ce jour-là se perdent : un journal, pas une facture).
+    ("app_reads", "sub", ("app_id", "day", "ns_id", "access")),
     # L'abonnement d'une personne (OTO-130) suit le compte fusionné : sa ligne porte
     # le `sandbox_id`, que le worker relit — le sandbox reste celui où elle s'est connectée.
     ("user_model_subscriptions", "sub", ("famille",)),
@@ -618,6 +628,10 @@ _SUB_COLUMNS = [
     ("usage_signals", "resolved_by"), ("docs", "created_by"),
     ("project_files", "created_by"),
     ("doc_change_requests", "requested_by"), ("doc_change_requests", "resolved_by"),
+    # Le RESPONSABLE d'une page ou d'une procédure (`db/responsables.py`) : la personne à
+    # qui s'adresser. La fusion donne un nouvel identifiant à la MÊME personne — elle
+    # reste responsable de ce qu'on lui avait confié.
+    ("docs", "owner_sub"), ("org_instructions", "owner_sub"),
     ("scheduled_emails", "created_by"), ("connector_credentials", "set_by"),
     ("connector_account_grants", "granted_by"),
     # Le pendant GROUPE (oto#40). Colonne d'AUTEUR, hors PK et SANS FK : elle
@@ -673,8 +687,14 @@ _SUB_COLUMNS = [
     #   UPDATE nu. Laissées, elles désignaient un compte disparu (« inconnu ») ;
     ("docs", "updated_by"), ("docs", "verified_by"), ("doc_revisions", "edited_by"),
     ("apps", "created_by"), ("apps", "updated_by"), ("app_revisions", "edited_by"),
+    ("app_revisions", "author"),
     # l'auteur du brouillon d'une app : il borne son aperçu, il suit la personne.
     ("apps", "draft_by"),
+    # la personne dont l'app PRÊTE l'accès (`op=act_as`) : ses droits, ils la suivent —
+    # laissée, l'app ne prêterait plus rien (l'ancien compte n'est membre de rien).
+    ("apps", "acts_as"),
+    # qui a écrit l'app ou son brouillon sans en être l'auteur : le journal suit la personne.
+    ("apps", "edited_by"), ("apps", "draft_edited_by"),
     # à qui un consentement de geste d'app a été donné — c'est aussi le journal des
     # gestes d'app : il suit la personne. Un consentement non brûlé ne vaut que deux
     # minutes ; repointé, il ne gêne rien (aucune unicité sur `sub`).
@@ -684,9 +704,13 @@ _SUB_COLUMNS = [
     # qui a déposé un fichier dans une app : c'est aussi qui le LIT (lui seul, et ses
     # runs) — il suit la personne, sinon ses fichiers lui deviendraient illisibles.
     ("app_files", "sub"),
+    # qui a ouvert un tableau à travers une app : attribution, hors PK, UPDATE nu.
+    ("app_table_access", "granted_by"),
     # - qui a écrit un commentaire de ligne : une signature d'auteur (`mine`, le droit
     #   de retirer le sien se lisent par elle), hors PK, indexée, UPDATE nu.
     ("datastore_row_comments", "auteur_sub"),
+    # - qui a écrit un commentaire de page : même signature, même UPDATE nu.
+    ("doc_comments", "auteur_sub"),
     # - qui a demandé un accès, et qui l'a décidé : des signatures (la boîte « envoyées »
     #   se lit par la première), hors PK, indexées. Le demandeur est sous index unique
     #   partiel : dédoublonné d'abord par `_UNIQUE_INDEX_SUB_TABLES`, puis repointé ici.
@@ -1124,17 +1148,30 @@ def set_user_role(sub: str, role: str) -> None:
 
 @lecture_d_appel
 def get_suspension(sub: str) -> Optional[dict]:
-    """L'état de pause d'un compte : `None` s'il est vivant (le cas de tout le monde).
+    """L'état d'ENTRÉE d'un compte — sa pause et son instant « révoqué avant » —, ou
+    `None` s'il n'a ni l'une ni l'autre (le cas de tout le monde).
 
-    Lecture d'un seul champ décisif (`suspended_at`) sur la clé primaire. C'est la
-    SOURCE UNIQUE du prédicat — le seam `account_suspension` est le seul appelant
-    prévu, et les deux faces passent par lui. Ne jamais dériver « en pause » d'autre
-    chose (une absence de ligne, un rôle, une appartenance) : ce sont des faits
+    `{sub, suspended_at, suspended_by, suspended_reason, revoque_avant}` : les trois
+    premiers champs disent la pause (`suspended_at` NULL = pas en pause), le dernier
+    l'instant avant lequel tout jeton du compte est refusé (`revocations_comptes`,
+    `session_revoquee.py`), en secondes depuis l'époque, NULL s'il n'y en a pas. En
+    nombre, pas en date : la fabrique de lignes rend une date en texte à la seconde,
+    et la comparaison veut la microseconde.
+
+    UNE lecture sur deux clés primaires, la seule que la garde d'identité fait par
+    requête : la date de révocation y est jointe pour ne coûter aucun aller-retour de
+    plus sur le chemin de chaque appel. C'est la SOURCE UNIQUE des deux prédicats — le
+    seam `account_suspension` est le seul appelant prévu. Ne jamais dériver « en pause »
+    d'autre chose (une absence de ligne, un rôle, une appartenance) : ce sont des faits
     différents, et le compte en pause a précisément une ligne et un rôle intacts."""
     with _connect() as conn:
         row = conn.execute(
-            "SELECT sub, suspended_at, suspended_by, suspended_reason FROM users "
-            "WHERE sub = %s AND suspended_at IS NOT NULL", (sub,)).fetchone()
+            "SELECT k.sub, u.suspended_at, u.suspended_by, u.suspended_reason, "
+            "EXTRACT(EPOCH FROM r.revoque_avant)::float8 AS revoque_avant "
+            "FROM (SELECT %s::text AS sub) k "
+            "LEFT JOIN users u ON u.sub = k.sub AND u.suspended_at IS NOT NULL "
+            "LEFT JOIN revocations_comptes r ON r.sub = k.sub "
+            "WHERE u.sub IS NOT NULL OR r.sub IS NOT NULL", (sub,)).fetchone()
     return dict(row) if row else None
 
 

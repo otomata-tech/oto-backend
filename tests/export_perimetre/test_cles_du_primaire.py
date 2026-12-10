@@ -73,21 +73,21 @@ def _ligne(c, et: str, eid: str, connecteur: str, compte: str = ""):
 
 def test_une_cle_sans_compte_devient_l_instance_plateforme_ouverte_du_slug(base):
     with _annulee(base) as c:
-        _cle_tenant(c, "hunter")
-        assert convertir(c, SLUG) == {"hunter": SLUG}
-        assert _ligne(c, "tenant", SLUG, "hunter") is None
-        p = _ligne(c, "platform", SLUG, "hunter")
+        _cle_tenant(c, "kaspr")
+        assert convertir(c, SLUG) == {"kaspr": SLUG}
+        assert _ligne(c, "tenant", SLUG, "kaspr") is None
+        p = _ligne(c, "platform", SLUG, "kaspr")
         assert (p["share_mode"], p["share_down"], p["share_side"]) == ("open", [], [])
         assert p["set_by"] == "admin" and p["meta"]["note"] == "garde"
         assert p["meta"]["_conversion"]["from"] == f"tenant:{SLUG}"
-        assert decrypt_with_key(CLE, p["secret_enc"], cs._aad("platform", SLUG, "hunter")) \
+        assert decrypt_with_key(CLE, p["secret_enc"], cs._aad("platform", SLUG, "kaspr")) \
             == "s3cret"
         with pytest.raises(RuntimeError):
-            decrypt_with_key(CLE, p["secret_enc"], cs._aad("tenant", SLUG, "hunter"))
+            decrypt_with_key(CLE, p["secret_enc"], cs._aad("tenant", SLUG, "kaspr"))
         assert connector_instances.instance_id_for_vault_row(
-            "platform", SLUG, "hunter", conn=c) is not None
+            "platform", SLUG, "kaspr", conn=c) is not None
         assert connector_instances.instance_id_for_vault_row(
-            "tenant", SLUG, "hunter", conn=c) is None
+            "tenant", SLUG, "kaspr", conn=c) is None
 
 
 def test_une_cle_avec_compte_prend_son_compte_pour_label(base):
@@ -102,31 +102,31 @@ def test_une_cle_avec_compte_prend_son_compte_pour_label(base):
 
 def test_tout_le_monde_est_accorde_et_les_aretes_sans_contrainte_s_archivent(base):
     with _annulee(base) as c:
-        _cle_tenant(c, "hunter")
-        avant = _arete(c, "hunter", 12)
+        _cle_tenant(c, "kaspr")
+        avant = _arete(c, "kaspr", 12)
         convertir(c, SLUG)
         assert c.execute("SELECT revoked_at FROM grants WHERE id = %s",
                          (avant,)).fetchone()["revoked_at"] is not None
         tous = c.execute(
             "SELECT grantor_kind, grantor_id, revoked_at FROM grants WHERE resource_id = %s "
             "AND grantee_kind = %s AND grantee_id = %s",
-            (grants_chain.instance_ref(SLUG, "hunter"), *grants_chain.EVERYONE)).fetchall()
+            (grants_chain.instance_ref(SLUG, "kaspr"), *grants_chain.EVERYONE)).fetchall()
         assert [(e["grantor_kind"], e["grantor_id"], e["revoked_at"]) for e in tous] == \
             [(*grants_chain.PLATFORM_SCOPE, None)]
 
 
 @pytest.mark.parametrize("pose, motif", [
-    (lambda c: _arete(c, "hunter", 12, {"quota": 100}), "AVEC contrainte"),
+    (lambda c: _arete(c, "kaspr", 12, {"quota": 100}), "AVEC contrainte"),
     (lambda c: c.execute("UPDATE connector_credentials SET share_side = '[\"org:3\"]' "
                          "WHERE entity_type = 'tenant'"), "porte un partage"),
     (lambda c: _cle_tenant(c, "attio"), "pas de mode `platform`"),
-    (lambda c: _cle_tenant(c, "hunter", compte="Second"), "plusieurs clés tenant"),
-    (lambda c: cs.set_credential("platform", "ancienne", "hunter", "x", conn=c),
+    (lambda c: _cle_tenant(c, "kaspr", compte="Second"), "plusieurs clés tenant"),
+    (lambda c: cs.set_credential("platform", "ancienne", "kaspr", "x", conn=c),
      "instance plateforme déjà là"),
 ])
 def test_un_refus_nomme_son_motif_et_n_ecrit_rien(base, pose, motif):
     with _annulee(base) as c:
-        _cle_tenant(c, "hunter")
+        _cle_tenant(c, "kaspr")
         pose(c)
         avant = c.execute("SELECT entity_type, entity_id, connector, account, version "
                           "FROM connector_credentials ORDER BY 1, 2, 3, 4").fetchall()
@@ -138,7 +138,7 @@ def test_un_refus_nomme_son_motif_et_n_ecrit_rien(base, pose, motif):
 
 def test_rejouee_la_conversion_ne_change_rien(base):
     with _annulee(base) as c:
-        _cle_tenant(c, "hunter")
+        _cle_tenant(c, "kaspr")
         convertir(c, SLUG)
         etat = c.execute("SELECT entity_type, entity_id, connector, version "
                          "FROM connector_credentials ORDER BY 1, 2, 3").fetchall()
@@ -151,10 +151,10 @@ def test_rejouee_la_conversion_ne_change_rien(base):
 
 def test_un_tenant_qui_n_est_pas_le_primaire_refuse_sans_rien_toucher(base):
     with _annulee(base) as c:
-        _cle_tenant(c, "hunter", slug="tiers")
+        _cle_tenant(c, "kaspr", slug="tiers")
         with pytest.raises(ConversionRefusee, match="pas le tenant primaire"):
             convertir(c, "tiers")
-        assert _ligne(c, "tenant", "tiers", "hunter") is not None
+        assert _ligne(c, "tenant", "tiers", "kaspr") is not None
         assert c.execute("SELECT count(*) AS n FROM connector_credentials "
                          "WHERE entity_type = 'platform'").fetchone()["n"] == 0
 

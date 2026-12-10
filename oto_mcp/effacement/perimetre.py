@@ -22,8 +22,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..db.billing import ABONNEMENT_QUI_PRELEVE
-
 
 class EffacementRefuse(RuntimeError):
     """L'effacement ne peut pas partir. `code` est le jeton servi en 409."""
@@ -69,19 +67,16 @@ def _valeurs(conn, sql: str, params) -> list:
 
 
 def refus(conn, org_id: int) -> None:
-    """Lève `EffacementRefuse` si l'org ne peut pas être effacée MAINTENANT."""
+    """Lève `EffacementRefuse` si l'org ne peut pas être effacée MAINTENANT.
+
+    Aucune garde d'abonnement : le cœur ne connaît ni plan ni paiement. Résilier avant
+    d'effacer est l'affaire du back de l'exploitant (`docs/effacement-d-org.md`)."""
     org = conn.execute("SELECT id FROM orgs WHERE id = %s", (org_id,)).fetchone()
     if org is None:
         raise EffacementRefuse("unknown_org", f"Org #{org_id} inconnue.")
     if conn.execute("SELECT 1 FROM org_erasures WHERE org_id = %s AND state = 'done'",
                     (org_id,)).fetchone():
         raise EffacementRefuse("already_erased", f"L'org #{org_id} est déjà effacée.")
-    if conn.execute(f"SELECT 1 FROM org_subscriptions s WHERE s.org_id = %s "
-                    f"AND {ABONNEMENT_QUI_PRELEVE}", (org_id,)).fetchone():
-        raise EffacementRefuse(
-            "subscription_active",
-            "L'org porte un abonnement qui prélève : le résilier d'abord. Effacer une org "
-            "qui paie encore laisserait des prélèvements sans espace derrière eux.")
 
 
 def figer(conn, org_id: int) -> Instantane:

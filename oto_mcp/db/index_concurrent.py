@@ -262,7 +262,7 @@ def declares() -> tuple[IndexConcurrent, ...]:
 
     Import tardif : les modules déclarants importent celui-ci."""
     from . import (access_shadow, contraintes_create_table, index_releve, projects,
-                   runner_jobs, search, valeurs_servies)
+                   rowlock, runner_jobs, search, valeurs_servies)
     return (index_releve.RELEVE, *index_releve.OUVERTURES, index_releve.GESTES_DE_LIGNE,
             index_releve.OUVERTURE_PAR_RUN, index_releve.TOUR_AU_COUT,
             index_releve.TABLEAU_PAR_NOM,
@@ -271,7 +271,7 @@ def declares() -> tuple[IndexConcurrent, ...]:
             access_shadow.CLE_ORIGINE,
             *(cle.index for cle in contraintes_create_table.CLES),
             *valeurs_servies.INDEX, runner_jobs.INDEX_DECLENCHEURS,
-            runner_jobs.INDEX_CONCLUS)
+            runner_jobs.INDEX_CONCLUS, rowlock.INDEX_PAR_RUN)
 
 
 class RevisionSansIndex(ValueError):

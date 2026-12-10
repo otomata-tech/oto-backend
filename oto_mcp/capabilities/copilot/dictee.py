@@ -115,6 +115,8 @@ async def transcrire(sub: str, org: Optional[int], data: bytes, mime: str,
     donnees = issue.donnees if isinstance(issue.donnees, dict) else {}
     if not issue.ok:
         message = donnees.get("error") if isinstance(donnees.get("error"), str) else issue.texte
-        logger.warning("copilot : dictée non transcrite (%s) : %s", sub, (message or "")[:300])
+        # Le message de l'outil peut citer le texte dicté : il est rendu à la personne,
+        # jamais journalisé.
+        logger.warning("copilot : dictée non transcrite (%s)", sub)
         return {"ok": False, "message": (message or "")[:600]}
     return {"ok": True, "text": str(donnees.get("text") or "").strip()}

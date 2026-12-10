@@ -13,7 +13,7 @@ from _waterfall_faux import calls  # noqa: F401 — la fixture des fournisseurs 
 
 # --- le plan, pour un écran (`me.waterfall_plan`) ---------------------------------
 
-def test_le_plan_dit_l_ordre_les_cles_et_tout_ce_qui_est_offert(monkeypatch):
+def test_le_plan_dit_l_ordre_les_cles_et_tout_ce_qui_est_offert(calls, monkeypatch):
     monkeypatch.setattr(ordre, "_configured_steps", lambda ns: ["lusha", "nope", "hunter"])
     monkeypatch.setattr(ordre, "_key_modes", lambda sub, tools: {
         "lusha_search_and_enrich": "org", "hunter_email_finder": "forbidden"})

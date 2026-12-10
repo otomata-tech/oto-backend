@@ -18,6 +18,6 @@ PUBLISHER = "Hunter.io"
 LOGO_DOMAIN = "hunter.io"
 
 DESCRIPTION = (
-    "Find and verify professional email addresses with Hunter.io. "
-    "A free platform key is available, with a limited daily quota."
+    "Find and verify professional email addresses with Hunter.io, on your own Hunter "
+    "key, your organization's, or the instance's shared key where it provides one."
 )

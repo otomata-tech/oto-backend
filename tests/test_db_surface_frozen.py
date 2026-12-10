@@ -37,9 +37,9 @@ _SURFACE = """
     GOOGLE INSTR_TEXT Iterable Iterator KEY_PROVIDERS LAYER_KEYS
     LAYER_VALUE_PARAM_SQL MARK_NODES_TO_EMBED_SQL MAX_EXTRACT_ATTEMPTS
     NODES_TEXT NODE_DIRTY_SQL NODE_KIND Optional PROJECTS_TEXT RANKED_SOURCES
-    RANK_VECTOR_COLUMN ROW_VALUES_TEXT_SQL SUBSCRIPTION_STATUSES Sequence
-    TERMINAL_PAYMENT_STATUSES VALUE_LAYER activation_funnel
-    active_subscription_plans add_group_disabled_tool
+    RANK_VECTOR_COLUMN ROW_VALUES_TEXT_SQL Sequence
+    VALUE_LAYER activation_funnel
+    add_group_disabled_tool
     add_org_disabled_tool add_project_file add_project_link
     add_user_disabled_tool add_user_enabled_tool aggregate_gaps
     aggregate_tool_feedback annotations archive_project aux_embed
@@ -50,7 +50,7 @@ _SURFACE = """
     clear_member_api_key clear_operated_account clear_operated_pointers_to
     clear_option_comp clear_row_dirty clear_unipile_account
     connector_failure_stats connector_grants consume_upload_token
-    contextmanager count_datastore_rows_for_ns count_renewal_attempts
+    contextmanager count_datastore_rows_for_ns
     count_unipile_accounts_for_org counter_sum_today create_api_token
     create_datastore create_doc create_project
     create_unipile_pending datastore datastore_active_lease
@@ -69,16 +69,16 @@ _SURFACE = """
     date datetime dead_unipile_account_ids_for
     delete_datastore_by_id delete_doc
     delete_google_oauth delete_guide_db delete_project_file
-    delete_subscription derive_description dict_row doc_backlinks doc_rev
-    due_subscriptions duplicate_project edge_exists edges_for emails
+    derive_description dict_row doc_backlinks doc_rev
+    duplicate_project edge_exists edges_for emails
     emails_by_subs enqueue_scheduled_email field_read_sql field_value_sql
     files_pending_extraction finish_run
     get_account_profile get_all_connector_schemas get_aux_embedding_sha
-    get_billing_payment_by_ref get_connector_schema get_datastore
+    get_connector_schema get_datastore
     get_datastore_by_id get_doc_by_id get_doc_by_public_token
-     get_extracted_text
+    get_extracted_text
     get_google_oauth get_guide_db get_init_guide_db get_legal_acceptances
-    get_member_api_key get_operated_account get_org_subscription
+    get_member_api_key get_operated_account
     get_org_unipile_limit get_platform_instruction get_project_by_id
     get_project_by_mcp_slug get_project_file get_resource_grant
     get_row_embedding_sha get_run get_tool_call get_unipile_account
@@ -86,12 +86,11 @@ _SURFACE = """
     get_user_by_email get_users_by_email google grant_resource granted_accounts_for grants
     group_key
     guides has_member_api_key has_option_comp hashlib increment_usage
-    index_ddl init_db insert_billing_payment insert_grant insert_run
+    index_ddl init_db insert_grant insert_run
     insert_tool_call insert_usage_signal instruction_usage
-    is_comp_subscription is_tool_disabled_for json keys leaf_read_sql legal
+    is_tool_disabled_for json keys leaf_read_sql legal
     list_account_grants_by_owner list_account_grants_to
     list_all_datastores list_all_projects list_api_tokens
-    list_billing_payments
     list_datastores_for_owners list_datastores_granted_to
     list_dirty_aux list_dirty_docs list_dirty_rows
     list_doc_revisions list_docs_for_project list_google_accounts
@@ -107,10 +106,10 @@ _SURFACE = """
     list_unipile_pending_for_sub list_usage_signals list_user_disabled_tools
     list_user_enabled_tools list_users list_users_with_grants
     live_edges_for_grantee log_project_activity logger logging
-    mark_cancel_at_period_end mark_scheduled_failed mark_scheduled_sent
+    mark_scheduled_failed mark_scheduled_sent
     member_instance_suspended
     migrate_business_key_indexes migrate_sub move_doc move_doc_to_project
-    open_billing_payments org_adoption
+    org_adoption
     org_unipile_account_ids os paths platform_instructions
     project_grant_counts project_labels project_run_stats project_run_tools
     project_runs project_spine projects prune_tool_calls psycopg
@@ -119,32 +118,32 @@ _SURFACE = """
     remove_group_disabled_tool remove_org_disabled_tool remove_project_link
     remove_user_disabled_tool remove_user_enabled_tool
     rename_datastore_by_id reparent_datastore
-    reparent_project  resolve_datastore_ns
+    reparent_project resolve_datastore_ns
     resolve_sub resolve_unipile_pending
     resource_ids_with_edges rest_call_stats
-    retry_billing_at revoke_api_token revoke_edges revoke_resource_grant
+    revoke_api_token revoke_edges revoke_resource_grant
     save_extracted_text
-    schedule_next_billing search search_briefs_semantic
+    search search_briefs_semantic
     search_datastore_rows_fts search_datastore_rows_semantic search_docs_fts
     search_docs_in_project search_docs_semantic search_file_contents
     search_files_meta search_guides_fts search_guides_semantic
     search_procedures_fts search_project_briefs seat_binding_elsewhere secrets
     seed_guide_db seed_init_guide_db seed_platform_instruction
-    set_account_grant set_avatar_url set_comp_subscription
+    set_account_grant set_avatar_url
     set_datastore_schema set_datastore_semantic
     set_default_google_account set_doc_public set_google_oauth
     set_guide_db set_init_guide_db
     set_member_api_key set_operated_account set_option_comp
     set_org_unipile_limit set_platform_instruction set_project_file_public
     set_project_mcp_instructions set_project_mcp_publication
-    set_subscription_status set_unipile_account set_user_locale set_user_role
-    split_layer split_list_path stamp_rank_vector subscription_plan_for_org
-    sweep_grace_expired sweep_period_end_cancellations tenants time timezone
+    set_unipile_account set_user_locale set_user_role
+    split_layer split_list_path stamp_rank_vector
+    tenants time timezone
     tokens tool_call_stats unipile
-    unipile_account_owners update_account_profile update_billing_payment
+    unipile_account_owners update_account_profile
     update_doc update_project
     update_project_link_ref upload_tokens upsert_aux_embedding
-    upsert_connector_schema  upsert_org_subscription
+    upsert_connector_schema
     upsert_row_embedding upsert_user usage users verify_api_token visibility
 """.split()
 
@@ -172,6 +171,61 @@ _RETIRES = {
                    "member_allowed_connectors", "set_group_connector_access",
                    "clear_group_connector_access", "list_group_connector_access",
                    "group_restricted_connectors", "group_member_allowed_connectors")},
+    **{nom: ("30/11/2026 (#1104) — la facturation du cœur est retirée : le commerce "
+             "encaisse depuis #1097. Plus aucun appelant ; les tables restent jusqu'à "
+             "leur suppression, lot séparé")
+       for nom in (
+                   "INVOICE_KINDS",
+                   "SUBSCRIPTION_STATUSES",
+                   "TERMINAL_PAYMENT_STATUSES",
+                   "active_subscription_plans",
+                   "billing_payment_row",
+                   "blocked_subscriptions",
+                   "clear_subscription_block",
+                   "count_org_mcp_calls",
+                   "count_renewal_attempts",
+                   "delete_subscription",
+                   "due_subscriptions",
+                   "end_contract",
+                   "ensure_billing_invoice",
+                   "flag_subscription_block",
+                   "get_billing_identity",
+                   "get_billing_invoice",
+                   "get_billing_invoice_for_payment",
+                   "get_billing_invoice_pdf",
+                   "get_billing_payment_by_ref",
+                   "get_contract",
+                   "get_org_subscription",
+                   "hold_billing_invoice",
+                   "insert_billing_payment",
+                   "is_comp_subscription",
+                   "last_customer_id_for_org",
+                   "list_billing_invoices",
+                   "list_billing_payments",
+                   "mark_billing_invoice_issued",
+                   "mark_cancel_at_period_end",
+                   "open_billing_payments",
+                   "paid_initials_awaiting_subscription",
+                   "paid_payments_without_invoice",
+                   "pending_billing_invoices",
+                   "pending_initial_payment",
+                   "reserver_echeance",
+                   "resume_canceled",
+                   "retry_billing_at",
+                   "schedule_next_billing",
+                   "set_billing_identity_pennylane_customer_id",
+                   "set_billing_invoice_pdf",
+                   "set_comp_subscription",
+                   "set_contract_subscription",
+                   "set_subscription_status",
+                   "subscription_plan_for_org",
+                   "swap_mandate",
+                   "sweep_grace_expired",
+                   "sweep_period_end_cancellations",
+                   "update_billing_payment",
+                   "upsert_billing_identity",
+                   "upsert_org_subscription",
+       )},
 }
 
 

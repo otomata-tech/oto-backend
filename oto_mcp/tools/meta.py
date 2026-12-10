@@ -8,6 +8,7 @@ tool) is no longer here: those are capabilities, `capabilities/tools_me.py` (#42
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from dataclasses import dataclass
@@ -21,10 +22,12 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import (access, call_axes, calllog, db, deprecations, error_taxonomy, geste,
                 guide_run, outils_du_travail, outils_retires, output_projection,
-                redaction, run_org, session_org, tool_alias, verrou_org)
+                redaction, run_org, session_humaine, session_org, tool_alias,
+                verrou_org)
 from ..access import credits as budget
 from ..auth.hooks import current_user_sub_from_token
 from ..connectors import access_level_gate, activation_gate
+from ..lectures_sensibles import garde as lectures_garde
 from ..connectors import health as connector_health
 from ..middleware import compat
 from ..tool_visibility import namespace_of
@@ -215,7 +218,7 @@ def _compte_a_nommer(exc: BaseException, message: str) -> tuple[Optional[str], s
 
 
 async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
-                         args: dict) -> IssueCible:
+                         args: dict, *, direct: bool = False) -> IssueCible:
     """Runs the tool `name` (CANONICAL, already judged dispatchable) like `oto_call`:
     same guards, same log, same redaction. Shared by `oto_call` and the recipes
     (`recipes/moteur.py`), which call tools from the server, outside the protocol.
@@ -225,7 +228,12 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
     failure, on the other hand, is a result: `IssueCible(ok=False, …)`.
 
     `tool` is the already-resolved object (`resoudre_outil`): the caller says
-    "unknown" itself in its own words."""
+    "unknown" itself in its own words.
+
+    `direct`: the call is a PERSON's own (`oto_call`). Every other caller (recipes,
+    functions, cascades, the in-app agent) leaves it False, and a tool marked SENSITIVE
+    READ is then refused (`lectures_sensibles/garde.py`) — fail-closed for any caller
+    added tomorrow."""
     call_axes.reject_legacy_axis_names(args, getattr(tool, "parameters", None))
     undo: list = []
     try:
@@ -253,6 +261,12 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
         # guard, same place, as the context middleware (`access_level_denied`).
         await access_level_gate.require_covered(
             name, args, lambda: _parameters_of(tool))
+        # A SENSITIVE READ (#2029) is admitted only for a person's direct call, a member
+        # of the org the axes just set — judged here, before the connector is reached.
+        try:
+            sensible = await lectures_garde.avant(name, args, direct=direct)
+        except lectures_garde.RefusLectureSensible as e:
+            raise lectures_garde.vers_mcp(e) from None
     except BaseException:
         for _reset, _tok in reversed(undo):
             _reset(_tok)
@@ -279,6 +293,13 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
     started = time.monotonic()
     ok, err = True, None
     echec: Optional[BaseException] = None
+    # A sensitive read, or a tool whose errors are withheld (`garde.erreur_tue`), runs —
+    # fails, settles and is logged — under `en_cours`: Sentry then takes neither its
+    # message nor its HTTP breadcrumbs, whoever dispatched it (oto_call, a recipe, a
+    # cascade, the in-app agent).
+    taire = contextlib.ExitStack()
+    if sensible is not None or lectures_garde.erreur_tue(name):
+        taire.enter_context(lectures_garde.en_cours(name))
     try:
         # `Tool.run`: `ctx` injection, schema validation, execution — but
         # OUTSIDE the middleware chain (hence outside redaction): we re-apply it further
@@ -288,7 +309,11 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
         # (`middleware/compat`): an old argument form the instance turned on is
         # translated here, on the TARGET's record.
         await compat.traduire(name, args, sub)
-        result = await tool.run(args)
+        # Relayé (recette, fonction, cascade, agent intégré) ou l'appel direct d'une
+        # personne : ce que lit une écriture réservée à une session humaine
+        # (`session_humaine.hors_session`).
+        with session_humaine.relaye(direct):
+            result = await tool.run(args)
     except ValidationError as e:
         ok, err, echec = False, "invalid_arguments", e
         raise McpError(ErrorData(
@@ -307,7 +332,7 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
         # path, upstream URL fragment, technical id) went up as is to the
         # agent, whereas the same tool called normally sees its message
         # scrubbed (oto-backend#566).
-        ok, err, echec = False, str(e)[:calllog.MAX_ERROR_CHARS], e
+        ok, err, echec = False, calllog.erreur_journalisable(name, e), e
         info = error_taxonomy.classify(e)
         code_compte, message = _compte_a_nommer(e, info.message)
         # Same health tracking as the envelope (`ErrorEnvelopeMiddleware`), which this
@@ -325,41 +350,56 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
         ok, err, echec = False, "cancelled", e
         raise
     finally:
-        # The TARGET's org and run, read BEFORE undoing the axes: after the reset,
-        # `current_org` returns the caller's home org, not the one where the target
-        # resolved its credentials — the row went out under the wrong org.
-        target_org: object = _UNSET
         try:
-            target_org = await run_in_threadpool(access.current_org, sub)
-        # noqa: SILENT — best-effort: `_trace_target_call` falls back on its own read
-        except Exception:
-            pass
-        target_run = session_org.current_call_run()
-        # The target's settlement (L8), under the target's context (its axes are undone
-        # below): what it noted on ITS record, settled once — its failure too.
-        if ok:
-            await run_in_threadpool(access.regler_appel, sub, name, target_trace)
-        elif echec is not None:
-            await run_in_threadpool(access.regler_echec, sub, name, target_trace, echec)
-        session_org.reset_call_trace(trace_tok)
-        # The echo returned to the agent (`resolved_account`/`resolved_connector`, read by
-        # `CallContextMiddleware` in the ENVELOPE record) must survive; only
-        # the keys that bill stay on the target's row, and the keys of the settlement
-        # stay with the target, which has just settled them.
-        # `credential_row` also stays with the target: carried up into the envelope
-        # record, it would make the envelope (which sees `oto_call`
-        # succeed) CLEAR the "credits exhausted" mark the target just set.
-        if outer_trace is not None:
-            outer_trace.update({k: v for k, v in target_trace.items()
-                                if k not in _BILLING_TRACE_KEYS
-                                and k not in access.CLES_REGLEMENT
-                                and k != "credential_row"})
-        for _reset, _tok in reversed(undo):
-            _reset(_tok)
-        await _trace_target_call(sub, name, args, ok, err,
-                                 int((time.monotonic() - started) * 1000),
-                                 trace=target_trace, org_id=target_org,
-                                 run_id=target_run, call_uid=cible_uid)
+            # The TARGET's org and run, read BEFORE undoing the axes: after the reset,
+            # `current_org` returns the caller's home org, not the one where the target
+            # resolved its credentials — the row went out under the wrong org.
+            target_org: object = _UNSET
+            try:
+                target_org = await run_in_threadpool(access.current_org, sub)
+            # noqa: SILENT — best-effort: `_trace_target_call` falls back on its own read
+            except Exception:
+                pass
+            # The context-reminder line (`middleware/rappel_contexte`) names the org the
+            # TARGET resolved under, not the caller's default org: noted before the reset.
+            from ..middleware.rappel_contexte import noter_org_cible
+            noter_org_cible(target_org)
+            target_run = session_org.current_call_run()
+            # The target's settlement (L8), under the target's context (its axes are undone
+            # below): what it noted on ITS record, settled once — its failure too.
+            if ok:
+                await run_in_threadpool(access.regler_appel, sub, name, target_trace)
+            elif echec is not None:
+                await run_in_threadpool(access.regler_echec, sub, name, target_trace, echec)
+            session_org.reset_call_trace(trace_tok)
+            # The echo returned to the agent (`resolved_account`/`resolved_connector`, read by
+            # `CallContextMiddleware` in the ENVELOPE record) must survive; only
+            # the keys that bill stay on the target's row, and the keys of the settlement
+            # stay with the target, which has just settled them.
+            # `credential_row` also stays with the target: carried up into the envelope
+            # record, it would make the envelope (which sees `oto_call`
+            # succeed) CLEAR the "credits exhausted" mark the target just set.
+            if outer_trace is not None:
+                outer_trace.update({k: v for k, v in target_trace.items()
+                                    if k not in _BILLING_TRACE_KEYS
+                                    and k not in access.CLES_REGLEMENT
+                                    and k != "credential_row"})
+            for _reset, _tok in reversed(undo):
+                _reset(_tok)
+            await _trace_target_call(sub, name, args, ok, err,
+                                     int((time.monotonic() - started) * 1000),
+                                     trace=target_trace, org_id=target_org,
+                                     run_id=target_run, call_uid=cible_uid)
+        finally:
+            # Last: everything above (settlement, log) also ran under `en_cours`.
+            taire.close()
+
+    # A SENSITIVE READ is logged — one row per patient served, committed — BEFORE anything
+    # is returned; a failed log refuses the read (nothing is served).
+    try:
+        await lectures_garde.apres(sensible, result, cible_uid)
+    except lectures_garde.RefusLectureSensible as e:
+        raise lectures_garde.vers_mcp(e) from None
 
     # Target success: a "credits exhausted" mark on ITS key is lifted.
     await connector_health.suivre_appel(target_trace, None)
@@ -552,7 +592,7 @@ def register(mcp: FastMCP) -> None:
                 message=f"Unknown tool `{demande}`. Use oto_list_my_tools to see available names."))
         jeton = session_org.set_nom_deprecie(ancien) if ancien else None
         try:
-            issue = await executer_cible(tool, sub, name, demande, args)
+            issue = await executer_cible(tool, sub, name, demande, args, direct=True)
         finally:
             if jeton is not None:
                 session_org.reset_nom_deprecie(jeton)

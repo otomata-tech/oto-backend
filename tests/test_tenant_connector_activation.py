@@ -26,7 +26,7 @@ from oto_mcp.capabilities.registry import CAPABILITIES
 from oto_mcp.connectors import activation as act
 
 CTX = ResolvedCtx(sub="operateur", role="super_admin")
-TULINA = "tulina"
+HOTE = "hote"
 
 
 def _cap(key: str):
@@ -50,7 +50,7 @@ def base(pg_module_dsn, monkeypatch):
         c.execute("INSERT INTO connector_availability (scope_type, scope_id, connector, enabled) "
                   "VALUES ('platform', '', 'gmail', TRUE), ('platform', '', 'chat', TRUE), "
                   "       ('platform', '', 'serper', TRUE), "
-                  "       ('tenant', 'tulina', 'chat', FALSE), "
+                  "       ('tenant', 'hote', 'chat', FALSE), "
                   "       ('org', '7', 'chat', TRUE), "          # l'org 7 avait forcé ON
                   "       ('org', '7', 'serper', FALSE)")
         yield c
@@ -63,7 +63,7 @@ def _org_du_tenant(monkeypatch, par_org: dict):
 
 
 def test_le_tenant_coupe_pour_ses_orgs_et_pas_pour_les_autres(base, monkeypatch):
-    _org_du_tenant(monkeypatch, {7: TULINA, 8: TULINA, 9: "oto"})
+    _org_du_tenant(monkeypatch, {7: HOTE, 8: HOTE, 9: "oto"})
     assert act.exposed_connectors(8) == {"gmail", "serper"}          # chat coupé par le tenant
     assert act.exposed_connectors(7) == {"gmail"}                    # + serper coupé par l'org ;
     #                                                                  chat : l'override ON ne rouvre pas
@@ -72,7 +72,7 @@ def test_le_tenant_coupe_pour_ses_orgs_et_pas_pour_les_autres(base, monkeypatch)
 
 
 def test_le_cran_qui_coupe_nomme_le_tenant(base, monkeypatch):
-    _org_du_tenant(monkeypatch, {7: TULINA, 9: "oto"})
+    _org_du_tenant(monkeypatch, {7: HOTE, 9: "oto"})
     assert act.cran_qui_coupe("chat", 7) == "tenant"     # même avec l'override d'org ON
     assert act.cran_qui_coupe("serper", 7) == "org"
     assert act.cran_qui_coupe("gmail", 7) is None
@@ -81,20 +81,20 @@ def test_le_cran_qui_coupe_nomme_le_tenant(base, monkeypatch):
 
 
 def test_la_ligne_tenant_se_pose_se_lit_et_se_retire(base, monkeypatch):
-    _org_du_tenant(monkeypatch, {8: TULINA})
-    act.set_tenant_activation(TULINA, "gmail", False, set_by="admin")
-    assert act.list_tenant_activations(TULINA) == {"chat": False, "gmail": False}
+    _org_du_tenant(monkeypatch, {8: HOTE})
+    act.set_tenant_activation(HOTE, "gmail", False, set_by="admin")
+    assert act.list_tenant_activations(HOTE) == {"chat": False, "gmail": False}
     assert act.exposed_connectors(8) == {"serper"}
-    act.set_tenant_activation(TULINA, "gmail", True, set_by="admin")
+    act.set_tenant_activation(HOTE, "gmail", True, set_by="admin")
     assert act.exposed_connectors(8) == {"gmail", "serper"}
-    act.clear_tenant_activation(TULINA, "chat")
-    assert act.list_tenant_activations(TULINA) == {"gmail": True}
+    act.clear_tenant_activation(HOTE, "chat")
+    assert act.list_tenant_activations(HOTE) == {"gmail": True}
     assert act.exposed_connectors(8) == {"gmail", "chat", "serper"}
 
 
 def test_une_ligne_tenant_a_true_nexpose_pas_au_dela_de_la_plateforme(base, monkeypatch):
-    _org_du_tenant(monkeypatch, {8: TULINA})
-    act.set_tenant_activation(TULINA, "hunter", True)     # hunter : aucun master
+    _org_du_tenant(monkeypatch, {8: HOTE})
+    act.set_tenant_activation(HOTE, "hunter", True)     # hunter : aucun master
     assert "hunter" not in act.exposed_connectors(8)
 
 
@@ -125,11 +125,11 @@ def test_le_cran_tenant_se_lit_dans_une_seule_connexion(base, monkeypatch):
 
 @pytest.fixture()
 def tenants(monkeypatch):
-    monkeypatch.setattr(tk.db, "tenant_exists", lambda slug: slug in (TULINA, "pilote", "oto"))
+    monkeypatch.setattr(tk.db, "tenant_exists", lambda slug: slug in (HOTE, "pilote", "oto"))
     # Le rôle d'admin de tenant se lit sur le sub QUALIFIÉ, donc sur le registre.
     from oto_mcp import tenancy
-    entree = tenancy.TenantIssuer(slug=TULINA, issuer="https://auth.tulina.ai/oidc",
-                                  jwks_uri="https://auth.tulina.ai/oidc/jwks")
+    entree = tenancy.TenantIssuer(slug=HOTE, issuer="https://auth.hote.test/oidc",
+                                  jwks_uri="https://auth.hote.test/oidc/jwks")
     pilote = tenancy.TenantIssuer(slug="pilote", issuer="https://auth.pilote.test/oidc",
                                   jwks_uri="https://auth.pilote.test/oidc/jwks")
     monkeypatch.setattr(tenancy, "_INSTALLED", tenancy.IssuerRegistry(
@@ -151,15 +151,15 @@ def test_les_trois_capacites_et_leurs_planchers(tenants, monkeypatch):
     monkeypatch.setattr(access, "current_org", lambda sub: None)
     monkeypatch.setattr(access, "get_user_role", lambda sub: "member")
     monkeypatch.setattr(_authz.db, "is_tenant_admin",
-                        lambda slug, sub: (slug, sub) == (TULINA, "tulina:admin"))
+                        lambda slug, sub: (slug, sub) == (HOTE, "hote:admin"))
     for key in ("admin.tenant_connectors", "admin.tenant_connector_set",
                 "admin.tenant_connector_clear"):
         rule = _cap(key).authz
-        assert rule(RawCtx(sub="tulina:admin"), SimpleNamespace(slug=TULINA)).sub == "tulina:admin"
+        assert rule(RawCtx(sub="hote:admin"), SimpleNamespace(slug=HOTE)).sub == "hote:admin"
         with pytest.raises(AuthzDenied):
-            rule(RawCtx(sub="tulina:admin"), SimpleNamespace(slug="pilote"))
+            rule(RawCtx(sub="hote:admin"), SimpleNamespace(slug="pilote"))
         with pytest.raises(AuthzDenied):
-            rule(RawCtx(sub="nu-sub"), SimpleNamespace(slug=TULINA))
+            rule(RawCtx(sub="nu-sub"), SimpleNamespace(slug=HOTE))
 
 
 def test_la_liste_montre_le_plafond_et_la_ligne_du_tenant(tenants, monkeypatch):
@@ -169,8 +169,8 @@ def test_la_liste_montre_le_plafond_et_la_ligne_du_tenant(tenants, monkeypatch):
         {"connector": "hunter", "org_id": None, "enabled": False},
         {"connector": "google", "org_id": 7, "enabled": True}])
     monkeypatch.setattr(act, "list_tenant_activations",
-                        lambda slug: {"google": False, "hunter": False} if slug == TULINA else {})
-    out = tc._list(CTX, tc.TenantConnectorsInput(slug=TULINA))
+                        lambda slug: {"google": False, "hunter": False} if slug == HOTE else {})
+    out = tc._list(CTX, tc.TenantConnectorsInput(slug=HOTE))
     par = {r["connector"]: r for r in out["connectors"]}
     assert par["serper"]["effective"] is True and par["serper"]["tenant_enabled"] is None
     assert par["google"]["effective"] is False and par["google"]["tenant_enabled"] is False
@@ -184,14 +184,14 @@ def test_couper_et_rouvrir_sous_le_plafond_plateforme(tenants, monkeypatch):
     monkeypatch.setattr(act, "set_tenant_activation",
                         lambda slug, name, enabled, set_by=None: vu.append((slug, name, enabled, set_by)))
     monkeypatch.setattr(act, "is_exposed", lambda name, org_id=None: name == "serper")
-    out = tc._set(CTX, tc.TenantConnectorSetInput(slug=TULINA, name="google", enabled=False))
-    assert out == {"slug": TULINA, "connector": "google", "enabled": False}
-    assert vu == [(TULINA, "google", False, "operateur")]
+    out = tc._set(CTX, tc.TenantConnectorSetInput(slug=HOTE, name="google", enabled=False))
+    assert out == {"slug": HOTE, "connector": "google", "enabled": False}
+    assert vu == [(HOTE, "google", False, "operateur")]
     with pytest.raises(AuthzDenied) as e:      # rouvrir ce que la plateforme n'expose pas
-        tc._set(CTX, tc.TenantConnectorSetInput(slug=TULINA, name="google", enabled=True))
+        tc._set(CTX, tc.TenantConnectorSetInput(slug=HOTE, name="google", enabled=True))
     assert e.value.code == "platform_disabled"
-    tc._set(CTX, tc.TenantConnectorSetInput(slug=TULINA, name="serper", enabled=True))
-    assert vu[-1] == (TULINA, "serper", True, "operateur")
+    tc._set(CTX, tc.TenantConnectorSetInput(slug=HOTE, name="serper", enabled=True))
+    assert vu[-1] == (HOTE, "serper", True, "operateur")
 
 
 def test_le_primaire_et_un_connecteur_inconnu_sont_refuses(tenants, monkeypatch):
@@ -199,14 +199,14 @@ def test_le_primaire_et_un_connecteur_inconnu_sont_refuses(tenants, monkeypatch)
         tc._set(CTX, tc.TenantConnectorSetInput(slug="oto", name="serper", enabled=False))
     assert e.value.code == "primary_tenant_activation"
     with pytest.raises(AuthzDenied) as e:
-        tc._clear(CTX, tc.TenantConnectorClearInput(slug=TULINA, name="fantome"))
+        tc._clear(CTX, tc.TenantConnectorClearInput(slug=HOTE, name="fantome"))
     assert e.value.status == 404
 
 
 def test_une_org_ne_rouvre_pas_ce_que_son_tenant_a_coupe(monkeypatch):
     """Le cockpit d'org : le plafond se voit (`tenant_enabled`), et la pose ON
     est refusée — le geste est chez l'hébergeur."""
-    monkeypatch.setattr(act, "tenant_of_org", lambda org_id: TULINA)
+    monkeypatch.setattr(act, "tenant_of_org", lambda org_id: HOTE)
     monkeypatch.setattr(act, "list_tenant_activations", lambda slug: {"google": False})
     monkeypatch.setattr(act, "is_exposed", lambda name, org_id=None: True)
     with pytest.raises(AuthzDenied) as e:

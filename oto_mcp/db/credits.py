@@ -300,10 +300,17 @@ class _Annuler(Exception):
 
 def reserver(*, call_uid: str, payer: str, connector: str, function: str, unit: str,
              scale_version: int, quantity: int, reserved: int, deadline_s: int,
-             forcer: bool, acting_sub: Optional[str] = None) -> Reservation:
+             forcer: bool, acting_sub: Optional[str] = None,
+             tour: Optional[dict] = None) -> Reservation:
     """Réserve `reserved` unités pour l'appel `call_uid`, échéance dans `deadline_s`.
     `acting_sub` = la personne qui a agi (pas le payeur) : notée sur la réservation, le
     flux de mouvements la rend avec chaque règlement (`docs/limites-de-depense.md`).
+    `tour` = ce qu'il faut pour écrire au journal d'appels un tour de modèle que
+    personne ne rapportera (org, run, rang de la clé, travail ou conversation ; le
+    compte est `acting_sub`, que suit la fusion de comptes —
+    `credits_tours.reserver_tour`), gardé dans `job` sous `tour` : la réservation
+    close sans règlement le rend (`regler`), et ce n'est pas une relève (pas de
+    `function`).
 
     `forcer=False` (application) : refuse — sans rien écrire — ce que le disponible ne
     couvre pas. `forcer=True` (mesure) : pose la réservation quand même, et dit
@@ -313,11 +320,12 @@ def reserver(*, call_uid: str, payer: str, connector: str, function: str, unit: 
         with _connect() as conn, conn.transaction():
             neuve = conn.execute(
                 "INSERT INTO credit_holds (call_uid, payer, connector, function, unit, "
-                "scale_version, quantity, reserved, deadline, acting_sub) VALUES "
-                "(%s, %s, %s, %s, %s, %s, %s, %s, NOW() + make_interval(secs => %s), %s) "
-                "ON CONFLICT (call_uid) DO NOTHING RETURNING call_uid",
+                "scale_version, quantity, reserved, deadline, acting_sub, job) VALUES "
+                "(%s, %s, %s, %s, %s, %s, %s, %s, NOW() + make_interval(secs => %s), %s, "
+                "%s::jsonb) ON CONFLICT (call_uid) DO NOTHING RETURNING call_uid",
                 (call_uid, payer, connector, function, unit, scale_version, quantity,
-                 reserved, deadline_s, acting_sub or None)).fetchone()
+                 reserved, deadline_s, acting_sub or None,
+                 json.dumps({"tour": tour}) if tour is not None else None)).fetchone()
             if neuve is None:
                 return Reservation(posee=False, deja=True, insuffisant=False, disponible=0)
             row = conn.execute(
@@ -348,7 +356,7 @@ def regler(call_uid: str, *, montant: Optional[int], quantite: Optional[int],
             "UPDATE credit_holds SET state = %s, closed_at = NOW() "
             "WHERE call_uid = %s AND state = 'open' "
             "RETURNING payer, connector, function, unit, quantity, reserved, scale_version, "
-            "job",
+            "job, acting_sub",
             (etat, call_uid)).fetchone()
         if hold is None:
             return None
@@ -439,26 +447,6 @@ def reservations_ouvertes(prefixe: str) -> list[str]:
             "SELECT call_uid FROM credit_holds WHERE state = 'open' "
             "AND left(call_uid, length(%s)) = %s ORDER BY call_uid",
             (prefixe, prefixe)).fetchall()]
-
-
-def jetons_du_jour(connector: str, prefixe: str, key_mode: str, jour,
-                   unites: tuple[str, ...]) -> dict[str, dict[str, int]]:
-    """Par fonction de `connector` qui commence par `prefixe` (`messages:<modèle>`), la
-    somme, par unité, des jetons que ses règlements ont portés (`meta.tokens`) pour un
-    jour UTC, sous un rang de clé (`meta.key_mode`)."""
-    from datetime import datetime, time, timedelta, timezone
-    debut = datetime.combine(jour, time(0), tzinfo=timezone.utc)
-    colonnes = ", ".join(f"COALESCE(SUM((meta->'tokens'->>'{u}')::bigint), 0) AS \"{u}\""
-                         for u in unites)
-    with _connect() as conn:
-        rows = conn.execute(
-            f"SELECT function, {colonnes} FROM credit_movements WHERE kind = 'settle' "
-            "AND connector = %s AND left(function, length(%s)) = %s "
-            "AND meta->>'key_mode' = %s AND created_at >= %s AND created_at < %s "
-            "GROUP BY function",
-            (connector, prefixe, prefixe, key_mode, debut,
-             debut + timedelta(days=1))).fetchall()
-    return {r["function"]: {u: int(r[u]) for u in unites} for r in rows}
 
 
 # ── deux comptes d'une même personne ─────────────────────────────────────────

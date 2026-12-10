@@ -34,7 +34,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from .. import access, interrupteurs, runner_models
+from .. import access, ferme, interrupteurs, runner_models
 from ..db import org_subscription_limits, org_subscription_pool
 from ..db import runner_jobs as db_runner_jobs
 from ..db import user_subscriptions
@@ -274,17 +274,39 @@ def ouvert_a_toute_l_instance() -> bool:
     return interrupteurs.oui_non(ENV_OUVERT_A_TOUS, os.environ.get(ENV_OUVERT_A_TOUS))
 
 
+def propose() -> bool:
+    """L'instance propose-t-elle l'abonnement personnel ? Oui si elle a sa ferme
+    (`ferme.configuree`) : sans ferme, aucun sandbox où se connecter ni où tourner."""
+    return ferme.configuree()
+
+
+def exiger_propose(famille: str) -> None:
+    """Refuse d'emblée, sans appel réseau, sur une instance sans ferme."""
+    if not propose():
+        raise AuthzDenied(
+            403, "subscription_not_offered",
+            f"cette instance ne propose pas les modèles `{famille}` : ils tournent sur "
+            "l'abonnement personnel de qui les pose, et elle n'a pas de ferme où le "
+            "connecter. Choisis un modèle servi par une clé d'API.")
+
+
 def ouvert(sub: str) -> bool:
-    """Le chemin est-il ouvert à `sub` ? L'instance l'ouvre à tous
-    (`ouvert_a_toute_l_instance`), sinon la personne porte l'option `OPTION`. Seule
-    source, lue par la garde ET par `/api/me` (le front n'affiche que ce qui passera)."""
+    """Le chemin est-il ouvert à `sub` ? Jamais sur une instance qui ne le propose pas
+    (`propose`) ; sinon l'instance l'ouvre à tous (`ouvert_a_toute_l_instance`), ou la
+    personne porte l'option `OPTION`. Seule source, lue par la garde ET par `/api/me`
+    (le front n'affiche que ce qui passera)."""
+    if not propose():
+        return False
     if ouvert_a_toute_l_instance():
         return True
     return access.has_option(sub, OPTION)
 
 
 def exiger_ouvert(sub: str, famille: str) -> None:
-    """Ce chemin n'est ouvert qu'aux personnes pour qui `ouvert` répond vrai."""
+    """Ce chemin n'est ouvert qu'aux personnes pour qui `ouvert` répond vrai. Sur une
+    instance qui ne le propose pas, le refus le DIT (`exiger_propose`) plutôt que de
+    renvoyer à une option que personne ne peut ouvrir."""
+    exiger_propose(famille)
     if not ouvert(sub):
         raise AuthzDenied(
             403, "subscription_not_enabled",

@@ -46,7 +46,7 @@ def test_un_membre_recoit_les_administrateurs_nommes_sans_les_comptes_en_pause()
     refus = _authz._refus_org_admin(_ORG, sub="gestionnaire")
     assert refus.status == 403 and refus.code == "forbidden"
     assert f"administrateur de l'org #{_ORG}" in refus.message
-    assert "Admin Un, 1 sans nom renseigné." in refus.message
+    assert "Admin Un, une personne sans nom renseigné." in refus.message
     assert "En Pause" not in refus.message
     # Le NOM seul, jamais l'adresse — ni dans la phrase, ni dans la forme structurée.
     assert "@" not in refus.message and "@" not in repr(refus.details)
@@ -109,9 +109,49 @@ def test_une_option_dit_qui_la_leve_et_ou(monkeypatch):
                         "https://dashboard.example.test/org/billing" if kind == "billing"
                         else None)
     texte = detenteurs.qui_leve_une_option("gestionnaire", _ORG)
-    assert "administrateur de cette org" in texte
+    assert "administrator of this org" in texte
     assert "https://dashboard.example.test/org/billing" in texte
-    assert "équipe de la plateforme" in texte
-    assert "facturation de l'org" in texte
+    assert "platform team" in texte
+    assert "org's billing" in texte
     assert "Admin Un" in texte and "admin1@example.test" not in texte
     assert "Admin Un" not in detenteurs.qui_leve_une_option("etranger", _ORG)
+
+
+def test_la_phrase_parle_la_langue_du_refus_et_nomme_en_mots_un_sans_nom():
+    """Un détenteur sans nom se dit en mots, dans la langue du refus — jamais un
+    compteur nu (« 1 sans nom renseigné »), jamais son adresse (oto#108)."""
+    nomme, sans_nom = {"name": "Admin Un"}, {"name": None}
+    assert detenteurs.phrase("Administrators of this org", [nomme], langue="en") == \
+        " Administrators of this org: Admin Un."
+    assert detenteurs.phrase("Administrators of this org", [nomme, sans_nom],
+                             langue="en") == \
+        " Administrators of this org: Admin Un, one person with no display name set."
+    assert detenteurs.phrase("Administrators of this org", [sans_nom, sans_nom],
+                             langue="en") == \
+        " Administrators of this org: 2 people with no display name set."
+    assert detenteurs.phrase("Administrators of this org", [], langue="en") == \
+        " Administrators of this org: nobody reachable."
+    assert detenteurs.phrase("Chefs de cette équipe", [sans_nom, sans_nom]) == \
+        " Chefs de cette équipe : 2 personnes sans nom renseigné."
+
+
+def test_le_refus_d_une_option_est_dans_une_seule_langue(monkeypatch):
+    """Le refus servi quand l'essai d'une option payante est fini : anglais de bout en
+    bout (il était cousu d'une suite française), administrateurs nommés, code inchangé."""
+    from mcp.types import INVALID_PARAMS
+    from oto_mcp import access, links
+    from oto_mcp.access import quotas
+    from oto_mcp.mcp_errors import McpError
+    monkeypatch.setattr(links, "link_for", lambda kind, sub=None, **p: None)
+    monkeypatch.setattr(quotas.heritage, "org_des_cles", lambda sub, org: org)
+    monkeypatch.setattr(access, "has_right", lambda sub, org, option: False)
+    with pytest.raises(McpError) as e:
+        quotas.exiger_option_payante("linkedin_unipile", "gestionnaire", _ORG)
+    assert e.value.error.code == INVALID_PARAMS
+    msg = e.value.error.message
+    assert "is active neither for this org nor for you" in msg
+    assert "Administrators of this org: Admin Un, one person with no display name set." \
+        in msg
+    for francais in ("Qui la lève", "Administrateurs", "sans nom renseigné", "facturation"):
+        assert francais not in msg
+    assert "@" not in msg

@@ -14,11 +14,7 @@ le chemin du serveur.
 """
 from __future__ import annotations
 
-import logging
-import os
 import sys
-
-_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 
 def _configurer_le_journal() -> None:
@@ -38,12 +34,14 @@ def _configurer_le_journal() -> None:
     Idempotent : `basicConfig` ne fait rien si le root logger a déjà des handlers, donc
     l'appel qui subsiste dans `server.main` reste un no-op inoffensif.
     """
-    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format=_FORMAT)
+    from . import journal_erreurs
+    journal_erreurs.configurer()
 
 
 def main() -> None:
     argv = sys.argv[1:]
     if argv and argv[0] == "maintenance":
+        _configurer_le_journal()
         from . import maintenance
         raise SystemExit(maintenance.main(argv[1:]))
     if argv and argv[0] == "migrer":
@@ -53,6 +51,7 @@ def main() -> None:
         from . import migrer
         raise SystemExit(migrer.main(argv[1:]))
     if argv and argv[0] == "perimetre":
+        _configurer_le_journal()
         from .export_perimetre import commande
         raise SystemExit(commande.main(argv[1:]))
     if argv:

@@ -40,7 +40,7 @@ def base_d_avant(live, pg_module_dsn):
     from alembic import command
 
     with psycopg.connect(pg_module_dsn, autocommit=True) as c:
-        c.execute("ALTER TABLE org_members DROP COLUMN agent_preset_shared")
+        c.execute("ALTER TABLE org_members DROP COLUMN IF EXISTS agent_preset_shared")
     command.stamp(_alembic(), _PRECEDENTE)
     return pg_module_dsn
 

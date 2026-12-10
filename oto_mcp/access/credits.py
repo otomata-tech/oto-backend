@@ -154,14 +154,14 @@ def _echeance(declare: dict, appel: dict) -> int:
 
 @dataclass(frozen=True)
 class Correspondance:
-    """A tool of the perimeter: the connector function whose declared cost it pays, and
-    how its arguments read as that function's."""
+    """A tool of the perimeter: the connector function it pays, how its args read as its own."""
     outil: str
     connector: str
     function: str
     arguments: Callable[[dict], dict]
     #: Priced per unit: the worst case `{unit: quantity}` from the tool's arguments.
     unites: Optional[Callable[[dict], dict]] = None
+    quand: Optional[Callable[[dict], bool]] = None  #: its calls in the perimeter (None: all)
 
 
 _PERIMETRE: dict[str, Correspondance] = {}
@@ -174,11 +174,11 @@ def _declare(connector: str, function: str) -> dict:
 
 def declarer(outil: str, connector: str, function: str,
              arguments: Callable[[dict], dict] = dict,
-             unites: Optional[Callable[[dict], dict]] = None) -> None:
+             unites: Optional[Callable[[dict], dict]] = None, quand=None) -> None:
     """Puts `outil` in the perimeter, at its registration. Raises if the connectors
     library declares no cost for `connector.function`: a tool cannot pay a cost
     nobody declared. `unites`: priced per unit, which only an asynchronous function
-    can be (its collection reads what was found)."""
+    can be (its collection reads what was found). `quand(args)`: which calls pay it."""
     declare = _declare(connector, function)
     if "cost" not in declare:
         raise ValueError(f"{outil}: {connector}.{function} has no declared cost in "
@@ -190,7 +190,7 @@ def declarer(outil: str, connector: str, function: str,
     if deja is not None and (deja.connector, deja.function) != (connector, function):
         raise ValueError(f"{outil} is already declared as {deja.connector}."
                          f"{deja.function}")
-    _PERIMETRE[outil] = Correspondance(outil, connector, function, arguments, unites)
+    _PERIMETRE[outil] = Correspondance(outil, connector, function, arguments, unites, quand)
 
 
 def perimetre() -> dict[str, Correspondance]:
@@ -206,8 +206,8 @@ def ouvrir_appel(outil: str, args: Optional[dict], *, hors_borne: bool = False,
     `hors_borne`: an edge the MCP tool-call bound does not cover (a background slice):
     its hold lasts `hold_max_s`. `call_uid`: the `tool_calls.call_uid` of a call that
     is not the gesture's own (a target of `oto_call` or of a recipe, several under one
-    gesture); otherwise the reservation reads the gesture's."""
-    if outil in _PERIMETRE:
+    gesture); otherwise the reservation reads the gesture's. Outside `quand`: nothing."""
+    if outil in _PERIMETRE and (_PERIMETRE[outil].quand or (lambda a: True))(dict(args or {})):
         session_org.note_call_trace(**{CLE: {"outil": outil, "args": dict(args or {}),
                                              **({"hors_borne": True} if hors_borne else {}),
                                              **({"call_uid": call_uid} if call_uid else {})}})
@@ -486,15 +486,15 @@ def echoir(limite: int = 100) -> int:
     deadline (`credits_echeances`). Returns how many were settled here — a hold settled
     meanwhile by its call, or by another process, is skipped. The call or the turn is
     read from the hold's key; the key's rung only an asynchronous hold keeps (its
-    `job`): a synchronous hold that expires does not say it."""
-    from .credits_tours import appariement
+    `job`): a synchronous hold that expires does not say it; a turn's is journaled."""
+    from .credits_tours import appariement, journaliser_le_tour_clos
     n = 0
     for uid in db_credits.reservations_echues(limite):
-        if db_credits.regler(uid, montant=None, quantite=None,
-                             meta={**appariement(uid), "from": "hold_expired",
-                                   "exceeded": False,
-                                   "hold_expired": True}, etat=db_credits.ECHUE):
+        if hold := db_credits.regler(uid, montant=None, quantite=None, etat=db_credits.ECHUE,
+                                     meta={**appariement(uid), "from": "hold_expired",
+                                           "exceeded": False, "hold_expired": True}):
             n += 1
+            journaliser_le_tour_clos(uid, hold, "hold_expired")
     if n:
         logger.info("crédits : %d réservation(s) échue(s) réglée(s) au montant réservé", n)
     return n

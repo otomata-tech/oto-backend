@@ -75,21 +75,6 @@ def test_ce_qui_agit_dans_lorg_nest_pas_ouvert():
         assert not org_suspension.ouverte(cle), cle
 
 
-@pytest.mark.parametrize("cle", ["billing.subscribe", "billing.confirm", "billing.status",
-                                 "billing.plans", "billing.method_change"])
-def test_la_facturation_reste_ouverte_pour_lever_la_suspension(cle, monkeypatch, suspendue):
-    """Le message de refus envoie l'admin choisir un plan : la facturation fermée, il
-    ne pouvait pas payer pour rouvrir son espace."""
-    from oto_mcp.capabilities._types import ResolvedCtx
-    assert org_suspension.ouverte(cle)
-    org_suspension.garde_capacite(cle, ResolvedCtx(sub="u", org_id=35))
-
-
-def test_les_leviers_dadmin_de_la_facturation_ne_sont_pas_ouverts_par_ce_prefixe():
-    """`billing.admin_*` est un geste d'opérateur, il n'entre pas par la facturation."""
-    assert not org_suspension.ouverte("billing.admin_set_plan")
-
-
 def test_les_operations_de_plateforme_restent_ouvertes():
     """C'est par elles qu'on lève la suspension."""
     assert org_suspension.ouverte("admin.org_suspension")

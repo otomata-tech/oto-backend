@@ -29,6 +29,7 @@ from pydantic import BaseModel
 
 from .. import access, db, file_source, media_store
 from ..crypto import encrypt as _encrypt
+from . import _refus_de_depense
 from . import projects as _projects
 from ._authz import SUB_ONLY
 from ._types import AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding
@@ -87,6 +88,10 @@ def deposer(sub: str, pid: int, lire: Callable[[], file_source.ResolvedFile], *,
     try:
         rc = access.resolve_credential("transcription", want="auto", sub=sub)
     except McpError as e:
+        # Un blocage de dépense (la clé de plateforme est refacturée) : son refus tel
+        # quel, code et statut — pas une clé « indisponible ».
+        if (bloque := _refus_de_depense.relaye(e)) is not None:
+            raise bloque from e
         # `from e` : la face MCP rend l'erreur d'origine, déjà actionnable.
         raise AuthzDenied(400, "credential_unavailable", e.error.message) from e
     # Plateforme comme org : le chiffré est le pack JSON des trois champs, posé au format
@@ -261,6 +266,16 @@ _REFUS_DEPOT = (
     DeclaredError(403, "forbidden", "l'appelant ne peut pas écrire dans le projet"),
     DeclaredError(400, "invalid_source", "la référence de fichier est invalide, illisible ou trop grosse"),
     DeclaredError(400, "credential_unavailable", "aucune clé Mistral ne résout pour ce compte"),
+    DeclaredError(429, "daily_spend_limit",
+                  "sur la clé de plateforme, un blocage de dépense pour limite du jour vise "
+                  "la personne ou l'org (`access/limite_du_jour`)"),
+    DeclaredError(402, "spend_credits_exhausted",
+                  "sur la clé de plateforme, un blocage de dépense pour crédits épuisés "
+                  "vise la personne ou l'org (`access/limite_du_jour`)"),
+    DeclaredError(503, "spend_blocks_unavailable",
+                  "sur la clé de plateforme, ce serveur n'a encore jamais lu la liste des "
+                  "blocages de dépense depuis son démarrage : à réessayer "
+                  "(`access/limite_du_jour`)"),
 )
 
 CAPABILITIES += [

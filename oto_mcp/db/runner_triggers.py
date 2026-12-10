@@ -35,6 +35,11 @@ DDL_COLONNE_OUTILS_PLATEFORME = (
 COLONNE_HOOK_SOURCES = "hook_sources"
 DDL_COLONNE_HOOK_SOURCES = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS "
                             f"{COLONNE_HOOK_SOURCES} JSONB")
+# L'effort de raisonnement que l'agent DÉCLARE (`runner_models.efforts_admis`), qui
+# l'emporte sur celui du catalogue : posée par la révision `20261209_0735_effort_agents`
+# ET par le démarrage, sous garde de catalogue — même DDL. NULL = celui du catalogue.
+COLONNE_EFFORT = "effort"
+DDL_COLONNE_EFFORT = f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS {COLONNE_EFFORT} TEXT"
 # La date du dernier CHANGEMENT d'un agent — allumé, éteint, horaire, réglage, adresse,
 # propriétaire (docs/runner-et-automatisations.md §Dater un changement) : posée par la
 # révision `20261023_1033_trigger_updated_at` ET par le démarrage, sous garde de
@@ -74,11 +79,11 @@ _CHANGEMENT_PAR = f"{COLONNE_UPDATED_AT} = NOW(), {COLONNE_UPDATED_BY} = %s"
 COLONNE_PRET_DU_FORFAIT = "forfait_prete_model"
 
 # --- Le partage par défaut d'une org (`capabilities/orgs/partage_par_defaut.py`) ----
-# Ce qu'un objet NEUF de l'org reçoit d'office, par type : `{"agent": "lecture"}`.
+# Ce qu'un objet NEUF de l'org reçoit d'office, par type : `{"app": "lecture"}`.
 # NULL = rien, pour chaque type — l'état de toutes les orgs d'avant. Posée par la
 # révision `20261024_1101_default_sharing` ET par le démarrage, sous garde de
-# catalogue — même DDL. La colonne est ici parce que les agents en sont le seul
-# lecteur ; elle se lit et s'écrit BRUTE, la validation est au module de capacité.
+# catalogue — même DDL. Née pour les agents, qui n'en ont plus (01/12/2026) ; elle se
+# lit et s'écrit BRUTE, la validation est au module de capacité.
 COLONNE_PARTAGE_PAR_DEFAUT = "default_sharing"
 DDL_COLONNE_PARTAGE_PAR_DEFAUT = (f"ALTER TABLE orgs ADD COLUMN IF NOT EXISTS "
                                   f"{COLONNE_PARTAGE_PAR_DEFAUT} JSONB")
@@ -98,10 +103,11 @@ MARQUE_GARDE_AU_DON = "don:ancien_proprietaire"
 MARQUE_MIGRATION_0035 = "migration:0035_agents_partages_a_l_org"
 #: Les partages d'org que le pool tient pour consentis (03/11/2026), outre ceux du
 #: propriétaire (`= t.sub`) : celui que la révision 0035 a posé d'office sur les agents
-#: d'avant le 02/10. Ne comptent toujours pas : un partage posé par un ADMIN (la séquence
-#: qui permet de se partager l'agent d'un membre, qui tourne avec ses connexions
-#: personnelles) et celui du réglage `partage_par_defaut` (posé à la naissance par un
-#: réglage d'admin, pas par le propriétaire).
+#: d'avant le 02/10. Gardé tel quel le 03/12/2026 : les partages posés d'office ne
+#: bougent pour personne, pool compris. Ne comptent toujours pas : un partage posé par
+#: un ADMIN (la séquence qui permet de se partager l'agent d'un membre, qui tourne avec
+#: ses connexions personnelles) et celui du réglage `partage_par_defaut` (posé à la
+#: naissance par un réglage d'admin, pas par le propriétaire).
 MARQUES_D_ORG_EN_POOL = (MARQUE_MIGRATION_0035,)
 
 
@@ -133,55 +139,10 @@ def poser_partage_par_defaut(org_id: int, valeur: Optional[dict]) -> bool:
     return row is not None
 
 
-# --- Le préréglage d'une personne dans une org (`capabilities/preset_agents.py`) -------
-# Sur son APPARTENANCE : il vaut pour cette org, et quitter l'org l'efface. Une colonne
-# hors du DDL assemblé pour une base existante : posée par la révision
-# `20261031_0040_agent_preset` ET par le démarrage, sous garde de catalogue.
-COLONNE_PRESET_PARTAGE = "agent_preset_shared"
-DDL_COLONNE_PRESET_PARTAGE = (f"ALTER TABLE org_members ADD COLUMN IF NOT EXISTS "
-                              f"{COLONNE_PRESET_PARTAGE} BOOLEAN NOT NULL DEFAULT FALSE")
-
-
-def preset_agent_partage(sub: str, org_id: int) -> bool:
-    """Cette personne a-t-elle consenti d'avance à partager ses agents neufs dans cette
-    org ? False si elle n'en est pas membre."""
-    with _connect() as conn:
-        row = conn.execute(
-            f"SELECT {COLONNE_PRESET_PARTAGE} AS v FROM org_members "
-            "WHERE org_id = %s AND sub = %s", (org_id, sub),
-        ).fetchone()
-    return bool(row and row["v"])
-
-
-def poser_preset_agent_partage(sub: str, org_id: int, partage: bool) -> bool:
-    """Pose le préréglage de cette personne dans cette org. False si elle n'en est pas
-    membre : rien n'est écrit."""
-    with _connect() as conn:
-        row = conn.execute(
-            f"UPDATE org_members SET {COLONNE_PRESET_PARTAGE} = %s "
-            "WHERE org_id = %s AND sub = %s RETURNING sub", (partage, org_id, sub),
-        ).fetchone()
-    return row is not None
-
-
-def membres_en_preset_partage(org_id: int) -> list[dict]:
-    """Les membres de l'org dont les agents neufs naissent partagés : ce que son admin
-    voit (`oto_org_settings domain=partage_par_defaut`)."""
-    with _connect() as conn:
-        return [dict(r) for r in conn.execute(
-            f"""
-            SELECT m.sub, u.email FROM org_members m
-            LEFT JOIN users u ON u.sub = m.sub
-            WHERE m.org_id = %s AND m.{COLONNE_PRESET_PARTAGE}
-            ORDER BY m.joined_at, m.sub
-            """, (org_id,),
-        ).fetchall()]
-
-
 _COLS = ("id, org_id, sub, label, folder, procedure, project_id, tools, "
          "outils_plateforme AS platform_tools, "
          "input, max_steps, "
-         "max_tokens, max_run_seconds, model, kind, payload_mode, payload_fields, max_per_hour, fraicheur_s, "
+         "max_tokens, max_run_seconds, model, effort, kind, payload_mode, payload_fields, max_per_hour, fraicheur_s, "
          "cron, tz, enabled, next_due, last_enqueued_at, created_at, updated_at, hook_auth, "
          "(hook_signing_secret_enc IS NOT NULL) AS signing_secret_set, "
          "max_per_day, hook_slug, hook_sources, updated_by, "
@@ -211,6 +172,7 @@ def create_trigger(org_id: int, sub: str, *, procedure: str, tz: str,
                    max_tokens: Optional[int] = None,
                    max_run_seconds: Optional[int] = None,
                    model: Optional[str] = None,
+                   effort: Optional[str] = None,
                    kind: str = "schedule",
                    payload_mode: str = "ignore",
                    payload_fields: Optional[dict] = None,
@@ -229,16 +191,16 @@ def create_trigger(org_id: int, sub: str, *, procedure: str, tz: str,
             f"""
             INSERT INTO runner_triggers
                    (org_id, sub, label, procedure, project_id, tools, input,
-                    max_steps, max_tokens, max_run_seconds, model, kind, payload_mode,
+                    max_steps, max_tokens, max_run_seconds, model, effort, kind, payload_mode,
                     payload_fields, max_per_hour, fraicheur_s, cron, tz, next_due,
                     max_per_day, enabled)
-            VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s,
+            VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s,
                     %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
             RETURNING {_COLS}
             """,
             (org_id, sub, label, procedure, project_id,
              json.dumps(list(tools), ensure_ascii=False), input, max_steps,
-             max_tokens, max_run_seconds, model, kind, payload_mode,
+             max_tokens, max_run_seconds, model, effort, kind, payload_mode,
              json.dumps(payload_fields, ensure_ascii=False) if payload_fields else None,
              max_per_hour, fraicheur_s, cron, tz, next_due, max_per_day, enabled),
         ).fetchone()
@@ -355,8 +317,7 @@ def _partage_collectif_du_proprietaire(alias_trigger: str) -> str:
     ÉQUIPE de l'org de l'agent dont `%s` est membre, ou à l'ORG entière dont il est
     membre (`_atteint_par_equipe_ou_org`). Ne comptent donc pas : un partage d'admin
     (reposé par un admin, un partage perd sa marque — l'upsert réécrit `granted_by`),
-    ceux de la révision 0035 (`MARQUE_MIGRATION_0035`) et du réglage
-    `partage_par_defaut` (`MARQUE_PARTAGE_PAR_DEFAUT`), ceux d'un ancien propriétaire.
+    ceux qu'un réglage ou une révision a posés (marqués), ceux d'un ancien propriétaire.
     UN paramètre. Lue par le prêt collectif ; le pool a sa propre lecture
     (`_partage_ouvrant_le_pool`), où le partage de la révision 0035 compte aussi."""
     from ._partage_vivant import PARTAGE_VIVANT_G
@@ -683,7 +644,8 @@ def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
                  # capacité (`capabilities/_outils_plateforme`), jamais par cette
                  # écriture.
                  "outils_plateforme",
-                 "max_tokens", "max_run_seconds", "model", "cron", "tz", "enabled", "next_due",
+                 "max_tokens", "max_run_seconds", "model", "effort", "cron", "tz", "enabled",
+                 "next_due",
                  # Le webhook. ⚠️ `kind` n'y est PAS : un déclencheur ne change pas
                  # de coup d'envoi en cours de route — ce serait un autre agent, et
                  # la bascule laisserait derrière elle soit un cron orphelin, soit

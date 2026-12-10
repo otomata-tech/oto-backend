@@ -19,6 +19,7 @@ import oto_mcp.capabilities.orgs.mfa  # noqa: F401 — org.mfa.{get,set} (MFA ob
 import oto_mcp.capabilities.orgs.favoris  # noqa: F401 — org.favorites.{list,add,remove} (pages et tableaux épinglés pour l'org)
 import oto_mcp.capabilities.orgs.model_subscriptions  # noqa: F401 — org.model_subscriptions.{get,set,set_mode} (plafond, pool d'org)
 import oto_mcp.capabilities.orgs.model_regions  # noqa: F401 — org.model_regions.{get,set} (modèles qui tournent en Chine)
+import oto_mcp.capabilities.orgs.apps_act_as  # noqa: F401 — org.apps_act_as.{get,set} (apps qui prêtent l'accès d'une personne)
 import oto_mcp.capabilities.orgs.models  # noqa: F401 — org.models.{get,set} (modèles éteints par l'org)
 from . import scheduled_emails  # noqa: F401 — org.scheduled_email.{list,cancel} (envoi différé)
 import oto_mcp.capabilities.orgs.invites  # noqa: F401 — org.invite.{create,list,revoke,accept}
@@ -61,11 +62,6 @@ from . import me_legal  # noqa: F401 — me.legal.{get,accept} (gate d'acceptati
 from .datastore import schema_keys as _ds_schema_keys  # noqa: F401 — datastore.schema_keys (déclaration servie, oto#56)
 from . import legal_proof  # noqa: F401 — admin.legal_proof (la PREUVE d'acceptation, oto#42 lot 2)
 from . import tenant_legal_docs_admin  # noqa: F401 — admin.legal_docs.{list,set,delete} (override par tenant)
-# Abonnement par org (ADR 0043) — REST-only : subscribe/confirm/cancel (org_admin) + status.
-from . import billing  # noqa: F401 — billing.{plans,status,subscribe,confirm,cancel,payments}
-from . import billing_identity  # noqa: F401 — me.billing.identity.{get,set} (#486)
-from . import billing_identity_admin  # noqa: F401 — admin.orgs.billing_identity.{get,set} (#917)
-from . import billing_invoices  # noqa: F401 — me.billing.invoices.list (#488)
 # Guide & instructions d'org (ADR 0009) — CRUD guide + usage, membre + admin.
 import oto_mcp.capabilities.orgs.instructions  # noqa: F401 — org.{guide.*, instruction.*}
 # Bibliothèque publique de guides (marketplace) — list/get/publish/fork/unpublish.
@@ -75,9 +71,10 @@ import oto_mcp.capabilities.connectors.selection  # noqa: F401 — connectors.{m
 import oto_mcp.capabilities.connectors.identities  # noqa: F401 — connectors.{identities,set_default_identity} (ADR 0024)
 import oto_mcp.capabilities.connectors.connect  # noqa: F401 — me.connector_connect (POST /api/me/connectors/{name}/connect, chemin FIXE)
 import oto_mcp.capabilities.connectors.complete  # noqa: F401 — me.connector_complete (POST /api/me/connectors/{name}/complete)
+import oto_mcp.capabilities.connectors.connect_link  # noqa: F401 — connector.connect (oto_connector_connect : la page où la personne connecte)
 from . import microsoft_admin_consent  # noqa: F401 — me.microsoft_admin_consent (POST /api/me/connectors/microsoft/admin-consent ; outil microsoft_admin_consent)
-from . import salesforce_connect  # noqa: F401 — me.salesforce_connect (oto_salesforce_connect ; REST = le chemin fixe /connect)
-from . import zoho_connect  # noqa: F401 — me.zoho_connect (oto_zoho_connect + GET /api/zoho/oauth/{start,modes})
+from . import salesforce_connect  # noqa: F401 — départ du consentement Salesforce (flux commun, chemin fixe /connect)
+from . import zoho_connect  # noqa: F401 — départ du consentement Zoho (flux commun) + me.zoho_analytics_orgs
 import oto_mcp.capabilities.connectors.verify  # noqa: F401 — connectors.verify (sonde de credential — MCP via oto_instance op=verify)
 # Credential PERSONNEL (pose/état/retrait) — REST-only, un secret ne passe pas
 # en argument d'outil. Ex-routes écrites à la main d'`api/routes.py` (#121).
@@ -141,7 +138,7 @@ import oto_mcp.capabilities.connectors.force  # noqa: F401 — connectors.force.
 # Projection lecture du coffre en instances possédées nommées (ADR 0038 B4).
 import oto_mcp.capabilities.connectors.instances  # noqa: F401 — connectors.instances.list (ADR 0038 B4)
 import oto_mcp.capabilities.connectors.api_operations  # noqa: F401 — custom_api.operations.{get,set,import} (connecteur `api`)
-import oto_mcp.capabilities.connectors.api_apps  # noqa: F401 — custom_api.apps.{list,get,create,update,import,remove} (applications du connecteur `api`)
+import oto_mcp.capabilities.connectors.api_apps  # noqa: F401 — custom_api.apps.{list,get,create,update,import,connect,remove} (applications du connecteur `api`)
 # Console admin consolidée par concept (ADR 0009, fusion *_op) — réutilise les handlers
 # de domaine. À importer APRÈS eux (orgs_admin/reads/members, users_admin).
 from . import admin_console  # noqa: F401 — admin.{org,org_member,user,key_grant,guide,signal}
@@ -155,6 +152,7 @@ from . import partages_procedure  # noqa: F401 — org.instruction.share.{get,wr
 # Console procédures (ADR 0047 B2) — oto_procedure (guide membre + bibliothèque publique).
 from . import procedure_console  # noqa: F401 — org.procedure.console
 from . import commentaires_procedure  # noqa: F401 — me.procedure.{comments,comment,delete_comment}
+from . import commentaires_doc  # noqa: F401 — me.doc.{comments,comment,delete_comment}
 # Console org/équipe (ADR 0047 B3) — oto_org, oto_org_settings, oto_group, oto_scheduled_emails.
 from . import org_console  # noqa: F401 — org.console + org.settings.console + group.console + org.scheduled_emails.console
 # Export du journal d'audit org-scopé (oto-backend#67) — REST-only, org_admin.
@@ -236,5 +234,6 @@ from . import functions  # noqa: F401 — me.function (MCP oto_function + REST) 
 from . import recipes  # noqa: F401 — me.recipe (MCP oto_recipe) — recettes connecteur → tableau, sans modèle
 import oto_mcp.capabilities.copilot.routes  # noqa: F401 — copilot.{turn,client_result,approval,revert} (REST seule) — l'agent intégré
 from . import org_erasure  # noqa: F401 — org.erasure{,_confirm} + service.org.erasure{s,_ack} (REST seule) — effacer une org, RGPD art. 17
+from . import lectures_sensibles  # noqa: F401 — service.org.connector_reads (REST seule, read_audit) + org.connector_reads.retention.get + platform.org.connector_reads.retention.set — #2029
 
 __all__ = ["registry", "_mcp_adapter", "_rest_adapter"]

@@ -66,7 +66,7 @@ jobs:
   # Ni les tests ni la CI ne pouvaient le voir — les deux tournaient sur un Python
   # plus récent que ce qui sert. `ast.parse(feature_version=(3,10))` ne l'attrape pas
   # non plus (vérifié : PEP 701 a changé le tokenizer, le drapeau ne le restaure pas),
-  # donc il FAUT un vrai interpréteur 3.10. `compileall` suffit et coûte ~15 s : on ne
+  # donc il FAUT un vrai interpréteur du plancher (3.12 depuis le 29/11/2026). `compileall` suffit et coûte ~15 s : on ne
   # rejoue pas la suite, on vérifie que ça se COMPILE là où ça tournera.
   syntaxe-plancher:
     runs-on: ubuntu-latest
@@ -75,8 +75,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          # DOIT rester égal au `requires-python` du pyproject ET à la box.
-          python-version: "3.10"
+          # DOIT rester égal au plancher du `requires-python` du pyproject ET à la box.
+          python-version: "3.12"
       - name: Compiler sous le Python le plus ancien supporté
         run: python -m compileall -q oto_mcp
 

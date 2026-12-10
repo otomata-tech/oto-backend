@@ -39,6 +39,11 @@ class Droit:
     cle: str
     genre: Genre
     description: str
+    # « Défaut fermé si non déclaré » : la valeur que prend ce droit quand l'instance ne
+    # le déclare PAS dans ses défauts (`OTO_ENTITLEMENT_DEFAULTS`) — toujours une
+    # fermeture, signalée au journal au démarrage. False (la règle) : non déclaré, le
+    # démarrage est refusé. Une valeur déclarée et invalide est refusée dans tous les cas.
+    ferme_si_non_declare: bool = False
 
 
 UNIPILE = "unipile"
@@ -49,6 +54,11 @@ UNIPILE_SEATS = "unipile_seats"
 # (licences d'un contrat) ; retiré du catalogue quand le commerce posera les droits
 # payants PAR PERSONNE.
 MEMBERS_MAX = "members_max"
+# Les gros fichiers de projet déposés par parties, directement au stockage
+# (`large_uploads` : vidéos de plusieurs Go). FERMÉ par défaut : une org ne s'en sert que
+# si on le lui ouvre (décision du 02/12/2026) — le stockage et la sortie de ces Go sont
+# aux frais de l'instance.
+LARGE_PROJECT_FILES = "large_project_files"
 # Préfixe de la famille `platform_key:<connecteur>` : l'accès à la clé de plateforme d'un
 # connecteur, valeur = quota par jour (0 = pas d'accès).
 PLATFORM_KEY_PREFIX = "platform_key:"
@@ -56,12 +66,19 @@ PLATFORM_KEY_PREFIX = "platform_key:"
 # qui n'a pas sa propre surcharge. Ce n'est PAS une clé posable.
 PLATFORM_KEY_JOKER = PLATFORM_KEY_PREFIX + "*"
 
-# Les étiquettes `source` qu'un producteur peut poser — liste FERMÉE. Informatives
-# (affichage, reprise), jamais un paramètre de la règle d'application : `value_for` prend
-# le plus généreux, toutes sources confondues.
-# La date de fin d'essai est tenue par le commerce ; le cœur la lit (`orgs.trial_ends_at`,
-# docs/droits-declares.md).
-SOURCES: tuple[str, ...] = ("subscription", "trial", "offered", "partner", "contract")
+# L'étiquette `source` d'une ligne est OBLIGATOIRE et fournie par le producteur : le cœur
+# n'en tient aucune liste (#1104). Informative (affichage, reprise), jamais un paramètre
+# de la règle d'application : `value_for` prend le plus généreux, toutes sources
+# confondues. Une étiquette vide, ou bordée de blancs, est refusée à la pose.
+SOURCE_MAX = 64
+
+
+def source_valide(source: str) -> None:
+    """Lève `ValueError` si `source` n'est pas une étiquette : vide, bordée de blancs,
+    ou plus longue que `SOURCE_MAX`."""
+    if not source or source != source.strip() or len(source) > SOURCE_MAX:
+        raise ValueError(f"source {source!r} : une étiquette non vide, sans blanc en "
+                         f"bordure, de {SOURCE_MAX} caractères au plus")
 
 FIXES: dict[str, Droit] = {d.cle: d for d in (
     Droit(UNIPILE, Genre.OUI_NON, "messagerie hébergée"),
@@ -69,6 +86,11 @@ FIXES: dict[str, Droit] = {d.cle: d for d in (
           "quotas levés sur les clés de plateforme"),
     Droit(UNIPILE_SEATS, Genre.NOMBRE, "nombre de comptes de messagerie"),
     Droit(MEMBERS_MAX, Genre.NOMBRE, "hérité, sans lecteur : licences d'un contrat"),
+    # Fermé si non déclaré : une instance qui ne connaît pas encore ce droit démarre,
+    # fonction fermée (décision du 03/12/2026).
+    Droit(LARGE_PROJECT_FILES, Genre.OUI_NON,
+          "gros fichiers de projet déposés par parties (vidéos de plusieurs Go)",
+          ferme_si_non_declare=True),
 )}
 
 
@@ -98,6 +120,13 @@ def est_du_catalogue(cle: str) -> bool:
     `platform_key:` ? Le territoire des droits déclarés, qu'oto-commerce pose seul
     (#1097) : ni un don d'option (`option_comps`) ni sa lecture n'y touchent."""
     return cle in FIXES or cle.startswith(PLATFORM_KEY_PREFIX)
+
+
+def hors_catalogue(options: list[str]) -> list[str]:
+    """Les options posées (`option_comps`) qui ne sont PAS une clé du catalogue. Une clé
+    du catalogue y est un don hérité, inerte depuis #1097 : aucune fiche ne l'affiche
+    plus (#1104)."""
+    return [o for o in options if not est_du_catalogue(o)]
 
 
 def valeur_valide(cle: str, valeur: object) -> int:

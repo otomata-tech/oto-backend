@@ -47,7 +47,6 @@ from . import (
     tokens,
     upload_tokens,
     billing,
-    billing_invoices,
     guides,
     legal,
     search,
@@ -97,6 +96,8 @@ from . import (
     datastore_commentaires,
     # NON aplati, même raison : `db.procedure_commentaires.<fn>`.
     procedure_commentaires,
+    # NON aplati, même raison : `db.doc_commentaires.<fn>`.
+    doc_commentaires,
     # NON aplati : `creer`/`lire`/`decider` sont trop communs — `db.demandes_acces.<fn>`.
     demandes_acces,
     # NON aplati : `noter`/`lire`/`purger` sont trop communs — `db.slack_agent_posts.<fn>`.
@@ -130,7 +131,7 @@ _MODULES = (
     connector_instances, grants, keys, usage,
     platform_instructions, visibility, emails, google, datastore, projects, doc_archivage,
     doc_grants,
-    tokens, upload_tokens, billing, billing_invoices, guides, legal, search, aux_embed,
+    tokens, upload_tokens, billing, guides, legal, search, aux_embed,
     datastore_embed, run_thread, runner_jobs, runner_triggers, runner_hooks,
     runner_fleets, runner_fleets_preneur, runner_workers, user_subscriptions,
     journal_calls, transcription,

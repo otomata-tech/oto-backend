@@ -9,6 +9,8 @@ la machine. Il ne connaît AUCUN identifiant : ce qu'il tire se dérive de l'inv
 
 CE QU'IL TIRE
 - toujours, les secrets REQUIS de l'inventaire (`env_secrets.secrets_requis()`) ;
+- les secrets CONDITIONNELS dont la variable déclencheuse est posée dans l'environnement
+  de l'unité (`env_secrets.REQUIS_SI` : `OTO_FERME_TOKEN` dès que `OTO_FERME_URL` l'est) ;
 - en plus, les secrets facultatifs que l'instance DÉCLARE porter
   (`OTO_SECRETS_OPTIONNELS`, noms séparés par des espaces — la variable est exigée,
   vide si l'instance n'en porte aucun).
@@ -85,10 +87,12 @@ class Refus(Exception):
 
 
 def a_tirer(env: dict) -> list[str]:
-    """Les secrets à tirer pour cet environnement, requis d'abord."""
+    """Les secrets à tirer pour cet environnement : requis, puis conditionnels dont la
+    variable déclencheuse est posée (`env_secrets.REQUIS_SI`), puis facultatifs déclarés."""
     if OPTIONNELS not in env:
         raise Refus(f"{OPTIONNELS} n'est pas déclarée (vide si l'instance n'en porte aucun)")
     requis = list(env_secrets.secrets_requis())
+    conditionnels = list(env_secrets.secrets_conditionnels(env))
     optionnels = env[OPTIONNELS].split()
     for nom in optionnels:
         if not env_secrets.est_secret(nom):
@@ -97,9 +101,12 @@ def a_tirer(env: dict) -> list[str]:
             raise Refus(f"{nom} n'entre jamais dans l'environnement du serveur")
         if nom in requis:
             raise Refus(f"{nom} est requis : il est toujours tiré, ne pas le déclarer")
+        if nom in env_secrets.REQUIS_SI:
+            raise Refus(f"{nom} est tiré dès que {env_secrets.REQUIS_SI[nom]} est posée : "
+                        "ne pas le déclarer")
     if len(set(optionnels)) != len(optionnels):
         raise Refus(f"{OPTIONNELS} nomme deux fois le même secret")
-    return requis + optionnels
+    return requis + conditionnels + optionnels
 
 
 def verifier_sans_secret(env: dict, noms: list[str]) -> None:

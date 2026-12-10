@@ -1,10 +1,12 @@
 """Le partage par défaut d'une org (`capabilities/orgs/partage_par_defaut.py`).
 
 Privé par défaut, toujours : seul ce réglage, posé par un admin de l'org, ouvre d'office
-un objet neuf — `{agent: aucun|lecture}`. `ecriture` est refusé pour un agent (un run
-planifié tourne sous son propriétaire), une valeur stockée illisible lève, et un membre
-qui n'est pas admin ne le pose pas. La naissance d'un agent sous ce réglage :
-`test_partage_agents.py` ; en base : `test_agents_org_default_db.py`.
+un objet neuf — `{app: aucun|lecture|ecriture}`. Un agent n'en a plus (01/12/2026) : la
+clé `agent` et la porte des préréglages personnels (`preset_agent`) sont refusées
+nommément (`agent_default_sharing_removed`, 410), et ignorées si elles sont encore
+stockées. Une autre valeur stockée illisible lève, et un membre qui n'est pas admin ne
+le pose pas. La naissance d'une app sous ce réglage : `test_apps.py` ; en base :
+`test_agents_org_default_db.py`.
 """
 from __future__ import annotations
 
@@ -31,7 +33,6 @@ def stockage(monkeypatch):
     monkeypatch.setattr(P.db, "partage_par_defaut_stocke",
                         lambda org: etat["v"] if org == ORG else None)
     monkeypatch.setattr(P.db, "poser_partage_par_defaut", _poser)
-    monkeypatch.setattr(roles, "is_org_admin", lambda sub, org: False)
     return etat
 
 
@@ -42,38 +43,18 @@ def _console(op, **kw):
 
 def test_sans_reglage_tout_type_vaut_aucun(stockage):
     assert _console("get") == {"org_id": ORG,
-                               "partage_par_defaut": {"agent": "aucun", "app": "aucun",
-                                                      "preset_agent": "permis"},
-                               "values": {"agent": ["aucun", "lecture"],
-                                          "app": ["aucun", "lecture", "ecriture"],
-                                          "preset_agent": ["permis", "refuse"]}}
-    assert P.role_a_la_naissance(ORG, "agent") is None
+                               "partage_par_defaut": {"app": "aucun"},
+                               "values": {"app": ["aucun", "lecture", "ecriture"]}}
     assert P.role_a_la_naissance(ORG, "app") is None
 
 
 def test_lecture_se_pose_et_aucun_le_retire(stockage):
-    assert _console("set", partage={"agent": "lecture"})["partage_par_defaut"] == {
-        "agent": "lecture", "app": "aucun", "preset_agent": "permis"}
-    assert stockage["v"] == {"agent": "lecture"}
-    assert P.role_a_la_naissance(ORG, "agent") == "viewer"
-    _console("set", partage={"agent": "aucun"})
+    assert _console("set", partage={"app": "lecture"})["partage_par_defaut"] == {
+        "app": "lecture"}
+    assert stockage["v"] == {"app": "lecture"}
+    assert P.role_a_la_naissance(ORG, "app") == "viewer"
+    _console("set", partage={"app": "aucun"})
     assert stockage["v"] is None, "`aucun` partout = rien de stocké, comme avant"
-
-
-def test_l_admin_refuse_les_prereglages_et_seul_le_refus_se_stocke(stockage):
-    assert _console("set", partage={"preset_agent": "refuse"})["partage_par_defaut"] == {
-        "agent": "aucun", "app": "aucun", "preset_agent": "refuse"}
-    assert stockage["v"] == {"preset_agent": "refuse"}
-    _console("set", partage={"preset_agent": "permis"})
-    assert stockage["v"] is None, "`permis` est le défaut : rien de stocké"
-
-
-def test_seul_l_admin_lit_qui_a_pose_shared(stockage, monkeypatch):
-    monkeypatch.setattr(P.db, "membres_en_preset_partage",
-                        lambda org: [{"sub": "s", "email": "m@example.org"}])
-    assert "preset_agent_shared" not in _console("get")
-    monkeypatch.setattr(roles, "is_org_admin", lambda sub, org: True)
-    assert _console("get")["preset_agent_shared"] == [{"sub": "s", "email": "m@example.org"}]
 
 
 def test_une_app_peut_naitre_partagee_en_ecriture(stockage):
@@ -82,28 +63,53 @@ def test_une_app_peut_naitre_partagee_en_ecriture(stockage):
     _console("set", partage={"app": "ecriture"})
     assert stockage["v"] == {"app": "ecriture"}
     assert P.role_a_la_naissance(ORG, "app") == "editor"
-    assert P.role_a_la_naissance(ORG, "agent") is None
 
 
-@pytest.mark.parametrize("partage,code", [
-    ({"agent": "ecriture"}, "default_sharing_write_unsupported"),
-    ({"agent": "tous"}, "invalid_default_sharing"),
-    ({"tableau": "lecture"}, "unknown_type"),
-    ({}, "missing_default_sharing"),
-    (None, "missing_default_sharing"),
+@pytest.mark.parametrize("partage,statut,code", [
+    ({"agent": "lecture"}, 410, "agent_default_sharing_removed"),
+    ({"agent": "aucun", "app": "lecture"}, 410, "agent_default_sharing_removed"),
+    ({"preset_agent": "refuse"}, 410, "agent_default_sharing_removed"),
+    ({"tableau": "lecture"}, 400, "unknown_type"),
+    ({"app": "tous"}, 400, "invalid_default_sharing"),
+    ({}, 400, "missing_default_sharing"),
+    (None, 400, "missing_default_sharing"),
 ])
-def test_set_refuse_avant_toute_ecriture(stockage, partage, code):
+def test_set_refuse_avant_toute_ecriture(stockage, partage, statut, code):
     with pytest.raises(AuthzDenied) as e:
         _console("set", partage=partage)
-    assert (e.value.status, e.value.code) == (400, code)
+    assert (e.value.status, e.value.code) == (statut, code)
     assert stockage["ecrit"] == 0, "rien n'est écrit sur un refus"
 
 
-@pytest.mark.parametrize("stocke", [{"agent": "ecriture"}, {"agent": "tous"},
-                                    {"tableau": "lecture"}, ["agent"], "lecture", 3])
-def test_une_valeur_stockee_illisible_leve_sans_repli(stockage, stocke):
+def test_la_cle_d_agent_retiree_est_declaree_au_contrat():
+    from oto_mcp.capabilities import org_console
+    cap = next(c for c in org_console.CAPABILITIES if c.key == "org.settings.console")
+    assert ("agent_default_sharing_removed", 410) in {(e.code, e.status) for e in cap.errors}
+
+
+@pytest.mark.parametrize("stocke,lu", [
+    ({"agent": "lecture"}, {"app": "aucun"}),
+    ({"preset_agent": "refuse"}, {"app": "aucun"}),
+    ({"agent": "lecture", "preset_agent": "refuse", "app": "lecture"}, {"app": "lecture"}),
+])
+def test_une_cle_d_agent_encore_stockee_est_ignoree_et_ne_bloque_pas_l_org(
+        stockage, stocke, lu):
+    """L'ancien code a pu reposer la clé `agent` entre la révision et la montée : elle ne
+    règle plus rien. La lire n'est pas un refus (ni la console, ni la naissance d'une
+    app), et la prochaine pose la fait disparaître."""
     stockage["v"] = stocke
-    for geste in (lambda: _console("get"), lambda: P.role_a_la_naissance(ORG, "agent")):
+    assert _console("get")["partage_par_defaut"] == lu
+    assert P.role_a_la_naissance(ORG, "app") == P.ROLES.get(lu["app"])
+    _console("set", partage={"app": "ecriture"})
+    assert stockage["v"] == {"app": "ecriture"}, "la clé retirée part à la pose suivante"
+
+
+@pytest.mark.parametrize("stocke", [{"app": "tous"}, {"tableau": "lecture"}, ["app"],
+                                    "lecture", 3])
+def test_une_valeur_stockee_illisible_leve_sans_repli(stockage, stocke):
+    """Hors des clés d'agent retirées, une valeur stockée qu'on ne sait pas lire lève."""
+    stockage["v"] = stocke
+    for geste in (lambda: _console("get"), lambda: P.role_a_la_naissance(ORG, "app")):
         with pytest.raises(AuthzDenied) as e:
             geste()
         assert (e.value.status, e.value.code) == (409, "default_sharing_unreadable")

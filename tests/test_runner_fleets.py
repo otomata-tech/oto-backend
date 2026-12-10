@@ -532,6 +532,35 @@ def test_sans_temperature_declaree_rien_nest_pose(monkeypatch):
     assert vu["temperature"] is None
 
 
+# L'effort de raisonnement : déclaré à la création comme la température, jugé contre le
+# modèle du passage (`runner_models.efforts_admis`).
+
+
+
+def test_la_flotte_declare_son_effort_et_il_atteint_la_base(monkeypatch):
+    from oto_mcp import db
+    vu = {}
+    monkeypatch.setattr(db, "create_fleet", lambda *a, **k: vu.update(k) or {"id": 1})
+    _appel(_ctx(), **_creation(effort="high"))
+    assert vu["effort"] == "high"
+
+
+def test_la_flotte_sans_effort_garde_le_catalogue(monkeypatch):
+    from oto_mcp import db
+    vu = {}
+    monkeypatch.setattr(db, "create_fleet", lambda *a, **k: vu.update(k) or {"id": 1})
+    _appel(_ctx(), **_creation())
+    assert vu["effort"] is None
+
+
+def test_la_flotte_refuse_un_effort_que_son_modele_n_admet_pas(monkeypatch):
+    from oto_mcp import db
+    monkeypatch.setattr(db, "create_fleet", lambda *a, **k: {"id": 1})
+    with pytest.raises(AuthzDenied) as e:
+        _appel(_ctx(), **_creation(effort="none"))     # Claude : low à max
+    assert e.value.code == "invalid_effort" and "low" in str(e.value)
+
+
 def test_la_temperature_ne_se_change_PAS_en_vol():
     """Même raison que `provider`/`model` : deux lignes du même passage écrites à
     deux températures ne sont pas comparables, et rien dans la donnée ne dirait
@@ -560,7 +589,7 @@ def _ligne(**surcharges) -> dict:
         "project_id": 9, "tools": ["data_rows", "data_write"],
         "input": "Lis la procédure `p` et applique-la.", "max_steps": 40,
         "namespace": "vivier", "row_filter": {"lot": "a"}, "provider": "mistral",
-        "model": "mistral-large-2512", "temperature": 0.0, "descriptions_outils": None,
+        "model": "mistral-large-2512", "temperature": 0.0, "effort": None, "descriptions_outils": None,
         "workers": 3, "max_rows": 100,
         "max_tokens": 1_000_000, "max_consecutive_failures": 5,
         "max_tokens_per_row": 50_000, "max_run_seconds": 900,

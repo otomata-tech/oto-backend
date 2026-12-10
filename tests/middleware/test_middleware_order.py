@@ -51,7 +51,12 @@ invariants gardés ici :
   brute, l'enveloppe scrubbe en dernier.
 - `UserDisabledToolsMiddleware` plus externe que `ToolCallLogger` : un refus de gate
   n'est pas journalisé.
-- `DelaiOutilMiddleware` (#1232, lot 4) juste sous `ToolCallLogger` : le délai d'un
+- `LectureSensibleMiddleware` (#2029) sous `ToolCallLogger` et le tampon de
+  compatibilité : la garde d'un outil marqué lecture sensible et son journal, écrit
+  avant de rendre. Plus interne que le journal d'appels (le refus y a sa ligne, et le
+  `call_uid` du geste qu'il pose relie les deux journaux) ; plus externe que le délai
+  (un appel coupé n'écrit rien) et que Sentry (qui capture sous la marque, sans contenu).
+- `DelaiOutilMiddleware` (#1232, lot 4) sous `ToolCallLogger` : le délai d'un
   appel d'outil, borne globale. Plus interne que le journal, qui écrit l'appel coupé
   avec son erreur, et que l'enveloppe, qui la rend (`tool_timeout`) ; plus externe que
   Sentry, à qui une annulation n'apprend rien.
@@ -83,6 +88,7 @@ OURS = [
     "UserDisabledToolsMiddleware",
     "DynamicInstructionsMiddleware",
     "ToolCallLogger",
+    "LectureSensibleMiddleware",
     "DelaiOutilMiddleware",
     "SentryToolErrorMiddleware",
     "AnonymousVisibilityMiddleware",

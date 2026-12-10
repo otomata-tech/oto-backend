@@ -22,6 +22,7 @@ from oto_mcp.auth import flow as oauth_flow
 
 #: Le chemin de chaque retour, enregistré octet pour octet chez son fournisseur.
 CHEMINS = {
+    "custom_api": "/api/custom-api/oauth/callback",
     "google": "/api/google/oauth/callback",
     "hubspot": "/api/hubspot/oauth/callback",
     "instagram_meta": "/api/instagram_meta/oauth/callback",
@@ -77,8 +78,15 @@ def test_un_code_part_au_front_dans_le_fragment(lu, audience):
     assert "code" not in q and "state" not in q, "jamais en query : le fragment seul"
     remis = urllib.parse.parse_qs(urllib.parse.urlsplit(url).fragment)
     assert remis["state"] == ["s"] and remis["code"]
-    if audience != "wordpress":
+    if audience not in SCELLES:
         assert remis["code"] == ["c/1"]
+    else:   # sealed for this state, never the provider's code in clear
+        assert remis["code"] != ["c/1"]
+
+
+#: The returns whose callback hands the front a SEALED code: WordPress (a credential
+#: with no code), the Custom API (the code with the return's `iss`, RFC 9207).
+SCELLES = {"wordpress", "custom_api"}
 
 
 @pytest.mark.parametrize("audience", sorted(set(CHEMINS) - {"wordpress"}))
@@ -185,3 +193,22 @@ def test_chaque_carte_se_termine_par_la_route_generique(audience):
     retour = oauth_flow.load_returns()[audience]
     for carte in retour.cards():
         assert oauth_flow.return_for_card(carte) is retour
+
+
+def test_le_refus_nomme_d_une_completion_garde_ses_details_sur_la_route(monkeypatch):
+    """What the front reads: `detail` = the sentence, `details.provider_error` = the
+    sign-in server's own words (Custom API, `api_oauth.exchange_and_persist`)."""
+    from _datastore_rest import call, stub_authz
+    from oto_mcp.capabilities.connectors import complete as cap
+    stub_authz(monkeypatch)
+
+    def refus(retour, sub, code, state, *, card=None):
+        raise oauth_flow.CompletionRefused(
+            502, "exchange_failed", "The connection did not complete. X refused: y",
+            details={"provider_error": "X refused: y"})
+    monkeypatch.setattr(cap.oauth_flow, "complete", refus)
+    code, out = call("me.connector_complete", path_params={"name": "api"},
+                     body={"code": "c", "state": "s"})
+    assert (code, out["error"]) == (502, "exchange_failed")
+    assert out["detail"] == "The connection did not complete. X refused: y"
+    assert out["details"] == {"provider_error": "X refused: y"}

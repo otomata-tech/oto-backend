@@ -14,10 +14,12 @@ from ._model import CredentialField, _c
 # lives in the connector library (`oto.tools.qonto.QontoClient`), the tool in
 # `tools/qonto.py` (one read-only tool, the read verb in `op`).
 #
-# ONE field: Qonto's API key is a login and a secret key that it wants joined by
-# a colon in `Authorization`, sent as is (no Basic, no base64). The connector
-# description (`connectors/qonto/connector.yaml` in oto-core) says it as one
-# credential field, so the vault keeps one too.
+# TWO boxes, ONE secret: Qonto's API key is a login and a secret key that it wants
+# joined by a colon in `Authorization`, sent as is (no Basic, no base64). People
+# pasted the pair wrong (an email for the login, a missing colon), so the form asks
+# for each half: `login` is not secret and lives in `meta` (`in_meta`), `key` holds
+# the secret key ALONE in the vault. The tool joins the two halves
+# (`tools/qonto.py:_authorization`) and refuses a `key` that carries a colon.
 #
 # Strict BYOK (`byo_user` + `byo_org`, no platform mode): the customer's own bank
 # account. Read-only: an API key reaches no payment route (Qonto keeps those
@@ -29,12 +31,16 @@ CONNECTOR = _c(
          "supplier and client invoices",
     href="https://qonto.com",
     credential_fields=(
+        # Required: the login is read nowhere else (`tools/qonto.py:_authorization`).
         CredentialField(
-            "key", "API key (login:secret-key)", secret=True,
-            help="Qonto → Settings → Integrations and partnerships → API key. Copy the "
-                 "login (like acme-1234, not your email) and the secret key, and paste "
-                 "them joined by a colon: login:secret-key. Only an owner or admin "
-                 "sees this page."),
+            "login", "Login", secret=False, in_meta=True,
+            help="Qonto → Settings → Integrations and partnerships → API key: the "
+                 "Login (like acme-1234), not your email. Only an owner or admin sees "
+                 "this page."),
+        CredentialField(
+            "key", "Secret key", secret=True,
+            help="On the same page, under the Login: the Secret key (click Generate if "
+                 "it is empty). Regenerating it revokes the previous one."),
     ),
 )
 

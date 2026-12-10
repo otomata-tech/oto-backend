@@ -286,6 +286,26 @@ def test_duplicate_copies_files_via_s3(monkeypatch):
     assert "public" not in kw
 
 
+def test_duplicate_ne_recopie_pas_un_gros_fichier(monkeypatch):
+    """Un gros fichier (`large_uploads`, `expires_at` renseigné) ne vit que par le droit
+    et sous le plafond de son org, jugés au dépôt : la copie d'un projet ne le recopie
+    pas (sinon elle les contournerait), et un avertissement le dit."""
+    from datetime import datetime, timedelta, timezone
+    files = [{"id": 9, "s3_key": "project-files/7/abc/doc.pdf", "filename": "doc.pdf",
+              "mime": "application/pdf", "size_bytes": 123, "title": "Doc",
+              "description": None, "expires_at": None},
+             {"id": 10, "s3_key": "project-files/7/def/film.mp4", "filename": "film.mp4",
+              "mime": "video/mp4", "size_bytes": 9 * 2**30, "title": None,
+              "description": None,
+              "expires_at": datetime.now(timezone.utc) + timedelta(days=3)}]
+    src = {"project": {"id": 7, "brief_md": ""}, "docs": [], "links": [], "files": files}
+    created = _wire(monkeypatch, src=src)
+    _pid, warnings = PJ.duplicate_project(7, "Copie", "org", "42", lisible=_LIT)
+    assert [f[2] for f in created["files"]] == ["doc.pdf"]
+    assert "expires_at" not in created["files"][0][3]
+    assert any("film.mp4" in w and "non copié" in w for w in warnings)
+
+
 # ── Procédures : copiées dans l'org cible quand la source appartient à une autre org ──
 def _wire_procedures(monkeypatch, *, instr):
     """Câble org_store pour les liens `procedure` : lookup + copie cross-org."""

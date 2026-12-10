@@ -72,11 +72,15 @@ def test_le_perimetre_est_celui_quon_croit():
     # `onenote`, `entra` (2026-10-21) : services Microsoft suivants, même lecture.
     # `jefacture` (2026-10-22) : connexion jefacture.com par personne, même patron.
     # `linkedin_ads` (2026-11-17) : connexion LinkedIn par personne, même patron.
+    # `google_docs`, `google_drive` (2026-12-05) : connecteurs décrits qui empruntent la
+    # carte `drive` — ils lisent le lien de la carte (`auth/google._declarer_les_emprunteurs`).
+    # `google_slides` (2026-12-06) : même emprunt.
     assert _federated() == {"google", "instagram_meta", "meta_ads", "microsoft", "sharepoint",
                             "outlook", "outlook_calendar", "teams", "onenote", "entra", "powerbi", "ubersuggest",
                             "jefacture", "linkedin_ads",
                             "gmail", "drive", "sheets", "calendar", "tasks", "chat",
-                            "bigquery", "google_ads", "search_console"}
+                            "bigquery", "google_ads", "search_console", "google_docs", "google_drive",
+                            "google_slides"}
 
 
 # --- la forme émise, contrat lu par le dashboard -------------------------------

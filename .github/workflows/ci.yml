@@ -32,7 +32,7 @@ jobs:
   # Ni les tests ni la CI ne pouvaient le voir — les deux tournaient sur un Python
   # plus récent que ce qui sert. `ast.parse(feature_version=(3,10))` ne l'attrape pas
   # non plus (vérifié : PEP 701 a changé le tokenizer, le drapeau ne le restaure pas),
-  # donc il FAUT un vrai interpréteur 3.10. `compileall` suffit et coûte ~15 s : on ne
+  # donc il FAUT un vrai interpréteur du plancher (3.12 depuis le 29/11/2026). `compileall` suffit et coûte ~15 s : on ne
   # rejoue pas la suite, on vérifie que ça se COMPILE là où ça tournera.
   syntaxe-plancher:
     runs-on: ubuntu-latest
@@ -41,8 +41,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          # DOIT rester égal au `requires-python` du pyproject ET à la box.
-          python-version: "3.10"
+          # DOIT rester égal au plancher du `requires-python` du pyproject ET à la box.
+          python-version: "3.12"
       - name: Compiler sous le Python le plus ancien supporté
         run: python -m compileall -q oto_mcp
 
@@ -99,7 +99,7 @@ jobs:
         with:
           # Le même que `test`, dont l'installation est éprouvée. Ce job répond à UNE
           # question — « l'arbre poussé s'importe-t-il ? » — et n'endosse pas en plus
-          # celle du plancher de version, que `syntaxe-plancher` couvre déjà en 3.10.
+          # celle du plancher de version, que `syntaxe-plancher` couvre déjà.
           python-version: "3.12"
       - name: Importer l'arbre du commit, extrait de git
         run: python scripts/arbre-importable.py
@@ -232,17 +232,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Le verrou installé sous l'interpréteur de la box : c'est aussi la preuve, à
-      # chaque poussée, que `uv sync --frozen` du déploiement passe en 3.10.
+      # chaque poussée, que `uv sync --frozen` du déploiement passe sous le plancher.
       - name: Install (deps + dev, par le verrou)
         uses: ./.github/actions/installer-par-le-verrou
         with:
           # DOIT rester égal au `requires-python` du pyproject ET à la box
           # (comme `syntaxe-plancher` de deploy.yml).
-          python-version: "3.10"
+          python-version: "3.12"
           extra: dev
-      - name: Importer l'arbre du commit sous 3.10
+      - name: Importer l'arbre du commit sous le plancher Python
         run: python scripts/arbre-importable.py
-      - name: Bancs de la garde d'exécution sous 3.10
+      - name: Bancs de la garde d'exécution sous le plancher Python
         run: pytest -q tests/test_db_hors_boucle.py tests/test_lot1_sql_hors_boucle.py
 
   # Le changement de Python d'une instance cible, et celui des couleurs de notre box
@@ -386,10 +386,7 @@ jobs:
   #
   # Ce job-ci juge le contrat que CE CODE servirait, sans rien déployer : le document
   # est dérivé par simple import, sans serveur ni base, des routes que le serveur monte
-  # (`server.routes_rest`, la source unique du montage). `OTO_BILLING_ENABLED=1` : la
-  # production sert la facturation ; la dériver sans elle ferait
-  # juger un document que personne ne sert (mesuré le 25/09 : 43 routes « disparues »
-  # pour le dashboard, toutes servies).
+  # (`server.routes_rest`, la source unique du montage).
   #
   # 21/09/2026 — il ne tournait QUE sur les PR, or le tronc reçoit ses commits par
   # poussée directe : il était `skipped` à chaque déploiement réel, et deux retraits de
@@ -429,8 +426,6 @@ jobs:
           extra: dev
 
       - name: Dériver le contrat que CE code servirait
-        env:
-          OTO_BILLING_ENABLED: "1"
         run: |
           set -euo pipefail
           python - <<'PY' > /tmp/openapi-de-la-pr.json
@@ -491,8 +486,6 @@ jobs:
         # `!cancelled()` : un rouge sur le contrat PUBLIC ne saute pas le verdict admin — les
         # deux se rendent, un consommateur lit ses deux casses d'un coup.
         if: ${{ !cancelled() && matrix.consommateur.chemin_admin }}
-        env:
-          OTO_BILLING_ENABLED: "1"
         run: |
           set -euo pipefail
           python - <<'PY' > /tmp/openapi-admin-de-la-pr.json

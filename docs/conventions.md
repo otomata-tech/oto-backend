@@ -74,7 +74,7 @@ rien ne rendait navigable et que rien ne tenait.
   DÉJÀ eu un angle mort sur ce motif (#286) : il lit désormais la table SERVIE et
   demande où l'endpoint est **défini**, ce qu'aucun renommage ne peut plus fausser.
 - ⚠️ **Un déplacement se vérifie SANS le repli de l'install editable** (vécu 28/08,
-  CI rouge / local vert). Le tree `/data/oto/backend` est installé en editable : son
+  CI rouge / local vert). Le tree du poste (checkout partagé) est installé en editable : son
   finder est ajouté à `sys.meta_path`, donc un import resté sur l'ancien chemin
   (`from .. import datastore_schema as dsv2`) continue de résoudre — sur le fichier
   d'AVANT, dans un autre checkout. La suite passe au vert sur du code qui n'existe plus
@@ -689,4 +689,4 @@ rien ne rendait navigable et que rien ne tenait.
 
 ## Les rows PG sont des DICTS, jamais positionnels (vécu 2026-06-25)
 
-- `psycopg[binary]` + `psycopg-pool` (PostgreSQL managed Scaleway `otomata-main`, DB `oto_mcp`) pour le state par utilisateur — migré depuis SQLite le 2026-05-20. Row factory custom dans `db/_conn.py` (`_str_dict_row`) qui normalise `datetime`/`date` → strings "YYYY-MM-DD HH:MM:SS" : sinon `JSONResponse` crash sur `/api/me` car le code historique attend des strings comme avec SQLite. ⚠️ **Les rows sont des DICTS (accès par nom de colonne `r["col"]`), JAMAIS positionnel `r[0]`** (→ `KeyError: 0`). Vécu 2026-06-25 : deux fonctions RBAC en `r[0]` plantaient à chaque appel, **masqué** par leur fail-open + des tests qui stubbaient ces fonctions → bug invisible jusqu'à un seed réel. Leçon : un **fail-open silencieux + des tests stubbés cachent un bug de forme de row** ; exercer le vrai chemin (cf. [[feedback_verify_empirically]]).
+- `psycopg[binary]` + `psycopg-pool` (PostgreSQL managed Scaleway `<instance>`, DB `<base>`) pour le state par utilisateur — migré depuis SQLite le 2026-05-20. Row factory custom dans `db/_conn.py` (`_str_dict_row`) qui normalise `datetime`/`date` → strings "YYYY-MM-DD HH:MM:SS" : sinon `JSONResponse` crash sur `/api/me` car le code historique attend des strings comme avec SQLite. ⚠️ **Les rows sont des DICTS (accès par nom de colonne `r["col"]`), JAMAIS positionnel `r[0]`** (→ `KeyError: 0`). Vécu 2026-06-25 : deux fonctions RBAC en `r[0]` plantaient à chaque appel, **masqué** par leur fail-open + des tests qui stubbaient ces fonctions → bug invisible jusqu'à un seed réel. Leçon : un **fail-open silencieux + des tests stubbés cachent un bug de forme de row** ; exercer le vrai chemin (cf. [[feedback_verify_empirically]]).

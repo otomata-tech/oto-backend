@@ -11,7 +11,9 @@ identity is refused (403 `api_token_forbidden`), twice: by the authentication
 token would turn the panel into a model endpoint paid by the instance, driven by a script.
 And never past the account's daily spend ceiling (429 `copilot_daily_cap`, `depense.py`).
 Nor past a daily spend limit an org admin set, on a key the operator re-bills (429
-`daily_spend_limit`, `access/limite_du_jour`).
+`daily_spend_limit`, `access/limite_du_jour`), nor past a block for credits used up
+(402 `spend_credits_exhausted`, same module), nor while this server has not yet read
+the list of blocks (503 `spend_blocks_unavailable`).
 
 Every refusal that happens once the stream is open comes as an `error` event followed
 by `done`, inside a 200: the panel shows it in the conversation. Only the refusals that
@@ -34,6 +36,7 @@ from starlette.concurrency import run_in_threadpool
 from ... import geste, session_org
 from ...access import limite_du_jour
 from ...db import copilot as store
+from .. import _refus_de_depense
 from .._authz import ORG_MEMBER
 from .._types import (AuthzDenied, Capability, DeclaredError, EventStream, ResolvedCtx,
                       RestBinding)
@@ -161,7 +164,7 @@ class CopilotEvent(BaseModel):
     last. `audio` (only when the request asked `speak`): the final answer read aloud —
     `url` (signed, temporary), `content_type`, `chars` (characters read). `error` carries
     `code` when the step was refused for a named reason (`daily_spend_limit`,
-    `insufficient_credits`, `no_model_key`…), so a client tells a refusal from a failure."""
+    `spend_credits_exhausted`, `spend_blocks_unavailable`, `insufficient_credits`, `no_model_key`…), so a client tells a refusal from a failure."""
     type: str
     thread_id: Optional[str] = None
     text: Optional[str] = None
@@ -384,9 +387,10 @@ async def _plafond(ctx: ResolvedCtx) -> None:
 
 
 def _limite_du_jour(ctx: ResolvedCtx) -> None:
-    """Refused before the stream opens when a daily spend limit an org admin set blocks
-    the caller (or the whole org) and the key that would pay is one the operator
-    re-bills (`access/limite_du_jour`). The org's own key is never refused. The loop
+    """Refused before the stream opens when a spend block (a daily spend limit an org
+    admin set, or credits used up) concerns the caller (or the whole org) and the key
+    that would pay is one the operator re-bills (`access/limite_du_jour`): the refusal
+    of the block's cause. The org's own key is never refused. The loop
     checks again before each model call (`cle.reserver`), for a limit reached mid-turn.
 
     The key is resolved only when a block concerns the caller: with no block set, this
@@ -400,7 +404,7 @@ def _limite_du_jour(ctx: ResolvedCtx) -> None:
     except cles.SansCle:
         return
     if cle.payeur is not None:
-        raise AuthzDenied(429, "daily_spend_limit", limite_du_jour.message(bloc))
+        raise _refus_de_depense.du_blocage(bloc)
 
 
 async def _turn(ctx: ResolvedCtx, inp: TurnInput) -> EventStream:
@@ -503,12 +507,20 @@ _LIMITE_DU_JOUR = DeclaredError(429, "daily_spend_limit",
                                "on a key the operator re-bills, the person, one of their "
                                "teams or the org reached a daily spend limit an org admin "
                                "set (`access/limite_du_jour`)")
+_CREDITS_EPUISES = DeclaredError(402, "spend_credits_exhausted",
+                                 "on a key the operator re-bills, a block for credits used "
+                                 "up concerns the person or the org "
+                                 "(`access/limite_du_jour`)")
+_LISTE_INCONNUE = DeclaredError(503, "spend_blocks_unavailable",
+                                "on a key the operator re-bills, this server has not yet "
+                                "read the list of spend blocks since it started: retry "
+                                "shortly (`access/limite_du_jour`)")
 
 CAPABILITIES += [
     Capability(
         key="copilot.turn", handler=_turn, Input=TurnInput, Output=CopilotEvent,
         authz=ORG_MEMBER, mcp=None,
-        errors=(*_PORTE, _PLAFOND, _LIMITE_DU_JOUR,
+        errors=(*_PORTE, _PLAFOND, _LIMITE_DU_JOUR, _CREDITS_EPUISES, _LISTE_INCONNUE,
                 DeclaredError(400, "unknown_attachment",
                               "an id of `attachments` is not the caller's in this org, or "
                               "does not exist")),
@@ -521,7 +533,7 @@ CAPABILITIES += [
     Capability(
         key="copilot.client_result", handler=_client_result, Input=ClientResultInput,
         Output=CopilotEvent, authz=ORG_MEMBER, mcp=None,
-        errors=(*_PORTE, _PLAFOND, _LIMITE_DU_JOUR),
+        errors=(*_PORTE, _PLAFOND, _LIMITE_DU_JOUR, _CREDITS_EPUISES, _LISTE_INCONNUE),
         rest=RestBinding("POST", "/api/copilot/threads/{thread_id}/client-results",
                          media=_SSE, provisoire=True,
                          allow_api_token=False),
@@ -530,7 +542,7 @@ CAPABILITIES += [
     Capability(
         key="copilot.approval", handler=_approval, Input=ApprovalInput,
         Output=CopilotEvent, authz=ORG_MEMBER, mcp=None,
-        errors=(*_PORTE, _PLAFOND, _LIMITE_DU_JOUR),
+        errors=(*_PORTE, _PLAFOND, _LIMITE_DU_JOUR, _CREDITS_EPUISES, _LISTE_INCONNUE),
         rest=RestBinding("POST", "/api/copilot/threads/{thread_id}/approvals/{approval_id}",
                          media=_SSE, provisoire=True,
                          allow_api_token=False),

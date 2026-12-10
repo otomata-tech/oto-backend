@@ -31,8 +31,11 @@ def test_societe_homonyme_ne_stoppe_pas_la_cascade(calls):
          "location": {"headquarter": {"city": "Paris", "country": "France"}}}]})
     out = _run("waterfall_company", company_name="Acme", domain="acme.com")
     # Le registre (une ligne) : pas de SIREN, la recherche par nom rend un homonyme ;
-    # lemlist n'a rien en base.
-    assert [a["status"] for a in out["attempts"][:3]] == ["no_match", "no_match", "found"]
+    # Pipecorn, que l'instance n'ouvre pas sur sa clé partagée, est sauté ; lemlist n'a
+    # rien en base.
+    assert [a["status"] for a in out["attempts"][:4]] == ["no_match", "skipped", "no_match",
+                                                          "found"]
+    assert out["attempts"][1]["provider"] == "pipecorn"
     assert [t["via"] for t in out["attempts"][0]["tried"]] == ["fr_name"]
     assert out["provider"] == "aiark"
     assert out["company"]["employees"] == 42 and out["company"]["domain"] == "acme.com"
@@ -148,10 +151,45 @@ def test_le_registre_ne_depend_pas_de_la_cle_insee(calls, mode):
     assert calls["made"][0] == ("fr_get", {"siren": "123456789"})
 
 
-def test_le_plan_dit_le_registre_utilisable_sans_cle(monkeypatch):
+def test_le_plan_dit_le_registre_utilisable_sans_cle(calls, monkeypatch):
     from oto_mcp.waterfall import ordre, plan
     monkeypatch.setattr(ordre, "_configured_steps", lambda ns: None)
     monkeypatch.setattr(ordre, "_key_modes", lambda sub, tools: {t: "forbidden" for t in tools})
     fr = next(s for s in plan.plan("waterfall_company", "sub-test")["steps"]
               if s["key"] == "fr")
     assert (fr["key_mode"], fr["usable"]) == ("open", True)
+
+
+def test_pipecorn_ouvert_par_l_instance_passe_devant_les_autres_fiches_payees(calls):
+    """`platform.ops` = `pipecorn:company` : la fiche de Pipecorn est la première fiche
+    payée sur la clé partagée — derrière le registre gratuit seulement."""
+    calls["pipecorn_ops"] = "pipecorn:company"
+    calls["answers"]["pipecorn"] = IssueCible(ok=True, result={
+        "found": True, "company_name": "Acme", "domain": "acme.com", "employee_count": 42,
+        "linkedin_url": "https://www.linkedin.com/company/acme/", "pipecorn_credits": 1})
+    out = _run("waterfall_company", domain="acme.com")
+    assert out["provider"] == "pipecorn" and out["company"]["employees"] == 42
+    assert [n for n in _made(calls) if n != "fr_get"] == ["pipecorn"]
+    assert calls["made"][0] == ("pipecorn", {"op": "company", "domain": "acme.com",
+                                             "timeout_s": calls["made"][0][1]["timeout_s"]})
+
+
+def test_pipecorn_ferme_reste_saute_sur_la_cle_partagee(calls):
+    calls["answers"]["linkedin_aiark_search"] = IssueCible(ok=True, result={"content": []})
+    out = _run("waterfall_company", domain="acme.com", dry_run=True)
+    pipecorn = next(a for a in out["attempts"] if a["provider"] == "pipecorn")
+    assert pipecorn["code"] == "own_key_required"
+
+
+@pytest.mark.parametrize("mode", ["org", "user", "group"])
+def test_sur_sa_propre_cle_pipecorn_reste_la_premiere_fiche_payee(calls, mode):
+    """Décision de produit : une org qui a SA PROPRE clé Pipecorn garde la fiche de Pipecorn en
+    tête des fiches payées de `waterfall_company`, devant ses autres propres clés payantes (AI
+    Ark, Apollo, TheirStack, Cognism). Seuls restent devant le registre gratuit et une recherche
+    `quota_only` sur sa propre clé (la base de lemlist), qui ne facturent rien."""
+    calls["modes"] = {"pipecorn": mode, "lemlist_database": "org", "linkedin_aiark_search": "org",
+                      "apollo_enrich_organization": "org", "theirstack_companies_search": "org",
+                      "cognism_enrich_account": "org"}
+    out = _run("waterfall_company", domain="acme.com", company_name="Acme", dry_run=True)
+    keys = [a["provider"] for a in out["attempts"]]
+    assert keys[:5] == ["fr", "lemlist", "pipecorn", "aiark", "apollo"]

@@ -77,9 +77,12 @@ def test_un_contenu_reconnu_et_passif_garde_un_type_affichable(s3, contenu, decl
     assert "ContentDisposition" not in put
 
 
-def test_le_lien_signe_enregistre_le_type_SERVI_pas_le_declare(s3, monkeypatch):
+def test_le_lien_signe_range_le_html_declare_texte_neutre(s3, monkeypatch):
     """Bout en bout sur la voie de l'issue : le jeton déclare `text/plain`, le corps
-    est du HTML. L'objet ET la ligne du fichier portent le type neutre."""
+    est du HTML, le nom finit en `.txt`. Un fichier de projet est jugé sur son extension
+    et ses octets (CASA 5.2.1) : c'est un texte, rangé `text/plain`, et écrit NEUTRE —
+    `application/octet-stream`, en téléchargement — comme tout ce qui n'est ni image,
+    ni PDF, ni audio, ni vidéo."""
     import oto_mcp.db as db
     lignes = []
     monkeypatch.setattr(db, "add_project_file",
@@ -89,7 +92,6 @@ def test_le_lien_signe_enregistre_le_type_SERVI_pas_le_declare(s3, monkeypatch):
     cible = {"kind": "project_file", "project_id": 5, "filename": "note.txt",
              "title": None, "description": None, "content_type": "text/plain"}
     upload_tokens.materialize("u1", cible, _HTML, None)
-    [put] = s3.puts
-    assert put["ContentType"] == "application/octet-stream"
-    assert put["ContentDisposition"].startswith("attachment")
-    assert lignes[0]["mime"] == "application/octet-stream"
+    assert lignes[0]["mime"] == "text/plain"
+    assert s3.puts[0]["ContentType"] == "application/octet-stream"
+    assert s3.puts[0]["ContentDisposition"].startswith("attachment;")

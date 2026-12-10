@@ -13,6 +13,7 @@ import pytest
 psycopg = pytest.importorskip("psycopg")
 from psycopg.rows import dict_row  # noqa: E402
 
+from _seau_versionne import FauxS3Versionne  # noqa: E402
 from oto_mcp import config, org_store  # noqa: E402
 from oto_mcp.capabilities import org_erasure as cap  # noqa: E402
 from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx  # noqa: E402
@@ -174,11 +175,26 @@ def test_le_travail_purge_au_terme_du_delai_puis_retire_le_personnel(base, mails
     monkeypatch.setattr(travail.archives, "reecrire", lambda *a, **kw: {"mois_lus": 0})
     from oto_mcp import media_store
     monkeypatch.setattr(media_store, "public_base", lambda: "https://stockage.exemple.test")
-    monkeypatch.setattr(media_store, "client_et_seau", lambda: (None, "seau"))
+    # Une clé de stockage qui n'a pas le droit de supprimer une version.
+    seau = FauxS3Versionne("Enabled")
+    seau.refus["DeleteObjectVersion"] = 1
+    monkeypatch.setattr(media_store, "client_et_seau", lambda: (seau, "seau"))
     assert travail.passer() == {"expirees": 0, "terminees": 0, "en_attente": 0, "echecs": 0}
     with psycopg.connect(base["dsn"], autocommit=True) as c:
         c.execute("UPDATE org_erasures SET scheduled_for = NOW() - interval '1 second' "
                   "WHERE id = %s", (d["id"],))
+    # La sonde refuse : l'effacement s'arrête AVANT tout geste irréversible.
+    assert travail.passer()["echecs"] == 1
+    arrete = demandes.lire(d["id"])
+    assert "DeleteObjectVersion" in arrete["last_error"]
+    assert not {"sonde", "repetition", "objets", "comptes", "base"} & set(arrete["receipt"])
+    assert supprimes == []
+    with psycopg.connect(base["dsn"], row_factory=dict_row) as c:
+        assert c.execute("SELECT count(*) AS n FROM projects WHERE owner_type = 'org' "
+                         "AND owner_id = %s", (str(base["org"]),)).fetchone()["n"] == 1
+        assert c.execute("SELECT count(*) AS n FROM users WHERE sub = ANY(%s)",
+                         ([TITULAIRE, MEMBRE],)).fetchone()["n"] == 2
+    # Le droit accordé, le passage suivant reprend.
     # Les comptes de connexion partent, puis la base ATTEND l'échéance des jetons émis.
     assert travail.passer()["en_attente"] == 1
     assert sorted(supprimes) == sorted([TITULAIRE, MEMBRE])
@@ -192,6 +208,8 @@ def test_le_travail_purge_au_terme_du_delai_puis_retire_le_personnel(base, mails
     assert fin["state"] == "done"
     assert fin["org_name"] is None and fin["confirm_email"] is None and fin["snapshot"] is None
     assert fin["confirm_sub"] is None
+    assert fin["receipt"]["sonde"] == {"versionnement": "Enabled", "seau_versionne": True}
+    assert seau.versions == {}
     assert fin["receipt"]["repetition"]["lignes"] > 0
     assert fin["receipt"]["base"]["total"] > 0
     assert {"fin": d["id"]} in mails

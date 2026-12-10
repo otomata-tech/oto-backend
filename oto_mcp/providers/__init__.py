@@ -140,6 +140,10 @@ _DECLARATIONS: tuple[str, ...] = (
     "threecx",
     # --- gocardless: keyed BYO self-serve ------------------------------------
     "gocardless",
+    # Neighbour of `gocardless` by trade (payments collected for a merchant), read only,
+    # by the merchant's own key at the org tier, one named account per merchant account;
+    # served by the generic reader of its description.
+    "alma",
     # --- yousign: BYO self-serve (key + environment), really writes (sends invitations)
     "yousign",
     # `planity` stays HERE, in the spot it held when it was federated: this
@@ -154,6 +158,10 @@ _DECLARATIONS: tuple[str, ...] = (
     # Neighbour of `meta_ads` by trade (ad accounts, read-only) and situation (the
     # instance's LinkedIn application, consent of the person) — wired 2026-11-17.
     "linkedin_ads",
+    # Neighbour of `instagram_meta` by trade (publishing and statistics on social
+    # networks), but by the customer's own token, served by the generic reader of its
+    # description.
+    "metricool",
     "cognism",
     # B2B prospecting and outbound (search, enrichment, sequences) — wired 2026-10-17.
     # Neighbour of `cognism`/`lusha` by trade; strict BYOK, the customer's own credits.
@@ -190,9 +198,15 @@ _DECLARATIONS: tuple[str, ...] = (
     "bigquery",
     # eighth service (2026-10-08) — same shape, `adwords` consent only, read-only tools.
     "google_ads",
-    # ninth service (2026-11-15) — same shape, `webmasters.readonly` consent only,
-    # read-only tool. The service-account connector `google_search_console` stays.
+    # ninth service (2026-11-15) — same shape, `webmasters.readonly` consent, or
+    # `webmasters` at its `full` access level (instance-gated) for `search_console_act`.
+    # The service-account connector `google_search_console` stays.
     "search_console",
+    # Described connectors that BORROW the `drive` card's consent (`_decrit`,
+    # `google_service="drive"`, 2026-12-05): no scope of their own.
+    "google_docs",
+    "google_drive",
+    "google_slides",
     # --- open-data / no credential ------------------------------------------
     # Unrelated public sources → distinct connectors (formerly `fr_open`, which
     # merged them: an incoherent "open data" bag, activating one activated the other).
@@ -213,6 +227,9 @@ _DECLARATIONS: tuple[str, ...] = (
     # French open data again: the BODACC as a whole, searched by period, family,
     # department — not by SIREN, which `sirene` (`fr_events`) already serves.
     "bodacc",
+    # Registered trademarks (INPI: French, EU and international marks), served by the
+    # FOD service — searched by name, not by company. Its own card: INPI's quota is shared.
+    "ip",
     # --- third-party API connectors (oto-core clients already written, wired 2026-06-19) ---
     "hubspot",
     "brevo",
@@ -319,6 +336,9 @@ _DECLARATIONS: tuple[str, ...] = (
     "claap",
     # Same family (sales calls, transcripts, AI summaries) — wired 2026-10-12.
     "modjo",
+    # Same family (recorded sales calls, transcripts, AI notes), read only and
+    # served by the generic reader of its description.
+    "demodesk",
     # Neighbour of `linear`: Productlane's roadmap is BACKED by Linear
     # (projects and issues are born there, then mirrored). The two cards
     # read together.
@@ -736,7 +756,7 @@ def public_catalog() -> list[dict]:
             ],
             "href": c.href,
             "publisher": c.publisher_name,   # publisher (curated) — catalog
-            "logo_url": c.logo_url_for(),     # publisher logo (oto-media), None if absent
+            "logo_url": c.logo_url_for(),     # publisher logo (seau média), None if absent
             "availability": c.availability,
             "auth_modes": sorted(c.auth_modes),
             "personal_session": c.personal_session,

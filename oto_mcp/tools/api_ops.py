@@ -20,6 +20,7 @@ call (`_account`, team, org) — the same key the calls use.
 """
 from __future__ import annotations
 
+import logging
 import re
 from typing import Literal, Optional
 from urllib.parse import urlsplit
@@ -35,13 +36,16 @@ from ..mcp_errors import McpError
 from ..providers.api import AUTH_MODES
 from .lecture import LECTURE
 
+log = logging.getLogger("oto_mcp.tools.api_ops")
+
 # A header name is an RFC 9110 token — `api_key` (underscore) is one, and real APIs use it.
 _HEADER_RE = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$")
 _PARAM_RE = re.compile(r"^[A-Za-z0-9_.\-\[\]]{1,64}$")
 
 INSTRUCTIONS = (
-    "Send this link to the person who holds the API key. They open it, check the "
-    "pre-filled fields and paste the key IN THE FORM: oto keeps it encrypted in the "
+    "Send this link to the person who holds the API key, with the base URL and auth "
+    "mode to enter: the page never pre-fills an address or a mode. They "
+    "open it, type those, and paste the key IN THE FORM: oto keeps it encrypted in the "
     "vault. Never ask for the key in the conversation and never pass it to a tool. "
     "If a key was already pasted in a chat, ask them to revoke it at the provider and "
     "create a new one before connecting. Once saved, the API is reachable with "
@@ -83,7 +87,9 @@ def setup_params(label: str, base_url: Optional[str], auth_mode: Optional[str],
             raise _bad("`base_url` is the API root only: no user, no `?query`, no `#` — "
                        "a key never travels in a link; it is typed in the form.")
         try:
-            egress.check_url(base_url.strip(), connector="api", field="base_url")
+            # A pre-fill the AGENT chose for a setup link: no exception.
+            egress.check_url(base_url.strip(), connector="api", field="base_url",
+                             titulaire=egress.AGENT)
         except egress.EgressRefused as e:
             raise _bad(str(e))
         out["base_url"] = base_url.strip().rstrip("/")
@@ -109,10 +115,55 @@ def _sub() -> str:
     return sub
 
 
+def resolve_api(account: Optional[str] = None):
+    """`access.resolve_credential("api", …)`, a named account that is an APP of the
+    caller's org but holds no key of theirs said as such: "not connected yet, click
+    Connect" (per-member sign-in) or "set your key on its card" — not "not found",
+    which reads as a missing connector. Same type (`CompteIntrouvable`), same account."""
+    try:
+        return access.resolve_credential("api", want="byo", account=account)
+    except access.CompteIntrouvable as e:
+        raise _sans_cle_de_l_app(e) from None
+
+
+def _sans_cle_de_l_app(e) -> McpError:
+    # The identity was resolved by the call that refused: read it outside any guard.
+    sub = current_user_sub_from_token()
+    app = _app_nommee(sub, e.account) if sub and e.account else None
+    if app is None:
+        return e
+    conn = app.get("connection") or {}
+    if conn.get("auth_mode") == "oauth2_user":
+        texte = (f"You are not connected to the custom connector `{e.account}` yet: each "
+                 "person signs in with their own account. Open it in Connectors, click "
+                 "Connect, then try again.")
+    else:
+        texte = (f"No key of yours serves the custom connector `{e.account}` yet: set "
+                 "yours on its card in Connectors, or ask an admin of your organization.")
+    if conn.get("protocol") == "mcp":
+        texte += (" It is an MCP server: once connected, list its tools with "
+                  "`api(op=\"mcp_tools\")`.")
+    return access.CompteIntrouvable(ErrorData(code=INVALID_PARAMS, message=texte),
+                                    e.account)
+
+
+def _app_nommee(sub: str, account: str) -> Optional[dict]:
+    """The live app of the caller's org by that name, or None."""
+    from ..db import api_apps as apps_store
+    try:
+        org = access.current_org(sub)
+        return apps_store.vivante(org, account) if org else None
+    # The rewording is a courtesy: the original refusal stands without it. The type
+    # only — the message may carry what the caller must not read.
+    except Exception as e:  # noqa: BLE001
+        log.debug("custom connector refusal not reworded: %s", type(e).__name__)
+        return None
+
+
 def _resolved(account: Optional[str] = None):
     """The vault row the cascade serves for this call — `account` when given (an
     action resolved by name), else `_account`, team, org."""
-    rc = access.resolve_credential("api", want="byo", account=account)
+    rc = resolve_api(account)
     if rc.entity_type is None:
         raise _bad("`api` connector: no Custom API account of yours, your team's or your "
                    "org's resolves — connect one first (`api(op=\"setup_link\")`).")
@@ -135,6 +186,21 @@ def _definition(rc) -> dict:
         return store.load_definition(rc.entity_type, str(rc.entity_id), rc.account)
     except store.InstanceMissing as e:
         raise _bad(f"`api` connector: {e}.")
+
+
+#: Where an agent goes on a custom connector that is an MCP server.
+MCP_NEXT = ("This custom connector is an MCP server, not a REST API: list its tools with "
+            "`api(op=\"mcp_tools\")`, call one with `api_act(op=\"call_mcp\", "
+            "operation=<tool>, args={…})` — never `api_get`, `api_post` or `api_doc`.")
+
+
+def refuse_mcp(rc) -> None:
+    """The REST tools (`api_get`, `api_post`, `api_doc`, `api_act` call/request) on a
+    custom connector that is an MCP server: refused by name, pointing at its tools —
+    rather than a raw HTTP call the server answers 404 or 406."""
+    from ..connectors import api_mcp
+    if api_mcp.is_mcp(rc.fields):
+        raise _bad(f"`{rc.account}`: {MCP_NEXT}")
 
 
 def _org_connectors(sub: str) -> list[dict]:
@@ -176,7 +242,7 @@ def _require_admin(sub: str, rc) -> None:
 
 def register(mcp: FastMCP) -> None:
     @mcp.tool(name="api", annotations=LECTURE)
-    def api(op: Literal["list", "setup_link"] = "list",
+    def api(op: Literal["list", "setup_link", "mcp_tools"] = "list",
              label: Optional[str] = None, base_url: Optional[str] = None,
              auth_mode: Optional[str] = None, header_name: Optional[str] = None,
              query_param: Optional[str] = None,
@@ -193,16 +259,23 @@ def register(mcp: FastMCP) -> None:
         - `setup_link`: a link to connect a tool that has no dedicated connector (a
           payroll, ERP or any SaaS with an API key) → `{url, prefilled,
           instructions}`. Send the url to the person who holds the key; they paste the
-          key in the form, never in the chat — this tool takes no secret. If a key was
+          key in the form, never in the chat — this tool takes no secret. The page
+          pre-fills only the name and the header or parameter NAME: the person types
+          the base URL and picks the auth mode themselves (a link may come from a
+          manipulated agent). Tell them the values you validated (`prefilled`). If a key was
           already pasted in a chat, tell them to revoke it and create a new one.
+        - `mcp_tools`: on a custom connector whose protocol is `mcp` (its base URL is a
+          remote MCP server), the remote tools open to agents — name, description,
+          input schema. Call one with `api_act(op="call_mcp", operation=<name>,
+          args={…})`. `_account` when you reach several custom connectors.
 
         Args:
-            op: list (default) | setup_link.
+            op: list (default) | setup_link | mcp_tools.
             label: setup_link — name of the tool to connect (e.g. "Acme Payroll").
-            base_url: setup_link — API root to pre-fill (e.g. https://api.acme.test/v1),
-                no query.
+            base_url: setup_link — API root (e.g. https://api.acme.test/v1), no query;
+                validated, then typed by the person on the page (never pre-filled).
             auth_mode: setup_link — bearer | header | query | basic | oauth2 | session
-                | visitor | none. `session` = an account's login and password, for a
+                | visitor | none; validated, then picked by the person on the page. `session` = an account's login and password, for a
                 service with no API key: read-only, its steps are filled in on the card.
                 `visitor` = a public site with no account, read with the cookies its
                 entry page sets (named on the card).
@@ -225,6 +298,9 @@ def register(mcp: FastMCP) -> None:
                 out["url_missing"] = links.raison_sans_lien("connectors", sub=sub, org=org)
             return out
         refuse_foreign("api", op, setup, ())
+        if op == "mcp_tools":
+            from .api_calls import mcp_tools
+            return mcp_tools()
         if session_org.current_call_account() is None:
             conns = _org_connectors(sub)
             if conns:
@@ -245,9 +321,22 @@ def register(mcp: FastMCP) -> None:
                                "account, set before the app, is used INSTEAD of the app "
                                "at that tier: remove it to use the app."
                                if any(c["scope"] == store.SCOPE_APP for c in conns)
+                               else "")
+                            + (" `protocol: \"mcp\"` = an MCP server: no REST actions, "
+                               "its tools are listed by `api(op=\"mcp_tools\", "
+                               "_account=<account>)` and called with "
+                               "`api_act(op=\"call_mcp\")`."
+                               if any(c.get("protocol") == "mcp" for c in conns)
                                else "")}
         rc = _resolved()
         d = _definition(rc)
-        return {"account": rc.account, "scope": rc.entity_type, "label": d["label"],
-                "description": d["description"], "variables": d["variables"],
-                "operations": [custom_ops.summary(o) for o in d["operations"]]}
+        out = {"account": rc.account, "scope": rc.entity_type, "label": d["label"],
+               "description": d["description"], "variables": d["variables"],
+               "operations": [custom_ops.summary(o) for o in d["operations"]]}
+        from ..connectors import api_mcp
+        if api_mcp.is_mcp(rc.fields):
+            # An MCP server has no REST actions: its tools are the way in. Without
+            # this an agent read `operations: []` and went looking for a REST doc.
+            out["protocol"] = "mcp"
+            out["next"] = MCP_NEXT
+        return out

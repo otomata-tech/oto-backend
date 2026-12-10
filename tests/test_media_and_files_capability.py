@@ -50,7 +50,8 @@ def socle(monkeypatch):
     monkeypatch.setattr(ownership, "can_access", lambda sub, t, i, mode: True)
     monkeypatch.setattr(ownership, "can_publish", lambda sub, t, i: True)  # #1176
     monkeypatch.setattr(mf.db, "get_project_by_id", lambda pid: {"id": pid})
-    monkeypatch.setattr(mf.db, "list_project_files", lambda pid: [dict(_LIGNE)])
+    monkeypatch.setattr(mf.db, "page_project_files",
+                        lambda pid, **kw: ([dict(_LIGNE)], 1))
     monkeypatch.setattr(mf.db, "get_project_file", lambda fid: dict(_LIGNE))
     monkeypatch.setattr(mf.db, "delete_project_file",
                         lambda fid: vus.append(("suppr", fid)))
@@ -58,7 +59,7 @@ def socle(monkeypatch):
                         lambda fid, pub, url: dict(_LIGNE, public=pub, public_url=url))
     monkeypatch.setattr(mf.db, "log_project_activity",
                         lambda *a: vus.append(("journal",) + a[2:]))
-    monkeypatch.setattr(media_store, "presign_get", lambda k: f"https://signed/{k}")
+    monkeypatch.setattr(media_store, "presign_get", lambda k, **kw: f"https://signed/{k}")
     monkeypatch.setattr(media_store, "delete_by_url",
                         lambda u: vus.append(("purge_url", u)))
     monkeypatch.setattr(media_store, "delete_by_key",
@@ -127,7 +128,7 @@ def test_un_stockage_muet_rend_la_ligne_sans_lien(monkeypatch, socle):
     disparaître le fichier de la liste."""
     stub_authz(monkeypatch)
 
-    def _boum(k):
+    def _boum(k, **kw):
         raise media_store.MediaError(503, "storage_unavailable")
 
     monkeypatch.setattr(media_store, "presign_get", _boum)
@@ -145,6 +146,60 @@ def test_un_projet_inconnu_et_un_projet_hors_org_rendent_le_meme_404(monkeypatch
     monkeypatch.setattr(mf.db, "get_project_by_id", lambda pid: {"id": pid})
     monkeypatch.setattr(ownership, "visible_in_org", lambda *a: False)
     code, out = call("me.project_file.list", path_params={"project_id": 12})
+    assert (code, out["error"]) == (404, "unknown_project")
+
+
+def test_la_liste_sans_limit_reste_entiere_et_dit_son_total(monkeypatch, socle):
+    """La face du tableau de bord : sans `limit`, tout le jeu filtré, comme avant le
+    03/12/2026 — `total` et `next_offset` s'AJOUTENT au corps, rien n'en sort."""
+    stub_authz(monkeypatch)
+    vus = []
+    monkeypatch.setattr(mf.db, "page_project_files",
+                        lambda pid, **kw: vus.append(kw) or ([dict(_LIGNE)], 1))
+    code, out = call("me.project_file.list", path_params={"project_id": 12})
+    assert code == 200, out
+    assert (out["total"], out["next_offset"]) == (1, None)
+    assert vus == [{"name_contains": None, "limit": None, "offset": 0}]
+
+
+def test_la_liste_filtre_et_pagine_en_query(monkeypatch, socle):
+    stub_authz(monkeypatch)
+    vus = []
+    monkeypatch.setattr(mf.db, "page_project_files",
+                        lambda pid, **kw: vus.append(kw) or ([dict(_LIGNE)], 7))
+    code, out = call("me.project_file.list", path_params={"project_id": 12},
+                     query=b"name_contains=rapport&limit=1&offset=2")
+    assert code == 200, out
+    assert vus == [{"name_contains": "rapport", "limit": 1, "offset": 2}]
+    assert (out["total"], out["next_offset"]) == (7, 3)
+    code, out = call("me.project_file.list", path_params={"project_id": 12},
+                     query=b"limit=201")
+    assert (code, out["error"]) == (400, "invalid_input")
+
+
+def test_lire_un_fichier_par_son_id(monkeypatch, socle):
+    stub_authz(monkeypatch)
+    code, out = call("me.project_file.get", path_params={"project_id": 12, "file_id": 3})
+    assert code == 200, out
+    assert out["file"]["id"] == 3 and "s3_key" not in out["file"]
+    assert out["file"]["download_url"] == "https://signed/k/3"
+    assert socle == [], "une lecture n'écrit rien"
+
+
+def test_lire_un_fichier_d_un_AUTRE_projet_ou_inconnu_est_un_404(monkeypatch, socle):
+    stub_authz(monkeypatch)
+    monkeypatch.setattr(mf.db, "get_project_file", lambda fid: dict(_LIGNE, project_id=99))
+    code, out = call("me.project_file.get", path_params={"project_id": 12, "file_id": 3})
+    assert (code, out["error"]) == (404, "unknown_file")
+    monkeypatch.setattr(mf.db, "get_project_file", lambda fid: None)
+    code, out = call("me.project_file.get", path_params={"project_id": 12, "file_id": 3})
+    assert (code, out["error"]) == (404, "unknown_file")
+
+
+def test_lire_un_fichier_hors_org_rend_le_404_du_projet(monkeypatch, socle):
+    stub_authz(monkeypatch)
+    monkeypatch.setattr(ownership, "visible_in_org", lambda *a: False)
+    code, out = call("me.project_file.get", path_params={"project_id": 12, "file_id": 3})
     assert (code, out["error"]) == (404, "unknown_project")
 
 

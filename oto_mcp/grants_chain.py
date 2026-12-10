@@ -84,6 +84,10 @@ logger = logging.getLogger(__name__)
 # devient vraie, c'est le but). Restent dehors : `unipile` (son mode plateforme est
 # gouverné par option comp + comptes opérés, pas par share_down), `searchapi` (pas
 # de clé plateforme) et `sirene` (idem).
+#
+# `hunter` y est revenu le 30/11/2026, après en être sorti le 29/11 : « plus de clé
+# Hunter commune » valait pour UNE instance, pas pour le produit. L'interrupteur, propre
+# à chaque instance, est la présence d'une clé plateforme Hunter dans SON coffre.
 CHAIN_CONNECTORS = frozenset({
     "fullenrich",                                     # pilote (12/08), flag éteint
     "serper", "hunter", "apollo", "serpapi", "kaspr", # vague 2 — flag intact

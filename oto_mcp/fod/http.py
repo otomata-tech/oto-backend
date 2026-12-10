@@ -285,14 +285,18 @@ def post(path: str, body: Optional[dict] = None, headers: Optional[dict] = None,
     return _request("POST", path, json_body=body, headers=headers, timeout=timeout)
 
 
-def etat(method: str, path: str, codes: tuple[int, ...]) -> httpx.Response:
+def etat(method: str, path: str, codes: tuple[int, ...],
+         body: Optional[dict] = None, params: Optional[dict] = None) -> httpx.Response:
     """Un appel dont certains codes non-2xx sont des ÉTATS de la ressource, pas des
     pannes (ex. l'ingestion d'un règlement : 404 « document non publié », 503 « une autre
     ingestion occupe la box »). Rend la réponse brute pour ces `codes`, lève comme
     `_raise_for` (sans adresse interne) pour les autres. **Aucune reprise** : un 503
-    qui dit un état se nomme à l'appelant, il ne s'absorbe pas."""
+    qui dit un état se nomme à l'appelant, il ne s'absorbe pas. `body` part en JSON (le
+    contrôle d'un nom le porte dans le corps, jamais dans le chemin) ; `params` en
+    chaîne de requête (un 429 dont la reprise coûterait un quota rare se lit ici, pas
+    dans `_request`)."""
     try:
-        r = _c().request(method, path)
+        r = _c().request(method, path, json=body, params=params)
     except httpx.TimeoutException as exc:
         raise RuntimeError(
             f"{_SERVICE} n'a pas répondu en {_TIMEOUT.read:.0f} s ({path}) — "

@@ -2,7 +2,7 @@
 
 create an api key in the api settings of your [hunter.io](https://hunter.io) account.
 - paste it into your oto connectors on `/account`
-- members can use the platform key (daily quota); a guest must set their own
+- your own key, or your team's or org's, is used first; an instance that holds a platform hunter key serves members on it too (daily quota), and one that does not refuses without a key of yours
 - hunter bills in credits (1 credit per call, 1 per batch of 10 emails on domain search)
 
 ## usage — find and verify emails

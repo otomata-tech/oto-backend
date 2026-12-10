@@ -17,7 +17,7 @@ when a client has invited you into THEIR Microsoft 365 (you are a guest of their
 
 many organizations forbid a person to authorise an application alone: Microsoft then says "admin approval required", and the card comes back with that reason. A Microsoft 365 administrator of the organization must approve oto once, for everyone:
 - reading the messages of a Teams **channel** always needs this approval, even where people may authorise the rest alone (see the "Teams" connector)
-- `microsoft_admin_consent()` returns the approval link (`url`, valid seven days) to send to that administrator — `services` to approve (default: all the Microsoft services), `tenant` the organization's domain or a SharePoint address of theirs (default: the administrator's own directory)
+- `microsoft_admin_consent()` returns the approval link (`url`, valid seven days) to send to that administrator — `services` to approve (default: the service of `connector`, the card the answer returns to; without `connector`, all the Microsoft services but the directory and Power BI), `tenant` the organization's domain or a SharePoint address of theirs (default: the administrator's own directory)
 - or the administrator connects from the same card and ticks "consent on behalf of your organization" on Microsoft's screen
 - then each person connects from the card as usual. Approving gives nobody access to anything: each person still acts with their own rights
 

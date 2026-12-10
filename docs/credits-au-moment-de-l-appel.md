@@ -394,7 +394,45 @@ ne nomme aucun modèle, et l'appel est `credits_unpriced` (au relevé du jour so
 `unpriced:anthropic.messages:<modèle>`). L'entrée et le cache ne se réservent pas (aucun
 comptage avant l'appel) : ils se règlent `exceeded: true`. Échéance :
 `OTO_CREDITS_HOLD_MAX_S` (le runner n'est pas sous la borne d'un appel d'outil MCP).
-Le rapprochement avec le relevé d'Anthropic se fait en jetons, au total et par modèle
+**Chaque tour se compte aussi au journal d'appels, EN JETONS** (`tours_en_jetons`), avant
+son règlement et quel que soit le mode : une ligne `tool_calls` par tour, `kind='settlement'`,
+outil `anthropic`, `key_mode` = le rang de la clé refacturée, `sub`, `org_id`, `run_id` du
+travail s'il en a un, `call_uid` = la clé du tour, `quantity` NULL (un tour), et dans
+`args` les quatre comptes de jetons, le modèle (sans date) et ce qui désigne le tour
+(travail, tentative, tour ; ou la conversation de l'agent intégré). Pour un tour du
+runner, le modèle est **celui du travail** (réservé et facturé à son prix), jamais celui
+que le worker déclare : ce dernier est gardé à part (`args.servi`), et un modèle déclaré
+autre que celui du travail (à la date de version près) part au suivi d'erreurs
+(avertissement) et se compte en signal `model_mismatch:anthropic`. C'est là que les tours
+se comptent ; le budget d'unités ne fait que les facturer. Un rapport rejoué, même en même
+temps, ne s'écrit qu'une fois (verrou consultatif par tour, puis recherche du tour parmi
+les relevés récents de l'org, `usage.inserer_tour_en_jetons`). La clé d'un tour est
+DÉTERMINISTE : `runner:<travail>:<tentative>:<tour>` (un rapport rejoué appartient à la même
+tentative ; une nouvelle tentative refait tourner l'agent et paie de nouveaux appels) ou
+`copilot:<conversation>:<rang>` (le rang est écrit avant l'appel). Une ligne qu'on ne peut
+écrire **ne coupe jamais le tour**, dans aucun mode — l'appel a eu lieu : sa perte part au
+suivi d'erreurs avec le tour (clé, org, travail ou conversation, modèle, jetons, jamais de
+contenu) et se compte en signal `unjournaled:anthropic` (`limite_refus_top.noter_credits`,
+lu par `oto_admin_monitoring op=transport`). Un 503 en `enforce` ne vient que du registre
+des crédits. L'agent intégré écrit le sien à ce que le
+fournisseur a rendu, appel fini ou coupé, et ne lève jamais.
+**Un tour que personne ne rapporte s'écrit aussi** (`tours_en_jetons.journaliser_non_rapporte`) :
+l'appel qui a coupé la boucle, un worker mort entre l'appel et son rapport, un rapport
+refusé faute de bail, un appel de l'agent intégré coupé avant que le fournisseur dise son
+usage. La réservation du tour garde de quoi écrire sa ligne (`job.tour` :
+org, run, rang de la clé, travail/tentative/tour ou conversation,
+`credits_tours.contexte_du_tour` ; le compte est son `acting_sub`) ; quand elle se ferme SANS réponse — à la conclusion
+(`clore_les_tours`, `from: unreported`) ou à son échéance (`credits.echoir`,
+`from: hold_expired`) —, la ligne s'écrit sous la MÊME clé, au montant que le budget
+facture : le `max_tokens` réservé en sortie, le reste à 0, `args.unreported: true`.
+**Sans double compte** : une réservation ne se ferme qu'une fois (`state = 'open'` dans
+l'écriture même) et le rapport la ferme avec sa réponse, donc un tour rapporté n'est jamais
+clos comme non rapporté ; et si les deux lignes se tentent (un rapport tardif contre
+l'échéance, ou un rapport dont le règlement a échoué), elles portent la même clé et la
+première seule s'écrit — la recherche remonte plus loin que l'échéance d'une réservation
+(`tours_en_jetons.fenetre_de_rejeu`). Un tour jamais réservé (budget en `off`) n'a pas de
+réservation à fermer : non rapporté, il n'a pas de ligne. Le rapprochement avec le
+relevé d'Anthropic se fait sur ces lignes, en jetons, au total et par modèle
 (`oto_admin_model_spend`, `by_model`).
 
 **Les modèles OUVERTS servis par OpenRouter** (famille `openrouter`, `runner_models`) ne

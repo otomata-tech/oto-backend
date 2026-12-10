@@ -982,6 +982,14 @@ def test_un_modele_hors_catalogue_est_refuse_a_la_declaration(client, org):
                   ) == (400, "invalid_model")
 
 
+def test_un_effort_que_le_modele_n_admet_pas_est_refuse_a_la_declaration(client, org):
+    """`invalid_effort` est DÉCLARÉ : rejoué sur la route. Le modèle servi ici (Mistral
+    Small) n'admet que `none` et `high`."""
+    base = {"op": "create", "model": MODELE_SERVI, "label": "x", "procedure": "p",
+            "tools": ["oto_kb"]}
+    assert _refus(client, org, {**base, "effort": "max"}) == (400, "invalid_effort")
+
+
 def test_armer_un_passage_dont_personne_ne_sert_le_modele_est_refuse(client, org):
     """Sans ce refus, le passage passerait `running` au premier travail produit —
     que le claim filtre — et n'avancerait plus jamais, sans une erreur."""

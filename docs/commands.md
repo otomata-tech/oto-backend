@@ -28,7 +28,7 @@ uv pip install --python .venv/bin/python "pytest>=8.0" "pytest-asyncio>=0.24"
 # reste permis (#508) : `tests/conftest.py` passé en argument est remplacé par un nœud vide
 # (`pytest_collect_file`, tests/conftest.py) — sans lui, `import file mismatch` (trois
 # `conftest.py` partagent le basename) interrompait toute la collecte.
-# ⚠️ **`/data/oto/backend/.venv` est PARTAGÉ entre N sessions parallèles** — ce qu'on y
+# ⚠️ **`<checkout-partagé>/.venv` est PARTAGÉ entre N sessions parallèles** — ce qu'on y
 # installe, on l'installe chez les voisines, au milieu de leurs runs. Poser pytest est le
 # SEUL geste tolérable : additif, et il ne touche pas oto-core.
 # **Y réinstaller oto-core (`pip install --force-reinstall …`) est INTERDIT ici** : la
@@ -43,22 +43,22 @@ uv pip install --python .venv/bin/python "pytest>=8.0" "pytest-asyncio>=0.24"
 # voisin du tree partagé) SANS réinstaller les deps : réutiliser le venv local (deps+pytest
 # présents) en résolvant `oto_mcp` depuis le clone.
 #   cd <clone> && PYTHONPATH=<clone> \
-#     /data/oto/backend/.venv/bin/python -m pytest -q tests/...
+#     <checkout-partagé>/.venv/bin/python -m pytest -q tests/...
 #
 # ⚠️ **Le `cd <clone>` n'est PAS cosmétique : c'est LUI qui fait marcher la recette.**
 # `PYTHONPATH` seul NE PRIME PAS sur l'editable install — son finder vit dans `sys.meta_path`,
-# consulté AVANT `sys.path`. Lancé depuis `/data/oto/backend`, le même PYTHONPATH importe
-# donc `/data/oto/backend/oto_mcp` : on croit tester le clone, on teste le tree partagé.
+# consulté AVANT `sys.path`. Lancé depuis `<checkout-partagé>`, le même PYTHONPATH importe
+# donc `<checkout-partagé>/oto_mcp` : on croit tester le clone, on teste le tree partagé.
 # Le mode d'échec est un **faux négatif silencieux** — vécu 11/08, un agent a conclu « le
 # code d'avant passe déjà mes 16 tests » en testant en réalité son propre correctif, ce qui
 # invalide la seule chose que le clone servait à prouver.
 # **Valider l'instrument avant d'en tirer une conclusion**, une ligne suffit :
-#   cd <clone> && PYTHONPATH=<clone> /data/oto/backend/.venv/bin/python -c \
+#   cd <clone> && PYTHONPATH=<clone> <checkout-partagé>/.venv/bin/python -c \
 #     "import oto_mcp.db.search as m; print(m.__file__)"   # doit pointer DANS le clone
 #
 # ⚠️ **2e piège (12/08) : la validation ci-dessus ne couvre PAS un fichier NEUF.** Si ton
 # lot CRÉE un module (ex. `grants_chain.py`), le finder editable le sert depuis
-# /data/oto/backend même avec le `cd` — le clone de HEAD ne l'a pas, l'import retombe sur
+# <checkout-partagé> même avec le `cd` — le clone de HEAD ne l'a pas, l'import retombe sur
 # le tree partagé, et la ligne de validation ne l'attrape pas (elle teste un module qui
 # existe des deux côtés). Le test « rouge sur le code d'avant » devient alors un mensonge.
 # Parade : un `sitecustomize.py` dans le clone qui retire les finders editable :
@@ -74,7 +74,7 @@ uv pip install --python .venv/bin/python "pytest>=8.0" "pytest-asyncio>=0.24"
 #     rien n'est cassé ;
 #   • trop RÉCENT (ou PYTHONPATH sur un checkout en avance) → un vert local sur des méthodes
 #     que le pin du tronc n'a PAS : faux VERT, et la garde version-skew le rattrape en CI.
-# Parade : **NE PAS réaligner `/data/oto/backend/.venv` ni `git pull` `/data/oto/oto-core`**
+# Parade : **NE PAS réaligner `<checkout-partagé>/.venv` ni `git pull` `<checkout oto-core partagé>`**
 # — les deux sont PARTAGÉS entre N sessions //, les muter casse le WIP des voisines. On
 # clone oto-core à part AU TAG ÉPINGLÉ. Recette complète, la trace exacte à reconnaître et
 # la ligne qui tranche : **§Pin oto-core → « Faux rouge : le venv partagé est en retard
@@ -314,6 +314,9 @@ sudo -E env $(cat /opt/oto-mcp/.env | xargs) \
 #                                               OTO_JOURNAL_REVISIONS_RETENTION_DAYS
 #                                               (90 j), sauf l'import d'une ligne
 #                                               vivante — docs/datastore.md
+#   app-reads                                   (timer) purge du journal des lectures
+#                                               d'app au-delà de 180 jours (jours UTC)
+#                                               — docs/apps.md § Journal des lectures
 #   alertes-credential | all                    (idem : `all` joue le timer)
 #   instagram-tokens                            renouvelle les autorisations
 #                                               Instagram avant leur terme. ⚠️ Ce
@@ -361,7 +364,8 @@ dit si la migration peut suivre.
 ### Retirer les références orphelines — `oto-mcp maintenance orphelins` (#905)
 
 Les lignes qui nomment un connecteur absent du catalogue servi (constat :
-`oto_admin_monitoring op=connecteurs_orphelins`) ne résolvent rien. La commande les
+`oto_admin_monitoring op=connecteurs_orphelins`, où l'ancien nom d'un connecteur renommé porte
+`renomme_en` et se compte à part dans `total_renommes`) ne résolvent rien. La commande les
 retire : installations, retraits et activations supprimés, noms retirés du kit des orgs
 (`array_remove`, les autres noms restent). **À blanc par défaut**, `--appliquer` pour
 écrire ; une transaction courte par table (15 s / 5 s de verrou), relue après coup,
@@ -393,6 +397,33 @@ orphelins                 # à blanc : comparer au constat servi
 orphelins --appliquer     # écrit ; relancer à blanc ensuite : « aucun » partout
 orphelins --credentials --preavis-echu <date> --connecteur <nom>   # les clés d'UN orphelin
 ```
+
+### Poser les empreintes de double authentification — `oto-mcp maintenance empreintes-2fa`
+
+Le webhook Logto ferme toutes les sessions d'un compte au PREMIER passage de son constat
+de double authentification, quand aucune empreinte n'est posée (`docs/auth-logto.md`
+§Double authentification : la livraison ne permet pas d'exclure un facteur retiré). La
+commande pose, une fois, l'empreinte des comptes existants — ceux de l'annuaire primaire
+(sub sans `:`) qui ont une ligne `users` et aucune empreinte —, lue par la Management API
+de Logto (le client du constat), **sans jamais fermer de session** et **sans jamais
+écraser** une empreinte posée entre-temps par le webhook. Comptes lus par pages de 200, en
+lecture seule sous `statement_timeout` 15 s ; un appel Logto par compte, borné à 10 s.
+**À blanc par défaut** (lit les facteurs et compte), `--appliquer` pour écrire ;
+idempotente. Le rapport n'affiche que des nombres : comptes sans empreinte, empreintes
+posées (à blanc : à poser), facteurs non lus chez Logto, et, appliquée, empreintes déjà
+posées par le webhook entre la lecture et la pose. Un compte non lu est journalisé par son
+sub (jamais une adresse ni un secret). Sorties : 0 fait, 2 erreur (base ; les empreintes
+déjà posées le restent), 3 il reste à faire (à blanc : des empreintes à poser ; dans les
+deux cas : un compte non lu — relancer, ou constater qu'il n'existe plus dans l'annuaire).
+
+Exige le credential de management Logto de l'instance : depuis le commit, sous le lanceur,
+comme `orphelins` (§précédent, même extraction de l'arbre, une seule exécution sur la
+base), avec `maintenance empreintes-2fa` puis `maintenance empreintes-2fa --appliquer`,
+puis à blanc de nouveau (« empreintes à poser : 0 »). **Ordre** : la jouer avant le tag
+qui ferme au premier passage (elle ne lit que `users` et `empreintes_2fa`, qui existent
+déjà) ou juste après, et en tout cas AVANT d'abonner le webhook à `PostSignIn` : sans
+empreinte, chaque première connexion fermerait les sessions de son compte une fois.
+Les comptes nés ensuite reçoivent la leur à `PostRegister`.
 
 ### Retirer les jetons rangés dans `meta` — `oto-mcp maintenance jetons-en-meta`
 
@@ -576,7 +607,7 @@ lecteurs                # « aucun partage viewer par lequel quelqu'un cliquait 
 
 ## Pin oto-core — une version déployée = une coordonnée reproductible
 
-- **`oto-core` PINNÉ sur un tag git** (`oto-core[anonymize] @ git+…@vX.Y.Z` dans `pyproject.toml` — l'extra est `anonymize`, `browser` a été retiré côté backend et n'est resté que sur le CLI local ; plus `@main` flottant ni dép `oto-cli`) : une version déployée = coordonnée reproductible. ⚠️ **`pip` ne réinstalle PAS une dép VCS déjà présente** (`oto-core` "satisfait" quelle que soit sa version) → `pip install -e .` seul ne monte JAMAIS oto-core au tag bumpé. Le deploy installe **par le verrou** (`uv sync --frozen`, #932) : oto-core au commit que `uv.lock` désigne, plus de force-reinstall. Bump connecteurs = tag oto-core + édit du pin **+ `uv lock` dans le même commit** (le verrou est versionné, la CI installe par lui et refuse un verrou en retard — `docs/verrou-dependances.md`) + deploy (PAS de `git pull` box). Cf. ADR 0020. ⚠️ **Symptôme trompeur en LOCAL** : des tests rouges peuvent être un venv en retard sur le pin, pas du code cassé (05/08 : 17 rouges sur un connecteur neuf ; 26/08 : 48 ; 01/09 : 28) → **sous-section ci-dessous**, qui porte la trace exacte à reconnaître et la recette. (⚠️ box `otomata-0` a un VIEUX oto-mcp décommissionné/stoppé avec un editable legacy `oto-cli` pré-split — ne pas s'y fier, le runtime live est la box dédiée.) ⚠️ **Le pin est un champ que TOUTES les sessions // éditent → régressions silencieuses récurrentes** : vécu 2026-07-07, un commit concurrent a réécrit le pin `v1.18.0→v1.17.0` et **cassé un tool déployé SANS erreur** (le tool était enregistré, sa méthode absente de l'ancien oto-core → `AttributeError` seulement à l'appel). Toujours bumper en **superset** (tag haut ⊇ tags bas) ; à la moindre divergence de pin en merge/rebase, **garder la version haute**.
+- **`oto-core` PINNÉ sur un tag git** (`oto-core[anonymize] @ git+…@vX.Y.Z` dans `pyproject.toml` — l'extra est `anonymize`, `browser` a été retiré côté backend et n'est resté que sur le CLI local ; plus `@main` flottant ni dép `oto-cli`) : une version déployée = coordonnée reproductible. ⚠️ **`pip` ne réinstalle PAS une dép VCS déjà présente** (`oto-core` "satisfait" quelle que soit sa version) → `pip install -e .` seul ne monte JAMAIS oto-core au tag bumpé. Le deploy installe **par le verrou** (`uv sync --frozen`, #932) : oto-core au commit que `uv.lock` désigne, plus de force-reinstall. Bump connecteurs = tag oto-core + édit du pin **+ `uv lock` dans le même commit** (le verrou est versionné, la CI installe par lui et refuse un verrou en retard — `docs/verrou-dependances.md`) + deploy (PAS de `git pull` box). Cf. ADR 0020. ⚠️ **Symptôme trompeur en LOCAL** : des tests rouges peuvent être un venv en retard sur le pin, pas du code cassé (05/08 : 17 rouges sur un connecteur neuf ; 26/08 : 48 ; 01/09 : 28) → **sous-section ci-dessous**, qui porte la trace exacte à reconnaître et la recette. (⚠️ ancienne box a un VIEUX oto-mcp décommissionné/stoppé avec un editable legacy `oto-cli` pré-split — ne pas s'y fier, le runtime live est la box dédiée.) ⚠️ **Le pin est un champ que TOUTES les sessions // éditent → régressions silencieuses récurrentes** : vécu 2026-07-07, un commit concurrent a réécrit le pin `v1.18.0→v1.17.0` et **cassé un tool déployé SANS erreur** (le tool était enregistré, sa méthode absente de l'ancien oto-core → `AttributeError` seulement à l'appel). Toujours bumper en **superset** (tag haut ⊇ tags bas) ; à la moindre divergence de pin en merge/rebase, **garder la version haute**.
 - **Lire ce qui est RÉELLEMENT installé, sans SSH** : `curl -s https://mcp.oto.cx/api/version` rend le tag du backend servi **et** `oto_core.tag` — l'installé, pas le pin. ⚠️ **Ne PAS demander à `pip show oto-core`** : son numéro est **gelé à 1.100.0** depuis que les tags ont cessé de bumper le champ `version` du manifeste (mesuré le 01/09/2026 : `1.100.0` annoncé pour un `v1.101.0` installé). La coordonnée fiable est ce que pip **écrit** à l'installation, `direct_url.json` — c'est elle que sert `/api/version`. Localement : `.venv/bin/python -c "from oto_mcp import version; print(version.oto_core())"`. Cf. `docs/version-servie.md`.
 
 ### Faux rouge : le venv partagé est en retard sur le pin
@@ -603,7 +634,7 @@ lecteurs                # « aucun partage viewer par lequel quelqu'un cliquait 
 >
 > Ce qui suit reste vrai, et sert à comprendre ce que la bannière annonce.
 
-**Reconnaître AVANT d'enquêter.** Lancée depuis `/data/oto/backend` (ou avec son `.venv`), la
+**Reconnaître AVANT d'enquêter.** Lancée depuis `<checkout-partagé>` (ou avec son `.venv`), la
 suite sort une grappe de rouges concentrée sur les connecteurs **les plus récents** — jamais sur
 le domaine que ton lot touche. Relevé du **01/09/2026**, redécouvert le même jour par **six
 sessions** qui ont chacune payé l'enquête (une **septième** l'a repayée le soir même, en le
@@ -660,7 +691,7 @@ installe au tag — passe intégralement.
 
 ```bash
 grep -o '"requested_revision":"[^"]*"' \
-  /data/oto/backend/.venv/lib/python3.*/site-packages/oto_core-*.dist-info/direct_url.json
+  <checkout-partagé>/.venv/lib/python3.*/site-packages/oto_core-*.dist-info/direct_url.json
 grep -o 'oto-core\.git@v[0-9.]*' pyproject.toml     # les deux doivent coïncider
 ```
 
@@ -672,8 +703,8 @@ un instrument qui ne peut pas voir l'écart qu'on lui demande de mesurer. Seul
 `requested_revision` est la coordonnée.
 
 **La recette qui marche — deux clones jetés, zéro écriture sur du partagé.**
-⚠️ **Ne PAS force-réinstaller oto-core dans `/data/oto/backend/.venv`, ne PAS `git pull`
-`/data/oto/oto-core`** : les deux sont utilisés **en même temps par N sessions parallèles**, les
+⚠️ **Ne PAS force-réinstaller oto-core dans `<checkout-partagé>/.venv`, ne PAS `git pull`
+`<checkout oto-core partagé>`** : les deux sont utilisés **en même temps par N sessions parallèles**, les
 muter casse le WIP des voisines. Ces deux commandes ne sont pas fausses en soi — elles
 supposent un environnement qu'on possède **seul** (venv jeté d'un scratchpad, runner CI, poste
 mono-session), et c'est cette hypothèse jamais écrite qui les rend dangereuses ici : elles
@@ -684,16 +715,16 @@ symétrique (vert local sur des méthodes que le tronc n'épingle pas, rattrapé
 version-skew).
 
 ```bash
-SP=<ton scratchpad>                        # jamais /data/oto/*
+SP=<ton scratchpad>                        # jamais <checkouts partagés>
 git clone git@github.com:otomata-tech/oto-backend.git "$SP/bk"     # origin/main pristine
-git clone git@github.com:otomata-tech/oto-core.git    "$SP/core"
+git clone git@github.com:oto-now/connectors.git    "$SP/core"
 TAG=$(grep -o 'oto-core\.git@v[0-9.]*' "$SP/bk/pyproject.toml" | cut -d@ -f2)
 git -C "$SP/core" checkout "$TAG"          # oto-core AU tag que CE tronc épingle
 
 cd "$SP/bk"                                # le `cd` n'est pas cosmétique (cf. §Tests)
 export PYTHONPATH="$SP/core:$SP/bk"        # `oto` est un namespace package : PYTHONPATH
                                            # prime sur le site-packages du venv
-/data/oto/backend/.venv/bin/python -m pytest -q > "$SP/pristine.txt" 2>&1
+<checkout-partagé>/.venv/bin/python -m pytest -q > "$SP/pristine.txt" 2>&1
 ```
 
 Le venv partagé ne sert que de **fournisseur de dépendances tierces et de pytest, en lecture
@@ -701,7 +732,7 @@ seule** — on ne lui installe rien. **Valider l'instrument AVANT de conclure**,
 doivent pointer dans les clones :
 
 ```bash
-/data/oto/backend/.venv/bin/python -c \
+<checkout-partagé>/.venv/bin/python -c \
   "import oto_mcp, oto.tools as t; print(oto_mcp.__file__); print(t.__path__)"
 ```
 

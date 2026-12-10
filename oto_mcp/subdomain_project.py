@@ -190,7 +190,7 @@ async def _send_html(send, body: str, status: int = 200) -> None:
     # cache long qui montrerait du périmé. Private + Referrer-Policy : la page porte l'URL
     # du projet (qui peut inclure un slug secret) et un jeton, ne doit pas être cachée
     # en cache partagé ni laisser fuir le Referer. nosniff + X-Frame-Options : aucun
-    # front (nôtre ou Tulina) n'embarque cette page en iframe — vérifié (oto-backend#565).
+    # front (nôtre ou d'un tenant) n'embarque cette page en iframe — vérifié (oto-backend#565).
     # CSP : ce que `share_ui` charge, et rien d'autre (`entetes_securite`).
     from .entetes_securite import CSP_PROJET_PUBLIE
     await send({"type": "http.response.start", "status": status,

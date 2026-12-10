@@ -26,9 +26,10 @@ CREATE TABLE IF NOT EXISTS user_api_tokens (
     -- Non NULL = deny-by-default : seules les routes que la portée nomme passent,
     -- p.ex. {"namespaces": {"leads-dormants": "read"}} pour une intégration tierce.
     scopes JSONB,
-    -- QUI a demandé ce jeton : l'UTILISATEUR (`user`) ou l'EXÉCUTION
+    -- QUI a demandé ce jeton : l'UTILISATEUR (`user`), l'EXÉCUTION
     -- (`delegation` — émis à la réservation d'un travail, au nom de son
-    -- demandeur, borné au bail).
+    -- demandeur, borné au bail), un OPÉRATEUR pour ce compte (`tiers`,
+    -- `created_by` le nomme) ou l'ORG (`org`, sa clé et ce qu'elle émet).
     --
     -- ⚠️ Ce n'est pas de l'étiquetage, c'est ce qui empêche deux choses de nature
     -- différente d'apparaître dans la même liste. L'écran des jetons annonce

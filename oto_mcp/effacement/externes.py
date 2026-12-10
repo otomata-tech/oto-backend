@@ -18,16 +18,25 @@ class EtapeExterneEchouee(RuntimeError):
 
 
 def supprimer_objets(cles: set[str]) -> int:
-    """Retire chaque objet du stockage. Lève au premier refus (rien n'est tu)."""
-    from .. import media_store
-    n = 0
+    """Retire chaque objet du stockage POUR DE BON — sur un seau versionné, chacune de
+    ses versions et chacun de ses marqueurs (`retrait_seau`) —, puis vérifie qu'il n'en
+    reste aucune donnée. Lève au premier refus ou au premier reste (rien n'est tu) : le reçu ne
+    compte « supprimé » que ce qui n'est plus nulle part dans le seau."""
+    if not cles:
+        return 0
+    from .. import media_store, retrait_seau
+    s3, seau = media_store.client_et_seau()
+    statut = retrait_seau.statut_versionnement(s3, seau)
     for cle in sorted(cles):
         try:
-            media_store.supprimer_objet(cle)
-        except media_store.MediaError as e:
+            retrait_seau.retirer(s3, seau, statut, cle)
+            reste = retrait_seau.reste(s3, seau, statut, cle)
+        except Exception as e:  # noqa: BLE001 — boto / réseau : nommé, la purge ne part pas
             raise EtapeExterneEchouee(f"objet {cle!r} : suppression refusée ({e})") from e
-        n += 1
-    return n
+        if reste:
+            raise EtapeExterneEchouee(f"objet {cle!r} : encore dans le stockage après "
+                                      f"suppression (seau, versionnement {statut!r})")
+    return len(cles)
 
 
 def liberer_sieges_unipile(org_id: int) -> dict:

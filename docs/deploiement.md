@@ -130,8 +130,7 @@ l'extérieur ne joue deux fois le même travail**, par l'un de deux mécanismes 
   injoignable reste une erreur du tour. Boucles couvertes : `scheduler` (emails
   programmés : le claim laisse la ligne `pending`), `alerte_agents_bloques` et
   `alertes_slack_agents` (marque après l'envoi), `medecin_agents` (escalade lue puis
-  écrite), `billing_runner` (réconciliation, rattrapages, factures ; les échéances
-  gardent en plus leur réservation `db/billing_reservation.py`) ;
+  écrite) ;
 - **une réservation ligne à ligne** qui sort le travail de la file dans le même `UPDATE` :
   `transcription_worker` (`pending → running`, `FOR UPDATE SKIP LOCKED`),
   `jev_jobs_worker` (bail en base), `runner_tick` (compare-and-swap sur `next_due`).

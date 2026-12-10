@@ -26,4 +26,23 @@ every call targets **one dossier** (`numero_dossier`); pay months are written `A
 ## note — personal data and documents
 
 nothing is masked by default: employee records, payslips and the dsn carry names, nir and pay in clear until the org sets a field-filter policy for `silae`. a filter cannot see inside a file, so **reports and dsn contents are refused while that policy masks anything**.
-the connector **never writes** to silae: no variable element, bonus, hours, entry confirmation, payslip control nor declaration setting goes out of it.
+the readers (`silae_dossier`, `silae_employee`, `silae_payslip`, `silae_variables_to_enter`, `silae_report`, `silae_declaration`) **never write** to silae. no payslip control, payslip deletion, pay cycle nor declaration setting goes out of the connector at all.
+
+## usage — entering payroll items (`silae_act`)
+
+`silae_act` is the only tool that writes, and only what the next payslip computation will use. it is served at the **`full` access level only**: `read` is the default, an org admin opens `full` on the connector. it also needs silae's "usage interne rh" contract (1B) and a subscription key that opens these functions (a 403 otherwise).
+- `op="add_variable_element"` — `matricule_salarie`, `periode`, `code`, and `montant` OR `valeur_chaine`: a variable pay element for one employee and one month; the code must exist in a bonus profile the computation uses (`silae_variables_to_enter` lists the dossier's codes)
+- `op="add_bonus"` — same, plus optional `prime_nette`, `intitule_bulletin` (≤ 45 characters) and `intitule_court` (≤ 10)
+- `op="add_hours"` — `code`, `nombre` and `ajouter`: `true` ADDS to the month's value, `false` REPLACES it
+- `op="set_entries_confirmed"` — `confirmer_heures` AND `confirmer_primes`, both required (`true` or `false` each, at least one `true`): confirms the month's hours, bonuses or both, for the whole dossier
+- silae refuses an entry on a payslip already computed: delete that payslip in silae first
+- `dry_run=true` checks everything and returns the call it would make, without calling silae: show it to the person who validates, then call again without it
+- **replacing hours (`ajouter=false`) and `set_entries_confirmed` leave only from a person's own interactive session**: refused (`silae_human_session_only`) from a hosted agent, a recipe, a function, the in-app agent or an api key — never from a scheduled routine. their `dry_run` works from anywhere
+
+## setup — putting the entries into service
+
+before the first real entry on a live dossier:
+- **a test dossier first**: ask silae for a test dossier opened to the api, and run every op you plan to use on it, **first with `dry_run=true`**, then for real, and check the result in silae (the variable, the bonus, the hours, the confirmation)
+- **a limited key on silae's side**: the subscription key of the api access configuration decides which dossiers and functions are reachable — give the one used here only the dossiers and the entry functions this org needs, nothing more
+- **a procedure that shows the simulation**: write the org's procedure so that every entry is prepared with `dry_run=true`, shown to the person who validates (employee, code, month, amount, add or replace), and sent only after their explicit go — by them, from their session, for a replacement of hours or a month's confirmation
+- then set the connector's access level to `full` (an org admin): until then, `silae_act` is not served

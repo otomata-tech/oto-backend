@@ -45,6 +45,7 @@ import psycopg
 from .. import geste
 from ._conn import _connect
 from .estampille import ecriture_de_lignes
+from .index_concurrent import IndexConcurrent
 from .query import _ds_filter_clauses
 from .rowabandon import abandonner_les_lignes_a_bout, plafond_de
 from .rowavance import ACTEUR as _ACTEUR_FILE
@@ -101,6 +102,24 @@ _CORPS_INDEX_FILE = (f"{INDEX_FILE} ON datastore_rows "
                      "(ns_id, claimed_at ASC NULLS FIRST, row_id) "
                      "WHERE abandon_reason IS NULL")
 DDL_INDEX_FILE = f"CREATE INDEX IF NOT EXISTS {_CORPS_INDEX_FILE}"
+
+#: La révision qui pose `INDEX_PAR_RUN`.
+REVISION_LIGNES_PAR_RUN = "20261204_1600_lignes_par_run"
+#: Les lignes qu'un RUN tient (`claimed_run = %s`) : `datastore_active_leases_of`
+#: (piste d'adresse #517, `hors_org.tenu_par_le_run` à chaque résolution de tableau
+#: sous un run) et `datastore_release_by_run` (`run_finish`, `complete`). Sans lui,
+#: chacun de ces appels parcourait TOUTE la table des lignes — mesuré en production le
+#: 04/12/2026 : 6 parcours complets par minute de 747 000 lignes (1,2 Go), pour 195
+#: lignes qui portent un run. Partiel sur `claimed_run IS NOT NULL` : l'index ne pèse
+#: que les lignes réservées, et `claimed_run = %s` l'implique, le planificateur le prend
+#: sans que les requêtes changent.
+#: Seuil bas : au démarrage, la construction non concurrente bloquerait les écritures
+#: des lignes ; au-delà, le geste manuel CONCURRENTLY
+#: (`oto-mcp maintenance index-concurrents 20261204_1600_lignes_par_run`).
+INDEX_PAR_RUN = IndexConcurrent(
+    nom="idx_datastore_rows_claimed_run", table="datastore_rows",
+    forme="(claimed_run) WHERE claimed_run IS NOT NULL",
+    revision=REVISION_LIGNES_PAR_RUN, max_lignes=10_000)
 
 
 def _perimetre_reclamable(ns_id: int, filters: Optional[list]) -> tuple:

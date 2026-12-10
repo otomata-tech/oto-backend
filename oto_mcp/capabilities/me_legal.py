@@ -83,8 +83,7 @@ def _status(sub: str, tenant_slug: str) -> dict:
         })
     contexts = {}
     for ctx, required in legal_docs.CONTEXTS.items():
-        # MÊME calcul que le gate d'achat (`billing_consent.legal_blocker`) — c'est
-        # tout l'intérêt de `legal_docs.missing_docs` : un document ajouté à un
+        # Le calcul unique de `legal_docs.missing_docs` : un document ajouté à un
         # contexte ne peut pas être exigé d'un côté et oublié de l'autre.
         contexts[ctx] = {
             "required": required,

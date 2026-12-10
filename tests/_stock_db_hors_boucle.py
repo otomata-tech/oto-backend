@@ -22,8 +22,6 @@ s'arme, sans effet tant qu'il est désarmé. À décharger quand même — c'est
 from __future__ import annotations
 
 STOCK: dict[str, str] = {
-    "oto_mcp.api.billing::make_routes.<locals>.invoice_pdf":
-        "roles.is_org_member",
     "oto_mcp.api.datastore_export::export_csv":
         "ns_not_found",
     "oto_mcp.api.media::avatar_save":

@@ -12,12 +12,12 @@
 # (DuckDB rouvre une connexion par requête).
 #
 # À installer en cron mensuel sur une machine avec disque + aws cli (ex.
-# otomata-0), le 2 du mois (après publication INSEE) :
+# la box de prod), le 2 du mois (après publication INSEE) :
 #
 #   15 4 2 * * /opt/oto-mcp/deploy/refresh_sirene_stock_s3.sh >> /var/log/sirene-refresh-s3.log 2>&1
 #
 # Variables d'env requises :
-#   S3_BUCKET            ex. oto-media
+#   S3_BUCKET            ex. <seau>
 #   S3_KEY               ex. sirene/StockEtablissement.parquet   (clé stable)
 #   S3_ENDPOINT          ex. https://s3.fr-par.scw.cloud
 #   AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_DEFAULT_REGION (creds Scaleway)

@@ -460,16 +460,19 @@ def test_lemlist_par_la_page_linkedin_sans_domaine(calls):
 def test_lemlist_garde_sa_place_apres_apollo(calls):
     out = _run("waterfall_people", domain="acme.fr", dry_run=True)
     keys = [a["provider"] for a in out["attempts"]]
-    assert keys[:3] == ["apollo", "lemlist", "google"]
+    assert keys[:4] == ["pipecorn", "apollo", "lemlist", "google"]
 
 
 @pytest.mark.parametrize("mode", ["org", "user", "group"])
 def test_lemlist_passe_en_tete_sur_la_cle_de_l_appelant(calls, mode):
-    """Sa propre clé lemlist (org, perso, équipe) : la base de lemlist passe devant tout,
-    Apollo sur sa propre clé compris — des noms complets qui ne facturent rien."""
+    """Sa propre clé lemlist (org, perso, équipe) : la base de lemlist passe devant tout
+    ce qui facture, Apollo sur sa propre clé compris — des noms complets qui ne facturent
+    rien. La base de Pipecorn sur la clé partagée (`quota_only`, comme lemlist) passe
+    derrière les propres clés de l'appelant, en tête des clés partagées."""
     calls["modes"] = {"lemlist_database": mode, "apollo_search_people": "org"}
     out = _run("waterfall_people", domain="acme.fr", dry_run=True)
-    assert [a["provider"] for a in out["attempts"]][:3] == ["lemlist", "apollo", "google"]
+    assert [a["provider"] for a in out["attempts"]][:4] == ["lemlist", "apollo", "pipecorn",
+                                                            "google"]
 
 
 def test_un_ordre_ecrit_garde_lemlist_ou_il_est(calls):
@@ -750,3 +753,129 @@ def test_google_une_page_suivante_ne_rend_pas_deux_fois_le_meme_profil(calls):
                qualify=_FIT, qualify_min=0.7, providers=["google"])
     assert [p["full_name"] for p in out["people"]["people"]] == ["Ann Boss"]
     assert _made(calls).count("jev_items") == 1
+
+
+# --- la base de personnes de Pipecorn, en tête -------------------------------------------------
+
+PIPECORN_PAGE = "https://www.linkedin.com/company/acme/"
+PIPECORN_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"
+
+
+def _pipecorn(calls, people, ready=True):
+    calls["answers"]["pipecorn"] = [
+        IssueCible(ok=True, result={"found": True, "search_id": PIPECORN_ID, "status": "ongoing"}),
+        IssueCible(ok=True, result=({"done": True, "search_id": PIPECORN_ID, "people": people,
+                                     "count": len(people)} if ready else
+                                    {"done": False, "search_id": PIPECORN_ID, "status": "ongoing"}))]
+
+
+def test_pipecorn_en_tete_par_la_page_linkedin_sur_sa_propre_cle(calls):
+    """Sa propre clé Pipecorn : la recherche part en premier, relevée à part, et ses personnes
+    — déjà à la société de la page, au titre demandé — sont la trouvaille ; rien d'autre n'est
+    appelé."""
+    calls["modes"] = {"pipecorn": "org"}
+    _pipecorn(calls, [{"full_name": "Jane Doe", "title": "Head of Sales",
+                       "linkedin_url": "https://www.linkedin.com/in/jane-doe/"},
+                      {"full_name": "John Roe", "title": "Developer"}])
+    out = _run("waterfall_people", company_linkedin_url=PIPECORN_PAGE, roles=["head of sales"],
+               limit=5)
+    assert out["found"] is True and out["provider"] == "pipecorn"
+    names = [p["full_name"] for p in out["people"]["people"]]
+    assert names[0] == "Jane Doe" and set(names) == {"Jane Doe", "John Roe"}
+    submitted, read = [a for n, a in calls["made"] if n == "pipecorn"]
+    assert submitted == {"op": "people", "company_linkedin_url": PIPECORN_PAGE, "limit": 10,
+                         "job_titles": ["head of sales"]}
+    assert read["op"] == "people_result" and read["search_id"] == PIPECORN_ID
+    assert _made(calls) == ["pipecorn", "pipecorn"]
+
+
+def test_sans_role_pipecorn_demande_toutes_les_seniorites(calls):
+    """Pipecorn exige un filtre de personnes : sans rôle, toutes ses séniorités — tout le monde,
+    les décideurs rangés devant par la cascade."""
+    calls["modes"] = {"pipecorn": "org"}
+    _pipecorn(calls, [{"full_name": "Jane Doe", "title": "CEO"}])
+    _run("waterfall_people", company_linkedin_url=PIPECORN_PAGE)
+    submitted = calls["made"][0][1]
+    assert "job_titles" not in submitted and len(submitted["seniority_levels"]) == 10
+
+
+def test_pipecorn_ferme_sur_la_cle_partagee_est_saute_sans_appel(calls):
+    calls["answers"]["serper_search"] = IssueCible(ok=True, result={"organic": []})
+    out = _run("waterfall_people", company_linkedin_url=PIPECORN_PAGE, company_name="Acme")
+    first = out["attempts"][0]
+    assert first["provider"] == "pipecorn" and first["status"] == "skipped"
+    assert first["code"] == "own_key_required"
+    assert "pipecorn" not in _made(calls)
+
+
+def test_pipecorn_ouvert_par_l_instance_sert_sur_la_cle_partagee(calls):
+    calls["pipecorn_ops"] = "pipecorn:people"
+    _pipecorn(calls, [{"full_name": "Jane Doe", "title": "CFO"}])
+    out = _run("waterfall_people", company_linkedin_url=PIPECORN_PAGE)
+    assert out["provider"] == "pipecorn" and out["attempts"][0]["status"] == "found"
+
+
+def test_pipecorn_sans_page_linkedin_est_saute_et_dit_ce_qu_il_faut(calls):
+    calls["modes"] = {"pipecorn": "org"}
+    out = _run("waterfall_people", domain="acme.fr", dry_run=True)
+    first = out["attempts"][0]
+    assert first["provider"] == "pipecorn" and "company_linkedin_url" in str(first)
+    assert "pipecorn" not in _made(calls)
+
+
+def test_une_societe_que_pipecorn_ne_connait_pas_passe_a_la_suite(calls):
+    calls["modes"] = {"pipecorn": "org"}
+    calls["answers"]["pipecorn"] = IssueCible(ok=True, result={
+        "found": False, "search_id": None, "message": "No company found"})
+    calls["answers"]["serper_search"] = IssueCible(ok=True, result={"organic": []})
+    out = _run("waterfall_people", company_linkedin_url=PIPECORN_PAGE, company_name="Acme")
+    assert out["attempts"][0]["provider"] == "pipecorn"
+    assert out["attempts"][0]["status"] != "found"
+    assert [n for n in _made(calls) if n == "pipecorn"] == ["pipecorn"]
+
+
+def test_pipecorn_sous_qualify_min_garde_les_retenus(calls):
+    """Sous `qualify_min`, ce que la base de Pipecorn rend est jugé comme toute trouvaille :
+    le retenu reste, l'écarté revient en compact ; rien d'autre n'est appelé."""
+    calls["modes"] = {"pipecorn": "org"}
+    _pipecorn(calls, [{"full_name": "Ann Boss", "title": "CEO", "location": "Lyon"},
+                      {"full_name": "Bob Dev", "title": "Developer", "location": "Lyon"}])
+    calls["answers"]["jev_items"] = _verdicts(0.95, 0.10)
+    out = _run("waterfall_people", company_linkedin_url=PIPECORN_PAGE, qualify=_FIT,
+               qualify_min=0.7)
+    assert out["provider"] == "pipecorn"
+    assert [p["full_name"] for p in out["people"]["people"]] == ["Ann Boss"]
+    assert [u["full_name"] for u in out["unqualified"]] == ["Bob Dev"]
+    assert set(_made(calls)) == {"pipecorn", "jev_items"}
+
+
+def test_le_mode_tableau_laisse_pipecorn_dehors():
+    """Le mode tableau (`update_rows`) laisse dehors les étapes asynchrones — celles qui ont
+    une relève (`waterfall_lignes`) : la recherche de personnes de Pipecorn en est une, aucune
+    ligne n'en crée."""
+    from oto_mcp.waterfall import gens
+    step = next(s for s in gens.PEOPLE_STEPS if s.key == "pipecorn")
+    assert step.collect is not None and step.collect.tool == "pipecorn"
+
+
+@pytest.mark.parametrize("mode", ["org", "user", "group"])
+def test_sur_sa_propre_cle_pipecorn_reste_en_tete_des_gens(calls, mode):
+    """Décision de produit : une org qui a SA PROPRE clé Pipecorn garde la base de personnes de
+    Pipecorn en tête de `waterfall_people`, devant ses autres propres clés — la base de lemlist
+    (`quota_only` elle aussi) et les étapes payantes comprises."""
+    calls["modes"] = {"pipecorn": mode, "lemlist_database": "org", "apollo_search_people": "org",
+                      "linkedin_aiark_search": "org", "apify_run_sync": "org"}
+    out = _run("waterfall_people", company_linkedin_url=PIPECORN_PAGE, domain="acme.fr",
+               dry_run=True)
+    keys = [a["provider"] for a in out["attempts"]]
+    assert keys[:3] == ["pipecorn", "lemlist", "apollo"]
+
+
+def test_l_etape_pipecorn_des_gens_puise_un_quota_elle_n_est_pas_gratuite():
+    """Une recherche puise dans les limites d'extraction du plan de la clé : `quota_only`, comme
+    la base de lemlist — jamais `free`, qui la ferait passer, sur une clé partagée, devant les
+    propres clés de l'appelant ; elle ne compte pas dans `max_paid_steps`."""
+    from oto_mcp.waterfall import gens
+    from oto_mcp.waterfall.etape import _bills
+    step = next(s for s in gens.PEOPLE_STEPS if s.key == "pipecorn")
+    assert step.quota_only and not step.free and not _bills(step)

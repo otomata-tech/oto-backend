@@ -68,7 +68,7 @@ fichiers EN MÉMOIRE de Pyodide.
 | boucle sans fin | délai (`DELAI_S`), processus tué | `test_une_boucle_sans_fin…` |
 | sortie sans fin | lue EN FLUX, plafond `MAX_REPONSE` : au-delà, processus tué, `ReponseTropLongue` | `test_une_sortie_au_dela_du_plafond…` |
 | identité, réseau, mémoire du serveur | l'isolement système déclaré (`functions/isolement.py`, ci-dessous) | lu sur la commande lancée |
-| trop d'exécutions à la fois | des places comptées par processus et par compte (`functions/places.py`, ci-dessous) : refus immédiat, 429 `sandbox_busy` | `tests/test_functions_places.py` |
+| trop d'exécutions à la fois | des places comptées par processus et par compte (`functions/places.py`, ci-dessous) : attente bornée en file équitable, puis 429 `sandbox_busy` | `tests/test_functions_places.py`, `tests/test_functions_places_file.py` |
 
 ### L'isolement du processus
 
@@ -108,18 +108,50 @@ Chaque exécution est bornée (1 Go, un cœur, 64 tâches, sa durée) ; leur NOM
 
 - au plus `OTO_FUNCTIONS_MAX_SIMULTANEES` exécutions simultanées dans le processus
   (défaut **4** : 4 × 1 Go au pire, sous les ~6 Go que la box laisse libres) ;
-- au plus **une** par compte (`sub`) : un compte ne prend pas toutes les places.
+- au plus le plafond **moins une réserve** par PERSONNE, toutes orgs confondues
+  (`OTO_FUNCTIONS_RESERVE`, défaut 1, au moins une place) : une personne prend les places
+  libres, mais en laisse toujours une à une autre (28/11/2026 ; c'était **une** par
+  compte). La clé `(sub, org_id)` ne sert qu'à l'ordre de la file (revue #2019).
 
-Au-delà, le refus est **immédiat** — jamais une file d'attente — et rien n'est lancé :
-429 `sandbox_busy`, avec l'en-tête `Retry-After` (secondes) et `details.retry_after_seconds`
-en REST, `{code, retry_after_seconds}` dans les données de l'erreur MCP. Déclaré par
+**Une demande peut attendre son tour** (28/11/2026), au plus `OTO_FUNCTIONS_ATTENTE_MAX_S`
+— **défaut 0 = refus immédiat**, le comportement servi d'avant : l'attente s'allume
+instance par instance (revue #2019) ; la place libérée va au compte `(sub, org)` qui en
+tient le **moins**, puis au plus ancien arrivé, et un nouvel arrivant ne passe jamais
+devant qui attend. La file est **bornée** : au plus la part (`par_compte()`) en attente
+par personne, et 2 × le plafond au total ; au-delà, 429 sur-le-champ. On attend dans la
+**boucle** (`places.place_async`), jamais dans un fil du pool partagé : `oto_function`
+prend sa place avant `run_in_threadpool`, et le fil la retrouve (variable de contexte)
+sans en prendre une seconde. Pourquoi : mesuré en prod sur 17 h, 187 refus sur 200
+venaient de la limite d'UNE par compte et 12 seulement du plafond du serveur — un agent
+hébergé tourne sous l'identité de son propriétaire, et une org dont une personne possède
+les agents n'avait qu'une place, même box vide. L'ancienne règle refusait toute attente
+(une requête qui attend tient sa connexion) : l'attente est donc bornée, et `0` rend le
+refus immédiat d'avant. Au-delà de l'attente, rien n'est lancé : 429 `sandbox_busy`, avec
+l'en-tête `Retry-After` (secondes) et `details.retry_after_seconds` en REST,
+`{code, retry_after_seconds}` dans les données de l'erreur MCP. Déclaré par
 `oto_function` et `oto_recipe`. La place est prise avant le lancement et rendue après la
-mort du processus, quoi qu'il arrive (exception, délai, annulation). Un `threading.Lock`
-et non un sémaphore asyncio : l'aller simple prend sa place dans un fil, le pont dans la
-boucle ; le verrou ne couvre qu'un compte, jamais une attente.
+mort du processus, quoi qu'il arrive (exception, délai, annulation) ; un demandeur qui
+renonce (délai, client parti, tâche annulée) sort de la file et rend la place qui lui
+aurait été attribuée entre-temps. Une seule file pour deux sortes d'appelants :
+l'aller simple (`oto_function`) comme le pont attendent dans la boucle
+(`places.place_async`, un futur asyncio — la boucle n'est jamais bloquée) ;
+`places.place` (un `threading.Event`) reste pour un appelant sans place tenue. Un
+`threading.Lock` et non un sémaphore asyncio : le verrou ne couvre qu'un compte ou une
+attribution, jamais une attente. La borne de dernier recours d'une recette-code
+(`recipe_timeout`) ajoute l'attente maximale à `max_seconds`.
 
-Le réglage se lit au démarrage (`server.main`) : pas un entier ≥ 1, l'instance refuse de
-démarrer.
+Le `Retry-After` dit quand une place se libère **au plus tard** (25/11/2026) : chaque place
+connaît sa borne (le délai de l'exécution, ses grâces, l'arrêt du processus —
+`pont.duree_max_s`, `executor.DELAI_S` + `places.MARGE_ARRET_S`). Refus par compte : ce
+qui reste à l'exécution de ce compte ; refus du plafond : la première place à devoir se
+libérer. Le message dit lequel des deux plafonds a refusé. Une place sans borne, ou qui a
+dépassé la sienne (journalisée, sans le compte), retombe sur `places.ATTENTE_S` (10 s).
+Un appel d'outil abandonné à l'échéance (son fil continue) ne tient PAS de place : il
+vole hors place jusqu'à la fin de son fil (`tests/test_functions_places_liberation.py`).
+
+Les réglages se lisent au démarrage (`server.main`) : un plafond qui n'est pas un entier
+≥ 1, une réserve qui n'est pas un entier ≥ 0 ou une attente qui n'est pas un nombre ≥ 0,
+et l'instance refuse de démarrer.
 
 ⚠️ **Le plafond est PAR PROCESSUS.** Pendant une bascule bleu/vert, deux couleurs tournent :
 le plafond effectif de la box double le temps de la bascule (8 × 1 Go au défaut).
@@ -240,6 +272,51 @@ disant).
 (`npm:pyodide@…`), `executor.PYODIDE`, `deno.lock` — que
 `test_la_version_de_pyodide_est_la_meme_partout` garde alignés ; régénérer le verrou par
 `deno cache --no-config --lock=oto_mcp/functions/deno.lock oto_mcp/functions/sandbox.ts`.
+
+## La ferme de recettes : le processus ailleurs, les gardes ici (28/11/2026)
+
+Avec `OTO_FUNCTIONS_FERME` (`hôte:port`), `OTO_FUNCTIONS_FERME_SECRET` et les trois
+fichiers TLS (`OTO_FUNCTIONS_FERME_TLS_CA` / `_CERT` / `_KEY`), seul le
+**processus** du bac à sable part sur une box dédiée (`ferme_recettes/agent.py`, réseau
+privé) ; le serveur garde le pont, le budget et toutes les gardes des appels d'outils —
+la box n'a aucun secret de production. Non posée : le bac à sable reste ici (le défaut).
+Les deux chemins passent par la ferme : le pont des recettes-code et l'aller simple
+d'`oto_function`.
+
+- **Le lien** est en TLS 1.3 à authentification **mutuelle** (revue #2020) : chacun
+  n'accepte qu'un certificat signé par l'autorité déclarée, le serveur vérifie en plus le
+  nom (ou l'IP) de la ferme. Le secret partagé reste, en plus. Une ferme déclarée sans
+  secret d'au moins 32 caractères, sans certificats lisibles ou à l'adresse illisible :
+  le serveur refuse de démarrer (`places.verifier_configuration`) ; l'agent de même.
+- **Le protocole** (`functions/distant.py`) : une ligne d'en-tête (secret, empreinte du
+  bac à sable, script, dépendances, durée, attente maximale), lue par l'agent avec une
+  limite de 16 Ko avant toute vérification ; une ligne de réponse (les chemins de Pyodide
+  et des roues chez la box, ou un refus), puis des trames dans les deux sens (`i`/`c`
+  vers l'agent, `o`/`e`/`x` vers le serveur). Fermer l'entrée est une trame : la fin de
+  la connexion veut toujours dire « coupée », et l'agent tue le processus.
+- **L'empreinte** (`executor.empreinte()` : Pyodide, verrou Deno, scripts, harnais,
+  `distant.py` et `ferme_recettes/agent.py`) doit être la même des deux côtés ;
+  différente, l'agent refuse.
+- **Avant le départ**, deux sortes de refus. Une saturation (ferme pleine, ou une autre
+  empreinte depuis moins de 10 min : un déploiement) : le même `BacASableOccupe` qu'en
+  local (429 `sandbox_busy`, `Retry-After`) — une recette programmée est remise en file,
+  jamais tuée. Une configuration (injoignable, secret ou certificat refusé, bac à sable
+  absent chez elle, empreinte différente au-delà de 10 min) : 503 `sandbox_unavailable`.
+  Une annulation pendant l'ouverture ferme la connexion ; l'agent, qui guette la fin de
+  la connexion pendant l'attente d'une place, sort aussitôt la demande de sa file.
+  **Après le départ**, une mort est un échec, jamais rejouée.
+- **Les bornes** comptent l'ouverture (`distant.attente_ouverture_s()` : la connexion et
+  `OTO_FUNCTIONS_FERME_ATTENTE_S`, que l'agent respecte) : borne de dernier recours d'une
+  recette-code, échéance de sa place et de celle d'une fonction.
+- **Contre-pression** : la sortie du processus distant n'est lue sur la connexion que si
+  son lecteur suit (au plus 2 × sa limite en mémoire) ; au-delà, TCP fait attendre
+  l'agent, puis le processus. L'agent borne aussi ses connexions ouvertes
+  (`FERME_RECETTES_CONNEXIONS`).
+- **Qui fait foi pour la capacité** : l'agent (`FERME_RECETTES_PLACES`, file FIFO,
+  attente bornée, durée maximale par processus). Les places de `places.py` restent prises
+  côté serveur pour la part équitable par compte ; `OTO_FUNCTIONS_MAX_SIMULTANEES` se
+  règle alors au nombre de places de la ferme.
+- **Mesuré** : un processus en cours tient environ 200 Mo (recette de calcul pur).
 
 ## Ce que le journal garde
 

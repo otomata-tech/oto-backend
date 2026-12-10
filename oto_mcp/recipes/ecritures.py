@@ -156,6 +156,10 @@ def hors_connecteur(outil: str) -> Optional[str]:
         return f"`{outil}` is a platform tool: a recipe only calls connector tools."
     if ns in contrat.NAMESPACES_A_MODELE:
         return f"`{outil}` runs a model: a recipe never calls one."
+    from ..lectures_sensibles import garde
+    non_conserve = garde.refus_recette(outil)
+    if non_conserve:
+        return non_conserve
     if not _est_connecteur(ns):
         return f"`{outil}` is not a connector tool."
     return None

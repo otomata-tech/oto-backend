@@ -26,10 +26,10 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from . import (_abonnement, _acces_agent, _cle_exigee, _limites_du_run,
+from . import (_abonnement, _acces_agent, _cle_exigee, _limites_du_run, _refus_de_depense,
                _lignes_reservables, _modele, _ordre_de_service, _temps_gagne_borne)
 from .. import (db, outils_du_travail, runner_consigne, runner_models, time_saved, tool_alias,
-               tours_au_cout)
+               tours_au_cout, tours_en_jetons)
 from ..db import user_subscriptions
 from ..access import credits as budget
 from ..access import credits_tours as tours
@@ -103,6 +103,11 @@ class JobsInput(BaseModel):
         "waiting for the stored reset."))
     # reserve / meter — le rang du tour dans la tentative (0, 1, 2…).
     turn: Optional[int] = Field(None, ge=0)
+    attempt: Optional[int] = Field(None, ge=1, description=(
+        "reserve / meter: the attempt this turn belongs to, as `claim` served it "
+        "(`attempts`). When given and it is not the job's current attempt, the turn is "
+        "refused (409 `attempt_mismatch`): a report from an earlier attempt is never "
+        "counted under the current one. Unset: the current attempt is assumed."))
     # reserve — le `max_tokens` de l'appel : la seule borne connue avant l'appel.
     max_tokens: Optional[int] = Field(None, ge=1)
     engine: Optional[Literal["farm"]] = Field(None, description=(
@@ -784,6 +789,12 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
                 return None
             if payeur is not None and (
                     bloc := limite_du_jour.refus(job.get("sub"), job["org_id"])) is not None:
+                if limite_du_jour.code(bloc) == limite_du_jour.CODE_LISTE_INCONNUE:
+                    # Ce processus ne sait pas encore qui est bloqué : pas notre clé
+                    # maintenant, mais rien à reprocher au travail — il retourne à la
+                    # file, sans compter la tentative.
+                    db.rendre_a_la_file(job["id"], appelant, _ATTEND_LA_LISTE_DES_BLOCAGES)
+                    return None
                 # LA LIMITE DU JOUR : un admin de l'org a fixé une limite de dépense que
                 # la personne sous le compte de laquelle l'agent tourne (ou l'org entière)
                 # a atteinte. Le travail ne part pas sur notre clé ; la clé de l'org, elle,
@@ -895,12 +906,21 @@ def _postes_du_resultat(r: dict) -> dict:
             "cache_read_input_tokens": r.get("usage_cache_read")}
 
 
-def _tentative_partagee(ctx: ResolvedCtx, job_id: int) -> Optional[dict]:
+def _tentative_partagee(ctx: ResolvedCtx, job_id: int,
+                        tentative: Optional[int]) -> Optional[dict]:
     """La tentative en cours de ce worker, si une clé PARTAGÉE la paie ; None si la clé
-    de l'org la paie. 404 si le travail n'est plus à lui."""
+    de l'org la paie. 404 si le travail n'est plus à lui. `tentative` = celle que le
+    worker dit (`attempt`) : différente de la tentative en cours, 409
+    `attempt_mismatch` — le tour d'une tentative passée ne se compte jamais sous la
+    clé de la suivante (`cle_du_tour`). Absente : la tentative en cours."""
     prise = db.tentative_en_cours(job_id, ctx.sub)
     if prise is None:
         raise AuthzDenied(404, "job_not_found", "job inconnu")
+    if tentative is not None and tentative != prise["attempts"]:
+        raise AuthzDenied(409, "attempt_mismatch",
+                          f"This turn belongs to attempt {tentative}, but the job is at "
+                          f"attempt {prise['attempts']}: a turn of an earlier attempt is "
+                          "not counted under the current one. Stop this attempt.")
     est = prise.get("cle_partagee")
     if not isinstance(est, dict) or est.get("tentative") != prise["attempts"]:
         return None
@@ -910,7 +930,8 @@ def _tentative_partagee(ctx: ResolvedCtx, job_id: int) -> Optional[dict]:
 _REFUS_DU_TOUR = {budget.INSUFFISANT: 402, budget.SANS_BAREME: 422, budget.INDISPONIBLE: 503}
 
 
-def _reserver_un_tour(ctx: ResolvedCtx, job_id: int, tour: int, max_tokens: int) -> dict:
+def _reserver_un_tour(ctx: ResolvedCtx, job_id: int, tour: int, max_tokens: int,
+                      tentative: Optional[int] = None) -> dict:
     """UN appel au modèle, payé par une clé PARTAGÉE, réservé AVANT d'être envoyé : son
     `max_tokens` de sortie, au barème du modèle que nomme sa charge
     (`access/credits_tours.reserver_tour` : le worker n'a pas à le redire). Le worker
@@ -919,27 +940,40 @@ def _reserver_un_tour(ctx: ResolvedCtx, job_id: int, tour: int, max_tokens: int)
 
     - Refusé en `enforce` seulement : `insufficient_credits` (402), `credits_unpriced`
       (422), `spend_ledger_unavailable` (503, rejouable). `report` réserve quand même.
-    - Refusé quel que soit le mode : `daily_spend_limit` (429), la personne sous le
-      compte de laquelle l'agent tourne ou son org a atteint une limite de dépense du
-      jour (`access/limite_du_jour`).
+    - Refusé quel que soit le mode, selon la cause du blocage poussé
+      (`access/limite_du_jour`) : `daily_spend_limit` (429), la personne sous le compte
+      de laquelle l'agent tourne ou son org a atteint une limite de dépense du jour ;
+      `spend_credits_exhausted` (402), les crédits qui paient sont épuisés ;
+      `spend_blocks_unavailable` (503), ce processus n'a encore jamais lu la liste des
+      blocages (à réessayer).
+    - Refusé quel que soit le mode : `attempt_mismatch` (409), la tentative que le
+      worker dit n'est pas celle en cours (`_tentative_partagee`).
     - **Idempotent** : le même tour redemandé rend la même réponse.
-    - Un travail servi par la clé de SON org n'a rien à réserver : `held: false`."""
-    prise = _tentative_partagee(ctx, job_id)
+    - Un travail servi par la clé de SON org n'a rien à réserver : `held: false`.
+    - La réservation garde de quoi écrire le tour au journal d'appels s'il n'est
+      jamais rapporté (`credits_tours.contexte_du_tour`)."""
+    prise = _tentative_partagee(ctx, job_id, tentative)
     if prise is None:
         return {"ok": True, "held": False}
     # Une limite de dépense du jour (fixée par un admin de l'org, appliquée par le
     # commerce) : l'agent compte pour la personne sous le compte de laquelle il tourne
     # (`runner_jobs.sub`), et l'org entière peut être bloquée.
     if (bloc := limite_du_jour.refus(prise["sub"], prise["org_id"])) is not None:
-        raise AuthzDenied(429, "daily_spend_limit", limite_du_jour.message(bloc))
+        raise _refus_de_depense.du_blocage(bloc)
     if tours_au_cout.au_cout(prise.get("model")):
         # Un modèle journalisé AU COÛT ne se réserve pas — son prix n'est connu qu'après —,
         # mais sur la clé de PLATEFORME, l'appel ne part pas au-delà du quota de l'accord.
         _exiger_quota_du_tour(prise)
         return {"ok": True, "held": False}
     try:
-        r = tours.reserver_tour(tours.cle_du_tour(job_id, prise["attempts"], tour), prise["sub"],
-                                 prise["org_id"], max_tokens, prise.get("model"))
+        r = tours.reserver_tour(
+            tours.cle_du_tour(job_id, prise["attempts"], tour), prise["sub"],
+            prise["org_id"], max_tokens, prise.get("model"),
+            tour=tours.contexte_du_tour(
+                org=prise["org_id"], run_id=prise.get("run_id"),
+                key_mode=prise["cle_partagee"].get("mode"),
+                meta={"runner_job_id": int(job_id), "attempt": prise["attempts"],
+                      "turn": int(tour)}))
     except tours.TourRefuse as e:
         raise AuthzDenied(_REFUS_DU_TOUR[e.code], e.code, str(e)) from None
     return {"ok": True, **r}
@@ -965,11 +999,14 @@ def _exiger_quota_du_tour(prise: dict) -> None:
                           _cle_exigee.raison_quota_atteint(depot, atteint))
 
 
-def _regler_un_tour(ctx: ResolvedCtx, job_id: int, tour: int, usage: dict) -> dict:
+def _regler_un_tour(ctx: ResolvedCtx, job_id: int, tour: int, usage: dict,
+                    tentative: Optional[int] = None) -> dict:
     """L'usage d'UN appel au modèle, payé par une clé PARTAGÉE, réglé au budget d'unités
     — AVANT que le worker continue (18/10/2026) : ses quatre comptes de jetons, chacun
-    sous sa ligne du barème (`access/credits_tours.regler_tour`). L'entrée et le cache, qui
-    ne se réservent pas, se règlent au-delà de la réservation (`exceeded`).
+    sous sa ligne du barème (`access/credits_tours.regler_tour`), après les avoir écrits
+    au journal d'appels (`_journaliser_en_jetons`, quel que soit le mode). L'entrée et
+    le cache, qui ne se réservent pas, se règlent au-delà de la réservation
+    (`exceeded`).
 
     - **Refusé** (422) quand l'entrée ou la sortie n'est pas déclarée : rien ne se
       règle, et le worker s'arrête. Le cache non déclaré se lit zéro, et le règlement
@@ -978,7 +1015,10 @@ def _regler_un_tour(ctx: ResolvedCtx, job_id: int, tour: int, usage: dict) -> di
       reçu la réponse) ne se règle pas deux fois — `duplicate: true`.
     - Un registre qu'on ne peut écrire refuse en `enforce` (503, le worker s'arrête) ;
       `report` le journalise et rend `metered: false`.
-    - Un travail servi par la clé de SON org n'a rien à régler : `metered: false`."""
+    - Un travail servi par la clé de SON org n'a rien à régler : `metered: false`.
+    - **Refusé** (409 `attempt_mismatch`) quand la tentative que le worker dit n'est pas
+      celle en cours : le tour n'est pas compté sous une clé qui n'est pas la sienne.
+      Sans tentative dite, la tentative en cours."""
     postes = _postes_du_resultat(usage)
     if postes["input_tokens"] is None or postes["output_tokens"] is None:
         raise AuthzDenied(422, "usage_unmeasured",
@@ -989,12 +1029,13 @@ def _regler_un_tour(ctx: ResolvedCtx, job_id: int, tour: int, usage: dict) -> di
         raise AuthzDenied(422, "usage_unmeasured",
                           "un compte de jetons est un entier positif ou nul.")
     cache_non_declare = any(v is None for v in postes.values())
-    prise = _tentative_partagee(ctx, job_id)
+    prise = _tentative_partagee(ctx, job_id, tentative)
     if prise is None:
         return {"ok": True, "metered": False}
     est = prise["cle_partagee"]
     if tours_au_cout.au_cout(prise.get("model")):
         return _journaliser_un_tour(job_id, tour, usage, postes, prise)
+    _journaliser_en_jetons(job_id, tour, usage, postes, prise, cache_non_declare)
     try:
         r = tours.regler_tour(
             tours.cle_du_tour(job_id, prise["attempts"], tour), prise["sub"], prise["org_id"],
@@ -1016,6 +1057,36 @@ def _regler_un_tour(ctx: ResolvedCtx, job_id: int, tour: int, usage: dict) -> di
         return {"ok": True, "metered": False}
     return {"ok": True, "metered": True, "amount": r["amount"], "exceeded": r["exceeded"],
             "duplicate": not r["settled"]}
+
+
+def _journaliser_en_jetons(job_id: int, tour: int, usage: dict, postes: dict, prise: dict,
+                           cache_non_declare: bool) -> None:
+    """Le tour au journal d'appels, EN JETONS (`tours_en_jetons.compter_tour`), AVANT le
+    budget d'unités : c'est là qu'il se compte, quel que soit le mode du budget.
+
+    - **Le modèle qui fait foi est celui du travail** (`prise["model"]`), comme pour un
+      tour au coût (`_journaliser_un_tour`) : jamais celui que le worker DÉCLARE, qui
+      pourrait en nommer un moins cher. Ce qu'il déclare est gardé à part
+      (`args.servi`) ; un modèle déclaré autre que celui du travail (à la date de
+      version près) est signalé (`tours_en_jetons.signaler_modele_divergent`).
+
+    - **Idempotent** : un rapport rejoué porte la même clé (`cle_du_tour`, la tentative
+      en cours) et n'écrit pas le tour deux fois.
+    - **Ne coupe jamais le tour** : l'appel a eu lieu ; une ligne qu'on ne peut écrire
+      est signalée (suivi d'erreurs, compteur), dans tous les modes."""
+    uid = tours.cle_du_tour(job_id, prise["attempts"], tour)
+    servi = usage.get("model")
+    servi = servi.strip() if isinstance(servi, str) and servi.strip() else None
+    meta = {"runner_job_id": int(job_id), "attempt": prise["attempts"], "turn": int(tour),
+            **({"servi": servi} if servi else {}),
+            **({"cache_non_declare": True} if cache_non_declare else {})}
+    tours_en_jetons.signaler_modele_divergent(
+        uid, servi=servi, attendu=prise.get("model"), org=prise["org_id"],
+        key_mode=prise["cle_partagee"].get("mode"), meta=meta)
+    tours_en_jetons.compter_tour(
+        uid, model=prise.get("model"), sub=prise["sub"], org=prise["org_id"],
+        run_id=prise.get("run_id"), tokens=postes,
+        key_mode=prise["cle_partagee"].get("mode"), meta=meta)
 
 
 def _journaliser_un_tour(job_id: int, tour: int, usage: dict, postes: dict,
@@ -1287,8 +1358,16 @@ _PORTEE_DU_JOUR = {"member": f"celle de {_PERSONNE_DU_TRAVAIL}",
 
 
 def _limite_du_jour(job: dict, bloc: dict) -> str:
-    """La raison d'un travail arrêté par une limite de dépense du jour."""
+    """La raison d'un travail arrêté par un blocage de dépense, selon sa cause : une
+    limite de dépense du jour, ou les crédits épuisés."""
     fin = bloc["until"].strftime("%Y-%m-%d %H:%M UTC")
+    if limite_du_jour.code(bloc) == limite_du_jour.CODE_CREDITS:
+        suite = (_SUITE_RECURRENT if _agent_a_horloge(job)
+                 else "relance ce travail une fois les crédits rechargés.")
+        return (f"{limite_du_jour.CODE_CREDITS} : crédits épuisés "
+                f"({_PORTEE_DU_JOUR.get(bloc['scope'], 'une portée')}), jusqu'à {fin} au "
+                f"plus tard. Travail non exécuté sur la clé partagée. Un admin peut "
+                f"recharger les crédits ; sinon {suite}")
     suite = (_SUITE_RECURRENT if _agent_a_horloge(job)
              else f"relance ce travail après {fin}.")
     return (f"{limite_du_jour.CODE} : limite de dépense du jour atteinte "
@@ -1296,6 +1375,10 @@ def _limite_du_jour(job: dict, bloc: dict) -> str:
             f"l'org, jusqu'à {fin}. Travail non exécuté sur la clé partagée. Un admin peut "
             f"relever la limite (Réglages → Usage) ; sinon {suite}")
 
+
+_ATTEND_LA_LISTE_DES_BLOCAGES = (
+    "en attente de la liste des blocages de dépense, pas encore lue par ce serveur : la "
+    "clé partagée n'est servie qu'une fois sue la limite du jour.")
 
 _ATTEND_UN_WORKER_QUI_MESURE = (
     "en attente d'un worker qui mesure chaque appel au modèle : la clé partagée n'est "
@@ -1442,7 +1525,7 @@ def _produire_pour_une_campagne(org_id: Optional[int], bail_s: int) -> Optional[
                      # Le modèle déclaré par le passage, et la famille qui route le
                      # travail. Une flotte sans modèle — ou d'un modèle hors
                      # catalogue — n'envoie rien : n'importe quel worker la sert.
-                     **runner_models.charge(f.get("model")),
+                     **runner_models.charge(f.get("model"), f.get("effort")),
                      "input": message,
                      "label": f"flotte {f.get('namespace')} — {f['procedure']}"},
             fleet_id=f["id"], sub=f["sub"], seulement_si_servable=True)
@@ -1915,13 +1998,13 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
         if inp.job_id is None or inp.turn is None or inp.max_tokens is None:
             raise AuthzDenied(400, "missing_fields",
                               "reserve exige `job_id`, `turn` et `max_tokens`")
-        return _reserver_un_tour(ctx, inp.job_id, inp.turn, inp.max_tokens)
+        return _reserver_un_tour(ctx, inp.job_id, inp.turn, inp.max_tokens, inp.attempt)
 
     if inp.op == "meter":
         if inp.job_id is None or inp.turn is None or not inp.result:
             raise AuthzDenied(400, "missing_fields",
                               "meter exige `job_id`, `turn` et `result` (l'usage du tour)")
-        return _regler_un_tour(ctx, inp.job_id, inp.turn, inp.result)
+        return _regler_un_tour(ctx, inp.job_id, inp.turn, inp.result, inp.attempt)
 
     if inp.op == "forfait":
         return _trancher_le_forfait(ctx, inp)
@@ -1998,6 +2081,20 @@ CAPABILITIES += [
                           "l'org a atteint une limite de dépense du jour "
                           "(`access/limite_du_jour`) : l'appel n'est pas envoyé, le worker "
                           "s'arrête (4xx, non rejoué)"),
+            DeclaredError(402, "spend_credits_exhausted",
+                          "`reserve` d'un tour sur une clé refacturée quand un blocage "
+                          "pour crédits épuisés vise la personne sous le compte de "
+                          "laquelle l'agent tourne ou l'org (`access/limite_du_jour`) : "
+                          "l'appel n'est pas envoyé, le worker s'arrête (4xx, non rejoué)"),
+            DeclaredError(503, "spend_blocks_unavailable",
+                          "`reserve` d'un tour sur une clé refacturée quand ce processus "
+                          "n'a encore jamais lu la liste des blocages de dépense depuis "
+                          "son démarrage (`access/limite_du_jour`) : l'appel n'est pas "
+                          "envoyé, à réessayer"),
+            DeclaredError(409, "attempt_mismatch",
+                          "`reserve` ou `meter` dont `attempt` n'est pas la tentative en "
+                          "cours du travail (un rapport d'une tentative passée) : le tour "
+                          "n'est ni réservé ni compté, l'exécutant s'arrête"),
             DeclaredError(409, "fleet_not_serving",
                           "`enqueue fleet_id=` désignant une automatisation ni armée ni en "
                           "cours (`draft`, `stopping`, `stopped`…) : l'exécution "

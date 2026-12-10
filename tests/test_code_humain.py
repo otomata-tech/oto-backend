@@ -43,6 +43,7 @@ def test_une_recette_declarative_reste_ouverte_a_un_agent(agent_heberge):
 def test_hors_jeton_de_delegation_rien_ne_change(monkeypatch):
     monkeypatch.setattr(F, "run_in_threadpool", _rendu_direct)
     monkeypatch.setattr(F, "_dispatch", lambda ctx, inp: {"vu": inp.op})
+    monkeypatch.setattr(F, "_fonction", lambda ctx, inp: {})
     assert asyncio.run(F._function(CTX, F.FunctionInput(op="test", slug="f",
                                                         version=1))) == {"vu": "test"}
 

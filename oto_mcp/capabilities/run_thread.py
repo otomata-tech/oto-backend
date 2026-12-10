@@ -77,6 +77,45 @@ def _head_or_404(ctx: ResolvedCtx, run_id: str) -> dict:
     return head
 
 
+def _refuser_lecture_sensible(role: Optional[str], content: Optional[dict]) -> None:
+    """Le fil garde les résultats d'outils des jours durant : celui d'un outil marqué
+    LECTURE SENSIBLE (#2029) n'y entre jamais. Un agent hébergé ne peut déjà pas l'appeler
+    (`lectures_sensibles/garde.py`, refus au jeton de délégation) ; cette exclusion tient
+    même si ce refus manquait. Un tour d'outils porte ses appels sous `tool_calls`
+    (`{name, ok}`, la projection neutre du runner) : un appel RÉUSSI d'un outil marqué
+    refuse le tour entier."""
+    from ..lectures_sensibles import marque
+    if role != "tool" or not isinstance(content, dict):
+        return
+    for appel in content.get("tool_calls") or ():
+        if isinstance(appel, dict) and appel.get("ok") is not False \
+                and marque.est_reservee(appel.get("name")):
+            raise AuthzDenied(
+                422, "sensitive_read_not_kept",
+                f"`{appel.get('name')}` is a sensitive read: its result is never kept in "
+                f"a run's thread.")
+
+
+#: Combien de tours assistant on relit pour retrouver l'appel d'un résultat d'outil : un
+#: CLI peut rendre un tour d'appels en plusieurs messages.
+_TOURS_RELUS = 20
+
+
+def _sans_conservation(run_id: str, provider_raw: Optional[dict]) -> Optional[dict]:
+    """Le segment provider d'un tour, sans le résultat d'un outil SERVI SANS CONSERVATION
+    (`lectures_sensibles.garde.sans_conservation`) : l'appel reste au fil (nom, succès),
+    son résultat devient un marqueur, échec compris. Jugé sur le segment lui-même, quel
+    que soit le rôle du tour et ce que dit sa projection : tout résultat d'outil qu'il
+    porte est rapporté à son appel, lu dans le segment et dans les tours assistant qui
+    précèdent (la cible d'un `oto_call` dépliée) ; introuvable, il ne se garde pas."""
+    from ..lectures_sensibles import garde, resultats
+    if provider_raw is None or not resultats.a_des_resultats(provider_raw):
+        return provider_raw
+    appels = [provider_raw, *db.derniers_bruts(run_id, "assistant", _TOURS_RELUS)]
+    return resultats.retirer_de(provider_raw, appels, garde.sans_conservation,
+                                inconnus=True, prefixes=garde.prefixes_d_outils())
+
+
 def _thread(ctx: ResolvedCtx, inp: ThreadInput) -> dict:
     head = _head_or_404(ctx, inp.run_id)
     # Vue bornée (oto#270) : un run d'une autre org n'existe pas ici — même 404 que
@@ -101,7 +140,9 @@ def _thread(ctx: ResolvedCtx, inp: ThreadInput) -> dict:
                 400, "message_too_large",
                 f"tour de {taille} caractères pour un plafond de {_MAX_MESSAGE_CHARS} — "
                 "tronque le résultat d'outil À LA SOURCE, le fil n'est pas un déversoir")
-        res = db.append_run_message(inp.run_id, inp.role, inp.content, inp.provider_raw)
+        _refuser_lecture_sensible(inp.role, inp.content)
+        brut = _sans_conservation(inp.run_id, inp.provider_raw)
+        res = db.append_run_message(inp.run_id, inp.role, inp.content, brut)
         return {"run_id": inp.run_id, "seq": res["seq"]}
 
     # read —
@@ -308,6 +349,9 @@ CAPABILITIES += [
         Output=ThreadOut,
         authz=ORG_MEMBER,
         mcp="oto_run_thread",
+        errors=(DeclaredError(422, "sensitive_read_not_kept",
+                              "un tour d'outils porte le résultat d'un outil marqué "
+                              "lecture sensible, que le fil ne garde jamais"),),
         rest=RestBinding(verb="POST", path="/api/me/runs/thread"),
         description=(
             "The THREAD of a hosted run — its execution state, not its journal. "

@@ -66,6 +66,33 @@ def test_tire_les_requis_par_nom_dans_le_projet_et_le_chemin_de_l_instance(tmp_p
     assert entetes["X-auth-token"] == "cle-api" and delai == lanceur.DELAI_S
 
 
+def test_une_instance_sans_ferme_ne_tire_pas_son_jeton(tmp_path):
+    assert "OTO_FERME_TOKEN" not in env_secrets.secrets_requis()
+    env, noms = lanceur.preparer(_env(tmp_path), _gestionnaire(_tous_requis(), []))
+    assert "OTO_FERME_TOKEN" not in noms and "OTO_FERME_TOKEN" not in env
+
+
+def test_une_instance_avec_ferme_tire_son_jeton_sans_le_declarer(tmp_path):
+    """L'instance qui a sa ferme ne change rien à sa déclaration : `OTO_FERME_URL` posée,
+    le jeton est tiré comme quand il était requis."""
+    valeurs = {**_tous_requis(), "OTO_FERME_TOKEN": "jeton\n"}
+    env, noms = lanceur.preparer(_env(tmp_path, OTO_FERME_URL="http://ferme.exemple.test"),
+                                 _gestionnaire(valeurs, []))
+    assert "OTO_FERME_TOKEN" in noms and env["OTO_FERME_TOKEN"] == "jeton"
+
+
+def test_une_ferme_posee_sans_son_jeton_refuse_le_demarrage(tmp_path):
+    with pytest.raises(lanceur.Refus, match="OTO_FERME_TOKEN"):
+        lanceur.preparer(_env(tmp_path, OTO_FERME_URL="http://ferme.exemple.test"),
+                         _gestionnaire(_tous_requis(), []))
+
+
+def test_le_jeton_de_la_ferme_ne_se_declare_pas(tmp_path):
+    with pytest.raises(lanceur.Refus, match="tiré dès que OTO_FERME_URL est posée"):
+        lanceur.preparer(_env(tmp_path, OTO_SECRETS_OPTIONNELS="OTO_FERME_TOKEN"),
+                         _gestionnaire({}, []))
+
+
 def test_un_facultatif_declare_est_tire(tmp_path):
     valeurs = {**_tous_requis(), "MISTRAL_API_KEY": "m"}
     env, noms = lanceur.preparer(_env(tmp_path, OTO_SECRETS_OPTIONNELS="MISTRAL_API_KEY"),
@@ -81,8 +108,8 @@ def test_un_secret_introuvable_refuse_en_le_nommant(tmp_path):
 
 
 def test_un_facultatif_declare_mais_absent_refuse(tmp_path):
-    with pytest.raises(lanceur.Refus, match="MOLLIE_API_KEY introuvable"):
-        lanceur.preparer(_env(tmp_path, OTO_SECRETS_OPTIONNELS="MOLLIE_API_KEY"),
+    with pytest.raises(lanceur.Refus, match="MISTRAL_API_KEY introuvable"):
+        lanceur.preparer(_env(tmp_path, OTO_SECRETS_OPTIONNELS="MISTRAL_API_KEY"),
                          _gestionnaire(_tous_requis(), []))
 
 
@@ -110,8 +137,8 @@ def test_les_facultatifs_doivent_etre_declares_meme_vides(tmp_path):
 
 
 def test_un_secret_venu_du_env_refuse(tmp_path):
-    with pytest.raises(lanceur.Refus, match="déjà dans l'environnement.*MOLLIE_API_KEY"):
-        lanceur.preparer(_env(tmp_path, MOLLIE_API_KEY="x"), _gestionnaire({}, []))
+    with pytest.raises(lanceur.Refus, match="déjà dans l'environnement.*MISTRAL_API_KEY"):
+        lanceur.preparer(_env(tmp_path, MISTRAL_API_KEY="x"), _gestionnaire({}, []))
 
 
 @pytest.mark.parametrize("retire", ["OTO_SECRETS_REGION", "OTO_SECRETS_PROJET",

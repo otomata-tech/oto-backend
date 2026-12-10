@@ -26,6 +26,7 @@ from ..datastore.errors import est_un_nom_de_tableau
 from .datastore.common import refus_nom_de_tableau
 from ._authz import SUB_ONLY, refus_hors_vue
 from . import _liens_prives, _portee, _publication
+from ._bornes_projet import ICON_MAX, NAME_MAX, icone_valide, nom_valide
 from ._dossier import FOLDER_MAX, dossier_valide
 from ._types import AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding
 from .registry import CAPABILITIES
@@ -37,7 +38,8 @@ RTYPE = "project"
 
 # « doc » RETIRÉ (lot 3 chantier 0.4) : relier des pages = les
 # backlinks `[[…]]` (Ship 4), pas un pointeur manuel affiché en groupe de rail.
-_LINK_TYPES = ("tableau", "procedure", "connecteur")
+# « recette » (27/11/2026) : une recette de l'org, désignée par son SLUG.
+_LINK_TYPES = ("tableau", "procedure", "connecteur", "recette")
 
 
 
@@ -61,9 +63,13 @@ class ProjectInput(BaseModel):
         "OMIT it on op=runs and you get YOUR OWN still-open runs instead, across every "
         "org, each with its `run_id` — that is how you find a run whose id you lost."))
     stale_days: Optional[int] = None   # lint : seuil « pas retouché depuis » (défaut 90)
-    name: Optional[str] = None
+    name: Optional[str] = Field(default=None, description=(
+        f"create / update / copy: the project's name (≤ {NAME_MAX} characters once "
+        "trimmed)."))
     icon: Optional[str] = Field(default=None, description=(
-        "update: emoji shown in lists and headers. `\"\"` clears it."))
+        f"update: emoji (or short icon name) shown in lists and headers "
+        f"(≤ {ICON_MAX} code points). "
+        "`\"\"` clears it."))
     folder: Optional[str] = Field(default=None, description=(
         "update: the folder the project is shown under in lists — a free label "
         f"(≤ {FOLDER_MAX} characters), shared by every project that carries the "
@@ -105,7 +111,7 @@ class ProjectInput(BaseModel):
             "with oto_resource op=transfer resource_type=project."))
     owner_id: Optional[str] = None   # org.id si owner_type='org' ; group.id si 'group' ; ignoré sinon
     # link / unlink : un pointeur typé vers une entité regroupée par le projet.
-    target_type: Optional[Literal["tableau", "procedure", "connecteur"]] = None
+    target_type: Optional[Literal["tableau", "procedure", "connecteur", "recette"]] = None
     # Opt-ins d'op=get, cumulables : 'spine' (l'arbre des pages, Ship 2 lot 3, +
     # drill/bornage ci-dessous) · 'procedures' (le CORPS des procédures liées, #313).
     # Opt-ins d'op=list, cumulables : 'links' (les liens de chaque projet, ceux d'op=get
@@ -825,6 +831,8 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
 
     if inp.op == "create":
         _require(inp.name and inp.name.strip(), "missing_name", "`name` requis.")
+        nom_valide(inp.name)
+        icone_valide(inp.icon)
         # `context_org` = l'org de CONTEXTE d'un projet PERSO (owner='user') : sépare la
         # propriété (la personne) du contexte de travail (ADR 0030 amendé). NULL pour un
         # projet non-perso (org/group/platform), dont le contexte se dérive de l'owner.
@@ -1182,6 +1190,8 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
         # Avant toute écriture, comme les refus au-dessus : le périmètre d'URL plus bas
         # s'écrit seul, et « rien n'a été modifié » doit rester vrai.
         folder = dossier_valide(inp.folder)
+        nom = nom_valide(inp.name)
+        icone = icone_valide(inp.icon)
         _rang_valide(inp.position, inp.clear_position)
         # Ranger la sidebar n'est pas modifier le projet : le rang seul ne s'inscrit pas
         # au fil d'activité (un glisser en écrirait une ligne à chaque fois). « Seul » se
@@ -1209,9 +1219,9 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
                                   f"`excluded_url_prefixes` : {e.message}")
             db.set_project_excluded_url_prefixes(int(inp.project_id), prefixes)
         db.update_project(int(inp.project_id),
-                          name=(inp.name.strip() if inp.name else None),
+                          name=(nom if inp.name else None),
                           brief_md=inp.brief_md, is_template=inp.is_template,
-                          icon=inp.icon, folder=folder, position=inp.position,
+                          icon=icone, folder=folder, position=inp.position,
                           clear_position=bool(inp.clear_position))
         if not rang_seul:
             db.log_project_activity(int(inp.project_id), sub, "project.update", inp.name or None)
@@ -1231,6 +1241,7 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
         # copier un MODÈLE pour l'équipe — se dit maintenant : `owner_type='org'`.
         _require(ownership.can_access(sub, RTYPE, rid, "read"), "forbidden", "Accès refusé.", 403)
         _require(inp.name and inp.name.strip(), "missing_name", "`name` (cible) requis.")
+        nom_valide(inp.name)
         _require(ctx.org_id is not None, "no_active_org", "Aucune org active.", 400)
         if inp.owner_type == "org":
             _require(inp.owner_id, "missing_owner",
@@ -1320,6 +1331,23 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
             if est_un_nom_de_tableau(target_ref):
                 raise refus_nom_de_tableau(target_ref)
             session_org.noter_forme_tableau(session_org.REF_NUMBER)
+        elif inp.target_type == "recette":
+            # Une recette se désigne par son SLUG (unique chez son propriétaire) : celle
+            # d'une ORG de la portée du projet (`db.recettes_dans_la_portee`, la règle de
+            # la lecture), et le lieur doit être membre de cette org — on ne range pas dans
+            # un projet le code d'une org dont on n'est pas. Même refus 404 pour « n'existe
+            # pas » et « existe ailleurs ». L'unlink garde la réf brute (lien d'avant).
+            target_ref = str(target_ref).strip()
+            if inp.op == "link":
+                trouvee = db.recettes_dans_la_portee(int(inp.project_id), [target_ref]).get(target_ref)
+                if trouvee is None or not roles.is_org_member(sub, trouvee["org_id"]):
+                    # Levé ici, littéral : le refus déclaré se lit sur son chemin
+                    # (`tests/test_capability_declared_errors.py`).
+                    raise AuthzDenied(
+                        404, "unknown_recipe",
+                        f"Aucune recette « {target_ref} » dans l'org du projet. Passe son "
+                        "`slug` tel que `oto_recipe op=list` le rend (les recettes de la "
+                        "plateforme ne se lient pas).")
         elif inp.target_type == "connecteur":
             # L'identité est la clé du BINDING (#57). Fin du doublon : on la sort de
             # config.identity_id vers `identity_ref`. `identity_ref` explicite (front B4 /
@@ -1787,8 +1815,8 @@ class ProjectRead(BaseModel):
     archived_at: Optional[str] = None            # non-null ⟹ projet archivé
     # Droit d'écriture de l'APPELANT sur ce projet (cf. docstring).
     can_write: bool
-    # Liens typés (tableau | procedure | connecteur) enrichis à la lecture :
-    # `datastore` + `datastore_id` (tableau) / `title` (procédure) résolus, et
+    # Liens typés (tableau | procedure | connecteur | recette) enrichis à la lecture :
+    # `datastore` + `datastore_id` (tableau) / `title` (procédure, recette) résolus, et
     # `cross_project: true` quand la même cible est liée par un AUTRE projet — la
     # toucher retombe ailleurs. ⚠️ `datastore` est un LIBELLÉ, `datastore_id` l'ADRESSE :
     # `target_ref` est tantôt l'un tantôt l'autre (#117), `datastore_id` porte toujours
@@ -1909,9 +1937,10 @@ CAPABILITIES += [
             "unarchive (puts an archived project back; `was_archived_at` echoes what it "
             "undid; find archived ones with op=list `archived=true`) / link & unlink "
             "(attach an entity: "
-            "target_type tableau|procedure|connecteur + target_ref = its id (a tableau by its "
+            "target_type tableau|procedure|connecteur|recette + target_ref = its id (a tableau by its "
             "NUMBER only — a table name is refused, `datastore_by_name`) or a procedure's "
-            "slug, "
+            "slug, a recette by its SLUG (a recipe of the project's org, `oto_recipe "
+            "op=list`; `unknown_recipe` otherwise), "
             "optional label + optional "
             "role = why this entity belongs to the project + optional config = the entity's "
             "PRE-MADE per-project override; for a connecteur: {identity_id?, instructions_md?} "
@@ -2011,10 +2040,25 @@ CAPABILITIES += [
                               "procédure liée, sans `confirm=true` — rien n'a été "
                               "archivé ; `details.unreachable` dit ce qui l'aurait été"),
                 _publication.REFUS_HORS_ORG,
+                DeclaredError(400, "name_too_long",
+                              f"op=create, update ou copy avec un `name` de plus de "
+                              f"{NAME_MAX} caractères une fois rogné — rien n'a été "
+                              "modifié"),
+                DeclaredError(400, "name_empty",
+                              "op=update avec un `name` fait seulement d'espaces — "
+                              "rien n'a été modifié"),
+                DeclaredError(400, "icon_too_long",
+                              f"op=create ou update avec une `icon` de plus de "
+                              f"{ICON_MAX} points de code — un emoji ou un nom d'icône court ; "
+                              "rien n'a été modifié"),
                 DeclaredError(400, "datastore_by_name",
                               "op=link ou op=unlink d'un tableau désigné par son NOM "
                               "(refusé depuis le 08/11/2026) : `target_ref` est son "
-                              "numéro — rien n'a été modifié")),
+                              "numéro — rien n'a été modifié"),
+                DeclaredError(404, "unknown_recipe",
+                              "op=link d'une recette absente de l'org du projet (ou d'une "
+                              "org dont l'appelant n'est pas membre) : `target_ref` est le "
+                              "slug d'une recette de cette org — rien n'a été lié")),
         mcp="oto_project",
         rest=RestBinding("POST", "/api/me/projects"),
     ),

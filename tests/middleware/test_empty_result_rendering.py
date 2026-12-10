@@ -402,3 +402,108 @@ def test_le_comptage_se_juge_sur_l_outil_VISE(nom, args, attendu):
 
     from oto_mcp.middleware.empty_result import _comptage_demande
     assert _comptage_demande(SimpleNamespace(name=nom, arguments=args)) is attendu
+
+
+# --- Signal 1471 : une plage lue vide rend `{rows: [], count: 0}` -----------
+
+def _sheets_spreadsheet():
+    def sheets_spreadsheet(op: str = "metadata") -> dict:
+        return {"rows": [], "count": 0}
+    return sheets_spreadsheet
+
+
+def test_une_plage_lue_vide_rend_la_structure_pas_la_phrase():
+    """RED avant le correctif : une plage vide sortait en phrase de recherche vide,
+    là où toute autre plage rend `{rows, count}`."""
+    texte, structure = _servir_avec(
+        _banc(_sheets_spreadsheet(), nom="sheets_spreadsheet"),
+        "sheets_spreadsheet", {"op": "read"})
+    assert texte.replace(" ", "") == '{"rows":[],"count":0}'
+    assert structure == {"rows": [], "count": 0}
+
+
+def test_un_autre_op_du_meme_outil_garde_le_rendu_du_vide():
+    texte, _ = _servir_avec(
+        _banc(_sheets_spreadsheet(), nom="sheets_spreadsheet"),
+        "sheets_spreadsheet", {})
+    assert texte == redaction.empty_message("sheets_spreadsheet")
+
+
+@pytest.mark.parametrize("nom,args,attendu", [
+    ("sheets_spreadsheet", {"op": "read"}, True),
+    ("sheets_spreadsheet", {"op": "write"}, False),
+    ("sheets_spreadsheet", {}, False),
+    ("fr_search", {"op": "read"}, False),
+    ("oto_call", {"name": "sheets_spreadsheet", "arguments": {"op": "read"}}, True),
+])
+def test_la_lecture_se_juge_sur_l_outil_VISE(nom, args, attendu):
+    from types import SimpleNamespace
+
+    from oto_mcp.middleware.empty_result import _lecture_structuree
+    assert _lecture_structuree(SimpleNamespace(name=nom, arguments=args)) is attendu
+
+
+# --- Le constat des orphelins sain (`total: 0`) rend son détail ---------------
+
+_CONSTAT_SAIN = {"catalogue": 3, "tables": [{"table": "connector_credentials",
+                 "connecteurs": [{"connecteur": "ancien", "lignes": 2, "renomme_en": "neuf"}]}],
+                 "total": 0, "total_renommes": 2}
+
+
+def _oto_admin_monitoring():
+    def oto_admin_monitoring(op: str = "summary") -> dict:
+        return dict(_CONSTAT_SAIN)
+    return oto_admin_monitoring
+
+
+def test_le_constat_sain_des_orphelins_rend_son_detail_et_ses_renommes():
+    """RED avant le correctif : `total: 0` le rendait en phrase de recherche vide, qui
+    effaçait le détail par table et `total_renommes`."""
+    texte, structure = _servir_avec(
+        _banc(_oto_admin_monitoring(), nom="oto_admin_monitoring"),
+        "oto_admin_monitoring", {"op": "connecteurs_orphelins"})
+    assert structure == _CONSTAT_SAIN
+    assert '"total_renommes"' in texte
+
+
+def test_un_autre_op_du_monitoring_garde_le_rendu_du_vide():
+    texte, _ = _servir_avec(
+        _banc(_oto_admin_monitoring(), nom="oto_admin_monitoring"),
+        "oto_admin_monitoring", {"op": "summary"})
+    assert texte == redaction.empty_message("oto_admin_monitoring")
+
+
+@pytest.mark.parametrize("nom,args,attendu", [
+    ("oto_admin_monitoring", {"op": "connecteurs_orphelins"}, True),
+    ("oto_admin_monitoring", {"op": "calls"}, False),
+    ("oto_admin_signal", {"op": "connecteurs_orphelins"}, False),
+])
+def test_le_constat_se_juge_sur_l_outil_et_l_op(nom, args, attendu):
+    from types import SimpleNamespace
+
+    from oto_mcp.middleware.empty_result import _lecture_structuree
+    assert _lecture_structuree(SimpleNamespace(name=nom, arguments=args)) is attendu
+
+
+def test_le_resultat_d_une_fonction_sans_fichier_garde_sa_structure():
+    """`oto_function op=run` answers `{function, version, result, warnings, files, log,
+    duration_ms}`. A function that writes no file sends `files: []` — a recognised empty
+    collection — beside its populated `result`: that whole answer was rendered as
+    "Aucun résultat pour cette recherche." The populated `result` contradicts it."""
+    reponse = {"function": "f", "version": 2, "result": {"occurrence_id": "abc"},
+               "warnings": [], "files": [], "log": "", "duration_ms": 12}
+    texte, structure = _servir(_banc(_outil_vide(reponse), nom="oto_function"),
+                               nom="oto_function")
+    assert redaction.is_empty_payload(reponse) is False
+    assert "occurrence_id" in texte
+    assert structure == reponse
+    # A scalar value is a value too (a function may return 0).
+    assert redaction.is_empty_payload({**reponse, "result": 0}) is False
+
+
+def test_une_fonction_qui_ne_rend_rien_et_n_ecrit_rien_reste_vide():
+    """Counter-case, unchanged: `result: None` and `files: []` — the function returned
+    nothing and wrote nothing, so the "no result" sentence is still the truthful answer."""
+    reponse = {"function": "f", "version": 2, "result": None, "warnings": [],
+               "files": [], "log": "", "duration_ms": 12}
+    assert redaction.is_empty_payload(reponse) is True

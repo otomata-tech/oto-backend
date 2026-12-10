@@ -146,6 +146,24 @@ def test_a_project_file_keeps_the_source_name(monkeypatch):
     assert len(out["source"]["sha256"]) == 64
 
 
+@pytest.mark.parametrize("nom, indique", [("download", True), ("deck.svg", False)])
+def test_a_project_file_refused_for_a_name_without_extension_says_to_pass_filename(
+        monkeypatch, nom, indique):
+    """Une URL sans extension donne un nom sans extension : le 415 dit de passer
+    `filename`. Un nom qui a une extension (refusée) ne le dit pas."""
+    monkeypatch.setattr(upload_tokens, "check_target_access", lambda sub, t: None)
+    monkeypatch.setattr(file_source, "resolve", lambda *a, **k: _rf(
+        data=b"%PDF-1.7\n", name=nom, mime="application/pdf"))
+    from oto_mcp import db
+    monkeypatch.setattr(db, "add_project_file", lambda *a, **k: pytest.fail("rien n'est rangé"))
+    with pytest.raises(AuthzDenied) as e:
+        up._import(_ctx(), up.ImportInput(
+            source={"kind": "url", "url": f"https://x/{nom}"}, target="project_file",
+            project_id=3))
+    assert (e.value.status, e.value.code) == (415, "file_type")
+    assert ("pass `filename`" in str(e.value.message)) is indique
+
+
 def test_a_project_file_receipt_gives_the_id_of_the_file_it_created(monkeypatch):
     """oto-backend#1301 : l'accusé ne rendait que `filename` et `bytes` — l'appelant
     devait relister le projet pour retrouver le fichier qu'il venait de créer. Il rend
@@ -250,3 +268,95 @@ def test_an_inline_file_beyond_the_bound_is_refused_with_the_seam_contract(monke
             source={"kind": "content", "filename": "a.bin", "base64": trop},
             target="project_file", project_id=3))
     assert e.value.code == "source_unreadable"
+
+
+# ── target="image": the server fetches an image and keeps it ─────────────────────
+
+_JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+def _image_store(monkeypatch):
+    from oto_mcp import media_store
+    ecrit = {}
+
+    def upload(prefix, owner, data, ct):
+        ecrit.update(prefix=prefix, owner=owner, data=data)
+        return f"https://media.example/{prefix}/{owner}/h.jpg"
+    monkeypatch.setattr(media_store, "upload_image", upload)
+    return ecrit
+
+
+def test_an_image_link_is_kept_and_its_public_url_returned(monkeypatch):
+    """A run with no shell can't PUT to `oto_upload_url target=image`: the server
+    fetches the image itself and writes it where that PUT would have."""
+    ecrit = _image_store(monkeypatch)
+    vu = {}
+
+    def resolve(source, **kw):
+        vu.update(kw)
+        return _rf(data=_JPEG, name="cover.jpg", mime="image/jpeg")
+    monkeypatch.setattr(file_source, "resolve", resolve)
+    monkeypatch.setattr(upload_tokens, "check_target_access",
+                        lambda *a: pytest.fail("an image has no target to authorise"))
+    out = up._import(_ctx(), up.ImportInput(
+        source={"kind": "url", "url": "https://cdn.example/cover.jpg?sig=1"},
+        target="image"))
+    assert ecrit == {"prefix": "images", "owner": "sub-import", "data": _JPEG}
+    assert out["ok"] and out["kind"] == "image" and out["bytes"] == len(_JPEG)
+    assert out["url"] == "https://media.example/images/sub-import/h.jpg"
+    assert out["source"]["url"] == "https://cdn.example/cover.jpg"
+    assert vu["follow_redirects"] is True
+    up.ImportOutput(**out)  # the declared receipt holds it
+
+
+@pytest.mark.parametrize("data, says", [
+    (b"<!DOCTYPE html><html>blog</html>", "og:image"),
+    (b'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>', "favicons"),
+    (b"<svg xmlns='http://www.w3.org/2000/svg'/>", "favicons"),
+    (b"\x00\x00\x01\x00" + b"\x00" * 32, "favicons"),
+    (b"%PDF-1.7", "png, jpeg"),
+])
+def test_what_is_not_an_image_is_refused_with_where_to_find_one(monkeypatch, data, says):
+    _image_store(monkeypatch)
+    monkeypatch.setattr(file_source, "resolve", lambda *a, **k: _rf(data=data))
+    with pytest.raises(AuthzDenied) as e:
+        up._import(_ctx(), up.ImportInput(source={"kind": "url", "url": "https://x/l"},
+                                          target="image"))
+    assert e.value.code == "not_an_image" and says in str(e.value)
+
+
+def test_an_image_over_the_bound_is_named_too_large(monkeypatch):
+    from oto_mcp import media_store
+    _image_store(monkeypatch)
+    monkeypatch.setattr(media_store, "max_image_bytes", lambda: 32)
+    monkeypatch.setattr(file_source, "resolve", lambda *a, **k: _rf(data=_PNG))
+    with pytest.raises(AuthzDenied) as e:
+        up._import(_ctx(), up.ImportInput(source={"kind": "url", "url": "https://x/i.png"},
+                                          target="image"))
+    assert e.value.code == "image_too_large" and "smaller rendition" in str(e.value)
+
+
+def test_an_unreadable_image_link_is_refused_by_name(monkeypatch):
+    _image_store(monkeypatch)
+
+    def boom(*a, **k):
+        raise file_source.FileSourceError("source url: HTTP 404.")
+    monkeypatch.setattr(file_source, "resolve", boom)
+    with pytest.raises(AuthzDenied) as e:
+        up._import(_ctx(), up.ImportInput(source={"kind": "url", "url": "https://x/i.png"},
+                                          target="image"))
+    assert e.value.code == "source_unreadable"
+
+
+def test_the_image_store_refusal_comes_back_as_is(monkeypatch):
+    from oto_mcp import media_store
+
+    def refuse(*a):
+        raise media_store.MediaError(500, "upload_failed", "s3 down")
+    monkeypatch.setattr(media_store, "upload_image", refuse)
+    monkeypatch.setattr(file_source, "resolve", lambda *a, **k: _rf(data=_PNG))
+    with pytest.raises(AuthzDenied) as e:
+        up._import(_ctx(), up.ImportInput(source={"kind": "url", "url": "https://x/i.png"},
+                                          target="image"))
+    assert e.value.code == "upload_failed"

@@ -27,10 +27,10 @@ SUB_A, SUB_B = "usr_vis_a", "usr_vis_b"
 ORG, GROUP = 1, 7
 MEMBRE_A = f"{ORG}:{SUB_A}"
 
-# `hunter` : byo_user + byo_org + platform, free-tier ouvert, et BASCULÉ sur la chaîne
+# `kaspr` : byo_user + byo_org + platform, free-tier ouvert, et BASCULÉ sur la chaîne
 # de grants. `crunchbase` : byo_user seul, session par personne — il n'est ni
 # org-partageable ni éligible au palier plateforme, donc il porte les cas VIDES.
-PARTAGEABLE, PERSO = "hunter", "crunchbase"
+PARTAGEABLE, PERSO = "kaspr", "crunchbase"
 
 
 # ─── 1. La forme, palier par palier ──────────────────────────────────────────
@@ -291,7 +291,7 @@ def test_fermer_la_cle_plateforme_la_retire_des_DEUX_cotes(coffre_quatre_paliers
 
 
 def test_une_arete_de_la_chaine_devient_l_audience(coffre_quatre_paliers):
-    """`hunter` est basculé sur la chaîne de grants : poser une arête doit se lire
+    """`kaspr` est basculé sur la chaîne de grants : poser une arête doit se lire
     dans l'audience, et la révoquer doit la fermer — sans repli sur le free-tier,
     sinon révoquer ne couperait rien."""
     from oto_mcp import grants_chain

@@ -13,8 +13,9 @@ Le geste en quatre temps (`docs/effacement-d-org.md`) :
    super admin ; la suspension posée par la confirmation est levée.
 4. **purger** — le travail de fond `oto-mcp maintenance effacements`, jamais une requête.
 
-Le commerce suit par sa face de service (`service.org.erasures`) : il cesse de facturer
-dès la confirmation, efface sa part après la purge et l'acquitte.
+Le commerce suit par sa face de service (`service.org.erasures`) : il résilie quand la
+purge commence (`running` ; tant que `scheduled`, l'org reste restaurable), efface sa part
+après la purge et l'acquitte. Le cœur ne garde aucun abonnement.
 
 ⚠️ Le jeton du lien est un SECRET porteur : aucune face MCP ne le reçoit (règle « secret
 brut jamais en argument MCP »), et seule son empreinte est gardée.
@@ -197,7 +198,6 @@ _ERREURS = (
     DeclaredError(409, "erasure_pending", "op=request alors qu'une demande vit déjà"),
     DeclaredError(409, "erasure_running", "op=cancel alors que la purge a commencé"),
     DeclaredError(409, "already_erased", "l'org est déjà effacée"),
-    DeclaredError(409, "subscription_active", "l'org porte un abonnement qui prélève"),
     DeclaredError(409, "operator_account", "un compte d'opérateur n'a que cette org"),
     DeclaredError(409, "tenant_admin_account", "un compte d'admin de tenant n'a que cette org"),
     DeclaredError(409, "no_owner", "aucun admin de l'org n'est joignable par mail"),
@@ -291,9 +291,8 @@ CAPABILITIES += [
             DeclaredError(403, "not_recipient",
                           "op=confirm par un autre compte que le titulaire, en « voir en "
                           "tant que », ou par un titulaire qui n'est plus admin de l'org"),
-            *(e for e in _ERREURS if e.code in ("already_erased", "subscription_active",
-                                                 "operator_account", "tenant_admin_account",
-                                                 "erasure_disabled")),
+            *(e for e in _ERREURS if e.code in ("already_erased", "operator_account",
+                                                 "tenant_admin_account", "erasure_disabled")),
         ),
         description=(
             "The owner's side of an org erasure, from the emailed link. op=preview → the "
@@ -306,7 +305,7 @@ CAPABILITIES += [
 ]
 
 
-# ── le commerce : cesser de facturer, effacer sa part, acquitter ──────────────
+# ── le commerce : résilier, effacer sa part, acquitter ───────────────────────
 
 class CommerceErasuresInput(BaseModel):
     limit: int = 100
@@ -351,8 +350,9 @@ CAPABILITIES += [
         Output=CommerceErasuresOut, authz=COMMERCE_SERVICE, mcp=None,
         description=(
             "[service commerce] Org erasures commerce has not acknowledged yet: "
-            "`scheduled`/`running` → stop billing the org (cancel its plan); `done` → erase "
-            "commerce's own data for the org, then acknowledge it."),
+            "`scheduled` → nothing yet, the org can still be restored; `running` → the "
+            "purge has started: cancel the org's plan; `done` → erase commerce's own data "
+            "for the org, then acknowledge it."),
         rest=RestBinding("GET", "/api/service/org-erasures"),
     ),
     Capability(

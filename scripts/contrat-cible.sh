@@ -28,6 +28,8 @@
 #   Env     : NOM, DEPOT, CHEMIN, CHEMIN_ADMIN, SECRET (les sorties de `consommateur`),
 #             CLE_LECTURE (la clé de lecture du dépôt du consommateur, si SECRET), TAG
 #   Prérequis : le jeu du verrou du tag installé (`oto_mcp` importable par `python`).
+#   `<declaration.json>` n'est plus lu (il réglait la facturation du cœur, retirée par
+#   #1104) ; les workflows le passent toujours, car un tag antérieur le lit encore.
 #   Sortie 0 = compatible ; 1 = le tag casserait le consommateur, ou rien n'a pu être jugé.
 #   La clé de lecture est effacée en sortant, quelle que soit l'issue.
 set -euo pipefail
@@ -58,26 +60,14 @@ consommateur() {
 }
 
 juger() {
-  local declaration="$1"
   JUGE="$(mktemp -d)"
   TRAVAIL=""
   TRAVAIL_ADMIN=""
   trap 'rm -rf "$JUGE" ${TRAVAIL:+"$TRAVAIL"} ${TRAVAIL_ADMIN:+"$TRAVAIL_ADMIN"}' EXIT
   trap 'exit 1' INT TERM
 
-  # Le contrat que CE tag servirait CHEZ LA CIBLE : la facturation n'y est exposée que si
-  # sa déclaration l'allume (sinon le défaut de l'inventaire, qui l'éteint).
-  python - "$declaration" <<'PY' > "$JUGE/facturation"
-import json, sys
-from oto_mcp import env_inventory as inv
-roles = json.load(open(sys.argv[1]))["roles"]
-valeurs = {r["env"].get("OTO_BILLING_ENABLED", inv.par_nom()["OTO_BILLING_ENABLED"].defaut)
-           for r in roles.values()}
-if len(valeurs) != 1:
-    sys.exit("les rôles de la cible divergent sur OTO_BILLING_ENABLED — contrat ambigu")
-print(valeurs.pop())
-PY
-  OTO_BILLING_ENABLED="$(cat "$JUGE/facturation")" python - <<'PY' > "$JUGE/openapi-du-tag.json"
+  # Le contrat que CE tag servirait CHEZ LA CIBLE.
+  python - <<'PY' > "$JUGE/openapi-du-tag.json"
 import json
 from oto_mcp import openapi, server
 print(json.dumps(openapi.build(server.routes_rest(object()))))
@@ -105,9 +95,9 @@ PY
 
   # Le contrat ADMIN (#1196), si le consommateur en épingle un : la console
   # `/api/admin/*` n'est pas dans le document public, elle l'est dans le document admin
-  # du tag — dérivé de même, facturation comprise. Même lecture, même verdict.
+  # du tag — dérivé de même. Même lecture, même verdict.
   [ -n "${CHEMIN_ADMIN:-}" ] || return 0
-  OTO_BILLING_ENABLED="$(cat "$JUGE/facturation")" python - <<'PY' > "$JUGE/openapi-admin-du-tag.json"
+  python - <<'PY' > "$JUGE/openapi-admin-du-tag.json"
 import json
 from oto_mcp import openapi, server
 print(json.dumps(openapi.build(server.routes_rest(object()), admin=True)))

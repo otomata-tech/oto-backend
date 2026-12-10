@@ -196,9 +196,10 @@ def commerce_a_efface(id_: int) -> bool:
 
 
 def pour_le_commerce(limite: int = 100) -> list[dict]:
-    """Ce que le commerce doit traiter, tant qu'il ne l'a pas acquitté : une org
-    confirmée (`scheduled`, `running` : il cesse de facturer, résilie), une org effacée
-    (`done` : il efface sa part, puis acquitte — `commerce_a_efface`)."""
+    """Ce que le commerce doit traiter, tant qu'il ne l'a pas acquitté
+    (`docs/effacement-d-org.md` §Le commerce) : `scheduled` → rien encore, l'org reste
+    restaurable ; `running` → la purge a commencé, il résilie ; `done` → il efface sa
+    part, puis acquitte (`commerce_a_efface`)."""
     with _connect() as conn:
         rows = conn.execute(
             "SELECT id, org_id, state, scheduled_for, finished_at FROM org_erasures "

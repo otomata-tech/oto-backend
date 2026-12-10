@@ -21,12 +21,31 @@ This module is PURE (no I/O, no `oto_mcp` import at module level): from a served
 - the PERSONAL arguments (`personal: true`, at any depth), that the call log never writes in clear;
 - the CREDENTIAL: one secret of the account, a key (`api_key`, `bearer`) kept in the vault under `key`, or a service
   account's JSON key file (`oauth2_jwt_bearer`) kept under the description's field name; or a login and a password
-  (`basic`), kept as two fields under the description's names (since 11/11/2026);
+  (`basic`), kept as two fields under the description's names (since 11/11/2026); or a person's CONSENT
+  (`oauth2_user`, since 04/12/2026): no field at all, the call signs with the access token of the caller's Google
+  account under the oto 1 Google service card the registry entry names (`providers._model._decrit`,
+  `google_service`): that card's consent and scopes, never the description's `authorize_url` nor a scope of its own.
+  Both tools then take the `account` argument of the hand-written Google tools (`PARAMETRE_DE_COMPTE`), and every
+  address the description declares must be Google's own (`refus_d_adresses_du_consentement`: API hosts named one by
+  one, `accounts.google.com`, `oauth2.googleapis.com`), refused at mount otherwise;
 - the PLATFORM key (mode `platform`, since 11/11/2026): resolved by the cascade like any shared key (grants, quota),
   each call noting the quantity its declared cost settles (`tools/decrits.py`); the probe function, which reads the
   account itself, is not served on it;
 - the ACCESS LEVELS (`auth.access_levels`, since 13/11/2026): the declaration `connectors.access_levels` reads like a
-  hand-written connector's `ACCESS_LEVELS`, its default level included (`auth.default_level`);
+  hand-written connector's `ACCESS_LEVELS`, its default level included (`auth.default_level`); a consent's level is
+  set under its own name (`own_setting`), never under the account it borrows, and every level must be covered by
+  the scopes its card grants (`niveaux_non_couverts`);
+- the SETTINGS of an account (`connector.settings`, since 23/11/2026): an address (`url`), a tenant name (`text`) or a
+  closed choice, each a NOT secret field of the account, kept beside its secret under the description's names
+  (`access.resolve_credential_fields`) and given to the engine as `settings=`, which validates each value and guards
+  an address built from one (https only, never a private host, no redirect); never with the platform key, whose
+  account holds no setting, nor with a consent, which has no record in the vault to hold one;
+- the ACCESS of a connector that opens by several (`connector.accesses`, since oto-core v1.243.0): oto 1 serves ONE
+  of them, named in `ACCES_SERVIS`, and reads the description as that access sees it (`charger`); a connector with
+  several accesses and none named here is refused at load, never served by a default one;
+- the FUNCTIONS served (`sous_ensemble`, since 05/12/2026): a registry entry may serve a subset of its description,
+  named one by one (`Connector.fonctions_servies`), when the rest is served by a hand-written tool; a name the
+  description does not declare is refused at mount, and what the reader refuses is judged on the subset alone;
 - what the reader CANNOT serve, refused at mount, never approximated.
 """
 from __future__ import annotations
@@ -45,8 +64,31 @@ _AUTH_A_COMPTE_DE_SERVICE = "oauth2_jwt_bearer"
 #: The kind of `auth` of a login and a password: two fields of the account, kept under the description's names
 #: (`access.resolve_credential`), the login not secret, the password secret.
 _AUTH_BASIQUE = "basic"
+#: The kind of `auth` of a person's consent: no field, the access token of the account the caller consented with.
+_AUTH_CONSENTEMENT = "oauth2_user"
+#: The hosts a consent's calls may reach, named one by one (no wildcard): the token of the person's Google account is
+#: sent to Google's own API hosts only, over https. One line per host a served Google description needs.
+HOTES_GOOGLE = frozenset({
+    "www.googleapis.com",            # Drive, Calendar
+    "gmail.googleapis.com",
+    "sheets.googleapis.com",
+    "docs.googleapis.com",
+    "slides.googleapis.com",
+    "searchconsole.googleapis.com",
+})
+#: Where a consent's `authorize_url` and `token_url` may point: Google's own OAuth hosts.
+HOTE_D_AUTORISATION_GOOGLE = "accounts.google.com"
+HOTE_DE_JETON_GOOGLE = "oauth2.googleapis.com"
+#: The argument both tools of a consent take, as the hand-written Google tools do: the email of the account to use,
+#: the same choice as the call axis `_account=`. The engine never receives it.
+PARAMETRE_DE_COMPTE = "account"
 #: The key field of a served connector's credential in the vault, for a key (`_AUTH_A_CLE`).
 CHAMP_DE_CLE = "key"
+
+
+#: The one access oto 1 serves of a connector that declares several (`connector.accesses`). Search Console opens here by
+#: the organization's service account only: a person's own Google connection is served by `search_console`.
+ACCES_SERVIS = {"google_search_console": "service_account"}
 
 
 class DescriptionNonServie(ValueError):
@@ -54,15 +96,42 @@ class DescriptionNonServie(ValueError):
 
 
 def charger(nom: str) -> dict:
-    """The served description of `nom`, from the library (never a YAML file)."""
+    """The served description of `nom`, from the library (never a YAML file), as the access oto 1 serves sees it
+    (`ACCES_SERVIS`): `accesses` gone, that access's `auth`, `credential` and `modes` in their place. The library
+    raises `UnknownAccess` for a connector with several accesses and none named, or one named for a single access."""
     from oto.connectors import descriptions as servies
-    return servies.load(nom)
+    from oto.connectors.engine import accesses
+    return accesses.view(servies.load(nom), ACCES_SERVIS.get(nom))
 
 
 def inscrits() -> tuple:
     """The registry entries served by the reader: those built by `_decrit` (they carry `decrit`)."""
     from .. import providers
     return tuple(c for c in providers.REGISTRY.values() if c.decrit)
+
+
+def sous_ensemble(description: dict, fonctions) -> dict:
+    """The description with only the functions named, in the order of the description; the description whole when
+    `fonctions` is empty. A name the description does not declare, or named twice, is `DescriptionNonServie`: a
+    subset is a list of what exists, never a wish. What the reader refuses is then judged on the subset alone."""
+    if not fonctions:
+        return description
+    nom = description["connector"]["name"]
+    declarees = [f["name"] for f in description["functions"]]
+    absentes = [n for n in fonctions if n not in declarees]
+    doubles = sorted({n for n in fonctions if list(fonctions).count(n) > 1})
+    if absentes or doubles:
+        raise DescriptionNonServie(
+            f"{nom}: the functions served are a subset of those it declares"
+            + (f"; not declared: {', '.join(absentes)}" if absentes else "")
+            + (f"; named twice: {', '.join(doubles)}" if doubles else ""))
+    return {**description, "functions": [f for f in description["functions"] if f["name"] in fonctions]}
+
+
+def servie(c) -> dict:
+    """The description a registry entry serves: its own (`charger`), less the functions it does not serve
+    (`Connector.fonctions_servies`, `sous_ensemble`). Every reader of an inscribed connector goes through here."""
+    return sous_ensemble(charger(c.name), c.fonctions_servies)
 
 
 # --- the pair and the effects --------------------------------------------------------------------------------------
@@ -226,11 +295,23 @@ def identifiant_et_mot_de_passe(description: dict) -> bool:
     return description["connector"]["auth"]["kind"] == _AUTH_BASIQUE
 
 
+def consentement(description: dict) -> bool:
+    """The call signs with the access token of a person's consent (`oauth2_user`), not with a credential."""
+    return description["connector"]["auth"]["kind"] == _AUTH_CONSENTEMENT
+
+
 def champs_du_compte(description: dict) -> tuple:
     """The credential fields the reader serves, in the order of the description: the one secret
     (`secret_unique`), or the login then the password that a `basic` auth names — the login not secret, the password
-    secret, both of the account. `DescriptionNonServie` otherwise."""
+    secret, both of the account; none for a consent, whose account types nothing in (a field the host holds is not
+    read by the engine for a consent). `DescriptionNonServie` otherwise."""
     connecteur = description["connector"]
+    if consentement(description):
+        tenus = [c["name"] for c in connecteur.get("credential") or [] if c.get("holder", "account") == "account"]
+        if tenus:
+            raise DescriptionNonServie(f"{connecteur['name']}: a consent whose account holds credential fields "
+                                       f"({', '.join(tenus)})")
+        return ()
     if not identifiant_et_mot_de_passe(description):
         return (secret_unique(description),)
     champs = connecteur.get("credential") or []
@@ -250,10 +331,70 @@ def compte_de_service(description: dict) -> bool:
     return description["connector"]["auth"]["kind"] == _AUTH_A_COMPTE_DE_SERVICE
 
 
+def reglages(description: dict) -> tuple:
+    """The settings of an account the description declares (`connector.settings`), in its order; `()` without."""
+    return tuple(description["connector"].get("settings") or ())
+
+
+def refus_de_reglage(description: dict, nom: str, valeur: str) -> Optional[str]:
+    """Why the engine would refuse `valeur` for the account's setting `nom`, by its own rule
+    (`engine.address.account_settings`, the setting judged alone); `None` when it fits. Read when a setting is
+    WRITTEN (`credentials_store`), so that a value every call would refuse is not kept. Never the value in the
+    reason: the engine's words name the setting and what it must be."""
+    from oto.connectors.engine import AccountSettingError, address
+    reglage = next(r for r in reglages(description) if r["name"] == nom)
+    try:
+        address.account_settings({"settings": [reglage]}, {nom: valeur})
+    except AccountSettingError as e:
+        return str(e)
+    return None
+
+
 def champ_du_coffre(description: dict) -> str:
     """The name of the credential field in the vault: `key` for a key, the description's own for a service account
-    (`providers._model._decrit`)."""
-    return secret_unique(description)["name"] if compte_de_service(description) else CHAMP_DE_CLE
+    or for a key kept beside settings (`providers._model._decrit`: the account's fields are then one record)."""
+    if compte_de_service(description) or reglages(description):
+        return secret_unique(description)["name"]
+    return CHAMP_DE_CLE
+
+
+def _adresses(spec) -> list:
+    """The addresses an address declaration holds: a template, or `{setting, values}` (one address per value)."""
+    if isinstance(spec, dict):
+        valeurs = spec.get("values") or {}
+        return [str(v) for v in (valeurs.values() if isinstance(valeurs, dict) else valeurs)]
+    return [] if spec is None else [str(spec)]
+
+
+def _hote_https(adresse: str) -> Optional[str]:
+    """The host of an https address with neither port nor user, `None` otherwise."""
+    from urllib.parse import urlsplit
+    try:
+        parties = urlsplit(adresse)
+    except ValueError:
+        return None
+    if parties.scheme != "https" or not parties.hostname or parties.netloc != parties.hostname:
+        return None
+    return parties.hostname
+
+
+def refus_d_adresses_du_consentement(description: dict) -> list[str]:
+    """What a consent declares outside Google's own hosts: an API address that is not https on one of `HOTES_GOOGLE`,
+    an `authorize_url` not on `HOTE_D_AUTORISATION_GOOGLE`, a `token_url` not on `HOTE_DE_JETON_GOOGLE`. `[]` when
+    every address is Google's."""
+    connecteur = description["connector"]
+    auth = connecteur["auth"]
+    raisons = []
+    api = _adresses(connecteur.get("base_urls")) + _adresses(connecteur.get("base_url"))
+    if not api:
+        raisons.append("a consent without an API address")
+    raisons += [f"API address {a!r}: not https on a Google API host" for a in api
+                if _hote_https(a) not in HOTES_GOOGLE]
+    for cle, hote in (("authorize_url", HOTE_D_AUTORISATION_GOOGLE), ("token_url", HOTE_DE_JETON_GOOGLE),
+                      ("token_urls", HOTE_DE_JETON_GOOGLE)):
+        raisons += [f"auth.{cle} {a!r}: not https on {hote}" for a in _adresses(auth.get(cle))
+                    if _hote_https(a) != hote]
+    return raisons
 
 
 def _refus_du_moteur(description: dict, f: dict) -> Optional[str]:
@@ -267,11 +408,34 @@ def _refus_du_moteur(description: dict, f: dict) -> Optional[str]:
     return None
 
 
+@lru_cache(maxsize=1)
+def _motif_du_chemin():
+    """The pattern the library's schema sets on `call.path` (`oto.connectors.custom_api.schema`): read there, never
+    copied, so that the format stays the library's."""
+    import re
+
+    from oto.connectors.custom_api.schema import schema
+    return re.compile(schema()["$defs"]["function"]["properties"]["call"]["properties"]["path"]["pattern"])
+
+
+def _refus_du_chemin(f: dict) -> Optional[str]:
+    """A `call.path` the library's schema refuses: it must start with `/`, so that the address a call reaches is the
+    description's base followed by a path, never another host spelled in the path. The fabrique checks it; a
+    description that did not pass through it is refused here, at mount."""
+    chemin = (f.get("call") or {}).get("path")
+    if not isinstance(chemin, str) or not _motif_du_chemin().search(chemin):
+        return f"function {f['name']}: call.path {chemin!r} is not a path under the base address (starts with /)"
+    return None
+
+
 def _refus_de_la_fonction(description: dict, f: dict) -> list[str]:
     # `async` (a job whose cost its collect settles) has no place in oto 1 yet; `checks` and `expect` raise a refusal
     # without a status, which the error taxonomy does not classify yet. `scopes` (what an access level must grant) is
     # served since 13/11/2026: `niveaux_d_acces`.
     raisons = [f"function {f['name']}: {cle}" for cle in ("async", "checks", "expect") if cle in f]
+    chemin = _refus_du_chemin(f)
+    if chemin is not None:
+        raisons.append(chemin)
     moteur = _refus_du_moteur(description, f)
     if moteur is not None:
         raisons.append(moteur)
@@ -295,7 +459,32 @@ def niveaux_d_acces(description: dict) -> Optional[dict]:
                   for outil, fonctions in outils(description).items()},
         "default": auth.get("default_level", "full"),
         "widening_needs_consent": not compte_de_service(description),
+        "own_setting": consentement(description),
     }
+
+
+def _fermeture(scopes, *implications) -> frozenset:
+    """`scopes` and every scope they imply, transitively, by any of the `implications` tables."""
+    vus: set = set()
+    pile = list(scopes)
+    while pile:
+        s = pile.pop()
+        if s not in vus:
+            vus.add(s)
+            for table in implications:
+                pile.extend(table.get(s, ()))
+    return frozenset(vus)
+
+
+def niveaux_non_couverts(description: dict, accordes, implications_de_l_hote=None) -> list[str]:
+    """The access levels of a consent whose scopes `accordes` (the scopes granted to the account, or those its card
+    asks for) do not cover, in the order of the description: a level is covered when each of its scopes is granted
+    or implied by a granted one, by the description's `scope_implies` or by the host's own table
+    (`implications_de_l_hote`, the provider facts the host already knows). `[]` without levels."""
+    auth = description["connector"]["auth"]
+    couverts = _fermeture(accordes, auth.get("scope_implies") or {}, implications_de_l_hote or {})
+    return [nom for nom, niveau in (auth.get("access_levels") or {}).items()
+            if not set(niveau["scopes"]) <= couverts]
 
 
 def refus_de_montage(description: dict) -> list[str]:
@@ -307,9 +496,20 @@ def refus_de_montage(description: dict) -> list[str]:
         champs_du_compte(description)
     except DescriptionNonServie as e:
         raisons.append(str(e).split(": ", 1)[1])
-    if "settings" in connecteur:
-        # The engine resolves them, but oto 1 keeps no setting of a described account to give it.
-        raisons.append("connector.settings")
+    if reglages(description):
+        if "platform" in connecteur["modes"]:
+            raisons.append("connector.settings with mode platform: the shared key's account holds no setting")
+        if consentement(description):
+            raisons.append("connector.settings with a consent (oauth2_user): no record in the vault holds a setting")
+        champs = {c["name"] for c in connecteur.get("credential") or []} | {CHAMP_DE_CLE}
+        for nom in sorted(champs & {r["name"] for r in reglages(description)}):
+            raisons.append(f"connector.settings: {nom} is also a credential field")
+    if consentement(description):
+        if "platform" in connecteur["modes"]:
+            raisons.append("a consent (oauth2_user) on a platform key")
+        raisons += refus_d_adresses_du_consentement(description)
+        raisons += [f"function {f['name']}: declares `{PARAMETRE_DE_COMPTE}`, the argument of the account to use"
+                    for f in description["functions"] if PARAMETRE_DE_COMPTE in f["input"]["properties"]]
     for f in description["functions"]:
         raisons += _refus_de_la_fonction(description, f)
         if any(a in f["input"]["properties"] and "pagination" not in f for a in ARGUMENTS_DE_PAGINATION):
@@ -332,7 +532,7 @@ def classes_des_outils() -> dict[str, dict[str, str]]:
     """`{tool: {op: class}}` of every tool the reader serves (both sides, `LECTURE` included)."""
     out = {}
     for c in inscrits():
-        for outil, fonctions in outils(charger(c.name)).items():
+        for outil, fonctions in outils(servie(c)).items():
             out[outil] = {f["name"]: classe(f) for f in fonctions}
     return out
 
@@ -353,5 +553,5 @@ def personnels_des_outils() -> dict[str, frozenset]:
     """`{tool: personal argument names}` of every tool the reader serves."""
     out: dict[str, frozenset] = {}
     for c in inscrits():
-        out.update(personnels(charger(c.name)))
+        out.update(personnels(servie(c)))
     return out

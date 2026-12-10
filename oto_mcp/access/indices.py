@@ -186,6 +186,13 @@ def _poser_ou_accorder(sub: str, lien_org, porteur: str) -> str:
     Fail-soft like the other refusal hints (`_revoked_hint`): a DB hiccup
     here returns the refusal without the second proposal, never a 500 in its place."""
     poser = f"Set your own key{links.ou_poser_la_cle(sub, org=lien_org, connecteur=porteur)}"
+    sans_cle_commune = f"{poser} — oto does not provide a `{porteur}` platform key."
+    con = providers.connector_for_provider(porteur)
+    if con is None or "platform" not in con.auth_modes:
+        # The registry gives this connector no platform tier (`hunter` since 29/11/2026):
+        # a platform row still in the vault serves no one (gate in the walker), so
+        # offering to lend it would point to a gesture that serves nothing.
+        return sans_cle_commune
     try:
         pretable = bool(credentials_store.list_platform_instances(porteur))
     # noqa: SILENT — best-effort hint: a DB hiccup leaves the refusal without offering the loan
@@ -194,6 +201,6 @@ def _poser_ou_accorder(sub: str, lien_org, porteur: str) -> str:
                        exc_info=True)
         return f"{poser}."
     if not pretable:
-        return f"{poser} — oto does not provide a `{porteur}` platform key."
+        return sans_cle_commune
     return (f"{poser}, or ask oto's admins to lend your org the "
             f"`{porteur}` platform key.")

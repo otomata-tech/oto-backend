@@ -15,6 +15,10 @@ pire qu'un en-tête vide.
 
 Les outils de la plateforme (`data_*`, `oto_*`, `run_*`, `feedback`) ne sont pas une
 provenance : refusés aussi — `data_rows` n'a rien trouvé, il a relu.
+
+**Une exception BLOQUANTE** : `via` nommant un outil marqué lecture sensible (#2029,
+`docs/lectures-sensibles.md`) refuse l'écriture entière (`sensitive_read_direct_only`) —
+ce qu'une telle lecture a servi ne s'écrit pas dans un tableau.
 """
 from __future__ import annotations
 
@@ -58,6 +62,21 @@ def verifier(via: Optional[str]) -> Optional[str]:
     nom = str(via).strip()
     if not nom:
         return None
+    from ..lectures_sensibles import garde, marque
+    if not marque.est_marque(nom) and garde.sans_conservation(nom):
+        # Un outil SERVI SANS CONSERVATION : son résultat ne s'écrit pas dans un tableau.
+        raise garde.vers_mcp(garde.RefusLectureSensible(
+            garde.NON_CONSERVE,
+            f"`via={nom}`: `{nom}`'s results are not kept, and are never written into a "
+            f"table. Nothing was written."))
+    if marque.est_reservee(nom):
+        # Écrire dans un tableau ce qu'une LECTURE SENSIBLE RÉSERVÉE a servi (#2029) : refusé, et
+        # l'écriture ne se fait pas — l'attribution n'est pas ici une étiquette, elle
+        # désigne une conservation que la lecture interdit.
+        raise garde.vers_mcp(garde.RefusLectureSensible(
+            garde.DIRECT_SEULEMENT,
+            f"`via={nom}`: `{nom}` is a sensitive read — what it served is never written "
+            f"into a table. Nothing was written."))
     if _PLATEFORME.search(nom):
         raise ValueError(
             f"`via={nom}` ignored: a platform tool found nothing — name the tool that "

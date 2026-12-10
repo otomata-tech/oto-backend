@@ -145,20 +145,27 @@ def test_no_mcp_name_collision_with_legacy():
     asyncio.run(go())
 
 
-def test_feature_gate_hides_surface(monkeypatch):
-    """Le gate (ADR 0043, dark launch) montre/masque la surface d'une capacité au
-    MONTAGE selon l'env, sans jamais quitter le registre. Billing = pilote."""
-    billing_keys = {c.key for c in registry.CAPABILITIES if c.key.startswith("billing.")}
-    assert billing_keys, "billing doit être au registre (introspection/catalogue)"
+def test_feature_gate_hides_surface():
+    """Le gate (dark launch) montre/masque la surface d'une capacité au MONTAGE, sans
+    jamais quitter le registre. Capacité de banc : plus aucune capacité servie n'en
+    porte depuis le retrait de la facturation du cœur (#1104)."""
+    from pydantic import BaseModel
+
+    from oto_mcp.capabilities._authz import SUB_ONLY
+    from oto_mcp.capabilities._types import Capability, RestBinding
+
+    class _Rien(BaseModel):
+        pass
+
+    allume = {"v": False}
+    cap = Capability(key="banc.gate", handler=lambda ctx, inp: {}, Input=_Rien,
+                     authz=SUB_ONLY, rest=RestBinding("GET", "/api/banc/gate"),
+                     gate=lambda: allume["v"])
 
     def rest_paths():
-        rs = _rest_adapter.make_routes(None, None, None, None, None, registry.CAPABILITIES)
+        rs = _rest_adapter.make_routes(None, None, None, None, None, [cap])
         return {r.path for r in rs}
 
-    # OFF (défaut prod) : billing absent de la surface REST montée.
-    monkeypatch.setenv("OTO_BILLING_ENABLED", "0")
-    assert not any(p.startswith("/api/me/billing") or p == "/api/billing/plans" for p in rest_paths())
-
-    # ON (canari / go-live) : billing exposé.
-    monkeypatch.setenv("OTO_BILLING_ENABLED", "1")
-    assert "/api/billing/plans" in rest_paths()
+    assert "/api/banc/gate" not in rest_paths()
+    allume["v"] = True
+    assert "/api/banc/gate" in rest_paths()

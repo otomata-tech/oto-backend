@@ -143,7 +143,7 @@ embed la requête hors boucle → `search.search(query_embedding=…)` ajoute la
 `page`/`matched_by='semantic'`, la fusion RRF DÉDUPLIQUE (kind,ref) + SOMME les rangs
 (une page trouvée par les deux remonte ; passage lexical conservé). **Dégradation
 gracieuse** : sans `MISTRAL_API_KEY` ou sur échec → lexical seul, jamais un prérequis.
-pgvector 0.8.2 sur otomata-main (`CREATE EXTENSION vector` AVANT `_SCHEMA` car halfvec en
+pgvector 0.8.2 sur l'instance PG managée (`CREATE EXTENSION vector` AVANT `_SCHEMA` car halfvec en
 dépend). Le **golden set** cale désormais la QUALITÉ (plus le *si*).
 
 ## Ce que l'indexation dépense (23/11/2026)
@@ -271,6 +271,12 @@ qu'une colonne absente est une erreur de schéma et non une optimisation qu'on s
 Le recalcul, lui, reste best-effort et **journalisé** : le contenu reste écrit, le
 `COALESCE` calcule le rang sur le texte courant, et le worker reprend les NULL.
 C'est un coût de calcul explicite, jamais une lecture périmée tolérée.
+
+**Le worker a une cadence par source** (`rank_backfill_worker.py`) : `search_vec`
+n'a pas d'index, donc chercher ses NULL relit la table entière. Un tour vide double
+l'attente de sa source jusqu'à 15 min, un tour qui remplit la ramène à 15 s. Sans ce
+recul, une base à jour relisait toute la table des lignes toutes les ~17 s pour ne
+rien trouver.
 
 Ce maintien ne recopie aucun ancien contenu vers `nodes` : il tient une projection
 du contenu actif, ce qui est l'inverse d'une synchronisation entre deux modèles.

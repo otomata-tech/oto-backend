@@ -11,7 +11,7 @@ Trois routes écrites à la main jusqu'au 2026-08-27, portées en capacités (AD
 Ce qui change est ce que la surface DIT d'elle-même. `GET /api/me` est la première
 requête de tout front qui se branche (dashboard, extension, front partenaire) et
 l'OpenAPI dérivé n'en décrivait RIEN — l'intégrateur découvrait `active_org_readonly`
-ou `features.billing` en sondant. Les trois réponses sont désormais déclarées.
+en sondant. Les trois réponses sont désormais déclarées.
 
 **Pas de face MCP** (`mcp=None`) : l'identité de la session MCP est `oto_whoami` (org
 et équipe RÉSOLUES pour cette conversation), et l'activité d'un membre se lit par les
@@ -33,9 +33,9 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
-from .. import access, billing, db, group_store, org_store, session_org
+from .. import access, db, group_store, org_store, session_org
 from . import _abonnement
 from ._authz import SUB_ONLY
 from ._lecture_bornee import bornee
@@ -97,8 +97,10 @@ class ActivitySummaryInput(BaseModel):
 # --- Sorties ----------------------------------------------------------------
 
 class MeFeatures(BaseModel):
-    """Flags par-DÉPLOIEMENT (dark launch), pas par-utilisateur : le dashboard dérive
-    sa navigation de l'effet backend plutôt que de dupliquer un flag côté front."""
+    """DÉPRÉCIÉ (#1104) : l'ancien drapeau de la facturation du cœur, retirée. Servi
+    `billing: false`, sa valeur réelle depuis le retrait, tant que des fronts épinglent
+    ce champ (`docs/alias-deprecies.md`, « Champs de réponse de la facturation du
+    cœur ») ; il part quand leurs contrats ne le lisent plus."""
     billing: bool
 
 
@@ -169,7 +171,8 @@ class MeView(BaseModel):
     group_role: Optional[str] = None
     home_group: Optional[int] = None
     home_group_name: Optional[str] = None
-    features: MeFeatures
+    features: MeFeatures = Field(
+        deprecated="Retiré avec la facturation du cœur : toujours `billing: false`.")
     # Accès effectif par connecteur. ⚠️ Les CLÉS restent ouvertes — c'était l'objet
     # de la réserve d'origine (« une énumération mentirait au premier connecteur
     # ajouté ») et elle tient. La VALEUR, elle, est stable et se déclare depuis le
@@ -363,10 +366,8 @@ def _me(ctx: ResolvedCtx, inp: MeInput) -> dict:
         "group_role": group_role,
         "home_group": home_group,
         "home_group_name": home_group_name,
-        # Feature flags par-déploiement (dark launch) : le dashboard dérive sa
-        # nav de l'effet backend (ex. billing masqué en prod tant que le PSP
-        # n'est pas live) — une seule source, pas de flag front dupliqué.
-        "features": {"billing": billing.is_enabled()},
+        # Déprécié (#1104) : la facturation du cœur n'existe plus.
+        "features": {"billing": False},
         # crunchbase = connecteur `personal_session` standard → exposé dans
         # `providers` (comme brevo), plus de bloc dédié (ADR 0026).
         "providers": status["providers"],

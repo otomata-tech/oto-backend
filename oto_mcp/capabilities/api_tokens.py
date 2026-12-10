@@ -202,6 +202,10 @@ class ApiToken(BaseModel):
     revoked_reason: Optional[str] = None
     # Le jeton ÉMETTEUR qui a émis celui-ci ; `null` = émis par une session humaine.
     parent_id: Optional[int] = None
+    # `user` : le jeton de la personne ; `tiers` : émis POUR elle par un opérateur, que
+    # `created_by` nomme — un tel jeton n'ouvre pas les lectures réservées à une personne.
+    kind: Optional[str] = None
+    created_by: Optional[str] = None
 
 
 class ApiTokenList(BaseModel):
@@ -433,7 +437,8 @@ def _borne_enfant(scopes: Optional[dict], ttl_days: Optional[int],
 def _my_list(ctx: ResolvedCtx, inp: TokenListInput) -> dict:
     em = _emetteur()
     return {"tokens": db.list_api_tokens(ctx.sub, include_revoked=inp.include_revoked,
-                                         parent_id=em[0] if em else None)}
+                                         parent_id=em[0] if em else None,
+                                         kinds=db.KINDS_DU_COMPTE)}
 
 
 def _par_identifiant(sub: str, scopes: Optional[dict]) -> Optional[dict]:
@@ -480,9 +485,21 @@ def _my_create(ctx: ResolvedCtx, inp: TokenCreateInput) -> dict:
     ttl_days = _echeance_plafonnee(ttl_days)
     # Ce qu'émet une clé d'org reste enfermé dans son org, comme elle (`org_api_keys`).
     org = org_store.org_du_compte_de_service(ctx.sub) if em else None
+    # Et il est du même type qu'elle : l'enfant d'une clé d'org est une clé d'org, celui
+    # d'un jeton émis pour un tiers est un jeton de tiers, au même émetteur.
+    kind, created_by = ("org" if org is not None else "user"), None
+    if em and org is None:
+        parent = db.nature_api_token(em[0])
+        if parent is None:
+            # L'émetteur vient d'un jeton vérifié : introuvable, c'est une incohérence ;
+            # on échoue fermé plutôt que d'émettre un enfant de la personne.
+            raise RuntimeError(f"jeton émetteur {em[0]} introuvable")
+        if parent["kind"] == db.KIND_TIERS:
+            kind, created_by = db.KIND_TIERS, parent["created_by"]
     token = db.create_api_token(ctx.sub, label=label, ttl_days=ttl_days, scopes=scopes,
-                                parent_id=em[0] if em else None,
-                                verrou_org=org is not None, verrou_org_id=org)
+                                kind=kind, parent_id=em[0] if em else None,
+                                verrou_org=org is not None, verrou_org_id=org,
+                                created_by=created_by)
     return {"token": token, "label": label, "scopes": scopes, "ttl_days": ttl_days}
 
 
@@ -499,7 +516,8 @@ def _my_delete(ctx: ResolvedCtx, inp: TokenDeleteInput) -> dict:
 
 def _admin_list(ctx: ResolvedCtx, inp: AdminTokenListInput) -> dict:
     return {"tokens": db.list_api_tokens(_cible_connue(inp.target_sub),
-                                         include_revoked=inp.include_revoked)}
+                                         include_revoked=inp.include_revoked,
+                                         kinds=db.KINDS_DU_COMPTE)}
 
 
 def _admin_create(ctx: ResolvedCtx, inp: AdminTokenCreateInput) -> dict:
@@ -512,8 +530,10 @@ def _admin_create(ctx: ResolvedCtx, inp: AdminTokenCreateInput) -> dict:
     _echeance_d_emetteur(scopes, ttl_days)
     _orgs_du_plafond(cible, scopes)
     ttl_days = _echeance_plafonnee(ttl_days)
+    # Un jeton émis POUR un tiers n'est pas le jeton de la personne : son type le dit
+    # (refusé là où seul le porteur d'une personne passe) et l'émetteur est nommé.
     token = db.create_api_token(cible, label=label, ttl_days=ttl_days,
-                                scopes=scopes)
+                                scopes=scopes, kind=db.KIND_TIERS, created_by=ctx.sub)
     return {"token": token, "label": label, "ttl_days": ttl_days, "scopes": scopes}
 
 
@@ -671,11 +691,12 @@ CAPABILITIES += [
         authz=SUPER_ADMIN, Output=PlatformKeyCreated, description=_D_K_CREATE,
         errors=REFUS_DE_VERIFICATION,
         mcp=None,   # `api_key` est un secret brut : jamais un argument d'outil
-        rest=RestBinding("POST", _KEYS),
+        # Poser ou retirer une clé plateforme : session seule (`_session_exigee`).
+        rest=RestBinding("POST", _KEYS, allow_api_token=False),
     ),
     Capability(
         key="platform.key.delete", handler=_keys_delete, Input=PlatformKeyDeleteInput,
         authz=SUPER_ADMIN, Output=PlatformKeyDeleted, description=_D_K_DELETE, mcp=None,
-        rest=RestBinding("DELETE", _KEYS + "/{provider}/{label}"),
+        rest=RestBinding("DELETE", _KEYS + "/{provider}/{label}", allow_api_token=False),
     ),
 ]

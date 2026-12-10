@@ -161,6 +161,64 @@ def inserer_tour_au_cout(row: dict) -> bool:
     return ecrit is not None
 
 
+#: Jusqu'où remonte AU MOINS la recherche d'un tour déjà journalisé en jetons
+#: (`inserer_tour_en_jetons`). Un rapport rejoué l'est pendant sa tentative, dans les
+#: minutes qui suivent ; le tour non rapporté se clôt au plus tard à l'échéance de sa
+#: réservation, que l'appelant ajoute (`tours_en_jetons.fenetre_de_rejeu`).
+FENETRE_DE_REJEU_JOURS = 1
+
+
+def inserer_tour_en_jetons(row: dict, fenetre_jours: int) -> bool:
+    """Écrit la ligne de relevé d'UN tour de modèle compté en jetons (`tours_en_jetons`),
+    une seule fois par `(org_id, tool, call_uid)` : `True` si elle est écrite, `False` si
+    ce tour l'était déjà. ATOMIQUE sans clé unique : un verrou consultatif par tour,
+    tenu jusqu'à la fin de la transaction, puis la recherche du tour parmi les relevés
+    des `fenetre_jours` derniers jours de l'org (au moins `FENETRE_DE_REJEU_JOURS` ;
+    `tours_en_jetons.fenetre_de_rejeu`), que sert `idx_tool_calls_org_tool_ok` — deux
+    rapports simultanés du même tour, ou un rapport et la clôture du tour non rapporté,
+    n'en écrivent qu'un.
+
+    Lève `ValueError` sur une ligne qui ne se dédoublonne pas ainsi (autre nature, sans
+    `call_uid`, sans org, en échec)."""
+    if (row.get("kind") != journal_jour.KIND_RELEVE or not row.get("tool")
+            or not row.get("call_uid") or row.get("org_id") is None or not row.get("ok")):
+        raise ValueError(f"not a token-journaled turn: kind={row.get('kind')!r}, "
+                         f"tool={row.get('tool')!r}, call_uid={row.get('call_uid')!r}, "
+                         f"org_id={row.get('org_id')!r}, ok={row.get('ok')!r}")
+    with _connect() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                     (f"tour:{row['tool']}:{row['call_uid']}",))
+        deja = conn.execute(
+            "SELECT 1 FROM tool_calls WHERE org_id = %s AND tool = %s AND ok "
+            "AND created_at >= now() - make_interval(days => %s) "
+            "AND kind = %s AND call_uid = %s LIMIT 1",
+            (int(row["org_id"]), row["tool"], max(FENETRE_DE_REJEU_JOURS, fenetre_jours),
+             journal_jour.KIND_RELEVE, row["call_uid"])).fetchone()
+        if deja is not None:
+            return False
+        conn.execute(_INSERT_TOOL_CALL, _valeurs_tool_call(row))
+    return True
+
+
+def jetons_des_tours_du_jour(tool: str, key_mode: str, jour: date,
+                             unites: tuple[str, ...]) -> dict[Optional[str], dict[str, int]]:
+    """Par modèle (`args.model`), la somme, par unité, des jetons que portent les relevés
+    de tours de `tool` (`inserer_tour_en_jetons`) d'un jour UTC, sous un rang de clé.
+    Servie par `idx_tool_calls_kind` : les relevés d'un jour, pas le journal entier."""
+    from datetime import time as heure, timedelta
+    debut = datetime.combine(jour, heure(0), tzinfo=timezone.utc)
+    colonnes = ", ".join(f"COALESCE(SUM((args->>'{u}')::bigint), 0) AS \"{u}\""
+                         for u in unites)
+    with _agregat("jetons des tours de modèle d'un jour") as conn:
+        rows = conn.execute(
+            f"SELECT args->>'model' AS model, {colonnes} FROM tool_calls "
+            "WHERE kind = %s AND tool = %s AND key_mode = %s AND ok "
+            "AND created_at >= %s AND created_at < %s GROUP BY 1",
+            (journal_jour.KIND_RELEVE, tool, key_mode, debut,
+             debut + timedelta(days=1))).fetchall()
+    return {r["model"]: {u: int(r[u]) for u in unites} for r in rows}
+
+
 # ── Le run : UNE source, et c'est le JOURNAL ─────────────────────────────────
 #
 # Verdict du 12/08 (chantier du run, arbitrage J-a ; #289) : **la table `runs` n'est
@@ -1193,7 +1251,9 @@ def list_runs_page(
         params.append(sub)
     if since_days is not None:
         portee += " AND d.created_at >= NOW() - make_interval(days => %s)"
-        params.append(int(since_days))
+        # Écrêté comme les agrégats de ce module : un `days` au-delà d'un int4 ne trouve
+        # pas de `make_interval`, une fenêtre de mille ans sort du calendrier — deux 500.
+        params.append(max(1, min(int(since_days), 365)))
     if before is not None:
         portee += " AND (d.created_at, d.id) < (%s::timestamptz, %s)"
         params += [before[0], int(before[1])]
@@ -1306,7 +1366,10 @@ def _signal_agg(signal: str, group_by: str, label: str, days: int,
     inconnu), même scope `org_id` optionnel — seuls le signal et l'axe de groupement
     changent. `group_by`/`label` sont des littéraux du module, jamais une entrée."""
     org_clause = " AND s.org_id = %s" if org_id is not None else ""
-    params: list[Any] = [signal, int(days)] + ([int(org_id)] if org_id is not None else [])
+    # Écrêté à [1, 365] comme les autres agrégats : sans borne, un `days` énorme sort
+    # du calendrier de PostgreSQL (`timestamp out of range`, un 500).
+    params: list[Any] = ([signal, max(1, min(int(days), 365))]
+                         + ([int(org_id)] if org_id is not None else []))
     with _connect() as conn:
         return [dict(r) for r in conn.execute(
             f"""
@@ -1645,6 +1708,7 @@ def export_tool_calls_for_org(
     # refusé après une requête), avec la borne de durée des lectures d'agrégat
     # (infra#9) : sans `since`, le compte parcourt toute la rétention de l'org.
     with _agregat("export du journal d'une org", isolation="REPEATABLE READ") as conn:
+        _lire_les_bornes(conn, since=since, until=until)
         if not until:
             # `now()` = l'instant d'ouverture de la transaction, donc cohérent avec
             # le snapshot que les deux lectures partagent.
@@ -1714,6 +1778,33 @@ BILLABLE_FOUND_ARGS: dict[str, str] = {
 _BILLABLE_FOUND_SQL = ", ".join(
     f"l.args->>'{arg}' AS {arg}" for arg in BILLABLE_FOUND_ARGS.values())
 
+#: L'outil des tours de modèle Anthropic comptés en jetons (`tours_en_jetons`).
+OUTIL_TOURS_EN_JETONS = "anthropic"
+#: Les outils des lignes de TOUR DE MODÈLE (`kind='settlement'`) : Anthropic compté en
+#: jetons, et les familles journalisées à leur coût (`tours_au_cout`).
+OUTILS_DES_TOURS: tuple[str, ...] = (OUTIL_TOURS_EN_JETONS, *OUTILS_AU_COUT)
+#: Ce qu'une ligne de tour de modèle porte, servi par la lentille pour qu'un exploitant
+#: tarife le tour sans lire `args` : le modèle et ses quatre comptes de jetons. Liste
+#: FERMÉE, lue sur les SEULES lignes de tour (`_PREDICAT_TOUR`) — un outil ordinaire
+#: dont un argument s'appellerait `model` n'en sort rien.
+BILLABLE_TOUR_ARGS: tuple[str, ...] = ("model", "input_tokens", "output_tokens",
+                                       "cache_creation_input_tokens",
+                                       "cache_read_input_tokens")
+_PREDICAT_TOUR = (f"l.kind = '{journal_jour.KIND_RELEVE}' AND l.tool IN ("
+                  + ", ".join(f"'{o}'" for o in OUTILS_DES_TOURS) + ")")
+_BILLABLE_TOUR_SQL = ", ".join(
+    f"CASE WHEN {_PREDICAT_TOUR} THEN l.args->>'{arg}' END AS {arg}"
+    for arg in BILLABLE_TOUR_ARGS)
+
+
+def _tour_from_row(row: dict) -> None:
+    """Les colonnes de tour de la ligne, typées sur place : le modèle en texte, chaque
+    compte de jetons en entier `>= 0` — `None` sur une ligne qui n'est pas un tour, ou
+    pour un compte absent ou illisible (jamais 0 à la place d'un compte non mesuré)."""
+    for arg in BILLABLE_TOUR_ARGS[1:]:
+        brut = row.get(arg)
+        row[arg] = int(brut) if isinstance(brut, str) and brut.isdigit() else None
+
 
 def _found_from_row(row: dict) -> Optional[dict]:
     """Retire de la ligne les trois colonnes `found_*` et rend `found` : un dict des
@@ -1745,6 +1836,48 @@ class FenetreDeReleveRefusee(ValueError):
     jamais une fenêtre rognée en silence — le total rendu ne serait plus celui demandé."""
 
 
+class BorneIllisible(ValueError):
+    """Une borne horaire d'entrée (`since`, `until`, `before_at`…) que PostgreSQL ne lit
+    pas comme un instant FINI : refus NOMMÉ, jamais la panne du cast `::timestamptz` en
+    plein relevé (rendue `500 internal_error` jusqu'au 24/11/2026). `nom` est le
+    paramètre en cause, tel que l'appelant l'a écrit."""
+
+    def __init__(self, nom: str):
+        self.nom = nom
+        super().__init__(
+            f"`{nom}` is not a readable timestamp: expected an ISO 8601 date "
+            "(2026-11-01) or date-time (2026-11-01T08:00:00Z).")
+
+
+#: Ce que PostgreSQL lève sur une borne qu'il ne lit pas (22007), hors des bornes de son
+#: calendrier (22008) ou au fuseau impossible (22009) — la classe 22 entière nommerait
+#: aussi des fautes qui ne sont pas celles de l'appelant.
+_BORNE_REFUSEE_PAR_PG = (psycopg.errors.InvalidDatetimeFormat,
+                         psycopg.errors.DatetimeFieldOverflow,
+                         psycopg.errors.InvalidTimeZoneDisplacementValue)
+
+
+def _lire_les_bornes(conn, **bornes: Optional[str]) -> None:
+    """Relit chaque borne fournie PAR POSTGRESQL, avant la requête qui la caste : c'est
+    lui qui la lira, donc lui seul dit si elle est lisible — un second analyseur côté
+    Python accepterait ce qu'il refuse (fuseau au-delà de ±15:59) ou l'inverse. Une
+    requête sans table par borne posée (aucune quand il n'y en a pas), pour que le refus
+    NOMME la borne en cause. `infinity`/`-infinity` se lisent mais ne bornent rien :
+    refusés aussi, la largeur d'une fenêtre infinie ne se calcule pas.
+
+    Absente = `None` ; la chaîne vide est normalisée en absente par la capacité, avant."""
+    for nom, valeur in bornes.items():
+        if valeur is None:
+            continue
+        try:
+            finie = conn.execute("SELECT isfinite(%s::timestamptz) AS f",
+                                 (valeur,)).fetchone()["f"]
+        except _BORNE_REFUSEE_PAR_PG as e:
+            raise BorneIllisible(nom) from e
+        if not finie:
+            raise BorneIllisible(nom)
+
+
 def _fenetre_du_releve(conn, since: Optional[str], until: Optional[str]) -> tuple[str, str]:
     """La fenêtre CLOSE d'un relevé : `(since_effectif, until_effectif)`.
 
@@ -1752,7 +1885,9 @@ def _fenetre_du_releve(conn, since: Optional[str], until: Optional[str]) -> tupl
     l'export d'audit). Borne basse absente = la borne haute moins
     `RELEVE_FENETRE_MAX_JOURS`. La largeur est mesurée par PostgreSQL, qui lit les
     horodatages tels que la requête les lira : aucun second analyseur à tenir d'accord.
-    Une borne fournie revient telle quelle — c'est elle que le curseur reporte."""
+    Une borne fournie revient telle quelle — c'est elle que le curseur reporte ; une
+    borne illisible lève `BorneIllisible` avant toute lecture (`_lire_les_bornes`)."""
+    _lire_les_bornes(conn, since=since, until=until)
     row = conn.execute(
         f"""
         SELECT to_char(b.u AT TIME ZONE 'UTC', {_ISO_US}) AS u_iso,
@@ -1800,7 +1935,8 @@ def list_billable_calls_for_org(
     mode de clé, l'identité du job relevé (`job_id`, lue pour la seule liste fermée
     `BILLABLE_JOB_ARGS` — `None` pour tout autre outil) et ce qu'il a trouvé
     (`found`, contacts par sorte, lu pour `BILLABLE_FOUND_ARGS` — `None` quand
-    rien n'a été tracé). Ni `sub`, ni `email`,
+    rien n'a été tracé), et sur une ligne de tour de modèle son modèle et ses jetons
+    (`BILLABLE_TOUR_ARGS` — `None` sur toute autre ligne). Ni `sub`, ni `email`,
     ni `error`, ni aucun autre argument — la lentille est lisible par tout
     membre, et ce qu'il lit est ce que son org consomme, pas qui a fait quoi.
     Seuls les appels `ok` : un échec n'a rien consommé chez le fournisseur.
@@ -1827,6 +1963,8 @@ def list_billable_calls_for_org(
     with _agregat("relevé des appels d'une org",
                   isolation="REPEATABLE READ") as conn:
         since, until = _fenetre_du_releve(conn, since, until)
+        if before is not None:
+            _lire_les_bornes(conn, before_at=before[0])
         clauses, params = _audit_window_clauses(org_id, since, until, facturation=True)
         clauses.append("l.ok = TRUE")
         if tool:
@@ -1850,6 +1988,7 @@ def list_billable_calls_for_org(
                    l.run_id{", l.sub" if avec_personne else ""},
                    {_BILLABLE_JOB_ID_SQL} AS job_id,
                    {_BILLABLE_FOUND_SQL},
+                   {_BILLABLE_TOUR_SQL},
                    {_AUDIT_KEYSET_AT} AS created_at
             FROM tool_calls l
             WHERE {' AND '.join(page_clauses)}
@@ -1876,6 +2015,7 @@ def list_billable_calls_for_org(
     rows = [dict(r) for r in rows[:limit]]
     for r in rows:
         r["found"] = _found_from_row(r)
+        _tour_from_row(r)
     return {"since_effectif": since, "until_effectif": until, "total": total, "calls": rows,
             "next": (rows[-1]["created_at"], rows[-1]["id"]) if encore and rows else None,
             "unknown_run_ids": inconnus}
@@ -2600,8 +2740,9 @@ _ADOPTION_LIST_CAP = 500
 
 def org_members_by_seniority(org_id: int, *, activity: bool) -> list[dict]:
     """Les membres de l'org PAR ANCIENNETÉ (`joined_at`, puis `sub`), avec leur email,
-    leur langue choisie (`users.locale`, `None` si jamais choisie : rien n'est deviné) et
-    leur dernier appel d'outil émis sous CETTE org (`None` s'il n'y en a jamais eu) —
+    leur langue choisie (`users.locale`, `None` si jamais choisie : rien n'est deviné),
+    leur compte en pause ou non (`suspended`, `users.suspended_at` posé ; un membre en
+    pause reste dans la liste) et leur dernier appel d'outil émis sous CETTE org (`None` s'il n'y en a jamais eu) —
     la lecture du service commerce (`service.org.members`) : il désigne les membres
     payants dans cet ordre, écrit ses relances à partir de la dernière activité, et
     chaque message dans la langue de son destinataire.
@@ -2627,7 +2768,8 @@ def org_members_by_seniority(org_id: int, *, activity: bool) -> list[dict]:
         with _connect() as conn:
             return [dict(r) for r in conn.execute(
                 """
-                SELECT m.sub, u.email, u.locale, m.org_role, m.is_active, m.joined_at,
+                SELECT m.sub, u.email, u.locale, m.org_role, m.is_active,
+                       (u.suspended_at IS NOT NULL) AS suspended, m.joined_at,
                        NULL::timestamptz AS last_activity_at
                 FROM org_members m
                 LEFT JOIN users u ON u.sub = m.sub
@@ -2645,7 +2787,8 @@ def org_members_by_seniority(org_id: int, *, activity: bool) -> list[dict]:
             f"""
             WITH d AS (SELECT sub, MAX(dernier_at) AS last_activity_at
                          FROM ({tout}) t GROUP BY sub)
-            SELECT m.sub, u.email, u.locale, m.org_role, m.is_active, m.joined_at,
+            SELECT m.sub, u.email, u.locale, m.org_role, m.is_active,
+                       (u.suspended_at IS NOT NULL) AS suspended, m.joined_at,
                    d.last_activity_at
             FROM org_members m
             LEFT JOIN users u ON u.sub = m.sub

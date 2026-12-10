@@ -274,7 +274,8 @@ def _ref_membres_par_anciennete(org_id):
     """`service.org.members` avant la bascule : une sonde `MAX(created_at)` par membre."""
     with _connect() as conn:
         return [dict(r) for r in conn.execute(
-            """SELECT m.sub, u.email, u.locale, m.org_role, m.is_active, m.joined_at,
+            """SELECT m.sub, u.email, u.locale, m.org_role, m.is_active,
+                      (u.suspended_at IS NOT NULL) AS suspended, m.joined_at,
                       a.last_activity_at
                  FROM org_members m
                  LEFT JOIN users u ON u.sub = m.sub
@@ -430,26 +431,6 @@ def test_tenants(registre, jours):
     prim = db.get_tenant_overview(primaire, days=jours)
     assert {c["sub"]: (c["appels"], c["last_seen_at"]) for c in prim["comptes_recents"]
             if c["appels"]} == nus
-
-
-def _ref_usage_inclus(org_id, since):
-    with _connect() as conn:
-        return int(conn.execute(
-            "SELECT count(*) AS n FROM tool_calls l "
-            "WHERE l.kind = 'mcp' AND l.org_id = %s AND l.created_at >= %s",
-            (int(org_id), since)).fetchone()["n"])
-
-
-@pytest.mark.parametrize("decalage", [timedelta(0), timedelta(days=1), timedelta(days=2),
-                                      timedelta(days=5), timedelta(days=11),
-                                      timedelta(days=5, hours=7)])
-@pytest.mark.parametrize("org_id", [1, 2, 3])
-def test_usage_inclus_du_mois(registre, jeu, decalage, org_id):
-    """Le compteur de la fiche d'org (`billing.status`) : un début de mois est minuit
-    pile ; un début au milieu d'un jour vérifie le morceau direct d'avant les totaux."""
-    since = jeu["minuit"] - decalage
-    assert journal_calls.count_org_mcp_calls(org_id, since=since) == \
-        _ref_usage_inclus(org_id, since)
 
 
 # ── les refus : jamais une somme fausse, jamais le journal en silence ──────────────

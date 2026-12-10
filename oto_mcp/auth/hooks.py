@@ -85,6 +85,30 @@ def sub_override(sub: Optional[str]) -> Iterator[None]:
         _sub_override.reset(token)
 
 
+# Le PORTEUR d'une requête REST, tel que l'authentification l'a résolu
+# (`api.base._publier_principal`) : `{"token_kind": None (session interactive) | "user" |
+# "delegation" | "org" | "worker" | "service"}`, posé par l'adaptateur REST autour du
+# handler ; None hors requête REST. Le jeton d'une requête MCP se lit sur le jeton
+# (`current_token_axes`).
+_porteur_rest: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
+    "oto_porteur_rest", default=None)
+
+
+def poser_porteur_rest(principal: Optional[dict]) -> contextvars.Token:
+    """Pose le porteur de la requête REST courante (rend le jeton à `retirer_porteur_rest`)."""
+    return _porteur_rest.set(
+        {"token_kind": principal.get("token_kind")} if principal is not None else None)
+
+
+def retirer_porteur_rest(token: contextvars.Token) -> None:
+    _porteur_rest.reset(token)
+
+
+def porteur_rest() -> Optional[dict]:
+    """Le porteur de la requête REST courante (`{"token_kind": …}`), None hors REST."""
+    return _porteur_rest.get()
+
+
 # Mémoire d'identité PAR MESSAGE MCP — la canonicalisation résolue une fois, relue
 # par tous ceux qui la redemandent dans le MÊME appel.
 #
@@ -173,6 +197,27 @@ def current_token_axes() -> dict:
         return {}
     claims = getattr(token, "claims", None) or {}
     return {k: claims[k] for k in ("token_id", "token_kind") if claims.get(k) is not None}
+
+
+def current_token_emis_le() -> Optional[float]:
+    """La date d'émission du jeton de la requête MCP en cours, en secondes depuis
+    l'époque : la création d'un jeton `oto_` (`cree_le`, posé par
+    `server._verify_api_token`), l'`iat` d'un JWT (0 s'il n'en porte pas : refusé dès
+    qu'une fermeture a eu lieu, `session_revoquee.py`). None sans jeton (hors requête
+    MCP, dev local) et sous l'override REST, dont la porte a déjà jugé le sien. Lecture
+    de contexte, aucune base."""
+    if _sub_override.get():
+        return None
+    try:
+        from fastmcp.server.dependencies import get_access_token  # type: ignore
+        token = get_access_token()
+    # noqa: SILENT — hors contexte de requête MCP : aucun jeton à dater
+    except Exception:  # noqa: BLE001
+        return None
+    if token is None:
+        return None
+    from ..session_revoquee import emis_le_du_jeton
+    return emis_le_du_jeton(token)
 
 
 def current_user_sub_from_token() -> Optional[str]:

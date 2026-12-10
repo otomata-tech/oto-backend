@@ -7,15 +7,16 @@ Wraps `oto.tools.nextmotion.NextmotionClient` (Bearer, "External" API v4). keyed
 `api_key`, BYO (member or org): a key acts on behalf of the user who generated it,
 on the clinics where they are employed — there is no platform key.
 
-## Health data: what this connector does NOT serve
+## Health data: served by ONE tool, read only, to the org's members
 
-Nextmotion holds patient files. Everything that is medical content — history,
-photos and media, prescriptions and their signature, signed consents, treatments performed,
-consultations, visits (clinical notes), quotes and invoices created under a
-consultation — is **out of scope**, like the chat: the oto-core client has no
-method toward those endpoints, and these modules add none. Opening them is a
-governance decision (GDPR art. 9, HDS hosting), not an extension of the surface.
-Also not deletable: a patient, an invoice, a payment.
+Nextmotion holds patient files. Medical content — visits (clinical notes),
+consultations, treatments, prescriptions, history, consent signatures — is served by
+`nextmotion_dossier` alone (governance decision of the org's DPO, 2026-11-29: GDPR
+art. 9), read only, as a SENSITIVE READ (`lectures_sensibles`): members of the org
+only, direct calls only, one log line per patient served, nothing kept. Photos,
+recordings and documents come out as metadata only. Out of scope: any write to the
+file, the chat, quotes and invoices created under a consultation. Not deletable: a
+patient, an invoice, a payment.
 
 **The patient's identity is served, by a single tool** (owner's decision,
 2026-10-01): `nextmotion_patient` reads (list with search, record), creates and edits
@@ -37,12 +38,13 @@ list.
 
 ## Writes: a preview unless told otherwise
 
-Every write (create, update, delete, and the specific verbs: reschedule, validate,
-pay, convert…) has **`dry_run=True` by default**: the tool validates the arguments, re-reads
+Every write (create, update, delete, and the specific verbs: validate, pay,
+convert…) has **`dry_run=True` by default**: the tool validates the arguments, re-reads
 the targeted object (projected) and returns what would go out, without calling any write method.
-**Never an implicit notification**: the send flags the spec sets to `true` by
-default (editing an appointment) go out as `false` unless explicitly requested, and
-the preview says who would be notified. The body goes in `data`, validated against the op's
+**Never a notification to the patient**: the send flags the spec sets to `true` by
+default (editing an appointment) always go out as `false`; moving or deleting an
+appointment, and an online appointment request, are not offered (whether Nextmotion
+notifies the patient is not documented): they are done in Nextmotion. The body goes in `data`, validated against the op's
 INPUT allowlist (`nextmotion_entrees`, drawn from the spec's `requestBody`):
 **an unknown field is rejected by name**, never ignored. A write's response
 goes back through the resource's allowlist. Shared mechanics → `nextmotion_garde`
@@ -53,10 +55,10 @@ goes back through the resource's allowlist. Shared mechanics → `nextmotion_gar
 This module:
 - `nextmotion_clinic` — discovery: the key's clinics (alone, no op).
 - `nextmotion_practitioner` — list | get | create | update | delete.
-- `nextmotion_appointment` — list | get | update | reschedule | delete.
+- `nextmotion_appointment` — list | get | update (moving or deleting is done in
+  Nextmotion).
 - `nextmotion_availability` — free slots (params disjoint from the calendar, hence
-  a separate tool); provides the `id` and `time_slot` that `reschedule` and an
-  online appointment request require.
+  a separate tool); read only.
 - `nextmotion_product` — stock (batches), list | get | create | update | delete, NOT
   attached to invoices.
 
@@ -66,7 +68,8 @@ configuration), `nextmotion_agenda` (rooms, devices, slots, absences, online
 requests, journeys), `nextmotion_ventes` (quotes, invoices and credit notes, payments,
 statistics, a patient's totals), `nextmotion_crm` (leads, calls and messages,
 settings, questionnaire models, webhooks), `nextmotion_patient` (the identity),
-`nextmotion_analyse` (clientele and device occupancy, as aggregates).
+`nextmotion_analyse` (clientele and device occupancy, as aggregates),
+`nextmotion_dossier` (the medical record, read only, the org's members).
 
 **No argument is silently dropped** (`is not None`) → `nextmotion_garde`.
 
@@ -81,7 +84,8 @@ from typing import Literal, Optional
 from fastmcp import FastMCP
 
 from ..connectors import verify as connector_verify
-from .nextmotion_entrees import (_IN_APPOINTMENT, _IN_DOCTOR_CREATE, _IN_DOCTOR_UPDATE,
+from .nextmotion_entrees import (ETIQUETTES_ADMISES, STATUTS_ADMIS, STATUTS_REFUSES,
+                                 _IN_APPOINTMENT, _IN_DOCTOR_CREATE, _IN_DOCTOR_UPDATE,
                                  _IN_PRODUCT_CREATE, _IN_PRODUCT_UPDATE,
                                  _NO_NOTIFY_APPOINTMENT)
 from .nextmotion_garde import (_NAME, Kind, Write, _bad, _client, _crud, _need, _paging,
@@ -106,6 +110,35 @@ _APPOINTMENTS = {"appointment": Kind(
                             _IN_APPOINTMENT, ("calendar_event",),
                             defaults=_NO_NOTIFY_APPOINTMENT,
                             notify=tuple(_NO_NOTIFY_APPOINTMENT))})}
+#: Moving or deleting an appointment is refused (decision of 2026-12-04): whether
+#: Nextmotion then notifies the patient is not documented.
+_SANS_DEPLACEMENT = ("op must be 'list', 'get' or 'update'. Moving (reschedule) or deleting "
+                     "an appointment is done in Nextmotion: whether Nextmotion notifies the "
+                     "patient is not documented.")
+
+
+
+def _refuse_annulation(data) -> None:
+    """Admit only the allowlisted statuses; one that cancels, marks absent or confirms an
+    appointment is refused by name, as done in Nextmotion."""
+    if not isinstance(data, dict):
+        return
+    statut = {data["status"]} if isinstance(data.get("status"), str) else set()
+    etiquettes = ({s for s in data["statuses"] if isinstance(s, str)}
+                  if isinstance(data.get("statuses"), list) else set())
+    refuses = sorted((statut | etiquettes) & STATUTS_REFUSES)
+    if refuses:
+        raise _bad(f"status {', '.join(refuses)} is refused: cancelling, marking absent or "
+                   "confirming an appointment is done in Nextmotion (whether Nextmotion "
+                   "notifies the patient is not documented).")
+    # Each field against its own allowlist: a tag is not a main status.
+    inconnus = sorted((statut - STATUTS_ADMIS) | (etiquettes - ETIQUETTES_ADMISES))
+    if inconnus:
+        raise _bad(f"status {', '.join(inconnus)} is not accepted; `status` accepts "
+                   f"{', '.join(sorted(STATUTS_ADMIS))}; `statuses` accepts "
+                   f"{', '.join(sorted(ETIQUETTES_ADMISES))}.")
+
+
 _PRODUCTS = {"product": Kind(
     "products", _product, lire=lambda c, i: c.get_product(i),
     writes=_crud(lambda c, cid, b: c.create_product(cid, body=b),
@@ -184,105 +217,78 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool()
     def nextmotion_appointment(
-        op: Literal["list", "get", "update", "reschedule", "delete"] = "list",
+        op: Literal["list", "get", "update"] = "list",
         clinic_id: Optional[str] = None,
         appointment_id: Optional[str] = None,
         date: Optional[str] = None,
         patient_id: Optional[str] = None,
-        visit_type_opening_hour_id: Optional[str] = None,
-        time_slot: Optional[str] = None,
         data: Optional[dict] = None,
         dry_run: Optional[bool] = None,
         limit: Optional[int] = None,
         offset: Optional[int] = None,
         fields: Optional[list] = None,
     ) -> dict:
-        """Calendar appointments of a Nextmotion clinic — read the agenda, update, move
-        or delete an appointment.
+        """Calendar appointments of a Nextmotion clinic — read the agenda, update an
+        appointment. Moving or deleting an appointment is done in Nextmotion.
 
         Health data is withheld: schedule, status, visit type, room and practitioners
-        stay. The patient is served by ID ONLY — resolve it with
-        `nextmotion_patient(op="get")` when needed. No title, notes or anything clinical.
+        stay. The patient is served by id; `nextmotion_patient(op="get")` shows the
+        identity to a member of the org calling directly. No title, notes or anything
+        clinical.
 
         `op`:
         - "list" (default, `clinic_id`, optional `date` YYYY-MM-DD or `patient_id`) |
           "get" (`appointment_id`).
         - "update" (`appointment_id` + `data`, `calendar_event` with `start_time` /
-          `end_time` required; the link to a clinical visit is refused). ⚠️ Nextmotion
-          would email/SMS the patient by default: this tool sends
-          `send_appointment_modified_email` / `_sms` = false unless you pass true; the
-          preview lists who is notified (`notifie_le_patient`). `data` takes the fields the
-          Nextmotion spec accepts for the op; any other field is refused.
-        - "reschedule" (`appointment_id`, `visit_type_opening_hour_id` + `time_slot` from
-          ONE `nextmotion_availability` entry). ⚠️ Touches a real patient.
-        - "delete" (`appointment_id`). ⚠️ Touches a real patient; whether Nextmotion
-          notifies them is not documented.
+          `end_time` required; its title and notes, and the link to a clinical visit,
+          are refused). The patient is never notified from oto:
+          `send_appointment_modified_email` / `_sms` always go out as false and are
+          refused if passed; the clinic tells the patient itself. A status that cancels,
+          marks absent or confirms the appointment (`canceled_last_minute`, `absent`,
+          `suspended`, `deleted`, `confirmed`, `waiting_for_confirmation`) is refused, and
+          so is a clinic's `custom_status`.
+          `data` takes the fields the Nextmotion spec accepts for the op; any other field
+          is refused.
+        Moving (reschedule) or deleting an appointment is not offered: whether
+        Nextmotion then notifies the patient is not documented, so this is done in
+        Nextmotion.
 
         ⚠️ Writes DEFAULT to `dry_run=True`: `data` is checked, the current object and
         what would be sent are returned, nothing is written. `dry_run=False` to act.
 
         Args:
-            op: list (default) | get | update | reschedule | delete.
+            op: list (default) | get | update.
             clinic_id: op="list".
-            appointment_id: every op but list.
+            appointment_id: op="get"/"update".
             date: op="list" — YYYY-MM-DD.
             patient_id: op="list" — only this patient's appointments.
-            visit_type_opening_hour_id: op="reschedule" — slot `id`.
-            time_slot: op="reschedule" — slot `time_slot` (date-time).
             data: op="update" — the fields to send.
-            dry_run: writes — default True.
+            dry_run: op="update" — default True.
             limit / offset: op="list" — pagination (limit 1..100, default 50).
             fields: op="list" — keep only these keys per row (`id` kept)."""
         if op == "update":
+            _refuse_annulation(data)
             return _serve_write(
                 _APPOINTMENTS, "appointment", op, client=_client, clinic_id=clinic_id,
                 item_id=appointment_id, data=data, dry_run=dry_run,
                 item_name="appointment_id",
                 unused={"date": date, "patient_id": patient_id, "limit": limit,
-                        "offset": offset, "fields": fields,
-                        "visit_type_opening_hour_id": visit_type_opening_hour_id,
-                        "time_slot": time_slot})
-        _refuse_ignored(op, data=data)
+                        "offset": offset, "fields": fields})
+        if op not in ("list", "get"):
+            raise _bad(_SANS_DEPLACEMENT)
+        _refuse_ignored(op, data=data, dry_run=dry_run)
         c = _client()
         if op == "list":
             _need(op, clinic_id=clinic_id)
-            _refuse_ignored(op, appointment_id=appointment_id,
-                            visit_type_opening_hour_id=visit_type_opening_hour_id,
-                            time_slot=time_slot, dry_run=dry_run)
+            _refuse_ignored(op, appointment_id=appointment_id)
             return _page(_run(lambda: c.list_appointments(
                 clinic_id, date=date, patient_id=patient_id, **_paging(limit, offset))),
                 "appointments", _appointment, fields=fields)
-        if op not in ("get", "reschedule", "delete"):
-            raise _bad("op must be 'list', 'get', 'update', 'reschedule' or 'delete'.")
         _refuse_ignored(op, clinic_id=clinic_id, date=date, patient_id=patient_id,
                         limit=limit, offset=offset, fields=fields)
         _need(op, appointment_id=appointment_id)
-        if op == "get":
-            _refuse_ignored(op, visit_type_opening_hour_id=visit_type_opening_hour_id,
-                            time_slot=time_slot, dry_run=dry_run)
-            return _one(_run(lambda: c.get_appointment(appointment_id)),
-                        "appointment", _appointment)
-        if op == "reschedule":
-            _need(op, visit_type_opening_hour_id=visit_type_opening_hour_id,
-                  time_slot=time_slot)
-        else:
-            _refuse_ignored(op, visit_type_opening_hour_id=visit_type_opening_hour_id,
-                            time_slot=time_slot)
-        if dry_run is None or dry_run:
-            current = _one(_run(lambda: c.get_appointment(appointment_id)),
-                           "appointment", _appointment)
-            preview = {"dry_run": True, "would": op, **current,
-                       "note": f"Nothing is written. Call again with dry_run=False to {op}."}
-            if op == "reschedule":
-                preview["to"] = {"visit_type_opening_hour_id": visit_type_opening_hour_id,
-                                 "time_slot": time_slot}
-            return preview
-        if op == "reschedule":
-            return _one(_run(lambda: c.reschedule_appointment(
-                appointment_id, visit_type_opening_hour_id=visit_type_opening_hour_id,
-                time_slot=time_slot)), "appointment", _appointment)
-        _run(lambda: c.delete_appointment(appointment_id))
-        return {"deleted": True, "appointment_id": appointment_id}
+        return _one(_run(lambda: c.get_appointment(appointment_id)),
+                    "appointment", _appointment)
 
     @mcp.tool()
     def nextmotion_availability(
@@ -294,8 +300,8 @@ def register(mcp: FastMCP) -> None:
         doctor_id: Optional[str] = None,
         doctor_name: Optional[str] = None,
     ) -> dict:
-        """Free appointment slots of a Nextmotion clinic. Each slot's `id` and
-        `time_slot` are what `nextmotion_appointment(op="reschedule")` needs.
+        """Free appointment slots of a Nextmotion clinic, read only: booking or
+        moving an appointment is done in Nextmotion.
 
         Args:
             clinic_id: the clinic.

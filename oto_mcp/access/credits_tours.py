@@ -169,14 +169,27 @@ def _lignes_du_modele(lignes: dict, fonction: Optional[str]) -> Optional[dict]:
     return None if any(v is None for v in out.values()) else out
 
 
+def contexte_du_tour(*, org: int, run_id: Optional[str], key_mode: Optional[str],
+                     meta: dict) -> dict:
+    """What a turn's hold keeps (`db.credits.reserver`, `tour`) so that the journal line
+    of a turn nobody reports can still be written when the hold closes without a
+    response (`tours_en_jetons.journaliser_non_rapporte`): the org, the run, the key's
+    rung and what identifies the turn (job, attempt, turn; or the conversation). The
+    account is the hold's own `acting_sub` (a column an account merge follows).
+    Identifiers only, never content."""
+    return {"org_id": int(org), "run_id": run_id, "key_mode": key_mode, "meta": meta}
+
+
 def reserver_tour(uid: str, sub: str, org: Optional[int], max_tokens: int,
-                  model: Optional[str]) -> dict:
+                  model: Optional[str], *, tour: dict) -> dict:
     """Reserves one model call to `model` before it is sent: `max_tokens` of output, at
     that model's line, rounded up to the scale's packages. Idempotent on `uid` (a
     worker that asks again gets the same answer). Returns `{held, reserved}`; `enforce`
     raises `TourRefuse`, `report` reserves anyway (forced) and logs what it would refuse
     — a model without its four lines is `credits_unpriced` —, `off` holds nothing. The
-    mode is that of the turn's surface (`surface_du_tour`)."""
+    mode is that of the turn's surface (`surface_du_tour`). `tour` (`contexte_du_tour`)
+    is kept on the hold: a turn never reported is still written to the call journal
+    when its hold closes (`clore_les_tours`, `credits.echoir`)."""
     m = mode_du_modele(model, surface_du_tour(uid))
     if m == "off":
         return {"held": False, "reserved": 0}
@@ -203,7 +216,7 @@ def reserver_tour(uid: str, sub: str, org: Optional[int], max_tokens: int,
             call_uid=uid, payer=qui, connector=MODELE_CONNECTOR, function=fonction,
             unit=_UNITE_RESERVEE, scale_version=lu["version"], quantity=max_tokens,
             reserved=reserve, deadline_s=budget.hold_max_s(), forcer=(m == "report"),
-            acting_sub=sub)
+            acting_sub=sub, tour=tour)
     except TourRefuse:
         raise
     except Exception:
@@ -271,18 +284,30 @@ def regler_tour(uid: str, sub: str, org: Optional[int], tokens: dict,
     return {"settled": True, "amount": montant, "exceeded": depasse}
 
 
+def journaliser_le_tour_clos(uid: str, hold: dict, origine: str) -> Optional[bool]:
+    """A hold closed WITHOUT a response — at the end of its attempt or call
+    (`clore_les_tours`), at its deadline (`credits.echoir`): a model turn nobody
+    reported, written to the call journal (`tours_en_jetons.journaliser_non_rapporte`);
+    a tool's hold has no such line. Never raises."""
+    from .. import tours_en_jetons
+    return tours_en_jetons.journaliser_non_rapporte(uid, hold, origine)
+
+
 def clore_les_tours(prefixe: str, key_mode: Optional[str]) -> int:
     """At the end of an attempt, the turns reserved and never reported (the call that
     cut the loop, a worker that died between the call and its report) settle at the
-    amount reserved, marked `unreported`, under the rung of the attempt's key. Returns
-    how many. Never raises."""
+    amount reserved, marked `unreported`, under the rung of the attempt's key, and are
+    written to the call journal (`journaliser_le_tour_clos`). Returns how many. Never
+    raises."""
     n = 0
     try:
         for uid in db_credits.reservations_ouvertes(prefixe):
-            if db_credits.regler(uid, montant=None, quantite=None,
-                                 meta={**appariement(uid), "key_mode": key_mode,
-                                       "from": "unreported", "exceeded": False}):
+            hold = db_credits.regler(uid, montant=None, quantite=None,
+                                     meta={**appariement(uid), "key_mode": key_mode,
+                                           "from": "unreported", "exceeded": False})
+            if hold:
                 n += 1
+                journaliser_le_tour_clos(uid, hold, "unreported")
     except Exception:  # noqa: BLE001 — the holds stay open; their deadline settles them
         logger.warning("crédits : tours %s* non clos (leur échéance les règle)", prefixe,
                        exc_info=True)

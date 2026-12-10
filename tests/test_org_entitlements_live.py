@@ -158,7 +158,7 @@ def test_sans_ligne_le_defaut_declare_par_l_instance(live, monkeypatch):
     assert value_for(None, org, C.platform_key("hunter")) == 0, "le joker"
     monkeypatch.setenv("OTO_ENTITLEMENT_DEFAULTS",
                        '{"unipile": 1, "platform_unmetered": 0, "unipile_seats": 2, '
-                       '"members_max": "unlimited", "platform_key:*": 0, '
+                       '"members_max": "unlimited", "large_project_files": 0, "platform_key:*": 0, '
                        '"platform_key:hunter": 7}')
     assert org_has(org, C.UNIPILE), "une instance qui ouvre la messagerie à tous"
     assert value_for(None, org, C.platform_key("hunter")) == 7, "la surcharge"
@@ -440,7 +440,7 @@ def _sous_chaque_defaut(monkeypatch):
     for defaut in _DEFAUTS:
         monkeypatch.setenv("OTO_ENTITLEMENT_DEFAULTS", json.dumps({
             "unipile": 0, "platform_unmetered": 0, "unipile_seats": defaut,
-            "members_max": "unlimited", "platform_key:*": 0}))
+            "members_max": "unlimited", "large_project_files": 0, "platform_key:*": 0}))
         yield defaut
 
 

@@ -171,6 +171,11 @@ def valider(corps: Any) -> dict:
     elif namespace_of(outil) in NAMESPACES_A_MODELE:
         probs.append(f"`tool`: `{outil}` runs a model — a recipe never calls one (to "
                      "judge rows with a model, use `jev_rows`)")
+    else:
+        from ..lectures_sensibles import garde
+        non_conserve = garde.refus_recette(outil)
+        if non_conserve:
+            probs.append(f"`tool`: {non_conserve}")
     fe = _pour_chaque(probs, c.get("for_each"))
     if fe is None:
         c.pop("for_each", None)

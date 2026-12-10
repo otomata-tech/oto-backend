@@ -1,6 +1,6 @@
 """La suite doit exercer CE tree, jamais un autre checkout (vécu le 2026-08-28).
 
-Le tree partagé `/data/oto/backend` est installé en **editable** : son finder est
+Le tree partagé du poste est installé en **editable** : son finder est
 appendu à `sys.meta_path`. Un import resté à l'ancien chemin après un déplacement
 (`from .. import datastore_schema as dsv2`, caché dans une liste avec un alias) y
 **résout encore** — sur le fichier d'AVANT, dans l'autre checkout. La suite passe

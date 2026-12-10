@@ -350,6 +350,13 @@ class SpendBlock(BaseModel):
                                                      "(scope `group` only).")
     until: datetime = Field(description="When the block ends (the daily reset), ISO 8601 "
                                         "with its offset; at most 48 h ahead.")
+    cause: Literal["daily_limit", "credits_exhausted"] = Field(
+        "daily_limit",
+        description="Why the block is pushed, said by the refusal: `daily_limit` (a daily "
+                    "spend limit an org admin set was reached; refused "
+                    "`daily_spend_limit`, 429) or `credits_exhausted` (the credits that pay "
+                    "for these calls are used up; refused `spend_credits_exhausted`, 402). "
+                    "Omitted = `daily_limit`.")
 
 
 class SpendBlocksPutInput(BaseModel):
@@ -368,6 +375,7 @@ class SpendBlockRow(BaseModel):
     scope: str
     group_id: Optional[int] = None
     until: str
+    cause: str
     active: bool
 
 
@@ -380,7 +388,8 @@ def _vue_des_blocages(org_id: int, lignes: list[dict]) -> dict:
     maintenant = datetime.now(timezone.utc)
     return {"org_id": org_id, "blocks": [
         {"sub": l["sub"] or None, "scope": l["scope"], "group_id": l.get("group_id"),
-         "until": l["until"].isoformat(), "active": l["until"] > maintenant}
+         "until": l["until"].isoformat(), "cause": l["cause"],
+         "active": l["until"] > maintenant}
         for l in lignes]}
 
 
@@ -413,7 +422,7 @@ def _spend_blocks_put(ctx: ResolvedCtx, inp: SpendBlocksPutInput) -> dict:
                               "(celui qui finit le plus tard).")
         vus.add(sub)
         lignes.append({"sub": sub, "scope": b.scope, "group_id": b.group_id,
-                       "until": b.until})
+                       "until": b.until, "cause": b.cause})
     posees = db_spend_blocks.remplacer(inp.org_id, lignes)
     limite_du_jour.invalider()
     logger.info("limites du jour : org=%s, %d blocage(s) posé(s) par %s", inp.org_id,
@@ -439,13 +448,16 @@ CAPABILITIES += [
     Capability(key="service.org.spend_blocks.put", handler=_spend_blocks_put,
                Input=SpendBlocksPutInput, authz=COMMERCE_SERVICE, mcp=None,
                Output=SpendBlocks, errors=_ERREURS_BLOCAGES,
-               description="[service commerce] Replace the org's daily spend blocks: who "
-                           "reached a daily credit limit an org admin set (the org, a "
-                           "team, a person) and until when. A blocked person — or every "
-                           "member, for an org block — is refused (`daily_spend_limit`) "
-                           "every call on a key the operator re-bills (tools, hosted "
-                           "agents' model turns, the in-app agent); their own keys still "
-                           "work. A block ends by itself at `until`. `[]` lifts all.",
+               description="[service commerce] Replace the org's spend blocks: who is "
+                           "blocked (the org, a team, a person), until when, and why "
+                           "(`cause`: a daily credit limit an org admin set, or credits "
+                           "used up). A blocked person — or every member, for an org "
+                           "block — is refused every call on a key the operator re-bills "
+                           "(tools, a published project's anonymous endpoint, hosted "
+                           "agents' model turns, the in-app agent), with the refusal of "
+                           "the block's cause (`daily_spend_limit` or "
+                           "`spend_credits_exhausted`); their own keys still work. A block ends "
+                           "by itself at `until`. `[]` lifts all.",
                rest=RestBinding("PUT", "/api/service/orgs/{id}/spend-blocks", _ID)),
     Capability(key="service.org.spend_blocks.get", handler=_spend_blocks_get,
                Input=SpendBlocksInput, authz=COMMERCE_SERVICE, mcp=None,

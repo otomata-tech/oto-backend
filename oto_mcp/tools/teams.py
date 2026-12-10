@@ -38,8 +38,8 @@ from fastmcp.tools.tool import ToolResult
 from mcp.types import TextContent
 
 from .. import access
-from ._microsoft_graph import (bad, markdown_html, need, raise_refusal, raw, refuse_ignored,
-                               run, token)
+from ._microsoft_graph import (bad, client_for, markdown_html, need, raw,
+                               read_under_tier, refuse_ignored, run)
 from .lecture import ACTE, LECTURE
 
 #: The Microsoft service these tools call: its scopes, its card (`auth/microsoft`).
@@ -112,71 +112,25 @@ def _message(m: dict) -> dict:
 
 
 def register(mcp: FastMCP) -> None:
-    from oto.tools.common.errors import UpstreamHTTPError
     from oto.tools.microsoft import TeamsClient
 
-    from ..auth import microsoft as ms_auth
-
-    def _client(renew: bool = False) -> TeamsClient:
-        """The Graph client of THIS caller — `renew=True` with a token renewed
-        whatever the cache holds."""
-        return TeamsClient(token(_SERVICE, renew=renew))
+    def _client() -> TeamsClient:
+        """The Graph client of THIS caller."""
+        return client_for(TeamsClient, _SERVICE)
 
     def _run(fn):
         return run(fn, _LABEL)
 
-    def _meta() -> dict:
-        """The vault `meta` of the account this call designates (`_account=`…)."""
-        try:
-            return ms_auth.resolve_account(access.current_user_sub_or_raise(),
-                                           _SERVICE)[1]
-        except RuntimeError as e:
-            raise bad(str(e))
-
-    def _refus_palier_admin(meta: dict):
-        """Reading a channel without the administrator tier: say why, and give the link
-        to send to the administrator of the account's directory."""
-        try:
-            lien = ms_auth.admin_consent_url(access.current_user_sub_or_raise(),
-                                             (_SERVICE,), meta.get("tenant"),
-                                             connector=_SERVICE)
-        except (RuntimeError, ValueError) as e:
-            raise bad("Reading channel messages requires your Microsoft admin's approval, "
-                      f"and the approval link could not be built: {e}")
-        return bad(
-            "Reading channel messages requires your Microsoft admin's approval: Teams lets "
-            "a person post in a channel and read their chats on their own, but reading a "
-            "channel's messages needs a Microsoft 365 administrator to approve oto once "
-            "for the whole organization (permission ChannelMessage.Read.All). Send this "
-            f"link to that administrator (valid seven days): {lien} — once approved, "
-            "retry: nothing to reconnect. Chats (`chat_id`) and posting work without it.")
-
     def _lecture_canal(lire):
-        """`lire(c)` — a read of a channel's messages, under the administrator tier.
-
-        Refused with the approval link when the account does not hold it. The vault
-        learns an approval at a token renewal only: when it does not know it yet, the
-        token is renewed ONCE before refusing; when it does but Graph answers 403 (a
-        token cached before the approval, in this process or another one), renewed
-        ONCE before retrying. Never more than one renewal per call."""
-        palier = ms_auth.admin_scopes(_SERVICE)
-        renouvele = False
-        meta = _meta()
-        if not ms_auth.has_scopes(meta, palier):
-            c = _client(renew=True)
-            renouvele = True
-            meta = _meta()
-            if not ms_auth.has_scopes(meta, palier):
-                raise _refus_palier_admin(meta)
-        else:
-            c = _client()
-        try:
-            return lire(c)
-        except UpstreamHTTPError as e:
-            if e.status_code != 403 or renouvele:
-                raise_refusal(e, _LABEL)
-        c = _client(renew=True)
-        return _run(lambda: lire(c))
+        """`lire(c)` — a read of a channel's messages, under the administrator tier
+        (`read_under_tier`: refused with the approval link, at most one renewal)."""
+        return read_under_tier(
+            _SERVICE, TeamsClient, lire, label=_LABEL,
+            why=("Teams lets a person post in a channel and read their chats on their "
+                 "own, but reading a channel's messages needs a Microsoft 365 "
+                 "administrator to approve oto once for the whole organization "
+                 "(permission ChannelMessage.Read.All)."),
+            without="Chats (`chat_id`) and posting work without it.")
 
     def _image(ref: str) -> ToolResult:
         """A pasted image: a channel's under the administrator tier, like its messages."""

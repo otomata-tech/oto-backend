@@ -219,15 +219,19 @@ def _cibles_declarees(fn) -> list:
 def atteignables(handler) -> Atteignables:
     """Ce que ce handler peut lever, lui et ce qu'il appelle."""
     acc = Atteignables()
-    vus: set = set()
+    # La profondeur la plus FAIBLE à laquelle chaque fonction a été parcourue : une
+    # fonction vue d'abord au bout d'un long chemin (ses appelées hors de la borne) est
+    # reparcourue si un chemin plus court l'atteint — la borne vaut par chemin, pas
+    # selon l'ordre du parcours.
+    vus: dict = {}
     racine = getattr(handler, "__module__", "")
     file = [(handler, 0)]
     while file:
         fn, profondeur = file.pop()
         cle = (getattr(fn, "__module__", ""), getattr(fn, "__qualname__", ""))
-        if cle in vus or profondeur > PROFONDEUR_MAX:
+        if profondeur > PROFONDEUR_MAX or vus.get(cle, PROFONDEUR_MAX + 1) <= profondeur:
             continue
-        vus.add(cle)
+        vus[cle] = profondeur
         module = inspect.getmodule(fn)
         if module is None:
             continue

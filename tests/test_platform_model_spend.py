@@ -1,5 +1,5 @@
-"""Ce qu'Anthropic a compté sur les clés de plateforme, contre ce que le budget d'unités
-a réglé (`admin.model_spend`), EN JETONS — le contrôle qui ne fait pas confiance à la
+"""Ce qu'Anthropic a compté sur les clés de plateforme, contre ce que le journal d'appels
+a compté (`admin.model_spend`), EN JETONS — le contrôle qui ne fait pas confiance à la
 mesure.
 
 Aucun appel réel : le réseau est une doublure de `requests.get`, le coffre et la base
@@ -8,7 +8,7 @@ sont injectés (`rapprocher` est pur).
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -33,13 +33,13 @@ def _jetons(entree=0, sortie=0, ecriture=0, lu=0):
             "cache_creation_input_tokens": ecriture, "cache_read_input_tokens": lu}
 
 
-#: Les règlements d'un jour, par fonction du barème : `messages:<modèle>`.
-_S = "messages:claude-sonnet-5"
+#: Le journal d'un jour, par modèle (sans date).
+_S = "claude-sonnet-5"
 
 
-def _rapprocher(usage, regle, plateforme=(("principale", SECRET),), cles=CLES):
+def _rapprocher(usage, journal, plateforme=(("principale", SECRET),), cles=CLES):
     return PMS.rapprocher(JOUR, usage=usage, cles=cles, plateforme=list(plateforme),
-                          regle=regle)
+                          journal=journal)
 
 
 # ── les jetons d'un résultat du relevé ───────────────────────────────────────
@@ -62,9 +62,9 @@ def test_un_indice_designe_un_secret_par_sa_tete_et_sa_queue(indice, attendu):
 
 # ── le rapprochement ─────────────────────────────────────────────────────────
 
-def test_un_jour_entierement_regle_n_a_pas_d_ecart():
+def test_un_jour_entierement_journalise_n_a_pas_d_ecart():
     out = _rapprocher([_res("apikey_plateforme", sortie=10)], {_S: _jetons(1_000_000, 10)})
-    assert out["anthropic_tokens"] == out["settled_tokens"] == _jetons(1_000_000, 10)
+    assert out["anthropic_tokens"] == out["journaled_tokens"] == _jetons(1_000_000, 10)
     assert out["gap_tokens"] == _jetons()
     assert out["platform_keys"] == [{"label": "principale", "api_key_id": "apikey_plateforme",
                                      "name": "plateforme", "match": "matched",
@@ -72,19 +72,19 @@ def test_un_jour_entierement_regle_n_a_pas_d_ecart():
     assert out["other_keys"] == [] and out["unmatched_platform_rows"] == []
 
 
-def test_ce_qu_aucun_reglement_ne_porte_est_l_ecart_unite_par_unite():
+def test_ce_qu_aucune_ligne_ne_porte_est_l_ecart_unite_par_unite():
     out = _rapprocher([_res("apikey_plateforme", lu=500)], {_S: _jetons(750_000)})
     assert out["gap_tokens"] == _jetons(entree=250_000, lu=500)
 
 
-def test_un_reglement_au_dessus_d_anthropic_est_un_ecart_negatif():
+def test_un_journal_au_dessus_d_anthropic_est_un_ecart_negatif():
     out = _rapprocher([_res("apikey_plateforme")], {_S: _jetons(1_200_000)})
     assert out["gap_tokens"]["input_tokens"] == -200_000
 
 
 def test_les_jetons_d_une_AUTRE_cle_sont_rendus_a_part():
     """Le trou de la clé d'environnement : un worker qui tourne sur la sienne n'est
-    réglé nulle part. `null` = la Console."""
+    journalisé nulle part. `null` = la Console."""
     out = _rapprocher([_res("apikey_plateforme"), _res("apikey_poste", entree=500_000),
                        _res(None, entree=250_000)], {_S: _jetons(1_000_000)})
     assert out["gap_tokens"] == _jetons()
@@ -113,20 +113,19 @@ def test_la_sortie_tient_son_contrat():
 
 
 def test_le_rapprochement_se_fait_aussi_par_modele_sans_la_date():
-    """Chaque modèle a ses lignes au barème : l'écart se lit par modèle, l'id daté
-    d'Anthropic réduit à l'id sans date que règle le budget. Une autre clé n'y entre
-    pas."""
+    """L'écart se lit par modèle, l'id daté d'Anthropic réduit à l'id sans date que
+    porte le journal. Une autre clé n'y entre pas."""
     usage = [_res("apikey_plateforme", model="claude-sonnet-5-20261001"),
              _res("apikey_plateforme", model="claude-opus-5", entree=0, sortie=10),
              _res("apikey_poste", model="claude-haiku-4-5")]
     out = _rapprocher(usage, {_S: _jetons(1_000_000),
-                              "messages:claude-opus-5": _jetons(sortie=4)})
+                              "claude-opus-5": _jetons(sortie=4)})
     assert out["by_model"] == [
         {"model": "claude-opus-5", "anthropic_tokens": _jetons(sortie=10),
-         "settled_tokens": _jetons(sortie=4), "gap_tokens": _jetons(sortie=6)},
+         "journaled_tokens": _jetons(sortie=4), "gap_tokens": _jetons(sortie=6)},
         {"model": "claude-sonnet-5", "anthropic_tokens": _jetons(1_000_000),
-         "settled_tokens": _jetons(1_000_000), "gap_tokens": _jetons()}]
-    assert out["settled_tokens"] == _jetons(1_000_000, 4)
+         "journaled_tokens": _jetons(1_000_000), "gap_tokens": _jetons()}]
+    assert out["journaled_tokens"] == _jetons(1_000_000, 4)
     assert out["gap_tokens"] == _jetons(sortie=6)
 
 
@@ -175,6 +174,10 @@ def test_un_refus_de_l_admin_api_est_nomme_sans_recopier_l_url(monkeypatch):
 
 # ── la capacité ──────────────────────────────────────────────────────────────
 
+#: Un jour que le journal tient encore en ligne.
+HIER = (datetime.now(timezone.utc) - timedelta(days=1)).date()
+
+
 def _appel(**kw):
     return asyncio.run(PMS._model_spend(ResolvedCtx(sub="admin", org_id=None),
                                         PMS.ModelSpendInput(**kw)))
@@ -193,13 +196,37 @@ def test_la_capacite_rapproche_le_jour_demande(monkeypatch):
     monkeypatch.setattr(AU, "cles_d_api", lambda key: CLES)
     monkeypatch.setattr(PMS, "_cles_plateforme", lambda: [("principale", SECRET)])
     vu = {}
-    monkeypatch.setattr(PMS.db_credits, "jetons_du_jour",
-                        lambda c, f, mode, jour, unites: vu.update(q=(c, f, mode, jour))
+    monkeypatch.setattr(PMS.tours_en_jetons.usage, "jetons_des_tours_du_jour",
+                        lambda outil, mode, jour, unites: vu.update(q=(outil, mode, jour))
                         or {_S: _jetons(1_000_000)})
-    out = _appel(day=JOUR)
-    assert out["gap_tokens"] == _jetons() and out["day"] == "2026-10-18"
-    assert vu["q"] == ("anthropic", "messages:", "platform", JOUR), \
-        "toutes les fonctions `messages:<modèle>`, au rang plateforme seul"
+    out = _appel(day=HIER)
+    assert out["gap_tokens"] == _jetons() and out["day"] == HIER.isoformat()
+    assert vu["q"] == ("anthropic", "platform", HIER), \
+        "les tours `anthropic` du journal, au rang plateforme seul"
+
+
+def test_un_jour_hors_de_la_retention_du_journal_est_refuse(monkeypatch):
+    """Au-delà de la rétention en ligne, le journal n'a plus les tours : le rapprochement
+    rendrait tout Anthropic en écart. Refusé, nommé — avant même l'Admin API."""
+    monkeypatch.setenv("OTO_ANTHROPIC_ADMIN_KEY", "sk-ant-admin-x")
+    monkeypatch.setenv("OTO_JOURNAL_RETENTION_DAYS", "30")
+    monkeypatch.setattr(AU, "usage_du_jour", lambda *a: pytest.fail("Admin API lue"))
+    aujourd_hui = datetime.now(timezone.utc).date()
+    with pytest.raises(AuthzDenied) as e:
+        _appel(day=aujourd_hui - timedelta(days=31))
+    assert (e.value.status, e.value.code) == (422, "day_beyond_journal_retention")
+
+
+def test_une_lecture_trop_longue_du_journal_est_un_refus_nomme(monkeypatch):
+    from oto_mcp.db.lecture_bornee import LectureTropLongue
+    monkeypatch.setenv("OTO_ANTHROPIC_ADMIN_KEY", "sk-ant-admin-x")
+
+    def longue(*a, **k):
+        raise LectureTropLongue("jetons des tours de modèle d'un jour", 10_000)
+    monkeypatch.setattr(PMS, "_lire", longue)
+    with pytest.raises(AuthzDenied) as e:
+        _appel(day=HIER)
+    assert (e.value.status, e.value.code) == (503, "aggregate_timeout")
 
 
 def test_une_admin_api_muette_est_un_refus_nomme(monkeypatch):
@@ -209,5 +236,5 @@ def test_une_admin_api_muette_est_un_refus_nomme(monkeypatch):
         raise AU.AnthropicAdminError("Admin API : HTTP 503", status=503)
     monkeypatch.setattr(AU, "usage_du_jour", muette)
     with pytest.raises(AuthzDenied) as e:
-        _appel(day=JOUR)
+        _appel(day=HIER)
     assert (e.value.status, e.value.code) == (502, "anthropic_admin_unavailable")

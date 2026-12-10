@@ -1,6 +1,8 @@
 """Pipecorn tool — waterfall contact enrichment (mobile phone, work email), asynchronous;
 a person's profile, a company's firmographics, technologies and job postings,
-synchronous; and the account's balance.
+synchronous; people and company searches in its databases, no credit
+(`tools/pipecorn_searches.py`);
+and the account's balance.
 
 Wraps `oto.tools.pipecorn.PipecornClient`. The key comes from the cascade (own key >
 platform grant) via `access.resolve_credential("pipecorn")`.
@@ -45,6 +47,9 @@ result).
   `provider_credits` = the Pipecorn credits it cost (`LOOKUP_CREDITS`): 1 a person or a
   company resolved, 3 a technology stack (per request, found or not; a 404 aside), 1 per
   job returned.
+- the six searches (`people`, `companies`, their `_result`, `_preview`) trace `quantity=0`
+  and `provider_credits=0`, whatever rows they return (the count is in the answer); on the
+  shared key `units=1` a search, 0 a read or a preview (`tools/pipecorn_searches.py`).
 
 **Units budget** (`access/credits.py`): the submission is in the perimeter, as the
 connectors library's `pipecorn.submit_enrichment`, PRICED PER KIND FOUND — the units
@@ -56,20 +61,12 @@ releases it, and one never read is settled at the amount reserved when its hold 
 (`credits_echeances`). On the customer's own key nothing is reserved: Pipecorn bills
 that key.
 
-The synchronous lookups are NOT in the perimeter: it holds one connector function per
-tool (`credits.declarer`, keyed by the tool's name — this one is
-`pipecorn.submit_enrichment`), and a synchronous settlement reads the quantity in the
-answer (`cost.settle`) or settles the worst case, where no Pipecorn answer says what it
-cost (a miss would settle 1 credit, a job list its 100). Hence:
-
-**The shared key** (any key that is not the caller's own: the platform's, a tenant's)
-serves the contact lookup — a phone, a work email —, in the units budget above. The four
-synchronous lookups, outside it, and the balance (the key owner's) ask for the
-customer's own key, refused BEFORE anything is sent. A result is read with the key that
-submitted it.
-
-Client calls are written out (`client.submit_enrichment(…)`) so the version-skew
-probe (`test_tools_client_methods_exist`) can check them.
+The other ops are NOT in the perimeter (`quand`): no synchronous answer says what it
+cost, so nothing could settle a hold. **The shared key** (not the caller's own) serves the
+contact lookup, in that budget, and what the instance opens (`tools/pipecorn_shared.py`):
+the company lookup, its credits traced on its call, and the searches. The rest
+asks for the customer's own key, refused BEFORE anything is sent. Client calls are
+written out (`client.submit_enrichment(…)`) for the version-skew probe.
 """
 from __future__ import annotations
 
@@ -84,6 +81,8 @@ from ..access import credits_releve
 from ..connectors import verify as connector_verify
 from ..mcp_errors import McpError
 from ..waterfall.ordre import _OWN_KEY
+from . import pipecorn_searches as people, pipecorn_shared as shared
+from .pipecorn_shared import upstream_message as _upstream_message, verify as _verify
 from .lecture import LECTURE
 
 _NAME = "pipecorn"
@@ -141,77 +140,6 @@ def _releve(enrichment_id: str) -> tuple[str, dict]:
     return "pipecorn.get_enrichment", {"enrichment_id": enrichment_id}
 
 
-def _code(e) -> str:
-    return e.body.get("code", "") if isinstance(e.body, dict) else ""
-
-
-def _error(e) -> str:
-    if isinstance(e.body, dict):
-        return str(e.body.get("error") or e.body)
-    return str(e.body or "")
-
-
-def _upstream_message(e, is_platform: bool = False) -> str:
-    """Turn a Pipecorn refusal into an actionable message, by status and `code`."""
-    status = e.status_code
-    if status == 402 or _code(e) == "insufficient_credits":
-        if is_platform:
-            return ("Pipecorn: the shared key's credit balance is empty (402) — nothing "
-                    "was spent. Tell the instance's administrator; do not retry.")
-        return ("Pipecorn: not enough credits left on your account for this lookup (402) "
-                "— nothing was spent. Top up in Pipecorn, then retry.")
-    if status == 403 and _code(e) == "workspace_limit_exceeded":
-        return ("Pipecorn: this key's weekly credit limit for its workspace is reached "
-                "(403) — a workspace admin raises it in Pipecorn, or wait for the week "
-                "to reset.")
-    if status == 401:
-        return ("Pipecorn rejected the API key (401): copy it again from Settings → API "
-                "keys; a rotated key stops working at once.")
-    if status == 403:
-        return f"Pipecorn refused this call (403): {_error(e)}"
-    if status == 404:
-        return ("Pipecorn has no such lookup for this key (404): check the "
-                "`enrichment_id` — a lookup is read with the key that submitted it.")
-    if status in (400, 422):
-        return f"Pipecorn rejected the request ({status}): {_error(e)}"
-    if status == 429:
-        return "Pipecorn: too many requests (429) — retry in a few seconds."
-    if status in (500, 502, 503, 504):
-        return (f"Pipecorn failed or timed out (HTTP {status}). A read or the balance "
-                "can be retried; a submitted lookup may have been accepted: do not submit "
-                "it again blindly.")
-    return f"Pipecorn refused the request (HTTP {status}): {_error(e)}"
-
-
-def _verify(fields: dict, config: dict | None = None) -> dict:  # noqa: ARG001
-    """"Test the connection" probe: the balance (`GET /credits`), free — it also says
-    whether enrichment credits are left. An unreadable answer or balance is an outage,
-    never a refused key nor a healthy account. Returns that balance (`{"quota": …}`):
-    it used to be read then thrown away, so the platform key showed `balance: null`."""
-    from oto.tools.common.credentials import MissingCredential
-    from oto.tools.common.errors import UpstreamHTTPError
-    from oto.tools.pipecorn import PipecornClient, PipecornUnreadable
-
-    try:
-        balance = PipecornClient(api_key=fields.get("key")).probe()
-    except MissingCredential as e:
-        raise connector_verify.NonAutorise(str(e))
-    except UpstreamHTTPError as e:
-        if e.status_code in (401, 403):
-            raise connector_verify.NonAutorise(f"Pipecorn HTTP {e.status_code}: {e.body}")
-        raise RuntimeError(f"Pipecorn HTTP {e.status_code}: {e.body}")
-    except PipecornUnreadable as e:
-        raise RuntimeError(f"Pipecorn: unreadable answer to the balance read — {e}")
-    left = connector_verify.nombre_lu(
-        ((balance if isinstance(balance, dict) else {}).get("credits") or {}).get("enrichment"))
-    if left is None:
-        raise RuntimeError("Pipecorn answered without a readable enrichment balance: "
-                           f"{str(balance)[:200]}")
-    if left <= 0:
-        raise connector_verify.QuotaEpuise("Pipecorn: no enrichment credits left.")
-    return {"quota": {"restant": left, "unite": "credits"}}
-
-
 def register(mcp: FastMCP) -> None:
     from oto.tools.common.errors import UpstreamHTTPError
     from oto.tools.pipecorn import (PipecornClient, PipecornUnreadable, credits_spent,
@@ -220,7 +148,8 @@ def register(mcp: FastMCP) -> None:
     from requests.exceptions import Timeout
 
     connector_verify.register(_NAME, _verify, couvre=connector_verify.AUTH_QUOTA)
-    budget.declarer(_NAME, _NAME, "submit_enrichment", unites=_pire_par_nature)
+    budget.declarer(_NAME, _NAME, "submit_enrichment", unites=_pire_par_nature,
+                    quand=lambda a: (a.get("op") or "enrich") in ("enrich", "result"))
 
     def _client(op: str) -> tuple[PipecornClient, "access.ResolvedCredential"]:
         """`(client, rc)`. Only a submission resolves with the usage checks (and, on a
@@ -229,18 +158,23 @@ def register(mcp: FastMCP) -> None:
         BEFORE anything is sent, naming what the shared key serves: a synchronous lookup
         on any key that is not the caller's own (outside the units budget), the balance
         and the account on the platform key."""
-        rc = access.resolve_credential(_NAME, check_usage=(op == "enrich"))
-        if (op in LOOKUPS and rc.mode not in _OWN_KEY) or \
+        usage = op in ("enrich", "people", "people_preview", "companies", "companies_preview") or \
+            (op == "company" and shared.served(_NAME, op))
+        rc = access.resolve_credential(_NAME, check_usage=usage)
+        if ((op in LOOKUPS or op in people.TAKES) and rc.mode not in _OWN_KEY
+                and not shared.served(_NAME, op)) or \
                 (op in ("credits", "account") and rc.is_platform):
             from ..auth.hooks import current_user_sub_from_token
             from .. import links
             sub = current_user_sub_from_token()
             why = ("the balance is the key owner's" if op in ("credits", "account") else
+                   "this instance does not open these searches on its shared key"
+                   if op in people.TAKES else
                    "a synchronous lookup is not in this instance's credit budget yet, so "
                    "the shared key does not serve it")
             raise _bad(
                 f"pipecorn op={op!r} needs your own Pipecorn key: {why}. The shared key "
-                "here covers phone and work email lookups. Set your own key"
+                f"here covers {shared.described(shared.platform_ops())}. Set your own key"
                 f"{links.ou_poser_la_cle(sub, org=access.current_org(sub), connecteur=_NAME)}.")
         return PipecornClient(api_key=rc.key), rc
 
@@ -263,7 +197,7 @@ def register(mcp: FastMCP) -> None:
                 return miss
             raise _bad(_upstream_message(e, is_platform))
 
-    def _lookup(op: str, client, given: dict, timeout_s) -> dict:
+    def _lookup(op: str, client, given: dict, timeout_s, is_platform: bool) -> dict:
         """A synchronous lookup, on the caller's own key: served without its contact
         fields, traced `quantity` 1 when it found something (else 0, never absent) and
         `provider_credits` what Pipecorn billed (`LOOKUP_CREDITS`). Waits `timeout_s`
@@ -313,13 +247,15 @@ def register(mcp: FastMCP) -> None:
         else:
             found = any(answer.get(k) for k in _NAMED_BY[op])
             credits = price if found else 0
-        session_org.note_call_trace(quantity=int(found), provider_credits=credits)
+        session_org.note_call_trace(quantity=int(found), provider_credits=credits,
+                                    **({"units": 1} if is_platform else {}))
         return {**answer, "found": found, "pipecorn_credits": credits}
 
     @mcp.tool(name="pipecorn", annotations=LECTURE)
     def pipecorn(
-        op: Literal["enrich", "result", "person", "company", "stack", "jobs", "credits",
-                    "account"] = "enrich",
+        op: Literal["enrich", "result", "person", "company", "stack", "jobs", "people",
+                    "people_result", "people_preview", "companies", "companies_result",
+                    "companies_preview", "credits", "account"] = "enrich",
         find: Optional[list[Literal["phone", "email", "personal_email"]]] = None,
         linkedin_url: Optional[str] = None,
         firstname: Optional[str] = None,
@@ -338,6 +274,28 @@ def register(mcp: FastMCP) -> None:
         job_country_codes: Optional[list[str]] = None,
         full_description: Optional[bool] = None,
         timeout_s: Optional[float] = None,
+        company_linkedin_id: Optional[str] = None,
+        job_titles: Optional[list[str]] = None,
+        excluded_job_titles: Optional[list[str]] = None,
+        seniority_levels: Optional[list[str]] = None,
+        functions: Optional[list[str]] = None,
+        included_locations: Optional[list[str]] = None,
+        excluded_locations: Optional[list[str]] = None,
+        included_companies: Optional[list[str]] = None,
+        keyword: Optional[str] = None,
+        search_id: Optional[str] = None,
+        page: Optional[int] = None,
+        per_page: Optional[int] = None,
+        full: bool = False,
+        list_id: Optional[str] = None,
+        included_industries: Optional[list[str]] = None,
+        excluded_industries: Optional[list[str]] = None,
+        company_size: Optional[list[str]] = None,
+        min_headcount: Optional[int] = None,
+        max_headcount: Optional[int] = None,
+        min_year_founded: Optional[int] = None,
+        max_year_founded: Optional[int] = None,
+        naf_codes: Optional[list[str]] = None,
     ) -> dict:
         """Pipecorn — a person's mobile phone or work email (asynchronous: submit, then
         read the result); a person's profile; a company's firmographics, technologies
@@ -373,9 +331,32 @@ def register(mcp: FastMCP) -> None:
           90, 180), `limit` (at most 100: billed per job, so bound it),
           `job_title_keywords`, `excluded_job_title_keywords`, `job_country_codes`;
           `full_description=True` adds each description in full.
-          person, company, stack and jobs answer `found` and `pipecorn_credits`, and
-          need your own Pipecorn key. `timeout_s` bounds their wait in seconds; no
+          person, company, stack and jobs answer `found` and `pipecorn_credits`; your own
+          key (company: unless opened here). `timeout_s` bounds their wait in seconds; no
           answer within it is the refusal `pipecorn_timeout` (it may have been billed).
+        op="people" — the people at ONE company, from Pipecorn's people database, NO
+          credit. Answers at once with `search_id`; read with op="people_result". The
+          company by `company_linkedin_url` (linkedin.com/company/…, not a domain) or
+          `company_linkedin_id`; at least one filter: `job_titles`,
+          `excluded_job_titles`, `seniority_levels` (Pipecorn's codes "100"-"320"),
+          `functions` (its codes "1"-"26"),
+          `included_locations` / `excluded_locations` ("country:fr"). `limit`: default
+          25, at most 100 on a shared key.
+        op="people_result" — `search_id`; `done: false` while it runs (reads are free).
+          Done: `people` [{full_name, title, linkedin_url, location, company…}],
+          `pagination` (`page`, `per_page` ≤ 500); `full=True` each lead whole. Never
+          any email or phone.
+        op="people_preview" — how many match (`total_count`) and 25 of them, at once,
+          free: the same filters, `included_companies` (numeric LinkedIn ids), `keyword`.
+        op="companies" — the companies matching filters, from Pipecorn's companies
+          database, NO credit: `keyword`, `included_industries` / `excluded_industries`,
+          `included_locations` / `excluded_locations`, `company_size` ("51-200"…),
+          `min_headcount` / `max_headcount`, `min_year_founded` / `max_year_founded`,
+          `naf_codes` (French NAF, "62.01Z") — one at least. `limit`: default 100, at
+          most 250 on a shared key. Answers `list_id`; read with op="companies_result"
+          (`done: false` while it imports; then `companies` [{name, website, domain,
+          linkedin_url, industry, location, employees…}], whole). op="companies_preview":
+          the count and 25 of them, at once, free.
         op="credits" — the balance: `credits.enrichment` is what lookups spend.
         op="account" — the plan and the email behind the key.
 
@@ -396,7 +377,20 @@ def register(mcp: FastMCP) -> None:
                  "limit": limit, "job_title_keywords": job_title_keywords,
                  "excluded_job_title_keywords": excluded_job_title_keywords,
                  "job_country_codes": job_country_codes,
-                 "full_description": full_description, "timeout_s": timeout_s}
+                 "full_description": full_description, "timeout_s": timeout_s,
+                 "company_linkedin_id": company_linkedin_id, "job_titles": job_titles,
+                 "excluded_job_titles": excluded_job_titles,
+                 "seniority_levels": seniority_levels, "functions": functions,
+                 "included_locations": included_locations,
+                 "excluded_locations": excluded_locations,
+                 "included_companies": included_companies, "keyword": keyword,
+                 "search_id": search_id, "page": page, "per_page": per_page,
+                 "full": full or None, "list_id": list_id,
+                 "included_industries": included_industries,
+                 "excluded_industries": excluded_industries, "company_size": company_size,
+                 "min_headcount": min_headcount, "max_headcount": max_headcount,
+                 "min_year_founded": min_year_founded, "max_year_founded": max_year_founded,
+                 "naf_codes": naf_codes}
         company = {"domain", "company_name", "company_linkedin_url", "timeout_s"}
         takes = {"enrich": {"find", "linkedin_url", "firstname", "lastname", "domain",
                             "company_name", "phone_type", "phone_country_codes"},
@@ -407,7 +401,8 @@ def register(mcp: FastMCP) -> None:
                  "stack": company,
                  "jobs": company | {"posted_within_days", "limit", "job_title_keywords",
                                     "excluded_job_title_keywords", "job_country_codes",
-                                    "full_description"}}.get(op, set())
+                                    "full_description"},
+                 **people.TAKES}.get(op, set())
         stray = sorted(k for k, v in given.items() if v is not None and k not in takes)
         if stray:
             raise _bad(f"op='{op}' does not take {', '.join(f'`{k}`' for k in stray)}. "
@@ -420,9 +415,13 @@ def register(mcp: FastMCP) -> None:
             raise _refus("pipecorn_personal_email_refused",
                          "a third party's personal email is never looked up, on any "
                          "key. Ask for `email` (work email) or `phone`. Nothing was done.")
+        people.check(op, given)
         client, rc = _client(op)
+        if op in people.TAKES:
+            return people.run(op, client, rc, given, lambda fn: _run(fn, rc.is_platform),
+                              rc.mode in _OWN_KEY)
         if op in LOOKUPS:
-            answer = _lookup(op, client, given, timeout_s)
+            answer = _lookup(op, client, given, timeout_s, rc.is_platform)
             if op == "jobs" and not full_description:
                 # The default view: each posting without its description snippet —
                 # title, place, date, link and hiring team are what a list is read for.

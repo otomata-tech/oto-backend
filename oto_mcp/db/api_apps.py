@@ -9,6 +9,7 @@ rien et ne touche jamais au coffre, sauf pour LISTER, sans déchiffrer, les clé
 """
 from __future__ import annotations
 
+import json
 from typing import Any, Optional
 
 from ._conn import _connect
@@ -111,6 +112,22 @@ def cles_liees(app_id: int) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def marquer_cles_liees(app_id: int, raison: str) -> int:
+    """Marque REFUSÉE (`meta.health_ko`, même forme que `connectors/health.record_health`)
+    chaque clé liée à cette application, en une écriture ; rend leur nombre. Pour un
+    changement de destination de l'application : ses clés ne partent plus
+    (`api_app_key_stale`), et leurs titulaires doivent le voir. Une repose de la clé
+    réécrit `meta`, donc lève la marque. Même balayage de `meta` que `cles_liees` :
+    réservé aux gestes d'admin."""
+    marque = {"health_ko": True, "health_reason": raison, "health_verdict": None,
+              "health_source": None}
+    with _connect() as conn:
+        return conn.execute(
+            "UPDATE connector_credentials SET meta = meta || %s::jsonb "
+            "WHERE connector = %s AND meta ->> %s = %s",
+            (json.dumps(marque), CONNECTOR, META_KEY, str(int(app_id)))).rowcount or 0
+
+
 def ligne(entity_type: str, entity_id: str, account: str) -> Optional[dict[str, Any]]:
     """La clé `api` de ce compte chez ce propriétaire, sans déchiffrer : `{"app_id": id
     de l'application à laquelle elle est liée, ou None}` — ou None si la ligne n'existe
@@ -137,15 +154,19 @@ def lien(entity_type: str, entity_id: str, account: str) -> Optional[int]:
 
 def cles_de(lignes: list[tuple[str, str]]) -> list[dict[str, Any]]:
     """Pour ces propriétaires du coffre (`(entity_type, entity_id)`), TOUTES leurs clés
-    `api`, liées ou non : `{entity_type, entity_id, account, app_id}` (`app_id` None = une
-    carte non liée — elle sert à la place d'une application du même nom, et la liste doit
-    le dire). Une requête, par le préfixe de la clé primaire du coffre (`entity_type,
-    entity_id, connector`), jamais par un balayage de `meta`."""
+    `api`, liées ou non : `{entity_type, entity_id, account, app_id, health_ko,
+    health_reason, health_verdict}` (`app_id` None = une carte non liée — elle sert à la
+    place d'une application du même nom, et la liste doit le dire ; `health_*` = sa
+    marque de santé, en texte, sans déchiffrer). Une requête, par le préfixe de la clé
+    primaire du coffre (`entity_type, entity_id, connector`), jamais par un balayage de
+    `meta`."""
     if not lignes:
         return []
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT entity_type, entity_id, account, (meta ->> %s)::bigint AS app_id "
+            "SELECT entity_type, entity_id, account, (meta ->> %s)::bigint AS app_id, "
+            "meta ->> 'health_ko' AS health_ko, meta ->> 'health_reason' AS health_reason, "
+            "meta ->> 'health_verdict' AS health_verdict "
             "FROM connector_credentials c "
             "JOIN unnest(%s::text[], %s::text[]) AS p(et, eid) "
             "  ON c.entity_type = p.et AND c.entity_id = p.eid "

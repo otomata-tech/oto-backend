@@ -20,7 +20,11 @@ Ce module rend les détenteurs d'un palier d'administration, par leur NOM et rie
   d'adresse, et `details.holders` ne porte que `name` ;
 - sans les comptes en pause (ils ne répondront pas), bornés à `_MAX_NOMMES`. Un
   détenteur sans nom renseigné est COMPTÉ (`name: None`), jamais tu : « personne » serait
-  faux.
+  faux ; la phrase le dit en mots (« une personne sans nom renseigné »), pas en
+  compteur nu (« 1 sans nom renseigné ») ;
+- ⚠️ **dans la langue du refus qui la porte** (`langue`) : les refus d'autz sont rédigés
+  en français, ceux d'une option payante en anglais (`access.quotas`) — une phrase
+  française cousue à un refus anglais le rendait illisible.
 
 Il ne décide RIEN : les règles d'autz restent seules juges (`capabilities._authz`,
 `roles`). Il dit seulement à qui s'adresser une fois le refus prononcé.
@@ -75,23 +79,35 @@ def chefs_de_l_equipe(sub: Optional[str], group_id: int,
                    if m.get("group_role") == GROUP_ADMIN)
 
 
-def _liste(personnes: list[dict]) -> str:
+# Les mots de la phrase, par langue du refus qui la porte : (un sans nom, plusieurs
+# sans nom, personne de joignable, séparateur du libellé).
+_MOTS = {
+    "fr": ("une personne sans nom renseigné", "{n} personnes sans nom renseigné",
+           "personne de joignable", " : "),
+    "en": ("one person with no display name set", "{n} people with no display name set",
+           "nobody reachable", ": "),
+}
+
+
+def _liste(personnes: list[dict], langue: str) -> str:
+    un, plusieurs, _, _ = _MOTS[langue]
     noms = [p["name"] for p in personnes if p.get("name")]
     sans_nom = len(personnes) - len(noms)
     if sans_nom:
-        noms.append(f"{sans_nom} sans nom renseigné")
+        noms.append(un if sans_nom == 1 else plusieurs.format(n=sans_nom))
     return ", ".join(noms)
 
 
-def phrase(libelle: str, personnes: Optional[list[dict]]) -> str:
+def phrase(libelle: str, personnes: Optional[list[dict]], *, langue: str = "fr") -> str:
     """« Administrateurs de cette org : Alice Martin, Bruno Petit. » — vide pour un
     tiers (`None`), et DIT quand le palier n'a personne de joignable plutôt que de se
-    taire."""
+    taire. `langue` (`fr`, `en`) = celle du refus qui porte la phrase."""
+    _, _, personne, sep = _MOTS[langue]
     if personnes is None:
         return ""
     if not personnes:
-        return f" {libelle} : personne de joignable."
-    return f" {libelle} : {_liste(personnes)}."
+        return f" {libelle}{sep}{personne}."
+    return f" {libelle}{sep}{_liste(personnes, langue)}."
 
 
 def qui_leve_une_option(sub: Optional[str], org_id: Optional[int]) -> str:
@@ -109,7 +125,10 @@ def qui_leve_une_option(sub: Optional[str], org_id: Optional[int]) -> str:
            if links.patron_reclame("billing", "org", sub=sub) else None)
     facturation = links.link_for("billing", sub=sub, org=org)
     ou = f" ({facturation})" if facturation else ""
-    return (" Qui la lève : la facturation de l'org, qui pose ce droit — un "
-            f"administrateur de cette org y prend une formule qui l'inclut{ou}, ou "
-            "l'équipe de la plateforme l'y offre."
-            + phrase("Administrateurs de cette org", admins_de_l_org(sub, org_id)))
+    # En anglais, comme les refus d'option qu'elle complète (`access.quotas`,
+    # `unipile_connect`) : c'est un message d'outil servi à un agent.
+    return (" Who lifts it: the org's billing, which grants this right — an "
+            f"administrator of this org takes a plan that includes it there{ou}, or "
+            "the platform team offers it."
+            + phrase("Administrators of this org", admins_de_l_org(sub, org_id),
+                     langue="en"))

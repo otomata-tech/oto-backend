@@ -27,6 +27,7 @@ class AdminConsentInput(BaseModel):
     services: Optional[list[str]] = Field(
         default=None, description="Microsoft services to approve (sharepoint, outlook, "
                                   "outlook_calendar, teams, onenote, entra, powerbi) — default: "
+                                  "the service of `connector` alone; without `connector`, "
                                   "all of them but the directory (entra) and Power BI "
                                   "(powerbi), which are approved from their own card or "
                                   "by name only.")
@@ -37,7 +38,8 @@ class AdminConsentInput(BaseModel):
                                   "default: the administrator's own directory.")
     app: Optional[str] = Field(default=None, description="Front key, for the return.")
     connector: Optional[str] = Field(
-        default="sharepoint", description="The card the answer returns to.")
+        default=None, description="The card the answer returns to (default: sharepoint) "
+                                  "— and, without `services`, the only service approved.")
 
 
 class AdminConsentLink(BaseModel):
@@ -52,7 +54,7 @@ class AdminConsentLink(BaseModel):
 def _lien(ctx: ResolvedCtx, inp: AdminConsentInput) -> dict:
     try:
         return ms_auth.admin_approval(ctx.sub, inp.services, inp.tenant, inp.app or "",
-                                      inp.connector or "sharepoint")
+                                      inp.connector)
     except ValueError as e:
         raise AuthzDenied(400, "invalid_admin_consent", str(e))
     except RuntimeError as e:

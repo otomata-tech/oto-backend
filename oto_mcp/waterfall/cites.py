@@ -48,9 +48,10 @@ PROPOSABLES = frozenset({
     "lemlist_enrich_result",
 })
 #: Les outils de collecte jamais proposés : la collecte en est UNE opération, l'outil en
-#: lance d'autres, facturées (`pipecorn` soumet aussi). Ils restent dans `missing_tools`,
-#: au geste. `tests/test_outils_non_accordes.py` range chaque outil de collecte ici ou
-#: dans `PROPOSABLES`.
+#: lance d'autres, facturées (`pipecorn` soumet aussi, et crée des recherches de
+#: personnes). Ils restent dans `missing_tools`, au geste.
+#: `tests/test_outils_non_accordes.py` range chaque outil de collecte ici ou dans
+#: `PROPOSABLES`.
 NON_PROPOSES = frozenset({"pipecorn"})
 
 

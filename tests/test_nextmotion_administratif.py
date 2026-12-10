@@ -18,6 +18,8 @@ import asyncio
 import json
 from unittest.mock import MagicMock
 
+from types import SimpleNamespace
+
 import pytest
 
 from oto_mcp.mcp_errors import McpError
@@ -43,12 +45,22 @@ def _tool(name):
     return asyncio.run(_mcp().get_tool(name)).fn
 
 
+def _cle_dans_l_org(monkeypatch):
+    """`nextmotion_patient` : la clé d'un membre DANS l'org de l'appel."""
+    monkeypatch.setattr("oto_mcp.access.current_user_sub_or_raise", lambda: "sub-1")
+    monkeypatch.setattr("oto_mcp.access.current_org", lambda sub: 7)
+    monkeypatch.setattr("oto_mcp.access.resolve_credential",
+                        lambda provider, want="auto", **kw: SimpleNamespace(
+                            key="nm-test", entity_type="member", entity_id="7:sub-1"))
+
+
 @pytest.fixture
 def client(monkeypatch):
     inst = MagicMock()
     monkeypatch.setattr("oto.tools.nextmotion.NextmotionClient", lambda **kw: inst)
     monkeypatch.setattr("oto_mcp.access.resolve_api_key",
                         lambda provider, account=None: ("nm-test", False))
+    _cle_dans_l_org(monkeypatch)
     return inst
 
 
@@ -259,27 +271,14 @@ _APPELS = [
                          "data": {"first_name": "f", "last_name": "l"}}, _CONTACT),
     ("nextmotion_lead", {"op": "convert", "lead_id": X, "dry_run": False}, ()),
     ("nextmotion_product", {"op": "delete", "product_id": X, "dry_run": False}, ()),
-    ("nextmotion_calendar", {"kind": "appointment_request", "op": "create",
-                             "dry_run": False,
-                             "data": {"visit_type_opening_hour": X, "time_slot": "t",
-                                      "email": "e", "first_name": "f", "last_name": "l",
-                                      "birth_date": "b", "phone_number": "p"}}, ()),
     ("nextmotion_calendar", {"kind": "absence", "op": "update", "item_id": X,
                              "dry_run": False, "data": {"calendar_event": _EVENT}}, ()),
     ("nextmotion_communication", {"kind": "call", "clinic_id": C, "dry_run": False,
-                                  "data": {"patient": X, "notes": "n"}}, ()),
-    ("nextmotion_communication", {"kind": "message", "clinic_id": C, "dry_run": False,
-                                  "data": {"communication_template_kind": "sms",
-                                           "communication_template_type": "quote",
-                                           "object": X}}, ()),
-    ("nextmotion_setting", {"kind": "webhook", "op": "create", "clinic_id": C,
-                            "dry_run": False,
-                            "data": {"action_type": "a", "url": "u",
-                                     "headers": {"Authorization": S}}}, ()),
+                                  "data": {"patient": X, "duration": 60}}, ()),
+    ("nextmotion_setting", {"kind": "webhook", "op": "delete", "item_id": X,
+                            "dry_run": False}, ()),
     ("nextmotion_setting", {"kind": "survey_form", "op": "placeholders",
                             "survey_type": "bolt_note"}, ()),
-    ("nextmotion_setting", {"kind": "document_template", "op": "duplicate", "item_id": X,
-                            "dry_run": False}, ()),
     ("nextmotion_catalog", {"kind": "treatment_type", "op": "post_treatment",
                             "item_id": X}, ()),
     ("nextmotion_catalog", {"kind": "treatment_package", "op": "set_distributions",
@@ -351,6 +350,7 @@ def test_aucune_sentinelle_ne_sort(monkeypatch, tool, kwargs, sans):
     monkeypatch.setattr("oto.tools.nextmotion.NextmotionClient", lambda **kw: faux)
     monkeypatch.setattr("oto_mcp.access.resolve_api_key",
                         lambda provider, account=None: ("nm-test", False))
+    _cle_dans_l_org(monkeypatch)
     out = _tool(tool)(**kwargs)
     assert faux.appels, "l'outil n'a pas appelé le client"
     assert S not in json.dumps(out), json.dumps(out)[:600]
@@ -363,7 +363,10 @@ def test_chaque_outil_est_couvert_par_le_poison():
                 # agrégats : leur poison vit dans test_nextmotion_analyse.py
                 "nextmotion_patient_demographics", "nextmotion_device_usage",
                 # ses lignes de soin arrivent RÉDUITES par la lib : poison dédié plus bas
-                "nextmotion_package_usage"}
+                "nextmotion_package_usage",
+                # il SERT le contenu du dossier, réduit par la lib : sa liste blanche se
+                # joue contre le vrai client dans test_nextmotion_dossier.py
+                "nextmotion_dossier"}
     assert outils - exemptes - {t for t, _, _ in _APPELS} == set()
 
 

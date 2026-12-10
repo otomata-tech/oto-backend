@@ -542,7 +542,8 @@ def main() -> int:
                              "étale le WAL et laisse suivre l'autovacuum")
     args = parser.parse_args()
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    from oto_mcp import journal_erreurs
+    journal_erreurs.configurer("%(asctime)s %(levelname)s %(message)s")
     log.info("=== archivage du journal d'appels — rétention %s j%s ===",
              args.retention_days, " (À BLANC)" if args.dry_run else "")
 

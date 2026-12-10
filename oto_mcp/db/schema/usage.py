@@ -237,20 +237,22 @@ CREATE INDEX IF NOT EXISTS idx_usage_signals_target ON usage_signals(signal, tar
 -- vaut QUE pour les colonnes nées avec la table.
 """
 
-# Registre des mois du journal archivés au froid (#665) — fragment séparé : la
+# Registre des jours (des mois avant le 30/11/2026) du journal archivés au froid (#665) —
+# fragment séparé : la
 # révision Alembic `0005_journal_archives` l'exécute tel quel (une seule écriture du DDL).
 JOURNAL_ARCHIVES = """
--- Registre des mois du journal ARCHIVÉS au froid (#665, arbitrage du 23/09/2026,
--- option B). Écrit par `deploy/archive_tool_calls.py` APRÈS la relecture de l'archive
--- et AVANT la suppression : une ligne ici dit que le corps de ce mois a quitté la
+-- Registre des jours du journal ARCHIVÉS au froid (#665, arbitrage du 23/09/2026,
+-- option B ; des mois avant le 30/11/2026). Écrit par `deploy/archive_tool_calls.py`
+-- APRÈS la relecture de l'archive et AVANT la suppression : une ligne ici dit que le
+-- corps de ce jour (ou de ce mois, au grain d'avant) a quitté la
 -- base, où il se trouve, et depuis quand. Les faits de run (`run_start`/`run_finish`)
 -- restent, eux : un run archivé garde ses bornes, et sa page lit CE registre pour dire
 -- « contenu archivé le … » au lieu de servir une timeline réduite à deux lignes.
 -- Table neuve, née entière (aucune colonne posée par ALTER) ; fragment à part pour que
 -- la révision `0005_journal_archives` l'exécute tel quel.
 CREATE TABLE IF NOT EXISTS journal_archives (
-    mois TEXT PRIMARY KEY,                    -- 'YYYY-MM', mois calendaire de created_at
-    cle TEXT NOT NULL,                        -- objet S3 (privé) qui porte le mois
+    mois TEXT PRIMARY KEY,                    -- 'YYYY-MM-DD', jour UTC de created_at ('YYYY-MM', mois, avant le 30/11/2026)
+    cle TEXT NOT NULL,                        -- objet S3 (privé) qui porte la période
     lignes BIGINT NOT NULL,                   -- enregistrements relus dans l'archive
     archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -260,10 +262,11 @@ CREATE TABLE IF NOT EXISTS journal_archives (
 # `20261120_2220_archive_passages` l'exécute tel quel (une seule écriture du DDL).
 JOURNAL_ARCHIVE_PASSAGES = """
 -- Un passage de `deploy/archive_tool_calls.py`, une ligne, écrite à sa FIN. Le registre
--- `journal_archives` ne trace qu'un mois archivé, et `archived_at` y vieillit normalement
--- de 30 à 60 jours : une archive quotidienne qui ne tourne plus ne s'y voit pas. Ici, la
--- date du dernier passage réussi, lue par `oto_admin_monitoring op=journal_archive`.
--- `ok` : un passage sans mois éligible est réussi ; un refus (`ArchiveIncoherente`) ou
+-- `journal_archives` ne trace qu'une période archivée, pas un passage : un passage sans
+-- jour éligible n'y laisse rien, et une archive quotidienne qui ne tourne plus ne s'y voit
+-- pas. Ici, la date du dernier passage réussi, lue par `oto_admin_monitoring
+-- op=journal_archive`.
+-- `ok` : un passage sans jour éligible est réussi ; un refus (`ArchiveIncoherente`) ou
 -- une exception est un échec, avec son `detail`. Un passage qui trouve le verrou pris,
 -- un passage à blanc ou `--export-only` n'écrivent rien. Une ligne par jour : aucune
 -- rétention. Table neuve, née entière (aucune colonne posée par ALTER).
@@ -272,8 +275,8 @@ CREATE TABLE IF NOT EXISTS journal_archive_passages (
     started_at TIMESTAMPTZ NOT NULL,
     finished_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     ok BOOLEAN NOT NULL,
-    mois_archives INTEGER NOT NULL,           -- mois archivés puis purgés par ce passage
-    detail TEXT NOT NULL                      -- mois traités, ou la cause de l'échec
+    mois_archives INTEGER NOT NULL,           -- jours archivés puis purgés par ce passage (des mois avant le 30/11/2026)
+    detail TEXT NOT NULL                      -- jours traités, ou la cause de l'échec
 );
 """
 

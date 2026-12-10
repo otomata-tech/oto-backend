@@ -148,7 +148,7 @@ logger = logging.getLogger("oto_mcp.maintenance")
 # 0 ligne au-delà de 30 j sur 969 314). Ce module ne purge PAS le journal (c'est
 # l'archive qui le fait, après l'avoir exporté) ; il purge à la MÊME borne ce qui
 # n'a pas d'archive : les étiquettes de runs devenues orphelines.
-# 30 jours en ligne depuis le 22/10/2026 (90 avant) ; au-delà, chaque mois clos est
+# 30 jours en ligne depuis le 22/10/2026 (90 avant) ; au-delà, chaque jour clos est
 # archivé sur S3 et lisible à la demande. C'est la SEULE déclaration du défaut : le
 # script d'archive la lit d'ici (`journal_retention_days`), il n'en a pas de copie.
 JOURNAL_RETENTION_DEFAULT_DAYS = 30

@@ -62,7 +62,7 @@ ASSEMBLAGE: tuple[str, ...] = (
     schema.functions.FUNCTIONS,      # fonctions : code pur exécuté par Oto (ADR 0073)
     schema.transcription.TRANSCRIPTION_JOBS,  # file des travaux de transcription (ADR 0074)
     schema.entitlements.ORG_ENTITLEMENTS,  # droits déclarés par org (ADR 0070 §7)
-    schema.usage.JOURNAL_ARCHIVES,   # mois du journal archivés au froid (#665)
+    schema.usage.JOURNAL_ARCHIVES,   # jours (mois avant le 30/11/2026) du journal archivés au froid (#665)
     schema.billing.CONTRACTS,        # abonnements réglés hors plateforme (#806)
     schema.runs.MODEL_SUBSCRIPTION_LIMITS,  # plafond de consommation des abonnements, par org
     schema.runs.MODEL_SUBSCRIPTION_POOL,  # pool d'org des abonnements : mode et prêts

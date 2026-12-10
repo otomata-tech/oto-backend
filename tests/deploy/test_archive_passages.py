@@ -1,12 +1,13 @@
 """Chaque passage de l'archive du journal laisse sa trace, et son absence est une erreur.
 
 `deploy/archive_tool_calls.py` tourne chaque jour en travail planifié. Le registre
-`journal_archives` ne trace qu'un mois archivé, et son `archived_at` vieillit
-normalement de 30 à 60 jours : une archive qui ne tournait plus ne se voyait nulle part.
+`journal_archives` ne trace qu'une période archivée, et rien n'y dit qu'un passage a
+tourné sans rien trouver : une archive qui ne tournait plus ne se voyait nulle part.
 Ce que ces bancs verrouillent (vrai PostgreSQL, DDL réel, Object Storage factice) :
 
-- **la trace** (`journal_archive_passages`) : un passage sans mois éligible est RÉUSSI ;
-  un passage qui archive compte ses mois ; un refus `ArchiveIncoherente` est en ÉCHEC,
+- **la trace** (`journal_archive_passages`) : un passage sans jour éligible est RÉUSSI ;
+  un passage qui archive compte ses jours (colonne `mois_archives`, nom d'avant le grain
+  du jour) ; un refus `ArchiveIncoherente` est en ÉCHEC,
   avec sa cause, et l'erreur reste relevée ; le verrou pris et le passage à blanc
   n'écrivent rien ;
 - **le signal** (`oto_admin_monitoring op=journal_archive`) : à 47 h du dernier succès,
@@ -30,7 +31,8 @@ from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
 from oto_mcp.db import _schema, usage
 
 CTX = ResolvedCtx(sub="admin-sub")
-TABLES = ("tool_calls", "journal_archives", "journal_archive_passages")
+TABLES = ("tool_calls", "journal_archives", "journal_archive_passages",
+          "journal_jours_consolides")
 
 
 def _script():
@@ -97,35 +99,38 @@ def _passages(c):
                      "FROM journal_archive_passages ORDER BY id").fetchall()
 
 
-def _mois_ancien(c, n=5):
+def _jour_ancien(c, n=5):
     debut = datetime(2025, 3, 1, tzinfo=timezone.utc)
     for i in range(n):
         c.execute("INSERT INTO tool_calls (created_at, sub, tool) VALUES (%s, 'u1', "
-                  "'fr_search')", (debut + timedelta(days=i),))
+                  "'fr_search')", (debut + timedelta(hours=i),))
+    # Consolidé : l'archive ne purge qu'un jour dont les totaux sont posés.
+    c.execute("INSERT INTO journal_jours_consolides (jour, lignes) VALUES ('2025-03-01', %s)",
+              (n,))
 
 
 # ── la trace ──────────────────────────────────────────────────────────────────
 
-def test_un_passage_sans_mois_eligible_est_reussi(base, monkeypatch):
+def test_un_passage_sans_jour_eligible_est_reussi(base, monkeypatch):
     assert _lancer(_script(), monkeypatch) == 0
     [p] = _passages(base)
     assert p["ok"] is True
     assert p["mois_archives"] == 0
-    assert p["detail"] == "aucun mois éligible"
+    assert p["detail"] == "aucun jour éligible"
     assert p["started_at"] <= p["finished_at"]
 
 
-def test_un_passage_qui_archive_compte_ses_mois(base, monkeypatch):
-    _mois_ancien(base)
+def test_un_passage_qui_archive_compte_ses_jours(base, monkeypatch):
+    _jour_ancien(base)
     assert _lancer(_script(), monkeypatch, FauxS3()) == 0
     [p] = _passages(base)
-    assert (p["ok"], p["mois_archives"], p["detail"]) == (True, 1, "mois archivés : 2025-03")
+    assert (p["ok"], p["mois_archives"], p["detail"]) == (True, 1, "jours archivés : 2025-03-01")
 
 
 def test_sans_table_de_trace_rien_n_est_supprime(base, monkeypatch):
     """Schéma plus ancien que le script : il s'arrête AVANT d'exporter ou de supprimer,
     plutôt que de purger sans trace (l'alerte dirait « en retard » à tort)."""
-    _mois_ancien(base)
+    _jour_ancien(base)
     base.execute("DROP TABLE journal_archive_passages")
     s3 = FauxS3()
     with pytest.raises(SystemExit, match="journal_archive_passages absente"):
@@ -137,16 +142,16 @@ def test_sans_table_de_trace_rien_n_est_supprime(base, monkeypatch):
 
 def test_un_passage_refuse_est_en_echec_et_l_erreur_reste_levee(base, monkeypatch):
     """Inscrit au registre, objet absent : `ArchiveIncoherente`, rien supprimé."""
-    _mois_ancien(base)
+    _jour_ancien(base)
     base.execute("INSERT INTO journal_archives (mois, cle, lignes) "
-                 "VALUES ('2025-03', 'journal/tool_calls/2025-03.csv.gz', 5)")
+                 "VALUES ('2025-03-01', 'journal/tool_calls/2025-03-01.csv.gz', 5)")
     arch = _script()
     with pytest.raises(arch.ArchiveIncoherente):
         _lancer(arch, monkeypatch, FauxS3())
     [p] = _passages(base)
     assert p["ok"] is False
     assert p["mois_archives"] == 0
-    assert p["detail"].startswith("ArchiveIncoherente: 2025-03 : inscrit au registre")
+    assert p["detail"].startswith("ArchiveIncoherente: 2025-03-01 : inscrit au registre")
 
 
 def test_une_exception_quelconque_est_un_echec(base, monkeypatch):
@@ -155,7 +160,7 @@ def test_une_exception_quelconque_est_un_echec(base, monkeypatch):
     def _panne(conn, jours):
         raise RuntimeError("base injoignable")
 
-    monkeypatch.setattr(arch, "_months_to_archive", _panne)
+    monkeypatch.setattr(arch, "_jours_a_archiver", _panne)
     with pytest.raises(RuntimeError):
         _lancer(arch, monkeypatch)
     [p] = _passages(base)
@@ -175,7 +180,7 @@ def test_verrou_pris_et_passage_a_blanc_ne_comptent_pas(base, monkeypatch, pg_mo
 
 # ── le signal ─────────────────────────────────────────────────────────────────
 
-def _noter(c, il_y_a: timedelta, ok: bool, detail: str = "aucun mois éligible"):
+def _noter(c, il_y_a: timedelta, ok: bool, detail: str = "aucun jour éligible"):
     c.execute("INSERT INTO journal_archive_passages "
               "(started_at, finished_at, ok, mois_archives, detail) "
               "VALUES (now() - %s, now() - %s, %s, 0, %s)", (il_y_a, il_y_a, ok, detail))

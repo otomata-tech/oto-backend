@@ -6,7 +6,9 @@ le 2026-08-27, et une croissance passée de 9 600 à ~90 000 lignes/jour en deux
 (×10, tiré par une campagne de runner). La lecture, elle, a été réparée le même jour par
 un index — mais une table qui ne fait que croître finit toujours par coûter ailleurs
 (sauvegardes, vacuum, restauration). D'où : on garde 30 jours en ligne (90 jusqu'au
-22/10/2026), le reste part en froid sur l'Object Storage avant d'être effacé.
+22/10/2026), le reste part en froid sur l'Object Storage avant d'être effacé, un objet
+par JOUR calendaire depuis le 30/11/2026 (un par mois avant : la base gardait alors de 30
+à 61 jours, et la pointe a rempli le disque de la base partagée).
 
 **Pourquoi ce n'est PAS une simple purge de logs.** Cette table est à double emploi :
 c'est le journal d'observabilité, ET la source de vérité des exécutions — un run n'est
@@ -21,8 +23,9 @@ clos ; un run resté ouvert au-delà de la rétention est de toute façon lu com
 
 **Une page de run archivé le DIT** (#665, arbitrage du 23/09/2026, option B). Le run
 reste listé avec ses bornes ; son corps, lui, est parti. Pour que sa page ne retombe
-pas sur la page vide de #289, chaque mois archivé s'inscrit dans `journal_archives`
-(mois, objet S3, lignes relues, date) — APRÈS la relecture qui autorise la
+pas sur la page vide de #289, chaque jour archivé s'inscrit dans `journal_archives`
+(colonne `mois` : `AAAA-MM-JJ`, ou `AAAA-MM` pour les inscriptions d'avant le grain du
+jour ; objet S3, lignes relues, date) — APRÈS la relecture qui autorise la
 suppression, AVANT la suppression elle-même : la page qui lit ce registre dit alors
 « contenu archivé le … » à la place du contenu. ⚠️ Si l'inscription échoue (table
 absente : backend pas encore déployé), le script s'arrête AVANT de supprimer — un
@@ -35,7 +38,7 @@ même journal a causée (cf. `docs/event-loop-perf.md`). Un verrou consultatif p
 toute façon contre deux exécutions simultanées — prod et preprod partagent la base.
 
 **Un passage est reprenable, et ne réécrit jamais une archive** (oto-backend#1197). Le
-travail tourne chaque jour ; un jour sans mois éligible ne fait rien. Pour chaque mois
+travail tourne chaque jour ; un passage sans jour éligible ne fait rien. Pour chaque jour
 éligible, l'état se LIT avant d'agir :
 - ni inscription ni objet : export, relecture, inscription, suppression (le cas nominal) ;
 - inscrit, objet présent : c'est la reprise d'une suppression interrompue (délai du
@@ -45,23 +48,33 @@ travail tourne chaque jour ; un jour sans mois éligible ne fait rien. Pour chaq
   `--export-only`) : adopté seulement s'il porte EXACTEMENT les lignes encore en base
   (même compte, chaque `id` couvert, aucun doublon), puis inscrit ;
 - tout le reste lève `ArchiveIncoherente`, qui dit quoi vérifier, et rien n'est supprimé.
+Deux refus le précèdent, pour tout jour éligible : un jour pas encore consolidé dans
+`journal_jours_consolides` (ses totaux par jour se calculent depuis ces lignes : les
+supprimer avant les consoliderait à zéro, en silence), et un jour dont le MOIS est inscrit
+au grain du mois (suppression d'un mois interrompue avant le grain du jour : réexporter
+ses lignes dans des objets de jour les doublerait au froid ; à reprendre à la main).
 ⚠️ L'objet S3 n'est JAMAIS écrasé : le versionnage du bucket n'est pas une garantie
-(suspendu), et réécrire un mois avec le reste d'une suppression interrompue effaçait
+(suspendu), et réécrire un objet avec le reste d'une suppression interrompue effaçait
 pour de bon les lignes déjà supprimées.
 
 **Chaque passage laisse sa trace** (`journal_archive_passages`, une ligne à la fin du
 passage). Sans elle, un travail planifié qui ne tourne plus ne se voyait nulle part : le
-registre ne trace qu'un mois archivé, et son `archived_at` vieillit normalement de 30 à
-60 jours. Un passage sans mois éligible est RÉUSSI ; un refus (`ArchiveIncoherente`) ou
+registre ne trace qu'une période archivée, et rien n'y dit qu'un passage a tourné sans
+rien trouver. Un passage sans jour éligible est RÉUSSI ; un refus (`ArchiveIncoherente`) ou
 une exception est un ÉCHEC, noté avec sa cause, puis relevé tel quel. Ne laissent aucune
 trace : le passage qui trouve le verrou pris (un autre tourne), le passage à blanc et
 `--export-only` (des exercices à la main, qui ne purgent pas). La lecture :
 `oto_admin_monitoring op=journal_archive`, en erreur `journal_archive_late` passé 48 h
 sans passage réussi.
 
+**Le jour est le jour UTC.** La connexion du passage fixe son fuseau à UTC
+(`_connecter`) : le nom d'un jour et sa plage ne dépendent plus du fuseau par défaut de la
+base, et ce jour est celui des lecteurs (`oto_mcp/db/_conn.py` force `TimeZone=UTC`) et
+des totaux par jour (`journal_jours_consolides`, jours UTC).
+
 **Ce que coûte la suppression.** Elle avance par PLAGE de `created_at` (index
 `idx_tool_calls_created_at`) avec un curseur : chaque lot lit les 20 000 lignes suivantes
-du mois, jamais la table ni ce qui est déjà purgé. Le prédicat d'avant
+du jour, jamais la table ni ce qui est déjà purgé. Le prédicat d'avant
 (`to_char(date_trunc(...)) = mois`) ne pouvait servir aucun index : chaque lot relisait
 toute la table. La pause entre deux lots (`--pause`) laisse au WAL et à l'autovacuum le
 temps de suivre (`docs/monitoring.md` §Rétention, mesures).
@@ -143,44 +156,65 @@ def _s3_client():
 
 
 class ArchiveIncoherente(RuntimeError):
-    """L'état d'un mois ne permet ni d'exporter ni de reprendre sans risquer de perdre des
-    lignes. Le message dit quoi vérifier ; RIEN n'a été supprimé pour ce mois."""
+    """L'état d'un jour ne permet ni d'exporter ni de reprendre sans risquer de perdre des
+    lignes (ou leurs totaux). Le message dit quoi vérifier ; RIEN n'a été supprimé pour ce
+    jour."""
 
 
-def _cle(mois: str) -> str:
-    return f"{S3_PREFIX}/{mois}.csv.gz"
+def _connecter() -> psycopg.Connection:
+    """La connexion du passage, au fuseau UTC.
+
+    Le nom d'un jour (`date_trunc('day', created_at)`) et sa plage (`'AAAA-MM-JJ'::date::
+    timestamptz`) se calculent dans le fuseau de la session. Laissé au défaut de la base,
+    un jour d'ici ne serait pas le jour des lecteurs, qui sont en UTC (`oto_mcp/db/
+    _conn.py`, totaux par jour) : chaque nuit, `run_content_archived` pourrait rater ou
+    attribuer à tort la clé d'un run proche de minuit, et la garde de consolidation
+    comparerait deux jours différents. `SET` après l'ouverture : il prime sur tout réglage
+    venu du DSN ou de l'environnement (`PGTZ`)."""
+    conn = psycopg.connect(_env("DATABASE_URL"), autocommit=True)
+    try:
+        conn.execute("SET TIME ZONE 'UTC'")
+    except BaseException:
+        conn.close()
+        raise
+    return conn
 
 
-def _bornes(conn: psycopg.Connection, mois: str) -> tuple[datetime, datetime]:
-    """[début, fin) du mois calendaire, calculés PAR LA BASE dans le fuseau de la session :
-    le même que celui de `date_trunc('month', created_at)` dans `_months_to_archive`. Le
-    mois compté là et la plage purgée ici sont donc le même ensemble de lignes.
+def _cle(jour: str) -> str:
+    return f"{S3_PREFIX}/{jour}.csv.gz"
+
+
+def _bornes(conn: psycopg.Connection, jour: str) -> tuple[datetime, datetime]:
+    """[début, fin) du jour calendaire, calculés PAR LA BASE dans le fuseau de la session :
+    le même que celui de `date_trunc('day', created_at)` dans `_jours_a_archiver`. Le
+    jour compté là et la plage purgée ici sont donc le même ensemble de lignes. Ce fuseau
+    est UTC, fixé à l'ouverture (`_connecter`) : le jour d'ici est celui des lecteurs.
 
     ⚠️ C'est ce qui rend la suppression indexable : une PLAGE sur `created_at` se sert de
     `idx_tool_calls_created_at`, un prédicat sur `to_char(date_trunc(...))` d'aucun index."""
-    if not re.fullmatch(r"\d{4}-\d{2}", mois):
-        raise ValueError(f"mois invalide : {mois!r} (attendu AAAA-MM)")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", jour):
+        raise ValueError(f"jour invalide : {jour!r} (attendu AAAA-MM-JJ)")
     row = conn.cursor(row_factory=dict_row).execute(
-        "SELECT (%(m)s || '-01')::timestamptz AS debut, "
-        "       (%(m)s || '-01')::timestamptz + interval '1 month' AS fin",
-        {"m": mois},
+        "SELECT %(j)s::date::timestamptz AS debut, "
+        "       %(j)s::date::timestamptz + interval '1 day' AS fin",
+        {"j": jour},
     ).fetchone()
     return row["debut"], row["fin"]
 
 
-# Les lignes archivables d'un mois : la plage, moins les faits de run. Une seule écriture,
+# Les lignes archivables d'un jour : la plage, moins les faits de run. Une seule écriture,
 # partagée par l'export, la vérification de reprise et la suppression.
-_DU_MOIS = ("created_at >= %(debut)s AND created_at < %(fin)s "
+_DU_JOUR = ("created_at >= %(debut)s AND created_at < %(fin)s "
             "AND coalesce(tool, '') <> ALL(%(facts)s)")
 
-# Un lot de suppression : les `lot` lignes suivantes du mois à partir du curseur, dans
+# Un lot de suppression : les `lot` lignes suivantes du jour à partir du curseur, dans
 # l'ordre de l'index `idx_tool_calls_created_at`. Rend le nombre supprimé et la date de
 # la dernière, qui devient le curseur suivant : un lot ne relit jamais ce qu'un lot
 # précédent a purgé. `>=` (et non `>`) : deux appels peuvent partager un instant.
 _SQL_LOT = f"""
 WITH lot AS (
     SELECT id FROM tool_calls
-     WHERE {_DU_MOIS.replace('%(debut)s', '%(curseur)s')}
+     WHERE {_DU_JOUR.replace('%(debut)s', '%(curseur)s')}
      ORDER BY created_at
      LIMIT %(lot)s),
 supprimees AS (
@@ -189,40 +223,81 @@ SELECT count(*) AS n, max(created_at) AS dernier FROM supprimees
 """
 
 
-def _months_to_archive(conn: psycopg.Connection, retention_days: int) -> list[tuple[str, int]]:
-    """Les mois CALENDAIRES entièrement sortis de la fenêtre, qui portent encore des
+def _jours_a_archiver(conn: psycopg.Connection, retention_days: int) -> list[tuple[str, int]]:
+    """Les jours CALENDAIRES entièrement sortis de la fenêtre, qui portent encore des
     lignes archivables.
 
-    Le mois entier doit être derrière la borne : archiver un mois à cheval déposerait un
+    Le jour entier doit être derrière la borne : archiver un jour à cheval déposerait un
     fichier incomplet, que la prochaine passe ne saurait pas compléter (l'objet existe
     déjà) — on aurait effacé des lignes qui ne sont dans aucune archive.
 
-    « Le mois finit avant `now() - rétention` » s'écrit `created_at < date_trunc('month',
-    now() - rétention)` : une fin de mois est un début de mois, et le plus grand début de
-    mois inférieur ou égal à la borne est sa troncature. Écrit ainsi, le prédicat se sert
-    de l'index sur `created_at` — un passage quotidien sans mois éligible ne lit que les
-    faits de run des mois déjà purgés."""
+    Le grain est le JOUR depuis le 30/11/2026 (c'était le mois) : au grain du mois, un mois
+    ne partait qu'à sa fin + la rétention, la base gardait donc de 30 à 61 jours en ligne,
+    et la pointe suivait le trafic jusqu'à remplir le disque de la base. Au grain du jour,
+    la base garde la rétention, à un jour près. Les inscriptions mensuelles déjà au
+    registre (`AAAA-MM`) restent valides telles quelles : aucune n'est réécrite.
+
+    « Le jour finit avant `now() - rétention` » s'écrit `created_at < date_trunc('day',
+    now() - rétention)` : une fin de jour est un début de jour, et le plus grand début de
+    jour inférieur ou égal à la borne est sa troncature. Écrit ainsi, le prédicat se sert
+    de l'index sur `created_at` — un passage sans jour éligible ne lit que les faits de
+    run des jours déjà purgés."""
     rows = conn.cursor(row_factory=dict_row).execute(
         """
-        SELECT to_char(date_trunc('month', created_at), 'YYYY-MM') AS mois,
+        SELECT to_char(date_trunc('day', created_at), 'YYYY-MM-DD') AS jour,
                count(*) AS lignes
           FROM tool_calls
-         WHERE created_at < date_trunc('month', now() - %(retention)s * interval '1 day')
+         WHERE created_at < date_trunc('day', now() - %(retention)s * interval '1 day')
            AND coalesce(tool, '') <> ALL(%(facts)s)
          GROUP BY 1 ORDER BY 1
         """,
         {"facts": list(RUN_FACTS), "retention": retention_days},
     ).fetchall()
     for r in rows:
-        log.info("mois archivable : %s (%s lignes)", r["mois"],
+        log.info("jour archivable : %s (%s lignes)", r["jour"],
                  f"{r['lignes']:_}".replace("_", " "))
-    return [(r["mois"], r["lignes"]) for r in rows]
+    return [(r["jour"], r["lignes"]) for r in rows]
 
 
-def _inscription(conn: psycopg.Connection, mois: str) -> dict | None:
-    """L'inscription du mois au registre (`cle`, `lignes`), ou None."""
+def _inscription(conn: psycopg.Connection, jour: str) -> dict | None:
+    """L'inscription d'une clé du registre (`cle`, `lignes`), ou None : un jour, ou un
+    mois inscrit au grain d'avant le 30/11/2026."""
     return conn.cursor(row_factory=dict_row).execute(
-        "SELECT cle, lignes FROM journal_archives WHERE mois = %s", (mois,)).fetchone()
+        "SELECT cle, lignes FROM journal_archives WHERE mois = %s", (jour,)).fetchone()
+
+
+def _refuser_mois_inscrit(conn: psycopg.Connection, jour: str) -> None:
+    """Lève si le MOIS du jour est inscrit au grain du mois (`AAAA-MM`).
+
+    Un mois inscrit qui porte encore des lignes, c'est une suppression mensuelle
+    interrompue avant le passage au grain du jour. `_inscription(conn, jour)` ne lit que
+    la clé du jour : sans cette garde, ces lignes partiraient dans des objets de jour sans
+    qu'on vérifie qu'elles sont déjà dans l'objet du mois — des doublons au froid, comptés
+    deux fois par l'extraction d'un tenant."""
+    mois = jour[:7]
+    inscription = _inscription(conn, mois)
+    if inscription is not None:
+        raise ArchiveIncoherente(
+            f"{jour} : mois {mois} inscrit au grain du mois ({inscription['cle']}), lignes "
+            "restantes : à reprendre à la main (vérifier qu'elles sont dans l'objet du mois "
+            "avant de les supprimer) ; rien exporté, rien supprimé.")
+
+
+def _refuser_jour_non_consolide(conn: psycopg.Connection, jour: str) -> None:
+    """Lève si le jour n'est pas inscrit dans `journal_jours_consolides`.
+
+    Les totaux par jour (facturation, monitoring) se calculent depuis ces lignes, et ne
+    sont jamais purgés. Supprimer un jour avant sa consolidation (maintenance
+    `journal-jour` en retard) le ferait consolider plus tard à zéro, sans erreur : des
+    totaux faux en silence. Les deux registres comptent en jours UTC (`_connecter`)."""
+    consolide = conn.cursor(row_factory=dict_row).execute(
+        "SELECT EXISTS (SELECT 1 FROM journal_jours_consolides WHERE jour = %s::date) AS ok",
+        (jour,)).fetchone()["ok"]
+    if not consolide:
+        raise ArchiveIncoherente(
+            f"{jour} : jour absent de journal_jours_consolides (maintenance journal-jour en "
+            "retard ?). Le supprimer maintenant figerait ses totaux à zéro : le consolider "
+            "d'abord ; rien exporté, rien supprimé.")
 
 
 def _objet_present(s3, bucket: str, key: str) -> int | None:
@@ -238,29 +313,29 @@ def _objet_present(s3, bucket: str, key: str) -> int | None:
         raise
 
 
-def _export_month(conn: psycopg.Connection, s3, bucket: str, mois: str) -> str:
-    """Exporte un mois en CSV gzip et le dépose sur l'Object Storage.
+def _export_jour(conn: psycopg.Connection, s3, bucket: str, jour: str) -> str:
+    """Exporte un jour en CSV gzip et le dépose sur l'Object Storage.
 
-    Passe par un fichier temporaire plutôt qu'un flux en mémoire : un mois pèse ~1 Go
-    brut. ⚠️ La box a un `/` étroit (incident disque du 2026-07-24) — l'espace est
+    Passe par un fichier temporaire plutôt qu'un flux en mémoire : un jour de forte
+    charge pèse plusieurs centaines de Mo bruts. ⚠️ La box a un `/` étroit (incident disque du 2026-07-24) — l'espace est
     vérifié avant, et le temporaire est retiré quoi qu'il arrive.
 
     ⚠️ N'ÉCRASE JAMAIS un objet existant (#1197) : c'est ici, au point d'écriture, que la
     garde est posée, quel que soit le chemin qui y mène. Les lignes sortent dans l'ordre
     où la base les lit (un seul parcours, sans tri) : chacune porte son `id` et sa date."""
-    key = _cle(mois)
+    key = _cle(jour)
     if _objet_present(s3, bucket, key) is not None:
         raise ArchiveIncoherente(
             f"s3://{bucket}/{key} existe déjà : export refusé, une archive n'est jamais "
-            "écrasée. Lire l'état du mois (registre `journal_archives`, objet) avant tout.")
+            "écrasée. Lire l'état du jour (registre `journal_archives`, objet) avant tout.")
     free = shutil.disk_usage(tempfile.gettempdir()).free
     if free < 2 * 1024**3:
         raise SystemExit(
             f"moins de 2 Go libres sur {tempfile.gettempdir()} ({free // 1024**2} Mo) — "
             "export refusé plutôt que remplir le disque de la box")
-    debut, fin = _bornes(conn, mois)
+    debut, fin = _bornes(conn, jour)
 
-    fd, path = tempfile.mkstemp(prefix=f"tool_calls-{mois}-", suffix=".csv.gz")
+    fd, path = tempfile.mkstemp(prefix=f"tool_calls-{jour}-", suffix=".csv.gz")
     os.close(fd)
     try:
         # ⚠️ Ne PAS compter les enregistrements en comptant les sauts de ligne du flux :
@@ -270,14 +345,14 @@ def _export_month(conn: psycopg.Connection, s3, bucket: str, mois: str) -> str:
         # d'archivage est pire qu'absent, c'est lui qu'on interrogera pour vérifier.
         with gzip.open(path, "wb") as gz:
             with conn.cursor().copy(
-                f"COPY (SELECT * FROM tool_calls WHERE {_DU_MOIS}) "
+                f"COPY (SELECT * FROM tool_calls WHERE {_DU_JOUR}) "
                 "TO STDOUT WITH (FORMAT csv, HEADER true)",
                 {"facts": list(RUN_FACTS), "debut": debut, "fin": fin},
             ) as copy:
                 for chunk in copy:
                     gz.write(chunk)
         taille = os.path.getsize(path)
-        log.info("export %s : %s Mo compressés", mois, round(taille / 1024**2, 1))
+        log.info("export %s : %s Mo compressés", jour, round(taille / 1024**2, 1))
         s3.upload_file(path, bucket, key)  # pas d'ACL : objet privé
     finally:
         os.unlink(path)
@@ -350,7 +425,7 @@ def _verify_archive(s3, bucket: str, key: str, attendu: int) -> None:
     Comparer la taille du dépôt à celle du fichier local prouve que l'upload n'a rien
     perdu — pas que l'export contenait tout, ni qu'il se relit. La seule preuve est de
     refaire le chemin du jour où on en aura besoin : télécharger, décompresser, parser,
-    compter. Le surcoût d'une relecture par mois archivé est sans commune mesure avec une
+    compter. Le surcoût d'une relecture par jour archivé est sans commune mesure avec une
     suppression définitive fondée sur une supposition."""
     relus, colonnes, _ = _relire_archive(s3, bucket, key)
     if relus != attendu:
@@ -361,13 +436,13 @@ def _verify_archive(s3, bucket: str, key: str, attendu: int) -> None:
              relus, colonnes)
 
 
-def _hors_archive(conn: psycopg.Connection, mois: str, ids: _Ids) -> tuple[int, int, list[int]]:
-    """Lignes archivables du mois encore en base : (combien, combien absentes de
+def _hors_archive(conn: psycopg.Connection, jour: str, ids: _Ids) -> tuple[int, int, list[int]]:
+    """Lignes archivables du jour encore en base : (combien, combien absentes de
     l'archive, quelques `id` absents). Lu en flux, par la plage indexée."""
-    debut, fin = _bornes(conn, mois)
+    debut, fin = _bornes(conn, jour)
     restantes, absentes, exemples = 0, 0, []
     with conn.cursor().copy(
-        f"COPY (SELECT id FROM tool_calls WHERE {_DU_MOIS}) TO STDOUT",
+        f"COPY (SELECT id FROM tool_calls WHERE {_DU_JOUR}) TO STDOUT",
         {"facts": list(RUN_FACTS), "debut": debut, "fin": fin},
     ) as copy:
         copy.set_types(["int8"])
@@ -380,61 +455,61 @@ def _hors_archive(conn: psycopg.Connection, mois: str, ids: _Ids) -> tuple[int, 
     return restantes, absentes, exemples
 
 
-def _reprendre(conn: psycopg.Connection, s3, bucket: str, mois: str,
+def _reprendre(conn: psycopg.Connection, s3, bucket: str, jour: str,
                inscription: dict | None, taille: int | None) -> int:
-    """Un mois qui a déjà un objet ou une inscription : prouve que la suppression peut
+    """Un jour qui a déjà un objet ou une inscription : prouve que la suppression peut
     (re)partir SANS réexporter, et rend le compte de l'archive. Lève sinon.
 
     La preuve : l'objet se relit ; son compte est celui de l'inscription ; chaque ligne
-    du mois encore en base y figure par son `id`. Sans inscription (passage coupé entre
+    du jour encore en base y figure par son `id`. Sans inscription (passage coupé entre
     dépôt et inscription, ou `--export-only`), l'objet n'est adopté que s'il porte
     EXACTEMENT les lignes en base — même compte, aucun doublon, chaque `id` couvert."""
-    key = _cle(mois)
+    key = _cle(jour)
     if inscription is not None and inscription["cle"] != key:
         raise ArchiveIncoherente(
-            f"{mois} : le registre désigne {inscription['cle']}, ce script écrit {key}. "
-            "Vérifier lequel porte le mois avant toute suppression.")
+            f"{jour} : le registre désigne {inscription['cle']}, ce script écrit {key}. "
+            "Vérifier lequel porte le jour avant toute suppression.")
     if taille is None:
         raise ArchiveIncoherente(
-            f"{mois} : inscrit au registre ({inscription['lignes']} lignes) mais "
+            f"{jour} : inscrit au registre ({inscription['lignes']} lignes) mais "
             f"s3://{bucket}/{key} est ABSENT. Les lignes déjà supprimées ne sont peut-être "
             "plus nulle part : retrouver l'objet (versions, autre bucket) avant tout ; "
             "ne PAS retirer l'inscription pour réexporter.")
     relus, _, ids = _relire_archive(s3, bucket, key, avec_ids=True)
     if ids.distincts != relus:
         raise ArchiveIncoherente(
-            f"{mois} : s3://{bucket}/{key} porte {relus} enregistrements pour "
+            f"{jour} : s3://{bucket}/{key} porte {relus} enregistrements pour "
             f"{ids.distincts} id distincts — archive à examiner, rien supprimé.")
     if inscription is not None and relus != inscription["lignes"]:
         raise ArchiveIncoherente(
-            f"{mois} : s3://{bucket}/{key} relu à {relus} enregistrements, le registre en "
+            f"{jour} : s3://{bucket}/{key} relu à {relus} enregistrements, le registre en "
             f"inscrit {inscription['lignes']}. L'objet a été remplacé ou tronqué : comparer "
             "aux versions de l'objet avant toute suppression.")
-    restantes, absentes, exemples = _hors_archive(conn, mois, ids)
+    restantes, absentes, exemples = _hors_archive(conn, jour, ids)
     if inscription is None and (absentes or relus != restantes):
         raise ArchiveIncoherente(
-            f"{mois} : s3://{bucket}/{key} existe sans inscription et ne porte pas exactement "
+            f"{jour} : s3://{bucket}/{key} existe sans inscription et ne porte pas exactement "
             f"les {restantes} lignes en base ({relus} enregistrements, {absentes} lignes en "
             "base absentes de l'objet). Ce n'est pas l'export de ce qui reste : l'examiner "
             "(dépôt d'un autre passage, autre base ?) ; il ne sera ni écrasé ni adopté, "
             "rien supprimé.")
     if absentes:
         raise ArchiveIncoherente(
-            f"{mois} : {absentes} des {restantes} lignes encore en base ne sont PAS dans "
-            f"s3://{bucket}/{key} (ex. id {exemples}). Des lignes sont entrées dans ce mois "
+            f"{jour} : {absentes} des {restantes} lignes encore en base ne sont PAS dans "
+            f"s3://{bucket}/{key} (ex. id {exemples}). Des lignes sont entrées dans ce jour "
             "après l'export : les examiner ; rien supprimé.")
     log.info("%s : s3://%s/%s relu, %s enregistrements, couvre les %s lignes encore en base "
-             "— %s, sans réexport", mois, bucket, key, relus, restantes,
+             "— %s, sans réexport", jour, bucket, key, relus, restantes,
              "reprise de la suppression" if inscription else "objet adopté")
     return relus
 
 
-def _record_archive(conn: psycopg.Connection, mois: str, key: str, lignes: int) -> None:
-    """Inscrit le mois au registre des archives (#665) — la source de « contenu
+def _record_archive(conn: psycopg.Connection, jour: str, key: str, lignes: int) -> None:
+    """Inscrit le jour au registre des archives (#665) — la source de « contenu
     archivé le … » sur la page d'un run.
 
     Une inscription ne se réécrit JAMAIS (#1197) : la réécrire avec le compte d'une
-    reprise effaçait la trace des lignes déjà supprimées. Un mois déjà inscrit ici est
+    reprise effaçait la trace des lignes déjà supprimées. Un jour déjà inscrit ici est
     une incohérence (le passage l'a lu non inscrit). Aucune exception n'est rattrapée :
     sans inscription, pas de suppression."""
     inseres = conn.execute(
@@ -442,21 +517,21 @@ def _record_archive(conn: psycopg.Connection, mois: str, key: str, lignes: int) 
         INSERT INTO journal_archives (mois, cle, lignes) VALUES (%(mois)s, %(cle)s, %(lignes)s)
         ON CONFLICT (mois) DO NOTHING
         """,
-        {"mois": mois, "cle": key, "lignes": lignes},
+        {"mois": jour, "cle": key, "lignes": lignes},
     ).rowcount
     if inseres != 1:
         raise ArchiveIncoherente(
-            f"{mois} : déjà inscrit au registre alors que ce passage l'a lu non inscrit "
+            f"{jour} : déjà inscrit au registre alors que ce passage l'a lu non inscrit "
             "(autre exécution hors verrou ?). L'inscription existante est gardée ; rien "
             "supprimé.")
-    log.info("registre : %s inscrit comme archivé (%s)", mois, key)
+    log.info("registre : %s inscrit comme archivé (%s)", jour, key)
 
 
-def _delete_month(conn: psycopg.Connection, mois: str, pause_s: float = DELETE_PAUSE_S) -> int:
+def _delete_jour(conn: psycopg.Connection, jour: str, pause_s: float = DELETE_PAUSE_S) -> int:
     """Supprime les lignes archivées, par lots bornés qui avancent sur l'index de
     `created_at` (#1197). Chaque lot est sa propre transaction : interrompu, le passage
     suivant reprend là où la base en est."""
-    debut, fin = _bornes(conn, mois)
+    debut, fin = _bornes(conn, jour)
     curseur, total = debut, 0
     while True:
         lot = conn.cursor(row_factory=dict_row).execute(
@@ -478,52 +553,54 @@ DETAIL_MAX = 2000
 
 
 def _noter_passage(conn: psycopg.Connection, debut: datetime, *, ok: bool,
-                   mois: list[str], detail: str) -> None:
+                   jours: list[str], detail: str) -> None:
     """Trace le passage dans `journal_archive_passages` (cf. l'en-tête). Aucune exception
     n'est rattrapée : un passage réussi qu'on ne sait pas tracer échoue, pour que l'unité
     le dise, plutôt que de laisser la lecture le croire en retard sans raison visible."""
     conn.execute(
         "INSERT INTO journal_archive_passages (started_at, ok, mois_archives, detail) "
         "VALUES (%s, %s, %s, %s)",
-        (debut, ok, len(mois), detail[:DETAIL_MAX]),
+        (debut, ok, len(jours), detail[:DETAIL_MAX]),
     )
-    log.info("passage tracé : %s, %s mois archivés", "réussi" if ok else "en échec", len(mois))
+    log.info("passage tracé : %s, %s jours archivés", "réussi" if ok else "en échec", len(jours))
 
 
 def _passage(conn: psycopg.Connection, bucket: str, args: argparse.Namespace,
              faits: list[str]) -> None:
-    """Le passage lui-même, sous le verrou. Ajoute à `faits` chaque mois archivé PUIS
-    purgé, au fil de l'eau : un échec au troisième mois laisse les deux premiers comptés."""
-    mois_list = _months_to_archive(conn, args.retention_days)
-    if not mois_list:
-        log.info("rien à archiver : aucun mois entièrement sorti de la fenêtre.")
+    """Le passage lui-même, sous le verrou. Ajoute à `faits` chaque jour archivé PUIS
+    purgé, au fil de l'eau : un échec au troisième jour laisse les deux premiers comptés."""
+    jours = _jours_a_archiver(conn, args.retention_days)
+    if not jours:
+        log.info("rien à archiver : aucun jour entièrement sorti de la fenêtre.")
         return
     if args.dry_run:
-        log.info("à blanc : %s mois partiraient (%s)", len(mois_list),
-                 ", ".join(m for m, _ in mois_list))
+        log.info("à blanc : %s jours partiraient (%s)", len(jours),
+                 ", ".join(j for j, _ in jours))
         return
 
     s3 = _s3_client()
-    for mois, restantes in mois_list:
-        key = _cle(mois)
-        inscription = _inscription(conn, mois)
+    for jour, restantes in jours:
+        _refuser_mois_inscrit(conn, jour)
+        _refuser_jour_non_consolide(conn, jour)
+        key = _cle(jour)
+        inscription = _inscription(conn, jour)
         taille = _objet_present(s3, bucket, key)
         if inscription is None and taille is None:
-            _export_month(conn, s3, bucket, mois)
+            _export_jour(conn, s3, bucket, jour)
             _verify_archive(s3, bucket, key, restantes)
             lignes = restantes
         else:
-            lignes = _reprendre(conn, s3, bucket, mois, inscription, taille)
+            lignes = _reprendre(conn, s3, bucket, jour, inscription, taille)
         if args.export_only:
             log.info("%s : %s lignes archivées dans %s — suppression NON demandée",
-                     mois, lignes, key)
+                     jour, lignes, key)
             continue
         if inscription is None:
-            _record_archive(conn, mois, key, lignes)
-        supprimees = _delete_month(conn, mois, args.pause)
-        faits.append(mois)
+            _record_archive(conn, jour, key, lignes)
+        supprimees = _delete_jour(conn, jour, args.pause)
+        faits.append(jour)
         log.info("%s : %s lignes archivées dans %s, %s supprimées de la base",
-                 mois, lignes, key, supprimees)
+                 jour, lignes, key, supprimees)
 
 
 def main() -> int:
@@ -548,7 +625,7 @@ def main() -> int:
              args.retention_days, " (À BLANC)" if args.dry_run else "")
 
     bucket = _env("OTO_MCP_S3_BUCKET")
-    with psycopg.connect(_env("DATABASE_URL"), autocommit=True) as conn:
+    with _connecter() as conn:
         if not conn.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()[0]:
             log.warning("une autre exécution tient le verrou — abandon (rien n'a été touché)")
             return 0
@@ -572,16 +649,16 @@ def main() -> int:
                 if trace:
                     cause = f"{type(exc).__name__}: {exc}"
                     try:
-                        _noter_passage(conn, debut, ok=False, mois=faits, detail=cause)
+                        _noter_passage(conn, debut, ok=False, jours=faits, detail=cause)
                     except Exception:
                         # L'échec du passage reste l'erreur relevée ; celui de sa trace
                         # est dit ici, et la lecture le verra en retard.
                         log.exception("trace de l'échec impossible")
                 raise
             if trace:
-                _noter_passage(conn, debut, ok=True, mois=faits, detail=(
-                    "mois archivés : " + ", ".join(faits) if faits
-                    else "aucun mois éligible"))
+                _noter_passage(conn, debut, ok=True, jours=faits, detail=(
+                    "jours archivés : " + ", ".join(faits) if faits
+                    else "aucun jour éligible"))
         finally:
             conn.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
 

@@ -436,8 +436,8 @@ refus d'entrée) n'est pas capturée par Sentry (`before_send` la droppe), donc 
 Une ligne en erreur sans event id est donc normale — et informative : c'est un refus, pas
 un bug.
 
-Volumétrie bornée par le timer `oto-journal-archive` : il EXPORTE au froid S3 les mois
-entiers au-delà de `OTO_JOURNAL_RETENTION_DAYS` (défaut **30 j**, 90 jusqu'au
+Volumétrie bornée par le timer `oto-journal-archive` : il EXPORTE au froid S3 les jours
+entiers (les mois avant le 30/11/2026) au-delà de `OTO_JOURNAL_RETENTION_DAYS` (défaut **30 j**, 90 jusqu'au
 22/10/2026), puis les supprime.
 
 ⚠️ **Corrigé le 2026-08-28 (ADR 0065 lot 0, oto-backend#426), et il faut le savoir pour
@@ -466,18 +466,20 @@ run archivé garde ses faits et son étiquette — c'est la section suivante.
 **Un run archivé garde ses bornes, et sa page le dit** (#665, arbitrage d'Alexis du
 23/09/2026, option B). Passé la rétention, le run reste listé avec ses dates et son
 issue ; son corps est au froid. Pour que sa page ne retombe pas sur la page vide de #289,
-l'archive inscrit chaque mois dans le registre `journal_archives` (révision
-`0005_journal_archives` ; mois, objet S3,
+l'archive inscrit chaque jour dans le registre `journal_archives` (révision
+`0005_journal_archives` ; colonne `mois` = `AAAA-MM-JJ`, ou `AAAA-MM` pour les
+inscriptions d'avant le 30/11/2026, chacune comparée au run à son grain ; objet S3,
 lignes relues, date) **après** la relecture qui autorise la suppression et **avant** la
 suppression — si l'inscription échoue, rien n'est supprimé. La page d'un run
 (`GET /api/orgs/{id}/monitoring/runs/{run_id}`, `GET /api/admin/usage/runs/{run_id}`,
-`op=run` des deux consoles) porte alors `content_archived` — `archived_at`, `months`, et
+`op=run` des deux consoles) porte alors `content_archived` — `archived_at`, `months`
+(les clés du registre, donc des jours ou des mois), et
 `message` (« Contenu archivé le … ») à afficher **à la place** du contenu. Le registre
 est lu, jamais déduit d'un corps absent : un run sans appel entre ses bornes n'est pas un
 run archivé. Rendu côté front : à faire dans `oto-dashboard` (le champ est servi).
 ⚠️ Le timer exécute une **copie installée** du script (`/usr/local/sbin/oto-journal-archive.py`,
 cf. l'unité) : elle doit être rafraîchie depuis `deploy/archive_tool_calls.py` avant le
-premier tir qui archive, sinon le mois part sans être inscrit.
+premier tir qui archive, sinon le jour part sans être inscrit.
 
 ## Les deux surfaces (mêmes capacités, ADR 0009/0042)
 
@@ -899,13 +901,24 @@ avec le journal.
 Le journal n'avait **aucune** rétention : 47 % de la base, et une croissance passée de
 9 600 à ~90 000 lignes/jour en deux semaines sous la charge d'une campagne de runner.
 Décidé par Alexis le 27/08 : **90 jours consultables**, ramenés à **30 jours** le 22/10/2026
-(l'archive, elle, ne change pas). Au-delà, chaque mois clos part en
-CSV compressé sur l'Object Storage (`journal/tool_calls/YYYY-MM.csv.gz`, objet **privé**)
+(l'archive, elle, ne change pas). Au-delà, chaque jour clos part en
+CSV compressé sur l'Object Storage (`journal/tool_calls/YYYY-MM-DD.csv.gz`, objet **privé** ;
+`YYYY-MM.csv.gz` pour les mois archivés avant le 30/11/2026)
 avant d'être effacé de la base. Travail **quotidien** `oto-journal-archive.timer` (04:45
 UTC ; mensuel, le 3, jusqu'au correctif de #1197), script versionné
-`deploy/archive_tool_calls.py`. Un passage sans mois éligible ne fait rien ; un mois
-devient éligible le jour où il sort entièrement de la fenêtre (fin du mois + 30 jours :
-septembre part le 31/10). Un mois archivé reste lisible à la demande depuis l'objet S3.
+`deploy/archive_tool_calls.py`. Un passage sans jour éligible ne fait rien ; un jour
+devient éligible quand il sort entièrement de la fenêtre (sa fin + 30 jours : le 30/09
+part le 31/10). Un jour archivé reste lisible à la demande depuis l'objet S3.
+
+**Le grain est le JOUR depuis le 30/11/2026 ; c'était le mois.** Au grain du mois, un
+mois ne partait qu'à sa fin + 30 jours : la base gardait de 30 à **61** jours en ligne,
+et la pointe suivait le trafic (septembre 2026 : 4,3 M lignes, octobre : 9,2 M). Elle a
+rempli le disque de la base partagée, qui est passée en lecture seule — toutes les
+écritures refusées, connexions comprises, jusqu'à l'agrandissement du volume. Au grain du
+jour, la base garde la rétention à un jour près, et l'objet d'un jour pèse quelques
+dizaines de Mo. Les inscriptions mensuelles déjà au registre restent telles quelles
+(aucune réécriture) ; l'effacement d'org (`depuis_mois >= 'AAAA-MM'`) et la purge de
+tenant parcourent le registre sans dépendre du grain.
 
 **Ce n'est pas une purge de logs, et c'est le point à comprendre avant d'y toucher.**
 Cette table est à double emploi : journal d'observabilité, ET **source de vérité des
@@ -924,7 +937,7 @@ le … » (registre `journal_archives`, #665 — cf. plus haut).
   décompressée, parsée, recomptée contre la base). Comparer la taille déposée à la taille
   locale prouve que l'upload n'a rien perdu — pas que l'export contenait tout, ni qu'il se
   relit. Sur une opération irréversible, la seule preuve est de refaire le chemin.
-- **Le mois doit être ENTIÈREMENT sorti de la fenêtre.** Archiver un mois à cheval
+- **Le jour doit être ENTIÈREMENT sorti de la fenêtre.** Archiver un jour à cheval
   déposerait un fichier incomplet que la passe suivante ne compléterait pas (l'objet
   existe déjà) : des lignes effacées sans copie nulle part.
 - **Ne jamais compter les enregistrements en comptant les sauts de ligne** du flux CSV :
@@ -935,7 +948,7 @@ le … » (registre `journal_archives`, #665 — cf. plus haut).
 le correctif, un passage tué pendant la suppression (délai de 3 h du service, crash)
 laissait un reste ; le passage suivant RÉÉCRIVAIT l'objet du mois avec ce seul reste, et
 l'inscription avec son compte — les lignes déjà supprimées n'étaient plus nulle part (le
-versionnage du bucket est suspendu, il ne rattrape rien). Désormais l'état du mois se
+versionnage du bucket est suspendu, il ne rattrape rien). Désormais l'état du jour se
 LIT avant d'agir :
 
 | registre `journal_archives` | objet S3 | ce que fait le passage |
@@ -947,7 +960,7 @@ LIT avant d'agir :
 
 Tout écart lève `ArchiveIncoherente`, dont le message dit quoi vérifier, et rien n'est
 supprimé : objet relu à un autre compte que l'inscription (remplacé ou tronqué), objet
-sans inscription qui n'est pas l'export de ce qui reste, ligne entrée dans le mois après
+sans inscription qui n'est pas l'export de ce qui reste, ligne entrée dans le jour après
 l'export, inscription qui désigne un autre objet, objet inscrit introuvable — ce dernier
 cas est le plus grave : ne PAS retirer l'inscription pour réexporter, retrouver l'objet.
 L'export lui-même refuse d'écrire sur un objet existant, et un refus d'accès au `HEAD`
@@ -955,10 +968,10 @@ n'est jamais pris pour une absence. Une inscription ne se réécrit plus (elle s
 en `ON CONFLICT DO UPDATE`). Bancs : `tests/deploy/test_archive_journal_reprise_1197.py`.
 
 **Chaque passage laisse une trace, et son absence est une erreur.** Le registre
-`journal_archives` ne dit pas si le travail tourne : son `archived_at` vieillit
-normalement de 30 à 60 jours. Le script écrit donc, à la fin de chaque passage, une ligne
+`journal_archives` ne dit pas si le travail tourne : un passage qui ne trouve rien n'y
+laisse rien. Le script écrit donc, à la fin de chaque passage, une ligne
 dans `journal_archive_passages` (révision `20261120_2220_archive_passages` ; début, fin,
-`ok`, mois archivés, détail) : un passage sans mois éligible est réussi, un refus
+`ok`, jours archivés — colonne `mois_archives` —, détail) : un passage sans jour éligible est réussi, un refus
 `ArchiveIncoherente` ou une exception est en échec avec sa cause ; le verrou pris, le
 passage à blanc et `--export-only` n'écrivent rien. `oto_admin_monitoring
 op=journal_archive` rend `last_success_at`, `last_failure_at` et l'état, et lève

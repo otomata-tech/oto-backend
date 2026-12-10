@@ -163,7 +163,7 @@ class AuditExport(BaseModel):
     Trois limites subsistent, et aucune n'est réparable par la pagination :
 
     ⚠️ **Le journal garde 30 jours en ligne** (`OTO_JOURNAL_RETENTION_DAYS`) ; au-delà,
-    chaque mois clos est archivé sur S3, lisible à la demande, puis supprimé d'ici. Un
+    chaque jour clos est archivé sur S3, lisible à la demande, puis supprimé d'ici. Un
     `since` plus ancien rend une fenêtre VIDE ou partielle qui ressemble à « aucune
     activité » : ce n'est pas une pagination, c'est une disparition. ⚠️ **Avant le
     2026-08-28**, le boot purgeait à 30 jours sans archiver (corrigé par l'ADR 0065

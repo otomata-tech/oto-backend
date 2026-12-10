@@ -681,7 +681,7 @@ _REGLAGES: tuple[Variable, ...] = (
              "clé n'en a aucun. Une valeur illisible lève au premier envoi.",
              ("oto_mcp/tools/email.py:78",)),
     Variable("OTO_JOURNAL_RETENTION_DAYS", Classe.REGLAGE, "30",
-             "Rétention EN LIGNE (jours) du journal d'appels : au-delà, chaque mois clos "
+             "Rétention EN LIGNE (jours) du journal d'appels : au-delà, chaque jour clos "
              "est archivé sur S3 puis supprimé (`deploy/archive_tool_calls.py`).",
              ("oto_mcp/maintenance.py:98",)),
     Variable("OTO_JOURNAL_REVISIONS_RETENTION_DAYS", Classe.REGLAGE, "90",

@@ -806,6 +806,21 @@ _REGLAGES: tuple[Variable, ...] = (
     Variable("FR_DIRECTORS_CADENCE_S", Classe.REGLAGE, "0.2",
              "Cadence (s) entre appels dans le scan dirigeants FR.",
              ("oto_mcp/tools/fr.py:432",)),
+    Variable("OTO_DESKTOP_HANDOFF_TTL_S", Classe.REGLAGE, "60",
+             "Durée de vie (s) du code qu'un client de bureau reçoit du navigateur et "
+             "échange contre un one-time token (`desktop_handoff.py`).",
+             ("oto_mcp/desktop_handoff.py:73",)),
+    Variable("OTO_DESKTOP_OTT_TTL_S", Classe.REGLAGE, "120",
+             "Durée de vie (s) du one-time token d'annuaire minté à l'échange du code "
+             "d'un client de bureau.",
+             ("oto_mcp/desktop_handoff.py:79",)),
+    Variable("OTO_DESKTOP_HANDOFF_CLIENT_IDS", Classe.REGLAGE, "",
+             "Ids d'application Logto (claim `azp`/`client_id` du JWT), séparés par des "
+             "virgules, dont la session peut approuver la connexion d'un client de bureau "
+             "(`POST /api/desktop/handoff`) : le SPA du tableau de bord de l'instance, et "
+             "lui seul. Vide = toute demande refusée (`403 client_forbidden`), la "
+             "connexion par le navigateur est alors fermée.",
+             ("oto_mcp/desktop_handoff.py:89",)),
     Variable("OTO_ANON_RATE_PER_MIN", Classe.REGLAGE, "120",
              "Débit anonyme (req/min) par endpoint de projet publié.",
              ("oto_mcp/subdomain_project.py:132",)),

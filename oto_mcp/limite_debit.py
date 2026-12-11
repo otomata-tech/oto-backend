@@ -134,7 +134,7 @@ DEFAUTS: dict[str, float] = {
 #: partage public, page publique, désabonnement) ou un geste d'authentification.
 _SENSIBLES_PREFIXES = ("/api/invitations/", "/api/public/", "/p/d/", "/o/u/", "/o/d/",
                        "/o/r/")
-_SENSIBLES_EXACTS = frozenset({"/api/mcp/auth_callback"})
+_SENSIBLES_EXACTS = frozenset({"/api/mcp/auth_callback", "/api/desktop/exchange"})
 #: Tout retour OAuth d'un connecteur (`/api/<connecteur>/oauth/callback`).
 _SENSIBLES_SUFFIXES = ("/oauth/callback",)
 

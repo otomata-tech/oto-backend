@@ -20,6 +20,7 @@ Les handlers vivent par DOMAINE, chacun une fonction de module appelable seule :
 | `api/pennylane_firm.py` | relais d'upload vers la GED Pennylane (`/api/relay/{token}`, manifeste d'un lot `/api/relay/batch/{token}`) |
 | `api/wttj.py` | lien DURABLE vers le CV d'un candidat WTTJ (`/api/wttj/resume/{token}`, 302 vers une URL fraîchement signée) |
 | `api/fichiers.py` | liens de fichiers signés servis par l'instance (`/api/files/{token}`, `/api/files/part/{token}`), relayés en flux au stockage |
+| `api/desktop.py` | échange du code d'un client de bureau contre un one-time token (`/api/desktop/exchange`, sans auth) |
 
 Les modules ANTÉRIEURS à la découpe gardent leur forme : sirene, accords —
 ils exposent un `make_routes(...)` qui reçoit les primitives en paramètres. Les retours
@@ -90,6 +91,7 @@ from . import uploads
 from . import pennylane_firm as api_pennylane_firm
 from . import wttj as api_wttj
 from . import fichiers as api_fichiers
+from . import desktop as api_desktop
 
 logger = logging.getLogger(__name__)
 
@@ -955,6 +957,11 @@ def make_routes(verifier: JWTVerifier, mcp_instance=None) -> Iterable:
         # le jeton est le secret ; jamais le corps (capabilities/partages_procedure.py).
         Route("/api/public/process-shares/{token}", public.process_share_preview, methods=["GET"]),
         Route("/api/public/process-shares/{token}", options_handler, methods=["OPTIONS"]),
+        # Connexion d'un client de bureau par le navigateur : le code reçu sur son écouteur
+        # local s'échange ici contre un one-time token (`desktop_handoff.py`). Sans auth (le
+        # code + le vérificateur PKCE sont la preuve), appelée par un programme : ni CORS
+        # ni préflight. Le code, lui, s'émet par la capacité `desktop.handoff`.
+        Route("/api/desktop/exchange", api_desktop.desktop_exchange, methods=["POST"]),
         # Désinscription du résumé des LECTEURS — même régime que la ligne au-dessus,
         # route, jeton (`typ`) et table distincts.
         Route("/o/r/{token}", public.readers_digest_unsubscribe, methods=["GET", "POST"]),

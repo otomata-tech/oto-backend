@@ -352,6 +352,40 @@ par une bascule de tenant (`sub_aliases`), la garde lit en plus l'état du sub C
 (pause, tenant désactivé, révocation) : une lecture de plus, pour ce seul cas. Un ancien
 identifiant redirigé perd donc son jeton à la fermeture, en REST comme en MCP.
 
+## Connexion d'un client de bureau par le navigateur (12/2026)
+
+Un client de bureau (une fenêtre qui charge le front) ne montre plus les pages de
+connexion : il ouvre le navigateur sur le front, la personne s'y connecte et approuve,
+et le navigateur renvoie un CODE à l'écouteur local du client
+(`http://127.0.0.1:<port>/callback`). Le client l'échange contre un **one-time token**
+de l'annuaire — le même que celui des liens d'invitation — qu'il consomme par la
+connexion ordinaire : une vraie session Logto naît dans sa fenêtre. Aucune application
+Logto ni URI de retour nouvelle.
+
+- `POST /api/desktop/handoff` — capacité `desktop.handoff`, REST seule, **session
+  interactive seule** (`allow_api_token=False` : ni jeton `oto_`, ni worker, ni service),
+  jamais « en tant que » (`403 view_as_forbidden`). Corps `{state, code_challenge,
+  code_challenge_method: "S256", redirect_uri}`, sinon `400 invalid_request`. Rend
+  `{code, expires_in}`. Débit : 10 codes / 10 min par compte, 30 par adresse (`429
+  rate_limited`). Refusé d'avance (`409 ott_unavailable`) pour un compte d'un tenant
+  tiers ou sans email primaire — la garde du lien magique des invitations ;
+  `503 directory_unavailable` si l'annuaire ne répond pas.
+- `POST /api/desktop/exchange` — écrite à la main (`api/desktop.py`), **sans auth**,
+  sans CORS. Corps `{code, code_verifier, state, redirect_uri}`. Rend
+  `{one_time_token, login_hint, expires_in}`, token minté À L'ÉCHANGE pour l'email
+  primaire du `sub` du code, lu dans l'annuaire. Tout problème de code — inconnu, rejoué,
+  échu, `state`/`redirect_uri`/vérificateur faux — rend le même `400 invalid_grant` ; le
+  journal dit lequel. `400 invalid_request`, `409 ott_unavailable`, `429 rate_limited`
+  (30 / 10 min par adresse), `503 ott_mint_failed`.
+
+Le code est un jeton **signé** (HMAC sous une sous-clé de `OTO_MCP_OAUTH_STATE_SECRET`,
+famille `desktop_handoff`), pas une ligne : 60 s (`OTO_DESKTOP_HANDOFF_TTL_S`), usage
+unique par l'anti-rejeu commun (`upload_tokens_used`, `db.consume_state_jti`), **consommé
+avant** les vérifications qui peuvent échouer — une tentative par code, partagée entre
+processus. Le one-time token vit 120 s (`OTO_DESKTOP_OTT_TTL_S`). Signé, pas chiffré :
+le code laisse lire le `sub`. Jamais journalisés : code, vérificateur, token. Le noyau
+est `oto_mcp/desktop_handoff.py`.
+
 ## Identité de service — un client machine, pas un compte (#1068, 24/09/2026)
 
 Un service consommateur de l'API (le commerce, ADR 0070 §7.4(b)) parle au cœur sous

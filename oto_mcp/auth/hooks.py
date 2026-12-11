@@ -87,7 +87,8 @@ def sub_override(sub: Optional[str]) -> Iterator[None]:
 
 # Le PORTEUR d'une requête REST, tel que l'authentification l'a résolu
 # (`api.base._publier_principal`) : `{"token_kind": None (session interactive) | "user" |
-# "delegation" | "org" | "worker" | "service"}`, posé par l'adaptateur REST autour du
+# "delegation" | "org" | "worker" | "service", "client_id": azp de la session interactive
+# (None sinon)}`, posé par l'adaptateur REST autour du
 # handler ; None hors requête REST. Le jeton d'une requête MCP se lit sur le jeton
 # (`current_token_axes`).
 _porteur_rest: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
@@ -97,7 +98,8 @@ _porteur_rest: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
 def poser_porteur_rest(principal: Optional[dict]) -> contextvars.Token:
     """Pose le porteur de la requête REST courante (rend le jeton à `retirer_porteur_rest`)."""
     return _porteur_rest.set(
-        {"token_kind": principal.get("token_kind")} if principal is not None else None)
+        {"token_kind": principal.get("token_kind"), "client_id": principal.get("client_id")}
+        if principal is not None else None)
 
 
 def retirer_porteur_rest(token: contextvars.Token) -> None:
@@ -105,7 +107,8 @@ def retirer_porteur_rest(token: contextvars.Token) -> None:
 
 
 def porteur_rest() -> Optional[dict]:
-    """Le porteur de la requête REST courante (`{"token_kind": …}`), None hors REST."""
+    """Le porteur de la requête REST courante (`{"token_kind": …, "client_id": …}`), None
+    hors REST."""
     return _porteur_rest.get()
 
 

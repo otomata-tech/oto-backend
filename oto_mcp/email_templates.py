@@ -748,6 +748,40 @@ def send_org_erasure_done_email(to: str, *, org_name: str | None, brand: str | N
         mention=_charte.mention_transactionnelle(m, locale), locale=locale))
 
 
+def send_desktop_signin_email(to: str, *, quand: str, ip: str | None,
+                              user_agent: str | None, locale: str | None = None) -> bool:
+    """L'avis d'une connexion du client de bureau par le navigateur
+    (`api/desktop.py`, à l'échange réussi du code) : quand, d'où, quelle app,
+    et le geste à faire si ce n'est pas la personne. `ip` / `user_agent` : ceux de la
+    requête d'ÉCHANGE, donc du poste et de l'app qui se sont connectés (pas du navigateur
+    qui a approuvé). Ni code, ni jeton."""
+    m = _charte.marque(None)
+    locale = locale or m.langue or None
+    ou = _email._esc(ip or "?")
+    avec = _email._esc(" ".join((user_agent or "?").split())[:200])
+    q = _email._esc(quand)
+    if locale == "en":
+        subject = f"{m.nom} desktop signed in on a new computer"
+        contenu = (f'<p style="{_charte.PARA}">the {_email._esc(m.nom)} desktop app was just '
+                   "signed in to your account through your web browser.</p>"
+                   f'<p style="{_charte.PARA}">when: {q}<br>from the address: {ou}<br>'
+                   f"app: {avec}</p>"
+                   f'<p style="{_charte.PARA}">if this was not you, change your password '
+                   "now and sign out of all your sessions from your account settings.</p>")
+    else:
+        subject = f"{m.nom} desktop connecté sur un nouvel ordinateur"
+        contenu = (f'<p style="{_charte.PARA}">l\'app de bureau {_email._esc(m.nom)} vient '
+                   "d'être connectée à votre compte depuis votre navigateur.</p>"
+                   f'<p style="{_charte.PARA}">quand : {q}<br>depuis l\'adresse : {ou}<br>'
+                   f"app : {avec}</p>"
+                   f'<p style="{_charte.PARA}">si ce n\'est pas vous, changez votre mot de '
+                   "passe tout de suite et fermez toutes vos sessions depuis les réglages "
+                   "de votre compte.</p>")
+    return _envoyer(m, to, subject, _charte.page(
+        m, contenu, preheader=subject,
+        mention=_charte.mention_transactionnelle(m, locale), locale=locale))
+
+
 def _milliers(n: int) -> str:
     return f"{int(n):,}".replace(",", "\u202f")
 

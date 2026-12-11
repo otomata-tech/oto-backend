@@ -151,7 +151,8 @@ CLE_ALIAS_DEPRECIE = "oto_alias_deprecie"
 
 def _publier_principal(request: Request, sub: str, *,
                        token_id: int | None = None,
-                       token_kind: str | None = None) -> None:
+                       token_kind: str | None = None,
+                       client_id: str | None = None) -> None:
     """Dépose dans le scope QUI a été authentifié, pour le journal.
 
     `sub` = le porteur RÉEL du bearer — celui qui s'est authentifié, jamais la
@@ -166,10 +167,16 @@ def _publier_principal(request: Request, sub: str, *,
 
     ⚠️ Le jeton lui-même n'entre JAMAIS ici : on nomme son identifiant, pas sa
     valeur.
+
+    `client_id` : l'application OAuth CLIENTE d'une session interactive (`azp`, à défaut
+    `client_id`, des claims VÉRIFIÉES du JWT) — None pour tout autre porteur. Une route
+    qui n'ouvre son geste qu'à une application nommée le lit ici
+    (`capabilities/desktop_handoff`).
     """
-    request.scope[CLE_PRINCIPAL] = {
-        "sub": sub, "token_id": token_id, "token_kind": token_kind,
-    }
+    principal = {"sub": sub, "token_id": token_id, "token_kind": token_kind}
+    if client_id:  # session interactive seulement : les autres formes ne changent pas
+        principal["client_id"] = client_id
+    request.scope[CLE_PRINCIPAL] = principal
 
 
 # Clé du porteur DÉJÀ authentifié pour cette requête, déposée dans le `scope` ASGI.
@@ -189,11 +196,11 @@ CLE_PORTEUR = "oto_porteur_authentifie"
 
 def _memoriser_porteur(request: Request, cle: tuple, sub: str, *, scopes=None,
                        token_id=None, token_kind=None, verrou=None,
-                       email_verified=None, porteur=None) -> None:
+                       email_verified=None, porteur=None, client_id=None) -> None:
     request.scope[CLE_PORTEUR] = {"cle": cle, "sub": sub, "scopes": scopes,
                                   "token_id": token_id, "token_kind": token_kind,
                                   "verrou": verrou, "email_verified": email_verified,
-                                  "porteur": porteur}
+                                  "porteur": porteur, "client_id": client_id}
 
 
 _log = logging.getLogger(__name__)
@@ -290,7 +297,8 @@ async def _authenticate(
                 "A hosted agent's token cannot view as another account.")
         # Le journal a la même publication que le premier appel : reposée, pas supposée.
         _publier_principal(request, deja["sub"], token_id=deja["token_id"],
-                           token_kind=deja["token_kind"])
+                           token_kind=deja["token_kind"],
+                           client_id=deja.get("client_id"))
         return servi, None
 
     auth = request.headers.get("authorization", "")
@@ -552,12 +560,17 @@ async def _authenticate(
     porteur = garde_admin.Porteur(garde_admin.SESSION, sub,
                                   sub_logto=access_token.claims.get("sub"))
     garde_admin.poser(porteur)
-    _memoriser_porteur(request, cle, sub, email_verified=email_verifie, porteur=porteur)
+    # L'application CLIENTE de la session, lue sur les claims VÉRIFIÉES seulement (jamais
+    # un attribut posé par le vérificateur) : `azp`, à défaut `client_id`.
+    client_id = (access_token.claims.get("azp") or access_token.claims.get("client_id")
+                 or None)
+    _memoriser_porteur(request, cle, sub, email_verified=email_verifie, porteur=porteur,
+                       client_id=client_id)
     servi = _maybe_view_as(sub, apply_view_as)
     # Session interactive : pas de jeton nommé, le porteur suffit. Publié quand
     # même — sinon le journal continuerait de le RE-DÉDUIRE de l'en-tête, et une
     # seule des deux formes de bearer serait attribuée.
-    _publier_principal(request, sub)
+    _publier_principal(request, sub, client_id=client_id)
     return servi, None
 
 

@@ -764,6 +764,58 @@ def test_instantly_move_leads_answers_its_job_projected(prospection, vendeur):
     assert envoi["body"]["limit"] == 25 and len(vendeur.requests) == 1
 
 
+# --- Onoff Business: one organization key, a member's calls and SMS, contacts on the act side -------------------------
+
+_ONOFF_LIT = ["list_members", "get_member", "list_numbers", "get_number", "list_departments", "list_calls", "get_call",
+              "list_call_tags", "get_call_tag", "list_messages", "list_thread_messages", "list_contacts", "get_contact",
+              "get_statistics"]
+_ONOFF_AGIT = ["create_contact", "update_contact", "create_call_tag", "update_call_tag"]
+
+
+@pytest.fixture
+def onoff(vendeur, monkeypatch):
+    """The real description mounted as the registry inscribes it, the caller's key by `resolve_api_key`."""
+    monkeypatch.setattr(decrits.access, "resolve_api_key", lambda nom, *a, **k: (f"key-of-{nom}", False))
+    yield {t.name: t for t in decrits.monter(FastMCP("onoff"), "onoff", descriptions.charger("onoff"))}
+    connector_verify._REGISTRY.pop("onoff", None)
+    connector_verify._COUVERTURE.pop("onoff", None)
+
+
+def test_onoff_is_inscribed_with_the_customers_key():
+    c = providers.REGISTRY["onoff"]
+    assert (c.namespaces, c.auth_modes, c.secret_kind, c.keyed, c.decrit) == (
+        ("onoff",), frozenset({"byo_user", "byo_org"}), "api_key", True, True)
+    assert [f.name for f in c.credential_fields] == ["key"]
+    assert descriptions.refus_de_montage(descriptions.charger("onoff")) == []
+    assert "onoff" not in providers.DEFAULT_ACTIVE_CONNECTORS
+
+
+def test_onoff_writes_are_on_the_act_side_and_rewriting_a_contact_destroys(onoff):
+    """Creating a contact or a call tag and editing a tag are writes of `onoff_act` (derived as `envoyer`, like every
+    write); rewriting a contact replaces its phone numbers (`destroy`). No call or SMS goes out: the API has none."""
+    assert set(onoff) == {"onoff", "onoff_act"}
+    assert onoff["onoff"].parameters["properties"]["op"]["enum"] == _ONOFF_LIT
+    assert onoff["onoff_act"].parameters["properties"]["op"]["enum"] == _ONOFF_AGIT
+    assert (onoff["onoff"].annotations, onoff["onoff_act"].annotations) == (LECTURE, ACTE)
+    assert effets.EFFETS["onoff_act"] == descriptions.effets(descriptions.charger("onoff"))["onoff_act"]
+    assert effets.EFFETS["onoff_act"] == {"envoyer": "create_contact create_call_tag update_call_tag",
+                                          "detruire": "update_contact"}
+
+
+def test_onoff_reads_a_members_calls_with_the_key_header(onoff, vendeur):
+    """onoff 1.0.0: a member's call log, its page in `callLogs`, the next one by the `nextOffset` token."""
+    vendeur.answers.append((200, {"callLogs": [{"id": "c-1", "direction": "inbound", "duration": 42}],
+                                  "nextOffset": None}))
+    rendu = _appel(onoff["onoff"], op="list_calls", member_id="23423", start_date="2026-11-01",
+                   end_date="2026-11-30", limit=50)
+    assert "c-1" in json.dumps(rendu)
+    envoi = essai.envoyee(vendeur.requests[0])
+    assert (envoi["method"], envoi["url"]) == ("GET", "https://public-apigateway.onoffapp.net/api/v1/calls")
+    assert dict(envoi["query"]) == {"memberIdRef": "23423", "startDate": "2026-11-01", "endDate": "2026-11-30",
+                                    "limit": "50"}
+    assert envoi["headers"]["x-api-key"] == "key-of-onoff"
+
+
 # --- Metricool: one user token, the planner on the act side, closed until opened ------------------------------------
 
 _METRICOOL_LIT = ["get_account", "list_brands", "list_scheduled_posts", "get_scheduled_post", "prepare_media",
@@ -1400,7 +1452,7 @@ def test_a_setting_is_checked_when_it_is_written(monkeypatch):
 #: 09/12/2026. A setting added to one of them (a bump of the library) would move its key under the description's
 #: field name, in a `fields` record (`descriptions.champ_du_coffre`): every key already set would no longer be read,
 #: silently. One leaves this list only with the takeover of its rows written; a new one keyed enters it.
-_A_CLE_BRUTE = frozenset({"alma", "demodesk", "heyreach", "instantly", "metricool", "seranking"})
+_A_CLE_BRUTE = frozenset({"alma", "demodesk", "heyreach", "instantly", "metricool", "onoff", "seranking"})
 
 
 def _cles_brutes_qui_changent_de_forme() -> list[str]:

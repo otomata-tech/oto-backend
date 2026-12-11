@@ -397,6 +397,9 @@ _DECLARATIONS: tuple[str, ...] = (
     # Neighbour of `aircall` by situation: a team's calls and texts with their AI
     # summaries, its contacts CRM and Power Dialer queue, on one Allo API key.
     "allo",
+    # Same situation (a team's business lines): calls, SMS, contacts and the
+    # AI transcription of a call, served by the generic reader of its description.
+    "onoff",
     # --- customer messaging, read-only — wired 2026-11-03 --------------------
     # A workspace's conversations across its channels, their messages, contacts
     # and knowledge base, on one website token and the website ID.

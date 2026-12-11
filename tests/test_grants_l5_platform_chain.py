@@ -176,7 +176,8 @@ def test_group_scope_is_the_ACTIVE_team_and_only_one_of_his(monkeypatch):
 # se prend connecteur par connecteur, mesure de rayon en main — fullenrich seul l'a eue).
 FREE_TIER_OTHERS = ("serper", "hunter", "reddit", "sirene", "kaspr",
                     "unipile", "apollo", "serpapi", "searchapi",
-                    "tavily")  # 26/08 : socle recherche web, ouvert sans quota (GO du partenaire)
+                    "tavily",  # 26/08 : socle recherche web, ouvert sans quota (GO du partenaire)
+                    "companies_house")  # 04/12 : registre britannique, données publiques gratuites
 
 # Vague 2 (23/08) : chaînés SANS toucher leur flag — arêtes semées au boot, révocation
 # vraie, metering d'arête ; un appelant sans arête retombe sur le chemin ouvert.

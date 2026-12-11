@@ -54,7 +54,6 @@ l'écho `_org` dans les payloads) : `_org` entre, `_org` sort.
 """
 from __future__ import annotations
 
-import copy
 import dataclasses
 import logging
 from dataclasses import dataclass
@@ -834,10 +833,24 @@ def strip_unconsumed_axes(args: dict) -> None:
 
 def inject_schema(parameters: Optional[dict], axes: list[CallAxis]) -> dict:
     """Copie le schéma d'entrée du tool en y ajoutant les propriétés d'axe (optionnelles,
-    jamais `required`). `additionalProperties` inchangé (l'axe est désormais déclaré)."""
-    params = copy.deepcopy(parameters) if isinstance(parameters, dict) else {
-        "type": "object", "properties": {}}
-    props = params.setdefault("properties", {})
+    jamais `required`). `additionalProperties` inchangé (l'axe est désormais déclaré).
+
+    ⚠️ Copie SUPERFICIELLE, et c'est voulu (12/12/2026) : seuls le dict racine et
+    `properties` — les deux niveaux qu'on écrit — sont neufs ; les sous-schémas sont
+    PARTAGÉS avec le schéma du registre, en lecture seule. Le `copy.deepcopy` d'avant
+    recopiait ~1 000 schémas entiers à chaque `tools/list`, dans la boucle : 4 des 14
+    gels `hang_watch` des 10–11/12 (≈1,5 s chacun) avaient cette pile. Conséquence :
+    tout consommateur du résultat qui veut changer un sous-schéma le copie d'abord
+    (copy-on-write, cf. `access_level_gate.restrict_schema`) ; aucun ne le fait au
+    12/12 (les lecteurs internes lisent le registre `run_middleware=False`, FastMCP ne
+    fait que sérialiser).
+    Garde : tests/test_list_tools_schema_sans_deepcopy.py."""
+    if not isinstance(parameters, dict):
+        params = {"type": "object", "properties": {}}
+    else:
+        params = dict(parameters)
+        params["properties"] = dict(parameters.get("properties") or {})
+    props = params["properties"]
     for axis in axes:
         props.setdefault(axis.param, dict(axis.schema))
     return params

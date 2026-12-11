@@ -27,7 +27,6 @@ surface is targeted.
 """
 from __future__ import annotations
 
-import copy
 from typing import Awaitable, Callable, Optional
 
 from mcp.types import INVALID_PARAMS, ErrorData
@@ -276,17 +275,31 @@ def restricted_ops(sub: Optional[str], names: set[str]) -> dict[str, frozenset[s
 def restrict_schema(parameters: Optional[dict], ops: frozenset[str]) -> dict:
     """A copy of the input schema whose `op` enum keeps only `ops`. A default outside
     `ops` is dropped and `op` becomes required: a call without it would otherwise run
-    an op the level refuses."""
-    params = copy.deepcopy(parameters) if isinstance(parameters, dict) else {}
-    prop = (params.get("properties") or {}).get(access_levels.OP_PARAM)
+    an op the level refuses.
+
+    Copy-on-write (12/12/2026), no `copy.deepcopy`: only the path it changes is copied
+    (root, `properties`, the `op` property, its `anyOf` branches, `required`); the rest
+    is shared, read-only, with the input — itself shared with the registry since
+    `call_axes.inject_schema`. Mutating `prop` without copying it would write into the
+    schema EVERY caller is served. Guard: tests/test_list_tools_schema_sans_deepcopy.py."""
+    if not isinstance(parameters, dict):
+        return {}
+    params = dict(parameters)
+    props = params.get("properties") or {}
+    prop = props.get(access_levels.OP_PARAM)
     if not isinstance(prop, dict):
         return params
+    prop = dict(prop)
+    params["properties"] = {**props, access_levels.OP_PARAM: prop}
+    if isinstance(prop.get("anyOf"), list):
+        prop["anyOf"] = [dict(b) if isinstance(b, dict) else b for b in prop["anyOf"]]
     for branche in [prop, *(prop.get("anyOf") or [])]:
         if isinstance(branche, dict) and isinstance(branche.get("enum"), list):
             branche["enum"] = [v for v in branche["enum"] if v in ops]
     if "default" in prop and prop["default"] not in ops:
         del prop["default"]
-        requis = params.setdefault("required", [])
+        requis = list(params.get("required") or [])
         if access_levels.OP_PARAM not in requis:
             requis.append(access_levels.OP_PARAM)
+        params["required"] = requis
     return params

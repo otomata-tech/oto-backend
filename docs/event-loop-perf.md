@@ -1460,3 +1460,29 @@ toute la page en une requête (`db.porteurs_des_agents`).
 Preuves : `tests/test_temps_gagne_borne_live.py` (parité avec la référence sur chaque
 cas des règles et sur un journal aléatoire ; requêtes et lignes rendues identiques à 100
 et à 2 000 runs), `tests/test_partage_agents.py` (une lecture pour la page).
+
+## `tools/list` recopiait chaque schéma en profondeur (12/12/2026)
+
+`CallContextMiddleware.on_list_tools` tourne dans la boucle et passe chaque outil servi
+(~1 000, dont 989 portent des axes) par `call_axes.inject_schema`, puis, sous un niveau
+d'accès restrictif, par `access_level_gate.restrict_schema`. Les deux commençaient par un
+`copy.deepcopy` du schéma entier pour n'écrire qu'à un ou deux niveaux. Pile de 4 des 14
+gels `hang_watch` des 10–11/12 (≈1,5 s chacun, `MainThread`, état R) :
+`copy.py … deepcopy` ← `call_axes.inject_schema` ← `call_context.on_list_tools`.
+
+L'axe n'est pas ce handler-là mais la COPIE : les deux fonctions copient désormais à
+l'écriture — racine et `properties` pour `inject_schema` ; racine, `properties`, la
+propriété `op`, ses branches `anyOf` et `required` pour `restrict_schema`. Les
+sous-schémas restent partagés avec le registre, en lecture seule ; vérifié au 12/12,
+aucun consommateur du schéma servi ne l'écrit (FastMCP ne fait que le sérialiser, les
+lecteurs internes lisent le registre `run_middleware=False`). Règle qui en
+découle : **un consommateur du schéma servi qui veut changer un sous-schéma le copie
+d'abord** ; jamais de `deepcopy` sur le chemin de `tools/list`.
+
+Mesuré sur le montage réel (`register_all`, 990 outils, 1,17 Mo de schémas), les deux
+étapes du middleware par `tools/list` : 25,9 ms → 1,6 ms en local, mono-fil — l'écart
+avec les ≈1,5 s de prod n'est pas expliqué par ce banc (contention du GIL avec le
+threadpool ?), à confirmer dans `hang_watch` après déploiement. Preuve :
+`tests/test_list_tools_schema_sans_deepcopy.py` (registre jamais muté, sortie égale à
+celle de la version `deepcopy` sur tout le registre, ordre des clés compris,
+`copy.deepcopy` interdit par monkeypatch, middleware réel joué deux fois).

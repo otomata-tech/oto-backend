@@ -169,3 +169,24 @@ lot D) — suivent la même règle (décision du
   `resource_type` d'hier) est retiré le 23/11/2026 sans nouvelle date, les mesures étant
   à zéro sur toutes les instances — l'avis déjà servi valait préavis (décision du
   23/11/2026).
+
+### Rattachement Unipile d'un compte neuf sans preuve (`proof_required`) — aucun réglage
+
+- **Changement** : #1948. La réconciliation Unipile (`POST /api/me/unipile/reconcile`,
+  `GET /api/me/unipile`, `linkedin_unipile_account(op="status")`) ne rattache plus un
+  candidat unique sans preuve. Un compte neuf ne se lie que sur l'`account_id` de la page
+  de retour, ou sur une ligne morte du compte qui le réclame (reconnexion). Sinon,
+  `bound: false`, `reason: proof_required`, rien n'est écrit et la demande reste. La forme
+  de la réponse ne change pas : seule une valeur de `reason` s'ajoute.
+- **Pas d'entrée au tampon, et il n'y en aura pas.** L'ancienne conduite *est* la faille :
+  la demande en attente dit qui a **demandé** le lien, jamais qui l'a **parcouru**. Un
+  lien transféré, parcouru par un tiers avec **son** compte de messagerie, rattachait ce
+  compte à l'auteur du lien (même classe que celle fermée pour OAuth par #1900/#1914). Un
+  réglage qui rallumerait l'ancienne conduite rouvrirait la faille sur l'instance qui
+  l'allume : comme les retraits immédiats des envois (`docs/alias-deprecies.md`, retraits
+  « pour la sécurité »), le refus est servi partout, sans traduction ni date de revue.
+- **Ce que doit faire un consommateur** : relire l'`account_id` de l'adresse de retour
+  (`?unipile=connected&account_id=…`) et le repasser à la réconciliation. Un front qui ne
+  le relit pas ne lie plus aucun compte neuf : il se met à jour **avant** la mise en ligne
+  de ce changement. Un agent demande l'`account_id` à la personne
+  (`linkedin_unipile_account(op="status", account_id=…)`).

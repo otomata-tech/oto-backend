@@ -87,6 +87,7 @@ règle :
 | --- | --- | --- | --- |
 | Tableau désigné par son NOM (§ ci-dessous) | `OTO_MCP_COMPAT_TABLEAU_PAR_NOM` | `ref_kind = 'name'` | 14/12/2026 (#1296) |
 | Renommages de vocabulaire (outils, chemins REST en 308, valeurs) | — (toujours servis) | `deprecated_name`, `deprecated_value`, ligne de chaque 308 | `REVUE*` |
+| Rattachement Unipile d'un compte neuf sans preuve, refusé `proof_required` (#1948, `compat-surfaces-servies.md`) | — (jamais : l'ancienne conduite est la faille) | — | — |
 
 Les renommages qui suivent sont antérieurs à cette règle. Depuis la décision du
 23/11/2026, ils ne servent plus de date de retrait non plus : §La règle du retrait

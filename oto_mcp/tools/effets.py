@@ -1111,6 +1111,18 @@ EFFETS: dict[str, Union[str, dict[str, str]]] = {
     # add with campaign_id enrols prospects in an outreach campaign
     "waalaxy_prospect": {"envoyer": "add"},
     "waalaxy_prospect_list": {"lire": "list"},
+    # create_campaign launches at once; add_to_campaign / import_* with a campaign and
+    # resuming a campaign send; update_campaign_step changes what is sent; move,
+    # do-not-contact, archive and the working settings (replaced whole) act in bulk or
+    # for good
+    "waalaxy_act": {"ecrire": "create_list update_list update_prospect set_state "
+                              "set_custom_variable create_custom_variable request_email "
+                              "update_campaign create_message_template update_message_template",
+                    "envoyer": "import_prospects create_campaign add_to_campaign "
+                               "set_campaign_state update_campaign_step import_from_linkedin",
+                    "detruire": "delete_list delete_prospects set_do_not_contact move_prospects "
+                                "archive_campaign delete_message_template cancel_import "
+                                "replace_working_settings"},
     "waterfall_company_act": {"ecrire": "update_rows"},
     "waterfall_email_act": {"ecrire": "update_rows"},
     "waterfall_people_act": {"ecrire": "update_rows"},
@@ -1495,6 +1507,26 @@ LOTS: dict[str, Lot] = {
     "ubersuggest_keyword_lists:create": Lot("keywords"),
     "ubersuggest_keyword_lists:add": Lot("keywords"),
     "waalaxy_prospect:add": Lot("prospects"),
+    # Waalaxy takes up to 100 `prospects` and 1000 `prospect_ids` per call; the platform
+    # batch (LOT_MAX) is the declared bound. The ops that carry neither list keep a lot
+    # because the guard wants one on every writing op of a tool with a batch list
+    # (`PAS_UN_LOT` is per tool) — same case as `mailpool_mailboxes:update`.
+    "waalaxy_act:import_prospects": Lot("prospects"),
+    "waalaxy_act:create_list": Lot("prospect_ids"),
+    "waalaxy_act:update_list": Lot("prospect_ids"),
+    "waalaxy_act:update_prospect": Lot("prospect_ids"),
+    "waalaxy_act:set_state": Lot("prospect_ids"),
+    "waalaxy_act:set_custom_variable": Lot("prospect_ids"),
+    "waalaxy_act:create_custom_variable": Lot("prospect_ids"),
+    "waalaxy_act:request_email": Lot("prospect_ids"),
+    "waalaxy_act:update_campaign": Lot("prospect_ids"),
+    "waalaxy_act:create_message_template": Lot("prospect_ids"),
+    "waalaxy_act:update_message_template": Lot("prospect_ids"),
+    "waalaxy_act:create_campaign": Lot("prospect_ids"),
+    "waalaxy_act:add_to_campaign": Lot("prospect_ids"),
+    "waalaxy_act:set_campaign_state": Lot("prospect_ids"),
+    "waalaxy_act:update_campaign_step": Lot("prospect_ids"),
+    "waalaxy_act:import_from_linkedin": Lot("prospect_ids"),
     "waterfall_company_act:update_rows": Lot("row_ids"),
     "waterfall_email_act:update_rows": Lot("row_ids"),
     "waterfall_people_act:update_rows": Lot("row_ids"),
@@ -1684,6 +1716,7 @@ PAS_UN_LOT: dict[str, str] = {
     "tally_webhook": "event_types http_headers",
     "typeform_forms": "operations",
     "typeform_webhooks": "event_types",
+    "waalaxy_act": "steps days",
     "waterfall_company_act": "providers roles technologies",
     "waterfall_email_act": "providers roles technologies",
     "waterfall_people_act": "providers roles technologies",

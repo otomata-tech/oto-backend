@@ -7,21 +7,22 @@ from __future__ import annotations
 
 from ._model import CredentialField, _c
 
-# waalaxy: LinkedIn prospecting automation. IMPORT-ONLY public API
-# (4 endpoints: test, lists, active campaigns, adding prospects to a
-# list ± campaign) — no reading/deleting of prospects, no inbox,
-# no stats. keyed api_key (Bearer zpka_…, app → Settings → CRM Sync,
-# Advanced/Business plans), byo-only: one key = ONE Waalaxy seat (= one
-# LinkedIn account), a platform key would make no sense.
+# waalaxy: LinkedIn prospecting automation. Public API `/v1` (Advanced
+# plan): lists, prospects, campaigns, stats, templates, imports, settings,
+# billing — served by `waalaxy` / `waalaxy_act`; plus the 4 deprecated
+# routes (any plan with a key) behind the historical tools and the
+# fallbacks. keyed api_key (Bearer zpka_…, app → Settings → CRM Sync),
+# byo-only: one key = ONE Waalaxy seat (= one LinkedIn account), a platform
+# key would make no sense.
 CONNECTOR = _c(
     "waalaxy", ["waalaxy"], auth_modes={"byo_user", "byo_org"}, keyed=True,
     secret_kind="api_key", label="Waalaxy",
-    help="LinkedIn prospecting: push prospects into a Waalaxy list and "
-         "campaign",
+    help="LinkedIn prospecting: lists, prospects, campaigns and their "
+         "statistics in Waalaxy",
     href="https://app.waalaxy.com", credential_fields=(
         CredentialField("key", "API key (zpka_…)", secret=True,
                         help="Waalaxy → Settings → CRM Sync → Generate API key "
-                             "(Advanced or Business plan)"),
+                             "(Advanced plan for everything beyond importing)"),
     ),
 )
 
@@ -30,7 +31,9 @@ PUBLISHER = "Waalaxy"
 LOGO_DOMAIN = "waalaxy.com"
 
 DESCRIPTION = (
-    "Push prospects into a Waalaxy LinkedIn automation list and campaign "
-    "— import only: no inbox reading or statistics, Waalaxy's public API "
-    "stops at adding prospects."
+    "Run Waalaxy LinkedIn and email prospecting from agents: search and "
+    "update prospects, manage lists, create, pause and follow campaigns "
+    "with their statistics, templates, cloud imports from LinkedIn and the "
+    "email finder. Needs the Waalaxy Advanced plan; on lower plans, only "
+    "lists, running campaigns and importing prospects are available."
 )

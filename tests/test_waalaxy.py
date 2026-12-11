@@ -1,5 +1,6 @@
-"""Connecteur Waalaxy — prospection LinkedIn, API publique import-only
-(developers.waalaxy.com).
+"""Connecteur Waalaxy — prospection LinkedIn (developers.waalaxy.com) : les trois
+outils historiques sur les routes dépréciées (la paire `/v1` est dans
+`test_waalaxy_v1.py`).
 
 Verrouille : l'entrée de registre (keyed byo-only, catégorie Prospection), la
 doc how-to, la surface MCP (3 tools avec description — régression du piège
@@ -17,7 +18,8 @@ from oto_mcp.connectors import verify as connector_verify
 from oto_mcp.tool_visibility import namespace_of
 from oto_mcp.tools import waalaxy
 
-EXPECTED_TOOLS = {"waalaxy_prospect_list", "waalaxy_campaign", "waalaxy_prospect"}
+EXPECTED_TOOLS = {"waalaxy_prospect_list", "waalaxy_campaign", "waalaxy_prospect", "waalaxy",
+                  "waalaxy_act"}
 URL = "https://www.linkedin.com/in/jane-doe"
 
 

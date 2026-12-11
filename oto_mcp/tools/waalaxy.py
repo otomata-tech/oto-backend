@@ -1,37 +1,25 @@
-"""Waalaxy — LinkedIn prospecting automation: push prospects into a list and
-a campaign.
+"""Waalaxy — LinkedIn prospecting automation.
 
 Wraps `oto.tools.waalaxy.client.WaalaxyClient` (developers.waalaxy.com,
-Bearer key `zpka_…` — app → Settings → CRM Sync → Generate API key,
-Advanced/Business plans; the docs show `wa_live_…`, real keys are Zuplo
-`zpka_…` ones). keyed `api_key`, byo-only: a key is bound to ONE
-Waalaxy seat (its LinkedIn account), a platform key makes no sense.
+Bearer key `zpka_…` — app → Settings → CRM Sync → Generate API key).
+keyed `api_key`, byo-only: a key is bound to ONE Waalaxy seat (its LinkedIn
+account), a platform key makes no sense.
 
-The public API is **import-only** — 4 endpoints, 3 tools (one per business
-object, silae/ADR 0047):
-- `waalaxy_prospect_list` — op=list : the lists prospects can be imported into.
-- `waalaxy_campaign` — op=list : the running/paused campaigns (archived ones
-  are invisible to the API).
-- `waalaxy_prospect` — op=add : import one (`prospect`) or many (`prospects`)
-  into a list, optionally enrolling them in a campaign. dry_run previews the
-  exact payload without calling Waalaxy.
+Two generations of Waalaxy's public API, two sets of tools:
+- **`/v1`** (Advanced plan) → the read/act pair `waalaxy` + `waalaxy_act`
+  (`tools/waalaxy_v1.py`): lists, prospects, campaigns, stats, templates,
+  imports, settings, billing. `waalaxy(op="lists"|"campaigns")` and
+  `waalaxy_act(op="import_prospects")` fall back to the deprecated routes when
+  the plan is below Advanced.
+- **the deprecated routes** (any plan with an API key) → the three historical
+  tools, unchanged and still served for saved tool lists and recipes that name
+  them: `waalaxy_prospect_list` (op=list), `waalaxy_campaign` (op=list,
+  running/paused only), `waalaxy_prospect` (op=add, import into a list ±
+  campaign, dry_run).
 
-There is NO read/search/delete of prospects, no campaign start/stop, no inbox,
-no stats via the API — those live in the app only.
-
-⚠️ `waalaxy_prospect(op="add")` gets HTTP 200 from Waalaxy even when every
-item failed: the tool reads the per-item `importCode`/`addToCampaignCode` and
-returns a lean receipt `{total, imported, enrolled, failed: [{index, url,
-code, message}], items: [{index, url, importCode, addToCampaignCode,
-prospect_id, publicIdentifier}]}` — the raw response embeds the FULL prospect
-object per item (~2 KB: LinkedIn ids, picture URL, history…), which would
-flood the agent on a 100-prospect batch.
-
-**Live-tested 2026-08-26** with a real key: test probe, both lists, dry_run,
-one real import (success — Waalaxy auto-enriched the profile from LinkedIn:
-headline, region, company website, birthday) and its re-import
-(`duplicated_prospect`, `message` null in practice). Not exercised: campaign
-enrolment (the seat's only campaign is a real one) and the duplicate flags.
+⚠️ Importing answers HTTP 200 even when every item failed: both import paths
+read the per-item codes and return a lean receipt (the raw response embeds the
+full prospect object per item, ~2 KB each).
 """
 from __future__ import annotations
 
@@ -44,6 +32,8 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access
 from ..connectors import verify as connector_verify
+from . import waalaxy_v1
+from .waalaxy_v1 import PLAN_MESSAGE
 
 MAX_PROSPECTS_PER_CALL = 100  # one HTTP call whatever the size; cap keeps payload + receipt sane
 
@@ -54,18 +44,36 @@ def _bad(msg: str) -> McpError:
     return McpError(ErrorData(code=INVALID_PARAMS, message=msg))
 
 
+def _detail(e) -> str:
+    body = e.body
+    if isinstance(body, dict):
+        return str(body.get("detail") or body.get("title") or body)
+    return str(body)
+
+
 def _upstream_message(e) -> str:
     status = e.status_code
+    from oto.tools.waalaxy.client import problem_code
+    code = problem_code(e)
+    if code == "PLAN_UPGRADE_REQUIRED":
+        return PLAN_MESSAGE
+    if code == "FORBIDDEN":
+        return ("Waalaxy: this API key is read-only (403 FORBIDDEN) — generate a key with write "
+                "access in Waalaxy (Settings → CRM Sync) to change anything.")
     if status in (401, 403):
         return (f"Waalaxy rejected the key (HTTP {status}) — check the API key set on this "
-                "connector (Waalaxy: Settings → CRM Sync → API key, format zpka_… ; Advanced or "
-                "Business plan required).")
+                "connector (Waalaxy: Settings → CRM Sync → API key, format zpka_…).")
+    if status == 409:
+        return f"Waalaxy refused the change (409 {code or 'conflict'}) — {_detail(e)}"
     if status == 404:
-        return f"Waalaxy: resource not found (HTTP 404) — {e.body}"
+        return f"Waalaxy: resource not found (HTTP 404) — {_detail(e)}"
     if status in (400, 422):
         return f"Waalaxy: parameters refused (HTTP {status}) — {e.body}"
     if status == 429:
-        return "Waalaxy: too many requests (429) — retry in a moment."
+        wait = f" in {int(e.retry_after)} s" if getattr(e, "retry_after", None) else " in a moment"
+        return (f"Waalaxy: rate limit reached (429) — retry{wait}. Limits per account: 60 "
+                "requests/min, bulk writes 30/hour, 20 campaigns and 20 imports a day, email "
+                "finder 20/min and 300/day.")
     if status in (500, 502, 503, 504):
         return f"Waalaxy is temporarily unavailable (HTTP {status}) — retry later."
     return f"Waalaxy refused the request (HTTP {status}): {e.body}"
@@ -151,9 +159,14 @@ def register(mcp: FastMCP) -> None:
         except (requests.ConnectionError, requests.Timeout) as e:
             raise _bad(f"Waalaxy unreachable (network/timeout) — retry later. {e}")
 
+    waalaxy_v1.mount(mcp, _client, _run, _bad)
+
     @mcp.tool()
     def waalaxy_prospect_list(op: Literal["list"] = "list") -> object:
-        """The Waalaxy prospect lists of the connected seat — start here: the
+        """Legacy route (any plan) — prefer `waalaxy(op="lists")`, paginated, which
+        falls back here by itself below the Advanced plan.
+
+        The Waalaxy prospect lists of the connected seat: the
         `_id` returned is the `prospect_list_id` that `waalaxy_prospect`
         needs.
 
@@ -161,12 +174,16 @@ def register(mcp: FastMCP) -> None:
         (no pagination: every list comes back).
         """
         if op != "list":
-            raise _bad("unknown op — only op='list' exists (the Waalaxy API does not create lists)")
+            raise _bad("unknown op — only op='list' exists here; lists are created with "
+                       "waalaxy_act(op='create_list')")
         return _run(lambda: _client().list_prospect_lists())
 
     @mcp.tool()
     def waalaxy_campaign(op: Literal["list"] = "list") -> object:
-        """The Waalaxy campaigns a prospect can be enrolled in — their `_id` is
+        """Legacy route (any plan) — prefer `waalaxy(op="campaigns")`, which also
+        lists archived campaigns and falls back here below the Advanced plan.
+
+        The Waalaxy campaigns a prospect can be enrolled in — their `_id` is
         the `campaign_id` for `waalaxy_prospect(op="add")`.
 
         Returns `{total, campaigns: [{_id, name}]}`. ⚠️ Only campaigns in state
@@ -175,8 +192,8 @@ def register(mcp: FastMCP) -> None:
         `cant_add_prospect_campaign_is_archived`.
         """
         if op != "list":
-            raise _bad("unknown op — only op='list' exists (the Waalaxy API neither creates nor "
-                       "starts campaigns)")
+            raise _bad("unknown op — only op='list' exists here; campaigns are created, paused "
+                       "and followed with waalaxy / waalaxy_act")
         return _run(lambda: _client().list_campaigns())
 
     @mcp.tool()
@@ -195,8 +212,11 @@ def register(mcp: FastMCP) -> None:
     ) -> object:
         """Import prospects into a Waalaxy list (`prospect_list_id`, from
         `waalaxy_prospect_list`) and optionally enrol them in a campaign
-        (`campaign_id`, from `waalaxy_campaign`). The ONLY write the Waalaxy
-        API offers — no read, update or delete of prospects exists.
+        (`campaign_id`, from `waalaxy_campaign`), through Waalaxy's legacy
+        import route, which works on any plan and keeps fields the newer route
+        drops (phoneNumbers, region, birthday, overwrite/add-existing flags).
+        Every other read or change of prospects/campaigns is `waalaxy` /
+        `waalaxy_act` (Advanced plan).
 
         Exactly one of `prospect` (one → direct receipt) or `prospects`
         (many, max 100 per call → same receipt over the batch; ONE HTTP call
@@ -238,7 +258,7 @@ def register(mcp: FastMCP) -> None:
         that would be POSTed, without calling Waalaxy.
         """
         if op != "add":
-            raise _bad("unknown op — only op='add' exists (the Waalaxy API is import-only)")
+            raise _bad("unknown op — only op='add' exists here; every other change is waalaxy_act")
         if (prospect is None) == (prospects is None):
             raise _bad("pass exactly one of `prospect` (a single one) or `prospects` (list)")
         batch = [prospect] if prospect is not None else list(prospects or [])

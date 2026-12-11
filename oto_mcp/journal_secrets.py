@@ -287,10 +287,11 @@ def routes_a_requete_secrete() -> tuple[str, ...]:
     """Les routes qui REÇOIVENT un secret dans leur query — protocole d'un tiers,
     pas un choix : le retour d'autorisation WordPress porte `password=`, celui
     d'Ubersuggest (client public) porte le code ET, dans le state, le vérificateur
-    PKCE, qui ensemble valent un jeton. Leur query entière tombe, au journal d'accès
-    (ici) comme dans Sentry (`sentry_setup`)."""
-    from .auth import ubersuggest, wordpress
-    return (wordpress.CALLBACK_PATH, ubersuggest.CALLBACK_PATH)
+    PKCE, qui ensemble valent un jeton — Sellsy de même (son échange de code n'exige
+    pas le secret du client). Leur query entière tombe, au journal d'accès (ici) comme
+    dans Sentry (`sentry_setup`)."""
+    from .auth import sellsy, ubersuggest, wordpress
+    return (wordpress.CALLBACK_PATH, ubersuggest.CALLBACK_PATH, sellsy.CALLBACK_PATH)
 
 
 def requete_secrete(chemin: str) -> bool:

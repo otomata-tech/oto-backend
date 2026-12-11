@@ -1436,7 +1436,7 @@ consentement.
 
 Les connecteurs dont l'application OAuth est celle de l'instance, enregistrée une fois par
 l'exploitant chez le fournisseur — `microsoft` (et ses services, dont `sharepoint`),
-`jefacture`, `instagram_meta`, `hubspot`, `slack`, `linkedin_ads`, `meta_ads` — rangent les
+`jefacture`, `instagram_meta`, `hubspot`, `slack`, `linkedin_ads`, `meta_ads`, `sellsy` — rangent les
 secrets de cette application comme l'app d'éditeur : au coffre, chiffrés par la clé maître.
 Leurs réglages publics restent des réglages.
 

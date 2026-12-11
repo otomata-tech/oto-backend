@@ -60,6 +60,7 @@ GET,HEAD /api/linkedin_ads/oauth/callback -> callback
 GET,HEAD /api/meta_ads/oauth/callback -> callback
 GET,HEAD /api/microsoft/oauth/callback -> callback
 GET,HEAD /api/salesforce/oauth/callback -> callback
+GET,HEAD /api/sellsy/oauth/callback -> callback
 GET,HEAD /api/slack/oauth/callback -> callback
 GET,HEAD /api/ubersuggest/oauth/callback -> callback
 GET,HEAD /api/wordpress/connect/callback -> callback

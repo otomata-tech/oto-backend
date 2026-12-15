@@ -21,7 +21,9 @@ the READ scopes the `posthog_*` tools use — PostHog caps every grant to that l
    (`/oauth/introspect/`, allowed without the `introspection` scope) to learn the
    projects the person consented to — a narrowed consent pins `project_id`
    (`projet_par_defaut`);
-4. the vault row is the connector's usual MEMBER `fields` row: `refresh_token` +
+4. the vault row is the connector's usual `fields` row at the level chosen on the card
+   (personal / team / org, like Stripe; team and org need the admin right, checked at
+   start AND again on return): `refresh_token` +
    `host` (the region's fixed address) + `project_id`, `meta.auth = "oauth"`. A
    pasted `phx_` key lives in the same row shape with `api_key` instead: the tools
    tell the two apart by `refresh_token` (`is_oauth`). Reconnecting replaces the row.
@@ -62,11 +64,16 @@ _AUD = "posthog"
 CALLBACK_PATH = "/api/posthog/oauth/callback"
 CLIENT_DOCUMENT_PATH = "/api/posthog/oauth/client.json"
 #: How PostHog names us on its consent page. "PostHog" is refused in a CIMD name.
-CLIENT_NAME = "oto"
+CLIENT_NAME = "Tulina"
+CLIENT_URI = "https://tulina.ai"
+#: Public 512 px PNG served by tulina.ai (its apple-touch-icon).
+LOGO_URI = "https://tulina.ai/apple-icon.png"
 
 #: The two PostHog Cloud regions — a US account is unknown to EU and back. The host
 #: comes from HERE, never from a callback or a form.
 REGIONS = {"us": "https://us.posthog.com", "eu": "https://eu.posthog.com"}
+#: The levels the sign-in can be written at (the card's Personal / Org / Team tabs).
+SCOPE_LEVELS = ("member", "org", "group")
 _REGION_LABELS = (("us", "US Cloud (us.posthog.com)"), ("eu", "EU Cloud (eu.posthog.com)"))
 
 #: Exactly what `oto.tools.posthog.client` calls, read side: identity and projects,
@@ -112,6 +119,7 @@ def client_id() -> str:
 def client_document() -> dict:
     """OUR Client ID Metadata Document for PostHog (served by `api/oauth_returns`)."""
     return {"client_id": client_id(), "client_name": CLIENT_NAME,
+            "client_uri": CLIENT_URI, "logo_uri": LOGO_URI,
             "redirect_uris": [redirect()],
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"], "token_endpoint_auth_method": "none",
@@ -136,12 +144,15 @@ def _ctx_org(sub: str) -> int:
 
 
 def make_state(sub: str, org_id: int, region: str, verifier: str, cid: str,
-               return_app: str = "", group_id: Optional[int] = None) -> str:
+               return_app: str = "", group_id: Optional[int] = None,
+               scope: str = "member") -> str:
     """The PKCE verifier rides SEALED (`vs`, bound to the state's `jti`); `cid` = the
-    client id used at authorize, reused as is at the exchange."""
+    client id used at authorize, reused as is at the exchange; `scope` = the level the
+    row is written at (member | org | group)."""
     jti = oauth_flow.new_jti()
     return oauth_flow.sign_state(_AUD, {
         "sub": sub, "org": int(org_id), "group": group_id, "region": region,
+        "scope": scope,
         "cid": cid, "vs": oauth_flow.seal_code(_AUD, jti, {"v": verifier}),
         "app": return_app, "jti": jti})
 
@@ -152,11 +163,12 @@ def verify_state(state: Optional[str]) -> Optional[dict]:
         return None
     ok = (isinstance(data.get("sub"), str) and isinstance(data.get("org"), int)
           and data.get("region") in REGIONS
+          and data.get("scope") in SCOPE_LEVELS
           and isinstance(data.get("cid"), str) and data["cid"]
           and isinstance(data.get("vs"), str) and data["vs"]
           and isinstance(data.get("jti"), str) and data["jti"]
           and (data.get("group") is None or isinstance(data.get("group"), int)))
-    if not ok:
+    if not ok or (data["scope"] == "group" and data.get("group") is None):
         return None
     scelle = oauth_flow.unseal_code(_AUD, data["jti"], data.pop("vs"))
     if not scelle or not isinstance(scelle.get("v"), str) or not scelle["v"]:
@@ -167,31 +179,59 @@ def verify_state(state: Optional[str]) -> Optional[dict]:
     return data
 
 
+def can_write(sub: str, org_id: int, scope: str, group_id: Optional[int]) -> bool:
+    """The right to write at `scope` — checked at start AND again on return (the state
+    lives 10 min, a role can be lost in between: ADR 0038). Same rule as Stripe."""
+    from .. import roles
+    if scope == "org":
+        return roles.is_org_admin(sub, org_id)
+    if scope == "group":
+        return group_id is not None and roles.can_admin_group(sub, group_id)
+    return True
+
+
 def still_allowed(parsed: dict) -> bool:
-    """Re-read ON RETURN: still a member of the org, connector still open there."""
+    """Re-read ON RETURN: still a member of the org, still allowed to write at the
+    level, connector still open there."""
     from .. import roles
     from ..connectors import activation
 
     if not roles.is_org_member(parsed["sub"], parsed["org"]):
+        return False
+    if not can_write(parsed["sub"], parsed["org"], parsed.get("scope") or "member",
+                     parsed.get("group")):
         return False
     return activation.cran_qui_coupe(CONNECTOR, parsed["org"], parsed.get("group")) is None
 
 
 # --- starting the flow --------------------------------------------------------
 
-def build_auth_url(sub: str, region: str, return_app: str = "") -> str:
+def build_auth_url(sub: str, region: str, return_app: str = "",
+                   scope: str = "member") -> str:
+    """PostHog's authorize URL. Raises `ValueError` (bad region or scope),
+    `PermissionError` (not admin of the level) or `RuntimeError` (no org / no team)."""
     from .. import access  # lazy
 
     if region not in REGIONS:
         raise ValueError(f"Unknown PostHog region {region!r}: us or eu.")
+    if scope not in SCOPE_LEVELS:
+        raise ValueError(f"invalid scope: {scope!r} (expected 'member', 'org' or 'group')")
     org_id = _ctx_org(sub)
+    group_id = access.current_group(sub)
+    if scope == "group" and group_id is None:
+        raise RuntimeError("No active team — select one to connect PostHog for your team.")
+    if not can_write(sub, org_id, scope, group_id):
+        who = "an org admin" if scope == "org" else "a team lead"
+        raise PermissionError(
+            f"Only {who} can connect PostHog on behalf of the whole "
+            f"{'org' if scope == 'org' else 'team'}.")
     verifier, challenge = pkce.pkce_pair()
     cid = client_id()
     params = {"response_type": "code", "client_id": cid, "redirect_uri": redirect(),
               "scope": " ".join(SCOPES),
               "state": make_state(sub, org_id, region, verifier, cid,
                                   oauth_flow.resolve_return_app(return_app),
-                                  access.current_group(sub)),
+                                  group_id, scope),
               "code_challenge": challenge, "code_challenge_method": "S256"}
     return f"{REGIONS[region]}/oauth/authorize/?{urlencode(params)}"
 
@@ -204,11 +244,16 @@ def _start_flow(ctx, values: dict) -> "connector_flow.FlowStart":
     if region not in REGIONS:
         raise AuthzDenied(400, "invalid_region",
                           f"Unknown PostHog region {region!r}: choose us or eu.")
+    scope = values.get("scope") or "member"
     try:
-        return connector_flow.FlowStart(
-            auth_url=build_auth_url(ctx.sub, region, values.get("app") or ""))
-    except RuntimeError as e:  # no org in context
+        url = build_auth_url(ctx.sub, region, values.get("app") or "", scope)
+    except ValueError as e:
+        raise AuthzDenied(400, "invalid_scope_param", str(e))
+    except PermissionError as e:
+        raise AuthzDenied(403, "org_admin_required", str(e))
+    except RuntimeError as e:  # no org / no team in context
         raise AuthzDenied(503, "oauth_misconfigured", str(e))
+    return connector_flow.FlowStart(auth_url=url, details={"scope": scope})
 
 
 connector_flow.declare(
@@ -219,10 +264,10 @@ connector_flow.declare(
         help="where your PostHog account lives: us.posthog.com or eu.posthog.com"),),
     label="Connect with PostHog",
     callback_path=CALLBACK_PATH,
-    # Public client with a metadata document: nothing for an operator to set. The
-    # sign-in is the PERSON's (member row): the Org/Team tabs keep the pasted key.
+    # Public client with a metadata document: nothing for an operator to set. Offered
+    # on every level, like Stripe: team/org need the admin right (`can_write`).
     app_ready=lambda sub: True,
-    app_ready_scopes=lambda sub: ["member"],
+    app_ready_scopes=lambda sub: list(SCOPE_LEVELS),
     # The pasted personal key stays a complete credential on its own.
     alternative=True,
 )
@@ -345,8 +390,9 @@ def _pack(fields: dict) -> str:
 
 
 def exchange_and_persist(d: dict, code: str) -> dict:
-    """The code brought back by the browser → a grant → the member's vault row."""
+    """The code brought back by the browser → a grant → the vault row of the level."""
     sub, org_id, region = d["sub"], d["org"], d["region"]
+    scope = d.get("scope") or "member"
     grant = _token_request(region, {
         "grant_type": "authorization_code", "code": code, "redirect_uri": redirect(),
         "client_id": d["cid"], "code_verifier": d["v"]})
@@ -359,14 +405,14 @@ def exchange_and_persist(d: dict, code: str) -> dict:
         fields["project_id"] = str(projet)
     meta = {"auth": "oauth", "region": region, "scopes": grant.get("scope") or "",
             "scoped_teams": projets, "connected_at": _iso(datetime.now(timezone.utc))}
-    ligne = (credentials_store.MEMBER, credentials_store.member_id(org_id, sub), "")
+    ligne = (*credentials_store.entity_for_scope(scope, org_id, sub, d.get("group")), "")
     with _verrou_ligne(ligne) as conn:
         credentials_store.set_credential(ligne[0], ligne[1], CONNECTOR, _pack(fields),
                                          set_by=sub, meta=meta, conn=conn)
     _garder(ligne, grant["refresh_token"], grant["access_token"], grant.get("expires_in"))
-    logger.info("posthog: account connected (org=%s, region=%s, projects=%s)",
-                org_id, region, len(projets))
-    return {"account": None, "scope": "member"}
+    logger.info("posthog: account connected (scope=%s, org=%s, region=%s, projects=%s)",
+                scope, org_id, region, len(projets))
+    return {"account": None, "scope": scope}
 
 
 def _lire(ligne: tuple) -> dict:
@@ -460,8 +506,8 @@ def _return_state(state: Optional[str]) -> Optional[oauth_flow.ReturnState]:
 def _finish_return(d: dict, code: str) -> dict:
     if not still_allowed(d):
         oauth_flow.not_allowed(
-            "You are no longer a member of this organization, or PostHog is now "
-            "turned off there.")
+            "You are no longer a member of this organization, no longer have the right "
+            "to connect PostHog at this level, or PostHog is now turned off there.")
     return exchange_and_persist(d, code)
 
 

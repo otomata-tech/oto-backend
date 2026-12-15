@@ -95,7 +95,6 @@ def env(monkeypatch):
     serveur = _PostHog()
     monkeypatch.setattr(ph.requests, "post", serveur.post)
     monkeypatch.setattr(access, "current_org", lambda sub: ORG)
-    monkeypatch.setattr(access, "current_group", lambda sub: None)
     monkeypatch.setenv("OTO_MCP_PUBLIC_URL", _PUBLIC)
     monkeypatch.setenv("OTO_MCP_OAUTH_STATE_SECRET", "secret-de-signature-de-test")
     monkeypatch.setattr(ph, "_JETONS", {})
@@ -117,13 +116,21 @@ def env(monkeypatch):
     monkeypatch.setattr(db, "consume_state_jti", _consume)
     membres = {(SUB, ORG)}
     monkeypatch.setattr(roles, "is_org_member", lambda sub, org: (sub, org) in membres)
+    admins: set = set()
+    monkeypatch.setattr(roles, "is_org_admin", lambda sub, org: (sub, org) in admins)
+    chefs: set = set()
+    monkeypatch.setattr(roles, "can_admin_group", lambda sub, g: (sub, g) in chefs)
+    equipe = {"id": None}
+    monkeypatch.setattr(access, "current_group", lambda sub: equipe["id"])
     monkeypatch.setattr(activation, "cran_qui_coupe", lambda c, org=None, group=None: None)
     return types.SimpleNamespace(auth=ph, coffre=coffre, serveur=serveur, prises=prises,
-                                 conn=conn, marques=marques, membres=membres)
+                                 conn=conn, marques=marques, membres=membres,
+                                 admins=admins, chefs=chefs, equipe=equipe)
 
 
-def _depart(env, region="eu"):
-    url = env.auth._start_flow(types.SimpleNamespace(sub=SUB), {"region": region}).auth_url
+def _depart(env, region="eu", scope=None):
+    values = {"region": region, **({"scope": scope} if scope else {})}
+    url = env.auth._start_flow(types.SimpleNamespace(sub=SUB), values).auth_url
     return url, dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
 
 
@@ -135,6 +142,9 @@ def test_document_client_propre_a_posthog(env):
     assert doc["redirect_uris"] == [_RETOUR]
     assert doc["token_endpoint_auth_method"] == "none"
     assert "posthog" not in doc["client_name"].lower()
+    assert doc["client_name"] == "Tulina"
+    assert doc["client_uri"] == "https://tulina.ai"
+    assert doc["logo_uri"].startswith("https://tulina.ai/")
     assert all(s.endswith(":read") for s in doc["com.posthog"]["scopes"])
     from oto_mcp.auth import mcp_discovery
     assert mcp_discovery.client_document()["client_id"] != doc["client_id"]
@@ -158,7 +168,7 @@ def test_flux_declare_pret_sans_reglage_et_alternatif(env):
     assert d["alternative"] is True
     assert [o["value"] for o in d["params"][0]["options"]] == ["us", "eu"]
     assert connector_flow.app_ready(CONNECTEUR, SUB) is True
-    assert connector_flow.readiness(CONNECTEUR, SUB)[1] == ["member"]
+    assert connector_flow.readiness(CONNECTEUR, SUB)[1] == ["member", "org", "group"]
     assert connector_flow.callback_url(CONNECTEUR) == _RETOUR
 
 
@@ -365,3 +375,61 @@ def test_la_query_du_retour_est_masquee_au_journal_d_acces():
     ligne = journal_secrets.chemin_pour_journal_acces(
         "/api/posthog/oauth/callback?code=c-secret&state=s-secret")
     assert "c-secret" not in ligne and "s-secret" not in ligne
+
+
+# ── Paliers équipe / org (comme Stripe) ─────────────────────────────────────
+
+EQUIPE = 7
+
+
+def test_connexion_org_par_un_admin_ecrit_la_ligne_org(env):
+    env.admins.add((SUB, ORG))
+    _, q = _depart(env, "eu", scope="org")
+    assert env.auth.verify_state(q["state"])["scope"] == "org"
+    assert _terminer({"code": "c", "state": q["state"]})[0] == "connected"
+    assert ("org", str(ORG), "") in env.coffre.lignes and LIGNE not in env.coffre.lignes
+
+
+def test_connexion_equipe_par_un_chef_ecrit_la_ligne_equipe(env):
+    env.equipe["id"] = EQUIPE
+    env.chefs.add((SUB, EQUIPE))
+    _, q = _depart(env, "us", scope="group")
+    assert _terminer({"code": "c", "state": q["state"]})[0] == "connected"
+    assert ("group", str(EQUIPE), "") in env.coffre.lignes
+
+
+@pytest.mark.parametrize("scope", ["org", "group"])
+def test_palier_refuse_sans_droit_d_admin(env, scope):
+    from oto_mcp.capabilities._types import AuthzDenied
+
+    env.equipe["id"] = EQUIPE
+    with pytest.raises(AuthzDenied) as e:
+        _depart(env, scope=scope)
+    assert e.value.status == 403
+
+
+def test_palier_equipe_sans_equipe_active(env):
+    from oto_mcp.capabilities._types import AuthzDenied
+
+    with pytest.raises(AuthzDenied):
+        _depart(env, scope="group")
+
+
+def test_palier_inconnu_refuse(env):
+    from oto_mcp.capabilities._types import AuthzDenied
+
+    with pytest.raises(AuthzDenied) as e:
+        _depart(env, scope="instance")
+    assert e.value.status == 400
+
+
+@pytest.mark.parametrize("scope", ["org", "group"])
+def test_droit_d_admin_reverifie_au_retour(env, scope):
+    env.equipe["id"] = EQUIPE
+    env.admins.add((SUB, ORG))
+    env.chefs.add((SUB, EQUIPE))
+    _, q = _depart(env, scope=scope)
+    env.admins.clear()
+    env.chefs.clear()
+    assert _terminer({"code": "c", "state": q["state"]})[0] == "not_allowed"
+    assert not env.coffre.lignes and not env.serveur.appels

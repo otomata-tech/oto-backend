@@ -433,3 +433,16 @@ def test_droit_d_admin_reverifie_au_retour(env, scope):
     env.chefs.clear()
     assert _terminer({"code": "c", "state": q["state"]})[0] == "not_allowed"
     assert not env.coffre.lignes and not env.serveur.appels
+
+
+def test_sonde_et_renouvellement_sur_une_ligne_org(env):
+    from oto_mcp.tools import posthog as tools
+
+    ligne_org = ("org", str(ORG), "")
+    env.coffre.lignes[ligne_org] = {"secret": json.dumps(_CHAMPS), "meta": {},
+                                    "set_by": SUB}
+    with patch("oto.tools.posthog.client.PostHogClient") as cls:
+        tools._verify(dict(_CHAMPS), {"host": "https://us.posthog.com"},
+                      instance=ligne_org)
+    assert cls.call_args.args == ("pha_2",)
+    assert env.prises == [ligne_org] and LIGNE not in env.coffre.lignes

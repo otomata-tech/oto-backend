@@ -129,6 +129,7 @@ ASSEMBLAGE: tuple[str, ...] = (
     schema.embeddings.INDEX_ELARGI,  # index sémantique élargi : procédures, fichiers, note et profil
     schema.runs.MODEL_SUBSCRIPTION_REPLI_PLATEFORME,  # repli d'un abonnement épuisé sur la clé de plateforme
     schema.runs.MODEL_SUBSCRIPTION_REPLI_QUAND,  # repli au plafond seulement, ou aussi déconnecté
+    schema.apps.FICHIERS_DE_LIGNE,   # fichiers joints à une ligne de tableau, servis par les apps
 )
 
 _SCHEMA = "".join(ASSEMBLAGE)

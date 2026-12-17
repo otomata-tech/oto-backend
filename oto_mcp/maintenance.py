@@ -47,6 +47,8 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                           ses jours de dépense de plus de 30 jours
     oto-mcp maintenance app-files     purge des fichiers déposés dans une app depuis
                                           30 jours (l'objet d'abord, puis la ligne)
+    oto-mcp maintenance app-row-files purge des fichiers joints à une ligne de tableau
+                                          supprimée depuis 30 jours (aucune rétention sinon)
     oto-mcp maintenance app-reads     purge du journal des lectures d'app au-delà de
                                           180 jours (jours UTC)
     oto-mcp maintenance higgsfield-jobs facture les travaux Higgsfield de la clé plateforme
@@ -974,6 +976,31 @@ def app_files(*, dry_run: bool = False) -> dict:
             "purged": store.delete_files(r["id"] for r in rows)}
 
 
+#: Les fichiers joints à une ligne (`app_row_files`) n'ont AUCUNE rétention : ils vivent
+#: avec leur ligne. Une ligne supprimée (ou son tableau) les rend orphelins ; ils
+#: attendent ce délai avant de partir, pour qu'une ligne restaurée les retrouve.
+APP_ROW_FILES_GRACE_JOURS = 30
+
+
+def app_row_files(*, dry_run: bool = False) -> dict:
+    """Purge les fichiers joints à une ligne de tableau (`docs/apps.md`, « Des fichiers
+    sur une ligne ») dont la ligne — ou le tableau — n'existe plus depuis
+    `APP_ROW_FILES_GRACE_JOURS` jours : un passage marque les orphelins (`orphaned_at`)
+    et démarque ceux dont la ligne est revenue ; l'objet du stockage part d'abord, puis la
+    ligne. Un fichier dont la ligne existe ne part JAMAIS ici."""
+    from . import media_store
+    from .db import apps as store
+    jours = APP_ROW_FILES_GRACE_JOURS
+    if dry_run:
+        return {"grace_days": jours, "purgeables": store.count_orphan_row_files(jours)}
+    marques, demarques = store.mark_orphan_row_files()
+    rows = store.orphan_row_files(jours, APP_FILES_PAR_PASSAGE)
+    for r in rows:
+        media_store.delete_by_key(r["s3_key"])
+    return {"grace_days": jours, "marked": marques, "unmarked": demarques,
+            "purged": store.delete_row_files(r["id"] for r in rows)}
+
+
 def app_reads(*, dry_run: bool = False) -> dict:
     """Purge le journal des lectures d'app (`app_reads`, `docs/apps.md` § Journal des
     lectures) au-delà de `db.apps.READS_RETENTION_DAYS` jours. La lecture du journal
@@ -1044,6 +1071,7 @@ _TRAVAUX: dict[str, Callable[..., dict]] = {
     "digest-lecteurs": digest_lecteurs,
     "copilot": copilot,
     "app-files": app_files,
+    "app-row-files": app_row_files,
     "app-reads": app_reads,
     "slack-agent-posts": slack_agent_posts,
     "higgsfield-jobs": higgsfield_jobs,
@@ -1077,7 +1105,7 @@ _ACTES = ("journal-tokens", "residu-projete", "cles-plateforme-au-format")
 _ALL = ("journal-jour", "retention", "revisions", "blocks", "key-indexes", "alertes-credential",
         "instagram-tokens", "unipile-fin-de-droit", "unipile-orphelins", "apollo-phones",
         "activation", "digest-lecteurs", "copilot",
-        "app-files", "app-reads", "slack-agent-posts", "higgsfield-jobs", "effacements",
+        "app-files", "app-row-files", "app-reads", "slack-agent-posts", "higgsfield-jobs", "effacements",
         "lectures-sensibles")
 
 

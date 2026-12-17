@@ -53,7 +53,7 @@ from .. import media_store
 from ..crypto import seal, unseal
 
 COLONNES_DE_CLES = frozenset({"project_files.s3_key", "transcription_jobs.audio_key",
-                              "app_files.s3_key"})
+                              "app_files.s3_key", "app_row_files.s3_key"})
 COLONNES_D_URL = frozenset({"users.avatar_url", "orgs.logo_url", "project_files.public_url"})
 
 # Ce qui peut suivre `<base>/` dans une clé : tout sauf ce qui termine une URL dans un

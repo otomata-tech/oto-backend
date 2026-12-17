@@ -1,5 +1,5 @@
 """Apps : lecture et écriture des tables `apps`, `app_revisions`, `app_projects`,
-`app_consents`, `app_files`, `app_table_access` et `app_reads` (le journal des
+`app_consents`, `app_files`, `app_row_files`, `app_table_access` et `app_reads` (le journal des
 lectures, en compteurs par jour).
 
 NON aplati dans `db.*` : `create`/`get`/`update` sont trop communs pour la surface
@@ -758,6 +758,128 @@ def file_of(app_id: int, sub: str, file_id: int) -> Optional[dict]:
             f"SELECT {_FICHIER} FROM app_files WHERE id = %s AND app_id = %s AND sub = %s",
             (file_id, app_id, sub),
         ).fetchone()
+
+
+# ── Fichiers joints à une ligne de tableau ───────────────────────────────────
+
+_FICHIER_DE_LIGNE = ("id, ns_id, row_id, app_id, uploaded_by, s3_key, name, media_type, "
+                     "size, origin, created_at")
+
+
+def row_file_add(ns_id: int, row_id: str, app_id: int, by: str, s3_key: str, name: str,
+                 media_type: str, size: int, origin: str = "upload", *,
+                 max_row_files: int, max_table_bytes: int) -> dict:
+    """Joint un fichier à une ligne, SOUS les plafonds du tableau — compte et insertion
+    dans la même transaction, sous un verrou consultatif propre au TABLEAU : deux dépôts
+    concurrents ne passent pas tous deux sous la borne. Lève `StorageFull` (`row` : la
+    ligne a déjà son nombre maximal de fichiers ; `table` : le tableau, ses octets) sans
+    rien insérer."""
+    with _connect() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                     (f"app_row_files:{ns_id}",))
+        tot = conn.execute(
+            "SELECT count(*) FILTER (WHERE row_id = %s) AS n, "
+            "COALESCE(sum(size), 0) AS octets FROM app_row_files WHERE ns_id = %s",
+            (row_id, ns_id)).fetchone()
+        if int(tot["n"]) + 1 > max_row_files:
+            raise StorageFull("row")
+        if int(tot["octets"]) + size > max_table_bytes:
+            raise StorageFull("table")
+        return conn.execute(
+            f"INSERT INTO app_row_files (ns_id, row_id, app_id, uploaded_by, s3_key, name, "
+            f"media_type, size, origin) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            f"RETURNING {_FICHIER_DE_LIGNE}",
+            (ns_id, row_id, app_id, by, s3_key, name, media_type, size, origin),
+        ).fetchone()
+
+
+def row_files_bytes(ns_id: int) -> int:
+    """Ce que le tableau garde en fichiers joints, en octets (avis avant tout octet)."""
+    with _connect() as conn:
+        return int(conn.execute(
+            "SELECT COALESCE(sum(size), 0) AS n FROM app_row_files WHERE ns_id = %s",
+            (ns_id,)).fetchone()["n"])
+
+
+def row_files_count(ns_id: int, row_id: str) -> int:
+    with _connect() as conn:
+        return int(conn.execute(
+            "SELECT count(*) AS n FROM app_row_files WHERE ns_id = %s AND row_id = %s",
+            (ns_id, row_id)).fetchone()["n"])
+
+
+def row_files_of(ns_id: int, row_id: str, limit: int) -> list[dict]:
+    """Les fichiers joints à la ligne, du plus récent au plus ancien."""
+    with _connect() as conn:
+        return conn.execute(
+            f"SELECT {_FICHIER_DE_LIGNE} FROM app_row_files WHERE ns_id = %s AND row_id = %s "
+            "ORDER BY id DESC LIMIT %s",
+            (ns_id, row_id, limit),
+        ).fetchall()
+
+
+def row_file_of(ns_id: int, row_id: str, file_id: int) -> Optional[dict]:
+    """UN fichier joint à CETTE ligne — None sinon (inconnu, ou d'une autre ligne : la
+    même réponse)."""
+    with _connect() as conn:
+        return conn.execute(
+            f"SELECT {_FICHIER_DE_LIGNE} FROM app_row_files "
+            "WHERE id = %s AND ns_id = %s AND row_id = %s",
+            (file_id, ns_id, row_id),
+        ).fetchone()
+
+
+def row_file_delete(file_id: int) -> Optional[str]:
+    """Retire la ligne du fichier ; rend sa clé d'objet (à retirer du stockage), None
+    s'il n'existait plus."""
+    with _connect() as conn:
+        r = conn.execute("DELETE FROM app_row_files WHERE id = %s RETURNING s3_key",
+                         (file_id,)).fetchone()
+    return r["s3_key"] if r else None
+
+
+# Une ligne de fichier dont la ligne de tableau (ou le tableau) n'existe plus.
+_SANS_LIGNE = ("(f.ns_id IS NULL OR NOT EXISTS (SELECT 1 FROM datastore_rows r "
+               "WHERE r.ns_id = f.ns_id AND r.row_id = f.row_id))")
+
+
+def mark_orphan_row_files() -> tuple[int, int]:
+    """Pose `orphaned_at` sur les fichiers dont la ligne n'existe plus, le retire de ceux
+    dont la ligne est revenue (restaurée) : `(posés, levés)`."""
+    with _connect() as conn:
+        poses = conn.execute(
+            f"UPDATE app_row_files f SET orphaned_at = now() "
+            f"WHERE f.orphaned_at IS NULL AND {_SANS_LIGNE}").rowcount
+        leves = conn.execute(
+            f"UPDATE app_row_files f SET orphaned_at = NULL "
+            f"WHERE f.orphaned_at IS NOT NULL AND NOT {_SANS_LIGNE}").rowcount
+    return poses, leves
+
+
+def orphan_row_files(days: int, limit: int) -> list[dict]:
+    """Les fichiers orphelins depuis plus de `days` jours, toujours sans ligne."""
+    with _connect() as conn:
+        return conn.execute(
+            f"SELECT f.id, f.s3_key FROM app_row_files f WHERE f.orphaned_at < "
+            f"now() - make_interval(days => %s) AND {_SANS_LIGNE} ORDER BY f.id LIMIT %s",
+            (days, limit),
+        ).fetchall()
+
+
+def count_orphan_row_files(days: int) -> int:
+    with _connect() as conn:
+        return int(conn.execute(
+            f"SELECT count(*) AS n FROM app_row_files f WHERE f.orphaned_at < "
+            f"now() - make_interval(days => %s) AND {_SANS_LIGNE}", (days,),
+        ).fetchone()["n"])
+
+
+def delete_row_files(file_ids: Iterable[int]) -> int:
+    ids = sorted({int(i) for i in file_ids})
+    if not ids:
+        return 0
+    with _connect() as conn:
+        return conn.execute("DELETE FROM app_row_files WHERE id = ANY(%s)", (ids,)).rowcount
 
 
 def app_shares_of(app_id: str, principals: list[tuple[str, str]]) -> list[dict]:

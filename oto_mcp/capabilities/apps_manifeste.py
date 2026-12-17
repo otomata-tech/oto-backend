@@ -21,6 +21,8 @@ l'appel (`apps_appel.py`), la règle « droits = auteur ∩ lecteur » juge ce n
 `add_row`, `start_agent`, `agent_runs`, `run_result`), chacun servi avec le
 consentement du lecteur (`apps_appel.py`, oto-backend#1386). Un champ de `set` porte
 la liste de ses valeurs, ou `"text"` : un texte libre borné (`MAX_TEXTE_LIBRE`).
+Un tableau déclaré `files: true` garde des fichiers JOINTS à ses lignes (`upload_file`,
+`list_files`, `file_url`, `delete_file` avec `table` et `row_id`).
 """
 from __future__ import annotations
 
@@ -102,6 +104,14 @@ def forme(raw: Any) -> tuple[dict, list[str]]:
             if not add and t["add"]:
                 problems.append(f"{where}.add must be a list of names.")
         tables[alias] = {"table": ref.strip(), "fields": fields, "set": sets, "add": add}
+        # `files: true` : des fichiers JOINTS aux lignes de ce tableau (`apps_appel`,
+        # « Des fichiers sur une ligne »). Posé seulement quand il l'est : le manifeste
+        # normalisé d'une app qui n'en déclare pas ne change pas.
+        if t.get("files") is not None:
+            if not isinstance(t["files"], bool):
+                problems.append(f"{where}.files must be true or false.")
+            elif t["files"]:
+                tables[alias]["files"] = True
     agents: dict[str, dict] = {}
     raw_agents = raw.get("agents") or {}
     if not isinstance(raw_agents, dict):

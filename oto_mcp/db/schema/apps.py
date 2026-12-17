@@ -318,3 +318,36 @@ CREATE TABLE IF NOT EXISTS images_connues_orgs (
 );
 CREATE INDEX IF NOT EXISTS images_connues_orgs_org_idx ON images_connues_orgs (org_id);
 """
+
+FICHIERS_DE_LIGNE = """
+-- Les fichiers JOINTS à une ligne d'un tableau (`docs/apps.md` § Des fichiers sur une
+-- ligne) : la GED d'un dossier, ses pièces, ses documents produits. Ils appartiennent à la
+-- LIGNE (`ns_id`, `row_id`), pas à qui les a déposés ni à l'app par laquelle ils sont
+-- arrivés : toute app qui déclare ce tableau avec `files: true` les montre à qui voit
+-- la ligne (mêmes droits, même rôle, même périmètre de lignes qu'une lecture). Aucune
+-- rétention : ils restent tant que la ligne existe.
+CREATE TABLE IF NOT EXISTS app_row_files (
+    id BIGSERIAL PRIMARY KEY,
+    -- `SET NULL`, pas `CASCADE` : un tableau supprimé laisse ses lignes de fichiers, que
+    -- la purge de maintenance retire (l'objet du stockage d'abord) — jamais un objet
+    -- orphelin. Une ligne sans tableau n'est lue par personne.
+    ns_id BIGINT REFERENCES user_datastores(id) ON DELETE SET NULL,
+    row_id TEXT NOT NULL,
+    -- L'app par laquelle il est arrivé : une provenance, pas un propriétaire — l'app
+    -- supprimée, le fichier reste à sa ligne.
+    app_id BIGINT REFERENCES apps(id) ON DELETE SET NULL,
+    uploaded_by TEXT,
+    s3_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    media_type TEXT NOT NULL,
+    size BIGINT NOT NULL,
+    origin TEXT NOT NULL DEFAULT 'upload',
+    -- Posé par la purge quand la ligne (ou son tableau) n'existe plus, retiré si elle
+    -- revient (restauration) : l'objet ne part qu'après un délai de grâce.
+    orphaned_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS app_row_files_row_idx ON app_row_files (ns_id, row_id, id DESC);
+CREATE INDEX IF NOT EXISTS app_row_files_app_idx ON app_row_files (app_id);
+CREATE INDEX IF NOT EXISTS app_row_files_uploaded_by_idx ON app_row_files (uploaded_by);
+"""

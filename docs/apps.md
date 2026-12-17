@@ -811,6 +811,51 @@ Une équipe dépose un PDF, un tableur, un document Word dans une app, et un age
   app, invisible, et la purge suivante retire son objet puis la ligne sans attendre les
   30 jours. Même famille que `copilot/pieces.py` : à converger.
 
+### Des fichiers sur une ligne (`tables.<t>.files: true`)
+
+La GED d'un dossier : un mandat, une lettre de mission, une pièce justificative JOINTS à
+la ligne d'un tableau, gardés tant que la ligne existe, ouverts à quiconque voit cette
+ligne. À côté des fichiers d'app ci-dessus (au lecteur, 30 jours), jamais à leur place.
+
+- **Le manifeste les déclare par tableau** : `tables: {dossiers: {table, fields, files:
+  true}}` (absent ou `false` : rien). Un rôle les retire d'un tableau par
+  `roles.<r>.tables.<t>.files: false`, jamais ne les ajoute.
+- **Ils appartiennent à la ligne** (`app_row_files` : tableau, ligne, app de provenance,
+  déposant, clé, nom, type, taille ; octets sous `app-files/<app_id>/…`). Toute app qui
+  déclare le tableau avec `files: true` montre les mêmes fichiers ; supprimer l'app de
+  provenance ne les retire pas (`app_id ON DELETE SET NULL`).
+- **Lire = voir la ligne** : `list_files` et `file_url` avec `table` + `row_id`. Jugé
+  comme une lecture de l'app (`_table` : auteur, lecteur, accès par l'app, prêt) puis la
+  ligne cherchée par la MÊME requête qu'une lecture (périmètre de lignes du lecteur +
+  `_id`), toujours — une ligne absente et une ligne hors du périmètre rendent le même 404
+  `row_not_found`. View suffit, aucun consentement. La liste dit `mine` (déposé par ce
+  lecteur), jamais qui l'a déposé. Le lien : 5 minutes, `attachment`.
+- **Écrire = pouvoir écrire la ligne** : `upload_file` avec `table` + `row_id` (le
+  consentement les porte ; la route `POST …/files` reçoit `table` et `row_id` en
+  parties du multipart) et `delete_file` (`table`, `row_id`, `file_id` — un geste, son
+  jeton ne vaut que pour CE fichier). Use + consentement, comme `write_cell` ; le tableau
+  en écriture pour le lecteur (ou l'accès par l'app, qui ouvre l'écriture dès que le
+  tableau déclare `set`, `add` ou `files`, ou le prêt). Qui peut écrire la ligne retire
+  n'importe lequel de ses fichiers, pas seulement les siens.
+- **Mêmes types et même taille** que les fichiers d'app (20 Mo, jugés sur les octets).
+  **Plafonds à l'org, pas au lecteur** : 200 fichiers par ligne (413 `row_files_full`),
+  10 Go par tableau (413 `table_storage_full`), tenus à l'insertion sous un verrou
+  consultatif du tableau (`db.apps.row_file_add`) ; un refus là retire l'objet posé.
+- **Aucune rétention.** La purge des fichiers d'app (`app-files`, 30 jours) ne lit pas
+  cette table. `oto-mcp maintenance app-row-files` (timer quotidien) marque `orphaned_at`
+  sur un fichier dont la ligne — ou le tableau — n'existe plus, le démarque si la ligne
+  revient (restauration), et ne retire l'objet puis la ligne qu'après **30 jours de
+  grâce** (`APP_ROW_FILES_GRACE_JOURS`). Supprimer une ligne ne retire donc rien sur le
+  coup ; une fusion de doublons qui supprime la ligne perdante laisse ses fichiers
+  orphelins, purgés de même (ils ne suivent pas la ligne gardée).
+  Un `_id` de ligne est un uuid7 tiré par le serveur (`datastore/outils._new_id`) :
+  aucune ligne neuve n'hérite des fichiers d'une ligne supprimée.
+- **Hors phase 1** : un agent ne lit ni ne joint encore ces fichiers (`read_file`,
+  `put_file`, `start_agent.files` restent ceux du lecteur) ; l'export de périmètre les
+  classe avec leur tableau (`app_row_files.s3_key`), mais la purge de tenant ne retire par
+  préfixe que ceux dont l'app de provenance existe encore — les autres sont comptés
+  « hors préfixe ».
+
 ### Ce que le cadre isolé laisse sortir
 
 Le cadre de l'app n'appelle rien (`connect-src 'none'`, formulaires et navigations

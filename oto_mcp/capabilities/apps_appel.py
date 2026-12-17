@@ -139,7 +139,7 @@ MAX_NOTE = 4000
 MAX_RUNS = 50
 _JOB_DONE = frozenset({"done", "failed", "expired"})
 # Ce qui écrit, lance ou dépose : servi seulement avec un consentement du lecteur.
-GESTES = frozenset({"write_cell", "add_row", "start_agent", "upload_file"})
+GESTES = frozenset({"write_cell", "add_row", "start_agent", "upload_file", "delete_file"})
 # Le rôle de partage qui CLIQUE sans modifier l'app (« Use ») ; Edit et Manage aussi.
 ROLE_USE = frozenset({"contributor"})
 # Un accord = un jeton = UN geste, celui que le résumé décrit : jamais un lot sur un clic.
@@ -170,6 +170,11 @@ MAX_FILES_BYTES_PER_VIEWER = 1024 * 1024 * 1024
 # Et toutes apps confondues : sans lui, un lecteur de N apps garderait N Go.
 MAX_FILES_BYTES_PER_VIEWER_TOTAL = 5 * 1024 * 1024 * 1024
 MAX_FILES_PER_RUN = 5
+# Les fichiers JOINTS à une ligne (`files: true` sur un tableau, « Des fichiers sur une
+# ligne ») : à l'org, sans rétention — bornés par ligne (en nombre) et par tableau (en
+# octets), jamais par lecteur.
+MAX_ROW_FILES = 200
+MAX_ROW_FILES_BYTES_PER_TABLE = 10 * 1024 * 1024 * 1024
 # Le texte gardé en base pour l'extrait d'un run — pas le document entier (jusqu'à
 # 2 Mo de texte par fichier), que `read_file` relit sur l'objet.
 STORED_TEXT_CHARS = 64 * 1024
@@ -188,7 +193,7 @@ READ_TIMEOUT = "read_timeout"
 
 Action = Literal["read_rows", "read_aggregate", "write_cell", "add_row",
                  "start_agent", "agent_runs", "run_result", "upload_file", "list_files",
-                 "file_url", "batch"]
+                 "file_url", "delete_file", "batch"]
 
 
 class AppCallInput(BaseModel):
@@ -208,7 +213,8 @@ class AppCallInput(BaseModel):
     job_id: Optional[int] = None
     # start_agent : les fichiers de l'app à remettre au run (déposés par le lecteur).
     files: Optional[list[int]] = None
-    # file_url : un fichier du lecteur dans cette app.
+    # file_url : un fichier du lecteur dans cette app — ou, avec `table` et `row_id`, un
+    # fichier joint à cette ligne (`delete_file` aussi).
     file_id: Optional[int] = None
     # upload_file : ce que le cadre parent annonce AVANT d'envoyer les octets ; la
     # route de dépôt vérifie que ce qui arrive y correspond.
@@ -277,6 +283,11 @@ class AppFile(BaseModel):
     # (un format sans extracteur), `encrypted`, `failed`.
     text_status: Optional[str] = None
     created_at: Optional[Any] = None
+    # Un fichier JOINT à une ligne : son tableau (le nom dans le manifeste) et sa ligne,
+    # et s'il a été déposé par ce lecteur — jamais l'identité de qui l'a déposé.
+    table: Optional[str] = None
+    row_id: Optional[str] = None
+    mine: Optional[bool] = None
 
 
 class AppCallOut(BaseModel):
@@ -659,6 +670,10 @@ def _empreinte(inp: AppCallInput) -> str:
     corps = {k: getattr(inp, k) for k in ("action", "table", "agent", "row_id", "field",
                                            "value", "expected_revision", "values", "input",
                                            "files", "file")}
+    if inp.file_id is not None:
+        # `delete_file` : le jeton d'UN fichier. Absent quand il n'est pas posé,
+        # l'empreinte des autres gestes ne change pas.
+        corps["file_id"] = inp.file_id
     if inp.as_role is not None:
         # Un jeton émis sous un rôle essayé ne se brûle que sous ce rôle.
         corps["as_role"] = inp.as_role
@@ -881,6 +896,47 @@ def _geste(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
             f"Add a row to table “{inp.table}”, {_comme(preteur)}: "
             + "; ".join(f"{k} = {_valeur(v)}" for k, v in values.items()) + ".")
 
+    if inp.action == "upload_file" and (inp.table is not None or inp.row_id is not None):
+        # Un fichier JOINT à une ligne : écrire la ligne, c'est pouvoir y joindre.
+        ns, _t, preteur = _ligne_aux_fichiers(ctx, app, inp.table, inp.row_id, "write")
+        name, size, media_type = _annonce_forme(inp.file)
+        _place_sur_la_ligne(ns, str(inp.row_id), size)
+
+        def faire(_consent_id: int) -> dict:
+            raise _refus(400, "upload_route_required",
+                         "Files are sent to POST /api/me/apps/{app_id}/files, with the consent.")
+        mt = _type_normal(media_type)
+        return faire, _resume(
+            app, inp.action,
+            {"table": inp.table, "table_id": ns, "row_id": inp.row_id},
+            {"file": {"name": name, "size": size, "media_type": mt}},
+            f"Attach the file “{name}” ({mt}, {size} bytes) to row {inp.row_id} of table "
+            f"“{inp.table}”, {_comme(preteur)}.")
+
+    if inp.action == "delete_file":
+        if inp.table is None or inp.row_id is None:
+            raise _refus(400, "missing_row_id",
+                         "delete_file names the file's `table`, `row_id` and `file_id`.")
+        if inp.file_id is None:
+            raise _refus(400, "missing_file_id", "`file_id` is required.")
+        ns, _t, preteur = _ligne_aux_fichiers(ctx, app, inp.table, inp.row_id, "write")
+        f = db.apps.row_file_of(int(ns), str(inp.row_id), int(inp.file_id))
+        if f is None:
+            raise _refus(404, "unknown_file", f"No file {inp.file_id} on this row.")
+
+        def faire(_consent_id: int) -> dict:
+            from .. import media_store
+            cle = db.apps.row_file_delete(int(f["id"]))
+            if cle is not None:
+                media_store.delete_by_key(cle)
+            return {"files": [_fichier_de_ligne(f, inp.table, ctx.sub)]}
+        return faire, _resume(
+            app, inp.action,
+            {"table": inp.table, "table_id": ns, "row_id": inp.row_id, "file_id": int(f["id"])},
+            {"file": {"name": f["name"], "size": int(f["size"]), "media_type": f["media_type"]}},
+            f"Delete the file “{f['name']}” from row {inp.row_id} of table “{inp.table}”, "
+            f"{_comme(preteur)}.")
+
     if inp.action == "upload_file":
         name, size, media_type = _annonce(app, inp.file)
         _place(app, ctx.sub, size)
@@ -957,6 +1013,12 @@ def _annonce(app: dict, file: Optional[dict]) -> tuple[str, int, str]:
     tout octet — l'app le permet-elle, est-ce un type et une taille que l'on prend."""
     if not app["manifest"].get("files"):
         raise _refus(403, "files_not_allowed", "This app doesn't take files.")
+    return _annonce_forme(file)
+
+
+def _annonce_forme(file: Optional[dict]) -> tuple[str, int, str]:
+    """Le nom, la taille et le type annoncés, jugés : communs au dépôt dans l'app et au
+    fichier joint à une ligne."""
     f = file if isinstance(file, dict) else {}
     name, size, media_type = f.get("name"), f.get("size"), f.get("media_type")
     if not isinstance(name, str) or not name.strip() or len(name) > 255:
@@ -988,6 +1050,81 @@ def _place(app: dict, sub: str, size: int) -> None:
         raise _plein("app")
     if db.apps.bytes_of_viewer(sub) + size > MAX_FILES_BYTES_PER_VIEWER_TOTAL:
         raise _plein("viewer")
+
+
+def _ligne_aux_fichiers(ctx: ResolvedCtx, app: dict, alias: Optional[str],
+                       row_id: Optional[str], want: str) -> tuple[str, dict, Optional[str]]:
+    """La ligne dont on lit (`want="read"`) ou écrit (`"write"`) les fichiers JOINTS :
+    le tableau déclaré `files: true` (par le manifeste resserré au rôle du lecteur), jugé
+    comme une lecture ou une écriture de l'app (`_table` : l'auteur, le lecteur ou
+    l'accès par l'app, le prêt), et la ligne VUE par ce lecteur — cherchée par la même
+    requête qu'une lecture de l'app (son périmètre de lignes + `_id`), sous les droits
+    mêmes du geste (`_sous`). Toujours cherchée, périmètre ou non : une ligne absente et
+    une ligne hors du périmètre rendent le même 404 `row_not_found`."""
+    from .datastore import rows as R
+
+    t = (app["manifest"].get("tables") or {}).get(alias or "")
+    if isinstance(t, dict) and not t.get("files"):
+        raise _refus(403, "files_not_allowed",
+                     f"This app keeps no files on the rows of “{alias}”.")
+    if not isinstance(row_id, str) or not row_id or len(row_id) > 200:
+        raise _refus(400, "missing_row_id", "Name the row: `row_id`, with its `table`.")
+    ns, t, preteur = _table(app, alias, ctx.sub, want)
+    p = _perimetre(app, ns)
+    clauses = [] if p is None else p[0]
+    with _sous(ctx, app, preteur) as qui:
+        trouve = R._list_rows(qui, R.ListRowsInput(
+            datastore=ns, limit=1, fields=["_id"],
+            filters=json.dumps(clauses + [{"field": "_id", "op": "eq", "value": row_id}])))
+    if not trouve.get("rows"):
+        raise AuthzDenied(404, "row_not_found")
+    return ns, t, preteur
+
+
+def _fichier_de_ligne(r: dict, alias: Optional[str], viewer: str) -> dict:
+    return {"id": int(r["id"]), "name": r["name"], "media_type": r["media_type"],
+            "size": int(r["size"]), "origin": r.get("origin") or "upload",
+            "created_at": r.get("created_at"), "table": alias, "row_id": r["row_id"],
+            "mine": r.get("uploaded_by") == viewer}
+
+
+def _plein_de_ligne(trop: str) -> AuthzDenied:
+    if trop == "row":
+        return AuthzDenied(413, "row_files_full",
+                           f"A row keeps at most {MAX_ROW_FILES} files: delete one first.")
+    return AuthzDenied(413, "table_storage_full",
+                       f"The files attached to this table's rows reach "
+                       f"{MAX_ROW_FILES_BYTES_PER_TABLE // 1024 ** 3} GB: delete some first.")
+
+
+def _place_sur_la_ligne(ns: str, row_id: str, size: int) -> None:
+    """Les plafonds d'un fichier joint — par ligne, par tableau. Un AVIS avant tout octet ;
+    ce qui fait foi est le contrôle atomique de l'insertion (`db.apps.row_file_add`)."""
+    if db.apps.row_files_count(int(ns), row_id) + 1 > MAX_ROW_FILES:
+        raise _plein_de_ligne("row")
+    if db.apps.row_files_bytes(int(ns)) + size > MAX_ROW_FILES_BYTES_PER_TABLE:
+        raise _plein_de_ligne("table")
+
+
+def _joindre(app: dict, ns: str, row_id: str, sub: str, name: str, media_type: str,
+             data: bytes, origin: str) -> dict:
+    """Stocke un fichier JUGÉ et le joint à la ligne : l'objet sous `app-files/<app>/`
+    (l'app par laquelle il arrive), puis la ligne, sous les plafonds du tableau."""
+    from .. import media_store
+
+    try:
+        key = media_store.upload_object("app-files", str(app["id"]), data, media_type, name,
+                                        max_bytes=MAX_FILE_BYTES, propre_au_depot=True)
+    except media_store.MediaError as e:
+        raise _refus(e.status, e.code, str(e)) from None
+    try:
+        return db.apps.row_file_add(int(ns), row_id, int(app["id"]), sub, key, name,
+                                    media_type, len(data), origin,
+                                    max_row_files=MAX_ROW_FILES,
+                                    max_table_bytes=MAX_ROW_FILES_BYTES_PER_TABLE)
+    except db.apps.StorageFull as e:
+        media_store.delete_by_key(key)
+        raise _plein_de_ligne(e.scope) from None
 
 
 def _fichiers_du_run(ctx: ResolvedCtx, app: dict, ids: Optional[list[int]]) -> list[dict]:
@@ -1034,13 +1171,18 @@ def _remis_a_l_agent(app: dict, fichiers: list[dict], handoff: Optional[str]) ->
 
 def deposer(ctx: ResolvedCtx, app_id: int, consent: Optional[str], name: str,
             declared_type: Optional[str], data: bytes, draft: bool = False,
-            confirmed: bool = False) -> dict:
+            confirmed: bool = False, table: Optional[str] = None,
+            row_id: Optional[str] = None) -> dict:
     """Le dépôt d'un fichier dans une app (`POST /api/me/apps/{app_id}/files`) : tout le
     jugement est ICI, la route n'adapte que le multipart. L'annonce (nom, taille, type
     déclaré) est ce que le consentement a signé ; les octets reçus doivent y répondre,
-    et leur type se juge sur eux (`type_servi`)."""
+    et leur type se juge sur eux (`type_servi`). Avec `table` et `row_id` : le fichier
+    est JOINT à cette ligne (« Des fichiers sur une ligne »)."""
     app = _app_pour(ctx, app_id, draft, geste_=True)
     annonce = {"name": name, "size": len(data), "media_type": _type_normal(declared_type)}
+    if table is not None or row_id is not None:
+        return _deposer_sur_la_ligne(ctx, app, consent, annonce, declared_type, data,
+                                     draft, confirmed, table, row_id)
     inp = AppCallInput(app_id=app_id, action="upload_file", file=annonce, draft=draft)
     _annonce(app, annonce)
     _place(app, ctx.sub, len(data))
@@ -1056,6 +1198,36 @@ def deposer(ctx: ResolvedCtx, app_id: int, consent: Optional[str], name: str,
         raise _refus(403, "consent_invalid",
                      "This consent is used, expired, or for another file: ask again.")
     return {"file": _ranger(app, ctx.sub, name, media_type, data, "upload")}
+
+
+def _deposer_sur_la_ligne(ctx: ResolvedCtx, app: dict, consent: Optional[str],
+                          annonce: dict, declared_type: Optional[str], data: bytes,
+                          draft: bool, confirmed: bool, table: Optional[str],
+                          row_id: Optional[str]) -> dict:
+    """Le dépôt d'un fichier JOINT à une ligne : jugé comme le consentement l'a jugé —
+    sous la portée de l'accès par l'app (`_par_l_app`), le tableau `files: true`, la
+    ligne vue et écrite par ce lecteur —, puis le jeton brûlé, puis le fichier rangé."""
+    inp = AppCallInput(app_id=int(app["id"]), action="upload_file", file=annonce,
+                       draft=draft, table=table, row_id=row_id)
+    with _par_l_app(ctx.sub, app):
+        ns, _t, _preteur = _ligne_aux_fichiers(ctx, app, table, row_id, "write")
+        _annonce_forme(annonce)
+        _place_sur_la_ligne(ns, str(row_id), len(data))
+        media_type = _type_pris(data, declared_type)
+        if not consent:
+            raise _refus(403, "consent_required",
+                         "This gesture needs the viewer's consent: ask "
+                         "`POST /api/me/apps/{app_id}/consent` with action upload_file, "
+                         "the same `table` and `row_id` first.")
+        exiger_confirmation(app, confirmed)
+        g = geste.courant()
+        if db.apps.consent_burn(int(app["id"]), ctx.sub, "upload_file", _empreinte(inp),
+                                _hash_jeton(consent), g.geste_id if g else None) is None:
+            raise _refus(403, "consent_invalid",
+                         "This consent is used, expired, or for another file: ask again.")
+        row = _joindre(app, ns, str(row_id), ctx.sub, annonce["name"], media_type, data,
+                       "upload")
+    return {"file": _fichier_de_ligne(row, table, ctx.sub)}
 
 
 def _type_pris(data: bytes, declared_type: Optional[str]) -> str:
@@ -1448,7 +1620,7 @@ def _par_l_app(sub: str, app: dict):
                     app["updated_by"], ownership.TYPE_RESSOURCE_DATASTORE, ns):
                 d = None
             t = tables[ns]
-            if d == "write" and not (t.get("set") or t.get("add")):
+            if d == "write" and not (t.get("set") or t.get("add") or t.get("files")):
                 d = "read"
             vus[ns] = d
         return vus[ns]
@@ -1526,6 +1698,10 @@ def _appel_de(ctx: ResolvedCtx, inp: AppCallInput, app: dict) -> dict:
                          "This consent is used, expired, or for another gesture: ask again.")
         return faire(consent_id)
 
+    if inp.action in ("list_files", "file_url") and (inp.table is not None
+                                                      or inp.row_id is not None):
+        return _fichiers_de_la_ligne(ctx, app, inp, o)
+
     if inp.action == "list_files":
         # Les SIENS : un fichier déposé n'est lisible que par qui l'a déposé.
         if not app["manifest"].get("files"):
@@ -1574,6 +1750,30 @@ def _appel_de(ctx: ResolvedCtx, inp: AppCallInput, app: dict) -> dict:
         return {"run": _run(job, ctx.sub, resultats)}
 
     return _lire(ctx, app, inp.action, inp.table, o)
+
+
+def _fichiers_de_la_ligne(ctx: ResolvedCtx, app: dict, inp: AppCallInput, o: dict) -> dict:
+    """`list_files` / `file_url` d'une ligne : qui VOIT la ligne par l'app voit ses
+    fichiers joints, quel que soit qui les a déposés — View compris (une lecture, pas de
+    consentement). Le lien télécharge (`attachment`), cinq minutes."""
+    from .. import media_store
+
+    ns, _t, _preteur = _ligne_aux_fichiers(ctx, app, inp.table, inp.row_id, "read")
+    if inp.action == "list_files":
+        rows = db.apps.row_files_of(int(ns), str(inp.row_id),
+                                    min(max(_entier(o, "limit", 50), 1), MAX_ROW_FILES))
+        return {"files": [_fichier_de_ligne(r, inp.table, ctx.sub) for r in rows]}
+    if inp.file_id is None:
+        raise _refus(400, "missing_file_id", "`file_id` is required.")
+    f = db.apps.row_file_of(int(ns), str(inp.row_id), int(inp.file_id))
+    if f is None:
+        raise _refus(404, "unknown_file", f"No file {inp.file_id} on this row.")
+    try:
+        url = media_store.presign_get(f["s3_key"], expiry=FILE_URL_TTL, download_as=f["name"])
+    except media_store.MediaError as e:
+        raise _refus(503, "file_unavailable", f"The file can't be fetched right now: {e}") from None
+    return {"url": url, "name": f["name"], "media_type": f["media_type"],
+            "expires_in": FILE_URL_TTL}
 
 
 def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dict) -> dict:
@@ -1658,6 +1858,10 @@ CAPABILITIES += [
             "declared field to a declared value (with the row's `_revision`), add a "
             "row with declared columns, start a declared agent, follow its runs — "
             "or `batch` up to 10 reads, each answered as its own call in `results`. "
+            "On a table declared `files: true`, `list_files` / `file_url` with `table` and "
+            "`row_id` serve the files attached to that row to whoever sees it, and "
+            "`upload_file` / `delete_file` (a gesture) attach or remove one for whoever "
+            "may write it. "
             "Allowed when the app's author may do it AND either the viewer may too, "
             "or the app lends a named person's access to that table (`oto_apps "
             "op=act_as`: tables declared with a field list, never agents), on "
@@ -1702,7 +1906,7 @@ CAPABILITIES += [
         description=(
             "Asked by the HOST screen (the front embedding the app, outside its frame) "
             "for one gesture an open app requests (write_cell, add_row, start_agent, "
-            "upload_file). Judged exactly as the call will be, it returns a one-time "
+            "upload_file, delete_file). Judged exactly as the call will be, it returns a one-time "
             "token — valid two minutes (15 for an upload), for that one gesture and "
             "those arguments only — and `summary`, built by the server: the action, its "
             "target and the content it writes. The host MUST show the summary in its "

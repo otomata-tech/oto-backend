@@ -106,9 +106,10 @@ def test_migration_aller_retour(live, pg_module_dsn):
     command.stamp(_alembic(), _SOUS_LA_DERNIERE_IRREVERSIBLE)
     # Les tables nées AU-DESSUS de ce point qui pointent `apps` (`app_table_access`,
     # `app_reads`, `20261209_0852_app_roles`) ne descendent pas avec lui : on les retire à la main,
-    # comme leur propre révision le ferait.
+    # comme leur propre révision le ferait (`app_row_files` aussi, `20261217_1600`).
     with psycopg.connect(pg_module_dsn, autocommit=True) as c:
         c.execute("DROP TABLE IF EXISTS app_reads")
+        c.execute("DROP TABLE IF EXISTS app_row_files")
         c.execute("DROP TABLE IF EXISTS app_table_access")
     command.downgrade(_alembic(), _PRECEDENTE)
     assert tables() == set()
@@ -334,3 +335,74 @@ def test_qui_voit_chaque_app(projet, pg_module_dsn):
     # Une app sans org connue : aucun partage d'org ne compte.
     assert db.apps.visibilites({b: None}) == {b: {"org": None, "people": 0}}
     assert db.apps.visibilites({}) == {}
+
+
+_PLAFONDS_LIGNE = {"max_row_files": 2, "max_table_bytes": 10}
+
+
+def test_fichiers_de_ligne_plafonds_a_l_insertion(projet):
+    """Fichiers joints à une ligne : compte et insertion sous le verrou du TABLEAU —
+    par ligne (en nombre), par tableau (en octets) ; rien d'inséré au-delà."""
+    ns = db.create_datastore("user", MOI, "row-files-plafonds")
+    app = db.apps.create(("user", MOI), None, title="R", manifest={}, html="", thumbnail=None, by=MOI)
+    db.apps.row_file_add(ns, "a", app["id"], MOI, "app-files/r/1", "1.pdf", "application/pdf", 4,
+                         **_PLAFONDS_LIGNE)
+    db.apps.row_file_add(ns, "a", app["id"], MOI, "app-files/r/2", "2.pdf", "application/pdf", 4,
+                         **_PLAFONDS_LIGNE)
+    with pytest.raises(db.apps.StorageFull) as e:
+        db.apps.row_file_add(ns, "a", app["id"], MOI, "app-files/r/3", "3.pdf", "application/pdf", 1,
+                             **_PLAFONDS_LIGNE)
+    assert e.value.scope == "row"
+    with pytest.raises(db.apps.StorageFull) as e:
+        db.apps.row_file_add(ns, "b", app["id"], MOI, "app-files/r/4", "4.pdf", "application/pdf", 3,
+                             **_PLAFONDS_LIGNE)
+    assert e.value.scope == "table"
+    assert db.apps.row_files_count(ns, "a") == 2 and db.apps.row_files_bytes(ns) == 8
+    assert [f["name"] for f in db.apps.row_files_of(ns, "a", 10)] == ["2.pdf", "1.pdf"]
+    assert db.apps.row_files_of(ns, "b", 10) == []
+
+
+def test_fichiers_de_ligne_la_purge_attend_la_grace_et_epargne_les_lignes_vivantes(projet, monkeypatch):
+    """Un fichier d'une ligne VIVANTE ne part jamais, quel que soit son âge ; celui d'une
+    ligne supprimée est marqué, puis purgé après la grâce ; la ligne qui revient le
+    démarque. La purge des 30 jours (`app-files`) ne le voit pas."""
+    from oto_mcp import maintenance, media_store
+    from oto_mcp.db._conn import _connect
+
+    ns = db.create_datastore("user", MOI, "row-files-purge")
+    db.datastore_insert_row(ns, "vive", {})
+    db.datastore_insert_row(ns, "partie", {})
+    app = db.apps.create(("user", MOI), None, title="P", manifest={}, html="", thumbnail=None, by=MOI)
+    grand = {"max_row_files": 10, "max_table_bytes": 10 ** 6}
+    vive = db.apps.row_file_add(ns, "vive", app["id"], MOI, "app-files/p/vive", "v.pdf",
+                                "application/pdf", 3, **grand)
+    partie = db.apps.row_file_add(ns, "partie", app["id"], MOI, "app-files/p/partie", "p.pdf",
+                                  "application/pdf", 3, **grand)
+    with _connect() as conn:
+        conn.execute("UPDATE app_row_files SET created_at = now() - interval '400 days' "
+                     "WHERE ns_id = %s", (ns,))
+        conn.execute("DELETE FROM datastore_rows WHERE ns_id = %s AND row_id = 'partie'", (ns,))
+    supprimes = []
+    monkeypatch.setattr(media_store, "delete_by_key", supprimes.append)
+    maintenance.app_files()
+    out = maintenance.app_row_files()
+    assert out["marked"] >= 1 and supprimes == []
+    with _connect() as conn:
+        lus = {r["id"]: r["orphaned_at"] for r in conn.execute(
+            "SELECT id, orphaned_at FROM app_row_files WHERE ns_id = %s", (ns,))}
+    assert lus[vive["id"]] is None and lus[partie["id"]] is not None
+    # La ligne revient : démarquée.
+    db.datastore_insert_row(ns, "partie", {})
+    maintenance.app_row_files()
+    with _connect() as conn:
+        assert conn.execute("SELECT orphaned_at FROM app_row_files WHERE id = %s",
+                            (partie["id"],)).fetchone()["orphaned_at"] is None
+        conn.execute("DELETE FROM datastore_rows WHERE ns_id = %s AND row_id = 'partie'", (ns,))
+    maintenance.app_row_files()
+    with _connect() as conn:
+        conn.execute("UPDATE app_row_files SET orphaned_at = now() - interval '31 days' "
+                     "WHERE id = %s", (partie["id"],))
+    assert maintenance.app_row_files()["purged"] >= 1
+    assert supprimes == ["app-files/p/partie"]
+    assert db.apps.row_file_of(ns, "vive", vive["id"]) is not None
+    assert db.apps.row_file_of(ns, "partie", partie["id"]) is None

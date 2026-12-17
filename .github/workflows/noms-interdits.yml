@@ -1,0 +1,94 @@
+name: noms-interdits
+
+# Ce dépôt est PUBLIC : aucun nom de client, de partenaire ni de personne n'y entre, ni
+# dans le code, ni dans un message de commit, ni dans le titre ou le corps d'une PR ou
+# d'une issue. Ce contrôle le vérifie contre une liste qui vit dans le secret de dépôt
+# `NOMS_INTERDITS` (un nom par ligne), jamais dans le code. La logique et ses tests :
+# `scripts/noms_interdits.py`, `tests/test_noms_interdits.py`.
+#
+# Pourquoi `pull_request_target` : les PR des contributeurs viennent de forks, et un
+# `pull_request` n'y reçoit aucun secret — le contrôle n'aurait rien jugé. Ce déclencheur
+# exécute le workflow et le script de la BRANCHE DE BASE, avec ses secrets. D'où la règle
+# de ce fichier : AUCUN checkout du code de la PR, rien exécuté qui en vienne. On lit le
+# texte de l'événement, puis les commits et le diff par l'API, comme des données.
+#
+# Ce qui ne se dit jamais : le nom trouvé. Le message d'échec donne l'endroit (titre,
+# corps ligne N, commit <sha court>, fichier:ligne), et le secret n'est ni affiché ni
+# tracé (`set +x`, aucun `echo`). Secret absent ⇒ échec « NOMS_INTERDITS absent » : un
+# contrôle sans liste n'a rien jugé et ne sort jamais vert.
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+  issues:
+    types: [opened, edited]
+
+permissions: {}
+
+jobs:
+  pr:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # Checkout de la BASE (défaut de `pull_request_target`), restreint au script : jamais
+      # la tête de la PR.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/noms_interdits.py
+          sparse-checkout-cone-mode: false
+      - name: Lire les commits et le diff de la PR par l'API
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUM: ${{ github.event.pull_request.number }}
+        run: |
+          set +x
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/pulls/$NUM/commits" --jq '.[]' > "$RUNNER_TEMP/commits.jsonl"
+          gh api "repos/$REPO/pulls/$NUM" -H "Accept: application/vnd.github.diff" > "$RUNNER_TEMP/pr.diff"
+      - name: Chercher un nom interdit (titre, corps, commits, lignes ajoutées)
+        env:
+          NOMS_INTERDITS: ${{ secrets.NOMS_INTERDITS }}
+        run: |
+          set +x
+          python3 scripts/noms_interdits.py \
+            --evenement "$GITHUB_EVENT_PATH" \
+            --commits "$RUNNER_TEMP/commits.jsonl" \
+            --diff "$RUNNER_TEMP/pr.diff"
+
+  issue:
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/noms_interdits.py
+          sparse-checkout-cone-mode: false
+      - name: Chercher un nom interdit (titre, corps) et étiqueter l'issue
+        env:
+          NOMS_INTERDITS: ${{ secrets.NOMS_INTERDITS }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUM: ${{ github.event.issue.number }}
+        run: |
+          set +x
+          set +e
+          python3 scripts/noms_interdits.py --evenement "$GITHUB_EVENT_PATH"
+          code=$?
+          set -e
+          # 1 = un nom trouvé : l'étiquette, rien d'autre (aucun commentaire). 2 = liste
+          # absente : le job échoue sans étiqueter, rien n'a été jugé.
+          if [ "$code" -eq 1 ]; then
+            gh api --method POST "repos/$REPO/issues/$NUM/labels" -f "labels[]=nom-de-client" > /dev/null
+          fi
+          exit "$code"

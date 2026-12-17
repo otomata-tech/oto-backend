@@ -10,8 +10,10 @@ seule instance servie : `main` n'est que le tronc (CI seule), un tag `vX.Y.Z` es
 > met à jour le doc du concept dans le même commit**, pas la carte. **`docs/conventions.md` se lit avant d'écrire du
 > code ici.** **Ce dépôt est PUBLIC** : on n'y écrit **jamais** un nom de client ou de partenaire, une adresse,
 > un identifiant de compte, d'organisation, de run ou d'infrastructure réels, ni une adresse IP de tiers — on
-> écrit la **forme** ou la **classe**. C'est une règle d'écriture, pas un contrôle : **rien ne l'attrapera à
-> votre place.**
+> écrit la **forme** ou la **classe**. Hors des noms (ci-dessous), c'est une règle d'écriture : **rien d'autre ne
+> l'attrapera à votre place.**
+> Dépôt public : aucun nom de client, de partenaire ni de personne, ni dans le code, ni dans un message de commit,
+> ni dans un titre ou une description de PR ou d'issue ; un contrôle (noms-interdits) le vérifie.
 >
 > Les décisions de conception vivent dans `docs/`.
 

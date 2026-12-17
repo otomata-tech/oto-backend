@@ -100,6 +100,10 @@ _DECLARATIONS: tuple[str, ...] = (
     # wired 2026-10-29. The organization's API key, one field `login:secret-key`.
     "qonto",
     "slack",
+    # Neighbour of `slack` by trade (a team's messaging, where agents report): posting
+    # to a server's channels under the organization's own bot, served by the generic
+    # reader of its description.
+    "discord",
     "fullenrich",
     "waterfall_email",
     "waterfall_phone",

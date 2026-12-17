@@ -7,7 +7,8 @@ mounted on an adapter, no network): the pair and its schemas, the call with the 
 included), recipes and the call log, the inscription that changes nothing else; then the real Search Console
 description, its service account key and its probe; then the real SE Ranking description, a key and its act side;
 then the real Demodesk description, read only; then the real Metricool description, a token and its act side; then
-the real Alma description, read only, one merchant key per named account of the org.
+the real Discord description, a bot token and its act side; then the real Alma description, read only, one merchant
+key per named account of the org.
 """
 from __future__ import annotations
 
@@ -818,6 +819,45 @@ def test_metricool_calls_with_the_token_header_and_strips_the_creator(metricool,
     assert envoi["headers"]["x-mc-auth"] == "key-of-metricool"
 
 
+# --- Discord: the organization's own bot, posting on the act side, closed until opened --------------------------------
+
+@pytest.fixture
+def discord(vendeur, monkeypatch):
+    """The real description mounted as the registry inscribes it, the caller's bot token by `resolve_api_key`."""
+    monkeypatch.setattr(decrits.access, "resolve_api_key", lambda nom, *a, **k: (f"key-of-{nom}", False))
+    yield {t.name: t for t in decrits.monter(FastMCP("discord"), "discord", descriptions.charger("discord"))}
+    connector_verify._REGISTRY.pop("discord", None)
+    connector_verify._COUVERTURE.pop("discord", None)
+
+
+def test_discord_is_inscribed_with_the_organizations_bot():
+    c = providers.REGISTRY["discord"]
+    assert (c.namespaces, c.auth_modes, c.secret_kind, c.keyed, c.decrit) == (
+        ("discord",), frozenset({"byo_org", "byo_user"}), "api_key", True, True)
+    assert [f.name for f in c.credential_fields] == ["key"]
+    assert descriptions.refus_de_montage(descriptions.charger("discord")) == []
+    assert "discord" not in providers.DEFAULT_ACTIVE_CONNECTORS
+
+
+def test_discord_posting_is_on_the_act_side(discord):
+    assert set(discord) == {"discord", "discord_act"}
+    assert discord["discord"].parameters["properties"]["op"]["enum"] == ["get_me", "list_servers", "list_channels"]
+    assert discord["discord_act"].parameters["properties"]["op"]["enum"] == ["post_message"]
+    assert (discord["discord"].annotations, discord["discord_act"].annotations) == (LECTURE, ACTE)
+    assert effets.EFFETS["discord_act"] == {"envoyer": "post_message"}
+
+
+def test_discord_posts_with_the_bot_token_and_never_pings(discord, vendeur):
+    """The token goes as `Authorization: Bot <token>`; `allowed_mentions` with no parse is always sent, so an
+    @everyone in the text is shown, never notified."""
+    vendeur.answers.append((200, {"id": "100000000000000004", "channel_id": "100000000000000002"}))
+    _appel(discord["discord_act"], op="post_message", channel_id="100000000000000002", content="List ready @everyone")
+    envoi = essai.envoyee(vendeur.requests[0])
+    assert (envoi["method"], envoi["url"]) == ("POST", "https://discord.com/api/v10/channels/100000000000000002/messages")
+    assert envoi["headers"]["authorization"] == "Bot key-of-discord"
+    assert envoi["body"] == {"content": "List ready @everyone", "allowed_mentions": {"parse": []}}
+
+
 # --- a login and a password, and the platform key (11/11/2026) ------------------------------------------------------
 
 
@@ -1404,7 +1444,7 @@ def test_a_setting_is_checked_when_it_is_written(monkeypatch):
 #: 09/12/2026. A setting added to one of them (a bump of the library) would move its key under the description's
 #: field name, in a `fields` record (`descriptions.champ_du_coffre`): every key already set would no longer be read,
 #: silently. One leaves this list only with the takeover of its rows written; a new one keyed enters it.
-_A_CLE_BRUTE = frozenset({"alma", "demodesk", "heyreach", "instantly", "metricool", "seranking"})
+_A_CLE_BRUTE = frozenset({"alma", "demodesk", "discord", "heyreach", "instantly", "metricool", "seranking"})
 
 
 def _cles_brutes_qui_changent_de_forme() -> list[str]:

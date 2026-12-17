@@ -16,6 +16,11 @@ name: noms-interdits
 # corps ligne N, commit <sha court>, fichier:ligne), et le secret n'est ni affiché ni
 # tracé (`set +x`, aucun `echo`). Secret absent ⇒ échec « NOMS_INTERDITS absent » : un
 # contrôle sans liste n'a rien jugé et ne sort jamais vert.
+#
+# Les journaux d'un dépôt public sont PUBLICS : un inconnu qui essaierait des noms dans
+# une issue ou une PR ne doit pas pouvoir lire où ça échoue. Auteur hors de l'équipe
+# (`author_association` ni OWNER, ni MEMBER, ni COLLABORATOR) : issue non vérifiée, PR
+# jugée d'un seul verdict, sans lieu. Le détail des lieux est réservé à l'équipe.
 
 on:
   pull_request_target:
@@ -62,7 +67,12 @@ jobs:
             --diff "$RUNNER_TEMP/pr.diff"
 
   issue:
-    if: github.event_name == 'issues'
+    # Une issue d'un auteur hors de l'équipe n'est pas vérifiée : le risque visé, ce sont
+    # nos propres textes, et un verdict sur un texte d'inconnu serait un oracle (le script
+    # applique la même règle).
+    if: >-
+      github.event_name == 'issues' &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

@@ -119,7 +119,7 @@ deleted file mode 100644
 """
 
 
-def test_diff_seules_les_lignes_ajoutees_et_les_chemins_neufs():
+def test_diff_lignes_ajoutees_contexte_et_chemins_neufs_pas_les_lignes_retirees():
     assert [c.lieu for c in ni.dans_diff(DIFF, NOMS)] == [
         "oto/x.py:13",                       # ligne ajoutée, numéro dans le fichier neuf
         "chemin du fichier n° 2 du diff",    # le chemin lui-même porte un nom
@@ -129,6 +129,8 @@ def test_diff_seules_les_lignes_ajoutees_et_les_chemins_neufs():
 
 
 # --- ce que dit la sortie : l'endroit, jamais le nom ---------------------------------
+
+_PR_MEMBRE = json.dumps({"pull_request": {"title": "ok", "body": "", "author_association": "MEMBER"}})
 
 def _lancer(tmp_path, monkeypatch, capsys, liste, **fichiers):
     if liste is None:
@@ -145,7 +147,8 @@ def _lancer(tmp_path, monkeypatch, capsys, liste, **fichiers):
 
 
 def test_la_sortie_dit_ou_jamais_quoi(tmp_path, monkeypatch, capsys):
-    evenement = json.dumps({"pull_request": {"title": "Globex", "body": "Avec Acmé\nInitech Labs"}})
+    evenement = json.dumps({"pull_request": {"title": "Globex", "body": "Avec Acmé\nInitech Labs",
+                                             "author_association": "MEMBER"}})
     commits = json.dumps({"sha": "c" * 40, "commit": {"message": "pour GLOBEX"}}) + "\n"
     code, sortie = _lancer(tmp_path, monkeypatch, capsys, LISTE,
                            evenement=evenement, commits=commits, diff=DIFF)
@@ -162,7 +165,8 @@ def test_la_sortie_dit_ou_jamais_quoi(tmp_path, monkeypatch, capsys):
 
 
 def test_rien_trouve_sort_vert(tmp_path, monkeypatch, capsys):
-    evenement = json.dumps({"issue": {"title": "Panne du coffre", "body": "rien"}})
+    evenement = json.dumps({"issue": {"title": "Panne du coffre", "body": "rien",
+                                      "author_association": "OWNER"}})
     code, sortie = _lancer(tmp_path, monkeypatch, capsys, LISTE, evenement=evenement)
     assert code == 0
     assert "::error" not in sortie.out
@@ -170,7 +174,8 @@ def test_rien_trouve_sort_vert(tmp_path, monkeypatch, capsys):
 
 @pytest.mark.parametrize("liste", [None, "", "\n \n"])
 def test_sans_liste_le_controle_echoue_et_le_dit(tmp_path, monkeypatch, capsys, liste):
-    evenement = json.dumps({"issue": {"title": "Globex", "body": ""}})
+    evenement = json.dumps({"issue": {"title": "Globex", "body": "",
+                                      "author_association": "COLLABORATOR"}})
     code, sortie = _lancer(tmp_path, monkeypatch, capsys, liste, evenement=evenement)
     assert code == ni.NON_JUGE
     assert "NOMS_INTERDITS absent" in sortie.out
@@ -178,9 +183,86 @@ def test_sans_liste_le_controle_echoue_et_le_dit(tmp_path, monkeypatch, capsys, 
 
 def test_un_chemin_ne_fabrique_pas_de_commande_de_workflow(tmp_path, monkeypatch, capsys):
     diff = ("diff --git a/x b/x\n--- a/x\n+++ \"b/x%0A::warning::y\"\n@@ -0,0 +1 @@\n+globex\n")
-    code, sortie = _lancer(tmp_path, monkeypatch, capsys, LISTE, diff=diff)
+    code, sortie = _lancer(tmp_path, monkeypatch, capsys, LISTE, diff=diff, evenement=_PR_MEMBRE)
     assert code == ni.TROUVE
     assert "%250A::warning" in sortie.out
+
+
+# --- auteur hors de l'équipe : pas d'oracle dans des journaux publics -----------------
+
+@pytest.mark.parametrize("association", ["NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", None])
+def test_pr_d_un_auteur_hors_equipe_un_seul_verdict_sans_lieu(tmp_path, monkeypatch, capsys, association):
+    pr = {"title": "Pour Globex", "body": "x\nAvec Acmé"}
+    if association is not None:
+        pr["author_association"] = association
+    commits = json.dumps({"sha": "c" * 40, "commit": {"message": "pour GLOBEX"}}) + "\n"
+    code, sortie = _lancer(tmp_path, monkeypatch, capsys, LISTE,
+                           evenement=json.dumps({"pull_request": pr}), commits=commits, diff=DIFF)
+    assert code == ni.TROUVE
+    assert sortie.out.splitlines() == ["::error title=noms-interdits::Un nom interdit figure dans cette PR."]
+    assert sortie.err == ""
+    texte = sortie.out.casefold()
+    for indice in ("titre", "corps", "ligne", "commit", "ccccccc", "x.py", ":13", "fichier", "emplacement"):
+        assert indice not in texte, indice
+
+
+def test_pr_d_un_auteur_hors_equipe_sans_nom_sort_verte(tmp_path, monkeypatch, capsys):
+    evenement = json.dumps({"pull_request": {"title": "ok", "body": "", "author_association": "NONE"}})
+    code, sortie = _lancer(tmp_path, monkeypatch, capsys, LISTE, evenement=evenement)
+    assert code == 0 and "::error" not in sortie.out
+
+
+@pytest.mark.parametrize("liste", [LISTE, None])
+def test_issue_d_un_auteur_hors_equipe_n_est_pas_verifiee(tmp_path, monkeypatch, capsys, liste):
+    evenement = json.dumps({"issue": {"title": "Globex", "body": "Acmé", "author_association": "NONE"}})
+    code, sortie = _lancer(tmp_path, monkeypatch, capsys, liste, evenement=evenement)
+    assert code == 0
+    assert "::error" not in sortie.out and "non vérifiée" in sortie.out
+
+
+# --- le diff se lit comme il se décrit, ou le contrôle refuse de conclure -------------
+
+_SEPARATEURS_UNICODE = ["\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+
+
+@pytest.mark.parametrize("sep", _SEPARATEURS_UNICODE, ids=[f"U+{ord(c):04X}" for c in _SEPARATEURS_UNICODE])
+def test_un_separateur_unicode_ne_decale_pas_les_compteurs(tmp_path, monkeypatch, capsys, sep):
+    """`splitlines()` couperait la 1re ligne ajoutée en deux : le hunk (2 lignes) finirait
+    une ligne trop tôt et la ligne fautive, lue hors hunk comme un en-tête `+++ `, serait
+    prise pour un chemin neutre."""
+    diff = ("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1,2 @@\n"
+            f"+neutre{sep}suite\n++++ b/neutre globex\n")
+    assert [c.lieu for c in ni.dans_diff(diff, NOMS)] == ["x:2"]
+    code, sortie = _lancer(tmp_path, monkeypatch, capsys, LISTE, diff=diff, evenement=_PR_MEMBRE)
+    assert code == ni.TROUVE
+    assert "::error title=noms-interdits::Nom interdit dans : x:2" in sortie.out.splitlines()
+
+
+def test_un_nom_dans_une_ligne_de_contexte_est_trouve():
+    diff = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n globex\n-a\n+b\n"
+    assert [c.lieu for c in ni.dans_diff(diff, NOMS)] == ["x:1"]
+
+
+def test_un_crlf_final_est_retire_sans_decalage():
+    diff = "diff --git a/x b/x\r\n--- a/x\r\n+++ b/x\r\n@@ -0,0 +1,2 @@\r\n+a\r\n+globex\r\n"
+    assert [c.lieu for c in ni.dans_diff(diff, NOMS)] == ["x:2"]
+
+
+@pytest.mark.parametrize("diff", [
+    # hunk annoncé à 3 lignes, 2 reçues, puis le fichier suivant
+    "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1,3 @@\n+a\n+b\n"
+    "diff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -0,0 +1 @@\n+c\n",
+    # hunk annoncé à 3 lignes, fin d'entrée après 2
+    "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1,3 @@\n+a\n+b\n",
+    # plus de lignes retirées qu'annoncé
+    "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-a\n-b\n+c\n",
+], ids=["avant-diff-git", "fin-d-entree", "sous-zero"])
+def test_des_compteurs_incoherents_font_echouer_ferme(tmp_path, monkeypatch, capsys, diff):
+    with pytest.raises(ni.DiffIncoherent):
+        list(ni.dans_diff(diff, NOMS))
+    code, sortie = _lancer(tmp_path, monkeypatch, capsys, LISTE, diff=diff, evenement=_PR_MEMBRE)
+    assert code == ni.NON_JUGE
+    assert "le contrôle n'a rien jugé" in sortie.out
 
 
 # --- le workflow : secrets, permissions, aucun code de la PR -------------------------

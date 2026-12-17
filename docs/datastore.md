@@ -4055,3 +4055,114 @@ ni l'un ni l'autre. Chaque commentaire servi porte `column` (`null` = la ligne).
   colonne masquée (`"none"`) sont exclus en SQL (la pagination reste juste) ; sur
   `data_row_comment`, une colonne masquée est refusée `400 unknown_column`.
 - Révision `20261207_1200_doc_cell_comments` (le démarrage pose les mêmes ordres).
+
+## Formulaires publics (17/12/2026)
+
+Une personne **sans compte** remplit une ligne d'un tableau par un lien : questionnaire
+client, formulaire d'entrée, liste de pièces. Avant : un Tally/Typeform branché sur un agent
+webhook. Signature et prise de rendez-vous restent hors du sujet (outils tiers).
+
+**Aucun gabarit.** La page est le HTML LIBRE que l'auteur (un agent) écrit — mise en page,
+étapes, conditions, validation à lui, CSS/JS, CDN publics — comme une page d'app. Un
+formulaire sans page n'existe pas (`invalid_form`). Le serveur n'en rend rien lui-même : il
+l'ENTOURE (cadre isolé + pont) et rejuge chaque réponse. La frontière de sécurité est la
+réception, jamais la page.
+
+**Gérer** — `data_form` (MCP) = `POST /api/me/forms` (REST), une capacité à `op`
+(`me.datastore.form`, `capabilities/datastore/forms.py`) : `create`, `list`, `get`,
+`update`, `publish`, `delete_draft`, `close`, `reopen`, `link`, `revoke_link`.
+
+- **Qui** : ouvrir un tableau à des écritures anonymes est un geste de **gouvernance**
+  (`ownership.can_govern`), rejugé à chaque op — y compris `list`/`get`, qui montrent le lien.
+- **Sur quoi** : un tableau possédé par l'**org** de l'appel (`not_an_org_table` sinon).
+  La réception écrit sous l'autorité de l'org (`make_org_store`, portée dure sur ce seul
+  tableau), jamais sous le compte du créateur : il peut partir, le formulaire reste.
+- **La page** (≤ 1 000 000 caractères comme une app ; `op=get` seul la rend, jamais une
+  liste) passe par un **brouillon**, comme une app (`docs/apps.md` §Brouillon et
+  publication) : `create` et `update page=` écrivent `draft_page` et avancent `draft_rev`
+  (un entier qui ne recule JAMAIS, ni à la publication ni au rejet : un vieux numéro ne
+  retombe pas sur un brouillon plus récent). `op=publish expected_rev=<draft_rev>` (note
+  facultative, 500 caractères) promeut le brouillon VU en `page` — `page_rev` = ce
+  `draft_rev`, `published_at`, `version_note` — et le vide, d'un seul `UPDATE … WHERE
+  draft_rev = …` ; brouillon changé → 409 `draft_conflict`, aucun → 409 `no_draft`.
+  `op=delete_draft` le jette (`detruire` dans `tools/effets.py`, comme `publish`).
+  `/f/{jeton}` ne sert QUE la page publiée ; **jamais publié = hors ligne** : page, lecture
+  et réception refusées (404 `form_not_published`), jugé avant tout usage du lien (un lien
+  à usage unique n'est pas consommé). `op=get` rend les deux (`page`/`page_rev`,
+  `draft_page`/`draft_rev`), une liste dit seulement `draft_rev` (brouillon en attente),
+  `published` et `live`. Écarts au modèle des apps : le brouillon est toujours actif (pas
+  d'interrupteur `drafts_enabled`), ne porte que la PAGE (`fields`, `hidden`, `prefill`,
+  titre et plafond valent dès leur écriture — ajouter un champ avant de publier la page qui
+  l'envoie, le retirer après), pas d'historique des versions, et pas d'aperçu rendu : le
+  brouillon se relit en source par `op=get` (un aperçu servi serait un second chemin de
+  publication, et la réception écrit dans le VRAI tableau).
+- **Les champs** (`fields`, `datastore/formulaires.definir`) = la LISTE BLANCHE de ce que
+  la page peut envoyer : colonnes **déclarées**, de premier niveau, ni `readonly` ni
+  `formula`, ni couche ni clé réservée, d'un type saisissable (`text`, `number`, `date`,
+  `datetime`, `bool`, `url`, `email`, `phone`, `enum`), avec des règles facultatives
+  (`required`, `min`/`max` pour un nombre, `max_length` pour un texte). Les `options` sont
+  relues au schéma. `hidden` = valeurs posées sur chaque ligne, jamais envoyées à la page.
+- **`prefill`** : sur un lien de LIGNE seulement, `oto.load()` rend les valeurs actuelles des
+  seuls `fields` de SA ligne (ni `hidden`, ni autre colonne). Jamais sur le lien public.
+- **Les liens** (`datastore_form_links`) : le lien PUBLIC (`row_id` NULL) crée une ligne
+  par réponse, un seul vivant par formulaire, réaffichable (jeton scellé `token_enc`,
+  `jetons_de_lien.aad_formulaire`) ; il n'existe pas sur un tableau `new_rows: "reject"`
+  (son append modifierait une ligne). Le lien d'une LIGNE (`op=link row_id=…`) ne remplit
+  qu'elle, à usage unique par défaut, 30 jours ; montré une fois (empreinte seule).
+- **L'agent prévenu** (`trigger_id`, optionnel) : un agent `webhook` de l'org, dont la
+  personne est propriétaire ou admin de l'org ; enfilé par `runner_hook.enfiler` avec une
+  RÉFÉRENCE `{event, form_id, datastore, row_id}`, jamais les réponses — jointe en ligne
+  quel que soit son `payload_mode` (des numéros écrits par nous ; en `ignore` il ne saurait
+  pas quelle ligne lire), sous une marque par réponse (un lien de ligne réutilisable le
+  prévient à chaque fois). Son refus ne fait pas échouer la réception. `daily_cap` borne
+  ses lancements.
+
+**La page servie** — `GET /f/{token}` (`api/formulaire_page.hote`) : un document à nous,
+sans contenu, qui pose la page de l'auteur dans un cadre `srcdoc`
+`sandbox="allow-scripts allow-forms"` (origine opaque), le modèle des pages d'app du front
+(`tulina-page.ts`, page-guard) :
+
+- la CSP de l'hôte = celle d'une page d'app (scripts en ligne, CDN cdnjs/jsdelivr/unpkg,
+  Google Fonts, images `https:`) + `connect-src` = **l'URL exacte du formulaire**, seule
+  adresse appelable, `frame-src 'none'` (toute navigation du cadre est refusée — une page
+  ne part pas avec des données dans l'URL ; le `srcdoc` charge quand même), `form-action
+  'none'`, `frame-ancestors 'none'`. Le cadre hérite de cette politique ET reçoit en tête
+  la sienne (`connect-src 'none'`) : la page n'appelle RIEN elle-même ;
+- le pont, injecté avant toute ligne de l'auteur : `oto.submit(values)` → `{ok: true}` ou
+  une erreur portant `code` et `fields` ; `oto.load()` → `{title, fields, values}`. Aucun
+  autre appel, aucune identité, aucune lecture au-delà. L'hôte relaie (`postMessage`, source
+  vérifiée), un envoi à la fois, au plus 64 Ko ; un cadre qui se recharge (tentative de
+  départ) est retiré ;
+- le jeton n'entre jamais dans le cadre.
+
+**Répondre** — `POST /f/{token}` (`api/formulaires.py`, route écrite à la main : sans
+jeton, le secret est dans le chemin), **JSON seul** (`415` sinon) — ce qu'envoie
+`oto.submit`. `GET` avec `Accept: application/json` = `oto.load()`. Tout est `no-store`,
+`no-referrer`, `noindex` ; les refus `GET` sont une page sans script (`CSP_DOC_PUBLIC`).
+La décision vit dans `datastore/reception_formulaire.py` :
+
+1. le lien par empreinte ; fermé / expiré (échéance jugée en SQL : les dates sortent du
+   pool en texte nu) → `410 form_closed`, servi → `410 link_used`,
+   inconnu ou révoqué → `404 form_not_found` ;
+2. l'org n'est pas suspendue (`403 org_suspended`, `docs/orgs-suspendues.md`) ;
+3. le pot de miel (`website_url_confirm`) : accepté en silence, rien d'écrit ;
+4. le jugement : la ligne est CONSTRUITE depuis les champs du formulaire — une clé reçue
+   hors formulaire (`_id`, une couche, une autre colonne) est `400 unknown_field`, jamais
+   transmise ; fautes par champ `400 invalid_fields` ; un champ laissé vide n'est pas
+   écrit (il ne vide pas la valeur portée) ;
+5. le débit par adresse, APRÈS le jugement (il borne les écritures ; corriger une faute ne
+   coûte rien) : seaux en mémoire, 20/h tous formulaires (rafale 5), 10/h par formulaire
+   (rafale 3), `429 rate_limited` ; l'adresse est celle de `client_trace.pick_ip` (en-têtes
+   lus des seuls proxys déclarés), en plus de la classe `sensible` de `limite_debit` (`/f/`) ;
+6. la place du jour (`429 form_daily_cap`, un `UPDATE … RETURNING`, multi-processus), puis
+   l'usage unique — **les deux rendus si l'écriture échoue** : une réponse à corriger ne
+   brûle pas un lien ;
+7. l'écriture : `append_row` (lien public) ou `update_row` (lien de ligne), sans `upsert`
+   ni `key`. Le journal des révisions signe `service:form:<id>`, source `system`. Une clé
+   métier déjà portée → `409 duplicate_answer`, **neutre** (ni ligne ni clé : le lien est
+   public). Un refus du format déclaré → `400 invalid_fields` générique (le message du
+   store, écrit pour un agent, n'est pas servi).
+
+- Révision `20261217_1200_formulaires` (le démarrage pose le même DDL,
+  `db/schema/datastore.py::FORMULAIRES`). Pas de dépôt de fichier dans un formulaire à ce
+  jour (TODO : brancher les fichiers durables de ligne quand ils existeront).

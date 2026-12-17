@@ -1226,6 +1226,9 @@ EFFETS: dict[str, Union[str, dict[str, str]]] = {
     "data_rows": "lire",
     # replaces the whole schema
     "data_set_schema": "detruire",
+    # create/link open a table to answers from people without an account: a link that
+    # leaves towards a third party; close and revoke_link cut it (reopen undoes close)
+    "data_form": {"lire": "list get", "ecrire": "update reopen", "envoyer": "create link", "detruire": "close revoke_link publish delete_draft"},
     "data_share": "envoyer",
     # updates every row a filter matches: no batch can bound it
     "data_update_where": "detruire",
@@ -1547,6 +1550,8 @@ PAS_UN_LOT: dict[str, str] = {
     # the conflict columns of an upsert, the conditions of a filter
     "supabase_act": "on_conflict where",
     "affinity_entity": "fields",
+    # the columns a public form shows, not rows written
+    "data_form": "fields",
     "affinity_list_entry": "fields",
     "affinity_note": "person_ids company_ids opportunity_ids",
     "ahrefs_batch_analysis": "targets select order_by",

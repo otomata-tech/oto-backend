@@ -192,6 +192,7 @@ data_create_datastore	-	736f2c4165de88d5
 data_delete_datastore	-	632bf49e514495b8
 data_delete_row	-	3bd33ab88b24457a
 data_drop_column	-	fe141d8516ab8f36
+data_form	close create delete_draft get link list publish reopen revoke_link update	3d73a662c50b945b
 data_get_schema	-	f0a3215b49aeab82
 data_list_datastores	-	99334726611ccf58
 data_patch_schema	-	cb244f7dd97f2849

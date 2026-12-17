@@ -721,6 +721,9 @@ _SUB_COLUMNS = [
     # - qui a écrit un commentaire de ligne : une signature d'auteur (`mine`, le droit
     #   de retirer le sien se lisent par elle), hors PK, indexée, UPDATE nu.
     ("datastore_row_comments", "auteur_sub"),
+    # - qui a créé un formulaire public ou un de ses liens : attribution, hors PK,
+    #   indexée, UPDATE nu (le formulaire est à l'org, pas à son créateur).
+    ("datastore_forms", "created_by"), ("datastore_form_links", "created_by"),
     # - qui a écrit un commentaire de page : même signature, même UPDATE nu.
     ("doc_comments", "auteur_sub"),
     ("doc_comments", "resolved_by"),

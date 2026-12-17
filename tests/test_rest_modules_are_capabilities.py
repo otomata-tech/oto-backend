@@ -106,6 +106,9 @@ _KNOWN: dict[str, str] = {
     # Désinscription des ALERTES D'AGENTS par courriel — même régime, route, `typ` de
     # jeton et table distincts (le réglage lui-même est une capacité, `me.agent_alert_emails`).
     "/o/a/{token}": NATURE,
+    # Formulaire public : une personne SANS compte ouvre la page (HTML de l'auteur dans un
+    # cadre isolé) et l'envoie ; seul un jeton de lien l'autorise.
+    "/f/{token}": NATURE,
     # --- APIs consommées par un PROGRAMME externe (oto-core / oto-cli), chemins
     # gelés par contrat : `SireneStock` HTTP client, repli CLI des accords quand le
     # transport MCP est indisponible. Un tool MCP existe en parallèle, mais c'est un

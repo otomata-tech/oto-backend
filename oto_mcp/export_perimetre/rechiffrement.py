@@ -23,10 +23,12 @@ recopie ici :
 - `process_shares.token_enc` : `db.jetons_de_lien.aad_partage(id)` — le lien d'une
   procédure partagée. Leur empreinte (`*_hash`) voyage telle quelle : un lien continue de
   répondre sur la cible ;
+- `datastore_form_links.token_enc` : `db.jetons_de_lien.aad_formulaire(id)` — le lien
+  public d'un formulaire, même régime ;
 - les satellites scellés `connector_credentials.meta.<nom>_enc`
   (`credentials_store.aad_satellite`) : HORS de `AAD`, l'export ne les rechiffre pas.
 
-Ces cinq colonnes (`AAD`, `classement.secrets`) sont celles que l'export rechiffre.
+Ces six colonnes (`AAD`, `classement.secrets`) sont celles que l'export rechiffre.
 
 ⚠️ Le clair ne vit que le temps d'un appel : ni fichier, ni journal, ni exception qui
 le porterait (`crypto.decrypt` et `decrypt_with_key` lèvent sans le citer).
@@ -50,6 +52,7 @@ AAD: dict[str, tuple[str, Callable[[dict], str]]] = {
     "transcription_jobs": ("api_key_enc", lambda l: transcription_worker._aad(l["audio_key"])),
     "docs": ("public_token_enc", lambda l: jetons_de_lien.aad_page(l["id"])),
     "process_shares": ("token_enc", lambda l: jetons_de_lien.aad_partage(l["id"])),
+    "datastore_form_links": ("token_enc", lambda l: jetons_de_lien.aad_formulaire(l["id"])),
 }
 
 

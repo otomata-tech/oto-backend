@@ -724,3 +724,46 @@ data_write(datastore=…, id=…, via="apollo_match_person", row={"email": "…"
 - `via` counts only for a tool that SUCCEEDED in the same run (`run_start`, then `_run_id=` on every call). Otherwise the write still happens, unattributed, and the reply says why (`via_dropped`). It never blocks a write.
 - Never a platform tool (`data_*`, `oto_*`, `run_*`). Omit it when you established the value yourself.
 - Without `via`, the cell counts as "other".
+
+## 11. Collect answers from people WITHOUT an account: `data_form`
+
+To have clients, prospects or candidates fill a table themselves (questionnaire, onboarding
+form, document checklist), create a **public form** rather than wiring Tally or Typeform to
+a webhook agent. **There is no template: you write the page.**
+
+1. Declare the columns first (§4 sexies bis). A form fills only **declared top-level
+   columns** of type text, number, date, datetime, bool, url, email, phone or enum (choices
+   = the column's `options`). Never readonly or formula columns, never layers.
+2. Write the page: one full HTML document, any design — steps, conditional questions,
+   your own validation and messages, CSS/JS, libraries from cdnjs/jsdelivr/unpkg, Google
+   Fonts. It runs sandboxed with **no network**; its only bridge:
+   - `await oto.submit({column: value, …})` → `{ok: true}`, or throws an Error with
+     `code` (`invalid_fields`, `unknown_field`, `duplicate_answer`, `rate_limited`,
+     `form_daily_cap`, `link_used`…) and `fields` `{column: reason}` — show them yourself;
+   - `await oto.load()` → `{title, fields, values}` (`fields` = what you may send, with
+     type and options; `values` = the row's current answers on a per-row link with
+     `prefill: true`, else `null`).
+   Draw your own thank-you screen after `submit` resolves.
+3. `data_form op=create datastore=<number> title=… page="<!doctype html>…" fields=["name",
+   {"key": "email", "required": true}, {"key": "revenue", "min": 0}] hidden={"source":
+   "website"}` → `public_url` and a `draft_rev`. The page is a **draft**: the link
+   serves nothing until `data_form op=publish form=<id> expected_rev=<draft_rev>`.
+   `fields` is the **allowlist**: the server rejects any other
+   key and re-checks every value against the column type and your rules — never rely on
+   the page's own checks. Each answer on the public link is a **new row**. The table must
+   belong to the **org** and you must govern it.
+4. For a questionnaire about ONE existing record: `data_form op=link form=<id>
+   row_id=<_id>` → a URL that fills **only that row**, once (`single_use`), for 30 days
+   (`expires_in_days`). It is shown once: write it into the row or send it right away.
+   Set `prefill: true` on the form if the page should show the row's current answers.
+5. To react to answers, pass `trigger_id=<webhook agent>`: it starts with
+   `{form_id, datastore, row_id}` (a reference, never the answers — read the row).
+   `daily_cap` (default 200/day) bounds answers, and so the agent runs.
+
+Change the page with `op=update page=…`: it writes a new **draft** (`draft_rev`), the
+online page (`page_rev`) stays until `op=publish expected_rev=<draft_rev>` (optional
+`note`); `op=delete_draft` discards it. `op=get` returns both sources; there is no
+rendered preview. Ask the person before publishing. `fields`/`hidden`/`prefill` apply
+at once, not through the draft: add a field before publishing the page that sends it. Row history credits `service:form:<id>`. `op=close` / `op=reopen`,
+`op=revoke_link`, `op=list`. No file upload, signature or booking: keep SignWell/Yousign
+and cal.com for those.

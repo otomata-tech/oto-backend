@@ -45,6 +45,8 @@ GET,HEAD /api/public/process-shares/{token} -> process_share_preview
 OPTIONS /api/public/process-shares/{token} -> options_handler
 GET,HEAD,POST /o/r/{token} -> readers_digest_unsubscribe
 GET,HEAD,POST /o/a/{token} -> agent_alerts_unsubscribe
+GET,HEAD /f/{token} -> form_view
+POST /f/{token} -> form_submit
 POST /api/orgs/{id}/logo -> org_logo_save
 OPTIONS /api/orgs/{id}/logo -> options_handler
 GET,HEAD /api/me/projects/{id}/export -> me_project_export
@@ -991,6 +993,8 @@ POST /api/datastores/{datastore}/columns/{column}/comments -> _handler
 OPTIONS /api/datastores/{datastore}/columns/{column}/comments -> options_handler
 DELETE /api/datastores/{datastore}/columns/{column}/comments/{comment_id} -> _handler
 OPTIONS /api/datastores/{datastore}/columns/{column}/comments/{comment_id} -> options_handler
+POST /api/me/forms -> _handler
+OPTIONS /api/me/forms -> options_handler
 POST /api/me/access-requests -> _handler
 OPTIONS /api/me/access-requests -> options_handler
 GET,HEAD /api/me/access-requests -> _handler

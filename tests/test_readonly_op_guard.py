@@ -114,6 +114,8 @@ ECRITURES = {
                         "connect_source", "disconnect_source", "run_now", "rerun", "link",
                         "unlink", "lend", "unlend", "default_sharing"},
     "runs.thread": {"append"},
+    "me.datastore.form": {"create", "update", "close", "reopen", "link", "revoke_link",
+                           "publish", "delete_draft"},
     "usage.notify_reporters": {"send"},
     "org.instruction.share.write": {"publish", "set", "unpublish"},
     # Effacer une org : demander (un lien part), annuler, confirmer (l'org est suspendue

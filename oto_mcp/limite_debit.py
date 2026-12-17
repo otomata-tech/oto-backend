@@ -131,9 +131,9 @@ DEFAUTS: dict[str, float] = {
 }
 
 #: Sans jeton, ces chemins sont `sensible` : un secret dans le chemin (invitation,
-#: partage public, page publique, désabonnement) ou un geste d'authentification.
+#: partage public, page publique, désabonnement, formulaire public) ou un geste d'authentification.
 _SENSIBLES_PREFIXES = ("/api/invitations/", "/api/public/", "/p/d/", "/o/u/", "/o/d/",
-                       "/o/r/")
+                       "/o/r/", "/f/")
 _SENSIBLES_EXACTS = frozenset({"/api/mcp/auth_callback"})
 #: Tout retour OAuth d'un connecteur (`/api/<connecteur>/oauth/callback`).
 _SENSIBLES_SUFFIXES = ("/oauth/callback",)

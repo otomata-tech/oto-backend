@@ -33,6 +33,7 @@ seulement lui.
 | webhooks entrants | `runner_hook.declencher` | 409 `org_suspended`, journalisé `refused_suspended` |
 | cron | `runner_tick._tick` : échéance consommée, rien d'enfilé | journalisé, et livraison `refused_suspended` sur la page de l'agent |
 | projet publié sans login (`anonymous`, `secret` : MCP et UI navigable) | `subdomain_project.HostDispatch`, avant tout travail — l'appel n'a pas de `sub`, aucune garde d'appel ne le verrait | 403 `org_suspended` ; retiré de l'annuaire public |
+| formulaire public (`/f/{token}`, sans compte) | `datastore/reception_formulaire._resoudre`, avant tout jugement : l'appel n'a pas de `sub` | 403 `org_suspended` |
 
 L'org est celle sous laquelle l'appel **résout** (`access.current_org` : `_org`,
 projet, run, `X-Oto-Org`, puis l'org par défaut) — jamais l'org « maison » à la place

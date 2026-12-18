@@ -38,7 +38,8 @@ class AdminConsentInput(BaseModel):
                                   "default: the administrator's own directory.")
     app: Optional[str] = Field(default=None, description="Front key, for the return.")
     connector: Optional[str] = Field(
-        default=None, description="The card the answer returns to (default: sharepoint) "
+        default=None, description="The card the answer returns to (default: the card of "
+                                  "the first of `services`, else sharepoint) "
                                   "— and, without `services`, the only service approved.")
 
 

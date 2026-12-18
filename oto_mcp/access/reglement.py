@@ -63,6 +63,9 @@ SANS_DEBIT = frozenset({
     "fr_stock_enrich",
     # fullenrich — the result read is free; the submission debits.
     "fullenrich_result",
+    # pipecorn — `pipecorn_act` is refused on any key but the caller's own, before anything is
+    # sent (`tools/pipecorn_account.py`): it never runs on the platform key.
+    "pipecorn_act",
     # monid — only a run debits.
     "monid_endpoint", "monid_runs", "monid_wallet",
     # connectors whose platform key never debited the quota.

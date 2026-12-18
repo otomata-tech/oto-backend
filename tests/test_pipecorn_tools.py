@@ -123,10 +123,11 @@ def client():
 
 # --- registre ---------------------------------------------------------------
 
-def test_un_seul_outil_en_lecture():
+def test_la_paire_lecture_acte():
     tools = _tools()
-    assert set(tools) == {"pipecorn"}
+    assert set(tools) == {"pipecorn", "pipecorn_act"}
     assert tools["pipecorn"].annotations.readOnlyHint is True
+    assert tools["pipecorn_act"].annotations.readOnlyHint is not True
 
 
 def test_registre_ferme_par_defaut_cle_partagee_sur_octroi_seulement():

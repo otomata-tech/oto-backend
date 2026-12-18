@@ -1,14 +1,16 @@
 """Pipecorn tool — waterfall contact enrichment (mobile phone, work email), asynchronous;
 a person's profile, a company's firmographics, technologies and job postings,
 synchronous; people and company searches in its databases, no credit
-(`tools/pipecorn_searches.py`);
+(`tools/pipecorn_searches.py`); the account's searches, lists and personas, read here and
+written by `pipecorn_act` (`tools/pipecorn_account.py`, the caller's own key only);
 and the account's balance.
 
 Wraps `oto.tools.pipecorn.PipecornClient`. The key comes from the cascade (own key >
 platform grant) via `access.resolve_credential("pipecorn")`.
 
-ONE tool, `pipecorn` (LECTURE): a lookup changes nothing at Pipecorn, it spends
-credits — like any enrichment read here. No `pipecorn_act` (`tests/test_convention_act.py`).
+`pipecorn` (LECTURE): a lookup changes nothing at Pipecorn, it spends credits — like any
+enrichment read here. `pipecorn_act` (ACTE, `tools/pipecorn_account.py`) writes the
+account's searches, lists and personas (`tests/test_convention_act.py`).
 
 **Asynchronous.** `op="enrich"` SUBMITS the lookup (Pipecorn queues it and answers at
 once with an `enrichment_id`); `op="result"` reads it back (free), `pending` until
@@ -81,7 +83,7 @@ from ..access import credits_releve
 from ..connectors import verify as connector_verify
 from ..mcp_errors import McpError
 from ..waterfall.ordre import _OWN_KEY
-from . import pipecorn_searches as people, pipecorn_shared as shared
+from . import pipecorn_account as account, pipecorn_searches as people, pipecorn_shared as shared
 from .pipecorn_shared import upstream_message as _upstream_message, verify as _verify
 from .lecture import LECTURE
 
@@ -148,6 +150,7 @@ def register(mcp: FastMCP) -> None:
     from requests.exceptions import Timeout
 
     connector_verify.register(_NAME, _verify, couvre=connector_verify.AUTH_QUOTA)
+    account.register_act(mcp)
     budget.declarer(_NAME, _NAME, "submit_enrichment", unites=_pire_par_nature,
                     quand=lambda a: (a.get("op") or "enrich") in ("enrich", "result"))
 
@@ -255,7 +258,8 @@ def register(mcp: FastMCP) -> None:
     def pipecorn(
         op: Literal["enrich", "result", "person", "company", "stack", "jobs", "people",
                     "people_result", "people_preview", "companies", "companies_result",
-                    "companies_preview", "credits", "account"] = "enrich",
+                    "companies_preview", "searches", "lists", "personas",
+                    "persona", "credits", "account"] = "enrich",
         find: Optional[list[Literal["phone", "email", "personal_email"]]] = None,
         linkedin_url: Optional[str] = None,
         firstname: Optional[str] = None,
@@ -296,6 +300,9 @@ def register(mcp: FastMCP) -> None:
         min_year_founded: Optional[int] = None,
         max_year_founded: Optional[int] = None,
         naf_codes: Optional[list[str]] = None,
+        persona_id: Optional[str] = None,
+        enriched: Optional[bool] = None,
+        cursor: Optional[str] = None,
     ) -> dict:
         """Pipecorn — a person's mobile phone or work email (asynchronous: submit, then
         read the result); a person's profile; a company's firmographics, technologies
@@ -343,9 +350,9 @@ def register(mcp: FastMCP) -> None:
           `included_locations` / `excluded_locations` ("country:fr"). `limit`: default
           25, at most 100 on a shared key.
         op="people_result" — `search_id`; `done: false` while it runs (reads are free).
-          Done: `people` [{full_name, title, linkedin_url, location, company…}],
+          Done: `people` [{lead_id, full_name, title, linkedin_url, location, company…}],
           `pagination` (`page`, `per_page` ≤ 500); `full=True` each lead whole. Never
-          any email or phone.
+          any email or phone. Also reads a search pipecorn_act(op="create_search") made.
         op="people_preview" — how many match (`total_count`) and 25 of them, at once,
           free: the same filters, `included_companies` (numeric LinkedIn ids), `keyword`.
         op="companies" — the companies matching filters, from Pipecorn's companies
@@ -357,6 +364,10 @@ def register(mcp: FastMCP) -> None:
           (`done: false` while it imports; then `companies` [{name, website, domain,
           linkedin_url, industry, location, employees…}], whole). op="companies_preview":
           the count and 25 of them, at once, free.
+        op="searches" / "lists" / "personas" — YOUR account's searches (`enriched=False`:
+          all of them), company lists, personas; `page`, `per_page` (≤ 500), `cursor`
+          (`pagination.next_cursor`). op="persona": one, by `persona_id`. Free. Change them
+          with `pipecorn_act`.
         op="credits" — the balance: `credits.enrichment` is what lookups spend.
         op="account" — the plan and the email behind the key.
 
@@ -390,7 +401,8 @@ def register(mcp: FastMCP) -> None:
                  "excluded_industries": excluded_industries, "company_size": company_size,
                  "min_headcount": min_headcount, "max_headcount": max_headcount,
                  "min_year_founded": min_year_founded, "max_year_founded": max_year_founded,
-                 "naf_codes": naf_codes}
+                 "naf_codes": naf_codes, "persona_id": persona_id,
+                 "enriched": enriched, "cursor": cursor}
         company = {"domain", "company_name", "company_linkedin_url", "timeout_s"}
         takes = {"enrich": {"find", "linkedin_url", "firstname", "lastname", "domain",
                             "company_name", "phone_type", "phone_country_codes"},
@@ -402,7 +414,7 @@ def register(mcp: FastMCP) -> None:
                  "jobs": company | {"posted_within_days", "limit", "job_title_keywords",
                                     "excluded_job_title_keywords", "job_country_codes",
                                     "full_description"},
-                 **people.TAKES}.get(op, set())
+                 **people.TAKES, **account.READS}.get(op, set())
         stray = sorted(k for k, v in given.items() if v is not None and k not in takes)
         if stray:
             raise _bad(f"op='{op}' does not take {', '.join(f'`{k}`' for k in stray)}. "
@@ -416,6 +428,8 @@ def register(mcp: FastMCP) -> None:
                          "a third party's personal email is never looked up, on any "
                          "key. Ask for `email` (work email) or `phone`. Nothing was done.")
         people.check(op, given)
+        if op in account.READS:
+            return account.read(op, given)
         client, rc = _client(op)
         if op in people.TAKES:
             return people.run(op, client, rc, given, lambda fn: _run(fn, rc.is_platform),

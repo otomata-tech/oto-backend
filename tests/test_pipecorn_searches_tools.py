@@ -112,7 +112,7 @@ def _fn():
 
 def test_trois_ops_de_l_outil_pipecorn_en_lecture():
     tools = _tools()
-    assert set(tools) == {"pipecorn"} and tools["pipecorn"].annotations.read_only_hint is True
+    assert set(tools) == {"pipecorn", "pipecorn_act"} and tools["pipecorn"].annotations.read_only_hint is True
     ops = set(tools["pipecorn"].parameters["properties"]["op"]["enum"])
     assert {"people", "people_result", "people_preview"} <= ops
 

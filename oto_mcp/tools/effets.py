@@ -815,6 +815,8 @@ EFFETS: dict[str, Union[str, dict[str, str]]] = {
     "outlook_calendar_calendars": "lire",
     # Attendees are emailed by Microsoft; update REPLACES the attendee list.
     "outlook_calendar_event": {"lire": "list get", "envoyer": "create", "detruire": "update rm"},
+    # create_search (Pipecorn's advanced search) CREATES a search on the account and draws the plan's extraction quota.
+    "pipecorn_act": {"ecrire": "create_search update_lead_status create_list update_list create_persona", "detruire": "update_persona delete_search delete_persona"},
     "payfit_absence": {"lire": "list", "ecrire": "create", "detruire": "cancel"},
     # create_collaborator with invite_collaborator=True emails PayFit's invitation.
     "payfit_act": {"ecrire": "create_contract create_absence", "envoyer": "create_collaborator request_regularization", "detruire": "cancel_absence set_affiliation"},
@@ -1339,6 +1341,12 @@ LOTS: dict[str, Lot] = {
     "lemlist_inbox:label_create": Lot("cc"),
     "lemlist_inbox:draft_update": Lot("cc"),
     "lemlist_act:create_persona": Lot("cc"),
+    "pipecorn_act:update_lead_status": Lot("lead_ids"),
+    "pipecorn_act:create_list": Lot("companies"),
+    "pipecorn_act:update_list": Lot("companies"),
+    # Takes no batch: the tool's batch key, which this op refuses (`lemlist_act:create_persona`).
+    "pipecorn_act:create_persona": Lot("companies"),
+    "pipecorn_act:create_search": Lot("companies"),
     "lemlist_act:send_linkedin": Lot("cc"),
     "lemlist_act:send_whatsapp": Lot("cc"),
     "lemlist_unsubscribe:var_add": Lot("values"),
@@ -1680,6 +1688,7 @@ PAS_UN_LOT: dict[str, str] = {
     "outlook_act": "message_ids attachments",
     "payfit_absence": "status fields",
     "payfit_act": "insurance_contract_ids",
+    "pipecorn_act": "job_titles excluded_job_titles job_title_languages included_industries excluded_industries included_locations excluded_locations company_size included_companies excluded_companies functions seniority_levels years_at_current_company years_in_current_position",
     "payfit_collaborator": "fields",
     "payfit_contract": "fields",
     "payfit_insurance": "insurance_contract_ids fields",

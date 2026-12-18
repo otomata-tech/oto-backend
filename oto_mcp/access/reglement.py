@@ -95,7 +95,7 @@ SANS_DEBIT = frozenset({
     "linkedin_unipile", "linkedin_unipile_act", "linkedin_unipile_account",
     "linkedin_unipile_facets", "linkedin_unipile_job",
     "linkedin_unipile_network", "linkedin_unipile_post", "linkedin_unipile_profile",
-    "linkedin_unipile_search",
+    "linkedin_unipile_recruiter", "linkedin_unipile_search",
     "whatsapp", "whatsapp_act", "telegram", "telegram_act", "instagram", "instagram_act",
 })
 

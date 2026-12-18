@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import re
 from dataclasses import dataclass
 from difflib import get_close_matches
@@ -481,6 +482,30 @@ def _first_upstream_message(exc) -> str:
     return str(exc)
 
 
+#: Longest upstream body echoed on a 400/422: enough for a validation error's field list.
+_CORPS_4XX_MAX = 500
+
+
+def _corps_du_refus(exc, raw: str) -> str:
+    """The upstream's error BODY on a 400/422, when the exception keeps it (`body`, as the
+    Unipile client does) and it says more than the message: a validation error names the
+    field it refuses there (`errors`, `invalid_params`…), which the message often drops.
+    Scrubbed and bounded; "" when absent or already said."""
+    for e in _chain(exc):
+        if _upstream_status(e) is None:
+            continue
+        corps = getattr(e, "body", None)
+        if not corps:
+            return ""
+        texte = corps if isinstance(corps, str) else json.dumps(corps, ensure_ascii=False,
+                                                                 default=str)
+        texte = " ".join(scrub(texte).split())
+        if not texte or texte in raw or "<html" in texte.lower():
+            return ""
+        return texte if len(texte) <= _CORPS_4XX_MAX else texte[:_CORPS_4XX_MAX] + "…"
+    return ""
+
+
 #: Longest upstream detail echoed on a 5xx: a body can be a whole error page.
 _DETAIL_5XX_MAX = 300
 
@@ -563,8 +588,10 @@ def _selon_statut(sc: int, exc) -> Optional[ErrorInfo]:
                          raw or "Access denied by the upstream service.",
                          "check that the connector is connected and authorized")
     if 400 <= sc < 500:
+        corps = _corps_du_refus(exc, raw) if sc in (400, 422) else ""
         return ErrorInfo("upstream_4xx", False,
-                         raw or f"Request refused by the upstream service ({sc}).")
+                         (raw or f"Request refused by the upstream service ({sc}).")
+                         + (f" — upstream body: {corps}" if corps else ""))
     if 500 <= sc < 600:
         # Its message, when it says something (scrubbed, bounded, never an HTML page):
         # « the upstream service hit an error (500) » alone could not tell an outage

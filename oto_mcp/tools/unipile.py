@@ -34,7 +34,7 @@ from mcp.types import ErrorData, INTERNAL_ERROR, INVALID_PARAMS
 from .. import access, db, providers, session_org, status_hints
 from ..connectors import flow as connector_flow
 from ..connectors import verify as connector_verify
-from . import unipile_messagerie
+from . import unipile_messagerie, unipile_recruiter
 from .lecture import ACTE, LECTURE
 
 logger = logging.getLogger(__name__)
@@ -402,7 +402,10 @@ def _slim_search(res, *, facettes=(), page_suivante=False, with_photo=False):
     if isinstance(total, int) and len(items) < total:
         out["returned"] = len(items)
         out["truncated"] = True
-    alertes = _alertes_recherche(items, total, cursor, tuple(facettes), page_suivante)
+    # The client's own warnings first (a Recruiter filter name that matched several: which
+    # was kept, the others with their ids), then this page's.
+    alertes = [*(w for w in (res.get("warnings") or []) if isinstance(w, str)),
+               *_alertes_recherche(items, total, cursor, tuple(facettes), page_suivante)]
     if alertes:
         out["warnings"] = alertes
     return out
@@ -1583,8 +1586,19 @@ def register(mcp: FastMCP) -> None:
         api: str = "classic",
         cursor: Optional[str] = None,
         with_photo: bool = False,
+        spotlights: Optional[list[str]] = None,
+        recruiter_filters: Optional[dict] = None,
+        recruiter_lookup: Literal["classic", "recruiter"] = "classic",
     ) -> dict:
         """LinkedIn search via Unipile.
+
+        **Open to Work candidates** (LinkedIn Recruiter seat): `api="recruiter"` +
+        `spotlights=["OPEN_TO_WORK"]` keeps only the members who said they are looking.
+        Several Recruiter contracts on the account → `linkedin_unipile_account(
+        op="contracts")` then `op="select"` first.
+        Each Recruiter item says it itself: `is_open_to_work`,
+        `is_recently_open_to_work`, `can_send_inmail`, and `candidate_id` (what a
+        pipeline save takes). The classic tier has no such filter.
 
         ⚠️ **Recruiter / Sales Navigator faceted search** (skills,
         industry, location, employer): first read the guide
@@ -1645,11 +1659,25 @@ def register(mcp: FastMCP) -> None:
             network_distance: degree of connection — `[1]`=1st degree (your 1st-degree connections),
                 `[2]`=2nd, `[3]`=3rd+. Combinable (`[1, 2]`) → targets "my 1st-degree in [city]".
             advanced_keywords: people targeting — dict `{first_name?, last_name?, title?,
-                company?, school?}`.
+                company?, school?}`. Not with `api="recruiter"` (no such field there:
+                `recruiter_filters` takes `first_name`, `last_name`, `job_title`…).
             skills: skills filter (Recruiter / Sales Nav) — list of names OR
                 facet ids (resolve first via `linkedin_unipile_facets(
                 facet_type="SKILL", …)` and pass the chosen `id`). Also accepts a dict
                 `{include?, exclude?}` (exclusion = `priority DOESNT_HAVE`).
+            recruiter_lookup: `api="recruiter"` — where `company`/`location`/
+                `industry`/`skills` take their ids, and their shape:
+                **"classic"** (default, A — proven on a real Recruiter seat): ids of
+                `linkedin_unipile_facets` (names resolved the same way), a skill sent as
+                `{name: <id>}`; **"recruiter"** (B — the v2 reference's shape, never run on
+                a real seat): ids of `linkedin_unipile_recruiter(op="parameters",
+                source="SEARCH")`, a skill sent as `{name: label, id}` and therefore
+                given by NAME (a bare skill id is refused: put `[{name, id}]` in
+                `recruiter_filters.skills`); a name matching several parameters keeps the
+                one whose label IS the name, else the first, and `warnings` names it and
+                the others with their ids — to choose, pass that `id` for
+                `company`/`location`/`industry`, or `{name, id}` in
+                `recruiter_filters.skills` for a skill.
             url: LinkedIn search URL pasted from the browser (classic / Sales
                 Navigator). If provided, the other structured filters are ignored;
                 pass the URL product's `api=`. ⚠️ **Recruiter-from-URL is
@@ -1666,18 +1694,56 @@ def register(mcp: FastMCP) -> None:
                 `public_picture_url` when only that one comes back — to show faces in
                 an app or store them on a row. Default False: image URLs are dropped
                 (token cost).
+            spotlights: `api="recruiter"` only — Recruiter spotlights: OPEN_TO_WORK,
+                ACTIVE_TALENT, REDISCOVERED_CANDIDATES, INTERNAL_CANDIDATES,
+                INTERESTED_IN_YOUR_COMPANY, HAVE_COMPANY_CONNECTIONS.
+            recruiter_filters: `api="recruiter"`, category "people", no `url` — the
+                other Recruiter search fields, named as Unipile names them and sent
+                as is: `job_title` / `occupation` (`[{name, id?, priority?,
+                preferences?}]` — `name` required: the title; `id` optional;
+                preferences OPEN_TO_WORK = the titles the member is looking for),
+                `first_name`, `last_name`, `seniority`, `years_of_experience {min, max}`,
+                `workplace_type`, `employment_type`, `past_company`, `school`,
+                `spoken_language`, `postal_code` + `postal_code_radius`,
+                `hide_previously_viewed`, `project`, `load_saved_search`… Ids and labels
+                come from `linkedin_unipile_recruiter(op="parameters", source="SEARCH",
+                type=…)` (job titles; for the filters above, see `recruiter_lookup`). An unknown key, a key also given by its own argument above, or
+                `save_search` / `save_custom_filter` (they would save on the account: a
+                search only reads) is refused before any call.
         """
         sub = _actor_key()
         poses = dict(company=company, location=location, industry=industry,
                      skills=skills, network_distance=network_distance,
                      advanced_keywords=advanced_keywords)
-        facettes = tuple(n for n in _FACETTES_RECHERCHE if poses.get(n))
+        filtres = dict(recruiter_filters or {})
+        if unipile_recruiter.ecritures_de_recherche(filtres):
+            raise _bad(f"`recruiter_filters`: "
+                       f"{', '.join(unipile_recruiter.ecritures_de_recherche(filtres))} would "
+                       "save on the Recruiter account — a search only reads")
+        if advanced_keywords and str(api or "").lower() == "recruiter" and not url:
+            raise _bad("`advanced_keywords` is not a field of the Recruiter search: pass "
+                       "`first_name`, `last_name`, `job_title`, `company` or `school` in "
+                       "`recruiter_filters`")
+        if spotlights:
+            if "spotlights" in filtres:
+                raise _bad("`spotlights` is given twice: as its own argument and in "
+                           "`recruiter_filters` — keep one")
+            filtres["spotlights"] = list(spotlights)
+        facettes = tuple(n for n in _FACETTES_RECHERCHE if poses.get(n)) + tuple(
+            sorted(filtres))
+        # Only when given: compatible with an oto-core whose `search` predates it.
+        extra = {"recruiter_filters": filtres} if filtres else {}
+        if recruiter_lookup != "classic":
+            if str(api or "").lower() != "recruiter":
+                raise _bad("`recruiter_lookup` applies to api='recruiter' only")
+            # Only when not the default: compatible with an oto-core that predates it.
+            extra["recruiter_lookup"] = recruiter_lookup
         client = unipile_client()
         return _slim_search(_scrape(sub, lambda: client.search(
             keywords=keywords, category=category, company=company, location=location,
             industry=industry, network_distance=network_distance,
             advanced_keywords=advanced_keywords, skills=skills, url=url, api=api,
-            cursor=cursor,
+            cursor=cursor, **extra,
         ), client), facettes=facettes, page_suivante=bool(cursor), with_photo=with_photo)
 
     @mcp.tool()
@@ -1685,7 +1751,10 @@ def register(mcp: FastMCP) -> None:
         """Resolve a LinkedIn filter NAME into `{id, name}` candidates to pass to
         `linkedin_unipile_search`. To be used BEFORE a structured search as soon as a
         criterion is not a simple keyword (skill, industry, location,
-        employer…).
+        employer…). Also the ids of a Recruiter search by default
+        (`recruiter_lookup="classic"`, proven on a real seat); with
+        `recruiter_lookup="recruiter"` they come from
+        `linkedin_unipile_recruiter(op="parameters", source="SEARCH")`.
 
         Choosing the right candidate is YOUR job: a single input often returns
         several facets ("Microsoft Excel" → Excel, Microsoft Office, …) —
@@ -1719,6 +1788,8 @@ def register(mcp: FastMCP) -> None:
         limit: Optional[int] = None,
         fields: Optional[list[str]] = None,
         text_max_chars: Optional[int] = _TEXT_EXCERPT_CHARS,
+        variant: Optional[Literal["linkedin_classic", "linkedin_recruiter",
+                                  "linkedin_sales_navigator"]] = None,
     ) -> dict:
         """A LinkedIn member or company: read their profile and their activity. Acting
         on a member (endorsing a skill, a Sales Navigator / Recruiter action) is
@@ -1774,8 +1845,14 @@ def register(mcp: FastMCP) -> None:
             fields: op="posts"/"comments" — field projection (slims heavily).
             text_max_chars: op="posts"/"comments" — text length of each item
                 (default 600; `None` = full text).
+            variant: op="person" — which product's view of the profile:
+                `linkedin_recruiter` (a Recruiter seat: the recruiter's view,
+                with `recruiting_activity`), `linkedin_sales_navigator`, or
+                `linkedin_classic`. Default: upstream's.
         """
         sub = _actor_key()
+        if variant is not None and op != "person":
+            raise _bad("`variant` only applies to op='person'")
 
         if op == "me":
             return unipile_client().get_own_profile()
@@ -1784,10 +1861,12 @@ def register(mcp: FastMCP) -> None:
             ident = _canonical_li_identifier(_need(identifier, "identifier", op))
             from .. import unipile_limites
             client = unipile_client()
+            vue = {"variant": variant} if variant else {}
             # ONE visit, even when the slug is read twice (accent fallback).
             return _scrape(sub, lambda: _within_limits(
                 client, unipile_limites.VISITE, lambda: _read_li_slug(
-                    ident, lambda i: client.get_profile(i, sections=sections))), client)
+                    ident, lambda i: client.get_profile(i, sections=sections, **vue))),
+                client)
 
         if op == "company":
             ident = _canonical_li_identifier(_need(identifier, "identifier", op),
@@ -1834,13 +1913,14 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(name="linkedin_unipile", annotations=LECTURE)
     def linkedin_unipile(
-        op: Literal["list", "read", "attendees", "contacts"] = "list",
+        op: Literal["list", "read", "attendees", "contacts", "inboxes"] = "list",
         chat_id: Optional[str] = None,
         limit: Optional[int] = None,
         cursor: Optional[str] = None,
         with_names: bool = True,
         fields: Optional[list[str]] = None,
         text_max_chars: Optional[int] = None,
+        inbox: Optional[str] = None,
     ) -> dict:
         """Reads LinkedIn messaging (DM) via Unipile. Sending, reacting and changing a
         thread — like every act on LinkedIn — is `linkedin_unipile_act`.
@@ -1869,6 +1949,8 @@ def register(mcp: FastMCP) -> None:
           any tool taking a `source` — the server fetches the file.
         - **"attendees"**: participants of a thread (`chat_id`).
         - **"contacts"**: your messaging contact book (counterparts). Paginated.
+        - **"inboxes"**: the account's inboxes (main, archived, InMail… and, on a
+          Recruiter seat, the Recruiter one) — their `id`s, for `inbox`.
 
         A page of threads with their full last message is heavy (~100,000 characters
         for 20): for a sweep, slim it with `fields` (e.g. `["id", "name",
@@ -1886,7 +1968,13 @@ def register(mcp: FastMCP) -> None:
                 Omitted = every field.
             text_max_chars: op="list"/"read" — excerpt length of `text` and
                 `last_message.text`, the cut marked `text_truncated`. Omitted = full.
+            inbox: op="list" — the inbox to list (an `id` of op="inboxes"; default the
+                main one). A LinkedIn Recruiter seat has its own inbox: its InMail
+                threads are listed there, and `linkedin_unipile_act(op="send_inmail")`
+                takes its id.
         """
+        if inbox is not None and op != "list":
+            raise _bad("`inbox` only applies to op='list'")
         if (fields is not None or text_max_chars is not None) and op not in ("list", "read"):
             raise _bad(f"`fields`/`text_max_chars` apply to op='list'/'read', not op='{op}'.")
         client = unipile_client()
@@ -1898,9 +1986,10 @@ def register(mcp: FastMCP) -> None:
             if limit is not None and not 1 <= limit <= _CHAT_LIST_MAX:
                 raise _bad(f"op='list': `limit` ranges from 1 to {_CHAT_LIST_MAX} "
                            "(LinkedIn's limit) — paginate with `cursor`.")
+            boite = {"inbox": inbox} if inbox else {}
             return _page_de_messagerie(
                 client.list_chats(limit=limit if limit is not None else 20,
-                                  cursor=cursor, with_attendee_names=with_names),
+                                  cursor=cursor, with_attendee_names=with_names, **boite),
                 fields, text_max_chars)
 
         if op == "read":
@@ -1915,7 +2004,10 @@ def register(mcp: FastMCP) -> None:
         if op == "contacts":
             return client.list_attendees(cursor=cursor, limit=limit)
 
-        raise _bad("op must be 'list', 'read', 'attendees' or 'contacts' — sending, "
+        if op == "inboxes":
+            return client.list_inboxes()
+
+        raise _bad("op must be 'list', 'read', 'attendees', 'contacts' or 'inboxes' — sending, "
                    "reacting and changing a thread is `linkedin_unipile_act`.")
 
     def _comment_image_bytes(image) -> bytes:
@@ -1934,7 +2026,10 @@ def register(mcp: FastMCP) -> None:
         op: Literal["send", "update", "react_message", "publish_post", "comment_post",
                     "react_post", "repost_post", "invite", "accept_invitation", "decline_invitation",
                     "cancel_invitation", "invite_to_follow_page", "endorse",
-                    "update_member"] = "send",
+                    "update_member", "send_inmail", "create_project", "update_project",
+                    "create_job", "update_job", "publish_job", "disable_job",
+                    "request_company_email_check", "set_company_email_code", "revoke_recruiter_session",
+                    "revoke_other_recruiter_sessions"] = "send",
         text: Optional[str] = None,
         chat_id: Optional[str] = None,
         recipient_id: Optional[str] = None,
@@ -1957,6 +2052,17 @@ def register(mcp: FastMCP) -> None:
         mentions: Optional[list[str]] = None,
         comment_id: Optional[str] = None,
         image: Optional[str | dict] = None,
+        inbox: Optional[str] = None,
+        recruiter: Optional[dict] = None,
+        fields: Optional[dict] = None,
+        job_id: Optional[str] = None,
+        publish_mode: Optional[Literal["FREE", "PROMOTED"]] = None,
+        budget: Optional[dict] = None,
+        bypass_email_verification: Optional[bool] = None,
+        email: Optional[str] = None,
+        code: Optional[str] = None,
+        challenge_id: Optional[str] = None,
+        dry_run: Optional[bool] = None,
     ) -> dict:
         """⚠️ ACTS on LinkedIn from the person's own account — the other members see it,
         at once, with no draft: a message, a post, a comment, a reaction, an invitation,
@@ -2029,17 +2135,50 @@ def register(mcp: FastMCP) -> None:
         - **"endorse"**: endorses a skill (`skill_endorsement_id` = `endorsement_id` of
           a skill from `linkedin_unipile_profile(op="person")`).
         - **"update_member"**: premium action — `api` = 'sales_navigator' (`action`
-          'saveLead', optional `list_id`) or 'recruiter' (`action`
-          'addCandidateToPipeline' | 'addApplicantToPipeline' |
-          'changeCandidatePipeline' | 'rejectApplicant', `hiring_project_id`, `stage`
-          'UNCONTACTED' | 'CONTACTED' | 'REPLIED').
+          'saveLead', `list_id` required) or 'recruiter' (`action`
+          'addCandidateToPipeline' | 'addApplicantToPipeline': saves the member in a
+          project's pipeline; `identifier` = the `candidate_id` of a Recruiter search
+          item (or the member's profile id), `hiring_project_id`, and `stage` = a
+          stage ID read in `linkedin_unipile_recruiter(op="project")`
+          `pipeline.stages[].id` — not a stage name). Any other combination is
+          refused.
+
+        `op` — LinkedIn Recruiter seat (`unipile_connect_start(premium="recruiter")`;
+        reads are `linkedin_unipile_recruiter`):
+        - **"send_inmail"** ⚠️ spends an InMail credit and reaches the member:
+          `recipient_id` (the `id` of a Recruiter search result, passed unchanged —
+          the reference calls it "the ID of the user" and documents no format),
+          `text`, `inbox` (the Recruiter inbox id, `linkedin_unipile(op="inboxes")`),
+          `recruiter` = `{subject, signature}` required, plus optional `visibility`
+          PUBLIC|PRIVATE|PROJECT, `intent` HIRE_FOR_CLIENT|HIRE_FOR_OWN_COMPANY,
+          `send_as` INMAIL|EMAIL (+ `email`), `channel_type`, `follow_up {subject, text,
+          scheduled_for}`. There is no project field: the thread is not tied to a
+          project. Counted in the owner's daily message limit (op="limits" of
+          `linkedin_unipile_account`), like a message. Previewed unless `dry_run=False`.
+        - **"create_project"** (`fields`: `name`, `visibility` required) /
+          **"update_project"** (`hiring_project_id`, `fields`).
+        - Saving a member in a project's pipeline = op="update_member" (above).
+        - **"create_job"**: `fields` of the posting; with `hiring_project_id` in that
+          project, without it in a NEW project (`fields.project_name` required).
+          **"update_job"**: `hiring_project_id`, `job_id`, `fields`.
+        - **"publish_job"** ⚠️ may spend money: `hiring_project_id`, `job_id`,
+          `publish_mode` FREE | PROMOTED (+ `budget`). **"disable_job"** ⚠️ closes the posting
+          (`hiring_project_id`, `job_id`): it stops taking applications. Both are previewed unless `dry_run=False`.
+        - **"request_company_email_check"** (`company_id`, `email`) then
+          **"set_company_email_code"** (+ `code`, `challenge_id` from the first answer):
+          the company email check LinkedIn may ask before publishing. Sent at once, no
+          preview: it e-mails a code to that address and spends nothing.
+        - **"revoke_recruiter_session"** / **"revoke_other_recruiter_sessions"** ⚠️ end the
+          seat's current session / every other one (the cure for a session conflict).
+          Previewed unless `dry_run=False`.
 
         Args:
             op: see above (default "send").
             text: send / publish_post / repost_post / comment_post — the content;
                 `{{i}}` marks where `mentions[i]` goes.
             chat_id: thread id (send-in-a-thread, update, react_message v2).
-            recipient_id: op="send" — recipient's provider id (new thread).
+            recipient_id: op="send" — recipient's provider id (new thread);
+                op="send_inmail" — the `id` of a Recruiter search result, unchanged.
             message_id: op="react_message" — id of the targeted message.
             reaction: op="react_message" — the emoji.
             action: op="update" — the thread action; op="update_member" — the premium
@@ -2059,7 +2198,7 @@ def register(mcp: FastMCP) -> None:
             skill_endorsement_id: op="endorse" — id of the skill to endorse.
             api: op="update_member" — 'sales_navigator' or 'recruiter'.
             hiring_project_id: op="update_member" — recruiter pipeline actions.
-            stage: op="update_member" — recruiter pipeline stage.
+            stage: op="update_member" — the pipeline stage ID (from the project).
             list_id: op="update_member" — target Sales Navigator list (saveLead).
             company_id: op="invite_to_follow_page" — the page's numeric id.
             mentions: publish_post / repost_post / comment_post — members or company
@@ -2067,9 +2206,41 @@ def register(mcp: FastMCP) -> None:
             comment_id: op="comment_post" — reply to this comment instead of
                 commenting the post.
             image: op="comment_post" — one image (https URL or file reference).
+            inbox: op="send_inmail" — the Recruiter inbox id.
+            recruiter: op="send_inmail" — the InMail options (see above).
+            fields: create_project / update_project / create_job / update_job — the
+                fields, as Unipile names them.
+            job_id: update_job / publish_job / disable_job — the posting.
+            publish_mode: op="publish_job" — FREE or PROMOTED.
+            budget: op="publish_job" — PROMOTED only: `{currency, amount, scope
+                DAILY|TOTAL}`.
+            bypass_email_verification: op="publish_job".
+            email / code / challenge_id: request_company_email_check / set_company_email_code.
+            dry_run: send_inmail / publish_job / disable_job / revoke_* only —
+                omitted or True returns the exact request without sending it; False
+                does it. Refused on any other op (they have no preview).
         """
         # Every refusal below comes BEFORE the client is built: an incomplete act never
         # reaches LinkedIn.
+        if op in unipile_recruiter.ACTES:
+            a = dict(recipient_id=recipient_id, text=text, inbox=inbox, recruiter=recruiter,
+                     fields=fields, hiring_project_id=hiring_project_id, job_id=job_id,
+                     publish_mode=publish_mode, budget=budget,
+                     bypass_email_verification=bypass_email_verification,
+                     company_id=company_id, email=email, code=code,
+                     challenge_id=challenge_id)
+            from .. import unipile_limites
+            garde = ((lambda c, fn: _within_limits(c, unipile_limites.MESSAGE, fn))
+                     if op in unipile_recruiter.SOUS_LIMITE_MESSAGE else None)
+            try:
+                return unipile_recruiter.agir(unipile_client, op, a, dry_run, garde=garde)
+            except unipile_recruiter.Refus as e:
+                raise _bad(str(e)) from None
+        if dry_run is not None:
+            raise _bad("`dry_run` applies to the Recruiter ops that spend or end something "
+                       f"({', '.join(sorted(unipile_recruiter.A_CONFIRMER))}); op='{op}' "
+                       "acts at once")
+
         if op == "send":
             if chat_id is None and recipient_id is None:
                 raise _bad("op='send' requires chat_id (reply) or recipient_id "
@@ -2414,6 +2585,7 @@ def register(mcp: FastMCP) -> None:
                     "limits"] = "contracts",
         contract_id: Optional[str] = None,
         account_id: Optional[str] = None,
+        service: Optional[Literal["classic", "recruiter", "sales_navigator"]] = None,
     ) -> dict:
         """The connected LinkedIn account: its STATE (op="status"), and its premium
         Recruiter / Sales Navigator slate (the three other ops).
@@ -2432,7 +2604,8 @@ def register(mcp: FastMCP) -> None:
         - **"contracts"** (default): the available premium contracts — the `id` to
           pass to op="select".
         - **"select"**: activates a contract for the premium calls that follow.
-        - **"inmail_balance"**: InMail credit balance (premium messages).
+        - **"inmail_balance"**: InMail credit balance (premium messages); `service`
+          narrows it to one product (`recruiter` for the Recruiter seat's credits).
         - **"limits"**: the sending limits the account's OWNER set (invitations per
           day and per week, messages per day, profile visits per day): for each, `max`
           (null = none), `used` on its rolling window and `resets_at`. Read it before a
@@ -2449,6 +2622,7 @@ def register(mcp: FastMCP) -> None:
             contract_id: op="select" — id returned by op="contracts".
             account_id: op="status" — the `account_id` read from the address of the
                 connection flow's return page (proof of the account to link).
+            service: op="inmail_balance" — classic | recruiter | sales_navigator.
         """
         # BEFORE `unipile_client()`: it RAISES when no account is linked, which
         # is exactly the state that `status` must be able to report (#452).
@@ -2458,6 +2632,8 @@ def register(mcp: FastMCP) -> None:
         if account_id is not None:
             raise _bad("`account_id` only applies to op='status' (the proof of the account "
                        "to link on return from a connection flow)")
+        if service is not None and op != "inmail_balance":
+            raise _bad("`service` only applies to op='inmail_balance'")
 
         client = unipile_client()
 
@@ -2466,7 +2642,7 @@ def register(mcp: FastMCP) -> None:
         if op == "select":
             return client.select_contract(_need(contract_id, "contract_id", op))
         if op == "inmail_balance":
-            return client.inmail_balance()
+            return client.inmail_balance(service=service) if service else client.inmail_balance()
         if op == "limits":
             from .. import unipile_limites
             acct = unipile_limites.compte_du_client(client)
@@ -2487,16 +2663,18 @@ def register(mcp: FastMCP) -> None:
         cursor: Optional[str] = None,
         limit: Optional[int] = None,
     ) -> dict:
-        """Job postings and candidates of the LinkedIn Recruiter account (reads).
+        """Job postings the connected account published on LinkedIn (the CLASSIC job
+        posting product, `/linkedin/jobs`) and their applicants (reads). A
+        LinkedIn Recruiter seat's postings, projects, pipeline and talent pool are
+        `linkedin_unipile_recruiter`.
 
         `op`:
-        - **"postings"** (default): the recruiter account's job postings. Paginated.
+        - **"postings"** (default): the account's job postings. Paginated.
         - **"posting"**: detail of a posting (`job_id` from op="postings").
         - **"applicants"**: candidates of a posting. Paginated.
         - **"applicant"**: detail of a candidate (`applicant_id` from op="applicants").
-        - **"projects"**: hiring projects. The
-          `hiring_project_id` feeds `linkedin_unipile_profile(op="action")`
-          (pipeline). Paginated.
+        - **"projects"**: Recruiter hiring projects (also
+          `linkedin_unipile_recruiter(op="projects")`, with filters). Paginated.
 
         Args:
             op: postings (default) | posting | applicants | applicant | projects.
@@ -2522,6 +2700,123 @@ def register(mcp: FastMCP) -> None:
 
         raise _bad("op must be 'postings', 'posting', 'applicants', 'applicant' "
                    "or 'projects'")
+
+    # ---- LinkedIn Recruiter seat (reads) -----------------------------------
+
+    @mcp.tool(annotations=LECTURE)
+    def linkedin_unipile_recruiter(
+        op: Literal["parameters", "projects", "project", "pipeline", "applicants",
+                    "apply_starters", "applicant", "cv", "talent_search", "jobs",
+                    "job", "project_job", "job_budget", "job_slots"] = "projects",
+        project_id: Optional[str] = None,
+        applicant_id: Optional[str] = None,
+        job_id: Optional[str] = None,
+        filters: Optional[dict] = None,
+        type: Optional[str] = None,
+        source: Optional[Literal["SEARCH", "JOB_POSTING", "APPLICANTS", "PIPELINE",
+                                 "JOBS"]] = None,
+        keywords: Optional[str] = None,
+        stage_id: Optional[str] = None,
+        status: Optional[list[Literal["ACTIVE", "CLOSED"]]] = None,
+        sort_by: Optional[str] = None,
+        state: Optional[list[Literal["DRAFT", "OPEN", "CLOSED", "REVIEW",
+                                     "SUSPENDED"]]] = None,
+        location: Optional[list[str]] = None,
+        job_poster: Optional[list[str]] = None,
+        contract: Optional[list[str]] = None,
+        workplace_type: Optional[list[Literal["ON_SITE", "REMOTE", "HYBRID"]]] = None,
+        cursor: Optional[str] = None,
+        limit: Optional[int] = None,
+        fields: Optional[list[str]] = None,
+    ) -> dict:
+        """Reads a LinkedIn Recruiter seat: hiring projects, their pipeline, the talent
+        pool (applicants), the seat's job postings. Needs the seat on the connected account
+        and the premium access at connect (`unipile_connect_start(premium="recruiter")`),
+        otherwise upstream answers 403. Several Recruiter contracts on the account →
+        `linkedin_unipile_account(op="contracts")` then `op="select"` first. Searching
+        people (Open to Work…) is
+        `linkedin_unipile_search(api="recruiter", spotlights=["OPEN_TO_WORK"])`; acting
+        (InMail, pipeline, projects, postings) is `linkedin_unipile_act`.
+
+        `op`:
+        - **"parameters"**: ids of a Recruiter filter — `type` (e.g. JOB_TITLE, SKILL,
+          LOCATION, COMPANY…) and `source` SEARCH | JOB_POSTING (the search filters),
+          APPLICANTS / PIPELINE (with `project_id`; PIPELINE also `stage_id`) or JOBS;
+          `keywords` narrows. Each `source` takes its own `type`s; a wrong pair is refused.
+        - **"projects"** (default): hiring projects — `status` [ACTIVE, CLOSED],
+          `sort_by`, `keywords`. Paginated.
+        - **"project"**: one project (`project_id`): its pipeline STAGES
+          (`pipeline.stages[].id` = the `stage` of `linkedin_unipile_act(op="update_member")`)
+          and its talent pool CHANNELS (`talent_pool.channels[].id`).
+        - **"pipeline"**: the project's pipeline candidates; `filters` = Unipile's pipeline
+          filters (`stage_id`, `spotlights` [OPEN_TO_WORK, ACTIVE_TALENT,
+          MISSED_CANDIDATES], …). Each item is `{object, profile}`: the ids are under
+          `profile`. Paginated.
+        - **"applicants"** / **"apply_starters"**: the talent pool's applicants / those
+          who started applying; `filters` as Unipile names them (`spotlights` ACTIVE_TALENT,
+          OPEN_TO_WORK, VERIFIED_APPLICANTS, HIGHLIGHTED_FOR_REVIEW). An applicant's
+          ids are under `profile`. Paginated.
+        - **"applicant"**: one applicant (`project_id`, `applicant_id` = the applicant's
+          Profile ID, `profile.id` of an op="applicants" item — the reference's words).
+        - **"cv"**: an applicant's resume (`applicant_id` = the applicant PROFILE id,
+          `AEM…`): returns a file `source`, nothing downloaded — pass it as is to a tool
+          that takes a file reference.
+        - **"talent_search"**: searches the project's talent pool — `filters.channel_id`
+          (a RECRUITER_SEARCH channel of op="project") required, plus Unipile's fields
+          (`spotlights` OPEN_TO_WORK, ACTIVE_TALENT, REDISCOVERED_CANDIDATES,
+          INTERNAL_CANDIDATES, INTERESTED_IN_YOUR_COMPANY, HAVE_COMPANY_CONNECTIONS; never
+          `save_search`/`save_custom_filter`, refused). Paginated.
+        - **"jobs"**: the seat's job postings — `state` (list of DRAFT, OPEN, CLOSED,
+          REVIEW, SUSPENDED), `sort_by` (LAST_ACCESS_TIME, CHRONOLOGICAL,
+          REVERSE_CHRONOLOGICAL), `location` / `job_poster` / `contract` (lists of ids:
+          op="parameters" source JOBS, types LOCATION, SEAT, CONTRACT), `workplace_type`
+          (list of ON_SITE, REMOTE, HYBRID). Paginated. **"job"** one posting
+          (`job_id`); **"project_job"** the posting of a project; **"job_budget"** a
+          posting's budget (`project_id`, `job_id`); **"job_slots"** the seat's job slot
+          credits.
+
+        Arguments an op does not take are refused, never ignored. Profile photos are
+        dropped from the answers.
+
+        Args:
+            op: see above (default "projects").
+            project_id: the hiring project (op="projects" gives them).
+            applicant_id: applicant / cv.
+            job_id: job / job_budget.
+            filters: pipeline / applicants / apply_starters / talent_search — the body
+                Unipile takes, its names.
+            type: op="parameters" — the filter type.
+            source: op="parameters" — where the filter is used.
+            keywords: parameters / projects.
+            stage_id: op="parameters" with source PIPELINE.
+            status: op="projects".
+            sort_by: projects / jobs.
+            state / location / job_poster / contract / workplace_type: op="jobs".
+            cursor: pagination.
+            limit: page size.
+            fields: a list op — the keys kept per item, `parent.key` for a sub-key
+                (e.g. `["profile.first_name", "profile.headline"]` on the pipeline). The
+                ids that address an item stay whatever is named — `id`, `candidate_id`,
+                `member_id`, `public_identifier`, at the top and under `profile` (where
+                pipeline items and applicants carry them). A key no item carries is
+                refused. Omitted = every field.
+        """
+        if fields is not None and op not in unipile_recruiter.LISTES:
+            raise _bad(f"`fields` applies to the list ops "
+                       f"({', '.join(unipile_recruiter.LISTES)}), not op='{op}'")
+        a = dict(project_id=project_id, applicant_id=applicant_id, job_id=job_id,
+                 filters=filters, type=type, source=source, keywords=keywords,
+                 stage_id=stage_id, status=status, sort_by=sort_by, state=state,
+                 location=location, job_poster=job_poster, contract=contract,
+                 workplace_type=workplace_type, cursor=cursor, limit=limit)
+        try:
+            res = unipile_recruiter.lire(unipile_client, op, a)
+        except unipile_recruiter.Refus as e:
+            raise _bad(str(e)) from None
+        try:
+            return unipile_recruiter.projeter(res, fields)
+        except unipile_recruiter.Refus as e:
+            raise _bad(str(e)) from None
 
 
 # --- The "connect" step, declared HERE and not in the auth module -------------

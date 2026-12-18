@@ -582,11 +582,22 @@ def _prepare_database() -> None:
         return
     _PREPARED = True
     debut = time.monotonic()
-    # init_db idempotent — utile pour que les tables existent avant que
-    # le middleware (per-user disabled_tools) ne les interroge.
-    # Pas de filet ici, et c'est la seule étape qui n'en a pas : sans schéma, il n'y a
-    # rien à servir. Voir le banc `tests/test_boot_schema_refuse.py`.
-    db.init_db()
+    # L'URL du propriétaire n'entre jamais dans le service, quel que soit le régime
+    # (docs/role-applicatif.md) : refus avant tout ordre.
+    from . import role_applicatif
+    role_applicatif.refuser_l_url_des_migrations()
+    if role_applicatif.role_declare() is None:
+        # Régime d'avant la bascule : init_db idempotent — utile pour que les tables
+        # existent avant que le middleware (per-user disabled_tools) ne les interroge.
+        # Pas de filet ici, et c'est la seule étape qui n'en a pas : sans schéma, il n'y
+        # a rien à servir. Voir le banc `tests/test_boot_schema_refuse.py`.
+        db.init_db()
+    else:
+        # Rôle applicatif déclaré : aucun DDL au démarrage. Le schéma a été joué par
+        # l'étape des migrations de la livraison (`oto-mcp base preparer`), sous le
+        # propriétaire, avant que cette couleur ne démarre.
+        logger.info("boot: schéma non joué — %s posée, la livraison l'a préparé "
+                    "(oto-mcp base preparer)", role_applicatif.REGIME)
     # Suppression du perso : tout user existant sans org reçoit son espace maison
     # (one-shot idempotent, no-op aux boots suivants).
     try:

@@ -46,6 +46,9 @@ def test_l_exemple_est_conforme(doc):
     (lambda d: d["roles"]["prod"]["env"].update(OTO_MCP_MASTER_KEY="x"),
      "OTO_MCP_MASTER_KEY : c'est un secret"),
     (lambda d: d["roles"]["prod"]["env"].update(PORT="1"), "PORT : posée par l'unité"),
+    # L'URL du propriétaire ne va que dans migration.env (docs/role-applicatif.md).
+    (lambda d: d["roles"]["prod"]["env"].update(OTO_MCP_MIGRATION_DATABASE_URL="x"),
+     "OTO_MCP_MIGRATION_DATABASE_URL : l'URL du propriétaire va dans migration.env"),
     (lambda d: d["roles"]["prod"]["env"].update(VARIABLE_INVENTEE="1"),
      "VARIABLE_INVENTEE : variable absente de l'inventaire"),
     (lambda d: d["roles"]["prod"]["env"].update(OTO_ENV="a\nb"), "chaîne sur une ligne"),

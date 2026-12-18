@@ -53,6 +53,7 @@ import psycopg  # noqa: E402
 from alembic.script import ScriptDirectory  # noqa: E402
 from psycopg.rows import dict_row  # noqa: E402
 
+from oto_mcp import role_applicatif  # noqa: E402
 from oto_mcp.db import index_concurrent  # noqa: E402
 from oto_mcp.db._version_alembic import (_REGISTRE, BaseAnterieureALaReference,  # noqa: E402
                                          EtatRegistre, constater, versions_de)
@@ -254,6 +255,12 @@ def main(argv: Sequence[str] = (),
     mode = argv[0] if argv else ""
     try:
         script, tete, connues = _registre(registre)
+        # Rôle applicatif déclaré : la garde lit et migre sous le propriétaire, et les
+        # commandes qu'elle lance en héritent (docs/role-applicatif.md).
+        try:
+            role_applicatif.prendre_l_url_des_migrations()
+        except role_applicatif.RegimeIncoherent as refus:
+            raise Refus(str(refus)) from refus
         dsn = os.environ.get("DATABASE_URL", "")
         if not dsn:
             raise Refus("DATABASE_URL absente de l'environnement (le lanceur la tire)")

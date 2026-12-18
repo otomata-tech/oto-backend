@@ -980,6 +980,19 @@ _REGLAGES: tuple[Variable, ...] = (
              ("oto_mcp/db/_conn.py:316",)),
     Variable("FOD_DVF_TIMEOUT_S", Classe.REGLAGE, "20",
              "Timeout (s) des requêtes DVF (FOD).", ("oto_mcp/fod/foncier.py:29",)),
+    Variable("OTO_MCP_APP_ROLE", Classe.REGLAGE, "",
+             "Le rôle applicatif (règle « Migrations » du socle, docs/role-applicatif.md). "
+             "Absente : régime d'avant la bascule, le démarrage joue le schéma sous "
+             "`DATABASE_URL`. Posée (nom du rôle) : le démarrage ne joue plus aucun DDL, "
+             "l'étape des migrations de la livraison le joue sous le propriétaire.",
+             ("oto_mcp/role_applicatif.py:36",)),
+    Variable("OTO_MCP_MIGRATION_DATABASE_URL", Classe.REGLAGE, "",
+             "L'URL du PROPRIÉTAIRE de la base, lue par la seule étape des migrations "
+             "(`oto-mcp base preparer`, `oto-mcp migrer`) quand `OTO_MCP_APP_ROLE` est "
+             "posée ; elle vit dans `/etc/oto-mcp/migration.env` (root 600), jamais dans "
+             "l'environnement du service, qui refuse de démarrer s'il l'y trouve. Pas tirée "
+             "du Secret Manager par le lanceur : seule l'étape des migrations la reçoit.",
+             ("oto_mcp/role_applicatif.py:43", "oto_mcp/role_applicatif.py:61")),
     Variable("OTO_MCP_INIT_DB_ATTEMPTS", Classe.REGLAGE, "3",
              "Tentatives de `init_db()` au boot avant abandon.",
              ("oto_mcp/db/_init.py:53",)),

@@ -304,6 +304,7 @@ sur un tiers (`boucles_de_fond.py`, `config.est_la_production()`) · **détails 
 - `redaction.md` — rédaction de champs, résultat servi, **un seul canal** (le structuré se mérite)
 - `live-migrations.md` — migrations vivantes, base partagée ; un ordre de boot sans rien à faire ne part pas (`db/_ddl_garde.py`, zéro verrou fort sur base à jour)
 - `migrations-versionnees.md` — ce que le boot exécute ; une base neuve naît estampillée à la tête du registre Alembic, jamais une base existante (`db/_version_alembic.py`, §5.2), sur des prérequis vérifiés (`db/_prerequis.py`) et sous le tenant primaire que l'instance DÉCLARE (`OTO_TENANT_PRIMAIRE_SLUG`, `docs/tenants.md`) ; un retrait (DROP, non additif) passe toujours par une révision, jamais par un geste manuel (§5.3) ; le registre part d'une RÉFÉRENCE vide et ne garde que les révisions sur lesquelles une base vivante est en retard — une base plus ancienne est refusée en nommant le tag qui la monte (§5.4)
+- `role-applicatif.md` — règle « Migrations » du socle : `OTO_MCP_APP_ROLE` absente, rien ne change ; posée, le démarrage ne joue plus de DDL et la livraison joue le schéma (`oto-mcp base preparer`) sous le propriétaire (`OTO_MCP_MIGRATION_DATABASE_URL`, `/etc/oto-mcp/migration.env`) ; ordre de la bascule et conflits ouverts (index de clé du datastore)
 - `sirene-stock.md` — DuckDB sur parquet INSEE
 - `connector-test-gate-theirstack-origami.md` — porte de test locale
 - `export-perimetre.md` — extraire d'une base partagée tout ce qui appartient à un propriétaire, et rien

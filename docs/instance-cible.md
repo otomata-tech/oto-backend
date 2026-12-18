@@ -260,6 +260,14 @@ et `uv sync --frozen` ne recrée rien à version admise ; joué en CI par le job
 
 ## Les migrations, jouées par la montée (#1163, #1195)
 
+> **Rôle applicatif** (`docs/role-applicatif.md`) : une cible qui déclare
+> `OTO_MCP_APP_ROLE` dans `roles.<rôle>.env` et dont l'exploitant pose
+> `$ETC_ROLE/migration.env` (root 600 : `OTO_MCP_APP_ROLE`,
+> `OTO_MCP_MIGRATION_DATABASE_URL`) migre sous le propriétaire, puis joue le schéma du tag
+> (`oto-mcp base preparer`) avant le démarrage ; son service tourne sous le rôle et ne
+> joue plus aucun DDL. L'un sans l'autre : refus de la montée. Ni l'un ni l'autre : rien
+> ne change.
+
 Une montée **amène la base du rôle à la tête des migrations du tag** avant de démarrer quoi
 que ce soit — ou refuse en le disant. Constaté avant #1163 : une cible servait le code d'un tag
 dont la tête Alembic était 0037, sur une base restée en 0031, sans que rien ne le dise. #1163 a

@@ -151,6 +151,10 @@ def _role(ecarts: list[str], nom: str, r) -> None:
         if env_secrets.est_secret(n):
             ecarts.append(f"{ou}.env.{n} : c'est un secret — il va dans le Secret Manager "
                           "de la cible, jamais dans le .env")
+        elif n == "OTO_MCP_MIGRATION_DATABASE_URL":
+            ecarts.append(f"{ou}.env.{n} : l'URL du propriétaire va dans migration.env, lu "
+                          "par la seule étape des migrations — jamais dans le .env du service "
+                          "(docs/role-applicatif.md)")
         elif n in PORTEES_PAR_L_UNITE:
             ecarts.append(f"{ou}.env.{n} : posée par l'unité, ne pas la déclarer")
         elif not inv.est_couverte(n):

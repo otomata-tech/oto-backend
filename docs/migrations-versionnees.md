@@ -479,6 +479,12 @@ démarrage** (§5.2).
 
 ### 5.1 Chaque révision suivante s'applique À LA MAIN, pas au déploiement (17/09/2026)
 
+> **Rôle applicatif déclaré** (`OTO_MCP_APP_ROLE`, `docs/role-applicatif.md`) : le
+> démarrage ne joue plus le schéma, la livraison le joue (`oto-mcp base preparer`) sous le
+> propriétaire, et `migrer` lit `OTO_MCP_MIGRATION_DATABASE_URL` : la ligne `systemd-run`
+> du §5 prend alors en plus `-p EnvironmentFile=/etc/oto-mcp/migration.env`. Sans la
+> variable, rien de ce qui suit ne change.
+
 **Rien n'appelle `alembic upgrade` automatiquement sur NOTRE box** : ni le pipeline de
 déploiement (`.github/`), ni le démarrage du serveur (`server.main`/`db._init`). C'est voulu
 — le chantier qui câblerait cet appel dans notre déploiement **est en pause, sur décision

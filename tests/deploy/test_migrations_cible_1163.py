@@ -271,3 +271,22 @@ def _rien_n_a_demarre(banc):
     assert not [c for c in cmds if "lanceur_secrets.py migrer" in c]   # jamais migré
     assert banc.lire("/etc/exemple/prod/active") == "blue\n"
     assert not (banc.racine / "etc/systemd/system/exemple-prod-maintenance.service").exists()
+
+
+# --- le rôle applicatif (docs/role-applicatif.md) ---------------------------------------
+
+def test_sous_le_role_applicatif_la_garde_lit_sous_le_proprietaire(lineaire, monkeypatch):
+    monkeypatch.setenv("OTO_MCP_APP_ROLE", "oto_app")
+    monkeypatch.setenv("OTO_MCP_MIGRATION_DATABASE_URL", "postgresql://proprietaire.invalid/b")
+    code, lus = _main(lineaire, monkeypatch, VERSIONNEE, ["0037"],
+                      dsn="postgresql://role-applicatif.invalid/b")
+    assert code == garde.A_JOUR
+    assert lus == ["postgresql://proprietaire.invalid/b"]
+
+
+def test_role_applicatif_sans_url_du_proprietaire_refuse(lineaire, monkeypatch, capsys):
+    monkeypatch.setenv("OTO_MCP_APP_ROLE", "oto_app")
+    monkeypatch.delenv("OTO_MCP_MIGRATION_DATABASE_URL", raising=False)
+    code, lus = _main(lineaire, monkeypatch, VERSIONNEE, ["0037"])
+    assert code == garde.ILLISIBLE and lus == []
+    assert "OTO_MCP_MIGRATION_DATABASE_URL manque" in capsys.readouterr().err

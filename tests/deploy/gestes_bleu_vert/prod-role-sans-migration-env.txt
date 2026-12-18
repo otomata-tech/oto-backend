@@ -1,0 +1,80 @@
+### scénario prod-role-sans-migration-env : oto-backend.sh v1.2.3
+### code de sortie : 1
+### commandes
+flock -w 900 9
+flock -w 600 8
+date +%H:%M:%S
+date +%H:%M:%S
+systemctl is-active --quiet oto-mcp-drain-prod.service
+systemctl stop oto-mcp@green
+date +%H:%M:%S
+git fetch --tags --force origin
+  (dans /opt/oto-mcp-green)
+git reset --hard v1.2.3
+  (dans /opt/oto-mcp-green)
+uv sync --frozen --quiet
+  (dans /opt/oto-mcp-green ; UV_PYTHON_DOWNLOADS=never)
+date +%H:%M:%S
+python scripts/installer_bac_a_sable.py /opt/oto-mcp-green/.bac-a-sable
+  (dans /opt/oto-mcp-green)
+date +%H:%M:%S
+git -C /opt/oto-mcp-green rev-parse HEAD
+  (dans /opt/oto-mcp-green)
+date -Is
+date +%H:%M:%S
+date +%H:%M:%S
+### sortie
+[12:00:00] verrou pris (/var/lock/oto-mcp-bluegreen-prod.lock)
+[12:00:00] prod: couleur en service = blue, cible = green (:9107)
+[12:00:00] install v1.2.3 dans /opt/oto-mcp-green (couleur green)
+[12:00:00] installé par le verrou : uv.lock e990828a8fd4
+[12:00:00] bac à sable posé : /opt/oto-mcp-green/.bac-a-sable
+[12:00:00] installé : 0123456789abcdef0123456789abcdef01234567
+[12:00:00] REFUS avant démarrage : v1.2.3 est installé dans green, qui n'a PAS démarré — prod reste servie par blue, rien n'a basculé
+### erreurs
+migrations : REFUS — OTO_MCP_APP_ROLE est posée dans /opt/oto-mcp/.env mais /etc/oto-mcp/migration.env manque : personne ne jouerait le schéma
+### état final
+--- /etc/caddy/Caddyfile
+# Caddyfile du banc
+--- /etc/caddy/upstream-oto-prod.conf
+# amont d'avant la bascule
+--- /etc/oto-mcp/active-prod
+blue
+--- /opt/oto-mcp-blue/deploy/lanceur_secrets.py
+# lanceur du tag
+--- /opt/oto-mcp-blue/deploy/oto-journal-archive.service
+# oto-journal-archive.service de la couleur blue
+--- /opt/oto-mcp-blue/deploy/oto-journal-archive.timer
+# oto-journal-archive.timer de la couleur blue
+--- /opt/oto-mcp-blue/deploy/oto-mcp-maintenance.service
+# oto-mcp-maintenance.service de la couleur blue
+--- /opt/oto-mcp-blue/deploy/oto-mcp-maintenance.timer
+# oto-mcp-maintenance.timer de la couleur blue
+--- /opt/oto-mcp-blue/pyproject.toml
+dependencies = [
+    "oto-core[anonymize] @ git+https://github.com/otomata-tech/oto-core.git@v9.9.9",
+]
+--- /opt/oto-mcp-blue/scripts/installer_bac_a_sable.py
+# installateur du tag
+--- /opt/oto-mcp-green/.oto-deploy.json
+{"ref": "v1.2.3", "commit": "0123456789abcdef0123456789abcdef01234567", "deployed_at": "2026-09-29T12:00:00+02:00"}
+--- /opt/oto-mcp-green/deploy/lanceur_secrets.py
+# lanceur du tag
+--- /opt/oto-mcp-green/deploy/oto-journal-archive.service
+# oto-journal-archive.service de la couleur green
+--- /opt/oto-mcp-green/deploy/oto-journal-archive.timer
+# oto-journal-archive.timer de la couleur green
+--- /opt/oto-mcp-green/deploy/oto-mcp-maintenance.service
+# oto-mcp-maintenance.service de la couleur green
+--- /opt/oto-mcp-green/deploy/oto-mcp-maintenance.timer
+# oto-mcp-maintenance.timer de la couleur green
+--- /opt/oto-mcp-green/pyproject.toml
+dependencies = [
+    "oto-core[anonymize] @ git+https://github.com/otomata-tech/oto-core.git@v9.9.9",
+]
+--- /opt/oto-mcp-green/scripts/installer_bac_a_sable.py
+# installateur du tag
+--- /opt/oto-mcp/.env
+OTO_MCP_APP_ROLE=oto_app
+--- /run/lock/oto-platform-memoire.lock
+--- /var/lock/oto-mcp-bluegreen-prod.lock

@@ -69,9 +69,10 @@
 # Garde FACULTATIVE, une fonction et non une variable : `bg_garde_avant_demarrage <arbre>`.
 # Si le wrapper la définit, `bg_run` l'appelle après l'installation du tag dans la couleur
 # inactive et AVANT son démarrage ; un code non nul arrête tout — la couleur n'a pas
-# démarré, rien n'a basculé. Nos wrappers n'en définissent pas (leurs gestes sont figés par
-# tests/deploy/gestes_bleu_vert/) ; deploy/cible/deployer.sh y amène la base du rôle à la
-# tête des migrations du tag, ou refuse (oto-backend#1163, #1195).
+# démarré, rien n'a basculé. deploy/oto-backend.sh y joue le schéma du tag sous le
+# propriétaire quand le rôle applicatif est déclaré, et ne fait rien sinon (gestes figés par
+# tests/deploy/gestes_bleu_vert/, docs/role-applicatif.md) ; deploy/cible/deployer.sh y
+# amène la base du rôle à la tête des migrations du tag, ou refuse (oto-backend#1163, #1195).
 # Son pendant pour `--rollback` : `bg_garde_avant_retour <arbre>`, appelée AVANT de
 # redémarrer la couleur précédente ; même contrat (deploy/cible/deployer.sh y vérifie que
 # la base est à la tête que connaît ce code, #1195).

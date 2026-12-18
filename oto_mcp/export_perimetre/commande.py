@@ -43,7 +43,7 @@ import sys
 import psycopg
 from psycopg.rows import dict_row
 
-from .. import media_store
+from .. import media_store, role_applicatif
 from ..crypto import parse_key
 from ..db._conn import _database_url
 from .comptes import ComptesHorsRegle
@@ -58,7 +58,8 @@ from .rechiffrement import RechiffrementImpossible
 
 REFUS = (ClassementIncomplet, PerimetreRefuse, ComptesHorsRegle, SecretsChiffres,
          ReferencesHorsPerimetre, RechiffrementImpossible, ObjetsRefuses, ImportRefuse,
-         JournalNonDetachable, TrancheRefusee, NaissanceRefusee, FileExistsError)
+         JournalNonDetachable, TrancheRefusee, NaissanceRefusee, FileExistsError,
+         role_applicatif.RegimeIncoherent)
 
 
 def _stockage() -> StockageS3:
@@ -131,6 +132,10 @@ def _jouer(conn, args) -> dict:
 def main(argv: list[str] | None = None) -> int:
     try:
         args = _analyseur().parse_args(argv)
+        if args.geste == "naitre":
+            # Faire naître un schéma est l'étape des migrations : sous le propriétaire
+            # quand le rôle applicatif est déclaré (docs/role-applicatif.md).
+            role_applicatif.prendre_l_url_des_migrations()
         with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
             resume = _jouer(conn, args)
     except REFUS as refus:

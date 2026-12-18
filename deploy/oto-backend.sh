@@ -68,6 +68,38 @@ BG_PYTHON=/opt/oto-mcp-python/cpython-3.12.14-linux-x86_64-gnu/bin/python3.12
 
 . /opt/deploy/oto-mcp-bluegreen.sh
 
+# L'étape des migrations (règle « Migrations » du socle, docs/role-applicatif.md) : quand
+# le rôle applicatif est déclaré, le démarrage ne joue plus le schéma ; la livraison le
+# joue ICI, dans l'arbre du tag installé, AVANT de démarrer la couleur, sous le
+# propriétaire dont l'URL n'est que dans MIGRATION_ENV (root 600). Sans MIGRATION_ENV ni
+# OTO_MCP_APP_ROLE : le régime d'avant, rien n'est joué ici, le démarrage s'en charge.
+# Un régime à moitié posé refuse : la couleur ne démarre pas, rien ne bascule.
+SERVICE_ENV=/opt/oto-mcp/.env
+MIGRATION_ENV=/etc/oto-mcp/migration.env
+bg_garde_avant_demarrage() {
+  local arbre=$1 role_service=0
+  [ -f "$SERVICE_ENV" ] && grep -q '^OTO_MCP_APP_ROLE=..*' "$SERVICE_ENV" && role_service=1
+  if [ -f "$SERVICE_ENV" ] && grep -q '^OTO_MCP_MIGRATION_DATABASE_URL=' "$SERVICE_ENV"; then
+    echo "migrations : REFUS — OTO_MCP_MIGRATION_DATABASE_URL est dans $SERVICE_ENV, l'environnement du service" >&2
+    return 1
+  fi
+  if [ ! -f "$MIGRATION_ENV" ]; then
+    [ "$role_service" = 0 ] && return 0
+    echo "migrations : REFUS — OTO_MCP_APP_ROLE est posée dans $SERVICE_ENV mais $MIGRATION_ENV manque : personne ne jouerait le schéma" >&2
+    return 1
+  fi
+  if [ "$role_service" = 0 ] || ! grep -q '^OTO_MCP_APP_ROLE=..*' "$MIGRATION_ENV" \
+     || ! grep -q '^OTO_MCP_MIGRATION_DATABASE_URL=..*' "$MIGRATION_ENV"; then
+    echo "migrations : REFUS — régime incohérent : OTO_MCP_APP_ROLE doit être posée dans $SERVICE_ENV ET $MIGRATION_ENV, qui porte aussi OTO_MCP_MIGRATION_DATABASE_URL" >&2
+    return 1
+  fi
+  echo "migrations : schéma du tag joué sous le propriétaire (oto-mcp base preparer)"
+  systemd-run --pipe --wait --quiet --collect -p "WorkingDirectory=$arbre" \
+    -p "EnvironmentFile=$SERVICE_ENV" -p EnvironmentFile=/etc/oto-mcp/lanceur-prod.env \
+    -p "EnvironmentFile=$MIGRATION_ENV" -p LoadCredential=scw:/etc/oto-mcp/scw.key \
+    "$arbre/.venv/bin/python" "$arbre/deploy/lanceur_secrets.py" base preparer
+}
+
 # Timer de maintenance (ADR 0065 lot 0, oto-backend#533) : il vit au niveau de
 # l'HÔTE, pas de la couleur — donc UNE fois par déploiement, APRÈS la bascule, et
 # jamais dans le démarrage d'une couleur (sinon les deux couleurs se disputeraient

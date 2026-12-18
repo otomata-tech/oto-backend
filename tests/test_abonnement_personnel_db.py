@@ -68,8 +68,11 @@ def _ouvert_ici(org, sub, famille):
                      (org, f"Org {org}"))
         conn.execute("INSERT INTO org_members (org_id, sub) VALUES (%s, %s) "
                      "ON CONFLICT DO NOTHING", (org, sub))
-        conn.execute("INSERT INTO user_model_subscription_orgs (sub, famille, org_id) "
-                     "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", (sub, famille, org))
+        conn.execute("INSERT INTO user_model_subscription_orgs "
+                     "(sub, famille, org_id, subscription_id) "
+                     "SELECT ab.sub, ab.famille, %s, ab.id FROM user_model_subscriptions ab "
+                     "WHERE ab.sub = %s AND ab.famille = %s ON CONFLICT DO NOTHING",
+                     (org, sub, famille))
 
 
 def _travail(org, sub, famille=_FAMILLE):
@@ -88,7 +91,11 @@ def _claim(org, worker="w-abonnement"):
 
 def test_un_seul_travail_a_la_fois_par_personne(live):
     from oto_mcp import db
+    from oto_mcp.db import user_subscriptions as US
     a, b = _personne("abo-a"), _personne("abo-b")
+    for p in (a, b):
+        US.upsert_sandbox(p, _FAMILLE, f"sandbox-{p}")
+        US.marquer_statut(p, _FAMILLE, US.CONNECTE, ok=True)
     premier, second = _travail(9401, a), _travail(9401, a)
     de_b = _travail(9401, b)
 
@@ -206,7 +213,10 @@ def test_une_pause_ANCIENNE_du_COMPTE_est_sondee_meme_de_fenetre_connue(
 def test_deux_workers_SIMULTANES_ne_prennent_pas_deux_travaux_d_une_personne(live):
     """La sérialisation tient-elle sous concurrence réelle ? `NOT EXISTS` lit un
     instantané : deux transactions parallèles ne voient pas la prise de l'autre."""
+    from oto_mcp.db import user_subscriptions as US
     e = _personne("abo-e")
+    US.upsert_sandbox(e, _FAMILLE, "sandbox-e")
+    US.marquer_statut(e, _FAMILLE, US.CONNECTE, ok=True)
     for _ in range(6):
         _travail(9404, e)
     pris, barriere = [], threading.Barrier(3)
@@ -240,7 +250,8 @@ def test_la_boucle_entiere_un_rapport_met_en_attente_et_la_file_SAUTE(live):
     db.complete_job(premier, "w-abonnement", ok=True)
     conclu = db.porteur_et_famille(premier)
     assert conclu == {"sub": f, "org_id": 9405, "model_family": _FAMILLE,
-                      "abonnement": f, "pool": False}, (
+                      "abonnement": f, "pool": False,
+                      "abonnement_id": US.get_subscription(f, _FAMILLE)["id"]}, (
         "de quoi adresser le rapport à l'abonnement qui a servi — en mode personnel, "
         "celui du demandeur — et lire le plafond de SON org")
     with _connect() as conn:
@@ -378,7 +389,10 @@ def test_une_prise_rendue_a_la_file_ne_coute_AUCUNE_tentative(live):
     pas arrêté — et trois de ces courses ne doivent pas le tuer."""
     from oto_mcp import db
     from oto_mcp.db._conn import _connect
+    from oto_mcp.db import user_subscriptions as US
     i = _personne("abo-i")
+    US.upsert_sandbox(i, _FAMILLE, "sandbox-i")
+    US.marquer_statut(i, _FAMILLE, US.CONNECTE, ok=True)
     travail = _travail(9412, i)
     assert _claim(9412)["id"] == travail
     assert db.rendre_a_la_file(travail, "w-abonnement", "en attente de reconnexion")
@@ -444,8 +458,24 @@ def test_la_reprise_garde_l_abonnement_LA_OU_IL_SERT(live):
                          "ON CONFLICT DO NOTHING", (org, p))
         conn.execute("INSERT INTO runner_triggers (org_id, sub, procedure, tools, cron, tz, model) "
                      "VALUES (9491, %s, 'p', '[]', '0 8 * * 1', 'Europe/Paris', 'sub:sonnet')", (p,))
-        conn.execute("INSERT INTO user_model_subscription_loans (sub, famille, org_id) "
-                     "VALUES (%s, %s, 9492)", (p, _FAMILLE))
+        conn.execute("INSERT INTO user_model_subscription_loans (sub, famille, org_id, "
+                     "subscription_id) SELECT %s, %s, 9492, id FROM user_model_subscriptions "
+                     "WHERE sub = %s", (p, _FAMILLE, p))
+        # La reprise de 0046 écrit sans `subscription_id`, comme le code d'avant les
+        # comptes : le déclencheur de la révision `20261218_1000_abo_comptes` le pose.
+        conn.execute("""CREATE FUNCTION oto_compte_d_abonnement() RETURNS trigger
+                        LANGUAGE plpgsql AS $$
+                        BEGIN
+                            SELECT MIN(ab.id) INTO NEW.subscription_id
+                              FROM user_model_subscriptions ab
+                             WHERE ab.sub = NEW.sub AND ab.famille = NEW.famille;
+                            RETURN NEW;
+                        END $$""")
+        conn.execute("CREATE TRIGGER trg_orgs_compte BEFORE INSERT ON "
+                     "user_model_subscription_orgs FOR EACH ROW "
+                     "EXECUTE FUNCTION oto_compte_d_abonnement()")
         conn.execute(rev._REPRISE)
+        conn.execute("DROP TRIGGER trg_orgs_compte ON user_model_subscription_orgs")
+        conn.execute("DROP FUNCTION oto_compte_d_abonnement()")
 
     assert US.orgs_servies(p, _FAMILLE) == [9491, 9492], "9493 : rien n'y sert, rien d'ouvert"

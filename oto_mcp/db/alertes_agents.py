@@ -158,8 +158,22 @@ def agents_sans_forfait(attente_min: int = ATTENTE_FORFAIT_MIN) -> list[dict[str
                            ab.last_ok_at, COUNT(*)::int AS travaux,
                            MIN(rj.created_at) AS depuis
                       FROM runner_jobs rj
-                      JOIN user_model_subscriptions ab
-                        ON ab.sub = rj.sub AND ab.famille = rj.payload->>'model_family'
+                      -- Le compte qui fait attendre (18/12/2026, plusieurs comptes par
+                      -- personne) : à reconnecter ou déconnecté, et AUCUN autre compte
+                      -- de la personne connecté ou au plafond — sinon il sert, ou
+                      -- servira à l'échéance : rien à annoncer.
+                      JOIN LATERAL (
+                            SELECT a.statut, a.last_ok_at, a.updated_at
+                              FROM user_model_subscriptions a
+                             WHERE a.sub = rj.sub
+                               AND a.famille = rj.payload->>'model_family'
+                               AND a.statut IN ('needs_login', 'disconnected')
+                               AND NOT EXISTS (
+                                     SELECT 1 FROM user_model_subscriptions sert
+                                      WHERE sert.sub = a.sub AND sert.famille = a.famille
+                                        AND sert.statut IN ('connected', 'paused_limit'))
+                             ORDER BY a.updated_at DESC, a.id
+                             LIMIT 1) ab ON TRUE
                      WHERE rj.org_id = t.org_id
                        -- Le travail porte l'identité du TITULAIRE : un `run_now` lancé
                        -- par un autre membre attend SON forfait, pas celui de l'agent.

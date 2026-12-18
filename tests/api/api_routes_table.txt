@@ -506,6 +506,10 @@ DELETE /api/me/model-subscriptions/{family} -> _handler
 OPTIONS /api/me/model-subscriptions/{family} -> options_handler
 PATCH /api/me/model-subscriptions/{family} -> _handler
 OPTIONS /api/me/model-subscriptions/{family} -> options_handler
+DELETE /api/me/model-subscriptions/{family}/{subscription_id} -> _handler
+OPTIONS /api/me/model-subscriptions/{family}/{subscription_id} -> options_handler
+PATCH /api/me/model-subscriptions/{family}/{subscription_id} -> _handler
+OPTIONS /api/me/model-subscriptions/{family}/{subscription_id} -> options_handler
 POST /api/me/model-subscriptions/{family}/login -> _handler
 OPTIONS /api/me/model-subscriptions/{family}/login -> options_handler
 PUT /api/me/model-subscriptions/{family}/login/code -> _handler

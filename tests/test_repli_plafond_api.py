@@ -99,8 +99,11 @@ def _ouvrir(sub, org, famille=_F):
     """L'abonnement personnel de `sub` OUVERT dans `org` (08/10/2026)."""
     from oto_mcp.db._conn import _connect
     with _connect() as conn:
-        conn.execute("INSERT INTO user_model_subscription_orgs (sub, famille, org_id) "
-                     "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", (sub, famille, org))
+        conn.execute("INSERT INTO user_model_subscription_orgs "
+                     "(sub, famille, org_id, subscription_id) "
+                     "SELECT ab.sub, ab.famille, %s, ab.id FROM user_model_subscriptions ab "
+                     "WHERE ab.sub = %s AND ab.famille = %s ON CONFLICT DO NOTHING",
+                     (org, sub, famille))
 
 
 def _travail(org, sub, model="sub:sonnet", famille=_F, ouvert=True):

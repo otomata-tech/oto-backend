@@ -529,7 +529,7 @@ CREATE TABLE IF NOT EXISTS runner_platform_depots (
 );
 
 -- L'ABONNEMENT d'une personne à un fournisseur de modèles (OTO-130) : son bac à
--- sable, et ce qu'on sait de son état. Une LIGNE PAR PERSONNE, jamais par org :
+-- sable, et ce qu'on sait de son état. Des lignes PAR PERSONNE, jamais par org :
 -- un abonnement Claude appartient à qui l'a payé, et la plateforme ne le partage
 -- à personne (un agent d'org ne tourne pas sur l'abonnement d'un membre).
 --
@@ -544,7 +544,15 @@ CREATE TABLE IF NOT EXISTS runner_platform_depots (
 -- ⚠️ Ni l'adresse e-mail ni l'org Anthropic de la personne : `claude auth status`
 -- les rend, on n'en garde RIEN. Le palier (`plan`) sert l'écran ; la méthode de
 -- connexion (`method`) dit si c'est bien un abonnement et pas une clé d'API.
+--
+-- Plusieurs COMPTES par personne et par famille (18/12/2026, dix au plus) : une ligne
+-- par compte, identifiée par `id` — `(sub, famille)` n'est PAS unique. Chaque compte a
+-- son bac à sable, son état, son plafond, ses prêts et ses orgs. Sur une base
+-- existante : révisions `20261218_1000_abo_comptes` puis `20261218_1005_abo_comptes_pk`.
 CREATE TABLE IF NOT EXISTS user_model_subscriptions (
+    -- L'identifiant du COMPTE : ce que la réservation écrit dans la charge
+    -- (`_plateforme.abonnement_id`), ce que les prêts et les ouvertures désignent.
+    id BIGSERIAL,
     -- ⚠️ Sans `REFERENCES users` : la réservation (`claim_next_job`) lit cette table, donc
     -- elle vit dans le fragment `runs`, que des bancs jouent seul sur une base vierge —
     -- et ce fragment ne porte aucune FK vers l'extérieur (`runner_jobs.sub` non plus).
@@ -585,8 +593,19 @@ CREATE TABLE IF NOT EXISTS user_model_subscriptions (
     -- `20261022_2112_forfait_fenetre` ou le démarrage
     -- (`user_subscriptions.DDL_COLONNE_FENETRE`, même forme).
     limit_fenetre TEXT,
-    PRIMARY KEY (sub, famille)
+    -- Le nom que la personne donne au compte (l'adresse qu'elle a tapée pour se
+    -- connecter, ou un nom posé par `PATCH`). Jamais lu chez le fournisseur.
+    label TEXT,
+    -- La dernière fois que ce compte a SERVI un travail de son titulaire (voie
+    -- personnelle) : la réservation prend le compte servi le MOINS récemment. NULL =
+    -- jamais servi, pris en premier.
+    servi_at TIMESTAMPTZ,
+    -- ⚠️ Nommée : la révision `20261218_1005` retire `user_model_subscriptions_pkey`
+    -- (l'ancienne clé `(sub, famille)`), et viserait sinon celle-ci sur une base neuve.
+    CONSTRAINT user_model_subscriptions_compte_pkey PRIMARY KEY (id)
 );
+CREATE INDEX IF NOT EXISTS idx_user_model_subscriptions_sub
+    ON user_model_subscriptions (sub, famille);
 """
 
 # le plafond de consommation des abonnements, réglé par l'org
@@ -650,19 +669,28 @@ CREATE TABLE IF NOT EXISTS org_model_subscription_modes (
 -- (`migrate_sub`) repointe les deux tables chacune de son côté, et la cascade d'une
 -- FK composite effacerait le prêt au dédoublonnage de l'abonnement. `oublier` (le
 -- sandbox effacé) retire les prêts dans la même transaction.
+--
+-- Un prêt est celui d'un COMPTE (`subscription_id`, 18/12/2026) : une personne qui a
+-- deux comptes d'une famille prête l'un, l'autre ou les deux. `sub`/`famille` restent,
+-- recopiés du compte : la fusion les repointe, et l'appartenance à l'org se lit sur `sub`.
 CREATE TABLE IF NOT EXISTS user_model_subscription_loans (
     sub TEXT NOT NULL,
     famille TEXT NOT NULL,
     org_id BIGINT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     -- La dernière fois que ce prêt a SERVI un travail du pool (posée à la réservation,
-    -- sur tous les prêts de l'abonnement) : le pool prend le prêteur servi le MOINS
+    -- sur tous les prêts du compte) : le pool prend le prêteur servi le MOINS
     -- récemment. NULL = jamais servi, pris en premier.
     servi_at TIMESTAMPTZ,
-    PRIMARY KEY (sub, famille, org_id)
+    -- Le compte prêté (`user_model_subscriptions.id`).
+    subscription_id BIGINT NOT NULL,
+    CONSTRAINT user_model_subscription_loans_compte_pkey PRIMARY KEY (subscription_id, org_id)
 );
 CREATE INDEX IF NOT EXISTS idx_user_model_subscription_loans_org
     ON user_model_subscription_loans(org_id, famille);
+-- par personne : la fusion de comptes (`migrate_sub`) réécrit `sub` d'un bloc
+CREATE INDEX IF NOT EXISTS idx_user_model_subscription_loans_sub
+    ON user_model_subscription_loans(sub);
 """
 
 # le REPLI d'un abonnement épuisé vers la clé API de l'org (OTO-130, #1086)
@@ -696,7 +724,7 @@ ALTER TABLE user_model_subscriptions
 # OÙ l'abonnement personnel d'une personne peut servir (08/10/2026)
 MODEL_SUBSCRIPTION_ORGS = """
 -- Les orgs où l'abonnement PERSONNEL d'une personne sert les agents en mode
--- `personnel`. Une connexion (la session, le bac à sable) reste une par personne ;
+-- `personnel`. Une connexion (la session, le bac à sable) est celle d'un COMPTE ;
 -- ce qu'elle PEUT servir se décide par org : la personne l'ouvre org par org (le
 -- front pose `used_in` ; se connecter ne l'ouvre nulle part), une autre org ne la voit
 -- pas tant qu'elle ne l'y a pas ouverte aussi. Sans
@@ -708,13 +736,21 @@ MODEL_SUBSCRIPTION_ORGS = """
 -- même raison que les prêts : `migrate_sub` repointe chaque table de son côté, et
 -- `oublier` (`?destroy=true`, le sandbox effacé) retire ces lignes dans la même
 -- transaction ; une simple déconnexion les garde.
+--
+-- Par COMPTE (`subscription_id`, 18/12/2026), comme les prêts : chaque compte s'ouvre
+-- org par org.
 CREATE TABLE IF NOT EXISTS user_model_subscription_orgs (
     sub TEXT NOT NULL,
     famille TEXT NOT NULL,
     org_id BIGINT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (sub, famille, org_id)
+    -- Le compte ouvert ici (`user_model_subscriptions.id`).
+    subscription_id BIGINT NOT NULL,
+    CONSTRAINT user_model_subscription_orgs_compte_pkey PRIMARY KEY (subscription_id, org_id)
 );
+-- par personne : la fusion de comptes (`migrate_sub`) réécrit `sub` d'un bloc
+CREATE INDEX IF NOT EXISTS idx_user_model_subscription_orgs_sub
+    ON user_model_subscription_orgs(sub);
 """
 
 # le REPLI d'un abonnement épuisé sur la clé de PLATEFORME (19/11/2026,

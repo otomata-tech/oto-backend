@@ -1379,7 +1379,10 @@ def _trancher_le_forfait(ctx, inp: JobsInput) -> dict:
         raise AuthzDenied(404, "job_not_found", "job inconnu")
     famille = conclu.get("model_family")
     porteur = conclu.get("abonnement") or conclu.get("sub")
-    ligne = (user_subscriptions.get_subscription(porteur, famille) or {}) if porteur else {}
+    # Le COMPTE qui paie (18/12/2026) : celui que la réservation a écrit.
+    compte = conclu.get("abonnement_id")
+    ligne = ((user_subscriptions.get_subscription(porteur, famille, compte) or {})
+             if porteur else {})
     if (_reprise_future(ligne) is not None
             and user_subscriptions.propre_a_un_modele(ligne.get("limit_fenetre"))):
         logger.info("sonde du forfait (travail %s) non portée : la pause attend la fenêtre "
@@ -1387,7 +1390,7 @@ def _trancher_le_forfait(ctx, inp: JobsInput) -> dict:
                     inp.job_id, ligne.get("limit_fenetre"))
     else:
         _abonnement.noter_rapport(conclu, True, inp.result)
-        ligne = ((user_subscriptions.get_subscription(porteur, famille) or {})
+        ligne = ((user_subscriptions.get_subscription(porteur, famille, compte) or {})
                  if porteur else {})
     statut = ligne.get("statut")
     reprise = _reprise_future(ligne)
@@ -1420,7 +1423,11 @@ def _avec_abonnement(job: dict, famille: str, appelant: str) -> dict:
     # L'abonnement qui PAIE : celui que la réservation a choisi — le demandeur en
     # mode personnel, un prêteur du pool sinon (`db.porteur_du_forfait`).
     porteur = db.porteur_du_forfait(job)
-    ligne = (user_subscriptions.get_subscription(porteur, famille) or {}) if porteur else {}
+    # Et le COMPTE de ce porteur qu'elle a choisi (`_plateforme.abonnement_id`,
+    # 18/12/2026) — le plus ancien pour un travail pris avant la clé.
+    ligne = ((user_subscriptions.get_subscription(porteur, famille,
+                                                  db.compte_du_forfait(job)) or {})
+             if porteur else {})
     # La voie que la RÉSERVATION a prise (`_plateforme.pool`), jamais recalculée : le
     # pool complète, et la voie se décide par travail (`sql_par_le_pool`).
     pool = db.par_le_pool(job)

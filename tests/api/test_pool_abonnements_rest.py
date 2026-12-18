@@ -17,6 +17,13 @@ _F = "claude_subscription"
 _ME = "/api/me/model-subscriptions"
 
 
+def _sans_id(preteurs: list) -> list:
+    """Les prêteurs sans leur `subscription_id` (un compte, 18/12/2026), qui est un
+    entier : ces bancs jugent qui prête et dans quel état."""
+    assert all(isinstance(p.get("subscription_id"), int) for p in preteurs)
+    return [{k: v for k, v in p.items() if k != "subscription_id"} for p in preteurs]
+
+
 class _Claims:
     def __init__(self, sub: str):
         self.claims = {"sub": sub, "email": f"{sub}@pool.invalid", "name": sub}
@@ -138,16 +145,16 @@ def test_la_lecture_dit_QUI_prete_et_dans_quel_etat(client, org, abonne, option)
 
     lu = client.get(o["route"], headers=_h(o["admin"])).json()
     # l'org_admin lit le plafond effectif de chaque prêteur (un réglage, pas l'usage)
-    assert lu["lenders"] == [{"sub": o["membre"], "usable_now": True,
+    assert _sans_id(lu["lenders"]) == [{"sub": o["membre"], "usable_now": True,
                               "limit_pct": lu["limit_pct"]}]
     assert lu["pool_size"] == 1
     # un membre ne lit que qui prête et s'il est utilisable — jamais le plafond d'autrui
-    assert client.get(o["route"], headers=_h(o["membre"])).json()["lenders"] == \
+    assert _sans_id(client.get(o["route"], headers=_h(o["membre"])).json()["lenders"]) == \
         [{"sub": o["membre"], "usable_now": True}]
 
     US.marquer_statut(o["membre"], _F, US.DECONNECTE)
     lu = client.get(o["route"], headers=_h(o["membre"])).json()
-    assert lu["lenders"] == [{"sub": o["membre"], "usable_now": False}], \
+    assert _sans_id(lu["lenders"]) == [{"sub": o["membre"], "usable_now": False}], \
         "un prêteur inutilisable reste une ligne, sans dire pourquoi"
     assert lu["pool_size"] == 0, "pool_size = le compte des utilisables"
 
@@ -191,14 +198,14 @@ def test_au_plafond_l_echeance_decide_sans_etre_servie(client, org, abonne, opti
         demain = datetime.now(timezone.utc) + timedelta(days=1)
         US.marquer_statut(o["membre"], _F, US.PLAFOND, limit_reset_at=demain)
         lu = client.get(o["route"], headers=_h(o["membre"])).json()
-        assert lu["lenders"] == [{"sub": o["membre"], "usable_now": False}]
+        assert _sans_id(lu["lenders"]) == [{"sub": o["membre"], "usable_now": False}]
         assert lu["pool_size"] == 0
         assert str(demain.year) not in str(lu["lenders"]), "l'échéance ne sort pas"
 
         hier = datetime.now(timezone.utc) - timedelta(hours=1)
         US.marquer_statut(o["membre"], _F, US.PLAFOND, limit_reset_at=hier)
         lu = client.get(o["route"], headers=_h(o["membre"])).json()
-        assert lu["lenders"] == [{"sub": o["membre"], "usable_now": True}]
+        assert _sans_id(lu["lenders"]) == [{"sub": o["membre"], "usable_now": True}]
         assert lu["pool_size"] == 1
     finally:
         client.patch(f"{_ME}/{_F}", json={"lent_to": []}, headers=_h(o["membre"]))

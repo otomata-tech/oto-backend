@@ -48,7 +48,7 @@ def _monde(monkeypatch):
     monkeypatch.setattr(RJ.db, "tenu_par", lambda job_id, sub: etat["tenu"])
     monkeypatch.setattr(RJ._abonnement, "noter_rapport", _noter)
     monkeypatch.setattr(RJ.user_subscriptions, "get_subscription",
-                        lambda sub, famille: etat["ligne"])
+                        lambda sub, famille, compte_id=None: etat["ligne"])
     monkeypatch.setattr(RJ.db, "rendre_a_la_file",
                         lambda job_id, sub, raison, delai_s=60:
                         etat["rendus"].append((job_id, sub, delai_s, raison)) or True)
@@ -195,7 +195,7 @@ def _remise(monkeypatch):
     etat = {"ligne": {"statut": US.CONNECTE, "sandbox_id": "sb"}}
     monkeypatch.setattr(RJ.db, "porteur_du_forfait", lambda job: "demandeur")
     monkeypatch.setattr(RJ.user_subscriptions, "get_subscription",
-                        lambda sub, famille: etat["ligne"])
+                        lambda sub, famille, compte_id=None: etat["ligne"])
     return etat
 
 

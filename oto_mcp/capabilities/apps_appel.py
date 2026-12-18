@@ -188,7 +188,7 @@ READ_TIMEOUT = "read_timeout"
 
 Action = Literal["read_rows", "read_aggregate", "write_cell", "add_row",
                  "start_agent", "agent_runs", "run_result", "upload_file", "list_files",
-                 "file_url", "batch"]
+                 "file_url", "viewer", "batch"]
 
 
 class AppCallInput(BaseModel):
@@ -429,7 +429,8 @@ def _au_role(sub: str, app: dict, as_role: Optional[str]) -> dict:
     lignes = ({} if choix["editeur"] else apps_roles.lignes_du_lecteur(
         manifest, role, choix["portees"], lambda: _email_verifie(sub)))
     return {**app, "manifest": apps_roles.resserrer(manifest, role), "app_role": role,
-            "row_scope": lignes, "partages_retenus": choix["partages"]}
+            "row_scope": lignes, "partages_retenus": choix["partages"],
+            "manifeste_complet": manifest, "essai_de_role": as_role is not None}
 
 
 def _email_verifie(sub: str) -> Optional[str]:
@@ -442,6 +443,35 @@ def _email_verifie(sub: str) -> Optional[str]:
         return None
     e = (db.emails_by_subs([sub]) or {}).get(sub)
     return e.strip() if isinstance(e, str) and "@" in e else None
+
+
+def _lecteur(sub: str, app: dict) -> dict:
+    """QUI ouvre l'app (`oto.me()`, manifeste `viewer: true`) — pour l'AFFICHER, jamais
+    pour décider : le périmètre de lignes et le rôle se jugent ici, côté serveur, quoi
+    que la page en fasse.
+
+    - `email` : l'adresse que `$email` compare (`_email_verifie`) — None quand elle
+      n'est pas vérifiée, et la page reçoit alors exactement les lignes de None.
+    - `name` : le nom de l'annuaire (`users.name`), None s'il n'y en a pas.
+    - `role`, `role_label` : le rôle d'app tenu (None sans rôle) ; `editor` : il peut
+      modifier l'app (il voit tout, sans rôle) — hors « voir en tant que », où il est
+      le rôle essayé.
+    Toujours le LECTEUR : une app qui prête l'accès de quelqu'un (`op=act_as`) ne dit
+    jamais qui prête. Rien de l'org, de ses membres ni des partages : un lecteur
+    extérieur (app partagée par adresse) n'apprend que lui-même."""
+    from . import apps_roles
+
+    if not app["manifest"].get("viewer"):
+        raise _refus(403, "viewer_not_allowed",
+                     "This app doesn't read who opens it: declare `viewer: true` in its manifest.")
+    acces = apps_roles.acces(app.get("manifeste_complet") or {}, app.get("app_role"))
+    u = db.get_user(sub) or {}
+    nom = u.get("name")
+    return {"email": _email_verifie(sub),
+            "name": nom.strip() if isinstance(nom, str) and nom.strip() else None,
+            "role": acces["role"], "role_label": acces["role_label"],
+            "editor": (not app.get("essai_de_role")
+                       and ownership.can_access(sub, APP_RTYPE, str(app["id"]), "write"))}
 
 
 def _perimetre(app: dict, ns: str):
@@ -1549,6 +1579,9 @@ def _appel_de(ctx: ResolvedCtx, inp: AppCallInput, app: dict) -> dict:
             raise _refus(503, "file_unavailable", f"The file can't be fetched right now: {e}") from None
         return {"url": url, "name": f["name"], "media_type": f["media_type"],
                 "expires_in": FILE_URL_TTL}
+
+    if inp.action == "viewer":
+        return {"viewer": _lecteur(ctx.sub, app)}
 
     if inp.action == "agent_runs":
         org = org_de_l_app(app)

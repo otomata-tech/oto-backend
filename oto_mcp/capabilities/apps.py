@@ -1614,6 +1614,8 @@ def description_app(liens: bool) -> str:
             "download(fileId) (opens the viewer's own file) / "
             "runAgent(agent, {input, files: [ids]}) → {jobId} — the run gets each file's "
             "text and reads it in full with op=read_file / job(jobId) / runs(agent) / "
+            "me() → {email, name, role, roleLabel, editor}: who opens the app (manifest "
+            "`viewer: true`; display only, rows and roles stay judged by the server) / "
             "go(route)"
             + (_PONT_LIENS_EXTERIEURS if liens else ".") + " "
             "A click in the app does NOT approve anything: every set, add, "

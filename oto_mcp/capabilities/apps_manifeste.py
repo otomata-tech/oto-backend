@@ -132,6 +132,13 @@ def forme(raw: Any) -> tuple[dict, list[str]]:
         "agents": agents,
         "files": raw.get("files") is True,
     }
+    # `viewer: true` : la page peut lire QUI l'ouvre (`oto.me()`, action `viewer` de
+    # `apps_appel`) — son adresse vérifiée, son nom, son rôle. Absent = rien.
+    if raw.get("viewer") is not None:
+        if not isinstance(raw["viewer"], bool):
+            problems.append("`viewer` must be true or false.")
+        elif raw["viewer"]:
+            clean["viewer"] = True
     # Le mode strict des sections (`apps_sections.strict`) : seul un `false` explicite
     # l'éteint ; absent, il suit les rôles.
     if raw.get("strict_sections") is not None:

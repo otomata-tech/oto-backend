@@ -416,8 +416,8 @@ qui contient le champ du périmètre, ou aucune.
 Une app ouverte ne parle qu'à `POST /api/me/apps/{app_id}/call` (face REST seule, pas
 d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
 `read_rows`, `read_aggregate` (lire), `write_cell`, `add_row`, `start_agent`,
-`upload_file` (gestes, avec consentement), `list_files`, `agent_runs`, `run_result` —
-et `batch`, un lot de lectures (plus bas).
+`upload_file` (gestes, avec consentement), `list_files`, `agent_runs`, `run_result`,
+`viewer` (qui ouvre l'app, plus bas) — et `batch`, un lot de lectures (plus bas).
 
 - **Droits d'une app = droits de son auteur ∩ droits de son lecteur.** L'auteur est
   `updated_by` ; il est jugé par l'ownership SEUL (numéro du tableau), jamais par sa
@@ -810,6 +810,28 @@ Une équipe dépose un PDF, un tableur, un document Word dans une app, et un age
   `20261030_1300_app_files`, `20261030_1400_app_files_origin`) — la ligne reste, sans
   app, invisible, et la purge suivante retire son objet puis la ligne sans attendre les
   30 jours. Même famille que `copilot/pieces.py` : à converger.
+
+### Qui ouvre l'app (`viewer: true`, `oto.me()`)
+
+Une app qui l'a déclaré (`viewer: true` au manifeste, absent = refus 403
+`viewer_not_allowed`) lit **qui l'ouvre** : action `viewer` →
+`{viewer: {email, name, role, role_label, editor}}`, une lecture (pas de consentement,
+pas dans un `batch`). Côté page : `oto.me()`.
+
+- **Pour afficher, jamais pour décider.** Le rôle, les sections et le périmètre de lignes
+  restent jugés ici, à chaque appel ; une page qui ment sur `me()` ne voit rien de plus.
+- `email` = l'adresse que `$email` compare (`_email_verifie`) : vérifiée par le jeton de
+  CETTE requête, sinon `None` — ce que la page affiche est ce que le périmètre applique.
+  `name` = le nom de l'annuaire (`users.name`), `None` s'il manque.
+- `role`, `role_label` = le rôle d'app tenu (`None` sans rôles) ; `editor: true` = il peut
+  modifier l'app (il voit tout, sans rôle). « Voir en tant que » (`as_role`) : le rôle
+  essayé, `editor: false`, l'adresse de l'éditeur.
+- **Toujours le lecteur** : une app qui prête l'accès de quelqu'un (`op=act_as`) ne dit
+  jamais qui prête. Rien de l'org, de ses membres ni des partages : un lecteur extérieur
+  (app partagée par adresse) n'apprend que lui-même.
+- La forme sert un adaptateur « auth » côté page (par ex. `auth.getUser()` d'un client
+  Supabase réécrit sur le pont) : l'identifiant stable y est l'`email` ; le `sub` n'est
+  pas servi.
 
 ### Ce que le cadre isolé laisse sortir
 

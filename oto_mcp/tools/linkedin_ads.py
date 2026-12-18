@@ -4,10 +4,13 @@ Credential = the PERSON's LinkedIn sign-in (3-legged OAuth, scopes `r_ads` +
 `r_ads_reporting`, never `rw_ads`), acquired and renewed by `auth/linkedin_ads.py`.
 Wraps the lib's `oto.tools.linkedin_ads.LinkedInAdsClient`, one op per client method.
 
-The connector is read-only, so it serves ONE tool, `linkedin_ads` (LECTURE), the read
-verb in `op` — no `linkedin_ads_act` (`tests/test_convention_act.py`). Read-only holds
-at three levels: the scopes of the token, a client that only issues GETs, and this
-tool that has no op that writes.
+`linkedin_ads` (LECTURE) carries every READ, the verb in `op`; the Matched Audiences
+writes are `linkedin_ads_act` (`tools/linkedin_ads_act.py`, `tests/test_convention_act
+.py`). Read-only holds at three levels here: the scopes of the token at the default
+`read` access level, a client that only issues GETs, and this tool that has no op that
+writes. Its two audience reads (`list_audiences`, `audience_status`) need the `full`
+access level and a grant that carries `rw_dmp_segments` (checked on the row before
+calling: `auth.require_audiences`).
 
 **Not over-querying.** The LinkedIn application is the PLATFORM's: its daily call
 limits and adAnalytics' 45 million metric values per 5 minutes are shared by every
@@ -63,8 +66,20 @@ _ARGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "analytics": (("pivots", "start"), ("end", "time_granularity", "account_ids",
                                         "campaign_group_ids", "campaign_ids",
                                         "fields")),
+    "list_audiences": (("account_id",), _PAGE),
+    "audience_status": (("segment_id",), ()),
 }
 _OPS = tuple(_ARGS)
+#: Ops that read Matched Audiences (scope `rw_dmp_segments`, level `full`).
+_AUDIENCE_OPS = ("list_audiences", "audience_status")
+#: DMP segments per page (LinkedIn: Rest.li offset paging).
+_AUDIENCE_PAGE_MAX = 100
+#: What every audience answer recalls — LinkedIn's own rules, not ours.
+AUDIENCE_RULES = (
+    "LinkedIn matches an audience within ~48 h (status BUILDING, then READY); a "
+    "campaign can target it once at least 300 members matched; an audience no "
+    "campaign uses for 30 days is archived. Managing audiences needs a Campaign "
+    "Manager role other than VIEWER on the account.")
 
 #: Campaign fields the default view keeps — what an audit reads; `full=True` returns
 #: the campaign as LinkedIn sends it.
@@ -221,12 +236,19 @@ def _jour(nom: str, valeur: Optional[str]) -> Optional[_dt.date]:
                    "Nothing was done.") from None
 
 
-def _upstream_message(e) -> str:
+def _upstream_message(e, audiences: bool = False) -> str:
     """A LinkedIn refusal (4xx but 401), by status, its body fenced."""
     status = e.status_code
     if status == 400:
         texte = ("LinkedIn rejected the request as invalid (400): check the ids, the "
-                 "statuses, the pivots and the metric names.")
+                 "statuses, the pivots and the metric names." if not audiences else
+                 "LinkedIn rejected the request as invalid (400): check the account and "
+                 "audience ids — and an audience an active campaign uses cannot be "
+                 "deleted.")
+    elif status == 403 and audiences:
+        texte = ("LinkedIn refused the audience call (403): the person signed in needs "
+                 "a Campaign Manager role OTHER than VIEWER on this ad account, and the "
+                 "LinkedIn application needs the Matched Audiences product.")
     elif status == 403:
         texte = ("LinkedIn refused the read (403): the person signed in has no role on "
                  "this ad account (Campaign Manager → account → Manage access; VIEWER is "
@@ -258,7 +280,7 @@ def _client() -> LinkedInAdsClient:
     return li_auth._paquet().LinkedInAdsClient(jeton)
 
 
-def _run(fn, *, analytics: bool = False):
+def _run(fn, *, analytics: bool = False, audiences: bool = False):
     from oto.tools.common.errors import UpstreamHTTPError
 
     from ..auth import linkedin_ads as li_auth
@@ -267,6 +289,8 @@ def _run(fn, *, analytics: bool = False):
     _GARDE.entrer(sub, analytics)
     for tentative in (1, 2):
         try:
+            if audiences:
+                li_auth.require_audiences(sub)
             return fn()
         except UpstreamHTTPError as e:
             if e.status_code == 401:
@@ -279,7 +303,7 @@ def _run(fn, *, analytics: bool = False):
                 li_auth.marquer_rejet(sub, message)
                 raise _bad(message)
             if 400 <= e.status_code < 500:
-                raise _bad(_upstream_message(e))
+                raise _bad(_upstream_message(e, audiences))
             raise
         except RuntimeError as e:
             # Dead or expired grant, application refused or not configured, core missing.
@@ -314,6 +338,45 @@ def _analytics(pivots, start, end, time_granularity, account_ids, campaign_group
     return res
 
 
+def _start(page_token: Optional[str]) -> Optional[int]:
+    if page_token is None:
+        return None
+    if not str(page_token).isdigit():
+        raise _bad("`page_token` of op='list_audiences' is the `next_page_token` of the "
+                   "previous page (digits). Nothing was done.")
+    return int(page_token)
+
+
+def _audiences(account_id: str, page_size: Optional[int],
+               page_token: Optional[str]) -> dict:
+    if page_size is not None and not 1 <= page_size <= _AUDIENCE_PAGE_MAX:
+        raise _bad(f"op='list_audiences' takes page_size 1 to {_AUDIENCE_PAGE_MAX}. "
+                   "Nothing was done.")
+    start = _start(page_token)
+    res = _run(lambda: _client().list_segments(account_id, start=start, count=page_size),
+               audiences=True)
+    res = res if isinstance(res, dict) else {}
+    elements = res.get("elements") or []
+    paging = res.get("paging") or {}
+    debut = paging.get("start") if isinstance(paging.get("start"), int) else (start or 0)
+    total = paging.get("total")
+    suivant = (str(debut + len(elements)) if isinstance(total, int) and elements
+               and debut + len(elements) < total else None)
+    return {"elements": elements, "next_page_token": suivant, "total": total,
+            "hint": AUDIENCE_RULES}
+
+
+def _audience_status(segment_id: str) -> dict:
+    def _deux():
+        c = _client()
+        return c.get_segment(segment_id), c.get_segment_destination(segment_id)
+
+    segment, destination = _run(_deux, audiences=True)
+    statut = (destination or {}).get("status") if isinstance(destination, dict) else None
+    return {"segment": segment, "destination": destination, "status": statut,
+            "hint": AUDIENCE_RULES}
+
+
 def register(mcp: FastMCP) -> None:
     # NO import from the core here: the connector stays mounted (and refuses, saying
     # so) while the pinned oto-core tag does not ship `oto.tools.linkedin_ads`.
@@ -342,11 +405,12 @@ def register(mcp: FastMCP) -> None:
         page_size: Optional[int] = None,
         page_token: Optional[str] = None,
         full: bool = False,
+        segment_id: Optional[str] = None,
     ) -> Any:
         """LinkedIn Ads (Campaign Manager), read-only, with the person's own LinkedIn
         sign-in: ad accounts, campaign groups, campaigns with their budget, bid and
-        targeting, ads, and performance reports. Nothing is created, edited, paused or
-        spent — the token itself cannot write.
+        targeting, ads, performance reports, and Matched Audiences. Nothing is created,
+        edited, paused or spent here — audiences are written by `linkedin_ads_act`.
 
         Start with `op="account_roles"`: the ad accounts the person holds a role on
         (VIEWER is enough), with that role. Their numeric id is the `account_id` the
@@ -374,6 +438,15 @@ def register(mcp: FastMCP) -> None:
           up to 18 metrics, default impressions, clicks, costInLocalCurrency,
           landingPageClicks, totalEngagements, externalWebsiteConversions,
           oneClickLeads, videoViews. Rows carry `pivotValues` (URNs) and `dateRange`.
+        - `list_audiences` — the Matched Audiences (DMP segments) of `account_id`, each
+          with its destination `status` and `destinationSegmentId` (the
+          urn:li:adSegment a campaign targets); `audience_status` — one audience by
+          `segment_id`: its `inputCount` (entities pushed) and LinkedIn status
+          (BUILDING, UPDATING, READY, FAILED, ARCHIVED, EXPIRED) with the matched size
+          once READY. Both need the org's `full` access level and a sign-in consented
+          at that level (otherwise: reconnect). LinkedIn matches within ~48 h,
+          campaigns need ≥ 300 matched members, an unused audience is archived after
+          30 days.
 
         Lists return `{elements, next_page_token}`: pass `page_token` for the next page,
         one page per call. Amounts are in the account currency (`costInLocalCurrency`);
@@ -385,13 +458,13 @@ def register(mcp: FastMCP) -> None:
         refusal says how long to wait. Prefer one report with several ids and a coarse
         granularity over a loop of small ones.
 
-        Not here: writes of any kind, revenue attribution, names of targeting URNs,
-        lead forms, audiences.
+        Not here: writes of any kind (audiences: `linkedin_ads_act`), revenue
+        attribution, names of targeting URNs, lead forms.
 
         Args:
             op: the read, see above.
-            account_id: every op but account_roles / list_accounts / analytics —
-                digits, from op='account_roles'.
+            account_id: every op but account_roles / list_accounts / analytics /
+                audience_status — digits, from op='account_roles'.
             campaign_group_id: get_campaign_group — digits or its URN.
             campaign_id: get_campaign — digits or its URN.
             creative_id: get_creative — digits or urn:li:sponsoredCreative:<digits>.
@@ -409,10 +482,12 @@ def register(mcp: FastMCP) -> None:
             time_granularity: analytics — ALL (default), DAILY, MONTHLY, YEARLY.
             account_ids: analytics facet — ad account ids.
             fields: analytics — metric names (camelCase, ≤ 18).
-            page_size: lists — up to 1000 (100 for creatives).
+            page_size: lists — up to 1000 (100 for creatives and audiences).
             page_token: lists — `next_page_token` of the previous page.
             full: list_campaigns / get_campaign — True returns the campaign as LinkedIn
                 sends it (whole `targetingCriteria`, audit stamps).
+            segment_id: audience_status — the audience id (digits), from
+                op='list_audiences' or `linkedin_ads_act` op='create_audience'.
         """
         _check(op, {
             "account_id": account_id, "campaign_group_id": campaign_group_id,
@@ -423,6 +498,7 @@ def register(mcp: FastMCP) -> None:
             "time_granularity": time_granularity, "account_ids": account_ids,
             "fields": fields,
             "page_size": page_size, "page_token": page_token,
+            "segment_id": segment_id,
         })
         if full and op not in _SLIM_OPS:
             raise _bad(f"op='{op}' does not take `full`: its answer already comes whole. "
@@ -455,5 +531,9 @@ def register(mcp: FastMCP) -> None:
                 page_size=page_size, page_token=page_token))
         if op == "get_creative":
             return _run(lambda: _client().get_creative(account_id, creative_id))
+        if op == "list_audiences":
+            return _audiences(account_id, page_size, page_token)
+        if op == "audience_status":
+            return _audience_status(segment_id)
         return _analytics(pivots, start, end, time_granularity, account_ids,
                           campaign_group_ids, campaign_ids, fields)

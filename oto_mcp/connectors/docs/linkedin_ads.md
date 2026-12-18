@@ -2,7 +2,7 @@
 
 oto reads the LinkedIn ad accounts **you** have a role on: you sign in with LinkedIn and authorize oto.
 
-- the token only asks `r_ads` and `r_ads_reporting`: **read-only by construction** — nothing can be created, edited, paused or spent, whatever the agent does
+- by default (access level `read`) the token only asks `r_ads` and `r_ads_reporting`: **read-only by construction** — nothing can be created, edited, paused or spent, whatever the agent does. Matched Audiences is a separate, opt-in level (`full`, see below)
 - oto sees an ad account only if **your** LinkedIn member has a role on it in Campaign Manager. **VIEWER is enough** (and is the right one for an audit)
 - to read someone else's account (a client, a prospect): its owner opens Campaign Manager → the account → **Manage access** → adds your LinkedIn member as **Viewer**. Then `linkedin_ads(op="account_roles")` lists it
 - the sign-in lasts until it expires or you remove it from your LinkedIn settings (permitted services); when it lapses, the card says « reconnect »
@@ -41,3 +41,27 @@ calls are paced **per person** — the app's quota is shared — and a refusal s
 - audience pivots are approximate (privacy), keep only the top 100 values per creative per day, drop values under 3 events, and lag 24-48 h; `approximateMemberReach` is not available with them, nor beyond 92 days
 - LinkedIn keeps performance data (account, campaign, ad) 10 years, audience data 2 years
 - `pivotValues` are URNs (`urn:li:sponsoredCampaign:…`, `urn:li:organization:…`, `urn:li:geo:…`): match campaign and creative URNs with the list reads; names of geo, title or company URNs are not resolved here
+
+## setup — Matched Audiences (access level `full`, opt-in)
+
+push contacts or companies to a LinkedIn audience to target them in campaigns. **Off by default — three locks, then LinkedIn's own role rule:**
+
+- the **instance**: the `full` level exists only where the instance sets `LINKEDIN_ADS_AUDIENCES` — to turn on once LinkedIn has granted the **Matched Audiences** product (scope `rw_dmp_segments`, Developer Portal → the app → Products) to the instance's application. Elsewhere setting `full` is refused (`access_level_off_on_instance`) and the card keeps asking read-only
+- the **org**: an org admin sets `full` (`oto_connector_access_level(op="set", scope="org", name="linkedin_ads", level="full")`)
+- the **person**: re-authorize from this card (click connect again). The consent then asks `r_ads`, `r_ads_reporting` **and** `rw_dmp_segments` — one token for reads and audiences; LinkedIn voids the previous token of that person, so the reads keep working only because the new consent includes them. A sign-in consented read-only is refused with « reconnect » before anything is sent
+- on LinkedIn: managing audiences needs a Campaign Manager role **other than VIEWER** on the account (Campaign manager, Account manager…)
+
+## usage — audiences: create, add, remove, delete
+
+- `linkedin_ads_act(op="create_audience", account_id=…, name=…, audience_type="USER")` — or `COMPANY`; wait ~5 s before adding members
+- `linkedin_ads_act(op="add_members", segment_id=…, members=[{email, firstName, lastName, title, company, country}])` — at most 5,000 per call; the **email is hashed (SHA-256, lowercased, no spaces) before it leaves**, never sent in clear; an already hashed SHA-256 hex is accepted. Companies: `companies=[{companyName, organizationUrn, companyWebsiteDomain, companyEmailDomain, companyPageUrl}]`, at least one key each
+- `op="remove_members"` takes the **same identifiers** as the addition; `op="delete_audience"` deletes the audience (refused by LinkedIn while an active campaign uses it). Every op takes `dry_run=true`: all checks, a preview, nothing written
+- follow the matching with `linkedin_ads(op="list_audiences", account_id=…)` and `op="audience_status", segment_id=…`
+
+## note — what LinkedIn does with an audience
+
+- matching takes up to **48 h** (status BUILDING → READY); a campaign can target an audience once **300 members** matched
+- an audience no campaign uses for **30 days** is archived
+- per-person limits: 600 requests per minute on people, 300 on companies, plus daily ones — oto paces each person below that and never retries a 429
+- the org remains responsible for the legal basis of sending its contacts to LinkedIn (GDPR)
+

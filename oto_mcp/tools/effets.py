@@ -655,6 +655,9 @@ EFFETS: dict[str, Union[str, dict[str, str]]] = {
     "linear_user": {"lire": "list get viewer"},
     # registers a webhook: data then leaves to its URL (decided: a send)
     "linear_webhook": {"lire": "list", "envoyer": "create update", "detruire": "delete"},
+    # contacts or companies sent to LinkedIn to target ads: personal data LEAVES (a send);
+    # a removal or a deletion takes an audience away from the campaigns that use it
+    "linkedin_ads_act": {"ecrire": "create_audience", "envoyer": "add_members", "detruire": "remove_members delete_audience"},
     "linkedin_unipile_account": {"lire": "status contracts inmail_balance limits", "ecrire": "select"},
     # update can archive a thread; update_member can reject an applicant
     "linkedin_unipile_act": {"envoyer": "send react_message publish_post comment_post react_post repost_post invite accept_invitation invite_to_follow_page endorse", "detruire": "update update_member decline_invitation cancel_invitation"},
@@ -1422,6 +1425,14 @@ LOTS: dict[str, Lot] = {
     "fireflies_transcript:share": Lot("emails"),
     "folk_record:create": Lot("items"),
     "supabase_act:insert_rows": Lot("rows"),
+    # people or companies pushed to a LinkedIn audience. Like `data_create_datastore`
+    # below, the tool's own cap is not this count: it refuses more than
+    # `linkedin_ads_act.MAX_PER_CALL` (5,000 = one LinkedIn BATCH_CREATE). The day
+    # `effet()` gates at call time, this max is to align. `create_audience` takes
+    # neither list (refused by the tool), declared so that no writing op of the tool
+    # goes without its batch.
+    "linkedin_ads_act:add_members": Lot("members", avec=("companies",)),
+    "linkedin_ads_act:create_audience": Lot("members", avec=("companies",)),
     "folk_record:add_to_group": Lot("ids"),
     "folk_record:mark_done": Lot("ids"),
     "folk_record:mark_todo": Lot("ids"),

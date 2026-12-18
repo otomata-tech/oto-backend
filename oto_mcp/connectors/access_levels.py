@@ -60,10 +60,16 @@ def _google_search_console_write() -> bool:
                                  os.environ.get("GOOGLE_SEARCH_CONSOLE_WRITE"))
 
 
+def _linkedin_ads_audiences() -> bool:
+    return interrupteurs.oui_non("LINKEDIN_ADS_AUDIENCES",
+                                 os.environ.get("LINKEDIN_ADS_AUDIENCES"))
+
+
 #: The instance switches a declaration may gate a level behind (`instance_gates`), each
 #: read by its literal name (`env_inventory`), OFF when unset. Read at every resolution.
 INSTANCE_GATES: dict[str, Callable[[], bool]] = {
     "GOOGLE_SEARCH_CONSOLE_WRITE": _google_search_console_write,
+    "LINKEDIN_ADS_AUDIENCES": _linkedin_ads_audiences,
 }
 
 

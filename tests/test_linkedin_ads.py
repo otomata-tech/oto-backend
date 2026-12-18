@@ -62,11 +62,30 @@ def _faux_coeur():
     auth.LinkedInAdsAuthError = LinkedInAdsAuthError
     auth.LinkedInAdsGrantExpired = LinkedInAdsGrantExpired
     auth.SCOPES = ("r_ads", "r_ads_reporting")
+    auth.AUDIENCE_SCOPES = ("r_ads", "r_ads_reporting", "rw_dmp_segments")
     auth.authorize_url = MagicMock(return_value="https://www.linkedin.test/oauth?x=1")
     auth.exchange_code = MagicMock(return_value=_grant())
     auth.refresh = MagicMock(return_value=_grant("AT2", "RT1"))
     mod.auth = auth
     mod.LinkedInAdsClient = MagicMock(name="LinkedInAdsClient")
+    mod.LinkedInAudiencesClient = MagicMock(name="LinkedInAudiencesClient")
+    # The lib's element builders, reduced to their contract for the dry_run preview:
+    # the email leaves hashed, an entry without identifier is refused.
+    audiences = types.ModuleType("oto.tools.linkedin_ads.audiences")
+
+    def user_element(member, action):
+        if not member.get("email"):
+            raise ValueError("a member needs an `email`, or both `firstName` and `lastName`.")
+        return {"action": action, "userIds": [{"idType": "SHA256_EMAIL",
+                                               "idValue": "h" * 64}]}
+
+    def company_element(company, action):
+        if not company.get("companyName"):
+            raise ValueError("a company needs at least one of companyName, …")
+        return {"action": action, "companyName": company["companyName"]}
+
+    audiences.user_element, audiences.company_element = user_element, company_element
+    mod.audiences = audiences
     mod.LinkedInAdsClient.return_value.list_account_roles.return_value = {
         "elements": [{"account": f"urn:li:sponsoredAccount:{_COMPTE}", "role": "VIEWER",
                       "user": "urn:li:person:abc"}]}
@@ -127,6 +146,11 @@ def env(monkeypatch):
     mod = _faux_coeur()
     monkeypatch.setitem(sys.modules, "oto.tools.linkedin_ads", mod)
     monkeypatch.setitem(sys.modules, "oto.tools.linkedin_ads.auth", mod.auth)
+    monkeypatch.setitem(sys.modules, "oto.tools.linkedin_ads.audiences", mod.audiences)
+    niveaux: dict = {}
+    monkeypatch.setattr(store, "scoped_settings_for_key",
+                        lambda key, org, group: dict(niveaux) if key == "access_level" else {})
+    monkeypatch.delenv("LINKEDIN_ADS_AUDIENCES", raising=False)
     reglages = dict(_APP)
     monkeypatch.setattr(store, "list_connector_settings", lambda *a, **k: [
         {"scope_type": "platform", "scope_id": "platform", "connector": CONNECTEUR,
@@ -175,7 +199,8 @@ def env(monkeypatch):
     monkeypatch.setattr(activation, "cran_qui_coupe",
                         lambda c, org=None, group=None: "org" if (c, org) in coupes else None)
     return types.SimpleNamespace(coeur=mod, coffre=coffre, auth=li_auth, reglages=reglages,
-                                 prises=prises, conn=conn, membres=membres, coupes=coupes)
+                                 prises=prises, conn=conn, membres=membres, coupes=coupes,
+                                 niveaux=niveaux)
 
 
 # ── Registre ────────────────────────────────────────────────────────────────
@@ -630,3 +655,248 @@ def test_les_arguments_passes_existent_sur_les_methodes_de_la_lib():
     for nom, params in attendus.items():
         sig = set(inspect.signature(getattr(LinkedInAdsClient, nom)).parameters) - {"self"}
         assert params <= sig, (nom, params - sig)
+
+
+# ── Matched Audiences : niveau d'accès, consentement, lectures, outil `linkedin_ads_act` ──
+
+_META_AUDIENCES = {**_META, "scopes": "r_ads,r_ads_reporting,rw_dmp_segments"}
+_SEGMENT = "10804"
+
+
+def _full(env, monkeypatch, ouvert=True):
+    env.niveaux[CONNECTEUR] = {"org": "full", "group": None}
+    if ouvert:
+        monkeypatch.setenv("LINKEDIN_ADS_AUDIENCES", "1")
+
+
+def test_les_niveaux_declarent_chaque_op_des_deux_outils():
+    """Garde fail-closed : une op non déclarée serait REFUSÉE en prod. Chaque op servie
+    est déclarée, au bon scope ; `read` = les portées d'avant, octet pour octet."""
+    from oto_mcp.connectors import access_levels as al
+    from oto_mcp.providers import linkedin_ads as decl
+    from oto_mcp.tools import linkedin_ads as li_tools
+    from oto_mcp.tools import linkedin_ads_act as li_act
+
+    d = al.declared(CONNECTEUR)
+    assert d.default == "read" and d.levels["read"] == ("r_ads", "r_ads_reporting")
+    assert set(d.levels["read"]) < set(d.levels["full"])
+    assert "rw_ads" not in d.levels["full"]
+    assert set(d.tools["linkedin_ads"]) == set(li_tools._OPS)
+    assert set(d.tools["linkedin_ads_act"]) == set(li_act._OPS)
+    assert d.covered_ops("read", "linkedin_ads") == set(li_tools._OPS) - set(
+        decl.AUDIENCE_READ_OPS)
+    assert d.covered_ops("read", "linkedin_ads_act") == frozenset()
+    assert d.covered_ops("full", "linkedin_ads_act") == set(li_act._OPS)
+    assert d.instance_gates == {"full": "LINKEDIN_ADS_AUDIENCES"}
+
+
+def test_full_ferme_par_l_instance_s_applique_en_read(env, monkeypatch):
+    from oto_mcp.connectors import access_levels as al
+
+    _full(env, monkeypatch, ouvert=False)
+    assert al.resolve(CONNECTEUR, ORG, None) == ("read", "instance")
+    monkeypatch.setenv("LINKEDIN_ADS_AUDIENCES", "1")
+    assert al.resolve(CONNECTEUR, ORG, None) == ("full", "org")
+
+
+def test_le_consentement_read_est_celui_d_avant(env):
+    env.auth.build_auth_url(SUB, "")
+    assert env.coeur.auth.authorize_url.call_args.kwargs == {}
+
+
+def test_le_consentement_full_demande_le_sur_ensemble(env, monkeypatch):
+    _full(env, monkeypatch)
+    env.auth.build_auth_url(SUB, "")
+    assert env.coeur.auth.authorize_url.call_args.kwargs == {
+        "scopes": ("r_ads", "r_ads_reporting", "rw_dmp_segments")}
+
+
+def test_full_ferme_ne_demande_jamais_rw_dmp_segments(env, monkeypatch):
+    _full(env, monkeypatch, ouvert=False)
+    env.auth.build_auth_url(SUB, "")
+    assert env.coeur.auth.authorize_url.call_args.kwargs == {}
+
+
+def test_les_portees_accordees_se_lisent_virgules_ou_espaces(env):
+    env.coffre.poser("RT1", {**_META, "scopes": "r_ads, r_ads_reporting rw_dmp_segments"})
+    assert env.auth.granted_scopes(SUB) == {"r_ads", "r_ads_reporting", "rw_dmp_segments"}
+    env.auth.require_audiences(SUB)
+    env.coffre.poser("RT1", {**_META, "scopes": "r_ads,r_ads_reporting"})
+    with pytest.raises(env.auth.LinkedInAdsAudiencesNotGranted, match="reconnect"):
+        env.auth.require_audiences(SUB)
+
+
+def test_lister_les_audiences_pagine_par_decalage(env, outil):
+    env.coffre.poser("RT1", _META_AUDIENCES)
+    outil.client.list_segments.return_value = {
+        "elements": [{"id": 1}, {"id": 2}], "paging": {"start": 0, "count": 2, "total": 5}}
+    out = outil.fn(op="list_audiences", account_id=_COMPTE, page_size=2)
+    outil.client.list_segments.assert_called_once_with(_COMPTE, start=None, count=2)
+    assert out["next_page_token"] == "2" and out["total"] == 5 and "300" in out["hint"]
+    outil.client.list_segments.return_value = {
+        "elements": [{"id": 5}], "paging": {"start": 4, "count": 2, "total": 5}}
+    out = outil.fn(op="list_audiences", account_id=_COMPTE, page_token="4")
+    assert outil.client.list_segments.call_args.kwargs == {"start": 4, "count": None}
+    assert out["next_page_token"] is None
+    with pytest.raises(McpError, match="page_token"):
+        outil.fn(op="list_audiences", account_id=_COMPTE, page_token="abc")
+
+
+def test_le_statut_d_une_audience(env, outil):
+    env.coffre.poser("RT1", _META_AUDIENCES)
+    outil.client.get_segment.return_value = {"id": 10804, "inputCount": 900}
+    outil.client.get_segment_destination.return_value = {"status": "BUILDING"}
+    out = outil.fn(op="audience_status", segment_id=_SEGMENT)
+    assert out["status"] == "BUILDING" and out["segment"]["inputCount"] == 900
+    with pytest.raises(McpError, match="does not take `segment_id`"):
+        outil.fn(op="list_campaigns", account_id=_COMPTE, segment_id=_SEGMENT)
+
+
+def test_une_lecture_d_audience_sans_le_scope_dit_de_se_reconnecter(env, outil):
+    with pytest.raises(McpError, match="reconnect"):
+        outil.fn(op="list_audiences", account_id=_COMPTE)
+    outil.client.list_segments.assert_not_called()
+
+
+def test_un_403_d_audience_parle_du_role_et_du_produit(env, outil):
+    from oto.tools.common.errors import UpstreamHTTPError
+
+    env.coffre.poser("RT1", _META_AUDIENCES)
+    outil.client.list_segments.side_effect = UpstreamHTTPError(403, "no")
+    with pytest.raises(McpError, match="OTHER than VIEWER"):
+        outil.fn(op="list_audiences", account_id=_COMPTE)
+
+
+@pytest.fixture
+def acte(env, monkeypatch):
+    from fastmcp import FastMCP
+
+    from oto_mcp.tools import linkedin_ads as li_tools
+    from oto_mcp.tools import linkedin_ads_act as li_act
+
+    monkeypatch.setattr(li_tools, "_GARDE", li_tools._Garde())
+    monkeypatch.setenv("LINKEDIN_ADS_AUDIENCES", "1")
+    env.coffre.poser("RT1", _META_AUDIENCES)
+    m = FastMCP("t")
+    li_act.register(m)
+    t = asyncio.run(m.get_tool("linkedin_ads_act"))
+    return types.SimpleNamespace(tool=t, fn=t.fn, mod=li_act,
+                                 client=env.coeur.LinkedInAudiencesClient.return_value)
+
+
+def test_l_acteur_est_un_acte_documente(acte):
+    from oto_mcp.tools.lecture import ACTE
+
+    assert acte.tool.annotations == ACTE
+    assert acte.tool.description, "la docstring doit être servie (pas de f-string)"
+    assert set(acte.mod._OPS) == {"create_audience", "add_members", "remove_members",
+                                  "delete_audience"}
+
+
+def test_creer_en_dry_run_n_appelle_rien(acte):
+    out = acte.fn(op="create_audience", account_id=_COMPTE, name="Prospects",
+                  dry_run=True)
+    assert out["dry_run"] is True
+    assert out["would_create"]["account"] == f"urn:li:sponsoredAccount:{_COMPTE}"
+    acte.client.create_segment.assert_not_called()
+
+
+def test_creer_appelle_la_lib_avec_la_plateforme_source(acte):
+    acte.client.create_segment.return_value = {"id": _SEGMENT, "type": "COMPANY"}
+    out = acte.fn(op="create_audience", account_id=_COMPTE, name="Comptes cibles",
+                  audience_type="COMPANY")
+    acte.client.create_segment.assert_called_once_with(
+        _COMPTE, "Comptes cibles", source_platform=acte.mod.SOURCE_PLATFORM,
+        segment_type="COMPANY", description=None)
+    assert out["id"] == _SEGMENT and "5 s" in out["next"]
+
+
+def test_ajouter_des_personnes_rend_le_recu(acte):
+    acte.client.stream_users.return_value = {"total": 2, "succeeded": 1,
+                                             "failed": [{"index": 1, "error": "x"}]}
+    membres = [{"email": "jane@exemple.test"}, {"email": "x@exemple.test"}]
+    out = acte.fn(op="add_members", segment_id=_SEGMENT, members=membres)
+    acte.client.stream_users.assert_called_once_with(_SEGMENT, "ADD", membres)
+    assert out["succeeded"] == 1 and out["action"] == "ADD"
+
+
+def test_retirer_des_entreprises(acte):
+    acte.client.stream_companies.return_value = {"total": 1, "succeeded": 1, "failed": []}
+    acte.fn(op="remove_members", segment_id=_SEGMENT, companies=[{"companyName": "ACME"}])
+    acte.client.stream_companies.assert_called_once_with(
+        _SEGMENT, "REMOVE", [{"companyName": "ACME"}])
+
+
+def test_le_dry_run_des_membres_n_expose_aucun_email(acte):
+    out = acte.fn(op="add_members", segment_id=_SEGMENT, dry_run=True,
+                  members=[{"email": "jane@exemple.test"}, {"firstName": "Seul"}])
+    assert out["would_send"] == 1 and [f["index"] for f in out["failed"]] == [1]
+    assert "jane@exemple.test" not in repr(out)
+    acte.client.stream_users.assert_not_called()
+
+
+@pytest.mark.parametrize("kwargs, motif", [
+    ({"members": [{"email": "a@b.test"}], "companies": [{"companyName": "A"}]},
+     "exactly one"),
+    ({}, "exactly one"),
+    ({"members": [{"email": "a@b.test"}] * 5001}, "at most 5000"),
+    ({"members": [{"email": "a@b.test"}], "account_id": _COMPTE}, "does not take"),
+])
+def test_les_lots_sont_bornes_avant_tout_appel(acte, kwargs, motif):
+    with pytest.raises(McpError, match=motif):
+        acte.fn(op="add_members", segment_id=_SEGMENT, **kwargs)
+    acte.client.stream_users.assert_not_called()
+
+
+def test_supprimer_en_dry_run_lit_ce_qui_partirait(acte):
+    acte.client.get_segment.return_value = {"id": 10804, "name": "Prospects"}
+    out = acte.fn(op="delete_audience", segment_id=_SEGMENT, dry_run=True)
+    assert out["would_delete"]["name"] == "Prospects"
+    acte.client.delete_segment.assert_not_called()
+    acte.fn(op="delete_audience", segment_id=_SEGMENT)
+    acte.client.delete_segment.assert_called_once_with(_SEGMENT)
+
+
+def test_interrupteur_d_instance_eteint_refuse(acte, monkeypatch):
+    monkeypatch.delenv("LINKEDIN_ADS_AUDIENCES")
+    with pytest.raises(McpError, match="LINKEDIN_ADS_AUDIENCES"):
+        acte.fn(op="create_audience", account_id=_COMPTE, name="x", dry_run=True)
+
+
+def test_une_connexion_en_lecture_seule_est_renvoyee_a_la_reconnexion(env, acte):
+    env.coffre.poser("RT1", {**_META, "scopes": "r_ads,r_ads_reporting"})
+    with pytest.raises(McpError, match="reconnect"):
+        acte.fn(op="add_members", segment_id=_SEGMENT, members=[{"email": "a@b.test"}])
+    acte.client.stream_users.assert_not_called()
+
+
+def test_un_identifiant_non_numerique_est_refuse(acte):
+    with pytest.raises(McpError, match="segment_id"):
+        acte.fn(op="delete_audience", segment_id="../1")
+
+
+@pytest.mark.exige_pin_oto_core
+def test_les_methodes_d_audience_existent_sur_la_lib():
+    """Les noms et arguments que les deux outils passent existent sur la lib épinglée."""
+    from oto.tools.linkedin_ads import LinkedInAdsClient, LinkedInAudiencesClient
+    from oto.tools.linkedin_ads import audiences
+
+    attendus = {
+        (LinkedInAdsClient, "list_segments"): {"account_id", "start", "count"},
+        (LinkedInAdsClient, "get_segment"): {"segment_id"},
+        (LinkedInAdsClient, "get_segment_destination"): {"segment_id"},
+        (LinkedInAudiencesClient, "create_segment"): {
+            "account_id", "name", "source_platform", "segment_type", "description"},
+        (LinkedInAudiencesClient, "stream_users"): {"segment_id", "action", "members"},
+        (LinkedInAudiencesClient, "stream_companies"): {"segment_id", "action",
+                                                        "companies"},
+        (LinkedInAudiencesClient, "delete_segment"): {"segment_id"},
+    }
+    for (cls, nom), params in attendus.items():
+        sig = set(inspect.signature(getattr(cls, nom)).parameters) - {"self"}
+        assert params <= sig, (nom, params - sig)
+    from oto_mcp.tools import linkedin_ads_act as li_act
+    assert li_act.SOURCE_PLATFORM in audiences.SOURCE_PLATFORMS
+    assert li_act.MAX_PER_CALL <= audiences.MAX_BATCH
+    assert callable(audiences.user_element) and callable(audiences.company_element)
+

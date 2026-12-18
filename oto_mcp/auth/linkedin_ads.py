@@ -11,8 +11,15 @@ as `jefacture`:
 3. the grant goes to the vault, MEMBER tier: the agent reads the ad accounts on which
    THAT person holds a Campaign Manager role.
 
-**Read-only by its scopes** (`r_ads`, `r_ads_reporting` — the lib's `SCOPES`, never
-`rw_ads`): the token itself cannot change an ad account.
+**Read-only by its scopes at the default level** (`r_ads`, `r_ads_reporting` — the
+lib's `SCOPES`, never `rw_ads`): the token itself cannot change an ad account. The
+consent asks the scopes of the ACCESS LEVEL in force for the org (`providers/linkedin_ads
+.ACCESS_LEVELS`): at `full` — closed unless the instance sets `LINKEDIN_ADS_AUDIENCES` —
+it asks the lib's `AUDIENCE_SCOPES`, the read scopes plus `rw_dmp_segments` (Matched
+Audiences), into the SAME row: LinkedIn voids the person's previous token when they
+consent to another scope set, so the superset keeps reads and audiences on one token.
+The scopes granted are kept in `meta.scopes`; an audience op checks them
+(`require_audiences`) — a row consented at `read` must be reconnected first.
 
 ⚠️ **The application is the platform's**: its `client_id` and `client_secret` (LinkedIn
 Developer Portal, app with the Advertising API product) are set by the operator under
@@ -192,15 +199,31 @@ def still_allowed(parsed: dict) -> bool:
 
 # --- starting the flow -------------------------------------------------------
 
+def consent_scopes(org_id: Optional[int], group_id: Optional[int]) -> tuple[str, ...]:
+    """The scopes a consent asks under (org, team): those of the access level in force,
+    already clamped by the instance (`access_levels.resolve`) — `read` unless an org admin
+    set `full` AND the instance opened it."""
+    from ..connectors import access_levels
+
+    level = access_levels.effective_level(CONNECTOR, org_id, group_id)
+    return access_levels.scopes_for(CONNECTOR, level)
+
+
 def build_auth_url(sub: str, return_app: str = "") -> str:
     from .. import access  # lazy: avoids any import cycle at boot
 
     org_id = _ctx_org(sub)
+    group_id = access.current_group(sub)
     client_id, _ = app()
-    return _coeur().authorize_url(
+    coeur = _coeur()
+    scopes = consent_scopes(org_id, group_id)
+    # At `read` the call is the one of before the levels, byte for byte (and a lib
+    # pinned before `scopes=` existed still serves it).
+    extra = {} if tuple(scopes) == tuple(coeur.SCOPES) else {"scopes": tuple(scopes)}
+    return coeur.authorize_url(
         client_id, _redirect(),
-        make_state(sub, org_id, oauth_flow.resolve_return_app(return_app),
-                   access.current_group(sub)))
+        make_state(sub, org_id, oauth_flow.resolve_return_app(return_app), group_id),
+        **extra)
 
 
 def _start_flow(ctx, values: dict) -> "connector_flow.FlowStart":
@@ -394,6 +417,36 @@ def _ligne_de(sub: str):
 
     rc = access.resolve_credential(CONNECTOR, want="byo", sub=sub)
     return (rc.entity_type, rc.entity_id, rc.account or ""), rc.key
+
+
+#: The scope a Matched Audiences call needs on the person's grant.
+AUDIENCES_SCOPE = "rw_dmp_segments"
+
+
+class LinkedInAdsAudiencesNotGranted(RuntimeError):
+    """The person's sign-in was consented without `rw_dmp_segments`: reconnect at the
+    `full` level first. Nothing is marked — the reads keep working."""
+
+
+def _scopes_of(meta: dict) -> frozenset[str]:
+    """`meta.scopes` as LinkedIn returns it (comma-separated; spaces tolerated)."""
+    brut = str((meta or {}).get("scopes") or "")
+    return frozenset(x for x in brut.replace(",", " ").split() if x)
+
+
+def granted_scopes(sub: str) -> frozenset[str]:
+    ligne, _ = _ligne_de(sub)
+    return _scopes_of(_lire(ligne).get("meta") or {})
+
+
+def require_audiences(sub: str) -> None:
+    """Refuses, BEFORE any LinkedIn call, a person whose grant lacks `rw_dmp_segments`."""
+    if AUDIENCES_SCOPE not in granted_scopes(sub):
+        raise LinkedInAdsAudiencesNotGranted(
+            "Your LinkedIn sign-in was granted for reporting only, without Matched "
+            "Audiences (`rw_dmp_segments`): once your organization's access level for "
+            "LinkedIn Ads is `full`, reconnect from your connectors page, connector "
+            "« LinkedIn Ads » — the new consent covers both. Nothing was sent.")
 
 
 def access_token_for(sub: str) -> str:

@@ -150,6 +150,15 @@ _REQUISES: tuple[Variable, ...] = (
              "projet Google de l'instance (Data Access ; chaque instance déclare "
              "sur SON projet). Valeur illisible = refus.",
              ("oto_mcp/connectors/access_levels.py:59",)),
+    Variable("LINKEDIN_ADS_AUDIENCES", Classe.REGLAGE, "0",
+             "Interrupteur : ouvre le niveau d'accès `full` du connecteur `linkedin_ads`, "
+             "qui demande en plus le scope `rw_dmp_segments` (Matched Audiences) et sert "
+             "`linkedin_ads_act` (créer une audience, y pousser des contacts hachés ou "
+             "des entreprises, la supprimer). Éteint (défaut) : poser `full` est refusé, "
+             "un `full` posé s'applique en `read`, aucun consentement ne demande "
+             "`rw_dmp_segments`. À n'allumer qu'une fois le produit Matched Audiences "
+             "accordé par LinkedIn à l'application de l'instance. Valeur illisible = refus.",
+             ("oto_mcp/connectors/access_levels.py:64",)),
     Variable("GOOGLE_WORKSPACE_CLIENT_ID", Classe.REQUISE, None,
              "Client OAuth Google Workspace — NOTRE app, servie à tout compte dont le "
              "tenant n'a pas posé la sienne en app d'éditeur (`google_oauth.app_for`). "

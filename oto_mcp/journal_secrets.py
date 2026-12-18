@@ -126,6 +126,9 @@ SECRET_TOOL_ARGS: dict[str, frozenset] = {
     # Rows written into a customer's own database: the values never reach the log in
     # clear (nor do the filter's conditions, which carry values).
     "supabase_act": frozenset({"rows", "values", "where"}),
+    # People pushed to a LinkedIn audience: their emails and names arrive in clear (the
+    # lib hashes the email before it leaves) and must not reach the log in clear.
+    "linkedin_ads_act": frozenset({"members"}),
 }
 
 _UUID_RE = re.compile(

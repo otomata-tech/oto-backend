@@ -635,3 +635,22 @@ def test_via_d_une_recette_sans_geste_en_cours_attribue_quand_meme(tableaux):
             "WHERE c.ns_id = %s", (int(ns),)).fetchall()}
 
     assert outils == {"acme_people"}
+
+
+def test_le_seul_outil_de_plateforme_ouvert_a_une_recette_code(tableaux):
+    """`data_create_datastore` passe par sa branche nommée (déclaré, hors épreuve —
+    `tests/test_recettes_creation_de_tableaux_live.py`) ; tout autre outil de plateforme
+    reste `tool_not_allowed`, même « déclaré »."""
+    from oto_mcp.recipes import pont
+
+    def appeler(outil, arguments, ecrire=True):
+        return asyncio.run(pont.appeleur_de_recette(
+            tableaux, SUB, datastore=None, ecrire=ecrire,
+            ecritures=frozenset({"data_create_datastore", outil}),
+            max_ecritures=5)(outil, arguments))
+    assert appeler("data_create_datastore", {"datastore": f"rp-{uuid.uuid4().hex[:6]}"},
+                   ecrire=False)["code"] == "write_in_test"
+    for outil in ("oto_project", "oto_resource", "data_delete_datastore",
+                  "data_set_schema"):
+        assert appeler(outil, {"op": "link"} if outil.startswith("oto_") else
+                       {"datastore": "1"})["code"] == "tool_not_allowed", outil

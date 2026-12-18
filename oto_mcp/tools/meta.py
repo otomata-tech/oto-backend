@@ -17,7 +17,7 @@ from typing import Optional
 from fastmcp import Context, FastMCP
 # FastMCP's refusal of a function tool's arguments — NOT a pydantic subclass.
 from fastmcp.exceptions import ValidationError as ArgumentsRefuses
-from ..mcp_errors import McpError
+from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -220,6 +220,11 @@ class IssueCible:
     # What the target BILLED (`quantity` of its record, that of its
     # `tool_calls` row); None if the tool declares none. A recipe's ceiling reads it.
     quantity: Optional[float] = None
+    # The NAMED code a platform tool's curated refusal carries (`McpError.data.code`:
+    # `owner_not_in_project_org`, `tool_not_in_job`…), which `code` (the taxonomy class,
+    # `invalid_input`) does not keep. Additive: no caller reads it unless it asks — today
+    # only the recipe bridge's `data_create_datastore` branch (`recipes/pont.py`).
+    refus_nomme: Optional[str] = None
 
 
 #: Le code d'une cible qui n'a pas su QUEL compte de son connecteur opérer : plusieurs
@@ -227,6 +232,16 @@ class IssueCible:
 #: (`CompteIntrouvable`). Les deux se corrigent du même geste — nommer un compte qui
 #: existe (`_account="<name>"`) — et leur message le dit déjà.
 CODE_COMPTE_A_NOMMER = "account_required"
+
+
+def _refus_nomme_de(exc: BaseException) -> Optional[str]:
+    """Le code nommé (`data.code`) du premier `McpError` curé de la chaîne, ou None."""
+    for e in error_taxonomy._chain(exc):
+        if isinstance(e, ErreurAmont):
+            data = getattr(e.error, "data", None)
+            code = data.get("code") if isinstance(data, dict) else None
+            return code if isinstance(code, str) and code else None
+    return None
 
 
 def _compte_a_nommer(exc: BaseException, message: str) -> tuple[Optional[str], str]:
@@ -390,7 +405,8 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
         elif error_taxonomy.credential_rejected_in_chain(e):
             await connector_health.suivre_appel(target_trace, None, rejet=message)
         return IssueCible(ok=False, message=message, code=code_compte or info.code,
-                          retryable=bool(getattr(info, "retryable", False)))
+                          retryable=bool(getattr(info, "retryable", False)),
+                          refus_nomme=_refus_nomme_de(e))
     except asyncio.CancelledError as e:
         # Annulé en vol (le pont qui ferme, un délai) : l'appel n'a pas abouti. Il
         # n'est ni journalisé ni réglé comme un succès — `ok` restait vrai, et le

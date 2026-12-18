@@ -110,8 +110,8 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
 
 - **Le code** tourne dans le bac à sable d'`oto_function` par le pont
   (`docs/fonctions.md` §Le pont) : `await oto.call(outil, arguments)`. Il peut appeler
-  TOUT outil de connecteur (ni outil de plateforme, ni connecteur à modèle : mêmes refus
-  que ci-dessous) — ses lectures librement, ses écritures et ses envois s'il les DÉCLARE
+  TOUT outil de connecteur (ni outil de plateforme — hors `data_create_datastore`,
+  ci-dessous —, ni connecteur à modèle : mêmes refus que ci-dessous) — ses lectures librement, ses écritures et ses envois s'il les DÉCLARE
   (« Écrire chez un tiers » ci-dessous) —, `data_rows`
   (une page d'un tableau que l'appelant lit, `MAX_LIGNES_LUES`) et `data_write(rows, key)`
   — dans le SEUL tableau qu'`op=run` désigne (`datastore`), jamais en épreuve, `key`
@@ -120,6 +120,69 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   comme tout appel du pont) : leurs gardes (droits sur le tableau, org suspendue, org du
   run), leur ligne dans `tool_calls`. Le pont rétrécit ce que le code leur passe, il
   n'ouvre jamais le store lui-même.
+- **Créer des tableaux et les ranger dans un projet** (17/12/2026) : `data_create_datastore`
+  est le SEUL outil de plateforme qu'une recette-code appelle — un script lourd (cent
+  tableaux d'org rangés dans un projet) tourne chez nous, en un appel, sans jeton. Une
+  branche NOMMÉE du pont (`pont.appeleur_de_recette`, `ecritures.CREATION_DE_TABLEAUX`),
+  pas une ouverture de l'espace `data` : `contrat.NAMESPACES_INTERDITS`, partagé avec
+  `oto_call`, ne bouge pas, et tout autre outil de plateforme (`oto_project`,
+  `oto_resource`, `data_delete_datastore`, `data_set_schema`…) reste `tool_not_allowed`.
+  Ses règles, dans l'ordre où le pont les juge — rien n'est créé sur un refus :
+  - DÉCLARÉ sous son nom seul, `writes: ["data_create_datastore"]` (`write_not_declared`
+    sinon ; `data_create_datastore:<op>` ne se déclare pas) ; jamais en épreuve
+    (`write_in_test`, que le code attrape pour que l'épreuve passe) ; ni `_org`, ni
+    `_group`, ni `_project` (`write_outside_run_org`) ;
+  - arguments : `datastore` OU `datastores` (un lot, ≤ `MAX_LOT_DE_CREATION` = 200),
+    `schema`, `owner`, `project_id`, rien d'autre (`invalid_call`) ;
+  - `owner` absent (ou `{"type": "user"}`) = qui exécute ; `{"type": "org", "id"}` =
+    l'org DU RUN seulement ; `{"type": "group", "id"}` = une équipe de l'org du run —
+    sinon `owner_outside_run_org`. `project_id` = un projet qui se range dans l'org du
+    run (`db/projects.orgs_du_projet`) — sinon `project_outside_run_org`. L'org du run
+    est celle qu'`oto_recipe` épingle (`ctx.org_id`, passée par `code.executer`), pas
+    l'org active de la session ; un run sans org n'en nomme aucune ;
+  - chaque tableau compte UNE écriture de `limits.max_writes` (un lot de 110 = 110),
+    réservée à la tentative ; un lot qui ne tient pas dans le reste n'est pas joué
+    (`budget_exhausted`). `max_writes` vaut 50 par défaut dès qu'une écriture est
+    déclarée : une recette qui crée 110 tableaux déclare `"max_writes": 110` (plus ses
+    autres écritures), sans plafond de plateforme.
+
+  Puis un appel ORDINAIRE de l'outil, sous l'identité de qui exécute : ses propres
+  gardes jouent encore (membre de l'org ou de l'équipe, écriture sur le projet, portée
+  — `docs/datastore.md` §Créer au nom d'un propriétaire), elles reviennent au code en
+  leur code NOMMÉ (`not_group_member`, `forbidden`, `owner_not_in_project_org`,
+  `tool_not_in_job`…) : `executer_cible` le garde dans `IssueCible.refus_nomme` (sa
+  classe reste `invalid_input` pour tout autre appelant), cette seule branche le rend
+  au code. Lancée par un AGENT-RECETTE, une création avec `project_id` lie aussi
+  (décision du 18/12/2026) : sa liste (`oto_recipe` + les `oto.call` cités) n'a pas
+  `oto_project`, que `project_id` exige (`tools/datastore._exiger_le_lien_dans_le_travail`),
+  mais une recette qui DÉCLARE et CITE `data_create_datastore` donne à son travail la
+  marque `link_on_create` (`_declencheur_recette.lie_a_la_creation`), qui ouvre ce SEUL
+  lien (`outils_du_travail.refus_du_lien_a_la_creation`) — pas `oto_project` : le pont
+  le refuse toujours, aucun autre chemin du travail ne le gagne. Marque posée par le
+  serveur seul (retirée d'une charge enfilée à la main), lue pour la famille `recette`
+  seule ; un agent à modèle liste `oto_project` lui-même ; la réponse est celle de l'outil
+  (`{results, created, linked, failed, project_id}` pour un lot). Lancée par un agent
+  hébergé, la recette n'appelle que les outils de la liste de son travail : un
+  agent-recette la reçoit d'office (`_declencheur_recette.outils` lit les `oto.call`
+  littéraux), un agent à modèle doit lister `data_create_datastore` dans ses `tools`
+  (`tool_not_in_job` sinon). ⚠️ `data_write` n'écrit toujours que dans le tableau
+  qu'`op=run` désigne : remplir les tableaux qu'on vient de créer, dans le même run,
+  n'est pas ouvert.
+
+  ```python
+  # writes: ["data_create_datastore"], limits: {"max_units": 1, "max_writes": 110}
+  async def run(oto, params):
+      try:
+          recu = await oto.call("data_create_datastore", {
+              "datastores": [{"datastore": n, "schema": params["schema"]}
+                             for n in params["names"]],
+              "owner": {"type": "org", "id": params["org"]},
+              "project_id": params["project"]})
+      except oto.ToolError as e:
+          return {"code": e.code}
+      return {"created": recu["created"], "linked": recu["linked"],
+              "failed": recu["failed"]}
+  ```
 - **Le budget** est `limits` : unités facturées (`max_units`, obligatoire), appels,
   secondes. Les `units` du reçu additionnent la `quantity` de chaque appel, **dans l'unité
   de chaque outil** (crédits Serper, profils AI Ark… ; **micro-dollars** pour Apify,

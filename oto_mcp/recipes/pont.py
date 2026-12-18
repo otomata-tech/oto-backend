@@ -15,14 +15,22 @@ connecteur, classé par le verbe de son op (`ecritures.classer_appel`) : les éc
 les envois qu'elle DÉCLARE (`writes`), jamais en épreuve, dans l'org du run, bornés par
 `max_writes` (et `max_sends`) ; jamais une op qui détruit. Elle tourne avec les droits
 de qui l'EXÉCUTE (#1202) : le pont n'ouvre rien que l'appelant ne puisse appeler.
+
+UN outil de plateforme lui est ouvert, par sa branche nommée : `data_create_datastore`
+(`ecritures.CREATION_DE_TABLEAUX`) — créer des tableaux et les ranger dans un projet de
+l'org du run, en un appel ordinaire de l'outil. Tout autre outil de plateforme reste
+refusé (`tool_not_allowed`).
 """
 from __future__ import annotations
 
 import logging
 from typing import Any, Optional
 
+from starlette.concurrency import run_in_threadpool
+
 from .. import deprecations, geste, outils_du_travail, redaction, session_org
 from ..datastore import via as ds_via
+from ..datastore.registre import MAX_LOT_DE_CREATION
 from ..mcp_errors import ErreurAmont
 from ..tools import lecture as lecture_declaree
 from . import ecritures as ec
@@ -38,10 +46,13 @@ CLE_REFUS = "recipe_bridge_refusals"
 MAX_REFUS_DISTINCTS = 20
 
 
-def _reponse(issue) -> dict:
-    """L'issue d'`executer_cible`, dans la forme que le pont rend au code."""
+def _reponse(issue, *, nomme: bool = False) -> dict:
+    """L'issue d'`executer_cible`, dans la forme que le pont rend au code. `nomme` : le
+    refus curé d'un outil de plateforme garde son code nommé (`refus_nomme`) au lieu de
+    sa classe (`invalid_input`) — la seule branche `data_create_datastore` le demande."""
     if not issue.ok:
-        return {"ok": False, "code": issue.code or "tool_failed",
+        code = (issue.refus_nomme if nomme else None) or issue.code or "tool_failed"
+        return {"ok": False, "code": code,
                 "message": issue.message or "", "quantity": issue.quantity}
     if issue.retenu:
         return {"ok": False, "code": "redaction_withheld",
@@ -51,7 +62,8 @@ def _reponse(issue) -> dict:
             "quantity": issue.quantity}
 
 
-async def _executer(tool, sub: Optional[str], outil: str, arguments: dict) -> dict:
+async def _executer(tool, sub: Optional[str], outil: str, arguments: dict, *,
+                    nomme: bool = False) -> dict:
     """UN appel ordinaire de l'outil (`moteur._appeler` → `meta.executer_cible`) : ses
     gardes, son journal (`tool_calls`), sa rédaction. Un refus de garde est une réponse."""
     try:
@@ -64,7 +76,7 @@ async def _executer(tool, sub: Optional[str], outil: str, arguments: dict) -> di
         hors_liste = data.get("code") == outils_du_travail.CODE
         code = outils_du_travail.CODE if hors_liste else "call_refused"
         return {"ok": False, "code": code, "message": str(e.error.message)[:500]}
-    return _reponse(issue)
+    return _reponse(issue, nomme=nomme)
 
 
 def _sous_le_nom_d_aujourd_hui(appeler):
@@ -145,7 +157,8 @@ def compteur_neuf() -> dict:
 def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: bool,
                         ecritures: frozenset = frozenset(), max_ecritures: int = 0,
                         max_envois: Optional[int] = None,
-                        compteur: Optional[dict] = None):
+                        compteur: Optional[dict] = None,
+                        org_id: Optional[int] = None):
     """L'`appeler` d'une recette-code (lot 2) : celui de la lecture, plus les tableaux.
 
     - `data_rows(datastore, filter?, fields?, limit?, cursor?)` : lire un tableau que
@@ -168,7 +181,16 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
     TENTATIVE (un délai dépassé a pu écrire), PAR FICHE : un appel en lot (`items` /
     `ids` / `entries`, au plus `MAX_FICHES_PAR_APPEL`) compte autant d'écritures que de
     fiches, et n'est joué que s'il tient en entier dans ce qui reste ; une op qui détruit
-    est refusée. `compteur` reçoit les comptes."""
+    est refusée. `compteur` reçoit les comptes.
+
+    `data_create_datastore` (`ecritures.CREATION_DE_TABLEAUX`, le seul outil de
+    plateforme ouvert) : créer un tableau, ou un lot (`datastores`, ≤
+    `MAX_LOT_DE_CREATION`), et les ranger dans un projet — DÉCLARÉ dans `writes`, hors
+    épreuve, chaque tableau compté comme une écriture de `max_ecritures`. Le propriétaire
+    et le projet restent dans l'org du run (`org_id`, l'org épinglée par `oto_recipe`) :
+    `owner` absent (qui exécute), l'org du run, ou une équipe de cette org ; `project_id`
+    un projet de cette org. Un appel ordinaire de l'outil ensuite : ses propres gardes
+    (appartenance, écriture sur le projet, portée) jouent encore, sous `sub`."""
     # Le bord (traduction du nom, trace des refus) est posé une fois, autour de tout
     # `appeler` : la lecture qu'il appelle n'en reprend pas un second.
     lecture = _lecture(fastmcp, sub)
@@ -177,6 +199,8 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
     trouveurs: set[str] = set()
 
     async def appeler(outil: str, arguments: dict) -> dict:
+        if outil == ec.CREATION_DE_TABLEAUX:
+            return await _creer_des_tableaux(arguments)
         if outil == "data_rows":
             refus = _refus_lire(arguments)
             if refus:
@@ -252,17 +276,54 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
             return refus
         # Réservées AVANT le premier `await` : le pont sert des appels en parallèle, et
         # deux écritures jugées sur le même reste passeraient toutes les deux.
+        _reserver(nom, fiches, envoi=envoi)
+        return await _executer(tool, sub, outil, arguments)
+
+    async def _creer_des_tableaux(arguments: dict) -> dict:
+        """`data_create_datastore` : la branche NOMMÉE du seul outil de plateforme ouvert.
+        Jugé dans l'ordre d'une écriture chez un tiers (déclarée, hors épreuve, sans jeton
+        d'axe), puis ses arguments, puis l'org du run (base, hors boucle) ; le plafond se
+        juge et se réserve en dernier, sans `await` jusqu'à l'appel."""
+        nom = ec.CREATION_DE_TABLEAUX
+        refus = _refus_de_declaration(nom, arguments)
+        if refus:
+            return refus
+        fiches, refus = _tableaux_a_creer(arguments)
+        if refus:
+            return refus
+        # L'outil reçoit les identifiants que le pont a JUGÉS, entiers : jamais une
+        # chaîne qu'il relirait à sa façon après le contrôle de l'org du run.
+        arguments = _identifiants_normalises(arguments)
+        refus = await run_in_threadpool(_refus_hors_org_du_run, arguments, org_id)
+        if refus:
+            return refus
+        from ..tools import meta
+        tool = await meta.resoudre_outil(fastmcp, nom)
+        if tool is None:
+            # Un défaut de l'instance, pas du code : le pont le journalise (`bridge_error`).
+            raise LookupError(f"`{nom}` is not served by this instance")
+        refus = _refus_de_plafond(fiches)
+        if refus:
+            return refus
+        _reserver(nom, fiches)
+        return await _executer(tool, sub, nom, arguments, nomme=True)
+
+    def _reserver(nom: str, fiches: int, *, envoi: bool = False) -> None:
         etat["total"] += fiches
         etat["writes"][nom] = etat["writes"].get(nom, 0) + fiches
         if envoi:
             etat["envois"] += fiches
-        return await _executer(tool, sub, outil, arguments)
 
     def _refus_ecrire_chez_un_tiers(nom: str, arguments: dict, fiches: Optional[int], *,
                                     envoi: bool = False) -> Optional[dict]:
+        return _refus_de_declaration(nom, arguments) or _refus_de_lot(fiches) \
+            or _refus_de_plafond(fiches, envoi=envoi)
+
+    def _refus_de_declaration(nom: str, arguments: dict) -> Optional[dict]:
         if nom not in ecritures:
+            ou = "" if nom in ec.PLATEFORME_DECLARABLE else " at the provider"
             return {"ok": False, "code": "write_not_declared",
-                    "message": f"`{nom}` writes at the provider and this recipe does not "
+                    "message": f"`{nom}` writes{ou} and this recipe does not "
                                f"declare it (`writes`: {sorted(ecritures)}). Nothing was "
                                "called."}
         if not ecrire:
@@ -272,10 +333,16 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
         if hors:
             return {"ok": False, "code": "write_outside_run_org",
                     "message": f"A write lands in the run's org: leave {hors} out."}
+        return None
+
+    def _refus_de_lot(fiches: Optional[int]) -> Optional[dict]:
         if fiches is None or not 1 <= fiches <= MAX_FICHES_PAR_APPEL:
             return {"ok": False, "code": "invalid_call",
                     "message": f"A batch (`items` / `ids` / `entries`) is a list of 1 to "
                                f"{MAX_FICHES_PAR_APPEL} records. Nothing was called."}
+        return None
+
+    def _refus_de_plafond(fiches: int, *, envoi: bool = False) -> Optional[dict]:
         if envoi and max_envois is not None and fiches > max_envois - etat["envois"]:
             etat["stopped"] = etat["stopped"] or "max_sends"
             return {"ok": False, "code": "budget_exhausted",
@@ -359,4 +426,116 @@ def _refus_ecrire(arguments: dict, cible: Any) -> Optional[dict]:
         return {"ok": False, "code": "write_outside_target",
                 "message": "`data_write` only writes into the table `op=run` names: "
                            "leave `datastore` out."}
+    return None
+
+
+# ── `data_create_datastore` : le seul outil de plateforme qu'une recette appelle ─────
+
+#: Ce qu'une recette peut lui passer : le tableau (ou le lot), son schéma, le
+#: propriétaire, le projet. Ni jeton d'axe (`_org`, `_group`, `_project` : refusés avant,
+#: `write_outside_run_org`), ni `_account` / `_instance`.
+_ARGS_CREER = frozenset({"datastore", "datastores", "schema", "owner", "project_id"})
+
+
+def _refus_creer(message: str) -> dict:
+    return {"ok": False, "code": "invalid_call",
+            "message": f"{message} Nothing was created."}
+
+
+def _tableaux_a_creer(arguments: dict) -> tuple[Optional[int], Optional[dict]]:
+    """`(tableaux à créer, None)`, ou `(None, refus)` : ce que l'appel compte dans
+    `max_writes` — un par tableau du lot, un pour un tableau seul. La forme FINE de
+    chaque élément (nom, doublons, schéma) reste jugée par l'outil, en entier, avant
+    toute création."""
+    inconnus = sorted(set(arguments) - _ARGS_CREER)
+    if inconnus:
+        return None, _refus_creer(
+            f"`data_create_datastore` in a recipe takes datastore | datastores, schema?, "
+            f"owner?, project_id? (unknown: {inconnus}).")
+    seul, lot = arguments.get("datastore"), arguments.get("datastores")
+    if (seul is None) == (lot is None):
+        return None, _refus_creer("Give `datastore` (one table) OR `datastores` (a batch), "
+                                  "not both and not neither.")
+    if lot is None:
+        if not isinstance(seul, str) or not seul.strip():
+            return None, _refus_creer("`datastore` is the new table's name.")
+        return 1, None
+    if not isinstance(lot, list) or not 1 <= len(lot) <= MAX_LOT_DE_CREATION \
+            or not all(isinstance(el, dict) for el in lot):
+        return None, _refus_creer(
+            f"`datastores` is a list of 1 to {MAX_LOT_DE_CREATION} objects "
+            "{datastore, schema?}.")
+    return len(lot), None
+
+
+def _entier(valeur: Any) -> Optional[int]:
+    """Un identifiant entier (`12` ou `"12"`), sinon None — jamais un booléen, jamais
+    des chiffres hors ASCII (`"²"` passe `isdigit` et fait lever `int`)."""
+    if isinstance(valeur, bool):
+        return None
+    if isinstance(valeur, int):
+        return valeur
+    if isinstance(valeur, str):
+        v = valeur.strip()
+        if v.isascii() and v.isdigit():
+            return int(v)
+    return None
+
+
+def _identifiants_normalises(arguments: dict) -> dict:
+    """`owner.id` et `project_id` en entiers quand ils en sont : ce que le pont juge et ce
+    que l'outil reçoit sont la MÊME valeur. Un identifiant illisible reste tel quel, et
+    `_refus_hors_org_du_run` le refuse."""
+    out = dict(arguments)
+    owner = out.get("owner")
+    if isinstance(owner, dict) and _entier(owner.get("id")) is not None:
+        out["owner"] = {**owner, "id": _entier(owner["id"])}
+    if _entier(out.get("project_id")) is not None:
+        out["project_id"] = _entier(out["project_id"])
+    return out
+
+
+def _refus_hors_org_du_run(arguments: dict, org_id: Optional[int]) -> Optional[dict]:
+    """Sync (base) : le refus d'un propriétaire ou d'un projet hors de l'org du run, ou
+    None. `owner` absent ou `{"type": "user"}` = qui exécute (le défaut de l'outil) ;
+    `org` = l'org du run, rien d'autre ; `group` = une équipe de l'org du run ;
+    `project_id` = un projet qui se range dans l'org du run (`orgs_du_projet` : d'org,
+    d'une de ses équipes, ou personnel créé en elle). Un run sans org n'en nomme aucun.
+    Les gardes de l'outil (membre de l'org ou de l'équipe, écriture sur le projet,
+    portée) jouent ENSUITE, sous l'identité de qui exécute : celle-ci ne les remplace
+    pas, elle les borne à l'org du run."""
+    from ..db import projects as db_projects
+    from .. import group_store
+    ici = f"organization {org_id}" if org_id is not None else "no organization"
+    owner = arguments.get("owner")
+    if owner is not None:
+        if not isinstance(owner, dict) or set(owner) - {"type", "id"}:
+            return _refus_creer("`owner` is {\"type\": \"org\"|\"group\", \"id\": N}, or "
+                                "absent for a table of your own.")
+        sorte, ident = owner.get("type"), _entier(owner.get("id"))
+        if sorte == "user":
+            if owner.get("id") is not None:
+                return _refus_creer("`owner: {\"type\": \"user\"}` is yourself: it takes "
+                                    "no `id`.")
+        elif sorte not in ("org", "group") or ident is None:
+            return _refus_creer("`owner` is {\"type\": \"org\"|\"group\", \"id\": N}, or "
+                                "absent for a table of your own.")
+        else:
+            org_du_proprietaire = (ident if sorte == "org"
+                                   else group_store.org_ids_of_groups([ident]).get(ident))
+            if org_id is None or org_du_proprietaire != int(org_id):
+                qui = (f"organization {ident} is not it" if sorte == "org"
+                       else f"team {ident} is not one of its teams")
+                return {"ok": False, "code": "owner_outside_run_org",
+                        "message": f"A recipe creates tables in its run's org ({ici}): "
+                                   f"the {qui}. Nothing was created."}
+    if "project_id" in arguments and arguments["project_id"] is not None:
+        projet = _entier(arguments["project_id"])
+        if projet is None:
+            return _refus_creer("`project_id` is a project number.")
+        if org_id is None or int(org_id) not in db_projects.orgs_du_projet(projet):
+            return {"ok": False, "code": "project_outside_run_org",
+                    "message": f"A recipe links tables to a project of its run's org "
+                               f"({ici}): project {projet} is not one. Nothing was "
+                               "created."}
     return None

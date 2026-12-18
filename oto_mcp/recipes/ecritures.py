@@ -111,6 +111,17 @@ ECRITURES: dict[str, Ecriture] = {
                                 frozenset()),
 }
 
+#: Le SEUL outil de plateforme qu'une recette-code appelle (17/12/2026) : créer des
+#: tableaux — un lot — et les ranger dans un projet, au nom de qui l'exécute. Un script
+#: lourd (cent tableaux d'org rangés) tourne alors chez nous, sans jeton. Déclaré sous son
+#: nom seul dans `writes`, il passe par sa branche NOMMÉE du pont
+#: (`pont.appeleur_de_recette`) : jamais en épreuve, propriétaire et projet dans l'org du
+#: run, un tableau = une écriture de `max_writes`. Tout autre outil de plateforme reste
+#: refusé (`hors_connecteur`, `moteur._outil`) : la liste ne s'étend qu'ici, outil par
+#: outil, et `contrat.NAMESPACES_INTERDITS` (partagé avec `oto_call`) n'en sait rien.
+CREATION_DE_TABLEAUX = "data_create_datastore"
+PLATEFORME_DECLARABLE = frozenset({CREATION_DE_TABLEAUX})
+
 #: Ce qu'aucune op permise ne peut être : détruire, fusionner, une op `bulk_*` (un lot
 #: passe par `items` / `ids` d'une op permise, compté par fiche au pont).
 OPS_DESTRUCTRICES = frozenset({"delete", "merge", "bulk_create", "bulk_update",
@@ -138,6 +149,8 @@ def envoient(declarees) -> list[str]:
     ou le verbe d'envoi d'un autre (`effets.ENVOI`)."""
     def envoie(d: str) -> bool:
         outil, _, op = d.partition(":")
+        if outil in PLATEFORME_DECLARABLE:
+            return False
         if outil in ECRITURES:
             return ECRITURES[outil].envoie
         return effets.classer(outil, op or None) == "envoyer"
@@ -235,6 +248,9 @@ def probleme_de_declaration(nom: str) -> Optional[str]:
     if not isinstance(nom, str) or not _NOM_DECLARE.match(nom):
         return f"`{nom}`: a write is named `tool:op`, or `tool` for a tool without `op`"
     outil, _, op = nom.partition(":")
+    if outil in PLATEFORME_DECLARABLE:
+        return (f"`{nom}`: `{outil}` has no `op`, declare it as `{outil}`" if op
+                else None)
     if outil in ECRITURES:
         if nom in declarables():
             return None

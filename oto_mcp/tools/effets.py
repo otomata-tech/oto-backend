@@ -542,6 +542,7 @@ EFFETS: dict[str, Union[str, dict[str, str]]] = {
     # update PATCHes the raw definition: options given replace the whole option list
     "hubspot_property": {"lire": "list get groups", "ecrire": "create", "detruire": "update delete"},
     "hubspot_push_rows": "envoyer",
+    "hubspot_sequence_enroll": "envoyer",
     "hunter_domain_search": "lire",
     "hunter_email_finder": "lire",
     "hunter_email_verify": "lire",
@@ -1447,6 +1448,7 @@ LOTS: dict[str, Lot] = {
     "hubspot_list:add_members": Lot("record_ids"),
     "hubspot_list:restore": Lot("record_ids"),
     "hubspot_push_rows": Lot("row_ids"),
+    "hubspot_sequence_enroll": Lot("contact_ids"),
     "inqom_entry_create": Lot("entries"),
     "klaviyo_consent:subscribe": Lot("profiles"),
     "klaviyo_lists:add": Lot("profile_ids"),

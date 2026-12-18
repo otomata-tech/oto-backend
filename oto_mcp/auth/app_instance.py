@@ -1,6 +1,6 @@
 """The coordinates of an OAuth application that belongs to the INSTANCE — one reader.
 
-Microsoft, jefacture, instagram_meta, hubspot, slack, linkedin_ads and meta_ads sign their
+Microsoft, jefacture, instagram_meta, hubspot, slack, linkedin_ads, meta_ads and sellsy sign their
 consent flows with an application the instance operator registered once at the provider.
 Its coordinates come in two kinds, stored in two places:
 

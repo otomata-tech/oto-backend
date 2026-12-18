@@ -37,10 +37,15 @@ def all_tools():
 
 @pytest.fixture(autouse=True)
 def _fake_credential(monkeypatch):
+    import types
+
+    # A pasted key: the tools resolve the row (`resolve_credential`), then read its
+    # fields — an OAuth row (`auth/stripe.py`) is tested in `test_stripe_oauth.py`.
     monkeypatch.setattr(
-        "oto_mcp.access.resolve_credential_fields",
-        lambda provider, account=None: {"api_key": "rk_test_x", "api_version": "",
-                                        "stripe_account": ""})
+        "oto_mcp.access.resolve_credential",
+        lambda provider, want="auto", **k: types.SimpleNamespace(
+            config={}, fields={"api_key": "rk_test_x", "api_version": "",
+                               "stripe_account": ""}))
 
 
 def _fn_with_mock_client():
@@ -70,7 +75,7 @@ def test_stripe_is_a_byo_only_multi_field_connector():
     assert "platform" not in c.auth_modes, "jamais de clé Stripe partagée entre orgs"
     assert c.default_active is False
     assert c.default_quota == 0
-    # secret_kind="fields" ⇒ résolu par resolve_credential_fields, pas resolve_api_key
+    # secret_kind="fields" ⇒ résolu par resolve_credential (+ `.fields`), pas resolve_api_key
     assert "stripe" in providers.CREDENTIAL_PROVIDERS
     assert "stripe" not in providers.KEY_PROVIDERS
 

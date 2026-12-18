@@ -381,7 +381,7 @@ def load_returns() -> dict[str, OAuthReturn]:
     soit l'ordre d'import du processus (serveur, test, script)."""
     from . import (api_oauth, google, hubspot, instagram_meta, jefacture,  # noqa: F401
                    linkedin_ads, meta_ads, microsoft, salesforce, slack,
-                   ubersuggest, wordpress, zoho)
+                   stripe, ubersuggest, wordpress, zoho)
     return dict(_RETURNS)
 
 

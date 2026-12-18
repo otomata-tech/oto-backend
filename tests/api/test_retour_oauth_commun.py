@@ -32,6 +32,7 @@ CHEMINS = {
     "microsoft": "/api/microsoft/oauth/callback",
     "salesforce": "/api/salesforce/oauth/callback",
     "slack": "/api/slack/oauth/callback",
+    "stripe": "/api/stripe/oauth/callback",
     "ubersuggest": "/api/ubersuggest/oauth/callback",
     "wordpress": "/api/wordpress/connect/callback",
     "zoho": "/api/zoho/oauth/callback",

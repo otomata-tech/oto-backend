@@ -15,7 +15,7 @@ qui lance un agent. Capacité `me.app` : outil MCP `oto_apps`, REST `POST /api/m
 - **Du HTML**, exécuté par le front dans un cadre isolé (origine opaque, sans réseau,
   derrière un document-garde qui interdit toute navigation sortante), qui ne parle à
   la plateforme que par le pont exposé sur `window.oto` (`oto.rows()`, `oto.set()`,
-  `oto.upload()`, `oto.files()`, `oto.runAgent()`, `oto.open()`…). Le serveur ne
+  `oto.upload()`, `oto.files()`, `oto.runAgent()`, `oto.runRecipe()`, `oto.open()`…). Le serveur ne
   l'exécute jamais.
 - **Une vignette** (image publiée sur le stockage média, ou couleur + emoji, et les
   réglages du dessin qui l'a produite). ⚠️ L'image doit être sous la base publique
@@ -416,7 +416,7 @@ qui contient le champ du périmètre, ou aucune.
 Une app ouverte ne parle qu'à `POST /api/me/apps/{app_id}/call` (face REST seule, pas
 d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
 `read_rows`, `read_aggregate` (lire), `write_cell`, `add_row`, `start_agent`,
-`upload_file` (gestes, avec consentement), `list_files`, `agent_runs`, `run_result` —
+`start_recipe`, `upload_file` (gestes, avec consentement), `list_files`, `agent_runs`, `run_result` —
 et `batch`, un lot de lectures (plus bas).
 
 - **Droits d'une app = droits de son auteur ∩ droits de son lecteur.** L'auteur est
@@ -649,7 +649,7 @@ ne rien dire de son existence. View reçoit 403 `app_view_only`.
 **Le clic dans l'app VAUT accord, jugé par l'hôte** (décision du 31/10/2026, qui remplace
 celle du 29/10). Le serveur ne distingue pas un clic du lecteur d'un appel que l'app fait
 seule : c'est l'écran hôte qui en juge, sur l'activation navigateur. Un geste qui écrit ou
-lance (`write_cell`, `add_row`, `start_agent`, `upload_file`) exige toujours un **jeton de
+lance (`write_cell`, `add_row`, `start_agent`, `start_recipe`, `upload_file`) exige toujours un **jeton de
 consentement**, que seul l'écran hôte obtient :
 
 1. l'app DEMANDE le geste à l'écran hôte (`postMessage`) ;
@@ -747,6 +747,10 @@ s'engage à avoir montré le résumé.
   arrive au run comme donnée venue de l'app, après sa consigne. **Dédupliqué même
   avec une entrée** (409 `run_already_queued`), ce que `run_now` ne fait pas pour un
   `handoff`.
+- `start_recipe` : une recette déclarée (§ Lancer une recette), à sa version épinglée,
+  avec les seuls `params` que le manifeste liste ; le résumé les montre entiers, ainsi
+  que le tableau écrit, les écritures que la recette-code déclare (`writes`) et qu'elle
+  consomme les crédits de l'org. Le jeton est lié à CES paramètres.
 - **Journal** : la ligne de `app_consents` reste une fois brûlée — qui, quelle app,
   quelle action, quand, le `geste_id` des révisions écrites
   (`datastore_row_revisions.geste_id`), le travail lancé (`job_id`). C'est là, pas
@@ -939,8 +943,51 @@ stockage média ; l'image y est une COPIE.
   tous deux — statut, dates. L'erreur (`error`, le `last_error` du travail) et ce que
   l'agent a conclu (`outcome`, `note`) seulement pour les runs que le LECTEUR a lancés
   (`mine`) : l'erreur du run d'un autre peut citer ses données.
-- `run_result` : un run que le lecteur a lancé, d'un agent déclaré ; sinon 404
-  `unknown_run`.
+- `run_result` : un run que le lecteur a lancé, d'un agent ou d'une recette déclarés ;
+  sinon 404 `unknown_run`. Pour un run de recette, une fois fini, `result` : le reçu
+  BORNÉ (`_recu_servi`) — `outcome`, `ok`, `done`, `stopped`, `error` (1 000 caractères),
+  ce que la recette a rendu (`result`, ≤ 4 000 caractères, sinon `result_truncated`) et
+  ses comptes (`calls`, `units`, `pages`, `rows_built`, `writes` en NOMBRE…) ; jamais
+  son journal.
+
+### Lancer une recette (`recipes`, `start_recipe`)
+
+Un bouton « générer les brouillons », « recalculer », « exporter » joue une recette
+PUBLIÉE de l'org (`docs/recettes.md`) — sans modèle, donc sans le coût d'un agent. Le
+manifeste la déclare :
+
+```json
+"recipes": {"brouillons": {"slug": "brouillons-factures", "version": 3,
+                           "params": ["mois"], "table": "factures"}}
+```
+
+- **Jugé à l'écriture de l'app** (`apps_manifeste._recettes_de_l_auteur`) : une recette
+  de l'org de l'app, publiée ; la version est **ÉPINGLÉE** (celle passée, sinon la
+  publiée du moment) — tout membre peut publier une nouvelle version d'une recette-code,
+  et elle ne tourne pas tant que l'app n'est pas réécrite. `params` : des paramètres que
+  la recette déclare, dont chaque requis sans défaut ; les autres gardent leur défaut.
+  `table` : le nom d'un tableau DU MANIFESTE, celui où le run écrit — exigé d'une recette
+  déclarative, écrivable par l'auteur. L'auteur est membre de l'org.
+- **Les rôles** la resserrent : `roles.<r>.recipes: [noms]` (absent = toutes, `[]` =
+  aucune) ; `recipes` compte dans ce qui OUVRE (`apps._CE_QUI_OUVRE`).
+- **Le run est le LECTEUR** — le modèle d'identité de `start_agent` : un travail hébergé
+  de la famille `recette` (la charge EXACTE de `_declencheur_recette.charge`, que la
+  garde REST du jeton délégué compare), sans `trigger_id`, marqué `app_id` /
+  `app_recipe` par le serveur. Ses droits sur le tableau, ses connexions ; rien de ce
+  que l'app prête ou ouvre (`_par_l_app`, `act_as`) ne le suit, et le run n'hérite pas
+  des lectures par l'app d'un run d'agent (`_droit_du_run` ne vaut que pour
+  `start_agent`). D'où : lecteur et auteur **membres de l'org** (403
+  `recipe_members_only` / `app_author_lost_access`) — un invité extérieur ne lance pas de
+  recette —, le tableau écrivable par l'un ET l'autre, un worker `recette` vivant (409
+  `recipe_worker_unavailable`, jugé AVANT de brûler le jeton), un seul lancement de
+  cette recette en vol par lecteur dans l'app (409 `run_already_queued`).
+- **Ce que la recette touche** : ce que son exécutant peut toucher — ses lectures ne
+  suivent ni la liste de champs ni le périmètre de lignes de l'app ; une recette-code
+  n'écrit chez un tiers que ce qu'elle DÉCLARE (`writes`, `recipes/ecritures.py`), que le
+  résumé montre. Une app ne déclare donc une recette que si tous ses lecteurs peuvent
+  la jouer avec leurs propres droits.
+- **Crédits** : ceux de l'org, comme tout run de recette (les appels d'outils qu'elle
+  fait).
 
 ## Révisions et conflits
 

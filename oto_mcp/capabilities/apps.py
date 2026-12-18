@@ -374,12 +374,12 @@ def _problemes(sub: str, org_id: Optional[int], raw: Optional[dict]) -> tuple[di
 
 
 # Ce qui, dans un manifeste normalisé, OUVRE quelque chose à ses lecteurs : les tableaux
-# (numéro, champs, `set`, `add`), les agents, le dépôt de fichiers (`files`) — et, dès
+# (numéro, champs, `set`, `add`), les agents, les recettes, le dépôt de fichiers (`files`) — et, dès
 # qu'une app déclare des rôles,
 # leur définition, leur ordre et le rôle par défaut (`apps_roles.py`) : élargir un rôle
 # ouvre à ceux qui le tiennent ce que l'auteur n'a pas choisi de leur montrer. Une clé
 # que le manifeste ne porte pas se compare comme absente des deux côtés.
-_CE_QUI_OUVRE = ("tables", "agents", "files", "roles", "role_order", "default_role")
+_CE_QUI_OUVRE = ("tables", "agents", "recipes", "files", "roles", "role_order", "default_role")
 
 
 def _ouvre(clean: dict) -> dict:
@@ -1532,7 +1532,7 @@ def description_app(liens: bool) -> str:
             "written).\n"
             "Roles: the manifest may declare `roles` {name: {label, tables?: {table: true | "
             "{fields?, set?, add?}}, rows?: {table: {field: \"$email\" | \"$share\"}}, "
-            "agents?: [names], files?, sections?: [names]}} and a "
+            "agents?: [names], recipes?: [names], files?, sections?: [names]}} and a "
             "required `default_role`; each role only NARROWS the manifest (a key it omits "
             "keeps the manifest's). A viewer who can't edit the app gets the role set on "
             "their share (op=set_role `app_id`, `principal_type`, `principal_id`, `role`; "
@@ -1613,11 +1613,15 @@ def description_app(liens: bool) -> str:
             "viewer per app, kept 30 days) / files() → each with origin upload or agent / "
             "download(fileId) (opens the viewer's own file) / "
             "runAgent(agent, {input, files: [ids]}) → {jobId} — the run gets each file's "
-            "text and reads it in full with op=read_file / job(jobId) / runs(agent) / "
+            "text and reads it in full with op=read_file / runRecipe(recipe, params) → "
+            "{jobId} (manifest `recipes: {name: {slug, version?, params: [names], "
+            "table?}}`: a published org recipe, version pinned when the app is saved, "
+            "run as the viewer with no model) / job(jobId) → for a recipe, `result` "
+            "{outcome, ok, result, error, counts} once done / runs(agent) / "
             "go(route)"
             + (_PONT_LIENS_EXTERIEURS if liens else ".") + " "
             "A click in the app does NOT approve anything: every set, add, "
-            "upload and runAgent is shown by the HOST screen (outside the app) with what "
+            "upload, runAgent and runRecipe is shown by the HOST screen (outside the app) with what "
             "it writes, and runs only once the viewer confirms there — cancelled, it "
             "rejects. Ask for one gesture at a time, from a click. One run of "
             "an agent waits at a time (`run_already_queued`): collect files, then one "

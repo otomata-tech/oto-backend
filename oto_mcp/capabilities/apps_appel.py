@@ -6,7 +6,9 @@ la seule porte : le front n'appelle plus les tableaux ni les agents pour une app
 
 **Ce qui est servi** : lire (`read_rows`, `read_aggregate`), écrire une valeur
 déclarée (`write_cell`), ajouter une ligne (`add_row`), lancer un agent
-(`start_agent`), suivre ses runs (`agent_runs`, `run_result`). Et un LOT de lectures
+(`start_agent`), lancer une recette publiée qu'elle déclare (`start_recipe`, sans
+modèle, au nom du lecteur), suivre ses runs (`agent_runs`, `run_result` — le reçu de la
+recette pour un run de recette). Et un LOT de lectures
 (`batch`, au plus `MAX_LECTURES_PAR_LOT`) : l'écran d'une app s'ouvre sur huit à quinze
 lectures, qui prenaient chacune une place des routes lourdes (8 en cours pour tout le
 processus) et rejouaient chacune l'authentification, l'app, son partage et ses tableaux.
@@ -137,9 +139,16 @@ _AGG_OPS = frozenset({"count_rows", "count", "sum", "avg", "min", "max"})
 MAX_INPUT = 300
 MAX_NOTE = 4000
 MAX_RUNS = 50
+# Une valeur texte passée à une recette par une app (le résumé la montre entière).
+MAX_PARAM_TEXT = 2000
+MAX_RECIPE_ERROR = 1000
+# Ce qu'une app lit du reçu d'une recette : comptes et rendu, jamais le journal.
+_CLES_DU_RECU = ("ok", "done", "stopped", "error", "result", "calls", "units", "pages",
+                 "items_seen", "rows_built", "rows_written", "written", "created",
+                 "updated", "writes", "refused")
 _JOB_DONE = frozenset({"done", "failed", "expired"})
 # Ce qui écrit, lance ou dépose : servi seulement avec un consentement du lecteur.
-GESTES = frozenset({"write_cell", "add_row", "start_agent", "upload_file"})
+GESTES = frozenset({"write_cell", "add_row", "start_agent", "start_recipe", "upload_file"})
 # Le rôle de partage qui CLIQUE sans modifier l'app (« Use ») ; Edit et Manage aussi.
 ROLE_USE = frozenset({"contributor"})
 # Un accord = un jeton = UN geste, celui que le résumé décrit : jamais un lot sur un clic.
@@ -187,7 +196,8 @@ MAX_ID_DE_LECTURE = 64
 READ_TIMEOUT = "read_timeout"
 
 Action = Literal["read_rows", "read_aggregate", "write_cell", "add_row",
-                 "start_agent", "agent_runs", "run_result", "upload_file", "list_files",
+                 "start_agent", "start_recipe", "agent_runs", "run_result", "upload_file",
+                 "list_files",
                  "file_url", "batch"]
 
 
@@ -199,6 +209,11 @@ class AppCallInput(BaseModel):
     # group_by, metrics, filter — agent_runs : limit.
     options: dict = Field(default_factory=dict)
     agent: Optional[str] = Field(default=None, description="The agent's name in the manifest.")
+    # start_recipe : la recette par son nom dans le manifeste, et les paramètres que
+    # l'app passe (ceux que le manifeste liste seulement).
+    recipe: Optional[str] = Field(default=None, description="The recipe's name in the manifest.")
+    params: Optional[dict] = Field(default=None, description=(
+        "start_recipe: the recipe's params, only those the manifest lists for it."))
     row_id: Optional[str] = None
     field: Optional[str] = None
     value: Optional[str] = None
@@ -264,6 +279,10 @@ class AppRun(BaseModel):
     mine: bool = False
     outcome: Optional[str] = None
     note: Optional[str] = None
+    # Un run de RECETTE que le lecteur a lancé (`start_recipe`), terminé : son reçu, borné
+    # (`_recu_servi`) — ce que la recette a rendu (`result`, ≤ 4 000 caractères), son
+    # erreur, ses comptes.
+    result: Optional[dict] = None
 
 
 class AppFile(BaseModel):
@@ -641,6 +660,173 @@ def _agent(app: dict, alias: Optional[str], org: Optional[int], viewer: str, *,
     return {**a, "trigger": trig}
 
 
+def _recette(app: dict, alias: Optional[str]) -> dict:
+    """La recette DÉCLARÉE sous `alias` dans le manifeste servi (resserré au rôle)."""
+    r = (app["manifest"].get("recipes") or {}).get(alias or "")
+    if not isinstance(r, dict) or not r.get("slug"):
+        raise _refus(400, "undeclared_recipe", f"This app doesn't declare a recipe named “{alias}”.")
+    return r
+
+
+def _params_de_l_app(r: dict, params: Optional[dict]) -> dict:
+    """Les paramètres que l'app passe : ceux que le manifeste liste pour CETTE recette,
+    des valeurs simples bornées (le résumé les montre entières)."""
+    params = dict(params or {})
+    hors = sorted(k for k in params if k not in (r.get("params") or []))
+    if hors:
+        raise _refus(403, "undeclared_param",
+                     f"This app may not pass {', '.join(f'“{k}”' for k in hors)} to this recipe.")
+    for k, v in params.items():
+        if v is not None and not isinstance(v, (str, int, float, bool)):
+            raise _refus(400, "invalid_params",
+                         f"“{k}”: a param from an app is a text, a number, true/false or null.")
+        if isinstance(v, str) and len(v) > MAX_PARAM_TEXT:
+            raise _refus(400, "invalid_params", f"“{k}” is at most {MAX_PARAM_TEXT} characters.")
+    return params
+
+
+def _geste_recette(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
+    """`start_recipe` : lancer une recette PUBLIÉE que l'app déclare, à la version que le
+    manifeste ÉPINGLE, avec les seuls paramètres qu'il liste. Le run est un travail
+    hébergé de la famille `recette` (`_declencheur_recette`), sans modèle, AU NOM DU
+    LECTEUR — comme `start_agent` : ses droits sur le tableau, ses connexions, rien de
+    prêté par l'app. D'où : le lecteur et l'auteur membres de l'org de l'app (un travail
+    n'existe qu'au nom d'un membre, `runner_jobs._identite_invalide`), le tableau
+    d'écriture écrivable par l'un ET l'autre, un worker `recette` vivant, et un seul
+    lancement de cette recette en vol par lecteur dans cette app."""
+    from .. import org_store
+    from ..recipes import code as code_recette
+    from . import _declencheur_recette as DR
+
+    r = _recette(app, inp.recipe)
+    org = org_de_l_app(app)
+    if org is None:
+        raise _refus(404, "unknown_recipe", "This app has no organization to run a recipe in.")
+    org = int(org)
+    if org_store.get_org_role(org, ctx.sub) is None:
+        raise _refus(403, "recipe_members_only",
+                     "Only a member of this app's organization runs its recipes: the run "
+                     "is a hosted job in your name.")
+    if org_store.get_org_role(org, app["updated_by"]) is None:
+        raise _refus(403, "app_author_lost_access",
+                     "This app's author is no longer a member of its organization: the app "
+                     "can't run its recipes.")
+    params = _params_de_l_app(r, inp.params)
+    try:
+        fiche, v = DR._fiche_et_version(org, r["slug"], r.get("version"))
+    except AuthzDenied as e:
+        raise _refus(409, "recipe_unavailable",
+                     f"The recipe “{inp.recipe}” can't run as this app pins it: {e.message}") from None
+    corps = v.get("body") or {}
+    DR._params_valides(corps, params)
+    datastore = None
+    if r.get("table"):
+        t = (app["manifest"].get("tables") or {}).get(r["table"]) or {}
+        ns = str(t.get("table") or "")
+        if not ns.isdigit() or not tableau_de_l_org(ns, org):
+            raise _refus(404, "unknown_table", f"Table “{r['table']}” isn't in this app's organization.")
+        try:
+            DR._tableau_ecrivable(ns, app["updated_by"], org)
+        except AuthzDenied:
+            raise _refus(403, "app_author_lost_access",
+                         f"This app's author can no longer write table “{r['table']}”: the "
+                         "app can't run this recipe.") from None
+        # Le run écrit au nom du lecteur, par les outils de tableau : l'accès que l'app
+        # prête ou ouvre (`_par_l_app`) ne le suit pas.
+        DR._tableau_ecrivable(ns, ctx.sub, org)
+        datastore = int(ns)
+    elif not code_recette.est_code(corps):
+        raise _refus(409, "recipe_unavailable",
+                     f"The recipe “{inp.recipe}” writes into a table the app doesn't name.")
+    DR.exiger_un_worker(org)
+    if db.apps.recipe_jobs_in_flight(org, int(app["id"]), inp.recipe, ctx.sub):
+        raise _refus(409, "run_already_queued",
+                     "A run of this recipe you started is still waiting or running: follow "
+                     "it, then start another.")
+    spec = {"slug": r["slug"], "version": int(v["version"])}
+
+    def faire(consent_id: int) -> dict:
+        charge = {
+            # La forme exacte de `_declencheur_recette.charge` : le worker rejoue CE corps
+            # sur la face REST, que `recipes._exiger_la_recette_du_travail` compare.
+            "recipe": {**spec, "scope": "org", "params": params,
+                       **({"datastore": datastore} if datastore else {})},
+            "model_family": DR.FAMILLE,
+            "tools": DR.outils(org, spec),
+            "label": f"App “{app.get('title') or app['id']}” — recette {r['slug']}",
+            # Posés par le serveur seul : de quelle app, sous quel nom (`run_result`).
+            "app_id": int(app["id"]),
+            "app_recipe": inp.recipe,
+        }
+        res = db.enqueue_job(org, "start", payload=charge, sub=ctx.sub)
+        job_id = int(res["id"])
+        db.apps.consent_job(consent_id, job_id)
+        return {"job_id": job_id}
+
+    titre = fiche.get("title") or r["slug"]
+    texte = f"Run the recipe “{titre}” ({r['slug']} v{spec['version']}), as you"
+    if params:
+        texte += ", with " + ", ".join(f"{k} = {_valeur(x)}" for k, x in params.items())
+    if r.get("table"):
+        texte += f", writing into table “{r['table']}”"
+    ecrit = [w for w in (corps.get("writes") or []) if isinstance(w, str)]
+    if ecrit:
+        texte += f"; it may also call {', '.join(ecrit)}"
+    texte += ". It uses your organization's credits for the calls it makes."
+    return faire, _resume(
+        app, inp.action,
+        {"recipe": inp.recipe, "slug": r["slug"], "version": spec["version"],
+         "recipe_title": titre, **({"table": r["table"], "table_id": str(datastore)}
+                                   if datastore else {})},
+        {"params": params, "writes": ecrit, "sends": bool(corps.get("allow_sending"))},
+        texte)
+
+
+def _recu_servi(result: Any) -> dict:
+    """Le reçu d'une recette tel qu'une app le lit : ce qu'elle a rendu (`result`, déjà
+    borné à 4 000 caractères par le bac à sable), son erreur, ses comptes — jamais le
+    journal ni la liste de ses écritures (leur NOMBRE seulement)."""
+    r = result if isinstance(result, dict) else {}
+    recu = r.get("recipe_receipt") if isinstance(r.get("recipe_receipt"), dict) else {}
+    out: dict = {"outcome": r.get("outcome")}
+    for k in _CLES_DU_RECU:
+        if k not in recu:
+            continue
+        v = recu[k]
+        if k == "error" and v is not None:
+            v = str(v)[:MAX_RECIPE_ERROR]
+        elif k == "writes" and isinstance(v, list):
+            v = len(v)
+        elif k != "result" and not isinstance(v, (int, float, bool, str, type(None))):
+            continue
+        out[k] = v
+    if len(json.dumps(out.get("result"), default=str)) > MAX_NOTE:
+        out["result"], out["result_truncated"] = None, True
+    return out
+
+
+def _run_de_recette(ctx: ResolvedCtx, app: dict, org: Optional[int],
+                    job_id: int) -> Optional[dict]:
+    """`run_result` d'un run de RECETTE : lancé depuis CETTE app (`payload.app_id`, posé
+    par le serveur), par CE lecteur, d'une recette que le manifeste servi déclare
+    toujours. None = pas un run de recette de cette app : l'appelant juge en agent (et
+    refuse ce qui n'en est pas un)."""
+    if org is None or not app["manifest"].get("recipes"):
+        return None
+    job = db.apps.app_recipe_job(int(org), job_id)
+    if (job is None or str(job.get("app_id")) != str(app["id"]) or job.get("sub") != ctx.sub
+            or job.get("app_recipe") not in (app["manifest"].get("recipes") or {})):
+        return None
+    fini = job["status"] in _JOB_DONE
+    r = (db.apps.run_results([job.get("run_id")]).get(job.get("run_id") or "") or {}) if fini else {}
+    note = r.get("note")
+    return {"job_id": int(job["id"]), "status": job["status"],
+            "started_at": job.get("created_at"), "finished_at": job.get("finished_at"),
+            "error": job.get("last_error"), "mine": True, "outcome": r.get("outcome"),
+            "note": note[:MAX_NOTE] if isinstance(note, str) else None,
+            "result": _recu_servi(job.get("result")) if fini else None}
+
+
 def _run(job: dict, viewer: str, resultats: dict) -> dict:
     mine = job.get("sub") == viewer
     r = (resultats.get(job.get("run_id") or "") or {}) if mine else {}
@@ -659,6 +845,10 @@ def _empreinte(inp: AppCallInput) -> str:
     corps = {k: getattr(inp, k) for k in ("action", "table", "agent", "row_id", "field",
                                            "value", "expected_revision", "values", "input",
                                            "files", "file")}
+    if inp.recipe is not None or inp.params is not None:
+        # Un jeton émis pour CES paramètres ne se brûle pas sur d'autres. Absentes hors
+        # d'une recette, l'empreinte des autres gestes ne change pas.
+        corps["recipe"], corps["params"] = inp.recipe, inp.params
     if inp.as_role is not None:
         # Un jeton émis sous un rôle essayé ne se brûle que sous ce rôle.
         corps["as_role"] = inp.as_role
@@ -894,6 +1084,9 @@ def _geste(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
             app, inp.action, {"app_id": int(app["id"])},
             {"file": {"name": name, "size": size, "media_type": mt}},
             f"Upload the file “{name}” ({mt}, {size} bytes) into this app, as you.")
+
+    if inp.action == "start_recipe":
+        return _geste_recette(ctx, app, inp)
 
     # start_agent
     from .runner_triggers import TriggerInput, _triggers_sync
@@ -1302,8 +1495,9 @@ def _lot(ctx: ResolvedCtx, inp: AppCallInput) -> dict:
     inconnu, brouillon) refuse tout le lot, comme il refuserait chaque appel —, puis
     chaque lecture, jugée par `_lire` comme un appel seul, dans UN emprunt au pool."""
     reads = inp.reads
-    autres = [k for k in ("table", "agent", "row_id", "field", "value", "expected_revision",
-                          "values", "input", "job_id", "files", "file_id", "file", "consent")
+    autres = [k for k in ("table", "agent", "recipe", "params", "row_id", "field", "value",
+                          "expected_revision", "values", "input", "job_id", "files", "file_id",
+                          "file", "consent")
               if getattr(inp, k) is not None]
     if inp.options or autres:
         raise AuthzDenied(400, "invalid_batch",
@@ -1562,6 +1756,9 @@ def _appel_de(ctx: ResolvedCtx, inp: AppCallInput, app: dict) -> dict:
         if inp.job_id is None:
             raise _refus(400, "missing_job_id", "`job_id` is required.")
         org = org_de_l_app(app)
+        recu = _run_de_recette(ctx, app, org, int(inp.job_id))
+        if recu is not None:
+            return {"run": recu}
         job = db.apps.job_of_org(int(org), int(inp.job_id)) if org is not None else None
         declares = {str(a.get("id")): alias
                     for alias, a in (app["manifest"].get("agents") or {}).items()
@@ -1656,7 +1853,10 @@ CAPABILITIES += [
             "What an open app asks, relayed by the front on behalf of its viewer: read "
             "rows or aggregates of a declared table (declared fields only), set a "
             "declared field to a declared value (with the row's `_revision`), add a "
-            "row with declared columns, start a declared agent, follow its runs — "
+            "row with declared columns, start a declared agent, run a declared recipe "
+            "(`start_recipe`: `recipe`, `params` — the published version the manifest "
+            "pins, as the viewer, no model), follow its runs (`run_result` serves a "
+            "recipe run's receipt as `result`) — "
             "or `batch` up to 10 reads, each answered as its own call in `results`. "
             "Allowed when the app's author may do it AND either the viewer may too, "
             "or the app lends a named person's access to that table (`oto_apps "
@@ -1702,7 +1902,7 @@ CAPABILITIES += [
         description=(
             "Asked by the HOST screen (the front embedding the app, outside its frame) "
             "for one gesture an open app requests (write_cell, add_row, start_agent, "
-            "upload_file). Judged exactly as the call will be, it returns a one-time "
+            "start_recipe, upload_file). Judged exactly as the call will be, it returns a one-time "
             "token — valid two minutes (15 for an upload), for that one gesture and "
             "those arguments only — and `summary`, built by the server: the action, its "
             "target and the content it writes. The host MUST show the summary in its "

@@ -12,6 +12,8 @@ manifeste pour qui le tient, jamais plus :
   aucune écriture) ;
 - `agents` : absent = ceux du manifeste ; présent = une liste de noms, ou
   `{nom: true | {run?, input?}}` (`run: false` : lire ses runs sans le lancer) ;
+- `recipes` : absent = celles du manifeste ; présent = une liste de noms, celles-là
+  seules (`[]` : aucune) ;
 - `files` : absent = comme le manifeste ; `false` = ni dépôt ni liste de fichiers ;
 - `rows` : un PÉRIMÈTRE DE LIGNES, `{tableau: {champ: "$email" | "$share"}}` — ce
   lecteur ne voit, n'écrit et n'ajoute que les lignes dont le champ porte son adresse
@@ -242,6 +244,16 @@ def forme(raw: dict, clean: dict, alias_ok) -> list[str]:
                     else:
                         problems.append(f"{where}.agents.{alias} must be true or an object.")
                 role["agents"] = agents
+        if "recipes" in r:
+            noms = _noms(r["recipes"])
+            if noms is None:
+                problems.append(f"{where}.recipes must be a list of recipe names.")
+            else:
+                inconnues = [n for n in noms if n not in (clean.get("recipes") or {})]
+                if inconnues:
+                    problems.append(f"{where}.recipes: the app declares no recipe "
+                                    f"{', '.join(inconnues)}.")
+                role["recipes"] = [n for n in noms if n not in inconnues]
         if "rows" in r:
             lignes = _lignes_du_role(where, r["rows"], r.get("tables"), clean, role, problems)
             if lignes is not None:
@@ -265,7 +277,8 @@ def forme(raw: dict, clean: dict, alias_ok) -> list[str]:
                     problems.append(f"{where}.sections: `*` is reserved for markup every "
                                     "role gets.")
                 role["sections"] = s
-        inconnues = sorted(set(r) - {"label", "tables", "agents", "files", "sections", "rows"})
+        inconnues = sorted(set(r) - {"label", "tables", "agents", "recipes", "files", "sections",
+                                       "rows"})
         if inconnues:
             problems.append(f"{where}: unknown keys: {', '.join(inconnues)}.")
         roles[key] = role
@@ -334,6 +347,14 @@ def resserrer(manifest: dict, role: Optional[str]) -> dict:
                       "input": run and bool(agents[a].get("input")) and spec.get("input", True)}
         agents = out
     m["agents"] = agents
+    if "recipes" in r:
+        # Une liste de noms : celles-là SEULES (`[]` : aucune recette pour ce rôle).
+        recettes = {a: v for a, v in (manifest.get("recipes") or {}).items()
+                    if a in r["recipes"]}
+        if recettes:
+            m["recipes"] = recettes
+        else:
+            m.pop("recipes", None)
     m["files"] = bool(manifest.get("files")) and r.get("files", True)
     return m
 

@@ -30,6 +30,7 @@ CHEMINS = {
     "linkedin_ads": "/api/linkedin_ads/oauth/callback",
     "meta_ads": "/api/meta_ads/oauth/callback",
     "microsoft": "/api/microsoft/oauth/callback",
+    "posthog": "/api/posthog/oauth/callback",
     "salesforce": "/api/salesforce/oauth/callback",
     "slack": "/api/slack/oauth/callback",
     "ubersuggest": "/api/ubersuggest/oauth/callback",

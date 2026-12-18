@@ -15,6 +15,8 @@ from ._model import CredentialField, _c
 # regional `host`, since us/eu are two distinct deployments and a key from
 # one is unknown to the other; and an optional `project_id` that pins the
 # key to ONE project (otherwise discovered from the key).
+# OR "Connect with PostHog" (`auth/posthog.py`, OAuth + PKCE, US/EU Cloud): the same
+# row shape with an undeclared `refresh_token` instead of `api_key` — read-only.
 CONNECTOR = _c(
     "posthog", ["posthog"], auth_modes={"byo_user", "byo_org"},
     secret_kind="fields", label="PostHog",
@@ -41,6 +43,7 @@ LOGO_DOMAIN = "posthog.com"
 DESCRIPTION = (
     "Product usage reported by PostHog: HogQL queries, events, "
     "persons and accounts (groups), insights and feature flags, session "
-    "recordings. Personal key only (`phx_…`) — the project key put "
-    "forward by PostHog has no read access to this data."
+    "recordings. Connect with PostHog (US or EU Cloud, read-only), or paste a "
+    "personal key (`phx_…`) — the project key put forward by PostHog has no read "
+    "access to this data."
 )

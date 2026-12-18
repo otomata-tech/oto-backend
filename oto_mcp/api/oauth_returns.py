@@ -41,11 +41,21 @@ async def custom_api_client_document(request: Request) -> Response:
                         headers={"Cache-Control": "public, max-age=300"})
 
 
+async def posthog_client_document(request: Request) -> Response:
+    """Our Client ID Metadata Document for PostHog (`auth/posthog.py`): public, no
+    secret — its URL IS the client id; PostHog fetches it server-side."""
+    from starlette.responses import JSONResponse
+    from ..auth import posthog
+    return JSONResponse(posthog.client_document(),
+                        headers={"Cache-Control": "public, max-age=300"})
+
+
 def make_routes() -> list[Route]:
     # Triées par chemin : l'ordre ne dépend pas de l'ordre d'import des modules.
-    from ..auth import mcp_discovery
+    from ..auth import mcp_discovery, posthog
     return [Route(r.callback_path, _endpoint(r), methods=["GET"])
             for r in sorted(oauth_flow.load_returns().values(),
                             key=lambda r: r.callback_path)] + [
         Route(mcp_discovery.CLIENT_DOCUMENT_PATH, custom_api_client_document,
-              methods=["GET"])]
+              methods=["GET"]),
+        Route(posthog.CLIENT_DOCUMENT_PATH, posthog_client_document, methods=["GET"])]

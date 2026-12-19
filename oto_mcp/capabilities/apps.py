@@ -842,21 +842,20 @@ def _org_list(ctx: ResolvedCtx, archived: bool) -> tuple[list[dict], set[int]]:
     return ownership.borner_a_la_vue(sub, APP_RTYPE, rows, lambda r: r["id"]), writable
 
 
-# Les gestes qui jugent le standard de sécurité puis écrivent : sérialisés par app
-# (`apps_verrou`), pour qu'un partage et une écriture simultanés ne se jugent pas chacun
-# sur l'état d'avant l'autre.
-_SOUS_VERROU = _ECRITURES - {"create"}
+# Les gestes qui jugent le standard de sécurité puis écrivent sur une app existante :
+# sérialisés par app (`apps_verrou`), pour qu'un partage et une écriture simultanés ne se
+# jugent pas chacun sur l'état d'avant l'autre. Pas les retraits (archive, act_as
+# enabled=false, revoke_through_app), ni ranger (file, unfile), ni les brouillons
+# (set_drafts, delete_draft) : jamais refusés, ils n'ont rien à sérialiser.
+_SOUS_VERROU = frozenset({"update", "patch", "restore", "publish", "unarchive", "set_role",
+                          "set_scope", "grant_through_app"}) | _GESTES_D_ARBRE
+
+
+def _sous_verrou(inp: AppInput) -> bool:
+    return inp.op in _SOUS_VERROU or (inp.op == "act_as" and inp.enabled is True)
 
 
 def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
-    if inp.op in _SOUS_VERROU and inp.app_id is not None:
-        from . import apps_verrou
-        with apps_verrou.tenir(inp.app_id):
-            return _app_geste(ctx, inp)
-    return _app_geste(ctx, inp)
-
-
-def _app_geste(ctx: ResolvedCtx, inp: AppInput) -> dict:
     sub = ctx.sub
 
     if inp.op == "list":
@@ -969,6 +968,21 @@ def _app_geste(ctx: ResolvedCtx, inp: AppInput) -> dict:
     # org suspendue se ferme à tous, invités d'une autre org compris — gestes sur ses
     # fichiers compris.
     org_suspension.exiger(org_de_l_app(row))
+    if not _sous_verrou(inp):
+        return _app_sur_la_ligne(ctx, inp, row)
+    # Le verrou se prend APRÈS le contrôle d'accès (`_app_or_404`), et l'app se RELIT
+    # sous lui : le jugement porte sur un état qu'aucun geste concurrent ne change plus.
+    from . import apps_verrou
+    with apps_verrou.tenir(row["id"]):
+        relue = db.apps.get(int(row["id"]))
+        _require(relue is not None, "unknown_app",
+                 f"App {inp.app_id} doesn't exist or isn't shared with you.", 404)
+        return _app_sur_la_ligne(ctx, inp, relue)
+
+
+def _app_sur_la_ligne(ctx: ResolvedCtx, inp: AppInput, row: dict) -> dict:
+    """Les gestes sur une app LUE et dont l'accès est jugé (`_app`)."""
+    sub = ctx.sub
     if inp.op in _GESTES_D_ARBRE or inp.op == "files":
         return _arbre(ctx, row, inp)
 

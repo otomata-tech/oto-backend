@@ -993,8 +993,8 @@ def test_un_perimetre_se_juge_aussi_seul(seams, monkeypatch, exige):
 
 def test_desarchiver_une_app_exposee_se_juge_archiver_jamais(seams, monkeypatch, exige):
     """Désarchiver rend l'app à ses partages Utiliser : jugée comme l'app en ligne
-    qu'elle redevient. Archiver retire une exposition : jamais bloqué. Chaque geste
-    tient le verrou de l'app."""
+    qu'elle redevient. Archiver retire une exposition : jamais bloqué, et sans verrou ;
+    désarchiver tient le verrou de l'app."""
     archives = []
     monkeypatch.setattr(db.apps, "set_archived",
                         lambda i, a: archives.append(a) or dict(ROW, id=i))
@@ -1003,7 +1003,7 @@ def test_desarchiver_une_app_exposee_se_juge_archiver_jamais(seams, monkeypatch,
     monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, manifest=clean))
     A._app(CTX, A.AppInput(op="archive", app_id=5))
     _hors_standard(lambda: A._app(CTX, A.AppInput(op="unarchive", app_id=5)))
-    assert archives == [True] and seams["verrous"] == [5, 5]
+    assert archives == [True] and seams["verrous"] == [5]
     monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, manifest=CONFORME))
     A._app(CTX, A.AppInput(op="unarchive", app_id=5))
     assert archives == [True, False]

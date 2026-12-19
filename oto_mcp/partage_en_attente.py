@@ -122,6 +122,18 @@ def _app_hors_standard(kind: str, rid: str, role: Optional[str]) -> bool:
     return bool(G.violations(row.get("manifest") or {}, apps.portees(row)))
 
 
+def retenu(inv: dict) -> bool:
+    """Ce partage en attente est-il RETENU (`_app_hors_standard`) ? Alors on le dit à
+    l'émetteur — au journal, avec l'identifiant du partage et de l'app."""
+    if not _app_hors_standard(inv.get("resource_kind") or "", str(inv.get("resource_id")),
+                              inv.get("resource_role")):
+        return False
+    logger.warning("partage en attente #%s retenu : l'app %s est hors du standard de "
+                   "sécurité exigé ; son émetteur doit la corriger", inv.get("id"),
+                   inv.get("resource_id"))
+    return True
+
+
 def honorer(inv: dict, sub: str) -> Optional[dict]:
     """Marque ce partage en attente consommé par `sub` et lui donne l'accès qu'il porte.
 

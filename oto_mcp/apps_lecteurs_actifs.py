@@ -135,6 +135,20 @@ def _hors_standard(conn, app_ids: set[int]) -> set[int]:
     return {i for i, m in manifestes.items() if G.violations(m, portees.get(i, []))}
 
 
+def _tenir_les_apps(conn, app_ids: set[int]) -> None:
+    """Standard exigé : tient chaque app jusqu'à la fin de la transaction, sous la clé
+    du verrou des gestes (`capabilities/apps_verrou`) — un verrou de TRANSACTION, qui
+    entre en conflit avec leur verrou de session. Le jugement qui suit et la promotion
+    portent donc sur un état qu'aucun partage ni aucune écriture ne change plus. Dans
+    l'ordre des ids : deux passages ne s'interbloquent pas."""
+    from .capabilities import apps as A
+    from .capabilities import apps_verrou
+    if not A.standard_exige():
+        return
+    for i in sorted(app_ids):
+        conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (apps_verrou._FAMILLE, int(i)))
+
+
 def passer(*, appliquer: bool, jours: int = JOURS_DEFAUT) -> dict:
     """Le rapport : `{"applique", "jours", "partages": [{app_id, principal_type,
     principal_id, personnes, gestes}], "ecartes": [même forme], "promus"}`. Lève
@@ -160,6 +174,7 @@ def passer(*, appliquer: bool, jours: int = JOURS_DEFAUT) -> dict:
                 "resource_grants n'admet pas encore `contributor` : jouer d'abord "
                 "`oto-mcp migrer upgrade head` (révision 20261119_1300_app_use_role)")
         tous = _selection(conn, jours)
+        _tenir_les_apps(conn, {p["app_id"] for p in tous})
         hors = _hors_standard(conn, {p["app_id"] for p in tous})
         partages = [p for p in tous if p["app_id"] not in hors]
         ecartes = [p for p in tous if p["app_id"] in hors]

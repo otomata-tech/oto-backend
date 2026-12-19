@@ -151,6 +151,25 @@ def test_le_verrou_se_prend_une_fois_et_se_rend(monkeypatch):
                        "SELECT pg_advisory_unlock", "close"]
 
 
+def test_au_dela_des_places_du_processus_un_conflit_sans_connexion(monkeypatch):
+    import threading
+
+    from oto_mcp.capabilities import apps_verrou as V
+    journal: list[str] = []
+    monkeypatch.setattr(V, "_connexion", lambda: _Conn(journal))
+    monkeypatch.setattr(V, "_PLACES", threading.BoundedSemaphore(1))
+    monkeypatch.setenv(A.ENV_STANDARD_EXIGE, "1")
+    assert V._PLACES.acquire(blocking=False)       # la seule place, prise ailleurs
+    with pytest.raises(AuthzDenied) as e:
+        with V.tenir(5):
+            pass
+    assert (e.value.status, e.value.code) == (409, "conflict") and journal == []
+    V._PLACES.release()
+    with V.tenir(5):
+        pass
+    assert journal[-1] == "close"
+
+
 def test_une_app_tenue_trop_longtemps_rend_un_conflit_sans_rien_ecrire(monkeypatch):
     from oto_mcp.capabilities import apps_verrou as V
     journal: list[str] = []
@@ -162,3 +181,18 @@ def test_une_app_tenue_trop_longtemps_rend_un_conflit_sans_rien_ecrire(monkeypat
             ecrit.append(1)
     assert (e.value.status, e.value.code) == (409, "conflict") and ecrit == []
     assert journal[-1] == "close"
+
+
+def test_l_invite_d_un_partage_retenu_recoit_un_code_a_lui(monkeypatch):
+    from oto_mcp import org_store, partage_en_attente as P
+    from oto_mcp.capabilities.orgs import invites
+    inv = {"id": 1, "resource_kind": "app", "resource_id": "5",
+           "resource_role": "contributor", "invited_by": "u1"}
+    monkeypatch.setattr(org_store, "get_invitation_by_token", lambda t: inv)
+    monkeypatch.setattr(P, "_app_hors_standard", lambda kind, rid, role: True)
+    with pytest.raises(AuthzDenied) as e:
+        invites._garde_partage_d_app_retenu("jeton")
+    assert (e.value.status, e.value.code) == (409, "app_pending_security_fix")
+    assert "5" not in e.value.message
+    monkeypatch.setattr(P, "_app_hors_standard", lambda kind, rid, role: False)
+    invites._garde_partage_d_app_retenu("jeton")

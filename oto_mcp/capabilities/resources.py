@@ -569,16 +569,16 @@ def _standard_d_app(inp: ResourceInput, rid: str, role: str,
                                      f"would be shared as Use ({role})")
 
 
-def _share_pending(ctx: ResolvedCtx, inp: ResourceInput, rid: str, kind: str,
-                   role: str, perm: str) -> dict:
+def _creer_en_attente(ctx: ResolvedCtx, inp: ResourceInput, rid: str, kind: str,
+                      role: str) -> dict:
     """Partage vers une adresse SANS COMPTE : un partage EN ATTENTE (29/09/2026).
 
     Il ne porte que CET objet et son rôle — un mail avec un lien d'invitation, et
     l'accès à l'inscription (`partage_en_attente`), jamais une adhésion à l'org.
     Refusé avec `cascade` ou un prêt de clés : ce sont des gestes sur un compte
     existant, à refaire une fois la personne inscrite. Un deuxième partage vers la
-    même adresse rend le premier, sans second lien ni second mail."""
-    from .orgs.invites import _nominal_url
+    même adresse rend le premier, sans second lien ni second mail. Écrit seulement :
+    le courriel part ensuite (`_share_pending`), hors du verrou de l'app."""
     if inp.cascade or inp.credentials not in (None, heritage.OWN):
         raise AuthzDenied(
             400, "pending_share_plain_only",
@@ -586,9 +586,16 @@ def _share_pending(ctx: ResolvedCtx, inp: ResourceInput, rid: str, kind: str,
             "porte que CET objet et son rôle. `cascade` et `credentials='inherit'` se "
             "posent une fois la personne inscrite — repartage alors.")
     nom = _resource_name(inp.resource_type, rid)
-    r = partage_en_attente.creer(
+    return partage_en_attente.creer(
         resource_type=inp.resource_type, kind=kind, resource_id=rid, email=inp.email,
         role=role, ttl_days=inp.ttl_days, invited_by=ctx.sub, nom=nom)
+
+
+def _share_pending(ctx: ResolvedCtx, inp: ResourceInput, rid: str, role: str, perm: str,
+                   r: dict) -> dict:
+    """Le partage en attente `r` (`_creer_en_attente`) annoncé : le courriel
+    d'invitation, l'observation, la réponse."""
+    from .orgs.invites import _nominal_url
     adresse = inp.email.strip().lower()
     emailed = False
     if r["token"]:
@@ -898,8 +905,10 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
                               f"The role `{role}` (Use) only exists on an app: pick viewer, "
                               "editor or manager.")
         # Le partage d'une app se juge (standard de sécurité) puis s'écrit sous le verrou
-        # de l'app (`apps_verrou`) : une écriture simultanée du manifeste attend.
+        # de l'app (`apps_verrou`) : une écriture simultanée du manifeste attend. Le
+        # courriel d'un partage en attente part APRÈS, verrou rendu.
         from . import apps_verrou
+        attente = None
         with apps_verrou.tenir(rid if inp.resource_type == "app" else None):
             try:
                 ptype, pid, plabel = _share_principal(ctx.sub, inp)
@@ -907,11 +916,14 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
                 if e.code != "unknown_user" or not inp.email or inp.sub:
                     raise
                 _standard_d_app(inp, rid, role, None)
-                return _share_pending(ctx, inp, rid, kind, role, perm)
-            _standard_d_app(inp, rid, role, (ptype, str(pid)))
-            creds = _share_credentials(ctx.sub, inp, rid)
-            expires_at = ownership.grant(kind, rid, ptype, pid, role=role,
-                                         granted_by=ctx.sub, ttl_days=inp.ttl_days)
+                attente = _creer_en_attente(ctx, inp, rid, kind, role)
+            if attente is None:
+                _standard_d_app(inp, rid, role, (ptype, str(pid)))
+                creds = _share_credentials(ctx.sub, inp, rid)
+                expires_at = ownership.grant(kind, rid, ptype, pid, role=role,
+                                             granted_by=ctx.sub, ttl_days=inp.ttl_days)
+        if attente is not None:
+            return _share_pending(ctx, inp, rid, role, perm, attente)
         out = {"ok": True, "resource_id": rid, "shared_with": plabel,
                "principal_type": ptype, "role": role, "permission": perm,
                "expires_at": expires_at}

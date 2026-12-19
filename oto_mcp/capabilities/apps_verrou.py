@@ -9,9 +9,16 @@ SÉRIALISENT donc par app : `tenir(app_id)` le temps du jugement et de l'écritu
 **Verrou consultatif PostgreSQL de SESSION, sur une connexion dédiée, hors pool, en
 autocommit** (comme `db/verrou_de_boucle.py`) : le jugement et l'écriture passent par
 plusieurs connexions (`ownership.grant`, `db.apps.update`…), qu'un verrou de
-transaction ne couvrirait pas. Bloquant, borné par `lock_timeout` (`ATTENTE`) : au-delà,
-409 `conflict`, le geste n'a rien écrit et se rejoue. Réentrant dans un même contexte
-(un geste qui en appelle un autre sur la même app ne s'attend pas lui-même).
+transaction ne couvrirait pas. Bloquant, borné par `lock_timeout` (`ATTENTE`, 3 s) :
+au-delà, 409 `conflict`, le geste n'a rien écrit et se rejoue. Réentrant dans un même
+contexte (un geste qui en appelle un autre sur la même app ne s'attend pas lui-même).
+Pris APRÈS le contrôle d'accès du geste : qui n'atteint pas l'app ne tient rien.
+
+**Connexions plafonnées par processus** (`PLACES`, sémaphore non bloquant) : la base
+borne ses connexions, et chaque prise en ouvre une hors pool. Au-delà, 409 `conflict`
+aussi, sans attendre ni ouvrir de connexion : pour le client, c'est le même « rien
+d'écrit, rejoue » qu'une app occupée (pas un 503, qu'un proxy ou une sonde lirait comme
+une panne du service, et qui inviterait à rejouer sans délai).
 
 Pris seulement quand l'instance EXIGE le standard (`apps.standard_exige`) : éteint, rien
 ne se refuse, il n'y a pas de course à fermer — et pas de connexion de plus par geste.
@@ -20,6 +27,7 @@ Coût, allumé : une connexion PostgreSQL le temps du geste.
 from __future__ import annotations
 
 import logging
+import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Iterator
@@ -33,7 +41,12 @@ log = logging.getLogger(__name__)
 # Famille de verrous propre aux apps (premier entier de la clé), à côté de celles des
 # boucles (0x0704_0B0C) et des campagnes (0x0704_0C41).
 _FAMILLE = 0x0704_0A99   # « oto app »
-ATTENTE = "10s"
+ATTENTE = "3s"
+# Les connexions de verrou qu'un processus tient à la fois, au plus.
+PLACES = 4
+_PLACES = threading.BoundedSemaphore(PLACES)
+_OCCUPEE = ("Another change to this app's manifest or sharing is in progress: nothing "
+            "was written, retry in a moment.")
 
 _TENUES: ContextVar[frozenset] = ContextVar("apps_verrou_tenues", default=frozenset())
 
@@ -57,15 +70,26 @@ def tenir(app_id) -> Iterator[None]:
     if cle in _TENUES.get():
         yield
         return
+    if not _PLACES.acquire(blocking=False):
+        log.warning("app %s : verrou refusé, %s connexions de verrou déjà tenues par ce "
+                    "processus", cle, PLACES)
+        raise AuthzDenied(409, "conflict", _OCCUPEE)
+    try:
+        with _tenue(cle):
+            yield
+    finally:
+        _PLACES.release()
+
+
+@contextmanager
+def _tenue(cle: int) -> Iterator[None]:
     conn = _connexion()
     try:
         conn.execute(f"SET lock_timeout = '{ATTENTE}'")
         try:
             conn.execute("SELECT pg_advisory_lock(%s, %s)", (_FAMILLE, cle))
         except psycopg.errors.LockNotAvailable:
-            raise AuthzDenied(409, "conflict",
-                              "Another change to this app's manifest or sharing is in "
-                              "progress: nothing was written, retry in a moment.") from None
+            raise AuthzDenied(409, "conflict", _OCCUPEE) from None
         jeton = _TENUES.set(_TENUES.get() | {cle})
         try:
             yield

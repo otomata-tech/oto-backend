@@ -7,8 +7,11 @@
 # Un client pur : aucun accès à la base ni au Secret Manager du rôle. Il ne possède que son
 # secret de machine (`@ETC@/runner.env`, 0600 root, écrit par `oto-mcp runner secret`
 # depuis la base du rôle) et l'adresse PUBLIQUE du rôle — jamais le défaut du runner, qui
-# viserait une autre instance. Utilisateur dynamique : ni compte, ni maison, ni écriture
-# hors de son StateDirectory.
+# viserait une autre instance. Cette adresse se pose DEUX fois, le runner ne déduit pas
+# l'une de l'autre : `OTO_BASE` (la file, REST) et `OTO_MCP_URL` (la session MCP de chaque
+# travail). Sans la seconde, il réserve ici et ouvre sa session ailleurs, avec le jeton
+# délégué du travail : refus, et tout travail qu'il prend échoue. Utilisateur dynamique :
+# ni compte, ni maison, ni écriture hors de son StateDirectory.
 [Unit]
 Description=Runner oto (worker de recettes) — @UNITE@
 After=network-online.target
@@ -21,6 +24,7 @@ WorkingDirectory=@RUNNER@
 Environment=OTO_RUNNER_ARMED=1
 Environment=OTO_RUNNER_DEPOT=recette
 Environment=OTO_BASE=@RUNNER_BASE@
+Environment=OTO_MCP_URL=@RUNNER_BASE@/mcp
 Environment=OTO_RUNNER_PASSAGES_DIR=/var/lib/@UNITE@-runner/passages
 EnvironmentFile=@ETC@/runner.env
 StateDirectory=@UNITE@-runner

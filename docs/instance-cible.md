@@ -817,11 +817,14 @@ Ce que fait la montée d'un rôle (`deploy/cible/deployer.sh`, action `deployer`
 | Secret de machine (`OTO_WORKER_SECRET=…`) | `/etc/<i>/<r>/runner.env` (0600, root) |
 | Unité du worker de recettes | `<i>-<r>-runner.service` |
 
-L'unité : `OTO_RUNNER_DEPOT=recette` (aucun modèle, aucune clé de modèle), `OTO_BASE` =
-l'hôte public du rôle (jamais le défaut du runner, qui viserait une autre instance),
-utilisateur dynamique, aucune écriture hors de son `StateDirectory`, arrêt gracieux
-(`KillMode=mixed`, patience de 1050 s, au-delà du bail d'une recette). Un client pur : ni
-base, ni Secret Manager.
+L'unité : `OTO_RUNNER_DEPOT=recette` (aucun modèle, aucune clé de modèle), `OTO_BASE` (la
+file) et `OTO_MCP_URL` (la session MCP de chaque travail, `/mcp`) = l'hôte public du rôle.
+⚠️ Les DEUX se posent : le runner ne déduit pas l'une de l'autre, et le défaut de chacune
+vise une autre instance. Sans `OTO_MCP_URL`, le worker s'arme et réserve normalement, puis
+tout travail qu'il prend échoue en « initialize MCP sans session id » (le jeton délégué est
+refusé ailleurs). Utilisateur dynamique, aucune écriture hors de son `StateDirectory`,
+arrêt gracieux (`KillMode=mixed`, patience de 1050 s, au-delà du bail d'une recette). Un
+client pur : ni base, ni Secret Manager.
 
 **Le runner suit son back-end, tag pour tag** : changer de version de runner = changer
 `deploy/cible/runner.sha` (un commit de la branche principale d'`oto-runner`), livré par le

@@ -72,8 +72,16 @@ def test_la_montee_cree_le_secret_installe_le_runner_et_attend_qu_il_s_arme(banc
 
 
 def test_le_runner_ne_vise_jamais_le_defaut_du_runner(banc):
+    """Le runner lit DEUX adresses, chacune avec son défaut À LUI, qui vise une autre
+    instance : `OTO_BASE` (la file, REST) et `OTO_MCP_URL` (la session MCP du travail).
+    L'unité pose les deux, sur l'hôte public du rôle. Chercher le défaut dans l'unité ne
+    prouve rien : il vit dans le code du runner, et s'applique quand la ligne MANQUE."""
     assert monter(banc).returncode == 0
-    assert "mcp.oto.cx" not in banc.lire(UNITE)
+    unite = banc.lire(UNITE)
+    poses = dict(re.findall(r"^Environment=([A-Z_]+)=(.*)$", unite, re.M))
+    assert poses.get("OTO_BASE") == "https://mcp.exemple.test"
+    assert poses.get("OTO_MCP_URL") == "https://mcp.exemple.test/mcp"
+    assert "mcp.oto.cx" not in unite
 
 
 def test_une_montee_qui_ne_change_rien_ne_relance_pas_le_runner(banc):

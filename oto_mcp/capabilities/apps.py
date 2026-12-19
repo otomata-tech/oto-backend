@@ -712,6 +712,8 @@ def exiger_le_standard(manifest: Optional[dict], expose: list[str], geste: str,
     `scopes` = les périmètres des partages (`portees`). `avant` = les violations de
     l'état que le geste quitte : seules celles qu'il AJOUTE refusent alors."""
     from . import apps_garde_fous as G
+    from . import apps_verrou
+    apps_verrou.confirmer()          # le verrou du geste tient toujours, avant d'écrire
     vs = G.violations(manifest or {}, scopes)
     refus = vs if avant is None else [v for v in vs if v not in avant]
     if refus and expose and standard_exige():
@@ -866,7 +868,20 @@ def _partage_par_defaut_a_la_naissance(row: dict, org_id: int, role: str,
     """Le partage par défaut de l'org sur une app qui vient de naître, posé sous le
     verrou de l'app et REJUGÉ sur l'app relue (`apps_verrou`) s'il l'expose. Refusé, il
     n'est pas posé : l'app reste privée, et l'avertissement le dit — jamais un refus
-    après une création déjà écrite, qu'un agent rejouerait en doublon."""
+    après une création déjà écrite, qu'un agent rejouerait en doublon. L'app occupée
+    (`conflict` du verrou) : même issue."""
+    try:
+        return _poser_le_partage_par_defaut(row, org_id, role, extra)
+    except AuthzDenied as e:
+        if e.code != "conflict":
+            raise
+        avis = ("The organization's default sharing was NOT applied: another change to "
+                "this app was in progress. The app was created and stays private; share "
+                "it again if needed.")
+        return {**extra, "warnings": [avis, *(extra.get("warnings") or [])]}
+
+
+def _poser_le_partage_par_defaut(row: dict, org_id: int, role: str, extra: dict) -> dict:
     from . import apps_verrou
     with apps_verrou.tenir(row["id"]):
         if role in ROLES_QUI_ECRIVENT_PAR_L_APP:
@@ -1099,7 +1114,7 @@ def _app_sur_la_ligne(ctx: ResolvedCtx, inp: AppInput, row: dict) -> dict:
     if inp.op == "publish":
         out, extra = V.publier(ctx, row, inp.expected_rev, inp.note, _checked_manifest,
                                lambda m, h: _avertir(m, h, row=row, geste="op=publish"))
-        apps_auteur_prevenu.prevenir(row, out)
+        _prevenir_l_auteur(row, out)
         return {"app": _view(sub, out), "target": "live",
                 **_avec(extra, _avertir_pret(row, out))}
 
@@ -1761,8 +1776,15 @@ def _update(sub: str, row: dict, expected_rev: Optional[str], *,
                           f"This app changed since you read it (now at rev {e.current_rev}): "
                           "read it again before writing.") from None
     _require(out is not None, "unknown_app", f"App {row['id']} doesn't exist.", 404)
-    apps_auteur_prevenu.prevenir(row, out)
+    _prevenir_l_auteur(row, out)
     return out
+
+
+def _prevenir_l_auteur(avant: dict, apres: dict) -> None:
+    """Le courriel à l'auteur (`apps_auteur_prevenu`) part une fois le verrou de l'app
+    rendu (`apps_verrou.apres`) : il n'a pas à faire attendre les autres gestes."""
+    from . import apps_verrou
+    apps_verrou.apres(lambda: apps_auteur_prevenu.prevenir(avant, apres))
 
 
 # ── Liens vers l'extérieur : un choix d'instance ──────────────────────────────

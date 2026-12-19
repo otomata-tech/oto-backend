@@ -19,7 +19,10 @@ son environnement.
 """
 from __future__ import annotations
 
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 
 #: Le régime : le nom du rôle applicatif. Absente ou vide, régime d'avant la bascule.
 REGIME = "OTO_MCP_APP_ROLE"
@@ -46,10 +49,12 @@ def refuser_l_url_des_migrations() -> None:
             "l'étape des migrations de la livraison (docs/role-applicatif.md)")
 
 
-def prendre_l_url_des_migrations() -> str:
-    """Pour l'étape des migrations, et elle seule (`oto-mcp base preparer`, `oto-mcp
-    migrer`, la garde des migrations d'une instance cible) : rend le nom de la variable
-    sous laquelle la base est jointe.
+def prendre_l_url_des_migrations(geste: str = "l'étape des migrations") -> str:
+    """Pour l'étape des migrations (`oto-mcp base preparer`, `oto-mcp migrer`, la garde
+    des migrations d'une instance cible) et les commandes d'exploitation qui exigent le
+    propriétaire (`perimetre naitre|import|journal import`, `maintenance check-boot`,
+    `maintenance index-concurrents`) : rend le nom de la variable sous laquelle la base
+    est jointe. `geste` nomme la commande dans le refus.
 
     Régime d'avant la bascule : rien ne change, `DATABASE_URL`. Rôle applicatif déclaré :
     l'URL du propriétaire est exigée, et elle REMPLACE `DATABASE_URL` dans
@@ -61,8 +66,266 @@ def prendre_l_url_des_migrations() -> str:
     url = os.environ.get(URL_DES_MIGRATIONS, "").strip()
     if not url:
         raise RegimeIncoherent(
-            f"{REGIME} est posée mais {URL_DES_MIGRATIONS} manque : l'étape des migrations "
-            "se joue sous le propriétaire, avec le fichier d'environnement des migrations "
+            f"{geste} se joue sous le propriétaire de la base, jamais sous le rôle "
+            f"applicatif : {REGIME} est posée mais {URL_DES_MIGRATIONS} manque. Lancer la "
+            "commande avec le fichier d'environnement des migrations "
             "(docs/role-applicatif.md)")
     os.environ["DATABASE_URL"] = url
     return URL_DES_MIGRATIONS
+
+
+# --- la table des droits (`db/droits_du_role.py`) ---------------------------------------
+
+# Tout ce qui, dans le schéma courant, porte des droits : tables, tables partitionnées,
+# vues, vues matérialisées, séquences.
+_OBJETS = """
+    SELECT c.relname, c.relkind = 'S' AS sequence
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
+"""
+
+# Les droits réels du rôle, lus dans les ACL : `information_schema` ne montre que les droits
+# donnés ou reçus par le rôle courant, un droit donné par un autre y échapperait. Les droits
+# par colonne comptent aussi : la table n'en accorde aucun, un droit par colonne est en trop.
+_REELS = """
+    SELECT c.relname AS objet, a.privilege_type AS privilege, NULL::text AS colonne
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a
+    WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
+      AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = %(role)s)
+    UNION ALL
+    SELECT c.relname, a.privilege_type, att.attname::text
+    FROM pg_attribute att JOIN pg_class c ON c.oid = att.attrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(att.attacl) a
+    WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
+      AND NOT att.attisdropped AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = %(role)s)
+"""
+
+
+def attendus() -> set[tuple[str, str, str | None]]:
+    """(objet, privilège, colonne ou None) qu'accorde la table des droits."""
+    from .db.droits_du_role import DROITS
+    return {(objet, privilege, None)
+            for objet, privileges in DROITS.items() for privilege in privileges}
+
+
+def ecarts(conn, role: str) -> tuple[set, set]:
+    """(manquants, en trop) : les droits réels du rôle comparés à la table des droits."""
+    reels = {(r["objet"], r["privilege"], r["colonne"])
+             for r in conn.execute(_REELS, {"role": role})}
+    voulus = attendus()
+    return voulus - reels, reels - voulus
+
+
+#: Les rôles dont le rôle applicatif peut être membre. Vide : il n'est membre d'aucun
+#: rôle, NOINHERIT compris (SET ROLE suffit à prendre les droits d'un rôle dont on est
+#: membre). Y ajouter un nom est un choix explicite, relu.
+APPARTENANCES_ADMISES: frozenset[str] = frozenset()
+
+#: Les seuls droits qu'un objet du schéma peut donner au rôle, ou à PUBLIC.
+PRIVILEGES_ADMIS: frozenset[str] = frozenset({"SELECT", "INSERT", "UPDATE", "DELETE", "USAGE"})
+
+# Ce qui fait d'un rôle autre chose qu'un rôle applicatif. UN prédicat, évalué pour un rôle
+# NOMMÉ : par le propriétaire avant d'accorder (`appliquer`), par le service sur lui-même
+# au démarrage et par la sonde (`verifier_le_role`).
+_EXCES = """
+    WITH r AS (SELECT * FROM pg_roles WHERE rolname = %(role)s)
+    SELECT
+      r.rolsuper AS superutilisateur, r.rolcreaterole AS createrole,
+      r.rolcreatedb AS createdb, r.rolbypassrls AS bypassrls, r.rolreplication AS replication,
+      ARRAY(SELECT b.rolname FROM pg_roles b
+            WHERE b.oid <> r.oid AND pg_has_role(r.oid, b.oid, 'MEMBER')
+              AND b.rolname <> ALL(%(admises)s::text[])
+            ORDER BY 1) AS membre_de,
+      ARRAY(SELECT n.nspname FROM pg_namespace n
+            WHERE has_schema_privilege(r.oid, n.oid, 'CREATE') ORDER BY 1) AS create_schemas,
+      has_database_privilege(r.oid, current_database(), 'CREATE') AS create_base,
+      EXISTS (SELECT 1 FROM pg_class c WHERE pg_has_role(r.oid, c.relowner, 'MEMBER'))
+        OR EXISTS (SELECT 1 FROM pg_proc f WHERE pg_has_role(r.oid, f.proowner, 'MEMBER'))
+        OR EXISTS (SELECT 1 FROM pg_type t WHERE pg_has_role(r.oid, t.typowner, 'MEMBER'))
+        OR EXISTS (SELECT 1 FROM pg_namespace n WHERE pg_has_role(r.oid, n.nspowner, 'MEMBER'))
+        AS proprietaire,
+      ARRAY(SELECT DISTINCT format('%%s:%%s%%s', c.relname, a.privilege_type,
+                                   CASE WHEN a.grantee = 0 THEN ' (PUBLIC)' ELSE '' END)
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace,
+                 aclexplode(c.relacl) a
+            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+              AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+              AND a.grantee IN (r.oid, 0) AND a.privilege_type <> ALL(%(admis)s::text[])
+            UNION
+            SELECT DISTINCT format('%%s.%%s:%%s%%s', c.relname, att.attname, a.privilege_type,
+                                   CASE WHEN a.grantee = 0 THEN ' (PUBLIC)' ELSE '' END)
+            FROM pg_attribute att JOIN pg_class c ON c.oid = att.attrelid
+                 JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(att.attacl) a
+            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+              AND NOT att.attisdropped
+              AND a.grantee IN (r.oid, 0) AND a.privilege_type <> ALL(%(admis)s::text[])
+            ORDER BY 1) AS hors_dml
+    FROM r
+"""
+
+
+def exces_du_role(conn, role: str) -> list[str]:
+    """Ce qui fait de `role` autre chose qu'un rôle applicatif, en clair ; vide s'il n'est
+    qu'un rôle applicatif. Lève s'il n'existe pas.
+
+    Refusé : superutilisateur, CREATEROLE, CREATEDB, BYPASSRLS, REPLICATION ; membre d'un
+    autre rôle (hors `APPARTENANCES_ADMISES`), NOINHERIT compris ; CREATE sur un schéma ou
+    sur la base ; propriétaire (ou membre d'un propriétaire) d'une relation, d'une fonction,
+    d'un type ou d'un schéma ; un droit sur une relation hors `PRIVILEGES_ADMIS`, à lui ou
+    à PUBLIC."""
+    r = conn.execute(_EXCES, {"role": role, "admises": sorted(APPARTENANCES_ADMISES),
+                              "admis": sorted(PRIVILEGES_ADMIS)}).fetchone()
+    if r is None:
+        raise RegimeIncoherent(f"{REGIME} : le rôle « {role} » n'existe pas")
+    exces = [libelle for libelle, drapeau in (
+        ("superutilisateur", r["superutilisateur"]), ("CREATEROLE", r["createrole"]),
+        ("CREATEDB", r["createdb"]), ("BYPASSRLS", r["bypassrls"]),
+        ("REPLICATION", r["replication"]), ("CREATE sur la base", r["create_base"]),
+        ("propriétaire d'objets", r["proprietaire"]),
+    ) if drapeau]
+    if r["membre_de"]:
+        exces.append("membre de " + ", ".join(r["membre_de"]))
+    if r["create_schemas"]:
+        exces.append("CREATE sur le schéma " + ", ".join(r["create_schemas"]))
+    if r["hors_dml"]:
+        exces.append("droits hors DML " + ", ".join(r["hors_dml"][:10])
+                     + (f" (+{len(r['hors_dml']) - 10})" if len(r["hors_dml"]) > 10 else ""))
+    return exces
+
+
+def _nommer_le_role_a_accorder(conn, role: str) -> None:
+    """Avant tout retrait : un nom de rôle ordinaire, existant, autre que celui qui joue
+    les migrations (un REVOKE sur lui-même lui ôterait ses propres droits)."""
+    if role.lower() == "public" or role.startswith("pg_"):
+        raise RegimeIncoherent(f"{REGIME} : « {role} » n'est pas un rôle applicatif")
+    r = conn.execute("SELECT current_user AS moi, EXISTS (SELECT 1 FROM pg_roles WHERE "
+                     "rolname = %s) AS existe", (role,)).fetchone()
+    if r["moi"] == role:
+        raise RegimeIncoherent(f"{REGIME} : « {role} » est le rôle qui joue les migrations")
+    if not r["existe"]:
+        raise RegimeIncoherent(f"{REGIME} : le rôle « {role} » n'existe pas")
+
+
+def _verifier_le_role_a_accorder(conn, role: str) -> None:
+    """Le rôle désigné doit être un rôle applicatif : le prédicat du démarrage
+    (`exces_du_role`), évalué par le propriétaire. Lève sinon."""
+    exces = exces_du_role(conn, role)
+    if exces:
+        raise RegimeIncoherent(
+            f"{REGIME} : « {role} » n'est pas un rôle applicatif : {'; '.join(exces)}")
+
+
+def appliquer(conn, role: str) -> None:
+    """Sous le propriétaire, DANS la transaction de l'étape des migrations (l'appelant
+    l'ouvre, `init_db(apres=…)`) : tout retirer au rôle, puis accorder la table des droits.
+
+    Le retrait couvre ce qu'un autre geste lui aurait donné (un ancien GRANT, un droit posé
+    depuis la console ou l'API de l'hébergeur, qui remplace les droits au lieu de s'y
+    ajouter). Aucun droit par défaut n'est jamais posé : une table née d'une migration
+    reçoit ses droits ICI, dans la même transaction, ou n'en a aucun. Un objet du schéma
+    sans droits déclarés, ou un objet déclaré absent du schéma, lève : rien n'est appliqué."""
+    from psycopg import sql
+
+    from .db.droits_du_role import DROITS, NON_ACCORDES
+    _nommer_le_role_a_accorder(conn, role)
+    objets = {r["relname"]: r["sequence"] for r in conn.execute(_OBJETS)}
+    presents = set(objets) - set(NON_ACCORDES)
+    if presents != set(DROITS):
+        raise RegimeIncoherent(
+            "db/droits_du_role.DROITS ne décrit pas le schéma : objets sans droits déclarés "
+            f"{sorted(presents - set(DROITS))}, objets déclarés absents "
+            f"{sorted(set(DROITS) - presents)}")
+    schema = conn.execute("SELECT current_schema() AS s").fetchone()["s"]
+    r, s = sql.Identifier(role), sql.Identifier(schema)
+    # Le retrait au grain de la table emporte aussi les droits par colonne (REVOKE).
+    conn.execute(sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA {s} FROM {r}").format(s=s, r=r))
+    conn.execute(sql.SQL("REVOKE ALL ON ALL SEQUENCES IN SCHEMA {s} FROM {r}").format(s=s, r=r))
+    for objet, privileges in sorted(DROITS.items()):
+        genre = sql.SQL("SEQUENCE" if objets[objet] else "TABLE")
+        conn.execute(sql.SQL("GRANT {} ON {} {} TO {}").format(
+            sql.SQL(", ").join(map(sql.SQL, privileges)), genre,
+            sql.Identifier(schema, objet), r))
+    # Le prédicat du démarrage, sur l'état obtenu : ce que le retrait n'a pas pu ôter
+    # (attributs, appartenances, CREATE, propriété, droits à PUBLIC) annule la transaction.
+    _verifier_le_role_a_accorder(conn, role)
+
+
+def verifier_le_role(conn, role: str) -> None:
+    """Lève si la session n'est pas ouverte ET jouée sous `role` (`session_user` et
+    `current_user`), ou si ce rôle est plus qu'un rôle applicatif (`exces_du_role`, le
+    prédicat qu'applique aussi le propriétaire avant d'accorder)."""
+    r = conn.execute("SELECT session_user AS session, current_user AS courant").fetchone()
+    if r["session"] != role or r["courant"] != role:
+        raise RegimeIncoherent(
+            f"la base est jointe sous « {r['session']} » (rôle courant « {r['courant']} »), "
+            f"pas sous le rôle applicatif « {role} » ({REGIME}) : DATABASE_URL doit le "
+            "désigner")
+    exces = exces_du_role(conn, role)
+    if exces:
+        raise RegimeIncoherent(
+            f"la base est jointe sous « {role} », qui n'est pas un rôle applicatif : "
+            f"{'; '.join(exces)}. Le propriétaire ne sert qu'à l'étape des migrations.")
+
+
+def _nommer(droits: set, n: int = 10) -> str:
+    noms = sorted(f"{o}.{c}:{p}" if c else f"{o}:{p}" for o, p, c in droits)
+    return ", ".join(noms[:n]) + (f" (+{len(noms) - n})" if len(noms) > n else "")
+
+
+def rejouer_les_droits() -> bool:
+    """Rejoue la table des droits dans sa propre transaction, sous l'URL déjà prise par
+    `prendre_l_url_des_migrations` (`DATABASE_URL` est alors celle du propriétaire). Pour
+    `oto-mcp migrer` : une migration lancée à la main est suivie du rejeu, comme la
+    livraison. Rend False sans rôle déclaré (rien à rejouer)."""
+    role = role_declare()
+    if role is None:
+        return False
+    import psycopg
+    from psycopg.rows import dict_row
+    with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as conn:
+        appliquer(conn, role)
+    return True
+
+
+def controler_le_demarrage() -> None:
+    """Au démarrage du service, avant tout ordre. Régime d'avant la bascule : le dit au
+    journal, rien d'autre. Rôle applicatif déclaré : refuse de servir sous un rôle trop
+    puissant (`verifier_le_role`) ou auquel manque un droit de la table — la livraison
+    échoue alors, l'ancienne couleur continue de servir. Un droit EN TROP est dit sans
+    refuser : c'est l'état légitime d'un retour arrière, dont le code précède une table
+    accordée depuis."""
+    role = role_declare()
+    if role is None:
+        logger.warning("%s absente : régime d'avant la bascule, la base est jointe sous "
+                       "le propriétaire (docs/role-applicatif.md)", REGIME)
+        return
+    from .db._conn import _connect
+    with _connect() as conn:
+        verifier_le_role(conn, role)
+        manquants, en_trop = ecarts(conn, role)
+    if manquants:
+        raise RegimeIncoherent(
+            f"le rôle applicatif « {role} » n'a pas les droits de la table : "
+            f"{_nommer(manquants)} — rejouer l'étape des migrations (oto-mcp base preparer)")
+    if en_trop:
+        logger.warning("rôle applicatif « %s » : droits en trop, hors de la table : %s",
+                       role, _nommer(en_trop))
+
+
+def sonde() -> dict:
+    """`oto-mcp maintenance role-applicatif` : le rôle et ses droits, relus sous la connexion du
+    service. Lève sur tout écart (le timer quotidien le journalise en erreur ; `--strict`
+    rend 1). Régime d'avant la bascule : rien à comparer."""
+    role = role_declare()
+    if role is None:
+        return {"regime": "avant la bascule"}
+    from .db._conn import _connect
+    with _connect() as conn:
+        verifier_le_role(conn, role)
+        manquants, en_trop = ecarts(conn, role)
+    if manquants or en_trop:
+        raise RegimeIncoherent(
+            f"droits du rôle applicatif « {role} » : manquants [{_nommer(manquants)}], "
+            f"en trop [{_nommer(en_trop)}] — rejouer l'étape des migrations "
+            "(oto-mcp base preparer)")
+    return {"regime": "role applicatif", "role": role, "droits": len(attendus())}

@@ -22,7 +22,8 @@ git -C /opt/oto-mcp-green rev-parse HEAD
   (dans /opt/oto-mcp-green)
 date -Is
 date +%H:%M:%S
-systemd-run --pipe --wait --quiet --collect -p WorkingDirectory=/opt/oto-mcp-green -p EnvironmentFile=/opt/oto-mcp/.env -p EnvironmentFile=/etc/oto-mcp/lanceur-prod.env -p EnvironmentFile=/etc/oto-mcp/migration.env -p LoadCredential=scw:/etc/oto-mcp/scw.key /opt/oto-mcp-green/.venv/bin/python /opt/oto-mcp-green/deploy/lanceur_secrets.py base preparer
+stat -c %U:%G %a /etc/oto-mcp/migration.env
+systemd-run --wait --quiet --collect -p WorkingDirectory=/opt/oto-mcp-green -p StandardOutput=journal -p StandardError=journal -p SyslogIdentifier=oto-mcp-preparer -p EnvironmentFile=/opt/oto-mcp/.env -p EnvironmentFile=/etc/oto-mcp/lanceur-prod.env -p EnvironmentFile=/etc/oto-mcp/migration.env -p LoadCredential=scw:/etc/oto-mcp/scw.key /opt/oto-mcp-green/.venv/bin/python /opt/oto-mcp-green/deploy/lanceur_secrets.py base preparer
 date +%H:%M:%S
 ### sortie
 [12:00:00] verrou pris (/var/lock/oto-mcp-bluegreen-prod.lock)
@@ -31,9 +32,9 @@ date +%H:%M:%S
 [12:00:00] installé par le verrou : uv.lock e990828a8fd4
 [12:00:00] bac à sable posé : /opt/oto-mcp-green/.bac-a-sable
 [12:00:00] installé : 0123456789abcdef0123456789abcdef01234567
-migrations : schéma du tag joué sous le propriétaire (oto-mcp base preparer)
 [12:00:00] REFUS avant démarrage : v1.2.3 est installé dans green, qui n'a PAS démarré — prod reste servie par blue, rien n'a basculé
 ### erreurs
+migrations : ÉCHEC de oto-mcp base preparer — détail : journalctl -t oto-mcp-preparer
 ### état final
 --- /etc/caddy/Caddyfile
 # Caddyfile du banc

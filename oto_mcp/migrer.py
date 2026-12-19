@@ -53,4 +53,22 @@ def main(argv: list[str]) -> int:
         ligne.run_cmd(config, options)
     except BaseAnterieureALaReference as refus:
         raise SystemExit(f"oto-mcp migrer : {refus}") from refus
+    if _ecrit_la_base(options):
+        # Rôle applicatif déclaré : une migration lancée à la main est suivie du rejeu de
+        # la table des droits, comme la livraison (docs/role-applicatif.md). Échec ⇒ la
+        # migration reste faite, les droits non rejoués : sortie non nulle, et la sonde
+        # (`maintenance role-applicatif`) le voit.
+        try:
+            role_applicatif.rejouer_les_droits()
+        except role_applicatif.RegimeIncoherent as refus:
+            raise SystemExit(f"oto-mcp migrer : migration faite, droits NON rejoués — "
+                             f"{refus}") from refus
     return 0
+
+
+def _ecrit_la_base(options) -> bool:
+    """`upgrade`, `downgrade`, `stamp` en ligne : ce qui change la base. `--sql` (à blanc)
+    et les lectures (`current`, `history`, `heads`…) n'écrivent rien."""
+    fn = options.cmd[0]
+    return (getattr(fn, "__name__", "") in ("upgrade", "downgrade", "stamp")
+            and not getattr(options, "sql", False))

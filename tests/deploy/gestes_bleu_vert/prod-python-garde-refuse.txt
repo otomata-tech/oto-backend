@@ -46,7 +46,6 @@ git -C /opt/oto-mcp-green reset --quiet --hard fedcba9876543210fedcba9876543210f
 date +%H:%M:%S
 date +%H:%M:%S
 date +%H:%M:%S
-journalctl -u oto-mcp@green -n 50 --no-pager
 systemctl stop oto-mcp@green
 date +%H:%M:%S
 ### sortie
@@ -60,7 +59,7 @@ date +%H:%M:%S
 [12:00:00] REFUS (garde Python) : /opt/oto-mcp-green/.venv rend Python 3.12.13, BG_PYTHON (/opt/oto-mcp-python/cpython-3.12.14-linux-x86_64-gnu/bin/python3.12) rend 3.12.14
 [12:00:00] installation en échec : green remise à son état d'avant (code fedcba9876543210fedcba9876543210fedcba98, venv Python 3.10.12) — elle reste le retour arrière
 [12:00:00] ÉCHEC: garde Python : le venv de green ne rend pas la version de BG_PYTHON, green ne démarre pas
-[12:00:00] --- journal de la couleur green ---
+[12:00:00] journal de la couleur green, en root sur la machine : journalctl -u oto-mcp@green -n 50 --no-pager
 [12:00:00] couleur green arrêtée — prod reste servie par blue, rien n'a basculé
 ### erreurs
 ### état final

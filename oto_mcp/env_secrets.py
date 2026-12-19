@@ -45,6 +45,7 @@ SECRETS: frozenset[str] = frozenset({
     "OTO_LOGTO_WEBHOOK_SIGNING_KEY",
     "OTO_SENTRY_DSN",
     "OTO_EXPORT_CLE_CIBLE",
+    "OTO_MCP_MIGRATION_DATABASE_URL",
 })
 
 # Familles dynamiques dont chaque membre est un secret (la moitié `_SECRET` d'un
@@ -59,7 +60,13 @@ REQUIS_SI: dict[str, str] = {"OTO_FERME_TOKEN": "OTO_FERME_URL"}
 
 # Secrets qui n'entrent JAMAIS dans l'environnement du serveur : la clé de la cible d'un
 # export ne vit que le temps d'une commande (`oto-mcp perimetre export`).
-HORS_SERVEUR: frozenset[str] = frozenset({"OTO_EXPORT_CLE_CIBLE"})
+HORS_SERVEUR: frozenset[str] = frozenset({"OTO_EXPORT_CLE_CIBLE",
+                                          "OTO_MCP_MIGRATION_DATABASE_URL"})
+
+# Secrets qui arrivent par le fichier d'environnement des migrations (root 600,
+# docs/role-applicatif.md), jamais du gestionnaire de secrets : le lanceur les laisse
+# passer pour une commande, et les refuse au serveur (qui les refuse aussi lui-même).
+DU_FICHIER_DES_MIGRATIONS: frozenset[str] = frozenset({"OTO_MCP_MIGRATION_DATABASE_URL"})
 
 
 def est_secret(nom: str) -> bool:

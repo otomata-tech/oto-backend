@@ -22,7 +22,8 @@ git -C /opt/oto-mcp-green rev-parse HEAD
   (dans /opt/oto-mcp-green)
 date -Is
 date +%H:%M:%S
-systemd-run --pipe --wait --quiet --collect -p WorkingDirectory=/opt/oto-mcp-green -p EnvironmentFile=/opt/oto-mcp/.env -p EnvironmentFile=/etc/oto-mcp/lanceur-prod.env -p EnvironmentFile=/etc/oto-mcp/migration.env -p LoadCredential=scw:/etc/oto-mcp/scw.key /opt/oto-mcp-green/.venv/bin/python /opt/oto-mcp-green/deploy/lanceur_secrets.py base preparer
+stat -c %U:%G %a /etc/oto-mcp/migration.env
+systemd-run --wait --quiet --collect -p WorkingDirectory=/opt/oto-mcp-green -p StandardOutput=journal -p StandardError=journal -p SyslogIdentifier=oto-mcp-preparer -p EnvironmentFile=/opt/oto-mcp/.env -p EnvironmentFile=/etc/oto-mcp/lanceur-prod.env -p EnvironmentFile=/etc/oto-mcp/migration.env -p LoadCredential=scw:/etc/oto-mcp/scw.key /opt/oto-mcp-green/.venv/bin/python /opt/oto-mcp-green/deploy/lanceur_secrets.py base preparer
 date +%H:%M:%S
 systemctl start oto-mcp@green
 systemctl is-active --quiet oto-mcp@green
@@ -44,7 +45,7 @@ ss -Htn state established ( sport = :9103 )
 systemd-run --collect --quiet --unit=oto-mcp-drain-prod --description=Vidange de la couleur blue du backend oto prod /opt/deploy/oto-mcp-drain.sh oto-mcp blue 9103 240
 date +%H:%M:%S
 date +%H:%M:%S
-journalctl -u oto-mcp@green -n 10 --no-pager
+date +%H:%M:%S
 install -m 0644 /opt/oto-mcp-green/deploy/oto-mcp-maintenance.service /etc/systemd/system/oto-mcp-maintenance.service
 install -m 0644 /opt/oto-mcp-green/deploy/oto-mcp-maintenance.timer /etc/systemd/system/oto-mcp-maintenance.timer
 systemctl daemon-reload
@@ -62,7 +63,7 @@ systemctl show -p NextElapseUSecRealtime --value oto-journal-archive.timer
 [12:00:00] installé par le verrou : uv.lock e990828a8fd4
 [12:00:00] bac à sable posé : /opt/oto-mcp-green/.bac-a-sable
 [12:00:00] installé : 0123456789abcdef0123456789abcdef01234567
-migrations : schéma du tag joué sous le propriétaire (oto-mcp base preparer)
+migrations : schéma et droits du tag joués sous le propriétaire (oto-mcp base preparer) — OK
 [12:00:00] démarrage oto-mcp@green sur :9107
 [12:00:00] couleur green prête en Ns
 [12:00:00] tls-check répond sur :9107 (code 404 sur un domaine bidon — l'endpoint est là)
@@ -70,6 +71,7 @@ migrations : schéma du tag joué sous le propriétaire (oto-mcp base preparer)
 [12:00:00] trafic public OK sur https://mcp.oto.cx/.well-known/oauth-protected-resource
 [12:00:00] vidange de blue (:9103) confiée à oto-mcp-drain-prod — 0 connexion(s) au moment de la bascule, plafond 240s (journalctl -u oto-mcp-drain-prod)
 [12:00:00] === prod OK : blue -> green en Ns (démarrage Ns) — déploiement TERMINÉ, la vidange continue en fond ===
+[12:00:00] journal de la couleur green : journalctl -u oto-mcp@green
 oto-mcp-maintenance : timer actif, prochain tir Sun 2026-10-04 03:20:00 CEST
 oto-journal-archive : timer actif, prochain tir Sun 2026-10-04 03:20:00 CEST
 ### erreurs

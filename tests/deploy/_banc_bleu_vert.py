@@ -168,6 +168,13 @@ SCENARIOS: dict[str, tuple[str, list[str], str, str, dict[str, str]]] = {
     # L'étape des migrations échoue : la couleur ne démarre pas, rien ne bascule.
     "prod-role-preparer-ko": ("oto-backend.sh", [TAG], "prod", "blue",
                               {"BANC_REGIME": "applicatif", "BANC_PREPARER_KO": "1"}),
+    # migration.env n'est pas root:root 600 : refus, rien ne démarre.
+    "prod-role-migration-env-ouvert": ("oto-backend.sh", [TAG], "prod", "blue",
+                                       {"BANC_REGIME": "applicatif",
+                                        "BANC_MIGRATION_ENV_DROITS": "root:root 644"}),
+    # Le rôle déclaré au service n'est pas celui de migration.env : refus.
+    "prod-role-differents": ("oto-backend.sh", [TAG], "prod", "blue",
+                             {"BANC_REGIME": "roles-differents"}),
     "vidange": ("oto-mcp-drain.sh", ["oto-mcp", "blue", "9103", "120"], "prod", "green", {}),
 }
 
@@ -257,6 +264,11 @@ exit 0''',
 case "$*" in *"base preparer"*) [ -n "${BANC_PREPARER_KO:-}" ] && exit 1 ;; esac
 exit 0''',
     "journalctl": "exit 0",
+    # Les droits de migration.env (root:root 600 attendu) : dictés par le banc, qui
+    # n'écrit pas en root ; tout autre fichier, le vrai `stat`.
+    "stat": r'''
+case "$*" in *migration.env*) echo "${BANC_MIGRATION_ENV_DROITS:-root:root 600}"; exit 0 ;; esac
+exec /usr/bin/stat "$@"''',
     "flock": "exit 0",
     "sleep": "exit 0",
     "date": r'''
@@ -351,9 +363,9 @@ def _preparer(racine: pathlib.Path, deploy: pathlib.Path, env: str, active: str,
     if regime:
         (racine / "opt/oto-mcp").mkdir(parents=True)
         (racine / "opt/oto-mcp/.env").write_text("OTO_MCP_APP_ROLE=oto_app\n")
-        if regime == "applicatif":
+        if regime in ("applicatif", "roles-differents"):
             (racine / "etc/oto-mcp/migration.env").write_text(
-                "OTO_MCP_APP_ROLE=oto_app\n"
+                f"OTO_MCP_APP_ROLE={'oto_app' if regime == 'applicatif' else 'autre_role'}\n"
                 "OTO_MCP_MIGRATION_DATABASE_URL=postgresql://proprietaire@base/oto\n")
     if variantes.get("BANC_BG_PYTHON"):
         bg_python = pathlib.Path(r + BG_PYTHON)

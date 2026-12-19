@@ -12,7 +12,11 @@ avant le démarrage de la couleur neuve, sous le propriétaire.
 - Rôle applicatif déclaré : la commande joue sous `OTO_MCP_MIGRATION_DATABASE_URL`
   (`role_applicatif.prendre_l_url_des_migrations`), et le démarrage ne joue plus rien.
 
-Sortie : `0` schéma posé ; `1` refus nommé (régime incohérent) ; une erreur de la base
+Rôle applicatif déclaré, la table des droits (`db/droits_du_role.py`) est rejouée dans la
+MÊME transaction que le schéma (`role_applicatif.appliquer`) : retrait total, puis la table.
+
+Sortie : `0` schéma posé ; `1` refus nommé (régime incohérent, table des droits qui ne
+décrit pas le schéma, rôle qui n'est pas un rôle applicatif) ; une erreur de la base
 remonte telle quelle (code non nul), la transaction est annulée et rien n'est posé.
 Conception : `docs/role-applicatif.md`.
 """
@@ -31,14 +35,21 @@ def preparer() -> int:
     from . import role_applicatif
     try:
         source = role_applicatif.prendre_l_url_des_migrations()
+        return _jouer(source)
     except role_applicatif.RegimeIncoherent as refus:
         print(f"base preparer : REFUS — {refus}", file=sys.stderr)
         return 1
+
+
+def _jouer(source: str) -> int:
+    from . import role_applicatif
     from . import db
-    db.init_db()
     role = role_applicatif.role_declare()
+    # Rôle déclaré : la table des droits est rejouée DANS la transaction du schéma — tout
+    # retirer au rôle, puis la table (`role_applicatif.appliquer`). Un échec annule tout.
+    db.init_db(apres=(lambda conn: role_applicatif.appliquer(conn, role)) if role else None)
     print(f"base preparer : schéma posé sous {source}"
-          + (f" (rôle applicatif déclaré : {role})" if role else
+          + (f", droits du rôle applicatif « {role} » rejoués" if role else
              " (régime d'avant la bascule : le démarrage le rejoue)"))
     return 0
 

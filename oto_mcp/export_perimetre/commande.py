@@ -129,13 +129,23 @@ def _jouer(conn, args) -> dict:
             for t, v in importer_tranche(conn, args.fichier, **objets).items()}
 
 
+def _sous_le_proprietaire(args) -> bool:
+    """`naitre`, `import` et `journal import` : DDL, `ALTER TABLE … DISABLE TRIGGER`,
+    `setval`. Les exports ne font que lire : ils restent sous `DATABASE_URL`."""
+    return args.geste in ("naitre", "import") or (
+        args.geste == "journal" and args.geste_journal == "import")
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         args = _analyseur().parse_args(argv)
-        if args.geste == "naitre":
-            # Faire naître un schéma est l'étape des migrations : sous le propriétaire
-            # quand le rôle applicatif est déclaré (docs/role-applicatif.md).
-            role_applicatif.prendre_l_url_des_migrations()
+        if _sous_le_proprietaire(args):
+            # Faire naître un schéma, verser un import (déclencheurs suspendus, séquences
+            # recalées) : des gestes du propriétaire, lancés par un opérateur avec le
+            # fichier des migrations, jamais par le service (docs/role-applicatif.md).
+            role_applicatif.prendre_l_url_des_migrations(
+                "oto-mcp perimetre " + " ".join(filter(None, (args.geste, getattr(
+                    args, "geste_journal", None)))))
         with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
             resume = _jouer(conn, args)
     except REFUS as refus:

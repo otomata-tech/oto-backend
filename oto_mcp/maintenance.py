@@ -1023,6 +1023,17 @@ def effacements(*, dry_run: bool = False) -> dict:
     return travail.passer(dry_run=dry_run)
 
 
+def role_applicatif(*, dry_run: bool = False) -> dict:
+    """La sonde du rôle applicatif (docs/role-applicatif.md) : relit, sous la connexion du
+    service, que le rôle déclaré n'est qu'un rôle applicatif et que ses droits sont
+    EXACTEMENT ceux de la table (`db/droits_du_role.py`). Lève sur tout écart — un geste de
+    l'hébergeur sur les droits d'un rôle REMPLACE ses GRANT ; seule l'étape des migrations
+    les rejoue. Lecture seule : `--dry-run` n'y change rien. Régime d'avant la bascule :
+    rien à comparer."""
+    from . import role_applicatif as regime
+    return regime.sonde()
+
+
 _TRAVAUX: dict[str, Callable[..., dict]] = {
     "journal-jour": journal_jour,
     "retention": retention,
@@ -1049,6 +1060,7 @@ _TRAVAUX: dict[str, Callable[..., dict]] = {
     "higgsfield-jobs": higgsfield_jobs,
     "effacements": effacements,
     "lectures-sensibles": lectures_sensibles,
+    "role-applicatif": role_applicatif,
 }
 # Travaux dont l'écriture est un ACTE, pas une routine : à blanc par défaut, et
 # c'est `--apply` qui écrit. Ils ne sont dans aucun timer et jamais dans `all`.
@@ -1078,7 +1090,7 @@ _ALL = ("journal-jour", "retention", "revisions", "blocks", "key-indexes", "aler
         "instagram-tokens", "unipile-fin-de-droit", "unipile-orphelins", "apollo-phones",
         "activation", "digest-lecteurs", "copilot",
         "app-files", "app-reads", "slack-agent-posts", "higgsfield-jobs", "effacements",
-        "lectures-sensibles")
+        "lectures-sensibles", "role-applicatif")
 
 
 def run(noms: list[str], *, dry_run: bool = False, strict: bool = False) -> int:
@@ -1540,8 +1552,29 @@ def empreintes_2fa(argv: list[str]) -> int:
     return EMPREINTES_RESTE if pose.reste(rapport) else EMPREINTES_FAIT
 
 
+#: Les commandes qui posent ou rejouent du DDL : sous le propriétaire, lancées par un
+#: opérateur avec le fichier des migrations, jamais par le service ni par `all` (que le
+#: timer joue sous le rôle applicatif). Régime déclaré sans l'URL du propriétaire :
+#: refus nommé, avant toute connexion (docs/role-applicatif.md).
+SOUS_LE_PROPRIETAIRE = ("check-boot", "index-concurrents")
+
+
+def _exiger_le_proprietaire(nom: str) -> int | None:
+    from . import role_applicatif
+    try:
+        role_applicatif.prendre_l_url_des_migrations(f"oto-mcp maintenance {nom}")
+    except role_applicatif.RegimeIncoherent as refus:
+        print(f"refus : {refus}", file=sys.stderr)
+        return 2
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in SOUS_LE_PROPRIETAIRE:
+        refus = _exiger_le_proprietaire(argv[0])
+        if refus is not None:
+            return refus
     if argv and argv[0] == "index-concurrents":
         return index_concurrents(argv[1:])
     if argv and argv[0] == "orphelins":

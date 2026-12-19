@@ -482,7 +482,9 @@ démarrage** (§5.2).
 > **Rôle applicatif déclaré** (`OTO_MCP_APP_ROLE`, `docs/role-applicatif.md`) : le
 > démarrage ne joue plus le schéma, la livraison le joue (`oto-mcp base preparer`) sous le
 > propriétaire, et `migrer` lit `OTO_MCP_MIGRATION_DATABASE_URL` : la ligne `systemd-run`
-> du §5 prend alors en plus `-p EnvironmentFile=/etc/oto-mcp/migration.env`. Sans la
+> du §5 prend alors en plus `-p EnvironmentFile=/etc/oto-mcp/migration.env`, et chaque
+> `migrer upgrade|downgrade|stamp` rejoue la table des droits juste après (sortie en
+> erreur si ce rejeu échoue ; la sonde `maintenance role-applicatif` fait foi). Sans la
 > variable, rien de ce qui suit ne change.
 
 **Rien n'appelle `alembic upgrade` automatiquement sur NOTRE box** : ni le pipeline de

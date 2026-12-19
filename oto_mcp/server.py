@@ -584,8 +584,11 @@ def _prepare_database() -> None:
     debut = time.monotonic()
     # L'URL du propriétaire n'entre jamais dans le service, quel que soit le régime
     # (docs/role-applicatif.md) : refus avant tout ordre.
+    # Puis le rôle : déclaré, il doit être un rôle applicatif et avoir tous les droits de
+    # sa table ; sinon refus de démarrer, l'ancienne couleur continue de servir.
     from . import role_applicatif
     role_applicatif.refuser_l_url_des_migrations()
+    role_applicatif.controler_le_demarrage()
     if role_applicatif.role_declare() is None:
         # Régime d'avant la bascule : init_db idempotent — utile pour que les tables
         # existent avant que le middleware (per-user disabled_tools) ne les interroge.

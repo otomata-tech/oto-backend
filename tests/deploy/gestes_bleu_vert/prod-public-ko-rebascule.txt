@@ -44,7 +44,6 @@ systemctl reload caddy
 date +%H:%M:%S
 date +%H:%M:%S
 date +%H:%M:%S
-journalctl -u oto-mcp@green -n 50 --no-pager
 ss -Htn state established ( sport = :9107 )
 systemd-run --collect --quiet --unit=oto-mcp-drain-prod --description=Vidange de la couleur green du backend oto prod /opt/deploy/oto-mcp-drain.sh oto-mcp green 9107 240
 date +%H:%M:%S
@@ -64,7 +63,7 @@ date +%H:%M:%S
 [12:00:00] on REBASCULE sur blue, qui n'a jamais cessé de servir
 [12:00:00] amont basculé sur blue (9103) — reload caddy gracieux
 [12:00:00] ÉCHEC: vérification du trafic public en échec après bascule
-[12:00:00] --- journal de la couleur green ---
+[12:00:00] journal de la couleur green, en root sur la machine : journalctl -u oto-mcp@green -n 50 --no-pager
 [12:00:00] vidange de green (:9107) confiée à oto-mcp-drain-prod — 0 connexion(s) au moment de la bascule, plafond 240s (journalctl -u oto-mcp-drain-prod)
 [12:00:00] couleur green en vidange (elle a servi) — prod reste servie par blue, rien n'a basculé
 ### erreurs

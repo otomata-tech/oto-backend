@@ -15,7 +15,6 @@ git reset --hard v1.2.3
 date +%H:%M:%S
 date +%H:%M:%S
 date +%H:%M:%S
-journalctl -u oto-mcp@green -n 50 --no-pager
 systemctl stop oto-mcp@green
 date +%H:%M:%S
 ### sortie
@@ -24,7 +23,7 @@ date +%H:%M:%S
 [12:00:00] install v1.2.3 dans /opt/oto-mcp-green (couleur green)
 [12:00:00] ERREUR : v1.2.3 ne porte pas de uv.lock (tag antérieur à #932) — rien n'est installé
 [12:00:00] ÉCHEC: installation de v1.2.3 en échec
-[12:00:00] --- journal de la couleur green ---
+[12:00:00] journal de la couleur green, en root sur la machine : journalctl -u oto-mcp@green -n 50 --no-pager
 [12:00:00] couleur green arrêtée — prod reste servie par blue, rien n'a basculé
 ### erreurs
 ### état final

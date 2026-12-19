@@ -116,9 +116,13 @@ def a_tirer(env: dict) -> list[str]:
     return requis + conditionnels + optionnels
 
 
-def verifier_sans_secret(env: dict, noms: list[str]) -> None:
-    """Aucun secret ne doit arriver par l'environnement (le `.env`)."""
-    deja = sorted(n for n in env if env_secrets.est_secret(n) or n in noms)
+def verifier_sans_secret(env: dict, noms: list[str], serveur: bool = True) -> None:
+    """Aucun secret ne doit arriver par l'environnement (le `.env`) — sauf, pour une
+    commande et jamais pour le serveur, ceux du fichier des migrations
+    (`env_secrets.DU_FICHIER_DES_MIGRATIONS`)."""
+    admis = set() if serveur else env_secrets.DU_FICHIER_DES_MIGRATIONS
+    deja = sorted(n for n in env
+                  if (env_secrets.est_secret(n) or n in noms) and n not in admis)
     if deja:
         raise Refus("secret(s) déjà dans l'environnement — le .env ne porte que le "
                     "non-secret : " + ", ".join(deja))
@@ -188,10 +192,12 @@ def tirer(nom: str, region: str, projet: str, chemin: str, cle: str,
     return valeur
 
 
-def preparer(env: dict, ouvrir=urllib.request.urlopen, pause=None) -> tuple[dict, list[str]]:
-    """L'environnement du serveur, secrets compris, et la liste de ce qui a été tiré."""
+def preparer(env: dict, ouvrir=urllib.request.urlopen, pause=None,
+             serveur: bool = True) -> tuple[dict, list[str]]:
+    """L'environnement du serveur (ou d'une commande, `serveur=False`), secrets compris, et
+    la liste de ce qui a été tiré."""
     noms = a_tirer(env)
-    verifier_sans_secret(env, noms)
+    verifier_sans_secret(env, noms, serveur)
     region, projet, chemin = configuration(env)
     cle = jeton(env)
     complet = dict(env)
@@ -225,7 +231,8 @@ def cible(arguments: list[str]) -> list[str] | None:
 def main(argv: list[str]) -> int:
     try:
         commande = cible(argv[1:])
-        env, noms = preparer(dict(os.environ))
+        # Sans argument, le lanceur démarre le serveur (`oto-mcp`).
+        env, noms = preparer(dict(os.environ), serveur=not argv[1:])
     except Refus as refus:
         print(f"lanceur : REFUS — {refus}", file=sys.stderr)
         return 1

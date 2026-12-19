@@ -139,3 +139,14 @@ def test_l_ordre_impose_par_les_fk_est_tenu():
         assert i < j, (
             f"`{avant}` doit être créée avant `{apres}` ({pourquoi}) : sur une base "
             "VIERGE, PostgreSQL crée les tables dans l'ordre du DDL et la FK échoue.")
+
+
+def test_chaque_table_de_l_assemblage_declare_ses_droits():
+    """Le rôle applicatif (docs/role-applicatif.md) : une table neuve déclare ses droits
+    dans `db/droits_du_role.DROITS` dans le commit qui la crée — sinon l'étape des
+    migrations refuse la livraison d'une instance sous le rôle. Ce banc, sans base, le dit
+    dès le push ; `tests/test_role_applicatif_droits.py` le vérifie sur le schéma ENTIER né
+    par `init_db` (tables hors assemblage, vues et séquences comprises)."""
+    from oto_mcp.db.droits_du_role import DROITS
+    sans_droits = set(_CREATE_TABLE.findall(_schema._SCHEMA)) - set(DROITS)
+    assert not sans_droits, f"tables sans droits déclarés : {sorted(sans_droits)}"

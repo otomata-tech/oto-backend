@@ -121,6 +121,11 @@ def test_le_code_ne_nomme_plus_la_table(base):
         # (`test_migrate_sub_inventory`) : une vue n'y apparaît pas, et y mettre la
         # vue rendrait ce garde-fou aveugle à une entrée réellement morte.
         "db/users.py",
+        # La table des droits du rôle applicatif (`docs/role-applicatif.md`) : un GRANT
+        # porte sur l'objet RÉEL, la table et sa séquence ; la vue a sa propre ligne.
+        # Au lot D, le renommage y change deux noms, et la livraison refuse tant que la
+        # table des droits et le schéma divergent.
+        "db/droits_du_role.py",
     }
     coupables = []
     for p in sorted(racine.rglob("*.py")):

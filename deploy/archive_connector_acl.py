@@ -50,6 +50,7 @@ for chemin in (ICI, ICI.parent):
 
 import archive_tool_calls as journal  # noqa: E402 — `_env`, `_s3_client`, `_objet_present`
 
+from oto_mcp import role_applicatif  # noqa: E402
 from oto_mcp.db import export_avant_retrait as attestation  # noqa: E402
 
 TABLE = "connector_acl"
@@ -151,6 +152,13 @@ def archiver(conn, s3, bucket: str, out=print, maintenant: datetime | None = Non
 
 
 def main() -> int:
+    # Une commande d'opérateur sous le propriétaire (COMMENT ON TABLE) : rôle applicatif
+    # déclaré, elle exige l'URL du fichier des migrations (docs/role-applicatif.md).
+    try:
+        role_applicatif.prendre_l_url_des_migrations("deploy/archive_connector_acl.py")
+    except role_applicatif.RegimeIncoherent as refus:
+        print(f"REFUS : {refus}", file=sys.stderr)
+        return REFUS
     bucket = journal._env("OTO_MCP_S3_BUCKET")
     s3 = journal._s3_client()
     with psycopg.connect(journal._env("DATABASE_URL")) as conn:

@@ -76,28 +76,43 @@ BG_PYTHON=/opt/oto-mcp-python/cpython-3.12.14-linux-x86_64-gnu/bin/python3.12
 # Un régime à moitié posé refuse : la couleur ne démarre pas, rien ne bascule.
 SERVICE_ENV=/opt/oto-mcp/.env
 MIGRATION_ENV=/etc/oto-mcp/migration.env
+# La valeur d'une variable dans un fichier d'environnement (la dernière ligne fait foi).
+valeur_de() { sed -n "s/^$1=//p" "$2" 2>/dev/null | tail -n 1; }
 bg_garde_avant_demarrage() {
-  local arbre=$1 role_service=0
-  [ -f "$SERVICE_ENV" ] && grep -q '^OTO_MCP_APP_ROLE=..*' "$SERVICE_ENV" && role_service=1
+  local arbre=$1 role_service role_migration droits
+  role_service=$(valeur_de OTO_MCP_APP_ROLE "$SERVICE_ENV")
   if [ -f "$SERVICE_ENV" ] && grep -q '^OTO_MCP_MIGRATION_DATABASE_URL=' "$SERVICE_ENV"; then
     echo "migrations : REFUS — OTO_MCP_MIGRATION_DATABASE_URL est dans $SERVICE_ENV, l'environnement du service" >&2
     return 1
   fi
   if [ ! -f "$MIGRATION_ENV" ]; then
-    [ "$role_service" = 0 ] && return 0
+    [ -z "$role_service" ] && return 0
     echo "migrations : REFUS — OTO_MCP_APP_ROLE est posée dans $SERVICE_ENV mais $MIGRATION_ENV manque : personne ne jouerait le schéma" >&2
     return 1
   fi
-  if [ "$role_service" = 0 ] || ! grep -q '^OTO_MCP_APP_ROLE=..*' "$MIGRATION_ENV" \
-     || ! grep -q '^OTO_MCP_MIGRATION_DATABASE_URL=..*' "$MIGRATION_ENV"; then
-    echo "migrations : REFUS — régime incohérent : OTO_MCP_APP_ROLE doit être posée dans $SERVICE_ENV ET $MIGRATION_ENV, qui porte aussi OTO_MCP_MIGRATION_DATABASE_URL" >&2
+  droits=$(stat -c '%U:%G %a' "$MIGRATION_ENV") || return 1
+  if [ "$droits" != "root:root 600" ]; then
+    echo "migrations : REFUS — $MIGRATION_ENV doit être root:root 600 (trouvé : $droits)" >&2
     return 1
   fi
-  echo "migrations : schéma du tag joué sous le propriétaire (oto-mcp base preparer)"
-  systemd-run --pipe --wait --quiet --collect -p "WorkingDirectory=$arbre" \
-    -p "EnvironmentFile=$SERVICE_ENV" -p EnvironmentFile=/etc/oto-mcp/lanceur-prod.env \
-    -p "EnvironmentFile=$MIGRATION_ENV" -p LoadCredential=scw:/etc/oto-mcp/scw.key \
-    "$arbre/.venv/bin/python" "$arbre/deploy/lanceur_secrets.py" base preparer
+  role_migration=$(valeur_de OTO_MCP_APP_ROLE "$MIGRATION_ENV")
+  if [ -z "$role_service" ] || [ "$role_service" != "$role_migration" ] \
+     || ! grep -q '^OTO_MCP_MIGRATION_DATABASE_URL=..*' "$MIGRATION_ENV"; then
+    echo "migrations : REFUS — régime incohérent : OTO_MCP_APP_ROLE doit être posée, à la même valeur, dans $SERVICE_ENV ET $MIGRATION_ENV, qui porte aussi OTO_MCP_MIGRATION_DATABASE_URL" >&2
+    return 1
+  fi
+  # La sortie de l'étape va au journal système (identifiant oto-mcp-preparer), jamais
+  # dans celle du déploiement : seul le statut s'affiche ici.
+  if systemd-run --wait --quiet --collect -p "WorkingDirectory=$arbre" \
+       -p StandardOutput=journal -p StandardError=journal -p SyslogIdentifier=oto-mcp-preparer \
+       -p "EnvironmentFile=$SERVICE_ENV" -p EnvironmentFile=/etc/oto-mcp/lanceur-prod.env \
+       -p "EnvironmentFile=$MIGRATION_ENV" -p LoadCredential=scw:/etc/oto-mcp/scw.key \
+       "$arbre/.venv/bin/python" "$arbre/deploy/lanceur_secrets.py" base preparer; then
+    echo "migrations : schéma et droits du tag joués sous le propriétaire (oto-mcp base preparer) — OK"
+    return 0
+  fi
+  echo "migrations : ÉCHEC de oto-mcp base preparer — détail : journalctl -t oto-mcp-preparer" >&2
+  return 1
 }
 
 # Timer de maintenance (ADR 0065 lot 0, oto-backend#533) : il vit au niveau de

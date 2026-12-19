@@ -125,6 +125,9 @@ PLAFONDS: dict[str, int] = {
     #   (garde : `tests/test_guide_library_view.py`).
     "oto_mcp/db/_init.py": 2,
     "oto_mcp/db/schema/procedures.py": 14,
+    # — La table des droits du rôle applicatif nomme chaque objet RÉEL du schéma : la
+    #   table et sa séquence ; elle suit le renommage de la table au lot D.
+    "oto_mcp/db/droits_du_role.py": 2,
     # — DDL FIGÉ (base partagée prod/preprod) : colonne `runs.doctrine`, valeur
     #   `missing_doctrine`, et les commentaires qui les décrivent.
     "oto_mcp/db/schema/connectors.py": 1,

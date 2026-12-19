@@ -167,7 +167,7 @@ def test_main_execute_le_serveur_de_son_arbre_sans_ecrire_une_valeur(tmp_path, m
     for n, v in _env(tmp_path).items():
         monkeypatch.setenv(n, v)
     monkeypatch.setattr(lanceur, "preparer",
-                        lambda env: ({**env, "DATABASE_URL": "postgres://secret"}, ["DATABASE_URL"]))
+                        lambda env, **_: ({**env, "DATABASE_URL": "postgres://secret"}, ["DATABASE_URL"]))
     execute = {}
     monkeypatch.setattr(lanceur.os, "execve",
                         lambda chemin, args, env: execute.update(chemin=chemin, args=args, env=env))
@@ -205,7 +205,7 @@ def test_script_execute_un_script_de_l_arbre_sous_son_python_avec_les_secrets(
     for n, v in _env(tmp_path).items():
         monkeypatch.setenv(n, v)
     monkeypatch.setattr(lanceur, "preparer",
-                        lambda env: ({**env, "DATABASE_URL": "postgres://secret"}, ["DATABASE_URL"]))
+                        lambda env, **_: ({**env, "DATABASE_URL": "postgres://secret"}, ["DATABASE_URL"]))
     execute = {}
     monkeypatch.setattr(lanceur.os, "execve",
                         lambda chemin, args, env: execute.update(chemin=chemin, args=args, env=env))
@@ -227,7 +227,7 @@ def test_script_execute_un_script_de_l_arbre_sous_son_python_avec_les_secrets(
     (["--noms", "maintenance"], "ne prend aucun autre argument"),
 ])
 def test_une_forme_invalide_refuse_avant_de_tirer_un_secret(arguments, motif, monkeypatch, capsys):
-    monkeypatch.setattr(lanceur, "preparer", lambda env: pytest.fail("aucun secret ne se tire"))
+    monkeypatch.setattr(lanceur, "preparer", lambda env, **_: pytest.fail("aucun secret ne se tire"))
     assert lanceur.main(["lanceur_secrets.py", *arguments]) == 1
     assert motif in capsys.readouterr().err
 
@@ -237,7 +237,7 @@ def test_noms_imprime_les_noms_de_l_environnement_final_sans_une_valeur(
     for n, v in _env(tmp_path).items():
         monkeypatch.setenv(n, v)
     monkeypatch.setattr(lanceur, "preparer",
-                        lambda env: ({**env, "DATABASE_URL": "postgres://secret"}, ["DATABASE_URL"]))
+                        lambda env, **_: ({**env, "DATABASE_URL": "postgres://secret"}, ["DATABASE_URL"]))
     monkeypatch.setattr(lanceur.os, "execve", lambda *a: pytest.fail("--noms ne démarre rien"))
     assert lanceur.main(["lanceur_secrets.py", "--noms"]) == 0
     sortie = capsys.readouterr()
@@ -251,7 +251,7 @@ def test_noms_refuse_comme_un_demarrage_quand_un_secret_manque(tmp_path, monkeyp
     for n, v in _env(tmp_path).items():
         monkeypatch.setenv(n, v)
     monkeypatch.setattr(lanceur, "preparer",
-                        lambda env: (_ for _ in ()).throw(lanceur.Refus("X introuvable")))
+                        lambda env, **_: (_ for _ in ()).throw(lanceur.Refus("X introuvable")))
     assert lanceur.main(["lanceur_secrets.py", "--noms"]) == 1
     assert capsys.readouterr().out == ""
 
@@ -314,3 +314,20 @@ def test_aucune_valeur_au_journal(tmp_path, capsys):
     lanceur.preparer(_env(tmp_path), _api_instable(valeurs, [_http(500), _http(502)], []),
                      pause=lambda _s: None)
     assert "SECRET-" not in capsys.readouterr().err
+
+
+def test_l_url_du_proprietaire_passe_a_une_commande_jamais_au_serveur(tmp_path):
+    """Elle vient du fichier des migrations (root 600), jamais du gestionnaire de secrets :
+    admise pour une commande (`base preparer`, `migrer`), refusée au serveur."""
+    env = _env(tmp_path, OTO_MCP_MIGRATION_DATABASE_URL="postgresql://proprietaire@b/x")
+    complet, noms = lanceur.preparer(env, _gestionnaire(_tous_requis(), []), serveur=False)
+    assert "OTO_MCP_MIGRATION_DATABASE_URL" not in noms
+    assert complet["OTO_MCP_MIGRATION_DATABASE_URL"] == "postgresql://proprietaire@b/x"
+    with pytest.raises(lanceur.Refus, match="OTO_MCP_MIGRATION_DATABASE_URL"):
+        lanceur.preparer(env, _gestionnaire(_tous_requis(), []))
+
+
+def test_l_url_du_proprietaire_ne_se_declare_pas(tmp_path):
+    env = _env(tmp_path, OTO_SECRETS_OPTIONNELS="OTO_MCP_MIGRATION_DATABASE_URL")
+    with pytest.raises(lanceur.Refus, match="n'entre jamais dans l'environnement du serveur"):
+        lanceur.preparer(env, _gestionnaire(_tous_requis(), []))

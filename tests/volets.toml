@@ -134,6 +134,7 @@ chemins = [
   "oto_mcp/migrer.py",
   "oto_mcp/role_applicatif.py",
   "oto_mcp/preparer_base.py",
+  "oto_mcp/db/droits_du_role.py",
   "oto_mcp/ferme.py",
   "oto_mcp/scheduler.py",
   "oto_mcp/interrupteurs.py",

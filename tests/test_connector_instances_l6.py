@@ -90,6 +90,10 @@ _LECTEURS_ADMIS = {
     # et la recopie telle quelle vers une autre base. Il ne résout rien : ni cascade,
     # ni coffre, ni autorisation ne passent par lui.
     "export_perimetre/classement.py",
+    # La table des droits du rôle applicatif (`docs/role-applicatif.md`) nomme CHAQUE
+    # table et séquence du schéma pour rejouer ses GRANT à la livraison. Elle ne lit
+    # rien et ne résout rien : seuls des noms d'objets, comparés au catalogue.
+    "db/droits_du_role.py",
     # L'effacement d'une org (`docs/effacement-d-org.md`) nomme la table dans sa décision
     # sur les tables qui se désignent elles-mêmes (`AUTO_REFERENCES` : une instance
     # d'une autre org héritée d'une des siennes est détachée). Il ne résout rien : ni

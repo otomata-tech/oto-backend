@@ -516,8 +516,7 @@ bg_commit_active() {
 bg_abort() {
   local color=$1 msg=$2 a_servi=${3:-}
   bg_log "ÉCHEC: ${msg}"
-  bg_log "--- journal de la couleur ${color} ---"
-  journalctl -u "${BG_UNIT}@${color}" -n 50 --no-pager
+  bg_log "journal de la couleur ${color}, en root sur la machine : journalctl -u ${BG_UNIT}@${color} -n 50 --no-pager"
   if [ -n "$a_servi" ]; then
     bg_schedule_drain "$color"
     bg_log "couleur ${color} en vidange (elle a servi) — ${BG_ENV} reste servie par $(bg_active), rien n'a basculé"
@@ -630,5 +629,5 @@ bg_run() {
   bg_schedule_drain "$old"
 
   bg_log "=== ${BG_ENV} OK : ${old} -> ${new} en $((SECONDS - t_start))s (démarrage ${BG_BOOT_SECONDS:-?}s) — déploiement TERMINÉ, la vidange continue en fond ==="
-  journalctl -u "${BG_UNIT}@${new}" -n 10 --no-pager
+  bg_log "journal de la couleur ${new} : journalctl -u ${BG_UNIT}@${new}"
 }

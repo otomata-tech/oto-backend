@@ -10,6 +10,7 @@ import logging
 import re
 import os
 import time
+from typing import Callable
 
 import psycopg
 
@@ -27,8 +28,13 @@ logger = logging.getLogger(__name__)
 # qui bootent en parallèle sur la MÊME base (partagée canari/prod). Cf. init_db().
 _INIT_DB_LOCK_ID = 0x0704_0D0B  # « oto init_db », 117_449_483
 
-def init_db() -> None:
+def init_db(apres: "Callable[[psycopg.Connection], None] | None" = None) -> None:
     """Applique le schéma, en RÉESSAYANT sur contention de lock.
+
+    `apres(conn)`, s'il est donné, est joué DANS la même transaction, après le schéma :
+    l'étape des migrations y rejoue la table des droits du rôle applicatif
+    (`oto-mcp base preparer`, docs/role-applicatif.md) — un échec annule tout, schéma
+    compris, et la tentative suivante rejoue les deux.
 
     L'advisory lock ci-dessous sérialise deux MIGRATEURS entre eux, mais rien ne
     protège du **trafic applicatif** : la migration tient des AccessExclusiveLock sur
@@ -58,7 +64,7 @@ def init_db() -> None:
     for attempt in range(1, attempts + 1):
         debut = time.monotonic()
         try:
-            _init_db_once()
+            _init_db_once(apres)
             logger.info("boot: init_db %.0f ms", (time.monotonic() - debut) * 1000)
             return
         except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable) as e:
@@ -72,9 +78,11 @@ def init_db() -> None:
             time.sleep(delay)
 
 
-def _init_db_once() -> None:
+def _init_db_once(apres: "Callable[[psycopg.Connection], None] | None" = None) -> None:
     with _connect() as conn:
         apply_boot_schema(conn)
+        if apres is not None:
+            apres(conn)
 
 
 def replay_boot_schema_dry(conn: psycopg.Connection) -> None:

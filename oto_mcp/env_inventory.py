@@ -990,8 +990,9 @@ _REGLAGES: tuple[Variable, ...] = (
              "L'URL du PROPRIÉTAIRE de la base, lue par la seule étape des migrations "
              "(`oto-mcp base preparer`, `oto-mcp migrer`) quand `OTO_MCP_APP_ROLE` est "
              "posée ; elle vit dans `/etc/oto-mcp/migration.env` (root 600), jamais dans "
-             "l'environnement du service, qui refuse de démarrer s'il l'y trouve. Pas tirée "
-             "du Secret Manager par le lanceur : seule l'étape des migrations la reçoit.",
+             "l'environnement du service, qui refuse de démarrer s'il l'y trouve. Secret "
+             "hors serveur (`env_secrets.HORS_SERVEUR`) : jamais tirée du Secret Manager, le "
+             "lanceur ne la laisse passer qu'à une commande, jamais au serveur.",
              ("oto_mcp/role_applicatif.py:43", "oto_mcp/role_applicatif.py:61")),
     Variable("OTO_MCP_INIT_DB_ATTEMPTS", Classe.REGLAGE, "3",
              "Tentatives de `init_db()` au boot avant abandon.",

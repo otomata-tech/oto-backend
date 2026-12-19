@@ -70,9 +70,11 @@ def test_sans_role_le_demarrage_joue_le_schema(monkeypatch):
 def test_role_declare_le_demarrage_ne_joue_aucun_ddl(monkeypatch, caplog):
     monkeypatch.setenv(ROLE, "oto_app")
     appels = _compter_init_db(monkeypatch)
+    controles: list[int] = []
+    monkeypatch.setattr(role_applicatif, "controler_le_demarrage", lambda: controles.append(1))
     with caplog.at_level("INFO", logger="oto_mcp"):
         server._prepare_database()
-    assert appels == []
+    assert appels == [] and controles == [1]
     assert "boot: schéma non joué" in caplog.text
 
 
@@ -109,9 +111,107 @@ def test_preparer_joue_le_schema_du_demarrage_sous_le_proprietaire(pg_module_dsn
     monkeypatch.setenv("DATABASE_URL", "postgresql://role-applicatif.invalid:1/nope")
     monkeypatch.setenv(ROLE, "oto_app")
     monkeypatch.setenv(URL, pg_module_dsn)
+    # La table des droits (rejouée dans la même transaction) a son banc, sous un vrai rôle :
+    # `tests/test_role_applicatif_droits.py`. Ici, seulement l'appel, et son rôle.
+    rejoues: list[str] = []
+    monkeypatch.setattr(role_applicatif, "appliquer", lambda conn, role: rejoues.append(role))
     assert preparer_base.main(["preparer"]) == 0
+    assert rejoues == ["oto_app"]
     with psycopg.connect(pg_module_dsn) as conn:
         tables = conn.execute("SELECT count(*) FROM pg_tables WHERE schemaname = "
                               "current_schema()").fetchone()[0]
         version = conn.execute("SELECT version_num FROM alembic_version").fetchall()
     assert tables > 100 and len(version) == 1
+
+
+# --- les commandes d'exploitation du propriétaire ---------------------------------------
+
+def test_les_commandes_du_proprietaire_ne_sont_pas_dans_all():
+    """`maintenance all` tourne sous le rôle applicatif (le timer) : rien qui exige le
+    propriétaire n'y entre."""
+    from oto_mcp import maintenance
+    assert set(maintenance.SOUS_LE_PROPRIETAIRE) == {"check-boot", "index-concurrents"}
+    assert not set(maintenance.SOUS_LE_PROPRIETAIRE) & set(maintenance._ALL)
+
+
+@pytest.mark.parametrize("argv", [["check-boot"], ["index-concurrents", "0061"]])
+def test_maintenance_du_proprietaire_refuse_sans_son_url(monkeypatch, capsys, argv):
+    from oto_mcp import maintenance
+    monkeypatch.setenv("DATABASE_URL", "postgresql://role-applicatif.invalid/b")
+    monkeypatch.setenv(ROLE, "oto_app")
+    joues: list[str] = []
+    monkeypatch.setattr(maintenance, "index_concurrents", lambda a: joues.append("ic") or 0)
+    monkeypatch.setattr(maintenance, "run", lambda *a, **k: joues.append("run") or 0)
+    assert maintenance.main(argv) == 2 and joues == []
+    err = capsys.readouterr().err
+    assert f"oto-mcp maintenance {argv[0]}" in err and URL in err
+    assert "propriétaire" in err
+
+
+def test_maintenance_du_proprietaire_passe_avec_son_url(monkeypatch):
+    from oto_mcp import maintenance
+    monkeypatch.setenv("DATABASE_URL", "postgresql://role-applicatif.invalid/b")
+    monkeypatch.setenv(ROLE, "oto_app")
+    monkeypatch.setenv(URL, "postgresql://proprietaire.invalid/b")
+    vu: list[str] = []
+    monkeypatch.setattr(maintenance, "index_concurrents",
+                        lambda a: vu.append(os.environ["DATABASE_URL"]) or 0)
+    assert maintenance.main(["index-concurrents", "0061"]) == 0
+    assert vu == ["postgresql://proprietaire.invalid/b"]
+
+
+@pytest.mark.parametrize("argv,proprietaire", [
+    (["naitre"], True),
+    (["import", "f.jsonl"], True),
+    (["journal", "import", "f.jsonl"], True),
+    (["export", "--org", "1", "--sortie", "f.jsonl"], False),
+])
+def test_perimetre_les_gestes_du_proprietaire(argv, proprietaire):
+    from oto_mcp.export_perimetre import commande
+    args = commande._analyseur().parse_args(argv)
+    assert commande._sous_le_proprietaire(args) is proprietaire
+
+
+def test_perimetre_import_refuse_sans_l_url_du_proprietaire(monkeypatch, capsys):
+    from oto_mcp.export_perimetre import commande
+    monkeypatch.setenv("DATABASE_URL", "postgresql://role-applicatif.invalid/b")
+    monkeypatch.setenv(ROLE, "oto_app")
+    assert commande.main(["import", "f.jsonl"]) == 2
+    err = capsys.readouterr().err
+    assert "oto-mcp perimetre import" in err and URL in err
+
+
+# --- `migrer` rejoue la table des droits -------------------------------------------------
+
+@pytest.mark.parametrize("argv,rejoue", [
+    (["upgrade", "head"], True),
+    (["downgrade", "-1"], True),
+    (["stamp", "head"], True),
+    (["upgrade", "head", "--sql"], False),
+    (["current"], False),
+    (["history"], False),
+])
+def test_migrer_rejoue_les_droits_apres_ce_qui_ecrit(monkeypatch, argv, rejoue):
+    from alembic.config import CommandLine
+    from oto_mcp import migrer
+    monkeypatch.setattr(CommandLine, "run_cmd", lambda self, config, options: None)
+    rejeux: list[int] = []
+    monkeypatch.setattr(role_applicatif, "rejouer_les_droits", lambda: rejeux.append(1))
+    assert migrer.main(argv) == 0
+    assert rejeux == ([1] if rejoue else [])
+
+
+def test_migrer_dit_quand_le_rejeu_echoue(monkeypatch):
+    from alembic.config import CommandLine
+    from oto_mcp import migrer
+    monkeypatch.setattr(CommandLine, "run_cmd", lambda self, config, options: None)
+
+    def echec():
+        raise role_applicatif.RegimeIncoherent("objets sans droits déclarés : intrus")
+    monkeypatch.setattr(role_applicatif, "rejouer_les_droits", echec)
+    with pytest.raises(SystemExit, match="migration faite, droits NON rejoués.*intrus"):
+        migrer.main(["upgrade", "head"])
+
+
+def test_sans_role_migrer_ne_rejoue_rien():
+    assert role_applicatif.rejouer_les_droits() is False

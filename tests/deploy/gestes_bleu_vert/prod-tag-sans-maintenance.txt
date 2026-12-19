@@ -43,7 +43,7 @@ ss -Htn state established ( sport = :9103 )
 systemd-run --collect --quiet --unit=oto-mcp-drain-prod --description=Vidange de la couleur blue du backend oto prod /opt/deploy/oto-mcp-drain.sh oto-mcp blue 9103 240
 date +%H:%M:%S
 date +%H:%M:%S
-journalctl -u oto-mcp@green -n 10 --no-pager
+date +%H:%M:%S
 ### sortie
 [12:00:00] verrou pris (/var/lock/oto-mcp-bluegreen-prod.lock)
 [12:00:00] prod: couleur en service = blue, cible = green (:9107)
@@ -58,6 +58,7 @@ journalctl -u oto-mcp@green -n 10 --no-pager
 [12:00:00] trafic public OK sur https://mcp.oto.cx/.well-known/oauth-protected-resource
 [12:00:00] vidange de blue (:9103) confiée à oto-mcp-drain-prod — 0 connexion(s) au moment de la bascule, plafond 240s (journalctl -u oto-mcp-drain-prod)
 [12:00:00] === prod OK : blue -> green en Ns (démarrage Ns) — déploiement TERMINÉ, la vidange continue en fond ===
+[12:00:00] journal de la couleur green : journalctl -u oto-mcp@green
 oto-mcp-maintenance : oto-mcp-maintenance.service absent de /opt/oto-mcp-green (tag antérieur) — ignoré
 oto-journal-archive : oto-journal-archive.service absent de /opt/oto-mcp-green (tag antérieur) — ignoré
 ### erreurs

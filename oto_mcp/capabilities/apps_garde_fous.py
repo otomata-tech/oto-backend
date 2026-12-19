@@ -91,8 +91,12 @@ _DROITS_SI_PERSONNE = re.compile(r"(^|[_-])(roles?|access|acces|admins?|grants?"
                                  r"|capabilities)$"
                                  r"|^(acl_entries|user_groups|group_members)$", re.I)
 # Une colonne qui désigne une personne (un compte), non un contact ou une fiche.
-_PERSONNE = re.compile(r"^(email|sub|uid|login|owner|(users?|members?)(_id|_email|_sub)?"
-                       r"|(account|person|principal|staff|owner)_id)$", re.I)
+_PERSONNE = re.compile(r"^(email|sub|uid|login|owner|username|assignee|users?|members?"
+                       r"|(users?|members?|account|person|principal|staff|owner|employee)"
+                       r"_(id|email|sub))$", re.I)
+# Dans les colonnes connues d'un tableau (`colonnes`) : une colonne qu'un rôle borne par
+# l'adresse du lecteur (`rows` … `"$email"`) désigne une personne, quel que soit son nom.
+LIEE_A_UNE_PERSONNE = "$email"
 _IDENTITE = re.compile(r"^(auth[_-])?(users?|utilisateurs?|profiles?|profils?|user[_-]profiles?"
                        r"|accounts?|user[_-]accounts?|identities|identity)$", re.I)
 
@@ -137,7 +141,8 @@ def nature(alias: str, colonnes=()) -> Optional[str]:
                        ("identite", _IDENTITE)):
         if motif.search(alias):
             return cle
-    if _DROITS_SI_PERSONNE.search(alias) and any(_PERSONNE.match(_mots(c)) for c in colonnes):
+    if _DROITS_SI_PERSONNE.search(alias) and any(
+            c == LIEE_A_UNE_PERSONNE or _PERSONNE.match(_mots(c)) for c in colonnes):
         return "droits"
     return None
 
@@ -155,8 +160,9 @@ def champ_d_acces(champ: str, alias: str, colonnes=()) -> bool:
 def colonnes(manifest: dict) -> dict[str, set[str]]:
     """Les colonnes CONNUES de chaque alias, réunies par NUMÉRO de tableau (deux alias
     d'un tableau ont les mêmes colonnes) : ses `fields` déclarés, et ce que chaque rôle
-    y pose, y ajoute ou y borne (`set`, `add`, `rows`). Le manifeste seul, sans le
-    schéma : une colonne jamais nommée n'y est pas."""
+    y pose, y ajoute ou y borne (`set`, `add`, `rows`), et `LIEE_A_UNE_PERSONNE` quand un
+    rôle en borne une par `$email`. Le manifeste seul, sans le schéma : une colonne
+    jamais nommée n'y est pas."""
     m = manifest or {}
     tables = m.get("tables") or {}
     numero = {a: str((t or {}).get("table")) if isinstance(t, dict) else a
@@ -180,6 +186,8 @@ def colonnes(manifest: dict) -> dict[str, set[str]]:
                 ajoute(alias, _ecrits(t))
         for alias, champs in (r.get("rows") or {}).items():
             ajoute(alias, champs or {})
+            if isinstance(champs, dict) and LIEE_A_UNE_PERSONNE in champs.values():
+                ajoute(alias, [LIEE_A_UNE_PERSONNE])
     return {a: par_numero.get(numero[a], set()) for a in tables}
 
 
@@ -357,7 +365,6 @@ def a_surveiller(manifest: dict) -> list[str]:
                            "or access, but none of its declared columns names a person: if "
                            "it grants access, declare that column (`fields`) and keep its "
                            "writes to an admin role.")
-                continue
             secrets = [c for c in _ecrits(t) if _CHAMP_SECRET.match(c)]
             if secrets:
                 out.append(f"{qui} can write {', '.join(secrets)} on table “{alias}”: these "

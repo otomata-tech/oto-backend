@@ -737,9 +737,11 @@ def exiger_le_standard_de_l_app(row: dict, geste: str, en_plus: Optional[str] = 
 
 def _restreint(ancien: dict, neuf: dict) -> bool:
     """Le périmètre `neuf` garde-t-il chaque contrainte de l'`ancien` (même tableau, même
-    champ, même valeur) ? Alors il ne fait que RESTREINDRE ; le lever, changer une
-    valeur ou retirer un champ élargit."""
-    return all((neuf.get(ns) or {}).get(c, _ABSENT) == v
+    champ, même valeur, du même type : 1, 1.0 et true diffèrent en JSON) ? Alors il ne
+    fait que RESTREINDRE ; le lever, changer une valeur ou retirer un champ élargit."""
+    def garde(x, v) -> bool:
+        return type(x) is type(v) and x == v
+    return all(garde((neuf.get(ns) or {}).get(c, _ABSENT), v)
                for ns, champs in (ancien or {}).items() for c, v in (champs or {}).items())
 
 

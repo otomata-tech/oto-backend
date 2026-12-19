@@ -196,3 +196,10 @@ def test_l_invite_d_un_partage_retenu_recoit_un_code_a_lui(monkeypatch):
     assert "5" not in e.value.message
     monkeypatch.setattr(P, "_app_hors_standard", lambda kind, rid, role: False)
     invites._garde_partage_d_app_retenu("jeton")
+
+
+def test_restreindre_compare_aussi_le_type_des_valeurs():
+    ancien = {"12": {"n": 1}}
+    assert A._restreint(ancien, {"12": {"n": 1, "m": "x"}})
+    for autre in (True, 1.0, "1"):
+        assert not A._restreint(ancien, {"12": {"n": autre}}), autre

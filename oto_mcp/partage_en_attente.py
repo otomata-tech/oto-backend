@@ -150,21 +150,26 @@ _prevenus_garde = threading.Lock()
 
 def prevenir_l_emetteur(inv: dict) -> bool:
     """Prévient par courriel l'émetteur d'un partage retenu
-    (`email.send_app_share_on_hold_email`), au plus une fois par jour pour ce partage.
-    Best-effort : un échec d'envoi ne change rien au partage."""
-    cle = inv.get("id")
-    maintenant = time.monotonic()
-    with _prevenus_garde:
-        if cle in _prevenus and maintenant - _prevenus[cle] < PREVENU_TOUS_LES_S:
-            return False
-        _prevenus[cle] = maintenant
-        for k in [k for k, t in _prevenus.items() if maintenant - t >= PREVENU_TOUS_LES_S]:
-            del _prevenus[k]
-    emetteur, rid = inv.get("invited_by"), str(inv.get("resource_id"))
+    (`email.send_app_share_on_hold_email`), au plus une fois par jour pour ce partage,
+    s'il gouverne toujours l'app : qui a perdu ses droits n'apprend plus rien d'elle.
+    Best-effort : un échec ne change rien au partage."""
+    emetteur, rid, cle = inv.get("invited_by"), str(inv.get("resource_id")), inv.get("id")
+    if not emetteur:
+        return False
     try:
-        from . import db, email
+        from . import db, email, ownership
         from .capabilities.resources import _lien_d_app
-        to = db.emails_by_subs([emetteur]).get(emetteur) if emetteur else None
+        if not ownership.can_govern(emetteur, inv.get("resource_kind") or "app", rid):
+            return False
+        maintenant = time.monotonic()
+        with _prevenus_garde:
+            if cle in _prevenus and maintenant - _prevenus[cle] < PREVENU_TOUS_LES_S:
+                return False
+            _prevenus[cle] = maintenant
+            for k in [k for k, t in _prevenus.items()
+                      if maintenant - t >= PREVENU_TOUS_LES_S]:
+                del _prevenus[k]
+        to = db.emails_by_subs([emetteur]).get(emetteur)
         if not to:
             return False
         row = db.apps.get(int(rid)) or {}

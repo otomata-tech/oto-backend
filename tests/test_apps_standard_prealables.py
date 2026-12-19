@@ -123,67 +123,83 @@ def test_eteint_le_partage_en_attente_s_honore_comme_avant(honorer, monkeypatch)
 
 # ── Le verrou d'app ──────────────────────────────────────────────────────────
 
-class _Conn:
-    def __init__(self, journal, tenu=True):
-        self.journal, self.tenu = journal, tenu
+class _Base:
+    """Les verrous consultatifs d'une base : clé → connexion qui la tient."""
+    def __init__(self):
+        self.tenus: dict[int, object] = {}
+        self.connexions = 0
 
-    def execute(self, sql, params=None):
-        self.journal.append(sql.split("(")[0].strip())
-        tenu = self.tenu
+
+class _Conn:
+    def __init__(self, base):
+        self.base, self.closed, self.broken = base, False, False
+        base.connexions += 1
+
+    def execute(self, sql, params=()):
+        if self.broken:
+            raise psycopg.OperationalError("connexion tombée")
+        un = {"un": 1}
+        if "pg_try_advisory_lock" in sql:
+            tenu = self.base.tenus.setdefault(params[1], self) is self
+            un = {"tenu": tenu}
+        elif "pg_advisory_unlock" in sql:
+            if self.base.tenus.get(params[1]) is self:
+                del self.base.tenus[params[1]]
 
         class _R:
             def fetchone(self):
-                return {"tenu": tenu}
+                return un
         return _R()
 
+    def tomber(self):
+        self.broken = True
+        for k in [k for k, c in self.base.tenus.items() if c is self]:
+            del self.base.tenus[k]
+
     def close(self):
-        self.journal.append("close")
+        self.closed = True
 
 
 @pytest.fixture
 def verrou(monkeypatch):
-    import threading
-
     from oto_mcp.capabilities import apps_verrou as V
-    from oto_mcp.db import _conn
-    places = threading.BoundedSemaphore(2)
-    monkeypatch.setattr(_conn, "_places", lambda: places)
+    base = _Base()
+    monkeypatch.setattr(V, "_PORTE", V._PorteVerrous())
+    monkeypatch.setattr(V, "_connexion", lambda: _Conn(base))
+    monkeypatch.setattr(V, "ATTENTE_S", 0.35)
     monkeypatch.setenv(A.ENV_STANDARD_EXIGE, "1")
-    return V, places
+    return V, base
 
 
-def test_le_verrou_se_prend_une_fois_et_se_rend(verrou, monkeypatch):
-    V, places = verrou
-    journal: list[str] = []
-    monkeypatch.setattr(V, "_connexion", lambda: _Conn(journal))
+def test_une_seule_connexion_tient_les_verrous_de_plusieurs_apps(verrou, monkeypatch):
+    V, base = verrou
     monkeypatch.delenv(A.ENV_STANDARD_EXIGE)
     with V.tenir(5):
         pass
-    assert journal == []                           # éteint : aucune connexion
+    assert base.connexions == 0                    # éteint : aucune connexion
     monkeypatch.setenv(A.ENV_STANDARD_EXIGE, "1")
     with V.tenir(5):
-        with V.tenir("5"):                         # réentrant : pas d'attente sur soi
-            pass
-    assert journal == ["SELECT pg_try_advisory_lock", "SELECT pg_advisory_unlock", "close"]
-    assert places._value == 2 and V._LOCAUX == {}  # place et verrou local rendus
+        with V.tenir("5"), V.tenir(6):             # réentrant ; une autre app
+            assert set(base.tenus) == {5, 6}
+        assert set(base.tenus) == {5}
+    assert base.tenus == {} and base.connexions == 1 and V._LOCAUX == {}
 
 
-def test_sans_place_hors_pool_un_conflit_sans_connexion(verrou, monkeypatch):
-    V, places = verrou
-    journal: list[str] = []
-    monkeypatch.setattr(V, "_connexion", lambda: _Conn(journal))
-    assert places.acquire(blocking=False) and places.acquire(blocking=False)
+def test_tenu_par_un_autre_processus_un_conflit_a_l_echeance(verrou):
+    V, base = verrou
+    base.tenus[5] = object()
+    ecrit = []
     with pytest.raises(AuthzDenied) as e:
         with V.tenir(5):
-            pass
-    assert (e.value.status, e.value.code) == (409, "conflict") and journal == []
-    places.release()
+            ecrit.append(1)
+    assert (e.value.status, e.value.code) == (409, "conflict") and ecrit == []
+    del base.tenus[5]
     with V.tenir(5):
         pass
 
 
-def test_une_connexion_impossible_rend_un_conflit_et_sa_place(verrou, monkeypatch):
-    V, places = verrou
+def test_connexion_impossible_un_conflit(verrou, monkeypatch):
+    V, _ = verrou
 
     def _ko():
         raise psycopg.OperationalError("connection timeout")
@@ -191,29 +207,26 @@ def test_une_connexion_impossible_rend_un_conflit_et_sa_place(verrou, monkeypatc
     with pytest.raises(AuthzDenied) as e:
         with V.tenir(5):
             pass
-    assert e.value.code == "conflict" and places._value == 2
+    assert e.value.code == "conflict" and V._LOCAUX == {}
 
 
-def test_tenu_par_un_autre_processus_un_conflit_a_l_echeance(verrou, monkeypatch):
-    V, places = verrou
-    journal: list[str] = []
-    monkeypatch.setattr(V, "_connexion", lambda: _Conn(journal, tenu=False))
-    monkeypatch.setattr(V, "ATTENTE_S", 0.35)
-    ecrit = []
-    with pytest.raises(AuthzDenied) as e:
-        with V.tenir(5):
-            ecrit.append(1)
-    assert e.value.code == "conflict" and ecrit == [] and places._value == 2
-    assert journal.count("SELECT pg_try_advisory_lock") >= 2   # réessayé, place rendue
-    assert journal.count("close") == journal.count("SELECT pg_try_advisory_lock")
+def test_connexion_perdue_les_verrous_sont_repris_ou_le_geste_refuse(verrou):
+    V, base = verrou
+    with V.tenir(5):
+        with V.tenir(6):
+            V._PORTE.conn.tomber()
+            base.tenus[6] = object()               # un autre processus prend la 6
+            with pytest.raises(AuthzDenied) as e:  # le jugement voit la perte
+                V.confirmer()
+            assert e.value.code == "conflict"
+        assert 5 in base.tenus and base.tenus[5] is V._PORTE.conn  # la 5 reprise
+        V.confirmer()
+    assert 5 not in base.tenus and base.connexions == 2
 
 
-def test_dans_le_processus_la_seconde_requete_attend_sans_place(verrou, monkeypatch):
+def test_dans_le_processus_la_seconde_requete_attend_le_verrou_local(verrou):
     import threading
-    V, places = verrou
-    journal: list[str] = []
-    monkeypatch.setattr(V, "_connexion", lambda: _Conn(journal))
-    monkeypatch.setattr(V, "ATTENTE_S", 0.3)
+    V, base = verrou
     tenue, fin = threading.Event(), threading.Event()
 
     def tenir():
@@ -226,11 +239,26 @@ def test_dans_le_processus_la_seconde_requete_attend_sans_place(verrou, monkeypa
     with pytest.raises(AuthzDenied):
         with V.tenir(5):
             pass
-    assert places._value == 1                      # seule la requête qui tient a une place
     fin.set()
     t.join(5)
     with V.tenir(5):
         pass
+
+
+def test_ce_qui_suit_l_ecriture_part_une_fois_le_verrou_rendu(verrou):
+    V, base = verrou
+    vu = []
+    V.apres(lambda: vu.append("hors verrou"))      # sans verrou : tout de suite
+    with V.tenir(5):
+        with V.tenir(6):
+            V.apres(lambda: vu.append(dict(base.tenus)))
+        assert len(vu) == 1
+    assert vu == ["hors verrou", {}]
+    with pytest.raises(RuntimeError):              # écriture faite puis échec : on prévient
+        with V.tenir(5):
+            V.apres(lambda: vu.append("quand même"))
+            raise RuntimeError
+    assert vu[-1] == "quand même" and base.tenus == {}
 
 
 def test_l_invite_d_un_partage_retenu_recoit_un_code_a_lui(monkeypatch):
@@ -239,6 +267,7 @@ def test_l_invite_d_un_partage_retenu_recoit_un_code_a_lui(monkeypatch):
     inv = {"id": 1, "resource_kind": "app", "resource_id": "5",
            "resource_role": "contributor", "invited_by": "u1"}
     monkeypatch.setattr(org_store, "get_invitation_by_token", lambda t: inv)
+    monkeypatch.setattr(P, "prevenir_l_emetteur", lambda inv: True)
     monkeypatch.setattr(P, "_app_hors_standard", lambda kind, rid, role: True)
     with pytest.raises(AuthzDenied) as e:
         invites._garde_partage_d_app_retenu("jeton")
@@ -258,7 +287,10 @@ def test_restreindre_compare_aussi_le_type_des_valeurs():
 def test_l_emetteur_d_un_partage_retenu_est_prevenu_une_fois_par_jour(monkeypatch):
     from oto_mcp import config, db, email, partage_en_attente as P
     from oto_mcp.capabilities import resources
+    from oto_mcp import ownership
     monkeypatch.setattr(P, "_prevenus", {})
+    gouverne = {"oui": True}
+    monkeypatch.setattr(ownership, "can_govern", lambda sub, kind, rid: gouverne["oui"])
     monkeypatch.setattr(db, "emails_by_subs", lambda subs: {"u1": "u1@example.test"})
     monkeypatch.setattr(db, "get_user", lambda sub: {"locale": "fr"})
     monkeypatch.setattr(db.apps, "get", lambda i: {"id": i, "title": "T"})
@@ -274,6 +306,8 @@ def test_l_emetteur_d_un_partage_retenu_est_prevenu_une_fois_par_jour(monkeypatc
     assert to == "u1@example.test" and k["name"] == "T" and k["invitee"] == "n@example.test"
     P._prevenus[7] -= P.PREVENU_TOUS_LES_S
     assert P.prevenir_l_emetteur(inv)
+    gouverne["oui"] = False                        # l'émetteur ne gouverne plus l'app
+    assert not P.prevenir_l_emetteur({**inv, "id": 9}) and len(envois) == 3
 
 
 def test_le_courriel_a_l_emetteur_ne_dit_rien_des_regles_violees(monkeypatch):

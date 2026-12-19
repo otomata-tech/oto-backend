@@ -1459,3 +1459,17 @@ def test_transferer_une_app_se_juge_sur_le_standard(seams, monkeypatch):
     R._standard_du_transfert(inp, "5")
     R._standard_du_transfert(R.ResourceInput(op="transfer", resource_type="project",
                                              resource_id="5"), "5")
+
+
+def test_l_app_occupee_a_la_naissance_le_partage_par_defaut_n_est_pas_pose(seams, exige,
+                                                                          monkeypatch):
+    from oto_mcp.capabilities import apps_verrou
+
+    def occupee(app_id):
+        raise AuthzDenied(409, "conflict", apps_verrou._OCCUPEE)
+    monkeypatch.setattr(apps_verrou, "tenir", occupee)
+    seams["defaut"] = "contributor"
+    out = A._app(CTX, A.AppInput(op="create", title="x", manifest=CONFORME))
+    assert out["app"] and seams["create"] and seams["grants"] == []
+    assert out["warnings"][0].startswith("The organization's default sharing was NOT")
+    assert "nothing was written" not in " ".join(out["warnings"])

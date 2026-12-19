@@ -737,9 +737,11 @@ def exiger_le_standard_de_l_app(row: dict, geste: str, en_plus: Optional[str] = 
 
 def _restreint(ancien: dict, neuf: dict) -> bool:
     """Le périmètre `neuf` garde-t-il chaque contrainte de l'`ancien` (même tableau, même
-    champ, même valeur) ? Alors il ne fait que RESTREINDRE ; le lever, changer une
-    valeur ou retirer un champ élargit."""
-    return all((neuf.get(ns) or {}).get(c, _ABSENT) == v
+    champ, même valeur, du même type : 1, 1.0 et true diffèrent en JSON) ? Alors il ne
+    fait que RESTREINDRE ; le lever, changer une valeur ou retirer un champ élargit."""
+    def garde(x, v) -> bool:
+        return type(x) is type(v) and x == v
+    return all(garde((neuf.get(ns) or {}).get(c, _ABSENT), v)
                for ns, champs in (ancien or {}).items() for c, v in (champs or {}).items())
 
 
@@ -840,6 +842,19 @@ def _org_list(ctx: ResolvedCtx, archived: bool) -> tuple[list[dict], set[int]]:
             granted.append({k: v for k, v in r.items() if k != "permission"})
     rows = sorted(owned + granted, key=lambda r: (r["updated_at"], r["id"]), reverse=True)
     return ownership.borner_a_la_vue(sub, APP_RTYPE, rows, lambda r: r["id"]), writable
+
+
+# Les gestes qui jugent le standard de sécurité puis écrivent sur une app existante :
+# sérialisés par app (`apps_verrou`), pour qu'un partage et une écriture simultanés ne se
+# jugent pas chacun sur l'état d'avant l'autre. Pas les retraits (archive, act_as
+# enabled=false, revoke_through_app), ni ranger (file, unfile), ni les brouillons
+# (set_drafts, delete_draft) : jamais refusés, ils n'ont rien à sérialiser.
+_SOUS_VERROU = frozenset({"update", "patch", "restore", "publish", "unarchive", "set_role",
+                          "set_scope", "grant_through_app"}) | _GESTES_D_ARBRE
+
+
+def _sous_verrou(inp: AppInput) -> bool:
+    return inp.op in _SOUS_VERROU or (inp.op == "act_as" and inp.enabled is True)
 
 
 def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
@@ -955,6 +970,21 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
     # org suspendue se ferme à tous, invités d'une autre org compris — gestes sur ses
     # fichiers compris.
     org_suspension.exiger(org_de_l_app(row))
+    if not _sous_verrou(inp):
+        return _app_sur_la_ligne(ctx, inp, row)
+    # Le verrou se prend APRÈS le contrôle d'accès (`_app_or_404`), et l'app se RELIT
+    # sous lui : le jugement porte sur un état qu'aucun geste concurrent ne change plus.
+    from . import apps_verrou
+    with apps_verrou.tenir(row["id"]):
+        relue = db.apps.get(int(row["id"]))
+        _require(relue is not None, "unknown_app",
+                 f"App {inp.app_id} doesn't exist or isn't shared with you.", 404)
+        return _app_sur_la_ligne(ctx, inp, relue)
+
+
+def _app_sur_la_ligne(ctx: ResolvedCtx, inp: AppInput, row: dict) -> dict:
+    """Les gestes sur une app LUE et dont l'accès est jugé (`_app`)."""
+    sub = ctx.sub
     if inp.op in _GESTES_D_ARBRE or inp.op == "files":
         return _arbre(ctx, row, inp)
 
@@ -1097,6 +1127,10 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
         return {"app": _view(sub, row)}
 
     if inp.op in ("archive", "unarchive"):
+        if inp.op == "unarchive":
+            # Désarchiver rend l'app à ses partages et à son prêt : jugée comme l'app
+            # EN LIGNE qu'elle redevient. Archiver ne se bloque jamais.
+            exiger_le_standard_de_l_app(row, "op=unarchive")
         out = db.apps.set_archived(row["id"], inp.op == "archive")
         return {"app": _view(sub, out)}
 

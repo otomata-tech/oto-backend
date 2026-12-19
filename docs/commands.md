@@ -605,6 +605,25 @@ lecteurs --appliquer    # sur décision, après lecture de l'audit
 lecteurs                # « aucun partage viewer par lequel quelqu'un cliquait », code 0
 ```
 
+### Le standard de sécurité des apps, à blanc — `oto-mcp maintenance apps-standard`
+
+Avant d'allumer `OTO_APPS_STANDARD_SECURITE_EXIGE` (`docs/apps.md` § App security
+standard) : ce que le standard refuserait. Pour chaque app, archivées comprises, la
+commande lit son exposition (partages Utiliser vivants à un autre que son propriétaire,
+partages Utiliser en attente, prêt `act_as`), puis juge avec le code servi
+(`apps_garde_fous.violations`) sa version en ligne avec les périmètres posés sur ses
+partages, puis son brouillon, et compte les tableaux bornés sous plusieurs alias.
+**Lecture seule** (une transaction `READ ONLY`, 15 s). N'imprime que des identifiants
+d'app et des comptes par règle : une ligne par app exposée, hors standard ou bornée sous
+plusieurs alias, puis le total. Sorties : 0 aucune app exposée hors standard en ligne, 2
+erreur, 3 au moins une — l'allumage la refuserait au premier geste.
+
+Elle se joue depuis l'arbre du commit qui la porte, comme `apps-lecteurs-actifs`
+ci-dessus (même lanceur, `maintenance apps-standard`).
+
+Allumé, `apps-lecteurs-actifs --appliquer` écarte les partages des apps hors standard en
+ligne : rapportés (« écarté »), jamais promus.
+
 ### Les images des apps d'avant le lot — `oto-mcp maintenance images-connues-reprise`
 
 Le lot des images connues (`docs/apps.md` §Images) n'apprend une adresse qu'à l'écriture :

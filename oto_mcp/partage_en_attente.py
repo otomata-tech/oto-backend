@@ -105,6 +105,35 @@ def retirer(kind: str, resource_id: str, email: str) -> bool:
         return (cur.rowcount or 0) > 0
 
 
+def _app_hors_standard(kind: str, rid: str, role: Optional[str]) -> bool:
+    """Un partage Utiliser d'une app dont la version en ligne viole le standard de
+    sécurité, quand l'instance l'EXIGE (`capabilities/apps.standard_exige`) : le rendre
+    vivant l'exposerait sans jugement. Il reste EN ATTENTE (ni consommé, ni accordé) et
+    s'honore à la prochaine acceptation, une fois l'app corrigée."""
+    from .capabilities import apps
+    from .capabilities import apps_garde_fous as G
+    if (kind != apps.APP_RTYPE or role not in apps.ROLES_QUI_ECRIVENT_PAR_L_APP
+            or not apps.standard_exige()):
+        return False
+    from . import db
+    row = db.apps.get(int(rid))
+    if row is None:
+        return False
+    return bool(G.violations(row.get("manifest") or {}, apps.portees(row)))
+
+
+def retenu(inv: dict) -> bool:
+    """Ce partage en attente est-il RETENU (`_app_hors_standard`) ? Alors on le dit à
+    l'émetteur — au journal, avec l'identifiant du partage et de l'app."""
+    if not _app_hors_standard(inv.get("resource_kind") or "", str(inv.get("resource_id")),
+                              inv.get("resource_role")):
+        return False
+    logger.warning("partage en attente #%s retenu : l'app %s est hors du standard de "
+                   "sécurité exigé ; son émetteur doit la corriger", inv.get("id"),
+                   inv.get("resource_id"))
+    return True
+
+
 def honorer(inv: dict, sub: str) -> Optional[dict]:
     """Marque ce partage en attente consommé par `sub` et lui donne l'accès qu'il porte.
 
@@ -117,6 +146,11 @@ def honorer(inv: dict, sub: str) -> Optional[dict]:
     if not ownership.can_govern(inv.get("invited_by") or "", kind, rid):
         logger.warning("partage en attente #%s caduc : l'émetteur ne gouverne plus "
                        "%s %s — rien n'est accordé", inv.get("id"), kind, rid)
+        return None
+    if _app_hors_standard(kind, rid, inv.get("resource_role")):
+        logger.warning("partage en attente #%s gardé en attente : l'app %s est hors du "
+                       "standard de sécurité exigé — rien n'est accordé ni consommé",
+                       inv.get("id"), rid)
         return None
     # La consommation D'ABORD, dans une transaction tenue ouverte pendant l'accès : de
     # deux porteurs simultanés du même jeton, un seul obtient la ligne (l'autre attend

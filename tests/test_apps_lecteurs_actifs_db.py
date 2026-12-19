@@ -134,3 +134,31 @@ def test_refuse_d_appliquer_sur_une_base_qui_n_admet_pas_contributor(monde, monk
 def test_jours_invalide():
     with pytest.raises(SystemExit):
         _commande("--jours", "0")
+
+
+def test_l_instance_qui_exige_le_standard_ecarte_une_app_hors_standard(monde, monkeypatch,
+                                                                       capsys):
+    """Standard exigé : promouvoir en Utiliser EXPOSE l'app. Une app hors standard en
+    ligne (ici : elle écrit sans rôles) voit ses partages écartés — rapportés, jamais
+    promus ; éteint, ils se promeuvent comme avant."""
+    import json
+
+    from oto_mcp import apps_lecteurs_actifs as L
+    from oto_mcp import db
+    from oto_mcp.capabilities import apps as A
+    m = monde
+    hors = {"tables": {"t": {"table": "1", "fields": ["x"], "add": ["x"]}}}
+    with db._connect() as conn:
+        conn.execute("UPDATE apps SET manifest = %s::jsonb WHERE id = %s",
+                     (json.dumps(hors), m["a"]))
+    monkeypatch.setenv(A.ENV_STANDARD_EXIGE, "1")
+    assert _commande("--appliquer") == 0
+    assert _role(m["a"], "user", m["perso"]) == "viewer"
+    assert "écarté" in capsys.readouterr().out
+    rapport = L.passer(appliquer=False)
+    assert {(p["principal_type"], p["principal_id"]) for p in rapport["ecartes"]
+            if p["app_id"] == m["a"]} == {("user", m["perso"]), ("org", str(m["autre"]))}
+    assert _mes_lignes(rapport, m) == {}
+    monkeypatch.delenv(A.ENV_STANDARD_EXIGE)
+    assert _commande("--appliquer") == 0
+    assert _role(m["a"], "user", m["perso"]) == "contributor"

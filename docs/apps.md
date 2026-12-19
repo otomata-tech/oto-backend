@@ -430,7 +430,28 @@ instance …) », leur compte et leurs règles) ; `act_as`, `set_role`,
 `grant_through_app`, `set_scope` et le partage en Utiliser passent sans rien dire ; la
 description d'`oto_apps` dit « warned, not refused, on this instance ». **Allumé**, tout
 ce qui suit refuse. L'allumer sur une instance se décide après le comptage des apps
-exposées hors standard : celles-là cessent de s'écrire au premier geste.
+exposées hors standard (`oto-mcp maintenance apps-standard`, lecture seule,
+`docs/commands.md`) : celles-là cessent de s'écrire au premier geste.
+
+**Allumé, trois gestes de plus** :
+- un partage Utiliser EN ATTENTE d'une app hors standard en ligne n'est pas honoré
+  (`partage_en_attente.retenu`) : ni consommé ni accordé, il reste en attente
+  (journalisé avec l'identifiant du partage et de l'app) et s'honore une fois l'app
+  corrigée. L'invité qui l'accepte reçoit 409 `app_pending_security_fix`, sans détail ;
+- `apps-lecteurs-actifs --appliquer` tient chaque app de sa sélection (verrou de
+  transaction sur la clé du verrou des gestes), la rejuge, et ÉCARTE les partages des
+  apps hors standard en ligne (rapportés, jamais promus en Utiliser) ;
+- les gestes qui jugent puis écrivent sur une app existante se SÉRIALISENT par app
+  (`apps_verrou`), pris APRÈS le contrôle d'accès, l'app relue sous le verrou :
+  `oto_resource op=share` d'une app (le courriel d'un partage en attente part après),
+  `update`, `patch`, `restore`, `publish`, `unarchive`, `act_as enabled=true`,
+  `set_role`, `set_scope`, `grant_through_app` et les gestes sur les fichiers. Pas les
+  retraits (`archive`, `act_as enabled=false`, `revoke_through_app`), ni `file` /
+  `unfile`, ni les brouillons. Verrou consultatif de session sur une connexion hors
+  pool, au plus 4 par processus (au-delà, 409 `conflict` tout de suite), attente bornée
+  à 3 s (au-delà, 409 `conflict`) : rien n'est écrit, le geste se rejoue. Sans lui, un
+  partage Utiliser et une écriture hors standard simultanés se jugeraient chacun sur
+  l'état d'avant l'autre.
 
 **Exposée** = quelqu'un ÉCRIT par l'app sans pouvoir la modifier : un partage Utiliser
 (`contributor`) vivant, ou EN ATTENTE (une adresse sans compte, `partage_en_attente` :
@@ -477,6 +498,7 @@ celui en place ; le brouillon pour une écriture au brouillon et une publication
 
 - `create` (avec le partage par défaut de l'org), `update` (direct et au brouillon),
   `patch` (un fichier ou l'arbre), `restore`, `publish` : refusés AVANT d'écrire ;
+- `oto_apps op=unarchive` (l'app redevient servie à ses partages) ;
 - `oto_apps op=act_as enabled=true`, `op=set_role` (sur la version en ligne quand elle
   déclare ce rôle ; sur le brouillon quand lui seul le déclare : on y prépare les rôles
   avant de publier la version qui corrige ; sans rôle, jugé comme `role=<default_role>` :

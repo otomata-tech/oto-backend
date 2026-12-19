@@ -365,3 +365,31 @@ def test_le_perimetre_d_un_role_reunit_tous_ses_alias(ordre):
                      "member": {"tables": {a: LECTURE_SEULE for a in ordre}}},
            "default_role": "viewer"}
     assert G.violations(_m(raw)) == []
+
+
+@pytest.mark.parametrize("alias, colonnes", [
+    ("x_access", ["username"]), ("x_roles", ["assignee"]), ("x_grants", ["employee_id"]),
+    ("x_admins", ["person_email"]), ("x_capabilities", ["account_sub"])])
+def test_d_autres_colonnes_designent_une_personne(alias, colonnes):
+    assert G.nature(alias, colonnes) == "droits"
+
+
+def test_une_colonne_bornee_par_l_adresse_du_lecteur_designe_une_personne():
+    """Quel que soit son nom : un rôle qui borne une colonne par `$email` dit qu'elle
+    porte l'adresse d'une personne."""
+    raw = {"tables": {"x_access": {"table": "31", "fields": ["contact", "level"],
+                                   "add": ["level"]}},
+           "roles": {"viewer": {"tables": {"x_access": LECTURE_SEULE},
+                                "rows": {"x_access": {"contact": "$email"}}},
+                     "member": {}},
+           "default_role": "viewer"}
+    assert [r[:3] for r in _regles(raw)] == [("access_table_write", "x_access", "member")]
+
+
+def test_l_avertissement_de_nom_n_ecarte_pas_celui_des_champs_secrets():
+    raw = {"tables": {"x_access": {"table": "31", "fields": ["ref", "api_token"],
+                                   "add": ["api_token"]}},
+           "roles": {"viewer": {"tables": {"x_access": LECTURE_SEULE}}, "member": {}},
+           "default_role": "viewer"}
+    avis = G.a_surveiller(_m(raw))
+    assert len(avis) == 2 and "names a person" in avis[0] and "api_token" in avis[1]

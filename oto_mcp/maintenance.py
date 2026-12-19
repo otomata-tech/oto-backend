@@ -1433,6 +1433,40 @@ def apps_lecteurs_actifs(argv: list[str]) -> int:
     return LECTEURS_RESTE if lecteurs.reste(rapport) else LECTEURS_FAIT
 
 
+# Codes de sortie d'`apps-standard`. Une lecture d'exploitant, avant d'allumer
+# `OTO_APPS_STANDARD_SECURITE_EXIGE` ; l'issue se lit au code.
+STANDARD_FAIT = 0
+STANDARD_ERREUR = 2   # base injoignable ou lecture en échec
+STANDARD_RESTE = 3    # une app exposée est hors standard en ligne : allumer refuserait
+
+
+def apps_standard(argv: list[str]) -> int:
+    """`oto-mcp maintenance apps-standard` : le compte à blanc du standard de sécurité
+    des apps (`apps_standard_compte.py`). Lecture seule ; imprime des identifiants
+    d'app et des comptes."""
+    argparse.ArgumentParser(
+        prog="oto-mcp maintenance apps-standard",
+        description=("Compte à blanc, en lecture seule, ce que le standard de sécurité "
+                     "des apps refuserait une fois OTO_APPS_STANDARD_SECURITE_EXIGE "
+                     "allumé : pour chaque app (archivées comprises), son exposition "
+                     "(partages Utiliser vivants et en attente, prêt act_as), les "
+                     "violations de sa version en ligne avec les périmètres de ses "
+                     "partages, puis celles de son brouillon, et les tableaux bornés "
+                     "sous plusieurs alias. N'imprime que des identifiants d'app et des "
+                     "comptes.")).parse_args(argv)
+    logging.basicConfig(
+        level=os.environ.get("LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from . import apps_standard_compte as compte
+    try:
+        lignes = compte.compter()
+    except Exception:
+        logger.error("apps-standard : ERREUR — lecture en échec", exc_info=True)
+        return STANDARD_ERREUR
+    print("\n".join(compte.lignes_du_rapport(lignes)))
+    return STANDARD_RESTE if compte.reste(lignes) else STANDARD_FAIT
+
+
 # Codes de sortie d'`images-connues-reprise`. Un geste d'exploitant, joué une fois le lot
 # allumé, depuis le commit.
 REPRISE_IMAGES_FAITE = 0
@@ -1556,6 +1590,8 @@ def main(argv: list[str] | None = None) -> int:
         return copies_du_coffre(argv[1:])
     if argv and argv[0] == "apps-lecteurs-actifs":
         return apps_lecteurs_actifs(argv[1:])
+    if argv and argv[0] == "apps-standard":
+        return apps_standard(argv[1:])
     if argv and argv[0] == "images-connues-reprise":
         return images_connues_reprise(argv[1:])
     if argv and argv[0] == "agents-sans-office":

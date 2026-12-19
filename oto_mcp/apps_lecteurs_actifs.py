@@ -22,6 +22,10 @@ lesquels il ne cliquerait plus — puis, avec `appliquer=True`, les passe en `co
   `permission` reste `read`). Idempotente : rejouée, la sélection est vide.
 - Refuse d'appliquer tant que la base n'admet pas `contributor`
   (`resource_grants_role_check`, révision `20261119_1300_app_use_role`).
+- Quand l'instance EXIGE le standard de sécurité des apps
+  (`OTO_APPS_STANDARD_SECURITE_EXIGE`), une promotion EXPOSE l'app : celles dont la
+  version en ligne est hors standard (avec les périmètres de ses partages) sont
+  ÉCARTÉES — rapportées, jamais promues. À blanc, elles sont rapportées aussi.
 """
 from __future__ import annotations
 
@@ -110,10 +114,47 @@ def _selection(conn, jours: int) -> list[dict]:
             for r in conn.execute(selection_sql(), {"jours": int(jours)}).fetchall()]
 
 
+def _hors_standard(conn, app_ids: set[int]) -> set[int]:
+    """Les apps dont la version en ligne viole le standard de sécurité, avec les
+    périmètres posés sur leurs partages vivants — vide si l'instance ne l'exige pas."""
+    from .capabilities import apps as A
+    from .capabilities import apps_garde_fous as G
+    from .db._partage_vivant import PARTAGE_VIVANT
+
+    if not app_ids or not A.standard_exige():
+        return set()
+    ids = sorted(app_ids)
+    manifestes = {int(r["id"]): r["manifest"] or {} for r in conn.execute(
+        "SELECT id, manifest FROM apps WHERE id = ANY(%s)", (ids,)).fetchall()}
+    portees: dict[int, list] = {}
+    for r in conn.execute(
+            "SELECT resource_id, app_scope FROM resource_grants WHERE resource_type = 'app' "
+            f"AND resource_id = ANY(%s) AND app_scope IS NOT NULL AND {PARTAGE_VIVANT}",
+            ([str(i) for i in ids],)).fetchall():
+        portees.setdefault(int(r["resource_id"]), []).append(r["app_scope"])
+    return {i for i, m in manifestes.items() if G.violations(m, portees.get(i, []))}
+
+
+def _tenir_les_apps(conn, app_ids: set[int]) -> None:
+    """Standard exigé : tient chaque app jusqu'à la fin de la transaction, sous la clé
+    du verrou des gestes (`capabilities/apps_verrou`) — un verrou de TRANSACTION, qui
+    entre en conflit avec leur verrou de session. Le jugement qui suit et la promotion
+    portent donc sur un état qu'aucun partage ni aucune écriture ne change plus. Dans
+    l'ordre des ids : deux passages ne s'interbloquent pas."""
+    from .capabilities import apps as A
+    from .capabilities import apps_verrou
+    if not A.standard_exige():
+        return
+    for i in sorted(app_ids):
+        conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (apps_verrou._FAMILLE, int(i)))
+
+
 def passer(*, appliquer: bool, jours: int = JOURS_DEFAUT) -> dict:
     """Le rapport : `{"applique", "jours", "partages": [{app_id, principal_type,
-    principal_id, personnes, gestes}], "promus"}`. Lève `BaseSansRoleUse` si
-    `appliquer` sur une base qui n'admet pas encore `contributor`."""
+    principal_id, personnes, gestes}], "ecartes": [même forme], "promus"}`. Lève
+    `BaseSansRoleUse` si `appliquer` sur une base qui n'admet pas encore
+    `contributor`. `ecartes` = les partages d'apps hors standard quand l'instance
+    l'exige (`_hors_standard`) : jamais promus."""
     from .db import _connect
 
     if jours < 1:
@@ -123,19 +164,28 @@ def passer(*, appliquer: bool, jours: int = JOURS_DEFAUT) -> dict:
             conn.execute("SET TRANSACTION READ ONLY")
         _borner(conn)
         if not appliquer:
+            tous = _selection(conn, jours)
+            hors = _hors_standard(conn, {p["app_id"] for p in tous})
             return {"applique": False, "jours": jours,
-                    "partages": _selection(conn, jours), "promus": 0}
+                    "partages": [p for p in tous if p["app_id"] not in hors],
+                    "ecartes": [p for p in tous if p["app_id"] in hors], "promus": 0}
         if not _admet_contributor(conn):
             raise BaseSansRoleUse(
                 "resource_grants n'admet pas encore `contributor` : jouer d'abord "
                 "`oto-mcp migrer upgrade head` (révision 20261119_1300_app_use_role)")
-        partages = _selection(conn, jours)
+        tous = _selection(conn, jours)
+        _tenir_les_apps(conn, {p["app_id"] for p in tous})
+        hors = _hors_standard(conn, {p["app_id"] for p in tous})
+        partages = [p for p in tous if p["app_id"] not in hors]
+        ecartes = [p for p in tous if p["app_id"] in hors]
         promus = 0
         for p in partages:
             promus += conn.execute(_PROMOUVOIR, (str(p["app_id"]), p["principal_type"],
                                                  p["principal_id"])).rowcount
-    logger.info("apps-lecteurs-actifs : %s partage(s) viewer promu(s) en contributor", promus)
-    return {"applique": True, "jours": jours, "partages": partages, "promus": promus}
+    logger.info("apps-lecteurs-actifs : %s partage(s) viewer promu(s) en contributor, "
+                "%s écarté(s) (app hors standard)", promus, len(ecartes))
+    return {"applique": True, "jours": jours, "partages": partages, "ecartes": ecartes,
+            "promus": promus}
 
 
 def reste(rapport: dict) -> bool:
@@ -154,7 +204,11 @@ def lignes_du_rapport(rapport: dict) -> list[str]:
     for p in rapport["partages"]:
         out.append(f"  app #{p['app_id']} {p['principal_type']}:{p['principal_id']} "
                    f"({verbe}) : {p['personnes']} personne(s), {p['gestes']} geste(s)")
-    if not rapport["partages"]:
+    for p in rapport.get("ecartes") or ():
+        out.append(f"  app #{p['app_id']} {p['principal_type']}:{p['principal_id']} "
+                   "(écarté : app hors du standard de sécurité exigé) : "
+                   f"{p['personnes']} personne(s), {p['gestes']} geste(s)")
+    if not rapport["partages"] and not rapport.get("ecartes"):
         out.append("  aucun partage viewer par lequel quelqu'un cliquait")
     else:
         apps = len({p["app_id"] for p in rapport["partages"]})

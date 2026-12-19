@@ -362,6 +362,7 @@ def _invite_accept(ctx: ResolvedCtx, inp: InviteAcceptInput) -> dict:
     _garde_org_suspendue(inp.token)
     _garde_invitation_plateforme(inp.token)
     _garde_partage_d_app(ctx, inp.token)
+    _garde_partage_d_app_retenu(inp.token)
     res = org_store.accept_invitation(inp.token, ctx.sub)
     if not res:
         raise AuthzDenied(410, "invalid_or_expired", "Invitation invalide, expirée ou déjà utilisée.")
@@ -487,6 +488,18 @@ def _garde_partage_d_app(ctx: ResolvedCtx, token: str) -> None:
             "l'app avec la tienne.")
 
 
+def _garde_partage_d_app_retenu(token: str) -> None:
+    """Le partage en attente d'une app que l'instance retient (`partage_en_attente.
+    retenu`, standard de sécurité exigé et app hors standard) : il reste en attente, et
+    l'invité l'apprend par un code à lui, sans détail sur l'app — pas par le 410 d'une
+    invitation morte. Il s'honorera une fois l'app corrigée."""
+    from ... import partage_en_attente
+    inv = org_store.get_invitation_by_token(token)
+    if inv and inv.get("resource_kind") and partage_en_attente.retenu(inv):
+        raise AuthzDenied(409, "app_pending_security_fix",
+                          "Ce partage d'app n'est pas encore disponible : réessaie plus tard.")
+
+
 def _org_de_la_ressource(resource_type: Optional[str], rid) -> Optional[int]:
     """L'org où vit un objet partagé, pour y mener l'invité. Best-effort : None plutôt
     qu'un refus — l'accès est donné, seule l'adresse d'arrivée en dépend."""
@@ -602,7 +615,10 @@ CAPABILITIES += [
                               "émise par le super admin"),
                 DeclaredError(403, "not_the_invitee",
                               "partage en attente d'une app accepté depuis un compte "
-                              "dont l'adresse n'est pas l'adresse invitée"),),
+                              "dont l'adresse n'est pas l'adresse invitée"),
+                DeclaredError(409, "app_pending_security_fix",
+                              "partage en attente d'une app que l'instance retient : il "
+                              "reste en attente et s'honorera plus tard"),),
     ),
     Capability(
         key="org.invite.claim", handler=_invite_claim, Input=InviteClaimInput,

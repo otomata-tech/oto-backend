@@ -78,6 +78,13 @@ def seams(monkeypatch):
     rec["en_attente"] = []
     from oto_mcp import partage_en_attente
     monkeypatch.setattr(partage_en_attente, "lister", lambda kind, rid: rec["en_attente"])
+    # Le verrou d'app (`apps_verrou`, pris quand le standard est exigé) : sans base ici,
+    # on note seulement les apps tenues.
+    import contextlib
+    from oto_mcp.capabilities import apps_verrou
+    rec["verrous"] = []
+    monkeypatch.setattr(apps_verrou, "tenir", lambda app_id: rec["verrous"].append(app_id)
+                        or contextlib.nullcontext())
     rec["defaut"] = None
     from oto_mcp.capabilities.orgs import partage_par_defaut
     monkeypatch.setattr(partage_par_defaut, "role_a_la_naissance", lambda org, t: rec["defaut"])
@@ -982,6 +989,24 @@ def test_un_perimetre_se_juge_aussi_seul(seams, monkeypatch, exige):
     e = _hors_standard(lambda: A._app(CTX, _scope({"leads": {"status": "ok"}})))
     assert [v["rule"] for v in e.details["violations"]] == ["scope_field_write"]
     assert poses == []
+
+
+def test_desarchiver_une_app_exposee_se_juge_archiver_jamais(seams, monkeypatch, exige):
+    """Désarchiver rend l'app à ses partages Utiliser : jugée comme l'app en ligne
+    qu'elle redevient. Archiver retire une exposition : jamais bloqué, et sans verrou ;
+    désarchiver tient le verrou de l'app."""
+    archives = []
+    monkeypatch.setattr(db.apps, "set_archived",
+                        lambda i, a: archives.append(a) or dict(ROW, id=i))
+    seams["partages"] = [UTILISER]
+    clean, _ = M.forme(GOOD)
+    monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, manifest=clean))
+    A._app(CTX, A.AppInput(op="archive", app_id=5))
+    _hors_standard(lambda: A._app(CTX, A.AppInput(op="unarchive", app_id=5)))
+    assert archives == [True] and seams["verrous"] == [5]
+    monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, manifest=CONFORME))
+    A._app(CTX, A.AppInput(op="unarchive", app_id=5))
+    assert archives == [True, False]
 
 # ── Standard de sécurité, réglage éteint (le défaut) : il avertit, ne refuse pas ──
 

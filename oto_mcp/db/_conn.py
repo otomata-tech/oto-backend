@@ -434,16 +434,19 @@ def _places() -> threading.BoundedSemaphore:
 
 
 @contextmanager
-def _place_hors_pool(*, attendre: bool) -> Iterator[None]:
+def _place_hors_pool(*, attendre: bool, sans_attente: bool = False) -> Iterator[None]:
     """Prend une place de connexion hors pool, la rend en sortie.
 
     `attendre=False` (DDL à chaud, servi à un utilisateur) : on attend au plus le
     délai d'attente du pool, puis `HorsPoolSature` — jamais une attente sans fin dans
-    un chemin servi. `attendre=True` (travail de fond, migration) : on attend son tour."""
+    un chemin servi. `attendre=True` (travail de fond, migration) : on attend son tour.
+    `sans_attente=True` (verrou d'app, `capabilities/apps_verrou`) : une place libre
+    tout de suite, sinon `HorsPoolSature`."""
     places = _places()
     delai = None if attendre else float(
         os.environ.get("OTO_MCP_DB_POOL_TIMEOUT", "5") or "5")
-    if not places.acquire(timeout=delai):
+    pris = places.acquire(blocking=False) if sans_attente else places.acquire(timeout=delai)
+    if not pris:
         raise HorsPoolSature(
             "toutes les connexions hors pool sont occupées (DDL à chaud en cours) : "
             "réessaie dans quelques secondes")

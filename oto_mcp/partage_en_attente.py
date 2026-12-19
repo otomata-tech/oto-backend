@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import logging
 import secrets
+import threading
+import time
 from typing import Optional
 
 from .db import _connect, _hash_token
@@ -124,14 +126,58 @@ def _app_hors_standard(kind: str, rid: str, role: Optional[str]) -> bool:
 
 def retenu(inv: dict) -> bool:
     """Ce partage en attente est-il RETENU (`_app_hors_standard`) ? Alors on le dit à
-    l'émetteur — au journal, avec l'identifiant du partage et de l'app."""
+    l'émetteur — au journal, et par courriel (`prevenir_l_emetteur`)."""
     if not _app_hors_standard(inv.get("resource_kind") or "", str(inv.get("resource_id")),
                               inv.get("resource_role")):
         return False
+    _noter_la_retenue(inv)
+    return True
+
+
+def _noter_la_retenue(inv: dict) -> None:
     logger.warning("partage en attente #%s retenu : l'app %s est hors du standard de "
                    "sécurité exigé ; son émetteur doit la corriger", inv.get("id"),
                    inv.get("resource_id"))
-    return True
+    prevenir_l_emetteur(inv)
+
+
+# Un courriel par partage retenu et par jour, dans un processus : l'invité peut rouvrir
+# le lien plusieurs fois, l'émetteur n'a pas à l'apprendre à chaque fois.
+PREVENU_TOUS_LES_S = 24 * 3600
+_prevenus: dict = {}
+_prevenus_garde = threading.Lock()
+
+
+def prevenir_l_emetteur(inv: dict) -> bool:
+    """Prévient par courriel l'émetteur d'un partage retenu
+    (`email.send_app_share_on_hold_email`), au plus une fois par jour pour ce partage.
+    Best-effort : un échec d'envoi ne change rien au partage."""
+    cle = inv.get("id")
+    maintenant = time.monotonic()
+    with _prevenus_garde:
+        if cle in _prevenus and maintenant - _prevenus[cle] < PREVENU_TOUS_LES_S:
+            return False
+        _prevenus[cle] = maintenant
+        for k in [k for k, t in _prevenus.items() if maintenant - t >= PREVENU_TOUS_LES_S]:
+            del _prevenus[k]
+    emetteur, rid = inv.get("invited_by"), str(inv.get("resource_id"))
+    try:
+        from . import db, email
+        from .capabilities.resources import _lien_d_app
+        to = db.emails_by_subs([emetteur]).get(emetteur) if emetteur else None
+        if not to:
+            return False
+        row = db.apps.get(int(rid)) or {}
+        locale = (db.get_user(emetteur) or {}).get("locale")
+        base, marque = config.front_for(emetteur)
+        lien = _lien_d_app(emetteur, rid) or base or config.dashboard_url()
+        return email.send_app_share_on_hold_email(
+            to, name=row.get("title") or inv.get("resource_name"),
+            invitee=inv.get("email"), app_url=lien, brand=marque, locale=locale)
+    except Exception as e:  # best-effort
+        logger.warning("prévenir l'émetteur du partage en attente #%s a échoué : %s",
+                       cle, type(e).__name__, exc_info=True)
+        return False
 
 
 def honorer(inv: dict, sub: str) -> Optional[dict]:
@@ -148,9 +194,7 @@ def honorer(inv: dict, sub: str) -> Optional[dict]:
                        "%s %s — rien n'est accordé", inv.get("id"), kind, rid)
         return None
     if _app_hors_standard(kind, rid, inv.get("resource_role")):
-        logger.warning("partage en attente #%s gardé en attente : l'app %s est hors du "
-                       "standard de sécurité exigé — rien n'est accordé ni consommé",
-                       inv.get("id"), rid)
+        _noter_la_retenue(inv)          # rien n'est accordé ni consommé
         return None
     # La consommation D'ABORD, dans une transaction tenue ouverte pendant l'accès : de
     # deux porteurs simultanés du même jeton, un seul obtient la ligne (l'autre attend

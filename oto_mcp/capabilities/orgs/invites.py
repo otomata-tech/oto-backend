@@ -492,7 +492,9 @@ def _garde_partage_d_app_retenu(token: str) -> None:
     """Le partage en attente d'une app que l'instance retient (`partage_en_attente.
     retenu`, standard de sécurité exigé et app hors standard) : il reste en attente, et
     l'invité l'apprend par un code à lui, sans détail sur l'app — pas par le 410 d'une
-    invitation morte. Il s'honorera une fois l'app corrigée."""
+    invitation morte. Il s'honorera une fois l'app corrigée. Seule une invitation EN
+    ATTENTE se juge (`get_invitation_by_token` ne rend qu'elle) : consommée, échue ou
+    retirée, elle garde le 410 de l'acceptation."""
     from ... import partage_en_attente
     inv = org_store.get_invitation_by_token(token)
     if inv and inv.get("resource_kind") and partage_en_attente.retenu(inv):

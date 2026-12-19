@@ -94,6 +94,7 @@ def honorer(monkeypatch):
     def _connect():
         raise _Consomme
     monkeypatch.setattr(P, "_connect", _connect)
+    monkeypatch.setattr(P, "prevenir_l_emetteur", lambda inv: True)
     inv = {"id": 1, "resource_kind": "app", "resource_id": "5",
            "resource_role": "contributor", "invited_by": "u1"}
     return P, inv, etat
@@ -105,7 +106,7 @@ def test_exige_un_partage_utiliser_d_une_app_hors_standard_reste_en_attente(hono
     P, inv, etat = honorer
     monkeypatch.setenv(A.ENV_STANDARD_EXIGE, "1")
     assert P.honorer(inv, "u9") is None            # ni consommé, ni accordé
-    assert "gardé en attente" in caplog.text
+    assert "retenu" in caplog.text
     with pytest.raises(_Consomme):                 # Voir : n'expose rien, consommé
         P.honorer({**inv, "resource_role": "viewer"}, "u9")
     etat["manifest"] = CONFORME
@@ -123,23 +124,39 @@ def test_eteint_le_partage_en_attente_s_honore_comme_avant(honorer, monkeypatch)
 # ── Le verrou d'app ──────────────────────────────────────────────────────────
 
 class _Conn:
-    def __init__(self, journal, occupee=False):
-        self.journal, self.occupee = journal, occupee
+    def __init__(self, journal, tenu=True):
+        self.journal, self.tenu = journal, tenu
 
     def execute(self, sql, params=None):
         self.journal.append(sql.split("(")[0].strip())
-        if self.occupee and "pg_advisory_lock" in sql:
-            raise psycopg.errors.LockNotAvailable("lock timeout")
+        tenu = self.tenu
+
+        class _R:
+            def fetchone(self):
+                return {"tenu": tenu}
+        return _R()
 
     def close(self):
         self.journal.append("close")
 
 
-def test_le_verrou_se_prend_une_fois_et_se_rend(monkeypatch):
+@pytest.fixture
+def verrou(monkeypatch):
+    import threading
+
     from oto_mcp.capabilities import apps_verrou as V
+    from oto_mcp.db import _conn
+    places = threading.BoundedSemaphore(2)
+    monkeypatch.setattr(_conn, "_places", lambda: places)
+    monkeypatch.setenv(A.ENV_STANDARD_EXIGE, "1")
+    return V, places
+
+
+def test_le_verrou_se_prend_une_fois_et_se_rend(verrou, monkeypatch):
+    V, places = verrou
     journal: list[str] = []
     monkeypatch.setattr(V, "_connexion", lambda: _Conn(journal))
-    monkeypatch.delenv(A.ENV_STANDARD_EXIGE, raising=False)
+    monkeypatch.delenv(A.ENV_STANDARD_EXIGE)
     with V.tenir(5):
         pass
     assert journal == []                           # éteint : aucune connexion
@@ -147,40 +164,73 @@ def test_le_verrou_se_prend_une_fois_et_se_rend(monkeypatch):
     with V.tenir(5):
         with V.tenir("5"):                         # réentrant : pas d'attente sur soi
             pass
-    assert journal == [f"SET lock_timeout = '{V.ATTENTE}'", "SELECT pg_advisory_lock",
-                       "SELECT pg_advisory_unlock", "close"]
+    assert journal == ["SELECT pg_try_advisory_lock", "SELECT pg_advisory_unlock", "close"]
+    assert places._value == 2 and V._LOCAUX == {}  # place et verrou local rendus
 
 
-def test_au_dela_des_places_du_processus_un_conflit_sans_connexion(monkeypatch):
-    import threading
-
-    from oto_mcp.capabilities import apps_verrou as V
+def test_sans_place_hors_pool_un_conflit_sans_connexion(verrou, monkeypatch):
+    V, places = verrou
     journal: list[str] = []
     monkeypatch.setattr(V, "_connexion", lambda: _Conn(journal))
-    monkeypatch.setattr(V, "_PLACES", threading.BoundedSemaphore(1))
-    monkeypatch.setenv(A.ENV_STANDARD_EXIGE, "1")
-    assert V._PLACES.acquire(blocking=False)       # la seule place, prise ailleurs
+    assert places.acquire(blocking=False) and places.acquire(blocking=False)
     with pytest.raises(AuthzDenied) as e:
         with V.tenir(5):
             pass
     assert (e.value.status, e.value.code) == (409, "conflict") and journal == []
-    V._PLACES.release()
+    places.release()
     with V.tenir(5):
         pass
-    assert journal[-1] == "close"
 
 
-def test_une_app_tenue_trop_longtemps_rend_un_conflit_sans_rien_ecrire(monkeypatch):
-    from oto_mcp.capabilities import apps_verrou as V
+def test_une_connexion_impossible_rend_un_conflit_et_sa_place(verrou, monkeypatch):
+    V, places = verrou
+
+    def _ko():
+        raise psycopg.OperationalError("connection timeout")
+    monkeypatch.setattr(V, "_connexion", _ko)
+    with pytest.raises(AuthzDenied) as e:
+        with V.tenir(5):
+            pass
+    assert e.value.code == "conflict" and places._value == 2
+
+
+def test_tenu_par_un_autre_processus_un_conflit_a_l_echeance(verrou, monkeypatch):
+    V, places = verrou
     journal: list[str] = []
-    monkeypatch.setattr(V, "_connexion", lambda: _Conn(journal, occupee=True))
-    monkeypatch.setenv(A.ENV_STANDARD_EXIGE, "1")
+    monkeypatch.setattr(V, "_connexion", lambda: _Conn(journal, tenu=False))
+    monkeypatch.setattr(V, "ATTENTE_S", 0.35)
     ecrit = []
     with pytest.raises(AuthzDenied) as e:
         with V.tenir(5):
             ecrit.append(1)
-    assert (e.value.status, e.value.code) == (409, "conflict") and ecrit == []
-    assert journal[-1] == "close"
+    assert e.value.code == "conflict" and ecrit == [] and places._value == 2
+    assert journal.count("SELECT pg_try_advisory_lock") >= 2   # réessayé, place rendue
+    assert journal.count("close") == journal.count("SELECT pg_try_advisory_lock")
+
+
+def test_dans_le_processus_la_seconde_requete_attend_sans_place(verrou, monkeypatch):
+    import threading
+    V, places = verrou
+    journal: list[str] = []
+    monkeypatch.setattr(V, "_connexion", lambda: _Conn(journal))
+    monkeypatch.setattr(V, "ATTENTE_S", 0.3)
+    tenue, fin = threading.Event(), threading.Event()
+
+    def tenir():
+        with V.tenir(5):
+            tenue.set()
+            fin.wait(5)
+    t = threading.Thread(target=tenir)
+    t.start()
+    assert tenue.wait(5)
+    with pytest.raises(AuthzDenied):
+        with V.tenir(5):
+            pass
+    assert places._value == 1                      # seule la requête qui tient a une place
+    fin.set()
+    t.join(5)
+    with V.tenir(5):
+        pass
 
 
 def test_l_invite_d_un_partage_retenu_recoit_un_code_a_lui(monkeypatch):
@@ -203,3 +253,37 @@ def test_restreindre_compare_aussi_le_type_des_valeurs():
     assert A._restreint(ancien, {"12": {"n": 1, "m": "x"}})
     for autre in (True, 1.0, "1"):
         assert not A._restreint(ancien, {"12": {"n": autre}}), autre
+
+
+def test_l_emetteur_d_un_partage_retenu_est_prevenu_une_fois_par_jour(monkeypatch):
+    from oto_mcp import config, db, email, partage_en_attente as P
+    from oto_mcp.capabilities import resources
+    monkeypatch.setattr(P, "_prevenus", {})
+    monkeypatch.setattr(db, "emails_by_subs", lambda subs: {"u1": "u1@example.test"})
+    monkeypatch.setattr(db, "get_user", lambda sub: {"locale": "fr"})
+    monkeypatch.setattr(db.apps, "get", lambda i: {"id": i, "title": "T"})
+    monkeypatch.setattr(config, "front_for", lambda sub: ("https://front.test", None))
+    monkeypatch.setattr(resources, "_lien_d_app", lambda sub, rid: "https://front.test/a")
+    envois = []
+    monkeypatch.setattr(email, "send_app_share_on_hold_email",
+                        lambda to, **k: envois.append((to, k)) or True, raising=False)
+    inv = {"id": 7, "resource_id": "5", "invited_by": "u1", "email": "n@example.test"}
+    assert P.prevenir_l_emetteur(inv) and not P.prevenir_l_emetteur(inv)
+    assert P.prevenir_l_emetteur({**inv, "id": 8})
+    (to, k), _ = envois
+    assert to == "u1@example.test" and k["name"] == "T" and k["invitee"] == "n@example.test"
+    P._prevenus[7] -= P.PREVENU_TOUS_LES_S
+    assert P.prevenir_l_emetteur(inv)
+
+
+def test_le_courriel_a_l_emetteur_ne_dit_rien_des_regles_violees(monkeypatch):
+    from oto_mcp import email as E
+    from oto_mcp import email_templates as T
+    envois = []
+    monkeypatch.setattr(E, "_send", lambda to, subject, html, **k:
+                        envois.append(subject + html) or True)
+    for locale in ("fr", "en"):
+        assert T.send_app_share_on_hold_email("x@example.test", name="T",
+                                              invitee="n@example.test",
+                                              app_url="https://u", locale=locale)
+    assert all("n@example.test" in x and "writes_without_roles" not in x for x in envois)

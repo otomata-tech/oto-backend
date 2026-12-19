@@ -591,6 +591,20 @@ def _creer_en_attente(ctx: ResolvedCtx, inp: ResourceInput, rid: str, kind: str,
         role=role, ttl_days=inp.ttl_days, invited_by=ctx.sub, nom=nom)
 
 
+def _standard_du_transfert(inp: ResourceInput, rid: str) -> None:
+    """Transférer une app se juge comme un partage Utiliser vers l'ancien propriétaire
+    (`apps.exiger_le_standard_de_l_app`) : refusé, 400 `app_security_standard`, quand
+    l'instance exige le standard et que l'app ne le respecte pas."""
+    if inp.resource_type != "app":
+        return
+    from . import apps
+    row = db.apps.get(int(rid))
+    if row is not None:
+        apps.exiger_le_standard_de_l_app(
+            row, "op=transfer", "would be transferred: its former owner would use it "
+            "without owning it")
+
+
 def _share_pending(ctx: ResolvedCtx, inp: ResourceInput, rid: str, role: str, perm: str,
                    r: dict) -> dict:
     """Le partage en attente `r` (`_creer_en_attente`) annoncé : le courriel
@@ -861,12 +875,15 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
                 f"Ce transfert vers « {new_owner_label} » te retirera tout contrôle : tu ne "
                 f"pourras plus récupérer cette ressource toi-même (seul un admin Otomata le "
                 f"pourra). Renvoie avec confirm_transfer=true pour confirmer.")
-        try:
-            ownership.transfer(kind, rid, new_owner_type, new_owner_id)
-        except ownership.GroupOutsideResourceOrg as e:
-            raise AuthzDenied(403, "group_outside_resource_org", str(e))
-        except ValueError as e:
-            raise AuthzDenied(409, "transfer_failed", str(e))
+        from . import apps_verrou
+        with apps_verrou.tenir(rid if inp.resource_type == "app" else None):
+            _standard_du_transfert(inp, rid)
+            try:
+                ownership.transfer(kind, rid, new_owner_type, new_owner_id)
+            except ownership.GroupOutsideResourceOrg as e:
+                raise AuthzDenied(403, "group_outside_resource_org", str(e))
+            except ValueError as e:
+                raise AuthzDenied(409, "transfer_failed", str(e))
         out = {"ok": True, "resource_id": rid, "new_owner": new_owner_label}
         if inp.cascade and inp.resource_type == "project":
             out["cascade"] = _cascade_project(ctx.sub, int(rid), "transfer",

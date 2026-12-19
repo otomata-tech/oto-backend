@@ -1419,3 +1419,43 @@ def test_source_draft_true_sans_brouillon_est_refuse(seams):
 def test_source_refus_nomme(seams):
     assert _refus(lambda: A._app(CTX, A.AppInput(op="source", app_id=5, lines=[0]))).code \
         == "invalid_source"
+
+
+@pytest.mark.parametrize("inp", [
+    dict(op="set_role", principal_type="user", principal_id="u2", role="viewer"),
+    dict(op="set_scope", principal_type="user", principal_id="u2", scope={}),
+    dict(op="grant_through_app", principal_type="user", principal_id="u2", role="viewer"),
+    dict(op="act_as", enabled=True, expected_rev="abc")])
+def test_gouverner_l_app_se_juge_avant_son_verrou(seams, exige, monkeypatch, inp):
+    """Qui lit l'app sans la gouverner est refusé sans la tenir."""
+    monkeypatch.setattr(ownership, "can_govern", lambda *a: False)
+    e = _refus(lambda: A._app(CTX, A.AppInput(app_id=5, **inp)))
+    assert (e.status, e.code) == (403, "forbidden") and seams["verrous"] == []
+
+
+def test_le_partage_par_defaut_se_pose_sous_le_verrou_et_rejuge(seams, exige, monkeypatch):
+    seams["defaut"] = "contributor"
+    assert A._app(CTX, A.AppInput(op="create", title="x", manifest=CONFORME))["app"]
+    assert seams["verrous"] == [5] and len(seams["grants"]) == 1
+    # L'app relue sous le verrou ne respecte plus le standard : le partage n'est pas
+    # posé, l'app reste privée et l'avertissement le dit — la création reste faite.
+    clean, _ = M.forme(GOOD)
+    monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, manifest=clean))
+    out = A._app(CTX, A.AppInput(op="create", title="x", manifest=CONFORME))
+    assert out["app"] and len(seams["grants"]) == 1
+    assert out["warnings"][0].startswith("The organization's default sharing was NOT")
+
+
+def test_transferer_une_app_se_juge_sur_le_standard(seams, monkeypatch):
+    from oto_mcp.capabilities import resources as R
+    clean, _ = M.forme(GOOD)
+    monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, manifest=clean))
+    inp = R.ResourceInput(op="transfer", resource_type="app", resource_id="5")
+    R._standard_du_transfert(inp, "5")                  # éteint : rien ne se refuse
+    monkeypatch.setenv(A.ENV_STANDARD_EXIGE, "1")
+    e = _hors_standard(lambda: R._standard_du_transfert(inp, "5"))
+    assert "op=transfer" in e.message
+    monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, manifest=CONFORME))
+    R._standard_du_transfert(inp, "5")
+    R._standard_du_transfert(R.ResourceInput(op="transfer", resource_type="project",
+                                             resource_id="5"), "5")

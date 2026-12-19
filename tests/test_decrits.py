@@ -768,6 +768,65 @@ def test_instantly_move_leads_answers_its_job_projected(prospection, vendeur):
     assert envoi["body"]["limit"] == 25 and len(vendeur.requests) == 1
 
 
+# --- Skipcall: one workspace key (bearer), call lists and their results, writes on the act side ---------------------
+
+_SKIPCALL_LIT = ["get_me", "list_workspaces", "list_workspace_members", "list_users", "list_phone_numbers", "list_tags",
+                 "list_custom_fields", "list_contacts", "get_contact", "list_contact_notes", "get_contacts_bulk_job",
+                 "list_tasks", "list_calls", "get_call", "get_call_transcription", "list_call_summaries",
+                 "search_calls", "list_sequences", "get_sequence", "get_sequence_stats", "list_sequence_contacts",
+                 "get_sequence_bulk_job", "get_activity_overview", "get_team_performance", "get_call_stats",
+                 "get_call_status_distribution", "get_tag_distribution"]
+_SKIPCALL_AGIT = ["create_contact", "update_contact", "upsert_contacts", "add_contact_note", "create_task",
+                  "complete_task", "update_call_note", "create_sequence", "rename_sequence", "add_sequence_contacts",
+                  "add_sequence_contacts_bulk", "remove_sequence_contacts", "remove_sequence_contacts_bulk",
+                  "tag_sequence_contact", "untag_sequence_contact", "archive_sequence", "unarchive_sequence"]
+
+
+@pytest.fixture
+def skipcall(vendeur, monkeypatch):
+    """The real description mounted as the registry inscribes it, the caller's key by `resolve_api_key`."""
+    monkeypatch.setattr(decrits.access, "resolve_api_key", lambda nom, *a, **k: (f"key-of-{nom}", False))
+    yield {t.name: t for t in decrits.monter(FastMCP("skipcall"), "skipcall", descriptions.charger("skipcall"))}
+    connector_verify._REGISTRY.pop("skipcall", None)
+    connector_verify._COUVERTURE.pop("skipcall", None)
+
+
+def test_skipcall_is_inscribed_with_the_customers_key():
+    c = providers.REGISTRY["skipcall"]
+    assert (c.namespaces, c.auth_modes, c.secret_kind, c.keyed, c.decrit) == (
+        ("skipcall",), frozenset({"byo_user", "byo_org"}), "api_key", True, True)
+    assert [f.name for f in c.credential_fields] == ["key"]
+    assert descriptions.refus_de_montage(descriptions.charger("skipcall")) == []
+    assert "skipcall" not in providers.DEFAULT_ACTIVE_CONNECTORS
+
+
+def test_skipcall_writes_are_on_the_act_side_and_leaving_a_sequence_destroys(skipcall):
+    """Contacts, notes, tasks and sequences are written by `skipcall_act`; taking contacts out of a sequence drops
+    their result tags there and archiving one takes it off the reps' lists (`destroy`). Nothing dials or texts: a rep runs the sequence in Skipcall."""
+    assert set(skipcall) == {"skipcall", "skipcall_act"}
+    assert skipcall["skipcall"].parameters["properties"]["op"]["enum"] == _SKIPCALL_LIT
+    assert skipcall["skipcall_act"].parameters["properties"]["op"]["enum"] == _SKIPCALL_AGIT
+    assert (skipcall["skipcall"].annotations, skipcall["skipcall_act"].annotations) == (LECTURE, ACTE)
+    assert effets.EFFETS["skipcall_act"] == descriptions.effets(descriptions.charger("skipcall"))["skipcall_act"]
+    assert effets.EFFETS["skipcall_act"]["detruire"] == ("remove_sequence_contacts remove_sequence_contacts_bulk "
+                                                         "archive_sequence")
+
+
+def test_skipcall_reads_a_sequences_calls_with_the_bearer_key(skipcall, vendeur):
+    """skipcall 1.0.0: the calls of a sequence, their page in `data`, the key as a bearer token, lists by commas."""
+    vendeur.answers.append((200, {"data": [{"id": "c-1", "status": "CONNECTED"}], "total": 1, "page": 1,
+                                  "limit": 50, "totalPages": 1}))
+    rendu = _appel(skipcall["skipcall"], op="list_calls", sequence_id="9b2d4f6a-1c3e-4a5b-8d7f-0e1a2b3c4d5e",
+                   tag_ids=["2c1d0e9f-8a7b-4c6d-9e5f-4a3b2c1d0e9f", "16fd2706-8baf-433b-82eb-8c7fada847da"], limit=50)
+    assert "c-1" in json.dumps(rendu)
+    envoi = essai.envoyee(vendeur.requests[0])
+    assert (envoi["method"], envoi["url"]) == ("GET", "https://api-public.skipcall.app/v1/calls")
+    assert dict(envoi["query"]) == {"sequenceId": "9b2d4f6a-1c3e-4a5b-8d7f-0e1a2b3c4d5e",
+                                    "tagIds": "2c1d0e9f-8a7b-4c6d-9e5f-4a3b2c1d0e9f,16fd2706-8baf-433b-82eb-8c7fada847da",
+                                    "limit": "50"}
+    assert envoi["headers"]["authorization"] == "Bearer key-of-skipcall"
+
+
 # --- Metricool: one user token, the planner on the act side, closed until opened ------------------------------------
 
 _METRICOOL_LIT = ["get_account", "list_brands", "list_scheduled_posts", "get_scheduled_post", "prepare_media",
@@ -1404,7 +1463,8 @@ def test_a_setting_is_checked_when_it_is_written(monkeypatch):
 #: 09/12/2026. A setting added to one of them (a bump of the library) would move its key under the description's
 #: field name, in a `fields` record (`descriptions.champ_du_coffre`): every key already set would no longer be read,
 #: silently. One leaves this list only with the takeover of its rows written; a new one keyed enters it.
-_A_CLE_BRUTE = frozenset({"alma", "demodesk", "heyreach", "instantly", "metricool", "pharow", "seranking"})
+_A_CLE_BRUTE = frozenset({"alma", "demodesk", "heyreach", "instantly", "metricool", "pharow", "seranking",
+                          "skipcall"})
 
 
 def _cles_brutes_qui_changent_de_forme() -> list[str]:

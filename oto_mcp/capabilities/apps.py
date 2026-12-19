@@ -853,6 +853,40 @@ _SOUS_VERROU = frozenset({"update", "patch", "restore", "publish", "unarchive", 
                           "set_scope", "grant_through_app"}) | _GESTES_D_ARBRE
 
 
+# Les gestes réservés à qui GOUVERNE l'app, et leur refus (les mêmes que leurs gardes).
+_GOUVERNER = {
+    **{op: "Only who manages this app chooses its people's roles."
+       for op in ("set_role", "set_scope", "grant_through_app")},
+    "act_as": "Only who manages this app (its owner, a manager) lends their access to it.",
+}
+
+
+def _partage_par_defaut_a_la_naissance(row: dict, org_id: int, role: str,
+                                       extra: dict) -> dict:
+    """Le partage par défaut de l'org sur une app qui vient de naître, posé sous le
+    verrou de l'app et REJUGÉ sur l'app relue (`apps_verrou`) s'il l'expose. Refusé, il
+    n'est pas posé : l'app reste privée, et l'avertissement le dit — jamais un refus
+    après une création déjà écrite, qu'un agent rejouerait en doublon."""
+    from . import apps_verrou
+    with apps_verrou.tenir(row["id"]):
+        if role in ROLES_QUI_ECRIVENT_PAR_L_APP:
+            try:
+                exiger_le_standard_de_l_app(
+                    db.apps.get(int(row["id"])) or row, "op=create",
+                    "will be shared as Use with its organization at creation (default "
+                    "sharing)")
+            except AuthzDenied as e:
+                if e.code != "app_security_standard":
+                    raise
+                avis = ("The organization's default sharing was NOT applied: this app "
+                        "stays private until it meets the app security standard. "
+                        + e.message)
+                return {**extra, "warnings": [avis, *(extra.get("warnings") or [])]}
+        ownership.grant(APP_RTYPE, str(row["id"]), "org", str(org_id), role=role,
+                        granted_by=db.MARQUE_PARTAGE_PAR_DEFAUT)
+    return extra
+
+
 def _sous_verrou(inp: AppInput) -> bool:
     return inp.op in _SOUS_VERROU or (inp.op == "act_as" and inp.enabled is True)
 
@@ -941,8 +975,7 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
                              thumbnail=_thumbnail(inp.thumbnail), by=sub,
                              project_id=inp.project_id)
         if role:
-            ownership.grant(APP_RTYPE, str(row["id"]), "org", str(ctx.org_id), role=role,
-                            granted_by=db.MARQUE_PARTAGE_PAR_DEFAUT)
+            extra = _partage_par_defaut_a_la_naissance(row, int(ctx.org_id), role, extra)
         return {"app": _view(sub, row), **extra}
 
     if inp.op == "act_as" and inp.enabled is False and inp.app_id is not None:
@@ -972,6 +1005,10 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
     org_suspension.exiger(org_de_l_app(row))
     if not _sous_verrou(inp):
         return _app_sur_la_ligne(ctx, inp, row)
+    # Gouverner l'app se juge AVANT le verrou : qui ne la gouverne pas ne la tient pas.
+    if inp.op in _GOUVERNER:
+        _require(ownership.can_govern(sub, APP_RTYPE, str(row["id"])), "forbidden",
+                 _GOUVERNER[inp.op], 403)
     # Le verrou se prend APRÈS le contrôle d'accès (`_app_or_404`), et l'app se RELIT
     # sous lui : le jugement porte sur un état qu'aucun geste concurrent ne change plus.
     from . import apps_verrou

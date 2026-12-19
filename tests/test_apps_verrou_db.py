@@ -1,6 +1,7 @@
-"""Le verrou d'app (`capabilities/apps_verrou.py`) sur une vraie base : deux connexions
-sur la même app, la seconde rend 409 `conflict` au délai ; le verrou se rend à la sortie
-du bloc, et à la fermeture d'une connexion qui ne l'a pas relâché."""
+"""Le verrou d'app (`capabilities/apps_verrou.py`) sur une vraie base : une autre
+connexion tient la clé de l'app (un autre processus), la prise rend 409 `conflict` à
+l'échéance ; la fermeture de cette connexion rend le verrou. Dans un même processus,
+la seconde requête attend sur le verrou local, puis prend la clé une fois rendue."""
 from __future__ import annotations
 
 import random
@@ -10,38 +11,81 @@ import time
 import pytest
 
 
-def test_la_seconde_prise_rend_un_conflit_au_delai_et_la_fermeture_rend_le_verrou(
-        live, monkeypatch):
+@pytest.fixture
+def exige(live, monkeypatch):
     from oto_mcp.capabilities import apps as A
+    monkeypatch.setenv(A.ENV_STANDARD_EXIGE, "1")
+    return random.randint(10**8, 2 * 10**8)
+
+
+def test_une_autre_connexion_tient_l_app_conflit_a_l_echeance_puis_fermeture(exige):
     from oto_mcp.capabilities import apps_verrou as V
     from oto_mcp.capabilities._types import AuthzDenied
-    monkeypatch.setenv(A.ENV_STANDARD_EXIGE, "1")
-    app_id = random.randint(10**8, 2 * 10**8)
-    tenue, fin = threading.Event(), threading.Event()
-
-    def tenir():
-        with V.tenir(app_id):
-            tenue.set()
-            fin.wait(30)
-
-    t = threading.Thread(target=tenir)
-    t.start()
+    app_id = exige
+    autre = V._connexion()
+    autre.execute("SELECT pg_advisory_lock(%s, %s)", (V._FAMILLE, app_id))
     try:
-        assert tenue.wait(15)
         debut = time.monotonic()
         with pytest.raises(AuthzDenied) as e:
             with V.tenir(app_id):
                 pass
         attendu = time.monotonic() - debut
         assert (e.value.status, e.value.code) == (409, "conflict")
-        assert 2.0 <= attendu < 15, attendu
+        assert V.ATTENTE_S - 0.5 <= attendu < V.ATTENTE_S + 5, attendu
     finally:
-        fin.set()
-        t.join(15)
-    with V.tenir(app_id):           # rendu à la sortie du bloc
-        pass
-    conn = V._connexion()           # une connexion qui le prend et ferme sans le rendre
-    conn.execute("SELECT pg_advisory_lock(%s, %s)", (V._FAMILLE, app_id))
-    conn.close()
+        autre.close()                  # ferme sans relâcher : la base rend le verrou
     with V.tenir(app_id):
         pass
+
+
+def test_dans_le_processus_la_seconde_requete_passe_apres_la_premiere(exige):
+    from oto_mcp.capabilities import apps_verrou as V
+    app_id = exige
+    ordre: list[str] = []
+    tenue = threading.Event()
+
+    def premiere():
+        with V.tenir(app_id):
+            tenue.set()
+            time.sleep(0.5)
+            ordre.append("premiere")
+
+    t = threading.Thread(target=premiere)
+    t.start()
+    assert tenue.wait(10)
+    with V.tenir(app_id):
+        ordre.append("seconde")
+    t.join(10)
+    assert ordre == ["premiere", "seconde"]
+
+
+def test_le_verrou_de_transaction_du_passage_et_celui_d_un_geste_s_excluent(exige,
+                                                                             monkeypatch):
+    """`apps-lecteurs-actifs --appliquer` tient l'app par un verrou de TRANSACTION
+    (`_tenir_les_apps`) sous la même clé que le verrou de SESSION d'un geste : l'un
+    tenu, l'autre attend ; la fin de la transaction rend la clé."""
+    import psycopg
+
+    from oto_mcp import apps_lecteurs_actifs as L
+    from oto_mcp import db
+    from oto_mcp.capabilities import apps_verrou as V
+    from oto_mcp.capabilities._types import AuthzDenied
+    app_id = exige
+    monkeypatch.setattr(V, "ATTENTE_S", 0.5)
+    # Le passage tient l'app : le geste rend 409 à l'échéance.
+    with db._connect() as conn:
+        with conn.transaction():
+            L._tenir_les_apps(conn, {app_id})
+            with pytest.raises(AuthzDenied) as e:
+                with V.tenir(app_id):
+                    pass
+            assert e.value.code == "conflict"
+    with V.tenir(app_id):                 # transaction finie : la clé est rendue
+        pass
+    # Le geste tient l'app : le passage attend (borné ici, pour le constater).
+    with V.tenir(app_id):
+        with db._connect() as conn:
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                with conn.transaction():
+                    conn.execute("SET LOCAL lock_timeout = '300ms'")
+                    L._tenir_les_apps(conn, {app_id})

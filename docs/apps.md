@@ -433,11 +433,19 @@ ce qui suit refuse. L'allumer sur une instance se décide après le comptage des
 exposées hors standard (`oto-mcp maintenance apps-standard`, lecture seule,
 `docs/commands.md`) : celles-là cessent de s'écrire au premier geste.
 
-**Allumé, trois gestes de plus** :
+**Allumé, cinq gestes de plus** :
 - un partage Utiliser EN ATTENTE d'une app hors standard en ligne n'est pas honoré
   (`partage_en_attente.retenu`) : ni consommé ni accordé, il reste en attente
   (journalisé avec l'identifiant du partage et de l'app) et s'honore une fois l'app
-  corrigée. L'invité qui l'accepte reçoit 409 `app_pending_security_fix`, sans détail ;
+  corrigée. L'invité qui l'accepte reçoit 409 `app_pending_security_fix`, sans détail
+  (une invitation consommée, échue ou retirée garde son 410) ; l'émetteur est prévenu
+  par courriel (`send_app_share_on_hold_email`, au plus un par jour et par partage dans
+  un processus) ;
+- `oto_resource op=transfer` d'une app se juge comme un partage Utiliser à l'ancien
+  propriétaire : app hors standard, 400 `app_security_standard` ;
+- le partage par défaut de l'org à la naissance se pose sous le verrou de l'app, rejugé
+  sur l'app relue : refusé, il n'est pas posé, l'app reste privée et un avertissement
+  le dit (la création, déjà faite, n'est pas refusée après coup) ;
 - `apps-lecteurs-actifs --appliquer` tient chaque app de sa sélection (verrou de
   transaction sur la clé du verrou des gestes), la rejuge, et ÉCARTE les partages des
   apps hors standard en ligne (rapportés, jamais promus en Utiliser) ;
@@ -445,11 +453,17 @@ exposées hors standard (`oto-mcp maintenance apps-standard`, lecture seule,
   (`apps_verrou`), pris APRÈS le contrôle d'accès, l'app relue sous le verrou :
   `oto_resource op=share` d'une app (le courriel d'un partage en attente part après),
   `update`, `patch`, `restore`, `publish`, `unarchive`, `act_as enabled=true`,
-  `set_role`, `set_scope`, `grant_through_app` et les gestes sur les fichiers. Pas les
-  retraits (`archive`, `act_as enabled=false`, `revoke_through_app`), ni `file` /
-  `unfile`, ni les brouillons. Verrou consultatif de session sur une connexion hors
-  pool, au plus 4 par processus (au-delà, 409 `conflict` tout de suite), attente bornée
-  à 3 s (au-delà, 409 `conflict`) : rien n'est écrit, le geste se rejoue. Sans lui, un
+  `set_role`, `set_scope`, `grant_through_app`, `transfer` et les gestes sur les
+  fichiers ; `set_role`, `set_scope`, `grant_through_app` et `act_as` exigent de
+  gouverner l'app AVANT le verrou. Pas les retraits (`archive`, `act_as enabled=false`,
+  `revoke_through_app`), ni `file` / `unfile`, ni les brouillons. Deux étages : un
+  verrou par app dans le processus, attendu au plus 3 s sans connexion ; puis le verrou
+  consultatif de session (`pg_try_advisory_lock`) sur une connexion hors pool, qui prend
+  une place du plafond hors pool du processus (`db._conn._place_hors_pool`, partagé avec
+  le DDL à chaud, `OTO_MCP_DB_HORS_POOL_MAX`) — seule la requête qui tient le verrou en
+  occupe une. Place prise, connexion impossible (`connect_timeout`), ou verrou tenu
+  ailleurs au-delà des 3 s : 409 `conflict`, journalisé « verrou refusé » avec sa
+  raison ; rien n'est écrit, le geste se rejoue. Sans lui, un
   partage Utiliser et une écriture hors standard simultanés se jugeraient chacun sur
   l'état d'avant l'autre.
 

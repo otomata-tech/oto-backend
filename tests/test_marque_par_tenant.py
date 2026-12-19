@@ -168,6 +168,8 @@ _GABARITS = {
         brand="acme"),
     "send_app_edited_email": lambda T: T.send_app_edited_email(
         "x@y.test", name="n", editor="e@y.test", app_url="https://u", brand="acme"),
+    "send_app_share_on_hold_email": lambda T: T.send_app_share_on_hold_email(
+        "x@y.test", name="n", invitee="i@y.test", app_url="https://u", brand="acme"),
 }
 
 

@@ -272,6 +272,46 @@ def send_app_edited_email(to: str, *, name: str | None, editor: str | None,
         mention=_charte.mention_transactionnelle(m, locale), locale=locale))
 
 
+def send_app_share_on_hold_email(to: str, *, name: str | None, invitee: str | None,
+                                 app_url: str, brand: str | None = None,
+                                 locale: str | None = None) -> bool:
+    """Email à l'ÉMETTEUR d'un partage Utiliser d'une app que l'instance garde en attente
+    (`partage_en_attente.retenu` : standard de sécurité exigé, app hors standard) :
+    l'invité a ouvert le lien, rien ne lui est encore donné. Best-effort. Voix funnel
+    dans les deux langues : vouvoiement/« you » + minuscules."""
+    m = _charte.marque(brand)
+    locale = locale or m.langue or None
+    if locale == "en":
+        titre = f"the app “{name}”" if name else "an app"
+        qui = _email._esc(invitee) if invitee else "the person you invited"
+        subject = (f"{name} — share on hold on {m.nom}" if name
+                   else f"an app share on hold on {m.nom}")
+        apercu = "a share of your app is on hold"
+        contenu = (f'<p style="{_charte.PARA}">{qui} opened the link to '
+                   f'<strong>{_email._esc(titre)}</strong> you shared on '
+                   f'{_email._esc(m.nom)}. the share stays on hold: the app does not yet '
+                   f'meet the app security rules of {_email._esc(m.nom)}.</p>'
+                   f'<p style="{_charte.PARA}">once the app is fixed, access is given '
+                   f'the next time the link is opened.</p>'
+                   + _email._bouton(app_url, f"open the app in {m.nom}", brand))
+    else:
+        titre = f"l’app « {name} »" if name else "une app"
+        qui = _email._esc(invitee) if invitee else "la personne invitée"
+        subject = (f"{name} — partage en attente sur {m.nom}" if name
+                   else f"un partage d’app en attente sur {m.nom}")
+        apercu = "un partage de votre app est en attente"
+        contenu = (f'<p style="{_charte.PARA}">{qui} a ouvert le lien vers '
+                   f'<strong>{_email._esc(titre)}</strong> que vous avez partagée sur '
+                   f'{_email._esc(m.nom)}. ce partage reste en attente : l’app ne respecte '
+                   f'pas encore les règles de sécurité des apps de {_email._esc(m.nom)}.</p>'
+                   f'<p style="{_charte.PARA}">une fois l’app corrigée, l’accès est donné '
+                   f'à la prochaine ouverture du lien.</p>'
+                   + _email._bouton(app_url, f"ouvrir l’app dans {m.nom}", brand))
+    return _envoyer(m, to, subject, _charte.page(
+        m, contenu, preheader=apercu,
+        mention=_charte.mention_transactionnelle(m, locale), locale=locale))
+
+
 # Ce qu'un état d'arbitrage DIT à celui qui a signalé — pas le mot interne, dans
 # les deux langues. « declined » se traduit « non retenu »/« not pursued » et
 # jamais « refusé »/« rejected » : le rapporteur a rendu service en signalant,

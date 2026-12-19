@@ -93,9 +93,10 @@ def field_value_sql(key: str) -> str:
     une clé hors couches est une donnée `json` métier : il rend son texte. Seul un
     objet fait de couches connues, et d'elles seules, vaut NULL — comme en Python.
 
-    ⚠️ **L'index d'unicité de clé métier passe par ici** depuis oto#223
-    (`bkey_index_expr`) : son texte est donc celui de cette règle, au caractère près,
-    et le changer oblige à reconstruire les index `ds_bkey_<ns>` par une migration.
+    ⚠️ **La clé métier passe par ici** depuis oto#223 (`bkey_index_expr`, et la fonction
+    `datastore_cle_metier_v1` tirée du même gabarit, `db/cle_metier.py`) : la colonne
+    `bkey` STOCKE cette règle, et la changer oblige à une fonction `_v2` et à une
+    révision qui recalcule `bkey`.
     Le littéral échappé reste aussi la forme des contrôles de schéma, qui composent
     leur requête autour.
     """
@@ -377,24 +378,19 @@ def field_read_sql(field: str) -> tuple:
 
 
 def bkey_index_expr(key: str) -> str:
-    """Expression de la clé métier : celle de l'index d'unicité, du lookup, des groupes
-    de doublons et de leur fusion — tous la prennent ici (oto#223).
+    """Expression de la clé métier sur `data`, pour une clé passée EN LITTÉRAL : celle du
+    lookup d'une clé non déclarée, des groupes de doublons et de leur fusion — tous la
+    prennent ici (oto#223).
 
     **C'est la règle de lecture, `field_value_sql`, et rien d'autre.** La valeur qui
     fait foi pour la clé est celle que SERT la lecture : une case faite de couches
-    seules, ou `{"valeur": null, …}`, ne sert aucune valeur, donc n'entre pas dans
-    l'index (partiel sur `IS NOT NULL`) et ne fait doublon avec rien ; `"123"` et
-    `{"valeur": "123", "comment": "c"}` servent la même valeur, donc sont la même clé
-    pour les quatre chemins. Jusqu'à oto#223, l'index comparait le texte V1
-    (`COALESCE(data->'k'->>'valeur', data->>'k')`) et les doublons le texte brut
-    `data->>'k'` : trois règles pour une clé.
+    seules, ou `{"valeur": null, …}`, ne sert aucune valeur, donc n'a pas de `bkey` et
+    ne fait doublon avec rien ; `"123"` et `{"valeur": "123", "comment": "c"}` servent
+    la même valeur, donc sont la même clé.
 
-    ⚠️ **Le texte est celui d'index d'EXPRESSION déjà construits en base**, partagée
-    entre préprod et prod, et le lookup ne sert l'index qu'à expression identique. Il
-    dépend de `LAYER_KEYS` (via la règle) : changer la règle ou le vocabulaire des
-    couches change ce texte, et chaque lookup partirait en parcours séquentiel sans
-    une erreur. Un tel changement exige une migration qui reconstruit les
-    `ds_bkey_<ns>` (modèle : `0029_cle_metier_valeur_servie`). Le banc
-    `test_cle_metier_index_223.py` fige la définition enregistrée par PostgreSQL et
-    le plan du vrai lookup."""
+    ⚠️ **La clé DÉCLARÉE est stockée** (`datastore_rows.bkey`, `db/cle_metier.py`), par
+    la fonction SQL `datastore_cle_metier_v1`, rendue du MÊME gabarit avec la clé en
+    paramètre. Le banc `test_cle_metier_colonne.py` vérifie, ligne à ligne, que les deux
+    rendent la même valeur. Changer la règle ou le vocabulaire des couches change ce
+    texte : il faut alors une fonction `_v2` et une révision qui recalcule `bkey`."""
     return field_value_sql(key)

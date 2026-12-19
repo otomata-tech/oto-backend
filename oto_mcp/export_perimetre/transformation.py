@@ -14,7 +14,8 @@ Ce qu'elle change, et rien d'autre :
   ni les suspensions qu'elle a posées sur ses orgs (`orgs.suspended_tenant_id`) ;
 - **les colonnes dérivées** (`DERIVEES`) partent VIDES : le vecteur de classement
   `search_vec` de chaque source classée (#318) et le texte des valeurs servies
-  (`datastore_rows.valeurs_texte`/`valeurs_vec`). Ils recopient le contenu — subs et
+  (`datastore_rows.valeurs_texte`/`valeurs_vec`), et la clé métier matérialisée
+  (`datastore_rows.bkey`, recalculée par l'import). Ils recopient le contenu — subs et
   URL compris — en un seul vecteur ou texte, que les deux règles ci-dessus ne savent pas
   réécrire. La cible les recalcule sur le contenu réécrit ; d'ici là, une ligne se
   trouve et se classe par le calcul (`COALESCE`, ancien prédicat), aucune n'est perdue ;
@@ -28,7 +29,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..db import lectures_sensibles, search, valeurs_servies
+from ..db import cle_metier, lectures_sensibles, search, valeurs_servies
 from .decouverte import Schema
 
 #: Les colonnes DÉRIVÉES du contenu d'une ligne, par table : une copie de ses valeurs,
@@ -40,6 +41,11 @@ DERIVEES: dict[str, tuple[str, ...]] = {t: (search.RANK_VECTOR_COLUMN,)
                                         for t in search.RANKED_SOURCES}
 DERIVEES[valeurs_servies.TABLE] = (*DERIVEES.get(valeurs_servies.TABLE, ()),
                                    *valeurs_servies.COLONNES)
+# La clé métier matérialisée (`db/cle_metier.py`) : le texte de la valeur de la clé, que
+# la règle des comptes réécrit dans `data` mais pas dans cette copie. Vide à l'arrivée,
+# l'import la recalcule sur le contenu réécrit, dans sa transaction
+# (`importation.importer`, `cle_metier.SQL_RECALCUL`) : jamais une ligne à clé sans elle.
+DERIVEES[cle_metier.TABLE] = (*DERIVEES.get(cle_metier.TABLE, ()), cle_metier.COLONNE)
 # La transaction qui a écrit une lecture sensible (`db/lectures_sensibles`, le curseur sans
 # perte de sa route de service) : un identifiant de transaction n'a de sens que dans le
 # cluster qui l'a émis — rapporté tel quel, il pourrait être au-delà de l'horizon de la

@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 from typing import Literal, Optional
 
+import psycopg
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import providers, tool_registry
@@ -284,19 +285,23 @@ def target_schema_for(slot_name: str, links: list) -> Optional[dict]:
     return None
 
 
+_CLE_EN_DOUBLON = ("schéma cible non provisionné : la clé `{key}` a des doublons dans les "
+                   "rows existantes — résorbe-les puis pose le schéma via data_set_schema.")
+
+
 def provision_tableau_schema(ns_id: int, target: dict, *, project_id: int) -> dict:
     """Applique le schéma CIBLE d'un slot au namespace bindé (ADR 0035 × 0046) :
     - namespace SANS schéma → **provisionné** (le tableau naît avec le contrat —
-      la clé métier déclarée pose aussi son index UNIQUE, sauf données déjà en
-      doublon : on ne strictifie jamais des données sales en silence) ;
+      la clé métier déclarée devient unique (`bkey`, `db/cle_metier.py`), sauf
+      données déjà en doublon : on ne strictifie jamais des données sales en silence) ;
     - schéma déjà IDENTIQUE → no-op (`conform`) ;
     - schéma DIFFÉRENT → on ne touche à rien, warning non bloquant (`mismatch`) —
       écraser un schéma posé serait une perte silencieuse.
     Renvoie {status: provisioned|conform|mismatch|dirty_key|out_of_scope, warning?}.
 
     ⚠️ **Le tableau doit être dans la portée du projet** (`db.refs_dans_la_portee`) —
-    vérifié ICI, pas laissé à l'appelant : ce geste ÉCRIT un schéma et pose un index
-    sur un tableau désigné par son seul numéro. Hors portée, rien n'est lu ni écrit, et
+    vérifié ICI, pas laissé à l'appelant : ce geste ÉCRIT un schéma et rend sa clé
+    unique sur un tableau désigné par son seul numéro. Hors portée, rien n'est lu ni écrit, et
     la réponse ne dit pas si le tableau existe."""
     from . import db
     if int(ns_id) not in db.refs_dans_la_portee(int(project_id), "tableau", [ns_id]):
@@ -314,16 +319,11 @@ def provision_tableau_schema(ns_id: int, target: dict, *, project_id: int) -> di
     key = target.get("key")
     key = key if isinstance(key, str) and key else None
     if key and db.datastore_key_dup_groups(int(ns_id), key):
-        return {"status": "dirty_key",
-                "warning": (f"schéma cible non provisionné : la clé `{key}` a des "
-                            "doublons dans les rows existantes — résorbe-les puis "
-                            "pose le schéma via data_set_schema.")}
-    db.set_datastore_schema(int(ns_id), target)
-    if key:
-        try:
-            db.datastore_ensure_key_index(int(ns_id), key)
-        except db.KeyIndexUnavailable as e:
-            # Même parti que `set_schema` : le schéma EST provisionné, seule la
-            # contrainte anti-course manque, et la maintenance la repose.
-            return {"status": "provisioned", "warning": str(e)}
+        return {"status": "dirty_key", "warning": _CLE_EN_DOUBLON.format(key=key)}
+    try:
+        # La clé posée recalcule `bkey` dans la même transaction (`db/cle_metier.py`) :
+        # un doublon écrit depuis le contrôle ci-dessus la fait échouer, rien n'est écrit.
+        db.set_datastore_schema(int(ns_id), target)
+    except psycopg.errors.UniqueViolation:
+        return {"status": "dirty_key", "warning": _CLE_EN_DOUBLON.format(key=key)}
     return {"status": "provisioned"}

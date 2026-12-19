@@ -54,6 +54,8 @@ tests = [
   "tests/test_lot1_sql_hors_boucle.py",
   "tests/test_capacites_hors_boucle.py",
   "tests/test_db_surface_frozen.py",
+  # Le DDL ne vit que dans les migrations et les foyers déclarés (rôle applicatif).
+  "tests/test_ddl_hors_du_service.py",
   "tests/test_schema_assembly_frozen.py",
   "tests/test_access_surface_frozen.py",
   "tests/test_reglement_appel.py",
@@ -494,6 +496,7 @@ sources = [
   "oto_mcp/capabilities/datastore/**",
   "oto_mcp/db/datastore*.py",
   "oto_mcp/db/valeurs_servies.py",
+  "oto_mcp/db/cle_metier.py",
   "oto_mcp/db/schema/datastore.py",
   "oto_mcp/db/row*.py",
   "oto_mcp/tools/datastore*.py",
@@ -504,6 +507,7 @@ tests = [
   "tests/**/test_datastore*.py",
   "tests/**/test_claim*.py",
   "tests/**/test_row*.py",
+  "tests/test_migration_20261219_cle_metier.py",
 ]
 
 [[volet]]

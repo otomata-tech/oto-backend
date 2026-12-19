@@ -14,7 +14,9 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                           de OTO_JOURNAL_REVISIONS_RETENTION_DAYS (90 j),
                                           sauf l'import d'une ligne vivante (oto#273)
     oto-mcp maintenance blocks        re-projection du corps des nœuds en blocs
-    oto-mcp maintenance key-indexes   index d'unicité de clé métier par namespace
+    oto-mcp maintenance key-indexes   vérification EN LECTURE SEULE de la clé métier
+                                          matérialisée (index unique valide, aucun
+                                          `ds_bkey_*` survivant, aucune `bkey` fausse)
     oto-mcp maintenance instagram-tokens  renouvellement des autorisations
                                           Instagram avant leur terme
     oto-mcp maintenance unipile-fin-de-droit  préavis puis suppression chez unipile
@@ -121,7 +123,10 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                             Logto, sans jamais fermer de session —
                                             À BLANC par défaut — PAS un travail : voir
                                             plus bas
-    oto-mcp maintenance key-index-rebuild   (#421 — voir plus bas, PAS dans `all`)
+    oto-mcp maintenance cles-en-doublon     fusionne les lignes d'un même tableau qui
+                                            portent la même clé métier (la révision de
+                                            `bkey` les refuse) — À BLANC par défaut,
+                                            `--apply` pour écrire, PAS dans `all`
     oto-mcp maintenance journal-tokens      purge rétroactive des jetons écrits en
                                             clair dans le journal (#558) — À BLANC
                                             par défaut, `--apply` pour écrire
@@ -257,63 +262,59 @@ def blocks(*, dry_run: bool = False) -> dict:
 
 
 def key_indexes(*, dry_run: bool = False) -> dict:
-    """Pose l'index UNIQUE de clé métier des namespaces qui en déclarent une (#109 ch.3).
+    """VÉRIFIE la clé métier matérialisée, en lecture seule (`db/cle_metier.py`).
 
-    Sorti du boot parce que son coût est le NOMBRE DE NAMESPACES, pas leur contenu, et
-    que ce nombre ne fait que croître : 204 namespaces à clé le 2026-08-28, un
-    aller-retour chacun pour vérifier que l'index est là — 644 ms mesurées, payées
-    trois fois par boot (`init_db` était appelé trois fois), pour zéro index manquant.
+    Ce travail posait l'index `ds_bkey_<ns>` des tableaux à clé qui en manquaient, et
+    fusionnait leurs doublons au passage : du DDL et des suppressions, chaque jour, sous
+    le compte du service. La clé vit désormais dans `datastore_rows.bkey`, sous UN index
+    unique posé par révision : plus rien à poser. Il reste à VOIR, chaque jour :
 
-    Fail-open PAR namespace : un tableau récalcitrant est journalisé et n'empêche ni
-    les autres, ni le reste de la maintenance. Son chemin d'écriture reste
-    l'applicatif historique tant que son index n'est pas posé.
-    """
+    - l'index `uq_datastore_rows_bkey` posé et valide ;
+    - aucun `ds_bkey_*` survivant (l'ancien code, servi pendant une bascule, en reposait
+      un à chaque pose de clé ; il impose son unicité à une clé qui peut changer) — le
+      retrait est `DROP INDEX CONCURRENTLY <nom>`, sous le propriétaire ;
+    - aucune ligne dont la `bkey` n'est pas celle que la règle rend.
+
+    Un écart se JOURNALISE en erreur, nommé ; rien n'est corrigé ici. `dry_run` ne change
+    rien : ce travail n'écrit jamais."""
+    from .db import cle_metier
+    from .db._conn import _connect
+    with _connect() as conn:
+        out = cle_metier.verifier(conn)
+    if not out["ok"]:
+        logger.error("clé métier : écart — index %s, anciens index %s, lignes fausses %s",
+                     out["index"], out["anciens_index"], out["ecarts"])
+    return out
+
+
+def cles_en_doublon(*, dry_run: bool = True) -> dict:
+    """Fusionne les lignes d'un même tableau qui portent la même clé métier DÉCLARÉE.
+
+    Le remède que nomme la révision de `bkey` quand elle refuse (`DoublonsDeCle`) : un
+    tableau dont la clé n'avait pas son `ds_bkey_<ns>` a pu recevoir des doublons, et
+    l'index unique ne se construit pas par-dessus. La fusion est celle que faisait la
+    maintenance quotidienne avant elle (`datastore_merge_key_duplicates`) : les données
+    se fusionnent dans la ligne la plus ancienne, les autres sont SUPPRIMÉES. C'est un
+    acte : à blanc par défaut (la liste des tableaux et des clés en doublon), `--apply`
+    pour écrire. Une fois l'index posé, aucun doublon ne naît plus."""
     from . import geste
     from .db import datastore as ds
-    targets = ds.datastores_with_key()
-    manquants = [ns for ns in targets if not ds.datastore_has_key_index(ns["id"])]
+    tableaux = []
+    for ns in ds.datastores_with_key():
+        groupes = ds.datastore_key_dup_groups(ns["id"], ns["key"])
+        if groupes:
+            tableaux.append({"ns_id": int(ns["id"]), "cle": ns["key"], "groupes": groupes})
     if dry_run:
-        return {"namespaces": len(targets), "missing": len(manquants)}
-    poses, resorbes, echecs = 0, 0, 0
-    for ns in manquants:
-        try:
-            # Travail de fond : `system` / `service:maintenance` au journal (oto#273).
-            with geste.interne("maintenance"):
-                removed = ds.datastore_merge_key_duplicates(ns["id"], ns["key"])
-            # `bornee=False` : travail de FOND. Les bornes du DDL à chaud existent
-            # pour qu'un appel de requête n'attende pas ; ici, attendre son tour ne
-            # dessert personne — et borner garantirait qu'un index sur une table très
-            # occupée ne se pose jamais.
-            ds.datastore_ensure_key_index(ns["id"], ns["key"], bornee=False)
-            poses += 1
-            resorbes += removed
-            if removed:
-                logger.info("key-index ns=%s key=%s : %d doublon(s) résorbé(s)",
-                            ns["id"], ns["key"], removed)
-        except Exception:
-            echecs += 1
-            logger.warning("key-index ns=%s : échec (fail-open)", ns.get("id"),
-                           exc_info=True)
-    return {"namespaces": len(targets), "posed": poses,
-            "duplicates_merged": resorbes, "failed": echecs}
-
-
-def key_index_rebuild(*, dry_run: bool = False) -> dict:
-    """Reconstruit TOUS les index de clé métier sur l'expression polymorphe (#318).
-
-    ⚠️ **Ce travail n'a jamais tourné en production** (oto-backend#421) : son appel
-    était placé après une boucle dont chaque branche `return` ou `raise`, donc aucun
-    chemin ne l'atteignait. Le lot 0 retire l'appel mort et met la fonction ici, où
-    elle est appelable — **délibérément hors de `all` et sans timer** : la faire
-    tourner pour la première fois est une décision qui change l'état de la production,
-    pas un effet de bord de sortie de maintenance.
-    """
-    from .db import _init
-    if dry_run:
-        from .db import datastore as ds
-        return {"namespaces": len(ds.datastores_with_key()),
-                "note": "aucun index reconstruit (dry-run) — cf. oto-backend#421"}
-    return {"rebuilt": _init.migrate_business_key_indexes()}
+        return {"tableaux": tableaux}
+    fusionnees = 0
+    for t in tableaux:
+        # Travail de fond : `system` / `service:maintenance` au journal (oto#273).
+        with geste.interne("maintenance"):
+            n = ds.datastore_merge_key_duplicates(t["ns_id"], t["cle"])
+        logger.info("cles-en-doublon ns=%s key=%s : %d ligne(s) fusionnée(s)",
+                    t["ns_id"], t["cle"], n)
+        fusionnees += n
+    return {"tableaux": tableaux, "lignes_supprimees": fusionnees}
 
 
 def journal_tokens(*, dry_run: bool = True) -> dict:
@@ -327,8 +328,8 @@ def journal_tokens(*, dry_run: bool = True) -> dict:
 
     ⚠️ **À BLANC PAR DÉFAUT, et hors de `all`.** Elle réécrit des lignes servies
     aux lentilles de supervision sur une base PARTAGÉE prod/preprod : la lancer est
-    une décision, pas un effet de bord de sortie de maintenance. Même règle que
-    `key-index-rebuild` (#421). `--apply` pour écrire.
+    une décision, pas un effet de bord de sortie de maintenance. `--apply` pour
+    écrire.
 
     Ce qu'elle purge est DÉRIVÉ de la table de routes servie et du registre de
     capacités, jamais d'une liste tenue à la main — c'est la même déclaration que
@@ -374,9 +375,7 @@ def check_boot(*, dry_run: bool = True) -> dict:
 
 # Ce que `all` enchaîne — l'ordre compte : les purges d'abord (elles réduisent ce que les
 # deux suivants ont à regarder), la re-projection ensuite, les index en dernier
-# (seuls à poser du DDL). `key-index-rebuild` et `check-boot` n'y sont PAS : le
-# premier change l'état de la prod pour la première fois (#421), le second est un
-# diagnostic.
+# Aucun ne pose de DDL. `check-boot` n'y est PAS : c'est un diagnostic.
 def residu_projete(*, dry_run: bool = True) -> dict:
     """Retire de `nodes` l'image que la recopie y déposait à chaque boot.
 
@@ -1029,7 +1028,7 @@ _TRAVAUX: dict[str, Callable[..., dict]] = {
     "revisions": revisions,
     "blocks": blocks,
     "key-indexes": key_indexes,
-    "key-index-rebuild": key_index_rebuild,
+    "cles-en-doublon": cles_en_doublon,
     "journal-tokens": journal_tokens,
     "cles-plateforme-au-format": cles_plateforme_au_format,
     "check-boot": check_boot,
@@ -1052,7 +1051,8 @@ _TRAVAUX: dict[str, Callable[..., dict]] = {
 }
 # Travaux dont l'écriture est un ACTE, pas une routine : à blanc par défaut, et
 # c'est `--apply` qui écrit. Ils ne sont dans aucun timer et jamais dans `all`.
-_ACTES = ("journal-tokens", "residu-projete", "cles-plateforme-au-format")
+_ACTES = ("journal-tokens", "residu-projete", "cles-plateforme-au-format",
+          "cles-en-doublon")
 # ⚠️ `alertes-credential` est dans `_ALL` — donc dans le timer quotidien — ET son
 # envoi est fermé par `OTO_ALERTE_CREDENTIAL`. Les deux ensemble sont le dispositif :
 # le mécanisme tourne dès le tag (on voit ce qui partirait), l'effet attend une

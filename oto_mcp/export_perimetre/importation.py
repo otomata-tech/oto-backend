@@ -58,6 +58,7 @@ from pathlib import Path
 import psycopg
 
 from ..crypto import CLE_PLATE, trousseau
+from ..db import cle_metier
 from .classement import CLASSEMENT, EXPORTEES, Table, sans_journal
 from .cles_du_primaire import ConversionRefusee, convertir
 from .decouverte import lire_schema, verifier_classement
@@ -157,6 +158,9 @@ def importer(conn: psycopg.Connection, chemin: Path | str, *,
         relu = relire(conn, ouvrir(conn, manifeste["perimetre"]["orgs_declarees"],
                                    classement_du(manifeste)), bases)
         comparer(attendu, relu)
+        # La clé métier des lignes versées, partie vide (`transformation.DERIVEES`) et
+        # recalculée sur leur contenu réécrit, les déclencheurs ayant été suspendus.
+        conn.execute(cle_metier.SQL_RECALCUL)
         ranger_cles_du_primaire(conn, manifeste["tenant"]["slug"])
         verser_archive(archive, manifeste, stockage, cle)
     return {t: {"lignes": n, "empreinte": f"{h:064x}"} for t, (n, h) in relu.items()}

@@ -1046,7 +1046,7 @@ durée), sa route est ramenée à la forme réduite et l'argument secret à son 
 Ce qu'elle cherche est **dérivé de la même déclaration** que le masquage à l'écriture —
 pas d'une seconde liste qui divergerait.
 
-⚠️ **À blanc par défaut, hors timer et hors `all`** (comme `key-index-rebuild`, #421) :
+⚠️ **À blanc par défaut, hors timer et hors `all`** (comme `journal-tokens`, #558) :
 elle réécrit des lignes servies aux lentilles de supervision, sur une base **partagée
 prod/preprod**. La lancer est une décision, pas un effet de bord de sortie de maintenance.
 Le piège qu'elle évite, et qui justifie son test contre un vrai PostgreSQL : si deux

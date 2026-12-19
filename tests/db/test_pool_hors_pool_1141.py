@@ -6,8 +6,8 @@ Deux bornes, sans base :
   défaut, `OTO_MCP_DB_POOL_MAX_IDLE`) — le défaut de psycopg_pool (600 s) laissait le
   pool tenir ce qu'un pic avait ouvert ;
 - `_connect_autocommit` prend une PLACE avant d'ouvrir sa connexion : le chemin servi
-  (`bornee=True`) n'attend qu'un délai fini puis refuse (`HorsPoolSature`), traduit par
-  le datastore en ses refus d'index déjà nommés ; le travail de fond attend son tour.
+  (`bornee=True`) n'attend qu'un délai fini puis refuse (`HorsPoolSature`) ; le travail
+  de fond attend son tour.
 """
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from contextlib import contextmanager
 import pytest
 
 from oto_mcp.db import _conn
-from oto_mcp.db import datastore as dsdb
 
 
 # ── max_idle ─────────────────────────────────────────────────────────────────
@@ -112,28 +111,3 @@ def test_le_travail_de_fond_attend_son_tour_au_lieu_de_refuser(hors_pool):
     t.join(2)
     assert passe.is_set(), "une place rendue doit laisser passer le fond"
     assert hors_pool["max"] == 2
-
-
-# ── traduction par le datastore ──────────────────────────────────────────────
-
-@pytest.fixture
-def sature(monkeypatch):
-    @contextmanager
-    def _plein(**_k):
-        raise _conn.HorsPoolSature("plein")
-        yield  # pragma: no cover
-
-    monkeypatch.setattr(dsdb, "_connect_autocommit", _plein)
-
-
-def test_pose_d_index_sans_place_est_le_refus_nomme_de_la_pose(sature):
-    with pytest.raises(dsdb.KeyIndexUnavailable) as e:
-        dsdb.datastore_ensure_key_index(1, "siren")
-    assert "Le schéma EST écrit" in str(e.value)
-    assert "aucune connexion de DDL n'était libre" in str(e.value)
-
-
-def test_retrait_d_index_sans_place_est_le_refus_nomme_du_retrait(sature):
-    with pytest.raises(dsdb.KeyIndexStillEnforced) as e:
-        dsdb.datastore_drop_key_index(1)
-    assert "TOUJOURS en place" in str(e.value)

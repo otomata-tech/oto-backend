@@ -27,9 +27,12 @@ où un appel finit par descendre). Deux crans :
    d'un handler sync. C'est l'énoncé général — il vaut pour les 285 d'un coup, sans
    liste à tenir ;
 2. **un cas RÉEL, sur une VRAIE base** : la capacité de l'incident, montée depuis le
-   registre, jouée en entier jusqu'à la pose d'index. On y vérifie que le DDL a
-   VRAIMENT été atteint (sinon la garde est inerte et son vert ne vaut rien) et qu'il
-   ne l'a pas été depuis la boucle.
+   registre, jouée en entier jusqu'à l'écriture du schéma. On y vérifie que la base a
+   VRAIMENT été atteinte (sinon la garde est inerte et son vert ne vaut rien) et
+   qu'elle ne l'a pas été depuis la boucle. Depuis le 19/12/2026, poser une clé n'émet
+   plus de DDL (`db/cle_metier.py` : `bkey` recalculée en DML par déclencheur) ; le
+   chemin de l'incident reste celui qui écrit, relit les doublons et recalcule les
+   lignes, et c'est lui qu'on observe.
 
 Et un contrôle qui MORD : le même travail appelé nûment dans la boucle — la forme
 d'avant le correctif — doit être attrapé.
@@ -190,7 +193,7 @@ def base_jetable(pg_dsn):
     """Une base à nous, montée puis rendue — le chemin doit s'exécuter EN ENTIER.
 
     Un stub ne conviendrait pas ici : ce qu'on veut voir, c'est le thread au moment
-    où le DDL part réellement vers PostgreSQL."""
+    où l'écriture part réellement vers PostgreSQL."""
     import os
 
     psycopg = pytest.importorskip("psycopg")
@@ -221,33 +224,30 @@ def base_jetable(pg_dsn):
 
 
 class _Mouchards:
-    """Note le thread appelant sur les DEUX seams d'accès à la base, puis DÉLÈGUE.
+    """Note le thread appelant sur le seam d'accès à la base (le pool), puis DÉLÈGUE.
 
     Déléguer (au lieu de refuser, comme le fait le garde-fou des middlewares) est le
-    point : on veut que le chemin aille jusqu'au bout, donc jusqu'au `CREATE INDEX
-    CONCURRENTLY`. C'est ce dernier qui a gelé la production, pas les lectures d'avant."""
+    point : on veut que le chemin aille jusqu'au bout, donc jusqu'à l'écriture du
+    schéma et au recalcul des lignes qu'elle déclenche."""
 
     def __init__(self, monkeypatch):
         from oto_mcp.db import _conn as dbconn
-        from oto_mcp.db import datastore as ds
         self.pool: list[threading.Thread] = []
-        self.ddl: list[threading.Thread] = []
 
         pool_vrai = dbconn._get_pool
-        ddl_vrai = ds._connect_autocommit
 
         def _pool():
             self.pool.append(threading.current_thread())
             return pool_vrai()
 
-        def _ddl(*a, **kw):
-            self.ddl.append(threading.current_thread())
-            return ddl_vrai(*a, **kw)
-
         monkeypatch.setattr(dbconn, "_get_pool", _pool)
-        # ⚠️ `datastore.py` importe `_connect_autocommit` PAR SON NOM : patcher
-        # `_conn._connect_autocommit` ne toucherait pas le nom déjà lié là-bas.
-        monkeypatch.setattr(ds, "_connect_autocommit", _ddl)
+
+
+def _cle_posee(tableau: str) -> bool:
+    """La clé est-elle VRAIMENT posée ? Sans ce témoin, un chemin qui refuserait avant
+    l'écriture laisserait la garde verte sans rien avoir mesuré."""
+    from oto_mcp import db
+    return (db.get_datastore_by_id(int(tableau))["schema"] or {}).get("key") == "siren"
 
 
 def _cap_du_registre(cle: str) -> Capability:
@@ -259,8 +259,8 @@ def _cap_du_registre(cle: str) -> Capability:
 
 
 # Ce que `data_patch_schema` recevait le soir de l'incident : une clé métier
-# DÉCLARÉE. C'est elle qui déclenche la pose de l'index UNIQUE, donc le
-# `CREATE INDEX CONCURRENTLY`.
+# DÉCLARÉE. Elle déclenchait la pose d'un index UNIQUE (`CREATE INDEX CONCURRENTLY`) ;
+# depuis le 19/12/2026, le contrôle des doublons et le recalcul de `bkey` en DML.
 _PATCH_A_CLE = {"key": "siren",
                 "fields": [{"key": "siren", "type": "text"},
                            {"key": "nom", "type": "text"}]}
@@ -275,26 +275,21 @@ def tableau(base_jetable):
 
 def test_la_pose_dindex_de_lincident_ne_part_pas_de_la_boucle(tableau, monkeypatch):
     """Le chemin exact du 2026-09-01, joué en entier : `data_patch_schema` déclare
-    une clé métier → index UNIQUE → `CREATE INDEX CONCURRENTLY`.
+    une clé métier → contrôle des doublons → écriture du schéma et recalcul des lignes.
 
-    C'est CE dernier appel qui, ce soir-là, a attendu 12 min 48 s dans la boucle."""
+    Ce soir-là, la pose d'index du bout de ce chemin a attendu 12 min 48 s dans la
+    boucle. Le DDL n'y est plus ; l'accès à la base, lui, ne doit toujours pas en partir."""
     monkeypatch.setattr(_mcp_adapter, "current_user_sub_from_token", lambda: "sub-loop")
     mouchards = _Mouchards(monkeypatch)
     tool = _mcp_adapter._make_tool(_cap_du_registre("me.datastore.patch_schema"))
 
     boucle = _joue(lambda: tool(datastore=tableau, **_PATCH_A_CLE))
+    acces = list(mouchards.pool)       # figé AVANT la relecture du témoin, faite ici
 
-    assert mouchards.ddl, (
-        "garde INERTE : le chemin n'a jamais atteint le DDL, donc son vert ne prouve "
-        "rien. Vérifier que `set_schema` pose toujours l'index de clé métier avant de "
-        "conclure quoi que ce soit de ce test.")
-    assert not [t for t in mouchards.ddl if t is boucle], (
-        "`CREATE INDEX CONCURRENTLY` est parti depuis le thread de l'event loop. Il "
-        "attend, PAR CONCEPTION, la fin de toute transaction ouverte avant lui — une "
-        "simple lecture suffit à le retenir, et il retient alors le serveur entier. "
-        "C'est l'incident du 2026-09-01, à l'identique.")
-    assert not [t for t in mouchards.pool if t is boucle], (
-        f"{len([t for t in mouchards.pool if t is boucle])} lecture(s)/écriture(s) de "
+    assert acces and _cle_posee(tableau), (
+        "garde INERTE : le chemin n'a pas posé la clé, donc son vert ne prouve rien.")
+    assert not [t for t in acces if t is boucle], (
+        f"{len([t for t in acces if t is boucle])} lecture(s)/écriture(s) de "
         "base depuis la boucle sur le chemin d'une capacité")
 
 
@@ -330,15 +325,15 @@ def test_le_meme_chemin_par_la_face_REST_ne_part_pas_non_plus_de_la_boucle(
         reponse["r"] = await _appel()
 
     boucle = _joue(_capte)
+    acces = list(mouchards.pool)       # figé AVANT la relecture du témoin, faite ici
 
     assert reponse["r"].status_code == 200, (
         f"l'appel REST a échoué ({reponse['r'].status_code}, "
-        f"{reponse['r'].body[:200]!r}) — il n'a donc pas pu atteindre le DDL, et le "
+        f"{reponse['r'].body[:200]!r}) — il n'a donc pas pu atteindre la base, et le "
         "reste du test ne mesurerait rien")
-    assert mouchards.ddl, "garde INERTE côté REST : le DDL n'a pas été atteint"
-    assert not [t for t in mouchards.ddl if t is boucle], (
-        "`CREATE INDEX CONCURRENTLY` est parti de la boucle par la face REST")
-    assert not [t for t in mouchards.pool if t is boucle], (
+    assert acces and _cle_posee(tableau), (
+        "garde INERTE côté REST : la clé n'a pas été posée")
+    assert not [t for t in acces if t is boucle], (
         "accès base depuis la boucle sur le chemin REST d'une capacité")
 
 
@@ -347,7 +342,7 @@ def test_le_mouchard_mord(tableau, monkeypatch):
 
     C'est la forme d'avant le correctif — `cap.handler(ctx, inp)` au milieu d'un
     `async def`. Sans ce test, les deux précédents pourraient rester verts pour de
-    mauvaises raisons (mouchard mal branché, chemin qui n'atteint plus le DDL)."""
+    mauvaises raisons (mouchard mal branché, chemin qui n'atteint plus la base)."""
     mouchards = _Mouchards(monkeypatch)
     cap = _cap_du_registre("me.datastore.patch_schema")
 
@@ -357,9 +352,8 @@ def test_le_mouchard_mord(tableau, monkeypatch):
         cap.handler(ctx, inp)          # nûment, dans la boucle — la maladie
 
     boucle = _joue(naif)
+    acces = list(mouchards.pool)       # figé AVANT la relecture du témoin, faite ici
 
-    assert any(t is boucle for t in mouchards.ddl), (
-        "le mouchard n'a pas vu un `CREATE INDEX CONCURRENTLY` pourtant lancé DANS la "
-        "boucle : la détection est cassée, les tests ci-dessus ne prouvent rien")
-    assert any(t is boucle for t in mouchards.pool), (
+    assert _cle_posee(tableau), "le chemin nu n'a pas posé la clé : rien n'est mesuré"
+    assert any(t is boucle for t in acces), (
         "le mouchard n'a pas vu les accès base pourtant faits DANS la boucle")

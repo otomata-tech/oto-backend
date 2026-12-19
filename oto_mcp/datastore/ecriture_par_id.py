@@ -203,7 +203,7 @@ class EcritureParIdMixin:
                 expected_revision=attendue, rafraichir_rang=True)
         except UniqueViolation:
             # Un AUTRE enregistrement porte déjà cette valeur de clé métier (index
-            # UNIQUE ds_bkey_<ns_id>). Un update ciblé sur `row_id` ne peut pas basculer
+            # UNIQUE `(ns_id, bkey)`, `db/cle_metier.py`). Un update ciblé sur `row_id` ne peut pas basculer
             # silencieusement sur une autre row → erreur actionnable, jamais un 500.
             dk = (schema or {}).get("key")
             dkv = dsv2.unwrap((ecrit.get("data") or {}).get(dk)) if dk else None

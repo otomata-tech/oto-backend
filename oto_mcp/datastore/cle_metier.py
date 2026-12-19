@@ -1,7 +1,7 @@
 """La clé métier DÉCLARÉE face à son index d'unicité : ce qui ne doit pas y entrer, et
 ce qu'on dit quand l'index refuse malgré tout.
 
-L'index `ds_bkey_<ns>` est PARTIEL sur `IS NOT NULL` (`db.datastore_ensure_key_index`) :
+L'index unique `(ns_id, bkey)` est PARTIEL sur `bkey IS NOT NULL` (`db/cle_metier.py`) :
 une clé ABSENTE n'y entre pas, mais une clé VIDE — `""`, et ce que `@empty` pose à la
 création — y entre comme n'importe quelle valeur. Deux lignes « sans clé »
 écrites ainsi portent donc la même valeur `""` pour l'index.

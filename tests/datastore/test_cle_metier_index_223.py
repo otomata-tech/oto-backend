@@ -6,77 +6,47 @@ texte brut `data->>'k'`, la lecture la règle d'oto#163 (`unwrap`, `field_value_
 Deux lignes qui servent la même valeur échappaient au contrôle ; deux lignes qui n'en
 servent aucune se heurtaient, ou fusionnaient.
 
-Contre un vrai PostgreSQL, parce que le sujet est ce que la BASE compare :
-- cellule par cellule, la valeur servie (`unwrap`) confrontée à ce que comparent
-  l'index, le lookup, les groupes de doublons et la fusion ;
+Depuis le 19/12/2026, la clé déclarée est STOCKÉE (`datastore_rows.bkey`, par la fonction
+`datastore_cle_metier_v1`, `db/cle_metier.py`) sous UN index unique `(ns_id, bkey)`.
+Contre un vrai PostgreSQL et le schéma réel, parce que le sujet est ce que la BASE compare :
+- cellule par cellule, la valeur servie (`unwrap`) confrontée à `bkey`, à l'expression de
+  lecture, au lookup, aux groupes de doublons et à la fusion ;
 - les quatre reproductions de l'issue, jouées sur les vraies fonctions ;
-- la définition enregistrée de l'index et le plan du vrai lookup, figés : l'index est
-  d'EXPRESSION, et le lookup ne le sert qu'à expression identique. Toucher la règle ou
-  `LAYER_KEYS` fait rougir ce banc — et exige une migration qui reconstruit les index
-  (modèle : révision `0029_cle_metier_valeur_servie`).
+- la définition enregistrée de l'index et le plan du vrai lookup, figés : le lookup d'une
+  clé déclarée est servi par l'index, en plan personnalisé comme générique.
 """
 from __future__ import annotations
 
 import json
+import uuid
 from contextlib import contextmanager
 
 import psycopg
 import pytest
 from psycopg import sql
 
-#: Relevée sur PostgreSQL 17 le 30/09/2026 — la règle de lecture, au caractère près.
-_REGLE = (
-    "\nCASE\n"
-    "    WHEN ((jsonb_typeof((data -> 'siren'::text)) = 'object'::text) AND "
-    "((data -> 'siren'::text) ? 'valeur'::text)) THEN ((data -> 'siren'::text) ->> "
-    "'valeur'::text)\n"
-    "    WHEN ((jsonb_typeof((data -> 'siren'::text)) = 'object'::text) AND "
-    "((data -> 'siren'::text) <> '{}'::jsonb) AND (((data -> 'siren'::text) - "
-    "ARRAY['origine'::text, 'comment'::text, 'link'::text]) = '{}'::jsonb)) THEN "
-    "NULL::text\n"
-    "    ELSE (data ->> 'siren'::text)\n"
-    "END")
-INDEXDEF = (
-    "CREATE UNIQUE INDEX ds_bkey_1 ON public.datastore_rows USING btree (("
-    + _REGLE + ")) WHERE ((ns_id = 1) AND (" + _REGLE + " IS NOT NULL))")
-EXPR_V1 = "COALESCE(data->'siren'->>'valeur', data->>'siren')"
+pytestmark = pytest.mark.usefixtures("live")
 
+INDEXDEF = ("CREATE UNIQUE INDEX uq_datastore_rows_bkey ON public.datastore_rows USING "
+            "btree (ns_id, bkey) WHERE (bkey IS NOT NULL)")
 MODES = ("force_custom_plan", "force_generic_plan")
 
 
 @pytest.fixture()
-def pg(pg_module_dsn, monkeypatch):
-    """`datastore_rows` minimale, le module pointé dessus, aucun index."""
-    monkeypatch.setenv("DATABASE_URL", pg_module_dsn)
-    from oto_mcp.db import _conn
-    monkeypatch.setattr(_conn, "_database_url", lambda: pg_module_dsn)
+def pg(pg_module_dsn):
     with psycopg.connect(pg_module_dsn, autocommit=True) as c:
-        c.execute("DROP TABLE IF EXISTS datastore_rows")
-        c.execute("CREATE TABLE datastore_rows ("
-                  " ns_id INT, row_id TEXT, data JSONB,"
-                  " created_at TIMESTAMPTZ DEFAULT now(),"
-                  " updated_at TIMESTAMPTZ DEFAULT now())")
         yield c
-        c.execute("DROP TABLE IF EXISTS datastore_rows")
 
 
-@pytest.fixture()
-def peuplee(pg):
-    """Deux tableaux assez peuplés pour que le planner choisisse sans qu'on le force,
-    l'index de `siren` posé sur le tableau 1."""
-    pg.execute("INSERT INTO datastore_rows (ns_id, row_id, data) VALUES "
-               "(1, 'a', '{\"siren\": \"552081317\"}'), "
-               "(1, 'b', '{\"siren\": {\"valeur\": \"111111111\", \"comment\": \"registre\"}}')")
-    pg.execute("INSERT INTO datastore_rows (ns_id, row_id, data) "
-               "SELECT ns, ns || '-' || g, jsonb_build_object('siren', lpad(g::text, 9, '0')) "
-               "FROM generate_series(1, 2) ns, generate_series(1, 3000) g")
-    pg.execute("ANALYZE datastore_rows")
-    from oto_mcp.db.datastore import datastore_ensure_key_index
-    datastore_ensure_key_index(1, "siren")
-    return pg
+def _tableau(cle: str | None = "k") -> int:
+    from oto_mcp import db
+    ns = db.create_datastore("user", "sub-223", "t223-" + uuid.uuid4().hex[:8])
+    if cle:
+        db.set_datastore_schema(ns, {"fields": [{"name": cle}], "key": cle})
+    return ns
 
 
-def _ins(c, rid: str, cellule, ns: int = 1, **autres) -> None:
+def _ins(c, ns: int, rid: str, cellule, **autres) -> None:
     c.execute("INSERT INTO datastore_rows (ns_id, row_id, data) VALUES (%s, %s, %s::jsonb)",
               (ns, rid, json.dumps({"k": cellule, **autres})))
 
@@ -106,127 +76,165 @@ def _texte_servi(cellule):
 
 
 @pytest.mark.parametrize("cellule", TEMOINS)
-def test_l_index_compare_la_valeur_servie(pg, cellule):
-    """L'expression de l'index ET celle de la lecture rendent la même chose : la
-    valeur servie. Témoin : l'ancien texte V1 s'en écarte sur les cases sans valeur."""
-    from oto_mcp.db.paths import bkey_index_expr, field_value_sql
-    _ins(pg, "r", cellule)
-    lu = pg.execute(sql.SQL("SELECT {i} AS i, {l} AS l FROM datastore_rows").format(
-        i=bkey_index_expr("k"), l=field_value_sql("k"))).fetchone()
+def test_bkey_est_la_valeur_servie(pg, cellule):
+    """`bkey` (posée par le déclencheur) ET l'expression de lecture rendent la même
+    chose : la valeur servie."""
+    from oto_mcp.db.paths import field_value_sql
+    ns = _tableau()
+    _ins(pg, ns, "r", cellule)
+    lu = pg.execute(sql.SQL("SELECT bkey, {l} FROM datastore_rows WHERE ns_id = %s").format(
+        l=field_value_sql("k")), (ns,)).fetchone()
     servi = _texte_servi(cellule)
     if isinstance(cellule, dict) and "raison" in cellule:
         # Un objet métier se compare sur le texte JSONB de la base, pas sur un dump Python.
-        servi = pg.execute("SELECT data->>'k' FROM datastore_rows").fetchone()[0]
+        servi = pg.execute("SELECT data->>'k' FROM datastore_rows WHERE ns_id = %s",
+                           (ns,)).fetchone()[0]
     assert lu == (servi, servi)
 
 
 @pytest.mark.parametrize("cellule", TEMOINS)
 def test_le_lookup_trouve_la_ligne_par_sa_valeur_servie(pg, cellule):
     """Le lookup cherche la valeur DÉBALLÉE (ce que lui passent les écrivains) : il
-    retrouve la ligne qui la sert, sous toutes ses formes — et aucune ligne quand la
-    case n'en sert pas."""
+    retrouve la ligne qui la sert, sous toutes ses formes — par `bkey` quand la clé est
+    déclarée, par l'expression quand elle ne l'est pas."""
     from oto_mcp.datastore.couches import unwrap
     from oto_mcp.db.datastore import datastore_find_row_id_by_key
-    _ins(pg, "r", cellule)
     v = unwrap(cellule)
     if v is None:
         return  # aucun écrivain ne cherche une clé absente
-    assert datastore_find_row_id_by_key(1, "k", v) == "r"
+    for cle in ("k", None):
+        ns = _tableau(cle)
+        _ins(pg, ns, "r", cellule)
+        assert datastore_find_row_id_by_key(ns, "k", v) == "r", cle
 
 
 @pytest.mark.parametrize("cellule", TEMOINS)
 def test_doublons_et_fusion_voient_ce_que_l_index_voit(pg, cellule):
-    """Deux lignes : la cellule témoin, et la même valeur servie écrite à plat. Les
-    groupes de doublons les voient ensemble exactement quand l'index les refuserait
-    ensemble ; une cellule sans valeur servie ne fait doublon avec rien."""
+    """Deux lignes, sur un tableau SANS clé : la cellule témoin, et la même valeur servie
+    écrite à plat. Les groupes de doublons les voient ensemble exactement quand l'index
+    les refuserait ensemble ; une cellule sans valeur servie ne fait doublon avec rien.
+    Après résorption, la clé se déclare."""
+    from oto_mcp import db
     from oto_mcp.datastore.couches import unwrap
-    from oto_mcp.db.datastore import (datastore_ensure_key_index,
-                                      datastore_key_dup_groups,
+    from oto_mcp.db.datastore import (datastore_key_dup_groups,
                                       datastore_merge_key_duplicates)
+    ns = _tableau(None)
     v = unwrap(cellule)
-    _ins(pg, "r1", cellule, a=1)
-    _ins(pg, "r2", cellule if v is None else v, b=2)
-    groupes = datastore_key_dup_groups(1, "k")
+    _ins(pg, ns, "r1", cellule, a=1)
+    _ins(pg, ns, "r2", cellule if v is None else v, b=2)
+    groupes = datastore_key_dup_groups(ns, "k")
     if v is None:
         assert groupes == []
-        datastore_ensure_key_index(1, "k")       # rien à refuser
-        assert datastore_merge_key_duplicates(1, "k") == 0
-        return
-    assert [g["n"] for g in groupes] == [2]
-    assert datastore_merge_key_duplicates(1, "k") == 1
-    reste = pg.execute("SELECT row_id, data FROM datastore_rows").fetchall()
-    assert [r[0] for r in reste] == ["r1"]
-    assert reste[0][1]["a"] == 1 and reste[0][1]["b"] == 2
-    datastore_ensure_key_index(1, "k")           # posable après résorption
+        assert datastore_merge_key_duplicates(ns, "k") == 0
+    else:
+        assert [g["n"] for g in groupes] == [2]
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            db.set_datastore_schema(ns, {"fields": [{"name": "k"}], "key": "k"})
+        assert datastore_merge_key_duplicates(ns, "k") == 1
+        reste = pg.execute("SELECT row_id, data FROM datastore_rows WHERE ns_id = %s",
+                           (ns,)).fetchall()
+        assert [r[0] for r in reste] == ["r1"]
+        assert reste[0][1]["a"] == 1 and reste[0][1]["b"] == 2
+    db.set_datastore_schema(ns, {"fields": [{"name": "k"}], "key": "k"})   # posable
 
 
 # --- les quatre reproductions de l'issue --------------------------------------
 
 def test_repro_1_deux_cases_sans_valeur_ne_se_heurtent_pas(pg):
-    from oto_mcp.db.datastore import datastore_ensure_key_index
-    datastore_ensure_key_index(1, "k")
-    _ins(pg, "r1", {"origine": ""})
-    _ins(pg, "r2", {"origine": ""})        # V1 : UniqueViolation
-    assert pg.execute("SELECT count(*) FROM datastore_rows").fetchone()[0] == 2
+    ns = _tableau()
+    _ins(pg, ns, "r1", {"origine": ""})
+    _ins(pg, ns, "r2", {"origine": ""})        # V1 : UniqueViolation
+    assert pg.execute("SELECT count(*) FROM datastore_rows WHERE ns_id = %s",
+                      (ns,)).fetchone()[0] == 2
 
 
 def test_repro_2_une_cle_nue_et_la_meme_enveloppee_sont_un_doublon(pg):
-    from oto_mcp.db.datastore import (datastore_ensure_key_index,
-                                      datastore_key_dup_groups,
+    from oto_mcp.db.datastore import (datastore_key_dup_groups,
                                       datastore_merge_key_duplicates)
-    _ins(pg, "r1", "123")
-    _ins(pg, "r2", {"valeur": "123", "comment": "c"})
-    assert datastore_key_dup_groups(1, "k") == [{"value": "123", "n": 2}]
-    assert datastore_merge_key_duplicates(1, "k") == 1
-    datastore_ensure_key_index(1, "k")      # V1 : échouait à chaque passage
+    ns = _tableau()
+    _ins(pg, ns, "r1", "123")
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        _ins(pg, ns, "r2", {"valeur": "123", "comment": "c"})
+    ns2 = _tableau(None)
+    _ins(pg, ns2, "r1", "123")
+    _ins(pg, ns2, "r2", {"valeur": "123", "comment": "c"})
+    assert datastore_key_dup_groups(ns2, "k") == [{"value": "123", "n": 2}]
+    assert datastore_merge_key_duplicates(ns2, "k") == 1
 
 
 def test_repro_3_pas_de_faux_doublon_sur_une_enveloppe_sans_valeur(pg):
     from oto_mcp.db.datastore import datastore_key_dup_groups
-    _ins(pg, "r1", {"comment": "à vérifier"})
-    _ins(pg, "r2", {"comment": "à vérifier"})
-    assert datastore_key_dup_groups(1, "k") == []
+    ns = _tableau(None)
+    _ins(pg, ns, "r1", {"comment": "à vérifier"})
+    _ins(pg, ns, "r2", {"comment": "à vérifier"})
+    assert datastore_key_dup_groups(ns, "k") == []
 
 
 def test_repro_4_la_fusion_ne_confond_pas_deux_cles_vides(pg):
     from oto_mcp.db.datastore import datastore_merge_key_duplicates
-    _ins(pg, "r1", {"origine": ""}, a=1)
-    _ins(pg, "r2", {"origine": ""}, b=2)
-    assert datastore_merge_key_duplicates(1, "k") == 0
-    assert pg.execute("SELECT count(*) FROM datastore_rows").fetchone()[0] == 2
+    ns = _tableau(None)
+    _ins(pg, ns, "r1", {"origine": ""}, a=1)
+    _ins(pg, ns, "r2", {"origine": ""}, b=2)
+    assert datastore_merge_key_duplicates(ns, "k") == 0
+    assert pg.execute("SELECT count(*) FROM datastore_rows WHERE ns_id = %s",
+                      (ns,)).fetchone()[0] == 2
 
 
 def test_le_lookup_rend_le_texte_comme_la_base(pg):
     """`True` en Python, `true` en base : le texte de la valeur cherchée est rendu par
     la base, pas par `str()` — sinon une clé booléenne ne se retrouvait jamais."""
     from oto_mcp.db.datastore import datastore_find_row_id_by_key
-    _ins(pg, "r", True)
-    _ins(pg, "s", 5, ns=2)
-    assert datastore_find_row_id_by_key(1, "k", True) == "r"
-    assert datastore_find_row_id_by_key(2, "k", "5") == "s"
-    assert datastore_find_row_id_by_key(2, "k", 5) == "s"
+    n1, n2 = _tableau(), _tableau()
+    _ins(pg, n1, "r", True)
+    _ins(pg, n2, "s", 5)
+    assert datastore_find_row_id_by_key(n1, "k", True) == "r"
+    assert datastore_find_row_id_by_key(n2, "k", "5") == "s"
+    assert datastore_find_row_id_by_key(n2, "k", 5) == "s"
 
 
 # --- la définition et le plan, figés ------------------------------------------
 
-def _plan(conn, requete: str, params: tuple, mode: str) -> str:
+@pytest.fixture()
+def peuplee(pg):
+    """Deux tableaux à clé `siren`, assez peuplés pour que le planner choisisse sans
+    qu'on le force."""
+    from oto_mcp import db
+    nss = []
+    for _ in range(2):
+        ns = db.create_datastore("user", "sub-223", "p223-" + uuid.uuid4().hex[:8])
+        db.set_datastore_schema(ns, {"fields": [{"name": "siren"}], "key": "siren"})
+        pg.execute("INSERT INTO datastore_rows (ns_id, row_id, data) "
+                   "SELECT %s, 'g' || g, jsonb_build_object('siren', lpad(g::text, 9, '0')) "
+                   "FROM generate_series(1, 3000) g", (ns,))
+        nss.append(ns)
+    pg.execute("INSERT INTO datastore_rows (ns_id, row_id, data) VALUES "
+               "(%s, 'a', '{\"siren\": \"552081317\"}'), "
+               "(%s, 'b', '{\"siren\": {\"valeur\": \"111111111\", \"comment\": \"registre\"}}')",
+               (nss[0], nss[0]))
+    pg.execute("ANALYZE datastore_rows")
+    pg.execute("ANALYZE user_datastores")
+    return pg, nss[0]
+
+
+def _plan(conn, requete: str, params: dict, mode: str) -> str:
     """Le plan de la requête PRÉPARÉE, dans le mode demandé — le chemin qu'emprunte une
     requête que psycopg a préparée côté serveur."""
+    noms = list(params)
     texte = requete
-    for i in range(1, len(params) + 1):
-        texte = texte.replace("%s", f"${i}", 1)
+    for i, nom in enumerate(noms, 1):
+        texte = texte.replace(f"%({nom})s", f"${i}")
     conn.execute(f"SET plan_cache_mode = {mode}")
     conn.execute(f"PREPARE lookup_223 AS {texte}")
     try:
         appel = sql.SQL("EXPLAIN EXECUTE lookup_223({})").format(
-            sql.SQL(", ").join(sql.Literal(p) for p in params))
+            sql.SQL(", ").join(sql.Literal(params[n]) for n in noms))
         return "\n".join(r[0] for r in conn.execute(appel))
     finally:
         conn.execute("DEALLOCATE lookup_223")
         conn.execute("RESET plan_cache_mode")
 
 
-def _lookup_capture(monkeypatch, cle) -> tuple[str, tuple, object]:
+def _lookup_capture(monkeypatch, ns: int, cle) -> tuple[str, dict, object]:
     """Exécute le VRAI lookup et rend `(requête, paramètres, row_id trouvé)`, capturés sur
     sa connexion — rien n'est recomposé ici."""
     from oto_mcp.db import datastore as dsdb
@@ -239,62 +247,48 @@ def _lookup_capture(monkeypatch, cle) -> tuple[str, tuple, object]:
             class _Connexion:
                 def execute(self, requete, params=None):
                     vu["requete"] = requete.as_string(conn)
-                    vu["params"] = tuple(params or ())
+                    vu["params"] = dict(params or {})
                     return conn.execute(requete, params)
             yield _Connexion()
 
     monkeypatch.setattr(dsdb, "_connect", espion)
-    trouve = dsdb.datastore_find_row_id_by_key(1, "siren", cle)
+    trouve = dsdb.datastore_find_row_id_by_key(ns, "siren", cle)
     monkeypatch.undo()
     return vu["requete"], vu["params"], trouve
 
 
-def test_la_definition_enregistree_par_postgres_est_la_regle_de_lecture(peuplee):
-    indexdef = peuplee.execute("SELECT pg_get_indexdef('ds_bkey_1'::regclass)").fetchone()[0]
+def test_la_definition_enregistree_par_postgres_est_l_index_unique(pg):
+    indexdef = pg.execute(
+        "SELECT pg_get_indexdef('uq_datastore_rows_bkey'::regclass)").fetchone()[0]
     assert indexdef == INDEXDEF
 
 
 def test_le_lookup_trouve_une_cle_nue_comme_une_cle_enveloppee(peuplee, monkeypatch):
-    assert _lookup_capture(monkeypatch, "552081317")[2] == "a"
-    assert _lookup_capture(monkeypatch, "111111111")[2] == "b"
-
-
-def test_en_plan_personnalise_le_lookup_est_servi_par_l_index(peuplee, monkeypatch):
-    requete, params, _ = _lookup_capture(monkeypatch, "552081317")
-    plan = _plan(peuplee, requete, params, "force_custom_plan")
-    assert "Index Scan using ds_bkey_1" in plan, plan
-    assert "Index Cond" in plan, plan
+    _, ns = peuplee
+    assert _lookup_capture(monkeypatch, ns, "552081317")[2] == "a"
+    assert _lookup_capture(monkeypatch, ns, "111111111")[2] == "b"
 
 
 @pytest.mark.parametrize("mode", MODES)
 def test_le_lookup_est_servi_par_l_index_dans_les_deux_plans(peuplee, monkeypatch, mode):
-    """`ns_id` est un LITTÉRAL dans le lookup, comme dans le prédicat de l'index partiel
-    (oto#225) : le prédicat se prouve aussi en plan GÉNÉRIQUE, celui que PostgreSQL peut
-    retenir une fois que psycopg a préparé la requête. Le lookup rend la bonne ligne."""
-    requete, params, trouve = _lookup_capture(monkeypatch, "552081317")
+    """`ns_id` est une COLONNE de l'index, plus le prédicat d'un index partiel par
+    tableau (oto#225) : le plan GÉNÉRIQUE, celui que PostgreSQL peut retenir une fois que
+    psycopg a préparé la requête, l'emprunte aussi. Le lookup rend la bonne ligne."""
+    conn, ns = peuplee
+    requete, params, trouve = _lookup_capture(monkeypatch, ns, "552081317")
     assert trouve == "a"
-    assert "ns_id = 1 " in requete and len(params) == 1, (requete, params)
-    plan = _plan(peuplee, requete, params, mode)
-    assert "Index Scan using ds_bkey_1" in plan, plan
+    plan = _plan(conn, requete, params, mode)
+    assert "uq_datastore_rows_bkey" in plan, plan
 
 
-def test_temoin_ns_id_en_parametre_perd_l_index_en_plan_generique(peuplee, monkeypatch):
+def test_temoin_une_cle_non_declaree_ne_prend_pas_l_index(peuplee, monkeypatch):
     """Sans ce témoin, l'épreuve précédente pourrait être verte par construction : le même
-    lookup, `ns_id` repassé en paramètre (la forme d'avant oto#225), ne trouve PAS l'index
-    en plan générique — il lit tout le tableau."""
-    requete, params, _ = _lookup_capture(monkeypatch, "552081317")
-    parametree = requete.replace("ns_id = 1 ", "ns_id = %s ", 1)
-    assert parametree != requete
-    plan = _plan(peuplee, parametree, (1, *params), "force_generic_plan")
-    assert "ds_bkey_1" not in plan, plan
-
-
-def test_temoin_l_expression_V1_ne_sert_plus_l_index(peuplee, monkeypatch):
-    """Sans ce témoin, l'épreuve du plan pourrait être verte par construction : la même
-    requête écrite avec l'ancien texte V1 ne trouve PAS l'index."""
-    from oto_mcp.db.paths import bkey_index_expr
-    requete, params, _ = _lookup_capture(monkeypatch, "552081317")
-    v1 = requete.replace(bkey_index_expr("siren").as_string(peuplee), EXPR_V1)
-    assert v1 != requete
-    plan = _plan(peuplee, v1, params, "force_custom_plan")
-    assert "ds_bkey_1" not in plan, plan
+    lookup sur une colonne que le tableau ne déclare pas compare l'expression de lecture,
+    et ne trouve pas l'index (la branche `bkey` est écartée une fois pour toutes)."""
+    conn, ns = peuplee
+    from oto_mcp.db import datastore as dsdb
+    requete, params, _ = _lookup_capture(monkeypatch, ns, "552081317")
+    params = {**params, "k": "autre"}
+    plan = _plan(conn, requete, params, "force_custom_plan")
+    assert "One-Time Filter" in plan, plan
+    assert dsdb.datastore_find_row_id_by_key(ns, "autre", "552081317") is None

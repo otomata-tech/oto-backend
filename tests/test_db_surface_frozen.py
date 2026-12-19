@@ -56,10 +56,10 @@ _SURFACE = """
     create_unipile_pending datastore datastore_active_lease
     datastore_aggregate datastore_claim_next datastore_claim_row
     datastore_claimed_rows datastore_count_rows datastore_delete_row
-    datastore_drop_column datastore_drop_key_index datastore_embed
-    datastore_ensure_key_index datastore_field_values
+    datastore_drop_column datastore_embed
+    datastore_field_values
     datastore_find_row_id_by_key datastore_get_row
-    datastore_has_key_index datastore_insert_row datastore_key_dup_groups
+    datastore_insert_row datastore_key_dup_groups
     datastore_list_rows datastore_list_rows_after
     datastore_merge_key_duplicates datastore_merge_row_locked
     datastore_activity datastores_with_key
@@ -108,7 +108,7 @@ _SURFACE = """
     live_edges_for_grantee log_project_activity logger logging
     mark_scheduled_failed mark_scheduled_sent
     member_instance_suspended
-    migrate_business_key_indexes migrate_sub move_doc move_doc_to_project
+    migrate_sub move_doc move_doc_to_project
     org_adoption
     org_unipile_account_ids os paths platform_instructions
     project_grant_counts project_labels project_run_stats project_run_tools
@@ -226,6 +226,12 @@ _RETIRES = {
                    "upsert_billing_identity",
                    "upsert_org_subscription",
        )},
+    **{nom: ("19/12/2026 — la clé métier est matérialisée (`datastore_rows.bkey`, "
+             "`db/cle_metier.py`) sous UN index unique posé par révision : le service ne "
+             "pose ni ne retire plus aucun index `ds_bkey_<ns>`. Leurs appelants "
+             "(pose de schéma, suppression, maintenance) changeaient dans le même commit")
+       for nom in ("datastore_ensure_key_index", "datastore_drop_key_index",
+                   "datastore_has_key_index", "migrate_business_key_indexes")},
 }
 
 

@@ -486,17 +486,34 @@ def test_target_schema_for_resolves_from_linked_procedures(monkeypatch):
 def test_provision_on_virgin_datastore(monkeypatch):
     import oto_mcp.slots as S
     monkeypatch.setattr("oto_mcp.db.refs_dans_la_portee", lambda pid, t, refs: {125})
-    calls = {"set": [], "index": []}
+    calls = {"set": []}
     monkeypatch.setattr("oto_mcp.db.get_datastore_by_id",
                         lambda i: {"id": i, "datastore": "leads-pv", "schema": None})
     monkeypatch.setattr("oto_mcp.db.datastore_key_dup_groups", lambda i, k: [])
     monkeypatch.setattr("oto_mcp.db.set_datastore_schema",
                         lambda i, sc: calls["set"].append((i, sc)))
-    monkeypatch.setattr("oto_mcp.db.datastore_ensure_key_index",
-                        lambda i, k: calls["index"].append((i, k)))
     res = S.provision_tableau_schema(125, _TARGET, project_id=7)
     assert res == {"status": "provisioned"}
-    assert calls["set"] == [(125, _TARGET)] and calls["index"] == [(125, "fact_id")]
+    assert calls["set"] == [(125, _TARGET)]   # la clé devient unique en base, sans DDL
+
+
+def test_provision_a_duplicate_written_during_the_pose_is_dirty_key(monkeypatch):
+    """Course : le contrôle ne voit rien, l'écriture du schéma heurte l'index de `bkey`
+    (même transaction, rien d'écrit) : `dirty_key`, jamais un 500."""
+    import psycopg
+
+    import oto_mcp.slots as S
+    monkeypatch.setattr("oto_mcp.db.refs_dans_la_portee", lambda pid, t, refs: {125})
+    monkeypatch.setattr("oto_mcp.db.get_datastore_by_id",
+                        lambda i: {"id": i, "datastore": "leads-pv", "schema": None})
+    monkeypatch.setattr("oto_mcp.db.datastore_key_dup_groups", lambda i, k: [])
+
+    def heurte(i, sc):
+        raise psycopg.errors.UniqueViolation("duplicate key uq_datastore_rows_bkey")
+
+    monkeypatch.setattr("oto_mcp.db.set_datastore_schema", heurte)
+    res = S.provision_tableau_schema(125, _TARGET, project_id=7)
+    assert res["status"] == "dirty_key" and "fact_id" in res["warning"]
 
 
 def test_provision_conform_and_mismatch(monkeypatch):

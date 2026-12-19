@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+import psycopg
+
 from . import acces_agent as aga
 from . import cles_inconnues
 from . import reglages
@@ -123,16 +125,30 @@ class SchemaOpsMixin:
                     f"number; a link column points at a table of yours "
                     f"(`data_list_datastores` lists them, each with its number)") from None
 
+    @staticmethod
+    def _refuser_cle_en_doublon(ns_id: int, cle: str) -> None:
+        """Le refus actionnable d'une clé métier qui porte déjà des doublons : la poser
+        recalculerait `bkey` et heurterait l'index unique. Lu AVANT l'écriture du schéma,
+        et relu quand l'écriture l'a heurté malgré tout (une course)."""
+        dups = db.datastore_key_dup_groups(ns_id, cle)
+        if dups:
+            sample = ", ".join(f"{d['value']!r}×{d['n']}" for d in dups[:5])
+            raise ValueError(
+                f"schema.key='{cle}' refusée : {len(dups)}+ valeurs en DOUBLON "
+                f"dans les rows existantes (ex. {sample}). Résorbe-les d'abord "
+                f"(data_write avec key='{cle}' merge les doublons, ou supprime "
+                "les rows en trop), puis re-déclare la clé.")
+
     def set_schema(self, datastore: str, schema: Optional[dict], *,
                    retraits_annonces: Optional[list] = None,
                    geste: str = "schema") -> dict:
         """Pose (ou retire si None) le schéma typé d'un datastore. Exige le droit
         d'écriture. SOFT pour les champs (schéma de rendu, pas de validation des
         rows) — SAUF `schema.key` (#109 ch.3) : la clé métier déclarée devient une
-        CONTRAINTE (index UNIQUE partiel sur `bkey_index_expr`, la valeur que sert
-        la lecture, oto#223) → dédup concurrent-safe et
-        lookup indexé. Des doublons existants sur la clé = REFUS actionnable (on ne
-        pose pas un UNIQUE sur des données sales en silence).
+        CONTRAINTE (colonne `bkey`, la valeur que sert la lecture, oto#223, sous l'index
+        unique `(ns_id, bkey)`, `db/cle_metier.py`) → dédup concurrent-safe et lookup
+        indexé. Des doublons existants sur la clé = REFUS actionnable (on ne pose pas
+        une contrainte sur des données sales en silence).
 
         `retraits_annonces` = les champs dont le retrait est DÉJÀ dit à l'appelant
         (le `remove` d'un patch) : ils sortent du relevé d'effacement, sans quoi le
@@ -156,12 +172,10 @@ class SchemaOpsMixin:
         # (01/10/2026) ne porte que sur ce que CE geste pose ou modifie — une clé déjà
         # stockée, inchangée, passe, sinon le patch d'une autre colonne serait refusé
         # sur un tableau pas encore migré (`cles_inconnues`).
-        # oto#82 : c'est aussi la COMPARAISON des clés métier qui décide du travail
-        # d'index — le calcul regardait ce qui EXISTE, pas ce qui a CHANGÉ, donc toute
-        # pose (un libellé) rescannait les lignes puis reposait l'index, et son `DROP`
-        # prend un verrou exclusif sur `datastore_rows`, commune à TOUS les tableaux.
-        # « Inchangée » ne suffit pas : si l'index MANQUE (borne coupée au tir
-        # précédent), il se repose.
+        # oto#82 : c'est aussi la COMPARAISON des clés métier qui décide du contrôle
+        # des doublons — seule une clé qui CHANGE recalcule `bkey` (le déclencheur de
+        # `user_datastores`, `db/cle_metier.py`) ; une pose qui la garde (un libellé)
+        # ne relit aucune ligne.
         ancien = self._schema_of(ns_id)
         def_errors = dsv2.validate_schema_def(schema, ancien)
         if def_errors:
@@ -171,17 +185,8 @@ class SchemaOpsMixin:
         new_key = new_key if isinstance(new_key, str) and new_key else None
         ancienne_cle = (ancien or {}).get("key")
         ancienne_cle = ancienne_cle if isinstance(ancienne_cle, str) and ancienne_cle else None
-        poser_index = bool(new_key) and (new_key != ancienne_cle
-                                         or not db.datastore_has_key_index(ns_id))
-        if poser_index:
-            dups = db.datastore_key_dup_groups(ns_id, new_key)
-            if dups:
-                sample = ", ".join(f"{d['value']!r}×{d['n']}" for d in dups[:5])
-                raise ValueError(
-                    f"schema.key='{new_key}' refusée : {len(dups)}+ valeurs en DOUBLON "
-                    f"dans les rows existantes (ex. {sample}). Résorbe-les d'abord "
-                    f"(data_write avec key='{new_key}' merge les doublons, ou supprime "
-                    "les rows en trop), puis re-déclare la clé.")
+        if new_key and new_key != ancienne_cle:
+            self._refuser_cle_en_doublon(ns_id, new_key)
         # L'ancien schéma est lu plus haut (oto#82). Ce qui compte ici reste vrai : le
         # RELEVÉ d'effacement ne se calcule qu'après les refus — un refus n'a rien
         # effacé, et l'annoncer ferait chercher un dégât imaginaire.
@@ -195,37 +200,19 @@ class SchemaOpsMixin:
                                          a_titre=lambda: self._peut_forcer(ns_id))):
             raise SchemaDefinitionError(refus)
         efface = dsv2.declarations_effacees(ancien, schema, retraits_annonces)
-        db.set_datastore_schema(ns_id, schema)
+        try:
+            db.set_datastore_schema(ns_id, schema)
+        except psycopg.errors.UniqueViolation:
+            # Le recalcul de `bkey` a heurté l'index : un doublon écrit ENTRE le contrôle
+            # ci-dessus et l'écriture du schéma. Rien n'est écrit (même transaction) ; le
+            # refus est celui du contrôle, relu maintenant.
+            if new_key:
+                self._refuser_cle_en_doublon(ns_id, new_key)
+            raise
         # Après l'écriture du schéma : une formule neuve ou modifiée (oto-backend#1008)
         # ne vaut que si le schéma qui la porte est bien écrit.
         formules_marquees = self._recalculer_formules_neuves_ou_modifiees(
             ns_id, ancien, schema)
-        # La pose de l'index est BORNÉE (incident du 2026-09-01 : elle a tenu la boucle
-        # 12 min 48 s derrière une lecture ouverte). Quand la borne coupe, le schéma est
-        # déjà écrit : rendre un 500 ferait chercher un dégât qui n'existe pas, et
-        # taire l'échec ferait croire à une contrainte qui n'est pas là. On le DIT, et
-        # `oto-mcp maintenance key-indexes` repose l'index au tir suivant.
-        index_differe = index_non_retire = None
-        if poser_index:
-            try:
-                db.datastore_ensure_key_index(ns_id, new_key)
-            except db.KeyIndexUnavailable as e:
-                index_differe = str(e)
-        elif not new_key and (ancienne_cle or db.datastore_has_key_index(ns_id)):
-            # Le dépôt reste conditionné à l'EXISTANT, pas à l'ancienne déclaration
-            # seule : un index laissé par une clé retirée imposerait son unicité à une
-            # colonne que le schéma ne déclare plus. Borné lui aussi (oto#82) — et quand
-            # sa borne coupe, le schéma est déjà écrit : même arbitrage que la pose, on
-            # sert le schéma et on NOMME la contrainte qui survit.
-            try:
-                db.datastore_drop_key_index(ns_id)
-            except db.KeyIndexStillEnforced as e:
-                # La clé survivante se NOMME : c'est elle que la contrainte fait encore
-                # respecter, et sans son nom l'appelant ne peut pas relier un refus
-                # d'écriture à la colonne qui le produit. `_schema_of` la connaît, le
-                # retrait en base ne la connaît pas — le nom se pose donc ici.
-                index_non_retire = (f"index d'unicité de `{ancienne_cle}` : {e}"
-                                    if ancienne_cle else str(e))
         # #389 : ce que CETTE version fait respecter, dit à celui qui pose. Le
         # défaut n'était pas le vocabulaire mais le DÉCALAGE de déploiement — une
         # borne écrite un jour et servie trois semaines plus tard gèle 75 lignes
@@ -249,8 +236,7 @@ class SchemaOpsMixin:
         out.update(dsve.releve(ns_id, schema))
         # Un statut sans état terminal = file de travail qui ne libère rien : le dire
         # ICI, à l'auteur du schéma, au moment où il le pose (les deux faces l'ont).
-        warnings = [w for w in (index_differe, index_non_retire,
-                                dsv2.queue_release_warning(schema),
+        warnings = [w for w in (dsv2.queue_release_warning(schema),
                                 # Les clés inconnues sont REFUSÉES depuis le
                                 # 01/10/2026 — sauf celles déjà stockées, que ce geste
                                 # n'a pas touchées. Elles restent jusqu'à la migration

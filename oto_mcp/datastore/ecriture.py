@@ -69,8 +69,8 @@ class EcritureMixin:
                    versions: tuple = dsver.DEFAUT,
                    empties: str = dsl.EMPTIES_DEFAUT) -> dict:
         """Écrit UNE row. Si le datastore déclare une clé métier (`schema.key`) et
-        qu'une row porte déjà cette valeur de clé (pas de doublon, l'index
-        `ds_bkey_<ns>` la refuse) : l'écriture qui la DÉSIGNE (`key` = la clé
+        qu'une row porte déjà cette valeur de clé (pas de doublon, l'index unique
+        `(ns_id, bkey)` la refuse) : l'écriture qui la DÉSIGNE (`key` = la clé
         déclarée, ou tableau fermé) la modifie ; celle qui AJOUTE la fusionne avec
         `upsert=True`, et sans lui est REFUSÉE (`upsert_implicite`, oto#141). Sinon
         append. Renvoie la row.

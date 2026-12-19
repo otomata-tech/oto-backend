@@ -488,6 +488,11 @@ MCP-seul ; le correctif aussi.
 
 ## Mode n°6 — le travail est bien placé, bien borné… et refait pour rien (oto#82, 11/09)
 
+> Historique. Depuis le 19/12/2026, le datastore ne pose ni ne retire plus aucun index :
+> la clé métier est matérialisée (`datastore_rows.bkey`, un index unique posé par
+> révision, recalcul en DML au changement de clé — docs/datastore.md). Les modes n°4 et
+> n°6 restent pour leur leçon, plus pour leur code.
+
 Les modes précédents disent **où** l'I/O est posée et **combien de fois**. Celui-ci ne
 conteste ni l'un ni l'autre : le geste est au bon endroit, dans sa borne, et il ne
 devrait **pas avoir lieu du tout**. Le coût n'est pas sa durée, c'est le **verrou qu'il
@@ -1250,10 +1255,10 @@ processus.
   avait ouvert, tant qu'une tâche de fond la réveillait. `0` rend la borne de psycopg_pool.
 - **Plafond des connexions hors pool** (`OTO_MCP_DB_HORS_POOL_MAX`, 2 par processus) :
   `_connect_autocommit` prend une place avant d'ouvrir. Le chemin servi (`bornee=True`)
-  attend au plus `OTO_MCP_DB_POOL_TIMEOUT` puis lève `HorsPoolSature`, que le datastore
-  traduit en ses refus d'index déjà nommés (`KeyIndexUnavailable`,
-  `KeyIndexStillEnforced`) — le schéma est écrit, la maintenance reprend le geste. Le
-  travail de fond (`bornee=False`) attend son tour.
+  attend au plus `OTO_MCP_DB_POOL_TIMEOUT` puis lève `HorsPoolSature`. Le travail de
+  fond (`bornee=False`) attend son tour. (Le datastore en était le premier client, pour
+  poser ses index de clé métier ; depuis le 19/12/2026 il n'émet plus de DDL — la clé est
+  matérialisée dans `datastore_rows.bkey`, docs/datastore.md.)
 
 ⚠️ **Une connexion tenue pendant un appel réseau** : le seul cas du code est la
 réservation d'échéance (`db/billing_reservation.py`, verrou consultatif de session), et

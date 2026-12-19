@@ -308,7 +308,9 @@ systemctl list-timers oto-mcp-maintenance.timer           # le prochain tir
 # le passage au lanceur (#967 lot 5, 30/09/2026), même geste par `lanceur maintenance …` (§précédent).
 sudo -E env $(cat /opt/oto-mcp/.env | xargs) \
   /opt/oto-mcp/.venv/bin/oto-mcp maintenance retention --dry-run
-#   retention | blocks | key-indexes            les travaux du timer
+#   retention | blocks | key-indexes            les travaux du timer (`key-indexes` :
+#                                               vérification EN LECTURE SEULE de la clé
+#                                               métier matérialisée — docs/datastore.md)
 #   revisions                                   (timer) purge du journal des révisions
 #                                               de ligne au-delà de
 #                                               OTO_JOURNAL_REVISIONS_RETENTION_DAYS
@@ -332,9 +334,10 @@ sudo -E env $(cat /opt/oto-mcp/.env | xargs) \
 #   check-boot                                  rejoue l'ORDRE du boot en transaction
 #                                               ANNULÉE — un diagnostic sans effet,
 #                                               jouable contre la base servie
-#   key-index-rebuild                           ⚠️ #421, n'a JAMAIS tourné en prod :
-#                                               l'appeler est une décision, pas une
-#                                               routine (hors `all`, hors timer)
+#   cles-en-doublon [--apply]                   fusionne les lignes d'un tableau qui
+#                                               portent la même clé métier (le remède
+#                                               que nomme la révision de `bkey`) —
+#                                               À BLANC par défaut, hors `all`
 
 # Purge rétroactive des jetons écrits en clair dans le journal (#558). Le SEUL travail
 # qui est à blanc PAR DÉFAUT : ici c'est `--apply` qui écrit, pas `--dry-run` qui

@@ -41,7 +41,6 @@ from .favoris import purger as purger_favoris
 from .lecture_d_appel import lecture_d_appel
 from ._partage_vivant import PARTAGE_VIVANT, PARTAGE_VIVANT_G, partage_vivant
 from .users import upsert_user
-from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -457,9 +456,9 @@ def rename_datastore_by_id(ns_id: int, new: str) -> bool:
 
 def delete_datastore_by_id(ns_id: int) -> bool:
     """Supprime un namespace par id (CASCADE sur `datastore_rows`) + ses grants
-    (`resource_grants` n'a pas de FK car `resource_id` est générique) + son
-    éventuel index de clé métier (#109 ch.3 — orphelin inoffensif sinon, mais
-    autant nettoyer)."""
+    (`resource_grants` n'a pas de FK car `resource_id` est générique). La clé métier
+    de ses lignes part avec elles : l'index unique `(ns_id, bkey)` est commun à tous les
+    tableaux (`db/cle_metier.py`), il n'y a plus d'index propre au tableau à retirer."""
     with _connect() as conn:
         with conn.transaction():
             conn.execute(
@@ -468,18 +467,6 @@ def delete_datastore_by_id(ns_id: int) -> bool:
             )
             cur = conn.execute("DELETE FROM user_datastores WHERE id = %s", (ns_id,))
             purger_favoris(conn, "table", [ns_id])   # ses favoris d'org, toutes portées
-    # Import LOCAL : l'index de clé métier vit avec les lignes, pas avec le tableau.
-    # Le faire en tête créerait un cycle (les lignes connaissent déjà le tableau).
-    from .datastore import KeyIndexStillEnforced, datastore_drop_key_index
-    try:
-        datastore_drop_key_index(ns_id)
-    except KeyIndexStillEnforced as e:
-        # oto#82 : le retrait est borné. Ici la suppression a DÉJÀ abouti, et l'index
-        # qui survit ne garde plus rien (le tableau n'existe plus, les ids ne se
-        # réutilisent pas) — c'est le cas « orphelin inoffensif » que dit le docstring
-        # ci-dessus. On le journalise au lieu de faire échouer une suppression faite,
-        # et l'attente exclusive sur la table commune ne retient plus personne.
-        logger.warning("ds_bkey ns=%s : index non retiré à la suppression — %s", ns_id, type_de(e))
     return cur.rowcount > 0
 
 

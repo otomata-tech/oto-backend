@@ -35,18 +35,11 @@ def _fake_merge_locked(rows):
 def store(monkeypatch):
     st = DatastorePg("u", acting_org=35)
     monkeypatch.setattr(st, "_resolve", lambda ns, write=False: 7)
-    calls = {"ensure": [], "drop": [], "set": []}
+    calls = {"set": [], "dups": []}
     monkeypatch.setattr(dsm.db, "set_datastore_schema",
                         lambda ns_id, schema: calls["set"].append((ns_id, schema)))
-    monkeypatch.setattr(dsm.db, "datastore_ensure_key_index",
-                        lambda ns_id, key: calls["ensure"].append((ns_id, key)))
-    # oto#82 : le dépôt d'index se décide désormais sur l'EXISTANT, pas sur la seule
-    # déclaration. Ce tableau-ci PORTE l'index — c'est l'état que décrivent les deux
-    # bancs « sans clé ⇒ l'index tombe » : sans lui, il n'y aurait rien à déposer.
-    monkeypatch.setattr(dsm.db, "datastore_has_key_index", lambda ns_id: True)
-    monkeypatch.setattr(dsm.db, "datastore_drop_key_index",
-                        lambda ns_id: calls["drop"].append(ns_id))
-    monkeypatch.setattr(dsm.db, "datastore_key_dup_groups", lambda ns_id, key: [])
+    monkeypatch.setattr(dsm.db, "datastore_key_dup_groups",
+                        lambda ns_id, key: calls["dups"].append((ns_id, key)) or [])
     # `set_schema` RELIT le schéma en place avant de le remplacer, pour nommer ce
     # qu'il efface (#388) : sans ce stub le banc part chercher une vraie table.
     monkeypatch.setattr(st, "_ns_of", lambda ns_id: {})
@@ -57,22 +50,31 @@ def store(monkeypatch):
 
 # ── set_schema : cycle de vie de la contrainte ───────────────────────────────
 
-def test_set_schema_with_key_ensures_index(store):
+def test_set_schema_with_new_key_checks_duplicates_and_writes_no_ddl(store):
+    """Une clé NEUVE se contrôle (doublons) puis s'écrit avec le schéma : la colonne
+    `bkey` se recalcule en base, par déclencheur — aucun index à poser
+    (`db/cle_metier.py`)."""
     st, calls = store
     st.set_schema("t", {"key": "member_id", "fields": []})
-    assert calls["ensure"] == [(7, "member_id")] and calls["drop"] == []
+    assert calls["dups"] == [(7, "member_id")]
+    assert calls["set"] == [(7, {"key": "member_id", "fields": []})]
 
 
-def test_set_schema_without_key_drops_index(store):
+def test_set_schema_without_key_checks_nothing(store):
     st, calls = store
     st.set_schema("t", {"fields": []})
-    assert calls["drop"] == [7] and calls["ensure"] == []
+    assert calls["dups"] == [] and len(calls["set"]) == 1
 
 
-def test_set_schema_clear_drops_index(store):
+def test_set_schema_keeping_the_key_rereads_no_row(store, monkeypatch):
+    """oto#82 : une pose qui GARDE la clé (un libellé) ne relit aucune ligne."""
     st, calls = store
-    st.set_schema("t", None)
-    assert calls["drop"] == [7]
+    champ = {"key": "member_id", "type": "text"}
+    monkeypatch.setattr(st, "_ns_of", lambda ns_id: {"schema": {"key": "member_id",
+                                                                "fields": [champ]}})
+    monkeypatch.setattr(dsm.db, "datastore_row_keys", lambda ns_id, sample=1000: [])
+    st.set_schema("t", {"key": "member_id", "fields": [{**champ, "label": "x"}]})
+    assert calls["dups"] == []
 
 
 def test_set_schema_refuses_key_on_dirty_data(store, monkeypatch):
@@ -81,7 +83,26 @@ def test_set_schema_refuses_key_on_dirty_data(store, monkeypatch):
                         lambda ns_id, key: [{"value": "m-42", "n": 3}])
     with pytest.raises(ValueError, match="DOUBLON"):
         st.set_schema("t", {"key": "member_id"})
-    assert calls["set"] == [] and calls["ensure"] == []   # rien persisté sur refus
+    assert calls["set"] == []   # rien persisté sur refus
+
+
+def test_a_duplicate_written_during_the_pose_is_the_same_refusal(store, monkeypatch):
+    """Course : le contrôle ne voit rien, l'écriture du schéma heurte l'index (le
+    recalcul de `bkey`). Le refus est celui du contrôle, relu — jamais un 500."""
+    st, calls = store
+    vu = {"n": 0}
+
+    def dups(ns_id, key):
+        vu["n"] += 1
+        return [] if vu["n"] == 1 else [{"value": "m-42", "n": 2}]
+
+    def heurte(ns_id, schema):
+        raise UniqueViolation("duplicate key uq_datastore_rows_bkey")
+
+    monkeypatch.setattr(dsm.db, "datastore_key_dup_groups", dups)
+    monkeypatch.setattr(dsm.db, "set_datastore_schema", heurte)
+    with pytest.raises(ValueError, match="DOUBLON"):
+        st.set_schema("t", {"key": "member_id", "fields": []})
 
 
 # ── batch write : convergence sous course (UniqueViolation → update) ─────────
@@ -100,7 +121,7 @@ def race(monkeypatch):
     monkeypatch.setattr(dsm.db, "datastore_find_row_id_by_key", find)
     monkeypatch.setattr(dsm.db, "datastore_insert_row",
                         lambda ns_id, rid, data: (_ for _ in ()).throw(
-                            UniqueViolation("duplicate key ds_bkey_7")))
+                            UniqueViolation("duplicate key uq_datastore_rows_bkey")))
     monkeypatch.setattr(dsm.db, "datastore_merge_row_locked",
                         _fake_merge_locked(state["rows"]))
     # Le lot juge ses doublons de clé sur le texte que la base rend (oto#141) : sans PG, `str`.
@@ -131,7 +152,7 @@ def test_unexplained_violation_raises(race, monkeypatch):
         st._write_rows_to_ns(7, [{"autre": "champ"}], key=None)
 
 
-# ── append unitaire : même dédup clé-métier que le batch (Sentry ds_bkey_109) ──
+# ── append unitaire : même dédup clé-métier que le batch (Sentry ds_bkey_109, avant `bkey`) ──
 
 def test_append_row_existing_key_merges_not_500(monkeypatch):
     """Régression Sentry STARLETTE-3B : un append REST unitaire qui demande la fusion
@@ -171,7 +192,7 @@ def test_append_row_lost_race_converges(monkeypatch):
     monkeypatch.setattr(dsm.db, "datastore_find_row_id_by_key", find)
     monkeypatch.setattr(dsm.db, "datastore_insert_row",
                         lambda ns_id, rid, data: (_ for _ in ()).throw(
-                            UniqueViolation("duplicate key ds_bkey_7")))
+                            UniqueViolation("duplicate key uq_datastore_rows_bkey")))
     monkeypatch.setattr(dsm.db, "datastore_merge_row_locked", _fake_merge_locked(rows))
 
     out = st.append_row("t", {"member_id": "A", "y": 2}, upsert=True)
@@ -185,11 +206,11 @@ def _fusion_en_violation(ns_id, rid, apply_fn, updated_at, **k):
     """La violation d'unicité part de l'UPDATE, donc de la fusion sous verrou où le patch
     par `id` écrit depuis le 12/09/2026 : `apply_fn` a tourné, l'UPDATE lève."""
     apply_fn(dict(dsm.db.datastore_get_row(ns_id, rid)["data"]))
-    raise UniqueViolation("duplicate key ds_bkey_7")
+    raise UniqueViolation("duplicate key uq_datastore_rows_bkey")
 
 
 def test_update_row_key_collision_raises_valueerror_not_500(monkeypatch):
-    """Régression Sentry ds_bkey_139 : un `data_write` avec `id` (update ciblé) qui
+    """Régression Sentry ds_bkey_139 (avant `bkey`) : un `data_write` avec `id` (update ciblé) qui
     pousse la clé métier vers une valeur DÉJÀ tenue par une AUTRE row viole l'index
     UNIQUE. Contrairement au batch (merge), un update ciblé ne peut pas basculer sur
     une autre row → ValueError (→ INVALID_PARAMS actionnable), jamais un 500 opaque."""

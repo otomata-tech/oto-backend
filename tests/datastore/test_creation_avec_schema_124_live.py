@@ -148,8 +148,6 @@ def test_le_tableau_nait_avec_son_schema_et_sa_cle(face, outils, client):
     # La réponse parle comme `data_set_schema`, l'identité reste celle de la création.
     assert corps["schema"] == SCHEMA and corps["enforced"]
     assert corps["ns_id"] == corps["id"] == en_base["id"] and corps["is_personal"]
-    # La clé métier déclarée porte son index UNIQUE dès la naissance.
-    assert db.datastore_has_key_index(int(en_base["id"]))
     # Les colonnes non déclarées sont refusées : la première écriture passe quand
     # même, parce que ses colonnes sont déclarées.
     if face == "mcp":
@@ -159,6 +157,13 @@ def test_le_tableau_nait_avec_son_schema_et_sa_cle(face, outils, client):
         r = client.post(f"/api/datastores/{en_base['id']}/rows", headers=_h(),
                         json={"siren": "123456789", "nom": "A"})
         assert r.status_code == 201, r.text
+    # La clé métier déclarée est tenue dès la naissance : la ligne porte sa `bkey`, sous
+    # l'index unique commun (`db/cle_metier.py`) — aucun index propre au tableau.
+    from oto_mcp.db._conn import _connect
+    with _connect() as conn:
+        lignes = conn.execute("SELECT bkey FROM datastore_rows WHERE ns_id = %s",
+                              (int(en_base["id"]),)).fetchall()
+    assert [r["bkey"] for r in lignes] == ["123456789"]
 
 
 @pytest.mark.parametrize("face", ["mcp", "rest"])

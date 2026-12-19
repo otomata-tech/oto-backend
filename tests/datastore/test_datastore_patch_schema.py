@@ -114,10 +114,6 @@ def store(monkeypatch):
     monkeypatch.setattr(dsm.db, "set_datastore_schema",
                         lambda ns_id, schema: posed.update(schema=schema))
     monkeypatch.setattr(dsm.db, "datastore_key_dup_groups", lambda ns_id, key: [])
-    monkeypatch.setattr(dsm.db, "datastore_ensure_key_index", lambda ns_id, key: None)
-    # oto#82 : ce db stubbé ne porte aucun index — la pose reste donc faite.
-    monkeypatch.setattr(dsm.db, "datastore_has_key_index", lambda ns_id: False)
-    monkeypatch.setattr(dsm.db, "datastore_drop_key_index", lambda ns_id: None)
     monkeypatch.setattr(dsm.db, "datastore_overlong_fields", lambda ns_id, bounds: [])
     monkeypatch.setattr(dsm.db, "datastore_row_keys", lambda ns_id, sample=1000: [])
     # oto-backend#479 : le relevé des lignes en place compte d'abord le tableau — vide ici.
@@ -165,12 +161,14 @@ def test_an_empty_patch_is_refused(store):
 
 
 def test_patch_inherits_the_schema_guards(store, monkeypatch):
-    """Le résultat repasse par `set_schema` : ses refus s'appliquent au patch."""
+    """Le résultat repasse par `set_schema` : ses refus s'appliquent au patch. La clé
+    CHANGE (`siren` → `contact1_fonction`) : garder la clé déclarée ne relit plus rien, l'index
+    `(ns_id, bkey)` la tient déjà."""
     st, posed = store
     monkeypatch.setattr(dsm.db, "datastore_key_dup_groups",
                         lambda ns_id, key: [{"value": "1", "n": 2}])
     with pytest.raises(ValueError, match="DOUBLON"):
-        st.patch_schema("v", key="siren")
+        st.patch_schema("v", key="contact1_fonction")
     assert posed == {}
 
 

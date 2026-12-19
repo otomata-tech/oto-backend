@@ -289,9 +289,9 @@ def send_app_share_on_hold_email(to: str, *, name: str | None, invitee: str | No
         apercu = "a share of your app is on hold"
         contenu = (f'<p style="{_charte.PARA}">{qui} opened the link to '
                    f'<strong>{_email._esc(titre)}</strong> you shared on '
-                   f'{_email._esc(m.nom)}. the share stays on hold: the app does not yet '
+                   f'{_email._esc(m.nom)}. The share stays on hold: the app does not yet '
                    f'meet the app security rules of {_email._esc(m.nom)}.</p>'
-                   f'<p style="{_charte.PARA}">once the app is fixed, access is given '
+                   f'<p style="{_charte.PARA}">Once the app is fixed, access is given '
                    f'the next time the link is opened.</p>'
                    + _email._bouton(app_url, f"open the app in {m.nom}", brand))
     else:
@@ -302,9 +302,9 @@ def send_app_share_on_hold_email(to: str, *, name: str | None, invitee: str | No
         apercu = "un partage de votre app est en attente"
         contenu = (f'<p style="{_charte.PARA}">{qui} a ouvert le lien vers '
                    f'<strong>{_email._esc(titre)}</strong> que vous avez partagée sur '
-                   f'{_email._esc(m.nom)}. ce partage reste en attente : l’app ne respecte '
+                   f'{_email._esc(m.nom)}. Ce partage reste en attente : l’app ne respecte '
                    f'pas encore les règles de sécurité des apps de {_email._esc(m.nom)}.</p>'
-                   f'<p style="{_charte.PARA}">une fois l’app corrigée, l’accès est donné '
+                   f'<p style="{_charte.PARA}">Une fois l’app corrigée, l’accès est donné '
                    f'à la prochaine ouverture du lien.</p>'
                    + _email._bouton(app_url, f"ouvrir l’app dans {m.nom}", brand))
     return _envoyer(m, to, subject, _charte.page(

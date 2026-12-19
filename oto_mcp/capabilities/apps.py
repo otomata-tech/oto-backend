@@ -724,19 +724,26 @@ def exiger_le_standard(manifest: Optional[dict], expose: list[str], geste: str,
 
 def exiger_le_standard_de_l_app(row: dict, geste: str, en_plus: Optional[str] = None,
                                 scopes: Optional[list[dict]] = None,
-                                seulement_ajouts: bool = False) -> None:
+                                avant: Optional[list[dict]] = None) -> None:
     """Le standard sur l'app EN LIGNE, avant un geste qui l'expose ou garde son
     exposition (partage Utiliser, prêt, rôle ou périmètre d'un partage) : `en_plus` =
     ce que le geste ajoute à l'exposition, `scopes` = les périmètres des partages que le
-    geste laisse (par défaut ceux en place). `seulement_ajouts` : refuser seulement les
-    violations que le geste AJOUTE à celles des périmètres en place (un geste qui ne
-    change que des périmètres ne doit pas être bloqué par ce qu'il ne touche pas)."""
-    from . import apps_garde_fous as G
+    geste laisse (par défaut ceux en place). `avant` : les violations tolérées, seules
+    celles qui n'y sont pas refusent (`_poser_perimetre`)."""
     expose = exposition(row) + ([en_plus] if en_plus else [])
-    en_place = portees(row)
-    avant = G.violations(row.get("manifest") or {}, en_place) if seulement_ajouts else None
     exiger_le_standard(row.get("manifest"), expose, geste,
-                       en_place if scopes is None else scopes, avant)
+                       portees(row) if scopes is None else scopes, avant)
+
+
+def _restreint(ancien: dict, neuf: dict) -> bool:
+    """Le périmètre `neuf` garde-t-il chaque contrainte de l'`ancien` (même tableau, même
+    champ, même valeur) ? Alors il ne fait que RESTREINDRE ; le lever, changer une
+    valeur ou retirer un champ élargit."""
+    return all((neuf.get(ns) or {}).get(c, _ABSENT) == v
+               for ns, champs in (ancien or {}).items() for c, v in (champs or {}).items())
+
+
+_ABSENT = object()
 
 
 def _violations_servies(manifest: Optional[dict], scopes: Optional[list[dict]] = None) -> dict:
@@ -1515,13 +1522,21 @@ def _poser_perimetre(sub: str, row: dict, inp: AppInput) -> None:
                  for ns in touches), "forbidden",
              "Only who can share these tables chooses which of their rows someone sees.", 403)
     # Poser, changer ou lever un périmètre change les colonnes qui bornent des lignes :
-    # le standard se juge sur les périmètres que le geste LAISSE, et ne refuse que les
-    # violations qu'il AJOUTE (lever ou resserrer un périmètre sur une app déjà hors
-    # standard ne se bloque pas).
+    # le standard se juge sur les périmètres que le geste LAISSE. Un geste qui élargit
+    # (lever, changer une valeur, retirer un champ) se juge entier. Un geste qui ne fait
+    # que RESTREINDRE ne refuse que ce qu'il ajoute : aux violations des périmètres en
+    # place, et à celles de l'app sans périmètre pour SON périmètre (une colonne déjà
+    # bornée par un autre partage ne l'excuse pas).
+    from . import apps_garde_fous as G
     qui = (inp.principal_type, str(inp.principal_id))
-    exiger_le_standard_de_l_app(row, "op=set_scope",
-                                scopes=portees(row, sauf=qui) + ([neuf] if neuf else []),
-                                seulement_ajouts=True)
+    laisse = portees(row, sauf=qui) + ([neuf] if neuf else [])
+    avant = None
+    if _restreint(ancien, neuf):
+        m = row.get("manifest") or {}
+        nu = G.violations(m, [])
+        propres = [v for v in G.violations(m, [neuf]) if v not in nu] if neuf else []
+        avant = [v for v in G.violations(m, portees(row)) if v not in propres]
+    exiger_le_standard_de_l_app(row, "op=set_scope", scopes=laisse, avant=avant)
     _require(db.apps.set_app_scope(str(row["id"]), inp.principal_type, str(inp.principal_id),
                                    neuf or None),
              "not_shared", "This app isn't shared with them: share it first.", 404)
@@ -1733,8 +1748,9 @@ _REGLES_DU_STANDARD = (
     "View shares can't write), its manifest must have (1) `roles` for any write (set / "
     "add / remove / files); (2) a read-only `default_role`, or one that writes only rows "
     "scoped to the viewer (`rows` {field: \"$email\" | \"$share\"}); (3) tables that "
-    "grant access (roles, user_roles, permissions…, or *_roles / *_access / access / "
-    "grants whose columns name a person: email, user_id, member…) and fields that do (is_admin, "
+    "grant access (roles, user_roles, permissions…, or roles / access / admins / grants / "
+    "capabilities, alone or prefixed, whose columns name a person: email, user_id, "
+    "owner…) and fields that do (is_admin, "
     "permissions…; role only on an account / profile / member table) written only by an "
     "admin role (named admin / owner, not the default role), and a column that scopes "
     "rows of a table (a role's `rows` under any alias of that table, or a share's "

@@ -186,8 +186,19 @@ def test_deux_alias_bornes_differemment_se_combinent_quel_que_soit_l_ordre():
 
 
 def test_un_alias_sans_portee_resolue_ferme_tout_le_tableau():
-    m = _deux_alias({"fiches": {"email": "$email"}, "fiches2": {"team": "$share"}})
-    assert R.lignes_du_lecteur(m, "viewer", [], lambda: "a@x.io") == {"21": R.RIEN}
+    rows = {"fiches": {"email": "$email"}, "fiches2": {"team": "$share"}}
+    for ordre in (("fiches", "fiches2"), ("fiches2", "fiches")):
+        m = _deux_alias(rows, ordre)
+        assert R.lignes_du_lecteur(m, "viewer", [], lambda: "a@x.io") == {"21": R.RIEN}
+
+
+def test_la_valeur_posee_reste_dans_le_perimetre_lu():
+    """`$email` admet l'adresse de l'annuaire et sa forme en minuscules ; une portée
+    en minuscules n'en garde qu'une : la ligne ajoutée prend celle-là, sinon elle
+    naîtrait hors du périmètre de lecture de son auteur."""
+    m = _deux_alias({"fiches": {"email": "$email"}})
+    out = R.lignes_du_lecteur(m, "viewer", [{"21": {"email": "a@x.io"}}], lambda: "A@X.io")
+    assert out == {"21": {"email": {"in": ["a@x.io"], "pose": "a@x.io"}}}
 
 
 def test_l_ecriture_refuse_la_colonne_du_perimetre_sous_l_autre_alias():
@@ -197,7 +208,8 @@ def test_l_ecriture_refuse_la_colonne_du_perimetre_sous_l_autre_alias():
     from oto_mcp.capabilities import apps_appel
     from oto_mcp.capabilities._types import AuthzDenied
     m = _deux_alias({"fiches": {"email": "$email"}})
-    app = {"row_scope": R.lignes_du_lecteur(m, "viewer", [], lambda: "a@x.io")}
+    app = {"row_scope": R.lignes_du_lecteur(m, "viewer", [{"21": {"team": "t1"}}],
+                                            lambda: "a@x.io")}
     with pytest.raises(AuthzDenied) as e:
         apps_appel._dans_le_perimetre(None, app, "21", "r1", ["email"], None)
     assert e.value.code == "row_scope_field"

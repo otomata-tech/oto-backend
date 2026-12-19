@@ -465,6 +465,11 @@ def lignes_du_lecteur(manifest: dict, role: Optional[str], portees: list[dict],
                     rien = True
                     return
                 champs[champ]["in"] = garde
+                # La valeur posée à l'ajout doit rester dans ce que le lecteur lit :
+                # sinon sa ligne naîtrait hors de son propre périmètre (l'adresse telle
+                # que l'annuaire la tient, face à une portée en minuscules).
+                if champs[champ]["pose"] not in garde:
+                    champs[champ]["pose"] = garde[0]
             else:
                 champs[champ] = {"in": list(admises), "pose": pose}
 

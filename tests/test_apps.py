@@ -923,14 +923,11 @@ def test_poser_un_perimetre_se_juge_sur_les_perimetres_qu_il_laisse(seams, monke
 
 
 
-def test_un_perimetre_ne_se_refuse_que_sur_les_violations_qu_il_ajoute(seams, monkeypatch,
-                                                                         exige):
-    """Une app exposée déjà hors standard ailleurs (« notes ») : poser un périmètre sur
-    une colonne que personne n'écrit, ou le lever, n'ajoute rien — permis ; en poser un
-    sur une colonne qu'un rôle non borné écrit AJOUTE une violation — refusé, et seule
-    celle-là est nommée."""
+def _app_hors_standard_ailleurs(seams, monkeypatch, scope_en_place):
+    """Une app exposée, déjà hors standard sur un autre tableau (« notes »), dont le
+    partage de u2 porte `scope_en_place` ; rend la liste des périmètres écrits."""
     from oto_mcp.datastore import core
-    manifeste = {"tables": {"leads": {"table": "12", "fields": ["name", "status"],
+    manifeste = {"tables": {"leads": {"table": "12", "fields": ["name", "status", "city"],
                                       "set": {"status": ["ok", "no"]}},
                             "notes": {"table": "13", "fields": ["body"],
                                       "set": {"body": ["a", "b"]}}},
@@ -946,28 +943,52 @@ def test_un_perimetre_ne_se_refuse_que_sur_les_violations_qu_il_ajoute(seams, mo
 
     class _S:
         def get_schema(self, ns):
-            return {"fields": [{"key": "name", "type": "text"},
-                               {"key": "status", "type": "text"},
-                               {"key": "body", "type": "text"}]}
+            return {"fields": [{"key": k, "type": "text"}
+                               for k in ("name", "status", "city", "body")]}
     monkeypatch.setattr(core, "make_store", lambda sub: _S())
     seams["partages"] = [UTILISER]
     seams["vivants"] = [{"principal_type": "user", "principal_id": "u2", "role": "contributor",
-                         "app_role": None, "app_scope": {"12": {"name": "Acme"}},
-                         "expires_at": None}]
+                         "app_role": None, "app_scope": scope_en_place, "expires_at": None}]
     from oto_mcp.capabilities import apps_garde_fous as G
-    assert [v["rule"] for v in G.violations(clean)] == ["default_role_writes"]
+    assert "default_role_writes" in [v["rule"] for v in G.violations(clean)]
     poses = []
     monkeypatch.setattr(db.apps, "set_app_scope", lambda *a: poses.append(a) or True)
-    A._app(CTX, A.AppInput(op="set_scope", app_id=5, principal_type="user",
-                           principal_id="u2", scope={"leads": {"name": "Beta"}}))
-    A._app(CTX, A.AppInput(op="set_scope", app_id=5, principal_type="user",
-                           principal_id="u2", scope=None))
-    assert len(poses) == 2
-    e = _hors_standard(lambda: A._app(CTX, A.AppInput(
-        op="set_scope", app_id=5, principal_type="user", principal_id="u2",
-        scope={"leads": {"status": "ok"}})))
+    return poses
+
+
+def _scope(scope):
+    return A.AppInput(op="set_scope", app_id=5, principal_type="user", principal_id="u2",
+                      scope=scope)
+
+
+def test_sur_une_app_hors_standard_seul_un_perimetre_qui_restreint_passe(seams, monkeypatch,
+                                                                         exige):
+    """App exposée déjà hors standard ailleurs : restreindre (garder chaque contrainte en
+    place et en ajouter) passe s'il n'ajoute rien ; lever, changer une valeur ou retirer
+    un champ élargit et se refuse ; restreindre sur une colonne qu'un rôle non borné
+    écrit AJOUTE une violation, seule nommée."""
+    poses = _app_hors_standard_ailleurs(seams, monkeypatch, {"12": {"name": "Acme"}})
+    A._app(CTX, _scope({"leads": {"name": "Acme", "city": "Paris"}}))
+    assert len(poses) == 1
+    for elargit in (None, {"leads": {"name": "Beta"}}, {"leads": {"city": "Paris"}}):
+        _hors_standard(lambda: A._app(CTX, _scope(elargit)))
+    assert len(poses) == 1
+    e = _hors_standard(lambda: A._app(CTX, _scope({"leads": {"name": "Acme",
+                                                              "status": "ok"}})))
     assert [v["rule"] for v in e.details["violations"]] == ["scope_field_write"]
-    assert len(poses) == 2
+    assert len(poses) == 1
+
+
+def test_un_perimetre_se_juge_aussi_seul(seams, monkeypatch, exige):
+    """Le périmètre posé se juge aussi contre l'app sans périmètre : qu'un autre partage
+    borne déjà la même colonne ne l'excuse pas."""
+    poses = _app_hors_standard_ailleurs(seams, monkeypatch, None)
+    seams["vivants"].append({"principal_type": "user", "principal_id": "u3",
+                             "role": "contributor", "app_role": None,
+                             "app_scope": {"12": {"status": "no"}}, "expires_at": None})
+    e = _hors_standard(lambda: A._app(CTX, _scope({"leads": {"status": "ok"}})))
+    assert [v["rule"] for v in e.details["violations"]] == ["scope_field_write"]
+    assert poses == []
 
 
 def test_desarchiver_une_app_exposee_se_juge_archiver_jamais(seams, monkeypatch, exige):

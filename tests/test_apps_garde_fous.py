@@ -279,7 +279,10 @@ def test_cent_tableaux_un_refus_borne():
     ("project_roles", ["user_id", "role"]), ("deal_access", ["email", "level"]),
     ("access", ["email"]), ("admins", ["user"]), ("grants", ["member_id", "scope"]),
     ("acl_entries", ["sub", "resource"]), ("user_groups", ["user_id", "group_id"]),
-    ("group_members", ["member", "group_id"]), ("projectRoles", ["userEmail", "role"])])
+    ("group_members", ["member", "group_id"]), ("projectRoles", ["userEmail", "role"]),
+    ("x_admins", ["email"]), ("x_grants", ["account_id"]), ("x_capabilities", ["owner"]),
+    ("capabilities", ["uid"]), ("project_roles", ["person_id"]), ("deal_access", ["login"]),
+    ("acl_entries", ["staff_id"]), ("grants", ["principal_id"])])
 def test_un_tableau_qui_relie_une_personne_a_un_role_donne_des_droits(alias, colonnes):
     assert G.nature(alias, colonnes) == "droits"
     raw = {"tables": {alias: {"table": "31", "fields": colonnes,
@@ -292,7 +295,8 @@ def test_un_tableau_qui_relie_une_personne_a_un_role_donne_des_droits(alias, col
 @pytest.mark.parametrize("alias, colonnes", [
     ("contact_roles", ["contact_id", "role"]), ("contact_roles", []),
     ("deal_access", ["deal_id", "level"]), ("access", ["door", "opened_at"]),
-    ("grants", ["amount", "funder"]), ("research_grants", ["user_id", "amount"]),
+    ("grants", ["amount", "funder"]), ("research_grants", ["amount", "funder"]),
+    ("x_capabilities", ["name"]),
     ("acl_entries", ["resource", "level"]), ("group_members", ["group_id", "name"])])
 def test_sans_personne_ces_noms_restent_des_donnees(alias, colonnes):
     assert G.nature(alias, colonnes) != "droits"
@@ -315,6 +319,26 @@ def test_la_personne_se_lit_sous_tous_les_alias_du_tableau():
            "default_role": "viewer"}
     assert [r[:3] for r in _regles(raw)] == [("access_table_write", "project_roles",
                                               "member")]
+
+
+def test_un_nom_de_droits_sans_colonne_de_personne_reste_un_avertissement():
+    raw = {"tables": {"deal_access": {"table": "31", "fields": ["deal_id", "level"],
+                                      "add": ["level"]}},
+           "roles": {"viewer": {"tables": {"deal_access": LECTURE_SEULE}}, "member": {}},
+           "default_role": "viewer"}
+    assert _regles(raw) == []
+    (avis,) = G.a_surveiller(_m(raw))
+    assert "deal_access" in avis and "names a person" in avis
+
+
+@pytest.mark.parametrize("alias, champ", [
+    ("workspace_members", "is_manager"), ("tenant_members", "permissionLevel"),
+    ("participants", "role"), ("collaborateurs", "role")])
+def test_les_champs_d_acces_sur_d_autres_tableaux_de_membres(alias, champ):
+    raw = {"tables": {alias: {"table": "1", "fields": [champ], "set": {champ: "text"}}},
+           "roles": {"viewer": {"tables": {alias: LECTURE_SEULE}}, "member": {}},
+           "default_role": "viewer"}
+    assert _regles(raw) == [("access_field_write", alias, "member", champ)]
 
 
 @pytest.mark.parametrize("alias", ["membres", "staff", "employees", "equipe",

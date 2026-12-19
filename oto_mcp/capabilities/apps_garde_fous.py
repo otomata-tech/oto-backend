@@ -87,11 +87,12 @@ _DROITS = re.compile(r"(^|[_-])(" + _PORTEUR + r"_)?(permissions?|privileges?|ac
 # Un tableau qui donne des droits SI ses colonnes relient une personne (`_PERSONNE`) : un
 # nom qui désigne aussi des données (`contact_roles` = le rôle d'un contact dans un
 # dossier, `grants` = des subventions) ne compte que s'il porte une personne.
-_DROITS_SI_PERSONNE = re.compile(r"(^|[_-])(roles?|access|acces)$"
-                                 r"|^(admins?|grants?)$"
+_DROITS_SI_PERSONNE = re.compile(r"(^|[_-])(roles?|access|acces|admins?|grants?"
+                                 r"|capabilities)$"
                                  r"|^(acl_entries|user_groups|group_members)$", re.I)
 # Une colonne qui désigne une personne (un compte), non un contact ou une fiche.
-_PERSONNE = re.compile(r"^(email|sub|(users?|members?)(_id|_email|_sub)?)$", re.I)
+_PERSONNE = re.compile(r"^(email|sub|uid|login|owner|(users?|members?)(_id|_email|_sub)?"
+                       r"|(account|person|principal|staff|owner)_id)$", re.I)
 _IDENTITE = re.compile(r"^(auth[_-])?(users?|utilisateurs?|profiles?|profils?|user[_-]profiles?"
                        r"|accounts?|user[_-]accounts?|identities|identity)$", re.I)
 
@@ -102,10 +103,11 @@ _CHAMP_ACCES = re.compile(r"^(app_role|user_role|user_roles|is_admin|is_staff|is
 # Un nom qui est aussi une donnée ordinaire (le `role` d'un contact, le `scope` d'un
 # projet, les `grants` d'un dossier de financement) : il ne décide d'un accès que sur un
 # tableau de comptes, de profils ou de membres (`_COMPTES`).
-_CHAMP_ACCES_SUR_UN_COMPTE = re.compile(r"^(role|roles|role_id|admin|scopes?|access|grants?)$",
-                                        re.I)
-_MEMBRES = re.compile(r"^((team|org|group|project)_)?(members?|membres?|staff|employees?"
-                      r"|equipes?)$", re.I)
+_CHAMP_ACCES_SUR_UN_COMPTE = re.compile(r"^(role|roles|role_id|admin|scopes?|access|grants?"
+                                        r"|is_manager|permission_level)$", re.I)
+_MEMBRES = re.compile(r"^((team|org|group|project|workspace|tenant)_)?(members?|membres?"
+                      r"|staff|employees?|equipes?|participants?|collaborateurs?"
+                      r"|collaborators?|memberships?)$", re.I)
 _CHAMP_SECRET = re.compile(r"^(password|password_hash|encrypted_password|hashed_password"
                            r"|token|nonce|secret|api_key|otp"
                            r"|.+_(token|nonce|secret|api_key|otp|hash))$", re.I)
@@ -349,6 +351,12 @@ def a_surveiller(manifest: dict) -> list[str]:
                 out.append(f"{qui} can write table “{alias}”, which looks like "
                            f"{_NATURE[nat]}: a viewer could change who they are. Keep its "
                            "writes to an admin role, or scope its rows (`rows`).")
+                continue
+            if _DROITS_SI_PERSONNE.search(_mots(alias)):
+                out.append(f"{qui} can write table “{alias}”, whose name looks like roles "
+                           "or access, but none of its declared columns names a person: if "
+                           "it grants access, declare that column (`fields`) and keep its "
+                           "writes to an admin role.")
                 continue
             secrets = [c for c in _ecrits(t) if _CHAMP_SECRET.match(c)]
             if secrets:

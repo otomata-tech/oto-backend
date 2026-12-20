@@ -125,6 +125,10 @@ class Flow:
     # that depends on the value: the regions oto publishes an app for. The card says so
     # before the click. `None` or an absent name = no constraint to announce.
     ready_options: Optional[Callable[[str], dict]] = None
+    # True = the flow is an ALTERNATIVE to the connector's form, not its follow-up: a
+    # pasted credential is already complete (PostHog: a personal key, or "Connect with
+    # PostHog"). The card then closes after a save and keeps Connect one click away.
+    alternative: bool = False
 
 
 _FLOWS: dict[str, Flow] = {}
@@ -138,7 +142,8 @@ def declare(connector: str, *, start: Callable[..., FlowStart],
             fixed: Optional[Callable[[str], dict]] = None,
             warnings: Optional[Callable[[str], list]] = None,
             app_owner: Optional[Callable[[str], str]] = None,
-            ready_options: Optional[Callable[[str], dict]] = None) -> None:
+            ready_options: Optional[Callable[[str], dict]] = None,
+            alternative: bool = False) -> None:
     """Declare this connector's connection flow. Called at MODULE level (like
     `status_hints.register_state`): it is a pure declaration, it must be readable
     at import, without waiting for the FastMCP mount."""
@@ -153,7 +158,7 @@ def declare(connector: str, *, start: Callable[..., FlowStart],
                              callback_path=callback_path, app_ready=app_ready,
                              app_ready_scopes=app_ready_scopes,
                              fixed=fixed, warnings=warnings, app_owner=app_owner,
-                             ready_options=ready_options)
+                             ready_options=ready_options, alternative=alternative)
 
 
 def supports(connector: str) -> bool:
@@ -175,7 +180,8 @@ def describe(connector: str) -> Optional[dict]:
     from . import flow_status  # same package, no import-time side effect
     return {"label": f.label, "text_key": f.text_key,
             "params": [p.describe() for p in f.params],
-            "disconnect": flow_status.supports(connector)}
+            "disconnect": flow_status.supports(connector),
+            "alternative": f.alternative}
 
 
 async def start(connector: str, ctx, values: dict) -> FlowStart:

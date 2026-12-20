@@ -75,6 +75,9 @@ _DECLARATIONS: tuple[str, ...] = (
     "hunter",
     "reddit",
     "sirene",
+    # The UK neighbour of `sirene` (company register), served by the generic reader
+    # of its description; free platform key open to every org.
+    "companies_house",
     "droit",
     "attio",
     # Neighbour of `attio` (CRM) — wired 2026-10-02.

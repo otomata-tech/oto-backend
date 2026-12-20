@@ -75,6 +75,10 @@ SANS_DEBIT = frozenset({
     # dataforseo — served by the generic reader (`tools/decrits.py`), which notes the
     # settled cost as `quantity` (partner billing), never quota `units`.
     "dataforseo",
+    # companies_house — served by the generic reader, free public data: an open platform
+    # key with no daily cap, like `sirene`. The register's own pace (600 requests / 5 min
+    # per key) is held by the engine (`rate_limit` of the description), not by a quota.
+    "companies_house",
     "dropcontact_enrich", "dropcontact_result", "dropcontact_credits",
     "firecrawl_map", "firecrawl_scrape", "firecrawl_search", "firecrawl_crawl",
     "firecrawl_crawl_status", "firecrawl_cancel_crawl", "firecrawl_extract",

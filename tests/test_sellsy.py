@@ -51,7 +51,7 @@ def test_sellsy_is_a_multi_field_byo_connector():
     c = providers.REGISTRY["sellsy"]
     assert c.kind == "tools"
     # client_credentials : le secret posé n'est PAS la clé d'appel (jeton dérivé)
-    # → credential multi-champs résolu par resolve_credential_fields, pas keyed.
+    # → credential multi-champs (ou jeton de consentement, `auth/sellsy.py`), pas keyed.
     assert not c.keyed and c.secret_kind == "fields"
     assert "sellsy" not in providers.KEY_PROVIDERS
     assert {f.name for f in c.credential_fields} == {"client_id", "client_secret"}
@@ -99,8 +99,10 @@ def test_client_exposes_methods_called_by_tools():
 # --- dispatch -----------------------------------------------------------------
 
 def _with_fake_client():
-    creds = patch("oto_mcp.access.resolve_credential_fields",
-                  return_value={"client_id": "id", "client_secret": "sec"})
+    from types import SimpleNamespace
+    creds = patch("oto_mcp.access.resolve_credential",
+                  return_value=SimpleNamespace(
+                      config={}, fields={"client_id": "id", "client_secret": "sec"}))
     cls = patch("oto.tools.sellsy.SellsyClient")
     return creds, cls
 

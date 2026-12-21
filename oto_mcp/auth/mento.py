@@ -39,6 +39,9 @@ once). The access token never goes to the database: a process cache keyed by the
 of the row and its refresh token. A dead authorization MARKS the row (`health_ko`),
 never purges it; a refusal of the application (bad secret, server error) marks
 nothing — the person is not at fault.
+
+Every request (token server, identity) goes out through oto's egress guard
+(`egress_transport`), on behalf of the holder of the person's vault row.
 """
 from __future__ import annotations
 
@@ -53,7 +56,7 @@ from urllib.parse import urlencode
 
 import requests
 
-from .. import credentials_store, status_hints
+from .. import credentials_store, egress, egress_transport, status_hints
 from ..connectors import flow as connector_flow
 from ..connectors import health as connector_health
 from ..connectors import link as connector_link
@@ -228,25 +231,34 @@ connector_flow.declare(
 
 # --- the token requests ------------------------------------------------------
 
+def _session(titulaire: tuple) -> requests.Session:
+    """The guarded session a token request goes out through (`egress_transport`)."""
+    return egress_transport.session(connector=CONNECTOR, field="token_url",
+                                    titulaire=titulaire)
+
+
 def exchange_code(client_id: str, client_secret: str, code: str, redirect: str,
-                  verifier: str) -> dict:
+                  verifier: str, *, titulaire: tuple) -> dict:
     """The code → tokens: PKCE verifier and resource indicator, secret in the body."""
-    return oauth_flow.exchange_code(
-        TOKEN_URL, code=code, client_id=client_id, client_secret=client_secret,
-        redirect=redirect, extra={"code_verifier": verifier, "resource": RESOURCE},
-        timeout=_TIMEOUT)
+    with _session(titulaire) as s:
+        return oauth_flow.exchange_code(
+            TOKEN_URL, code=code, client_id=client_id, client_secret=client_secret,
+            redirect=redirect, extra={"code_verifier": verifier, "resource": RESOURCE},
+            timeout=_TIMEOUT, session=s)
 
 
-def refresh(client_id: str, client_secret: str, refresh_token: str) -> dict:
+def refresh(client_id: str, client_secret: str, refresh_token: str, *,
+            titulaire: tuple) -> dict:
     """A renewal, with the resource indicator: without it the provider returns an
     opaque token the API refuses. `MentoReauthRequired` when the grant is dead
     (`invalid_grant`), `MentoRenewalRefused` otherwise. The body is never echoed: it
     answers about a token."""
     try:
-        r = requests.post(TOKEN_URL, timeout=_TIMEOUT, data={
-            "grant_type": "refresh_token", "refresh_token": refresh_token,
-            "client_id": client_id, "client_secret": client_secret,
-            "resource": RESOURCE})
+        with _session(titulaire) as s:
+            r = s.post(TOKEN_URL, timeout=_TIMEOUT, data={
+                "grant_type": "refresh_token", "refresh_token": refresh_token,
+                "client_id": client_id, "client_secret": client_secret,
+                "resource": RESOURCE})
     except requests.RequestException as e:
         raise MentoRenewalRefused(
             f"mento.cc could not be reached to renew the access ({type(e).__name__})."
@@ -273,6 +285,11 @@ def _iso(dt: datetime) -> str:
 
 def _scope(org_id: int, sub: str) -> tuple[str, str]:
     return credentials_store.MEMBER, credentials_store.member_id(org_id, sub)
+
+
+def _titulaire(ligne: tuple) -> tuple:
+    """On whose behalf a request of this row goes out (`egress.titulaire_de`)."""
+    return egress.titulaire_de(ligne[0], ligne[1])
 
 
 def _cle(ligne: tuple, refresh_token: str) -> str:
@@ -314,22 +331,23 @@ def exchange_and_persist(parsed: dict, code: str) -> dict:
     from ..tools import mento as mento_outil  # lazy: the tool module mounts later
 
     sub, org_id = parsed["sub"], parsed["org"]
+    entity_type, entity_id = _scope(org_id, sub)
+    ligne = (entity_type, entity_id, "")
     client_id, client_secret = app()
-    jetons = exchange_code(client_id, client_secret, code, _redirect(), parsed["v"])
+    jetons = exchange_code(client_id, client_secret, code, _redirect(), parsed["v"],
+                           titulaire=_titulaire(ligne))
     if not jetons.get("refresh_token"):
         raise RuntimeError("mento.cc did not issue a refresh token: nothing was saved.")
     if not jetons.get("access_token"):
         raise RuntimeError("mento.cc did not issue an access token: nothing was saved.")
-    moi = mento_outil.appeler(jetons["access_token"], "/me")
+    moi = mento_outil.appeler(jetons["access_token"], "/me", titulaire=_titulaire(ligne))
     owner_id = moi.get("owner_id") if isinstance(moi, dict) else None
     if not owner_id:
         raise RuntimeError("mento.cc did not say which account signed in "
                            "(`owner_id` missing from /me): nothing was saved.")
-    entity_type, entity_id = _scope(org_id, sub)
     meta = {"owner_id": owner_id, "email": moi.get("email"),
             "scopes": jetons.get("scope"),
             "connected_at": _iso(datetime.now(timezone.utc))}
-    ligne = (entity_type, entity_id, "")
     with _verrou_ligne(ligne) as conn:
         credentials_store.set_credential(entity_type, entity_id, CONNECTOR,
                                          jetons["refresh_token"], set_by=sub, meta=meta,
@@ -359,7 +377,8 @@ def _renouveler(ligne: tuple, refresh_token: str, *, reprise: bool = False) -> s
             return deja  # renewed while we waited for the lock
         client_id, client_secret = app()
         try:
-            jetons = refresh(client_id, client_secret, refresh_token)
+            jetons = refresh(client_id, client_secret, refresh_token,
+                             titulaire=_titulaire(ligne))
         except MentoReauthRequired as e:
             refus = e
         except MentoRenewalRefused as e:
@@ -396,13 +415,20 @@ def _ligne_de(sub: str):
     return (rc.entity_type, rc.entity_id, rc.account or ""), rc.key
 
 
-def access_token_for(sub: str) -> str:
-    """A valid access token for the person, renewed if it expires within a minute.
-    Raises a `McpError` (not connected), `RuntimeError` (application not configured),
-    `MentoRenewalRefused` (application refused) or `MentoReauthRequired` (dead
-    authorization: the row is marked, the card says "reconnect")."""
+def access_for(sub: str) -> tuple[str, tuple]:
+    """A valid access token for the person, renewed if it expires within a minute, and
+    the holder its calls go out on behalf of. Raises a `McpError` (not connected),
+    `RuntimeError` (application not configured), `MentoRenewalRefused` (application
+    refused) or `MentoReauthRequired` (dead authorization: the row is marked, the card
+    says "reconnect")."""
     ligne, refresh_token = _ligne_de(sub)
-    return _en_cache(ligne, refresh_token) or _renouveler(ligne, refresh_token)
+    jeton = _en_cache(ligne, refresh_token) or _renouveler(ligne, refresh_token)
+    return jeton, _titulaire(ligne)
+
+
+def access_token_for(sub: str) -> str:
+    """`access_for` without the holder."""
+    return access_for(sub)[0]
 
 
 def oublier_jeton(sub: str) -> None:

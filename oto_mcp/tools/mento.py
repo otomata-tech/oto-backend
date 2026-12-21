@@ -20,19 +20,23 @@ are, the error taxonomy classifies them as retryable.
 
 The list and the search read one page by default and answer `{items, next_cursor,
 pages}`, as the library's engine does; `all_pages` follows `next_cursor` up to
-`max_pages` (at most 5).
+`max_pages` (at most 5). Their DEFAULT view (ADR 0047) keeps of each meeting's
+headline its title and summary: its author and date are what `get_meeting` serves, one
+meeting at a time. `full=True` returns each meeting as mento.cc sends it.
+
+Every call goes out through oto's egress guard (`egress_transport`), on behalf of the
+holder of the person's vault row.
 """
 from __future__ import annotations
 
 import re
 from typing import Annotated, Any, Literal, Optional
 
-import requests
 from fastmcp import FastMCP
 from mcp.types import ErrorData, INVALID_PARAMS
 from pydantic import Field
 
-from .. import access
+from .. import access, egress_transport
 from ..mcp_errors import McpError
 from ..texte_tiers import cloture
 from .lecture import LECTURE
@@ -47,7 +51,9 @@ MAX_PAGES = 5
 
 _CONTENUS = ("transcript", "minutes", "headline", "audio", "share")
 
-_PAGINE = ("all_pages", "max_pages")
+_PAGINE = ("all_pages", "max_pages", "full")
+#: What the default view keeps of a meeting's headline (`full=True`: all of it).
+_TETE_GARDEE = ("title", "summary")
 _FILTRES = ("from", "to", "participant", "team")
 
 #: op → the arguments it reads (the description's input), REQUIRED first.
@@ -87,15 +93,19 @@ def _bad(msg: str) -> McpError:
     return McpError(ErrorData(code=INVALID_PARAMS, message=msg))
 
 
-def appeler(access_token: str, chemin: str, params: Optional[dict] = None) -> Any:
+def appeler(access_token: str, chemin: str, params: Optional[dict] = None, *,
+            titulaire: tuple) -> Any:
     """One GET on the API, JSON asked (`Accept: application/json`: the transcript
-    route answers plain text otherwise). Raises `UpstreamHTTPError` on a status >= 400."""
+    route answers plain text otherwise), through the egress guard on behalf of
+    `titulaire`. Raises `UpstreamHTTPError` on a status >= 400."""
     from oto.tools.common.errors import UpstreamHTTPError
 
-    r = requests.get(API + chemin, timeout=_TIMEOUT,
-                     params={k: v for k, v in (params or {}).items() if v is not None},
-                     headers={"Authorization": f"Bearer {access_token}",
-                              "Accept": "application/json"})
+    with egress_transport.session(connector=_NAME, field="base_url",
+                                  titulaire=titulaire) as s:
+        r = s.get(API + chemin, timeout=_TIMEOUT,
+                  params={k: v for k, v in (params or {}).items() if v is not None},
+                  headers={"Authorization": f"Bearer {access_token}",
+                           "Accept": "application/json"})
     if r.status_code >= 400:
         raise UpstreamHTTPError.from_response(r, service=_NAME)
     try:
@@ -146,6 +156,19 @@ def _check(op: str, given: dict) -> None:
         raise _bad("; ".join(fautes) + ". Nothing was done.")
 
 
+def _shape(page: dict, full: bool) -> dict:
+    """The default view of a list or a search: each meeting's headline cut to its title
+    and summary; the envelope (`next_cursor`, `pages`) intact. `full=True` returns the
+    page as mento.cc sends it."""
+    if full:
+        return page
+    return {**page, "items": [
+        {**item, "headline": {k: v for k, v in item["headline"].items()
+                              if k in _TETE_GARDEE}}
+        if isinstance(item, dict) and isinstance(item.get("headline"), dict) else item
+        for item in page["items"]]}
+
+
 def _upstream_message(e) -> str:
     """A mento.cc refusal (4xx but 401 and 429): the description's message for its
     status, the body fenced."""
@@ -170,7 +193,8 @@ def register(mcp: FastMCP) -> None:
         sub = access.current_user_sub_or_raise()
         for tentative in (1, 2):
             try:
-                return appeler(mento_auth.access_token_for(sub), chemin, params)
+                jeton, titulaire = mento_auth.access_for(sub)
+                return appeler(jeton, chemin, params, titulaire=titulaire)
             except UpstreamHTTPError as e:
                 if e.status_code == 401:
                     mento_auth.oublier_jeton(sub)
@@ -244,6 +268,10 @@ def register(mcp: FastMCP) -> None:
         max_pages: Annotated[Optional[int], Field(
             description="list_meetings / search_meetings — Pages read when all_pages is "
                         "true.")] = None,
+        full: Annotated[bool, Field(
+            description="list_meetings / search_meetings — True returns each meeting as "
+                        "mento.cc sends it. The default keeps of its headline the title "
+                        "and summary (author and date: op='get_meeting').")] = False,
     ) -> Any:
         """mento.cc keeps the meeting recordings of the signed-in person: metadata,
         participants, transcript, minutes written by an agent, and a headline (title and
@@ -285,12 +313,13 @@ def register(mcp: FastMCP) -> None:
           transcript d'une réunion, transcription d'une réunion, ce qui s'est dit.
 
         list_meetings and search_meetings answer {items, next_cursor, pages}, 50 items a
-        page. An argument the op does not read is refused.
+        page; by default each headline keeps its title and summary (see `full`). An
+        argument the op does not read is refused.
         """
         _check(op, {"q": q, "id": id, "from": from_, "to": to,
                     "participant": participant, "team": team, "has": has,
                     "lacks": lacks, "tag": tag, "cursor": cursor,
-                    "all_pages": all_pages, "max_pages": max_pages})
+                    "all_pages": all_pages, "max_pages": max_pages, "full": full})
         if op == "get_me":
             return _lire("/me")
         if op == "get_meeting":
@@ -300,6 +329,6 @@ def register(mcp: FastMCP) -> None:
         filtres = {"from": from_, "to": to, "participant": participant, "team": team,
                    "cursor": cursor}
         if op == "search_meetings":
-            return _pages({"q": q, **filtres}, all_pages, max_pages)
-        return _pages({**filtres, "has": has, "lacks": lacks, "tag": tag},
-                      all_pages, max_pages)
+            return _shape(_pages({"q": q, **filtres}, all_pages, max_pages), full)
+        return _shape(_pages({**filtres, "has": has, "lacks": lacks, "tag": tag},
+                             all_pages, max_pages), full)

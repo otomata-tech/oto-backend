@@ -2,9 +2,9 @@
 application plateforme, indicateur de ressource, refresh token qui tourne) et l'outil de
 lecture.
 
-⚠️ HTTP MOQUÉ à sa frontière (`requests.post` pour le serveur de jetons, `requests.get`
-pour l'API), le coffre et les réglages sont des faux en mémoire : aucun appel réel ni
-base. La RÉSOLUTION du credential, elle, est la vraie (`access.resolve_credential`).
+⚠️ HTTP MOQUÉ à sa frontière : la session gardée (`egress_transport.session`) est un
+faux qui note au nom de qui elle sort ; le coffre et les réglages sont des faux en
+mémoire : aucun appel réel ni base. La RÉSOLUTION du credential, elle, est la vraie (`access.resolve_credential`).
 Vérifié : le registre, l'application absente nommée, le flux hébergé (state signé à usage
 unique, vérificateur PKCE), `resource` aux trois endroits (autorisation, échange,
 renouvellement) et `prompt=consent`, le retour de connexion (identité en meta), le
@@ -24,7 +24,6 @@ import types
 import urllib.parse
 
 import pytest
-import requests
 
 from _app_instance_simule import coffre_depuis_les_reglages
 
@@ -60,9 +59,11 @@ class _Reponse:
 
 
 class _Http:
-    """Le serveur de jetons et l'API, en mémoire : chaque requête est notée."""
+    """Le serveur de jetons et l'API, en mémoire : chaque requête est notée, et chaque
+    session gardée ouverte (`connector`, `titulaire`)."""
 
     def __init__(self):
+        self.sessions: list[dict] = []
         self.posts: list[dict] = []
         self.gets: list[tuple] = []
         self.jetons = [{"access_token": "AT1", "refresh_token": "RT1", "expires_in": 3600,
@@ -86,6 +87,24 @@ class _Http:
         reponses = self.api.get(chemin) or [(404, {"detail": "inconnu"})]
         status, body = reponses.pop(0) if len(reponses) > 1 else reponses[0]
         return _Reponse(status, body, url)
+
+
+class _SessionGardee:
+    def __init__(self, http, politique):
+        self.http = http
+        http.sessions.append(politique)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def post(self, *a, **k):
+        return self.http.post(*a, **k)
+
+    def get(self, *a, **k):
+        return self.http.get(*a, **k)
 
 
 class _Coffre:
@@ -134,14 +153,14 @@ class _Coffre:
 
 @pytest.fixture
 def env(monkeypatch):
-    from oto_mcp import access, credentials_store, db, roles
+    from oto_mcp import access, credentials_store, db, egress_transport, roles
     from oto_mcp.auth import mento as mento_auth
     from oto_mcp.connectors import activation, cardinality
     from oto_mcp.db import connector_settings as store
 
     http = _Http()
-    monkeypatch.setattr(requests, "post", http.post)
-    monkeypatch.setattr(requests, "get", http.get)
+    monkeypatch.setattr(egress_transport, "session",
+                        lambda **politique: _SessionGardee(http, politique))
     reglages = dict(_APP)
     monkeypatch.setattr(store, "list_connector_settings", lambda *a, **k: [
         {"scope_type": "platform", "scope_id": "platform", "connector": CONNECTEUR,
@@ -292,6 +311,8 @@ def test_retour_echange_avec_resource_et_verificateur_puis_range_le_refresh_toke
         "id-de-l-application", "secret-de-l-application"), "secret dans le corps"
     ((chemin, _p, entetes),) = env.http.gets
     assert chemin == "/me" and entetes["Authorization"] == "Bearer AT1"
+    assert [p["titulaire"] for p in env.http.sessions] == [("member", MEMBRE)] * 2, (
+        "l'échange et l'identité sortent par la garde d'egress, au nom de la ligne")
     ligne = env.coffre.lignes[("member", MEMBRE, "")]
     assert ligne["secret"] == "RT1"
     assert ligne["meta"]["owner_id"] == "proprietaire-1"
@@ -394,14 +415,14 @@ def test_renouvellement_concurrent_reprend_le_jeton_neuf_sans_rejouer(env):
 def test_un_refus_apres_reconnexion_n_est_pas_une_autorisation_morte(env, monkeypatch):
     env.coffre.poser("RT1", _META)
 
-    def post(url, data=None, timeout=None, **_):
+    def post(url, data=None, timeout=None, **_):  # noqa: ARG001
         env.http.posts.append(dict(data))
         if data["refresh_token"] == "RT1":
             env.coffre.poser("RT9", _META)  # reconnecté pendant l'appel
             return _Reponse(400, {"error": "invalid_grant"})
         return _Reponse(200, {"access_token": "AT9", "refresh_token": "RT9",
                               "expires_in": 3600})
-    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(env.http, "post", post)
     assert env.auth.access_token_for(SUB) == "AT9"
     assert not env.coffre.lignes[("member", MEMBRE, "")]["meta"].get("health_ko")
 
@@ -477,6 +498,28 @@ def test_op_appelle_la_route_de_la_description(env, outil):
     assert chemin == f"/recordings/{_REUNION}/transcript" and params == {"to": "10:00"}
     assert entetes["Accept"] == "application/json"
     assert entetes["Authorization"] == "Bearer AT2"
+
+
+def test_l_api_sort_par_la_garde_d_egress_au_nom_de_la_ligne(env, outil):
+    outil.fn(op="get_me")
+    assert env.http.sessions and all(
+        p["connector"] == "mento" and p["titulaire"] == ("member", MEMBRE)
+        for p in env.http.sessions)
+
+
+def test_les_listes_resserrent_l_entete_par_defaut_et_full_rend_le_brut(env, outil):
+    tete = {"title": "Point", "summary": "Résumé", "author": "agent",
+            "updated_at": "2026-12-20T10:00:00Z"}
+    page = {"items": [{"id": "a", "headline": tete}, {"id": "b", "headline": None}],
+            "next_cursor": None}
+    env.http.api["/recordings"] = [(200, page)]
+    out = outil.fn(op="list_meetings")
+    assert out["items"] == [{"id": "a", "headline": {"title": "Point", "summary": "Résumé"}},
+                            {"id": "b", "headline": None}]
+    assert (out["next_cursor"], out["pages"]) == (None, 1)
+    assert outil.fn(op="search_meetings", q="point", full=True)["items"] == page["items"]
+    with pytest.raises(McpError, match="does not take `full`"):
+        outil.fn(op="get_meeting", id=_REUNION, full=True)
 
 
 def test_liste_et_recherche_rendent_une_page_et_suivent_le_curseur(env, outil):

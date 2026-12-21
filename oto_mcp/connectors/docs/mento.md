@@ -30,6 +30,8 @@ until they are set, the card stays visible and « connect » refuses **naming th
 
 lists and searches answer `{items, next_cursor, pages}`, 50 meetings a page; `cursor=next_cursor` reads the next one, `all_pages=true` follows up to 5 pages. An argument an op does not read is refused, never dropped.
 
+by default the lists are tightened: each meeting's headline keeps its title and summary; its author and date come with `get_meeting`. `full=True` returns each meeting as mento.cc sends it.
+
 ## note — what is not here
 
 no minutes text, no shares, no exports, no audio file, no writing (title, tags, headline, minutes): the mento client and its own MCP server cover them.

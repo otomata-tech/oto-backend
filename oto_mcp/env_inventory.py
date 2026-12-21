@@ -1196,10 +1196,10 @@ _REGLAGES: tuple[Variable, ...] = (
     # -- secrets / URLs optionnels (absence = dégradation propre) -------------
     Variable("OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS", Classe.REGLAGE, None,
              "Ancienne valeur de `OTO_MCP_OAUTH_STATE_SECRET`, posée le temps d'une rotation "
-             "de la clé de signature. Vérification seule, et seulement pour les liens de "
-             "désinscription des relances et du digest de signaux (`optout`, "
-             "`digest_optout`), qui n'expirent pas ; aucune autre famille de jetons ne la "
-             "lit, et elle ne signe rien. Absente ou vide : rien ne change. Égale à la clé "
+             "de la clé de signature. Vérification seule, et seulement pour les quatre liens "
+             "de désinscription (relances, digest de signaux, résumé des lecteurs, alertes "
+             "d'agents), qui n'expirent pas ; aucune autre famille de jetons ne la lit, et "
+             "elle ne signe rien. Absente ou vide : rien ne change. Égale à la clé "
              "courante : refus de démarrer. Secret facultatif, tiré par le lanceur "
              "(`OTO_SECRETS_OPTIONNELS`). Procédure : docs/cle-de-signature.md.",
              ("oto_mcp/cle_de_signature.py:36",)),

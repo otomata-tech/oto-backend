@@ -34,13 +34,13 @@ sa route (`/o/u/<token>` / `/o/d/<token>`) : un jeton de relance ne vérifie jam
 comme un jeton de digest, et réciproquement — `verify()` ne rend un `sub` que pour
 `_TYP`, `verify_digest()` que pour `_TYP_DIGEST`.
 
-⚠️ **Rotation de la clé de signature : seuls `optout` et `digest_optout` survivent.**
+⚠️ **Rotation de la clé de signature : les quatre liens de désinscription survivent.**
 Posée, `OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS` (l'ancienne clé, `cle_de_signature`) est
-essayée APRÈS la clé courante, pour ces deux `typ` seulement (`_TYPS_SOUS_CLE_PRECEDENTE`) :
-le lien d'une relance ou d'un digest déjà envoyé continue de désinscrire. La signature,
-elle, n'utilise que la clé courante. Les liens du résumé des lecteurs et des alertes
-d'agents ne sont PAS dans cette liste : une rotation les coupe (procédure et effets :
-`docs/cle-de-signature.md`).
+essayée APRÈS la clé courante, pour les quatre `typ` de ce module et eux seuls
+(`_TYPS_SOUS_CLE_PRECEDENTE`) : un lien de désinscription déjà envoyé (relance, digest,
+résumé des lecteurs, alertes d'agents) continue de désinscrire. La signature, elle,
+n'utilise que la clé courante. Aucune autre famille de jetons ne lit l'ancienne clé
+(procédure et effets : `docs/cle-de-signature.md`).
 """
 from __future__ import annotations
 
@@ -59,9 +59,9 @@ _TYP_LECTEURS = "readers_digest_optout"  # résumé des lecteurs d'une procédur
 _TYP_ALERTES = "agent_alert_optout"     # alertes d'agents par courriel (bloqué, clé en panne)
 
 # Les seuls `typ` qu'une ANCIENNE clé ouvre encore après une rotation (cf. l'en-tête du
-# module) : les liens de relance et de digest déjà envoyés. Tout autre `typ` n'est
-# vérifié qu'avec la clé courante.
-_TYPS_SOUS_CLE_PRECEDENTE = frozenset({_TYP, _TYP_DIGEST})
+# module) : les quatre liens de désinscription, qui n'expirent pas. Un `typ` ajouté ici
+# plus tard n'y entre que par décision écrite (`docs/cle-de-signature.md`).
+_TYPS_SOUS_CLE_PRECEDENTE = frozenset({_TYP, _TYP_DIGEST, _TYP_LECTEURS, _TYP_ALERTES})
 
 
 class OptOutSecretManquant(RuntimeError):

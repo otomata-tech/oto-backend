@@ -1,11 +1,12 @@
 """La rotation de la clé de signature (`OTO_MCP_OAUTH_STATE_SECRET`) : l'ancienne clé
 (`OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS`) ne vaut qu'en VÉRIFICATION, et seulement pour les
-liens de désinscription des relances et du digest (`optout`, `digest_optout`).
+quatre liens de désinscription (`optout`, `digest_optout`, `readers_digest_optout`,
+`agent_alert_optout`).
 
 Pour CHAQUE famille de jetons signés par cette clé, ce banc prouve :
 
 - un jeton signé avec l'ANCIENNE clé est refusé quand l'ancienne clé est posée — sauf
-  `optout` et `digest_optout`, qui restent acceptés ;
+  les quatre liens de désinscription, acceptés avec elle et refusés sans elle ;
 - un jeton signé avec la clé COURANTE est accepté, ancienne clé posée ou non.
 
 S'y ajoutent : l'ancienne clé absente ou vide ne change rien ; égale à la courante, elle
@@ -120,12 +121,6 @@ REFUSEES_A_L_ANCIENNE_CLE = [
             lambda j: liens_fichiers.lire(j, liens_fichiers.LECTURE) is not None),
     Famille("desktop_handoff", _code_du_bureau,
             lambda j: desktop_handoff._ouvrir(j) is not None),
-    Famille("readers_digest_optout",
-            lambda: outreach_optout.lien_lecteurs(SUB).rsplit("/", 1)[1],
-            lambda j: outreach_optout.verify_lecteurs(j) == SUB),
-    Famille("agent_alert_optout",
-            lambda: outreach_optout.lien_alertes(SUB).rsplit("/", 1)[1],
-            lambda j: outreach_optout.verify_alertes(j) == SUB),
 ]
 
 ACCEPTEES_A_L_ANCIENNE_CLE = [
@@ -133,6 +128,12 @@ ACCEPTEES_A_L_ANCIENNE_CLE = [
             lambda j: outreach_optout.verify(j) == SUB),
     Famille("digest_optout", lambda: outreach_optout.lien_digest(SUB).rsplit("/", 1)[1],
             lambda j: outreach_optout.verify_digest(j) == SUB),
+    Famille("readers_digest_optout",
+            lambda: outreach_optout.lien_lecteurs(SUB).rsplit("/", 1)[1],
+            lambda j: outreach_optout.verify_lecteurs(j) == SUB),
+    Famille("agent_alert_optout",
+            lambda: outreach_optout.lien_alertes(SUB).rsplit("/", 1)[1],
+            lambda j: outreach_optout.verify_alertes(j) == SUB),
 ]
 
 TOUTES = REFUSEES_A_L_ANCIENNE_CLE + ACCEPTEES_A_L_ANCIENNE_CLE
@@ -185,10 +186,13 @@ def test_sans_ancienne_cle_RIEN_ne_change(monkeypatch, famille, precedente):
 
 def test_la_signature_n_utilise_QUE_la_cle_courante(monkeypatch):
     """Un lien frappé pendant la rotation est celui de la clé courante, octet pour octet."""
+    def liens():
+        return (outreach_optout.sign(SUB), outreach_optout.lien_digest(SUB),
+                outreach_optout.lien_lecteurs(SUB), outreach_optout.lien_alertes(SUB))
     _sous(monkeypatch, COURANTE)
-    seul = (outreach_optout.sign(SUB), outreach_optout.lien_digest(SUB))
+    seul = liens()
     _sous(monkeypatch, COURANTE, precedente=ANCIENNE)
-    assert (outreach_optout.sign(SUB), outreach_optout.lien_digest(SUB)) == seul
+    assert liens() == seul
     # Et il ne vérifie pas sous la seule ancienne clé.
     jeton = outreach_optout.sign(SUB)
     _sous(monkeypatch, ANCIENNE)
@@ -200,9 +204,12 @@ def test_un_lien_de_relance_de_l_ancienne_cle_ne_vaut_toujours_pas_digest(monkey
     _sous(monkeypatch, ANCIENNE)
     relance = outreach_optout.sign(SUB)
     lecteurs = outreach_optout.lien_lecteurs(SUB).rsplit("/", 1)[1]
+    alertes = outreach_optout.lien_alertes(SUB).rsplit("/", 1)[1]
     _sous(monkeypatch, COURANTE, precedente=ANCIENNE)
     assert outreach_optout.verify_digest(relance) is None
     assert outreach_optout.verify(lecteurs) is None
+    assert outreach_optout.verify_lecteurs(alertes) is None
+    assert outreach_optout.verify_alertes(relance) is None
 
 
 # ── Ancienne clé égale à la courante : refus explicite ────────────────────────
@@ -219,16 +226,16 @@ def test_le_demarrage_joue_la_garde():
     assert "cle_de_signature.verifier_reglages()" in inspect.getsource(server.main)
 
 
-@pytest.mark.parametrize("verifier", [outreach_optout.verify, outreach_optout.verify_digest],
-                         ids=["optout", "digest_optout"])
-def test_ancienne_cle_EGALE_a_la_courante_leve_a_la_verification(monkeypatch, verifier):
+@pytest.mark.parametrize("famille", ACCEPTEES_A_L_ANCIENNE_CLE,
+                         ids=_ids(ACCEPTEES_A_L_ANCIENNE_CLE))
+def test_ancienne_cle_EGALE_a_la_courante_leve_a_la_verification(monkeypatch, famille):
     """Pas de repli silencieux : la vérification qui la consulterait lève, même pour un
     jeton que la clé courante seule accepterait."""
     _sous(monkeypatch, COURANTE)
-    jeton = outreach_optout.sign(SUB)
+    jeton = famille.frapper()
     _sous(monkeypatch, COURANTE, precedente=COURANTE)
     with pytest.raises(cle_de_signature.ClePrecedenteInvalide):
-        verifier(jeton)
+        famille.ouvrir(jeton)
 
 
 def test_ancienne_cle_distincte_et_valide_est_rendue(monkeypatch):

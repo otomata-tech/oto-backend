@@ -22,10 +22,10 @@ Recensé dans le code (lecteurs directs : `auth/flow.py`, `upload_tokens.py`,
 | lien de CV (`wttj_resume`) | `tools/wttj_resume` | 30 jours | **refusé** |
 | lien de fichier (`file_get`, `file_part`) | `liens_fichiers` (sous-clé `file-link/v1`) | 7 jours au plus | **refusé** |
 | code du bureau (`desktop_handoff`) | `desktop_handoff` (sous-clé du même nom) | 60 s | **refusé** |
-| désinscription du résumé des lecteurs (`readers_digest_optout`) | `outreach_optout` | aucune | **refusé** |
-| désinscription des alertes d'agents (`agent_alert_optout`) | `outreach_optout` | aucune | **refusé** |
 | désinscription des relances (`optout`) | `outreach_optout` | aucune | **accepté** si l'ancienne clé est posée |
 | désinscription du digest de signaux (`digest_optout`) | `outreach_optout` | aucune | **accepté** si l'ancienne clé est posée |
+| désinscription du résumé des lecteurs (`readers_digest_optout`) | `outreach_optout` | aucune | **accepté** si l'ancienne clé est posée |
+| désinscription des alertes d'agents (`agent_alert_optout`) | `outreach_optout` | aucune | **accepté** si l'ancienne clé est posée |
 
 `auth/pkce.make_state` / `verify_state` reçoivent leur clé en argument ; aucun appelant ne
 leur passe celle-ci aujourd'hui.
@@ -40,9 +40,11 @@ valeur d'AVANT la rotation.
 
 - **Vérification seule** : rien n'est jamais signé avec elle. Un lien frappé pendant ou
   après la rotation l'est sous la clé courante.
-- **Deux `typ` seulement** : `optout` et `digest_optout`, essayés d'abord sous la clé
-  courante, puis sous l'ancienne (`outreach_optout._TYPS_SOUS_CLE_PRECEDENTE`). Le
-  cloisonnement des `typ` reste entier : un lien de relance ne vaut jamais digest.
+- **Les quatre liens de désinscription seulement** : `optout`, `digest_optout`,
+  `readers_digest_optout` et `agent_alert_optout`, essayés d'abord sous la clé courante,
+  puis sous l'ancienne (`outreach_optout._TYPS_SOUS_CLE_PRECEDENTE`). Ce sont les seuls
+  jetons sans échéance : un lien de désinscription qui casse fait d'un refus une corvée.
+  Le cloisonnement des `typ` reste entier : un lien de relance ne vaut jamais digest.
 - **Absente ou vide** : rien ne change.
 - **Égale à la clé courante** : le démarrage refuse (`cle_de_signature.verifier_reglages`,
   dans `server.main`), et la vérification qui la consulterait lève
@@ -57,12 +59,9 @@ valeur d'AVANT la rotation.
   frappe un nouveau), les liens de fichiers servis par l'instance (jusqu'à 7 jours : l'outil
   qui les a rendus en rend de nouveaux), les liens de CV (jusqu'à 30 jours), un code du
   bureau en vol.
-- **Ce qui tombe pour de bon** : les liens de désinscription du résumé des lecteurs et des
-  alertes d'agents déjà envoyés. La page dit « lien invalide » ; le prochain courriel porte
-  un lien valide, et le refus des alertes reste possible depuis les réglages personnels du
-  tableau de bord.
-- **Ce qui tient** : les liens de désinscription des relances et du digest déjà envoyés,
-  tant que l'ancienne clé est posée.
+- **Ce qui tient** : les quatre liens de désinscription déjà envoyés (relances, digest de
+  signaux, résumé des lecteurs, alertes d'agents), tant que l'ancienne clé est posée.
+  Retirée, ils tombent tous : la page dit « lien invalide ».
 - **Les empreintes du journal changent** (`journal_secrets`, clé courante seule) :
   - `mask()` — le `#` + 12 hex qui remplace un jeton dans le journal d'appels
     (`tool_calls.args` des routes à paramètre secret et des arguments de capacité
@@ -77,8 +76,10 @@ valeur d'AVANT la rotation.
 - **Ce qui ne change pas** : le coffre (`OTO_MCP_MASTER_KEY`, autre clé), les jetons `oto_`,
   les liens publics de documents et les invitations (rangés en base, pas signés par cette
   clé).
-- **Ce que l'ancienne clé garde** : le pouvoir de forger un lien de désinscription de relance
-  ou de digest pour un compte, rien d'autre (aucune lecture, aucune écriture d'org).
+- **Ce que l'ancienne clé garde** : le pouvoir de forger, pour un compte dont on connaît
+  l'identifiant, un lien qui le désinscrit de l'un des quatre courriels (relances, digest
+  de signaux, résumé des lecteurs, alertes d'agents). Rien d'autre : aucune lecture,
+  aucune écriture d'org, aucun autre jeton.
 
 ## Procédure
 
@@ -104,7 +105,7 @@ OAuth commencé sur elle et terminé sur l'entrante échoue, et se relance.
 
 ## Quand retirer l'ancienne clé
 
-Les liens de désinscription des relances et du digest n'expirent pas : un courriel relu
+Les liens de désinscription n'expirent pas : un courriel relu
 des mois plus tard doit encore désinscrire. **On ne retire pas l'ancienne clé tant que des
 courriels signés avec elle peuvent être relus.** En pratique : on la garde jusqu'à la
 rotation suivante, qui la remplace, et on n'enchaîne pas deux rotations à moins de douze

@@ -9,7 +9,9 @@ d'un courriel déjà envoyé, qui n'expire jamais (`outreach_optout`).
 
 `OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS`, facultative, porte l'ANCIENNE clé pendant et
 après une rotation. Elle n'est lue que par ce module, et ne sert qu'en VÉRIFICATION,
-pour les seuls `typ` que `outreach_optout` lui confie (`optout`, `digest_optout`).
+pour les seuls `typ` que `outreach_optout` lui confie : les quatre liens de
+désinscription (`optout`, `digest_optout`, `readers_digest_optout`,
+`agent_alert_optout`).
 Elle ne signe jamais rien ; aucune autre famille ne la consulte — sinon la rotation
 ne couperait plus rien de ce qu'elle doit couper. Procédure et effets :
 `docs/cle-de-signature.md`.

@@ -517,6 +517,7 @@ make_list_scenarios	-	1d8a7a316d48b086
 make_list_teams	-	f2a2659a84dc26e0
 make_run_scenario	-	5a4f95f62075ee9c
 malibou	absences collaborator collaborators work_locations	28559b4f89b90f5c
+mento	get_me get_meeting get_transcript list_meetings search_meetings	5cccd439f68c8771
 meta_ads_accounts	-	92f8053e29e96416
 meta_ads_insights	-	a646198916b2092e
 meta_ads_objects	-	ac3977d94b06d9d6

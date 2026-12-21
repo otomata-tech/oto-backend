@@ -58,6 +58,7 @@ GET,HEAD /api/hubspot/oauth/callback -> callback
 GET,HEAD /api/instagram_meta/oauth/callback -> callback
 GET,HEAD /api/jefacture/oauth/callback -> callback
 GET,HEAD /api/linkedin_ads/oauth/callback -> callback
+GET,HEAD /api/mento/oauth/callback -> callback
 GET,HEAD /api/meta_ads/oauth/callback -> callback
 GET,HEAD /api/microsoft/oauth/callback -> callback
 GET,HEAD /api/salesforce/oauth/callback -> callback

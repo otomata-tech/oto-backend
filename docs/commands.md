@@ -463,7 +463,7 @@ jetons --appliquer     # écrit ; relancer à blanc ensuite : « aucune » parto
 ### Sceller les secrets d'application — `oto-mcp maintenance secrets-d-application`
 
 Les secrets de l'application OAuth de l'instance (`client_secret`, `app_secret`,
-`user_client_secret`, `signing_secret` de microsoft, jefacture, instagram_meta, hubspot,
+`user_client_secret`, `signing_secret` de microsoft, jefacture, mento, instagram_meta, hubspot,
 slack, linkedin_ads, meta_ads) sont rangés au coffre (`docs/connector-vault.md` §Secrets de
 l'application de l'INSTANCE) ; une base d'avant les porte encore en clair dans
 `connector_settings`. La commande prend **toute** clé de forme secret au palier

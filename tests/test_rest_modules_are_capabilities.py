@@ -57,6 +57,7 @@ _KNOWN: dict[str, str] = {
     # authorization server (`auth/mcp_discovery.py`) — its URL is our client id.
     "/api/custom-api/oauth/client.json": NATURE,
     "/api/linkedin_ads/oauth/callback": NATURE,
+    "/api/mento/oauth/callback": NATURE,
     # Écran d'autorisation WordPress (mot de passe d'application) : même geste de
     # navigateur, sans code à échanger.
     "/api/wordpress/connect/callback": NATURE,

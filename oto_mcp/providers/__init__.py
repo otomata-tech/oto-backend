@@ -343,6 +343,9 @@ _DECLARATIONS: tuple[str, ...] = (
     # Same family (recorded sales calls, transcripts, AI notes), read only and
     # served by the generic reader of its description.
     "demodesk",
+    # Same family (meeting recordings, transcripts, minutes), read only: each person
+    # signs in with their own mento.cc account (OAuth, platform application).
+    "mento",
     # Neighbour of `linear`: Productlane's roadmap is BACKED by Linear
     # (projects and issues are born there, then mirrored). The two cards
     # read together.

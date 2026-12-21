@@ -786,7 +786,7 @@ def clear_api_app_client(org_id: int, app_id: int) -> bool:
 # --- secrets de l'application OAuth de l'INSTANCE --------------------------------
 #
 # L'app d'éditeur, sous la forme que prennent les connecteurs dont l'application est
-# celle de l'instance, sans région ni tenant (microsoft, jefacture, instagram_meta,
+# celle de l'instance, sans région ni tenant (microsoft, jefacture, mento, instagram_meta,
 # hubspot, slack, linkedin_ads, meta_ads) : leurs secrets (`client_secret`,
 # `app_secret`, `user_client_secret`, `signing_secret`…) sont rangés ICI, chiffrés par
 # la clé maître ; leurs réglages publics (`client_id`, `app_id`, `config_id`) restent

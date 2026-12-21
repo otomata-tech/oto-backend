@@ -330,7 +330,7 @@ il devient impossible d'ajouter une route à la main sans le déclarer.
   `confirm` ne connecte plus Google : les fronts passent AVANT le tag backend.
   ⚠️ **Tous les connecteurs suivent la même règle depuis oto-backend#1908** : Zoho,
   Salesforce, Microsoft, HubSpot, Meta Ads, Instagram, Ubersuggest, jefacture.com,
-  LinkedIn Ads, Slack, WordPress. Le callback renvoie
+  LinkedIn Ads, mento, Slack, WordPress. Le callback renvoie
   `?connector=<carte>&connect=confirm#code=…&state=…` ; le front termine par
   `POST /api/me/connectors/{name}/complete` `{code, state}` (capacité
   `me.connector_complete`, `{name}` = la carte lue dans `connector=`), avec son jeton.

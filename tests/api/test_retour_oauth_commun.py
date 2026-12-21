@@ -28,6 +28,7 @@ CHEMINS = {
     "instagram_meta": "/api/instagram_meta/oauth/callback",
     "jefacture": "/api/jefacture/oauth/callback",
     "linkedin_ads": "/api/linkedin_ads/oauth/callback",
+    "mento": "/api/mento/oauth/callback",
     "meta_ads": "/api/meta_ads/oauth/callback",
     "microsoft": "/api/microsoft/oauth/callback",
     "salesforce": "/api/salesforce/oauth/callback",

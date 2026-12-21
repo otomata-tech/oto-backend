@@ -71,11 +71,9 @@ A **single trunk**, `main`, and no long-lived release branches.
 | connector | default daily cap, per user |
 |---|---|
 | `apollo` | 20 |
-| `hunter` | 5 |
 | `kaspr` | 5 |
 | `reddit` | 100 |
 | `serper` | 200 |
-| `serpapi` | 200 |
 | `searchapi` | 200 |
 | `tavily` | 100 |
 | `sirene` | no cap |

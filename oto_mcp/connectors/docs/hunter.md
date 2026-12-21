@@ -1,8 +1,8 @@
 ## prerequisite — get a hunter.io key
 
 create an api key in the api settings of your [hunter.io](https://hunter.io) account.
-- paste it into your oto connectors on `/account`
-- your own key, or your team's or org's, is used first; an instance that holds a platform hunter key serves members on it too (daily quota), and one that does not refuses without a key of yours
+- paste it into your oto connectors on `/account` — hunter is **byo** (everyone brings their own key)
+- your own key, your team's or your org's: without one, the call is refused with the link to this card
 - hunter bills in credits (1 credit per call, 1 per batch of 10 emails on domain search)
 
 ## usage — find and verify emails

@@ -249,7 +249,6 @@ def register(mcp: FastMCP) -> None:
         poll. When done, returns `{done: true, status: "FINISHED", profiles}` with one
         entry per submitted contact: {found, linkedin_slug, full_name, title,
         company_name, phones[], work_emails[], personal_emails[], location}.
-        Reading a result never consumes the platform quota (the submission does).
 
         Args:
             enrichment_id: the `enrichment_id` returned by fullenrich_enrich_linkedin.

@@ -3,7 +3,8 @@
 Le registre déclare le mode `platform` pour `hunter` ; ce qui décide, sur chaque
 instance, c'est la présence d'une clé plateforme Hunter dans SON coffre. Ce banc le tient
 sur une vraie base, par le résolveur réel (`resolve._resolve_credential_impl`) :
-1. le registre déclare `platform`, le palier gratuit et son quota quotidien ;
+1. le registre déclare `platform`, sans palier gratuit depuis le 21/12/2026 (quota
+   quotidien d'un accordé : `default_quota`) ;
 2. le coffre accepte de poser une clé plateforme Hunter ;
 3. sans clé plateforme au coffre, l'appel sans clé du compte est refusé avec le lien de
    la carte du connecteur, sans proposer de prêt ;
@@ -67,7 +68,7 @@ def test_le_registre_declare_le_mode_plateforme_hunter():
 
     c = providers.REGISTRY["hunter"]
     assert c.auth_modes == {"byo_user", "byo_org", "platform"}
-    assert c.platform_key_open is True and c.default_quota == 5
+    assert c.platform_key_open is False and c.default_quota == 5
     assert grants_chain.is_chained("hunter")
 
 

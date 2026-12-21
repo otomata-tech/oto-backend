@@ -30,10 +30,11 @@ once has no way to recover. The guarantee is carried by the oto-core client
 array is named — always for `serpapi_jobs`, on `results_key=` for
 `serpapi_search`.
 
-Key resolved per call via `access.resolve_api_key("serpapi")`: user key
-(`/account`) or the org's shared credential if set, otherwise platform key + daily
-quota for members. Why SerpApi in addition to Serper: SerpApi has
-dedicated engines that Serper does not (jobs, trends, finance, flights, hotels, marketplaces…).
+Key resolved per call via `access.resolve_api_key("serpapi")`: the caller's key
+(`/account`), their team's or their org's. Without one, the call is refused with the
+link to the connector's card (no free tier since 21/12/2026). Why SerpApi in addition
+to Serper: SerpApi has dedicated engines that Serper does not (jobs, trends, finance,
+flights, hotels, marketplaces…).
 """
 from __future__ import annotations
 

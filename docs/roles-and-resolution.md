@@ -324,6 +324,10 @@ key. ». Avec elle, la clé sert les accordés, au quota quotidien. ⚠️ Le dr
 sans plafond (`platform_unmetered`) lève ce quota sur une clé commune : un seul compte
 qui le porte peut épuiser les crédits Hunter de l'instance — à n'accorder qu'en le
 sachant. (Retirée le 29/11 pour toutes les instances, remise le 30/11.)
+**Hunter, SerpApi, FullEnrich : plus de palier gratuit** (21/12/2026). Leur
+`platform_key_open` est éteint : le client apporte sa clé (membre, équipe ou org). Une clé
+plateforme posée naît fermée (`set_platform_key`) et ne sert qu'un accordé ; sans clé, le
+refus « No `<connecteur>` key configured for you » pointe la carte du connecteur.
 **Révoquer COUPE, re-poser ne touche pas aux accords (F-046).** `platform_revoke` inscrit
 le scope (`org:<id>` | `user:<sub>`) dans `meta.share_denied` de **chaque** clé
 plateforme du connecteur, et la lecture refuse dès qu'**une** clé porte le refus : une

@@ -17,8 +17,8 @@ from ._model import _c
 # connector, it sets an edge. Accepted and TRUE consequence: the catalog
 # stops announcing a fullenrich free tier (`public_catalog` derives it from this
 # flag) — under the chain model, the platform key is granted, not
-# opened. The nine other connectors with `platform_key_open` do not change
-# (tripwire `tests/test_grants_l5_platform_chain.py`).
+# opened. `hunter` and `serpapi` lost the flag too on 21/12/2026: each client
+# brings their own key (tripwire `tests/test_grants_l5_platform_chain.py`).
 CONNECTOR = _c(
     "fullenrich", ["fullenrich"], auth_modes={"byo_user", "byo_org", "platform"}, keyed=True,
     secret_kind="api_key", default_quota=5,
@@ -32,5 +32,6 @@ LOGO_DOMAIN = "fullenrich.com"
 DESCRIPTION = (
     "\"Waterfall\" enrichment at FullEnrich: combines several "
     "data providers to find a contact's email and phone "
-    "with the best success rate."
+    "with the best success rate. Requires your own FullEnrich key, or your "
+    "organization's."
 )

@@ -448,9 +448,11 @@ def grant(provider: str, scope: str, daily_quota: Optional[int] = None,
         source="manual", created_by=created_by)
 
 
-def revoke(provider: str, scope: str, label: Optional[str] = None) -> int:
+def revoke(provider: str, scope: str,
+           label: Optional[str] = None) -> "credentials_store.Revocation":
     """Archive les arêtes vivantes de `scope` sur l'instance. L'accès est coupé à la
-    lecture SUIVANTE — rien à invalider, aucun cache à purger.
+    lecture SUIVANTE — rien à invalider, aucun cache à purger. Rend ce qui a été écrit :
+    arêtes archivées, refus posé.
 
     F-046 : sans AUCUNE arête pour ce scope, il n'y avait rien à archiver, donc la chaîne
     restait MUETTE (`platform_rung` → None) et l'appelant retombait sur l'ancien chemin —
@@ -466,16 +468,24 @@ def revoke(provider: str, scope: str, label: Optional[str] = None) -> int:
     servir l'appelant révoqué par l'arête vivante d'une autre clé. L'arête née archivée
     se pose sur la plus récente ; une clé posée ensuite, sans arête, ne rouvre rien
     (`platform_rung` rend le refus vu sur l'autre clé). Une seule transaction : une
-    révocation n'est jamais à moitié faite."""
+    révocation n'est jamais à moitié faite.
+
+    « Toutes ses clés », ce sont aussi celles dont la ligne a quitté le coffre : une
+    arête survit à la suppression de sa clé. Partir des seules lignes laissait ces
+    arêtes vivantes, et la révocation répondait sans rien archiver. On archive donc
+    aussi les arêtes vivantes du scope qui désignent une clé de ce connecteur absente
+    du coffre."""
     grantee = _parse_scope(scope)
     if grantee is None:
-        return 0
-    labels = ([label] if label
-              else [i["label"] for i in credentials_store.list_platform_instances(provider)])
-    if not labels:
-        return 0
-    refs = [instance_ref(lb, provider) for lb in labels]
+        return credentials_store.Revocation()
+    refs = ([instance_ref(label, provider)] if label
+            else [instance_ref(i["label"], provider)
+                  for i in credentials_store.list_platform_instances(provider)])
     with _connect() as conn:
+        if not label:
+            refs += [r for r in _live_refs_of(provider, grantee, conn) if r not in refs]
+        if not refs:
+            return credentials_store.Revocation()
         n = sum(db_grants.revoke_edges(ref, *grantee, conn=conn) for ref in refs)
         if n == 0 and not any(db_grants.edge_exists(ref, *grantee, conn=conn)
                               for ref in refs):
@@ -484,8 +494,21 @@ def revoke(provider: str, scope: str, label: Optional[str] = None) -> int:
                 grantor_id=PLATFORM_SCOPE[1], grantee_kind=grantee[0],
                 grantee_id=grantee[1], constraints={}, source="manual",
                 created_by=None, revoked=True, conn=conn)
-            n = 1
-    return n
+            return credentials_store.Revocation(denied=1)
+    return credentials_store.Revocation(archived=n)
+
+
+def _live_refs_of(provider: str, grantee: tuple[str, str], conn) -> list[str]:
+    """Les refs d'instance plateforme de `provider` où `grantee` a une arête vivante,
+    que la clé soit encore au coffre ou non. Le préfixe `LIKE` dégrossit (un `_` du nom
+    y est un joker) ; le parseur tranche."""
+    prefix = instance_ref("", provider)
+    out: list[str] = []
+    for e in db_grants.live_edges_for_grantee(*grantee, prefix, conn=conn):
+        parsed = parse_instance_ref(e["resource_id"])
+        if parsed is not None and parsed[1] == provider and e["resource_id"] not in out:
+            out.append(e["resource_id"])
+    return out
 
 
 def granted_instances(scope_kind: str, scope_id: str) -> list[dict]:

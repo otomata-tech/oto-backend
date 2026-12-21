@@ -426,6 +426,9 @@ CAPABILITIES += [
                      "scope=user (`target` email|sub) | group (`group_id`, the team's "
                      "members while it is their active one) | org (`org_id`); grant takes optional "
                      "`daily_quota` (per day, in the unit the key's tool meters). "
+                     "revoke returns `revoked` (live grants archived, those left on a key "
+                     "deleted from the vault included) and `denied` (refusals recorded); "
+                     "nothing to revoke and no platform key → 404 `unknown_key`. "
                      + quota_d_octroi.AIDE + " To POSE a raw key/secret, use the dashboard."),
         errors=(quota_d_octroi.declaration(),),
         mcp="oto_admin_key_grant",

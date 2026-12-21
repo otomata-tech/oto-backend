@@ -112,11 +112,14 @@ class GroupRevokeKeyInput(BaseModel):
 
 class GroupKeyGrant(BaseModel):
     """Echo of a platform-key grant (or revocation) on a TEAM (#1239). `daily_quota`
-    is absent on a revocation; on a grant, `null` = unlimited."""
+    is absent on a revocation; on a grant, `null` = unlimited. On a revocation,
+    `revoked` = grant edges archived, `denied` = refusals recorded."""
     ok: bool
     group_id: int
     provider: str
     daily_quota: Optional[int] = None
+    revoked: Optional[int] = None
+    denied: Optional[int] = None
 
 
 class OrgUnipileLimitInput(BaseModel):
@@ -276,10 +279,23 @@ def _grant_key(ctx: ResolvedCtx, inp: GrantKeyInput) -> dict:
     return {"ok": True, "sub": target, "provider": inp.provider, "daily_quota": dq}
 
 
+def _revoquer(provider: str, scope: str) -> dict:
+    """Révoque et dit ce qui a été écrit : `revoked` = arêtes archivées, `denied` =
+    refus inscrits. Rien d'écrit ET aucune clé plateforme : il n'y avait rien à
+    révoquer, et `ok` serait un faux succès — refus `unknown_key`, comme l'accord.
+    Rien d'écrit sur une clé présente : le scope était déjà refusé, `ok` est vrai."""
+    r = credentials_store.platform_revoke(provider, scope)
+    if not (r.archived or r.denied) and not _has_platform_instance(provider):
+        raise AuthzDenied(404, "unknown_key",
+                          f"Aucune clé plateforme `{provider}` ni accord vivant pour "
+                          f"`{scope}` : rien à révoquer.")
+    return {"revoked": r.archived, "denied": r.denied}
+
+
 def _revoke_key(ctx: ResolvedCtx, inp: RevokeKeyInput) -> dict:
     target = _resolve_target(inp.target)
-    credentials_store.platform_revoke(inp.provider, f"user:{target}")
-    return {"ok": True, "sub": target, "provider": inp.provider}
+    return {"ok": True, "sub": target, "provider": inp.provider,
+            **_revoquer(inp.provider, f"user:{target}")}
 
 
 def _grant_org_key(ctx: ResolvedCtx, inp: OrgGrantKeyInput) -> dict:
@@ -294,8 +310,8 @@ def _grant_org_key(ctx: ResolvedCtx, inp: OrgGrantKeyInput) -> dict:
 
 
 def _revoke_org_key(ctx: ResolvedCtx, inp: OrgRevokeKeyInput) -> dict:
-    credentials_store.platform_revoke(inp.provider, f"org:{inp.org_id}")
-    return {"ok": True, "org_id": inp.org_id, "provider": inp.provider}
+    return {"ok": True, "org_id": inp.org_id, "provider": inp.provider,
+            **_revoquer(inp.provider, f"org:{inp.org_id}")}
 
 
 def _grant_group_key(ctx: ResolvedCtx, inp: GroupGrantKeyInput) -> dict:
@@ -319,8 +335,8 @@ def _grant_group_key(ctx: ResolvedCtx, inp: GroupGrantKeyInput) -> dict:
 
 def _revoke_group_key(ctx: ResolvedCtx, inp: GroupRevokeKeyInput) -> dict:
     exiger_session("Retirer une clé plateforme à une équipe")  # `_session_exigee`
-    credentials_store.platform_revoke(inp.provider, f"group:{inp.group_id}")
-    return {"ok": True, "group_id": inp.group_id, "provider": inp.provider}
+    return {"ok": True, "group_id": inp.group_id, "provider": inp.provider,
+            **_revoquer(inp.provider, f"group:{inp.group_id}")}
 
 
 def _unipile_limit_view(org_id: int) -> dict:
@@ -600,6 +616,8 @@ CAPABILITIES += [
     Capability(
         key="platform.group.revoke_key", handler=_revoke_group_key, Input=GroupRevokeKeyInput,
         Output=GroupKeyGrant, authz=SUPER_ADMIN,
+        errors=(DeclaredError(404, "unknown_key",
+                              "ni clé plateforme ni accord vivant : rien à révoquer"),),
         description="[super admin] Revoke a team's grant of a connector's platform key.",
         rest=RestBinding("DELETE", "/api/admin/groups/{id}/grants/{provider}", _GID,
                          allow_api_token=False),

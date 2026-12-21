@@ -161,10 +161,13 @@ def counter_sum_today(resource_id: str, grantee_kind: str, grantee_id: str) -> i
 
 
 def live_edges_for_grantee(grantee_kind: str, grantee_id: str,
-                           resource_prefix: Optional[str] = None) -> list[dict]:
+                           resource_prefix: Optional[str] = None,
+                           conn=None) -> list[dict]:
     """Les arêtes VIVANTES d'un bénéficiaire (surface d'affichage : « quelles
     instances me sont accordées »). Part du bénéficiaire ⟹ servie par
-    `idx_grants_grantee` (partiel `revoked_at IS NULL`) — le sens bon marché."""
+    `idx_grants_grantee` (partiel `revoked_at IS NULL`) — le sens bon marché.
+    `conn` = connexion existante (la révocation lit DANS sa transaction) ; None =
+    connexion du pool."""
     sql = (f"SELECT {_GRANT_COLS} FROM grants WHERE grantee_kind = %s AND grantee_id = %s "
            "AND revoked_at IS NULL")
     params: list = [grantee_kind, str(grantee_id)]
@@ -172,8 +175,10 @@ def live_edges_for_grantee(grantee_kind: str, grantee_id: str,
         sql += " AND resource_id LIKE %s"
         params.append(resource_prefix + "%")
     sql += " ORDER BY created_at DESC, id DESC"
-    with _connect() as conn:
+    if conn is not None:
         return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    with _connect() as c:
+        return [dict(r) for r in c.execute(sql, params).fetchall()]
 
 
 def live_grantees_for_resource(resource_id: str) -> list[str]:

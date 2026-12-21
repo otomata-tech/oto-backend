@@ -348,7 +348,10 @@ def test_revoking_without_edge_never_opens_a_live_edge(monkeypatch):
         (e["grantee_kind"], e["grantee_id"]) == (kind, ident) for e in edges))
     monkeypatch.setattr(db_grants, "insert_grant", insert_grant)
     monkeypatch.setattr(db_grants, "revoke_edges", revoke_edges)
-    grants_chain.revoke("fullenrich", "user:x")
+    monkeypatch.setattr(db_grants, "live_edges_for_grantee", lambda *a, **k: [
+        e for e in edges if e["revoked_at"] is None])
+    assert grants_chain.revoke("fullenrich", "user:x") == credentials_store.Revocation(
+        denied=1)
     assert [v.granted for v in seen] == [False]
     assert grants_chain.platform_rung("x", "fullenrich", None).granted is False
 

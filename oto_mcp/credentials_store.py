@@ -408,7 +408,17 @@ def platform_grant(provider: str, scope: str, daily_quota: "int | None" = None,
             (mode, json.dumps(down), json.dumps(meta), PLATFORM, label, provider))
 
 
-def platform_revoke(provider: str, scope: str, label: "str | None" = None) -> None:
+@dataclass(frozen=True)
+class Revocation:
+    """Ce qu'une révocation a réellement écrit. Tout à zéro = rien n'a changé : la clé
+    était déjà refusée à ce scope, ou il n'y avait rien à révoquer — à l'appelant de
+    distinguer (une clé plateforme existe-t-elle ?) plutôt que de répondre `ok`."""
+    archived: int = 0   # arêtes vivantes archivées (connecteur chaîné)
+    denied: int = 0     # refus inscrits : arête née archivée (chaîné), lignes du coffre
+                        # marquées `share_denied` (non chaîné)
+
+
+def platform_revoke(provider: str, scope: str, label: "str | None" = None) -> Revocation:
     """ADR 0044 §F R4 : retire l'accès de `scope` (retire du share_down + du rate_limit_by).
 
     F-046 : retirer du `share_down` ne coupait RIEN sur une clé ouverte à tous (`open`,
@@ -428,13 +438,13 @@ def platform_revoke(provider: str, scope: str, label: "str | None" = None) -> No
         # L5 : l'arête s'ARCHIVE (0053-D7, jamais de suppression — sinon la
         # consommation passée disparaît). L'accès est coupé à la lecture suivante :
         # la chaîne, ayant un avis (« révoqué »), ne retombe pas sur l'ancien chemin.
-        grants_chain.revoke(provider, scope, label=label)
-        return
+        return grants_chain.revoke(provider, scope, label=label)
     with _connect() as conn:
-        lignes = _lignes_plateforme_verrouillees(conn, provider)
+        lignes = [row for row in _lignes_plateforme_verrouillees(conn, provider)
+                  if label is None or row["label"] == label]
         for row in lignes:
-            if label is None or row["label"] == label:
-                _revoquer_ligne(conn, provider, scope, row)
+            _revoquer_ligne(conn, provider, scope, row)
+    return Revocation(denied=len(lignes))
 
 
 def _revoquer_ligne(conn, provider: str, scope: str, row: dict) -> None:

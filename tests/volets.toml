@@ -155,6 +155,7 @@ chemins = [
   "oto_mcp/crypto.py",
   "oto_mcp/env_inventory.py",
   "oto_mcp/env_secrets.py",
+  "oto_mcp/cle_de_signature.py",
   "oto_mcp/openapi.py",
   "oto_mcp/brand.py",
   "oto_mcp/geste.py",

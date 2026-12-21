@@ -33,6 +33,14 @@ secret, même forme) mais chacun a son `typ` scellé (`optout` / `digest_optout`
 sa route (`/o/u/<token>` / `/o/d/<token>`) : un jeton de relance ne vérifie jamais
 comme un jeton de digest, et réciproquement — `verify()` ne rend un `sub` que pour
 `_TYP`, `verify_digest()` que pour `_TYP_DIGEST`.
+
+⚠️ **Rotation de la clé de signature : seuls `optout` et `digest_optout` survivent.**
+Posée, `OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS` (l'ancienne clé, `cle_de_signature`) est
+essayée APRÈS la clé courante, pour ces deux `typ` seulement (`_TYPS_SOUS_CLE_PRECEDENTE`) :
+le lien d'une relance ou d'un digest déjà envoyé continue de désinscrire. La signature,
+elle, n'utilise que la clé courante. Les liens du résumé des lecteurs et des alertes
+d'agents ne sont PAS dans cette liste : une rotation les coupe (procédure et effets :
+`docs/cle-de-signature.md`).
 """
 from __future__ import annotations
 
@@ -43,12 +51,17 @@ import json
 import os
 from typing import Optional
 
-from . import config
+from . import cle_de_signature, config
 
 _TYP = "optout"                  # relance de plateforme (oto_admin_outreach) — inchangé
 _TYP_DIGEST = "digest_optout"    # digest de signaux (send_signal_digest_email, oto#150)
 _TYP_LECTEURS = "readers_digest_optout"  # résumé des lecteurs d'une procédure partagée
 _TYP_ALERTES = "agent_alert_optout"     # alertes d'agents par courriel (bloqué, clé en panne)
+
+# Les seuls `typ` qu'une ANCIENNE clé ouvre encore après une rotation (cf. l'en-tête du
+# module) : les liens de relance et de digest déjà envoyés. Tout autre `typ` n'est
+# vérifié qu'avec la clé courante.
+_TYPS_SOUS_CLE_PRECEDENTE = frozenset({_TYP, _TYP_DIGEST})
 
 
 class OptOutSecretManquant(RuntimeError):
@@ -85,6 +98,16 @@ def sign(sub: str) -> str:
     return _sign(sub, _TYP)
 
 
+def _cles_de_verification(typ: str) -> tuple[bytes, ...]:
+    """La clé courante, puis l'ancienne si ce `typ` y a droit et qu'elle est posée.
+    Une ancienne clé égale à la courante lève (`cle_de_signature.ClePrecedenteInvalide`)."""
+    courante = _secret()
+    if typ not in _TYPS_SOUS_CLE_PRECEDENTE:
+        return (courante,)
+    precedente = cle_de_signature.precedente()
+    return (courante,) if precedente is None else (courante, precedente)
+
+
 def _verify(token: str, typ: str) -> Optional[str]:
     if not token or "." not in token:
         return None
@@ -95,7 +118,8 @@ def _verify(token: str, typ: str) -> Optional[str]:
     # noqa: SILENT — fail-closed : toute erreur de vérification ⇒ jeton refusé
     except Exception:
         return None
-    if not hmac.compare_digest(sig, hmac.new(_secret(), payload, hashlib.sha256).digest()):
+    if not any(hmac.compare_digest(sig, hmac.new(cle, payload, hashlib.sha256).digest())
+               for cle in _cles_de_verification(typ)):
         return None
     try:
         data = json.loads(payload)

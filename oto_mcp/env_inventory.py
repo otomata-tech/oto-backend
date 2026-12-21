@@ -131,7 +131,8 @@ _REQUISES: tuple[Variable, ...] = (
              "optout). Obligatoire DE FAIT à 4 des 5 sites qui la lisent (lèvent "
              "nommé) ; `journal_secrets.py` est l'exception VOLONTAIRE — sans elle "
              "(dev, tests) il dégrade vers une clé de process aléatoire, le masque "
-             "reste correct et cesse seulement d'être corrélable entre deux boots.",
+             "reste correct et cesse seulement d'être corrélable entre deux boots. "
+             "Rotation : docs/cle-de-signature.md.",
              ("oto_mcp/auth/flow.py:66", "oto_mcp/auth/google.py:87",
               "oto_mcp/outreach_optout.py:57", "oto_mcp/upload_tokens.py:72")),
     Variable("GOOGLE_ACCOUNT_SERVICES", Classe.REGLAGE, "",
@@ -1193,6 +1194,15 @@ _REGLAGES: tuple[Variable, ...] = (
              "ou illisible, le travail lève dès qu'une clé plateforme unipile existe, "
              "à blanc compris.", ("oto_mcp/maintenance.py:751",)),
     # -- secrets / URLs optionnels (absence = dégradation propre) -------------
+    Variable("OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS", Classe.REGLAGE, None,
+             "Ancienne valeur de `OTO_MCP_OAUTH_STATE_SECRET`, posée le temps d'une rotation "
+             "de la clé de signature. Vérification seule, et seulement pour les liens de "
+             "désinscription des relances et du digest de signaux (`optout`, "
+             "`digest_optout`), qui n'expirent pas ; aucune autre famille de jetons ne la "
+             "lit, et elle ne signe rien. Absente ou vide : rien ne change. Égale à la clé "
+             "courante : refus de démarrer. Secret facultatif, tiré par le lanceur "
+             "(`OTO_SECRETS_OPTIONNELS`). Procédure : docs/cle-de-signature.md.",
+             ("oto_mcp/cle_de_signature.py:36",)),
     Variable("BLS_API_KEY", Classe.REGLAGE, None,
              "Clé d'enregistrement BLS de l'exploitant — lève le quota de l'API publique "
              "(500 requêtes/jour au lieu de 25, partagées par toute la plateforme). "

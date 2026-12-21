@@ -83,6 +83,9 @@ est **dans le tag** : ni propagé, ni édité sur la machine.
   (§3 bis). Le lanceur ne fait que tirer `OTO_MCP_TROUSSEAU` comme tout secret facultatif.
 - **Le `.env` ne porte que le non-secret** : un secret trouvé dans l'environnement
   refuse le démarrage.
+- **Faire tourner la clé de signature** (`OTO_MCP_OAUTH_STATE_SECRET`) : l'ancienne valeur
+  passe sous `OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS`, secret facultatif à déclarer ici ;
+  procédure et effets dans docs/cle-de-signature.md.
 
 Notre box démarre par ce lanceur depuis le 30/09/2026 (lot 5, décrit pas à pas plus bas,
 §Passer notre box au lanceur) : notre wrapper déclare `BG_LANCEUR=versionne`.

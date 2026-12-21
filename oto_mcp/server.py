@@ -1240,6 +1240,12 @@ def main():
     from . import egress
     egress.verifier_reglages()
 
+    # L'ancienne clé de signature (`OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS`), posée le temps
+    # d'une rotation : égale à la clé courante, elle refuse le démarrage ici, jamais une
+    # rotation qui n'en est pas une en silence. Cf. `cle_de_signature`.
+    from . import cle_de_signature
+    cle_de_signature.verifier_reglages()
+
     # Le trousseau du coffre : les modes de clé sont DÉCLARÉS (plate, Key Manager) ; une
     # déclaration incohérente, aucune clé, ou Key Manager injoignable refuse le démarrage
     # ICI, avant d'avoir rien écrit. Les clés enveloppées sont ouvertes une fois, en RAM ;

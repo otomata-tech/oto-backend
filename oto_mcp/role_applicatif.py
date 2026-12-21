@@ -76,10 +76,27 @@ def prendre_l_url_des_migrations(geste: str = "l'étape des migrations") -> str:
 
 # --- la table des droits (`db/droits_du_role.py`) ---------------------------------------
 
+# La clé d'un objet dans la table des droits. Une séquence possédée par une colonne
+# (SERIAL ou `OWNED BY` : dépendance 'a' ; identité : 'i') se désigne par
+# « table.colonne » : son nom suit la table à sa naissance, pas à un renommage de la
+# table, et une base historique garde l'ancien. Tout autre objet, séquence autonome
+# comprise : son nom.
+_CLE = """
+    COALESCE((SELECT t.relname || '.' || att.attname
+              FROM pg_depend d
+                   JOIN pg_class t ON t.oid = d.refobjid
+                   JOIN pg_attribute att ON att.attrelid = d.refobjid
+                                        AND att.attnum = d.refobjsubid
+              WHERE c.relkind = 'S' AND d.classid = 'pg_class'::regclass
+                AND d.objid = c.oid AND d.refclassid = 'pg_class'::regclass
+                AND d.deptype IN ('a', 'i')),
+             c.relname)
+"""
+
 # Tout ce qui, dans le schéma courant, porte des droits : tables, tables partitionnées,
-# vues, vues matérialisées, séquences.
-_OBJETS = """
-    SELECT c.relname, c.relkind = 'S' AS sequence
+# vues, vues matérialisées, séquences. Avec leur clé et leur nom réel, que vise le GRANT.
+_OBJETS = f"""
+    SELECT {_CLE} AS cle, c.relname, c.relkind = 'S' AS sequence
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
 """
@@ -87,8 +104,8 @@ _OBJETS = """
 # Les droits réels du rôle, lus dans les ACL : `information_schema` ne montre que les droits
 # donnés ou reçus par le rôle courant, un droit donné par un autre y échapperait. Les droits
 # par colonne comptent aussi : la table n'en accorde aucun, un droit par colonne est en trop.
-_REELS = """
-    SELECT c.relname AS objet, a.privilege_type AS privilege, NULL::text AS colonne
+_REELS = f"""
+    SELECT {_CLE} AS objet, a.privilege_type AS privilege, NULL::text AS colonne
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a
     WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
       AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = %(role)s)
@@ -99,6 +116,19 @@ _REELS = """
     WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
       AND NOT att.attisdropped AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = %(role)s)
 """
+
+
+def objets_du_schema(conn) -> dict[str, tuple[str, bool]]:
+    """clé de la table des droits -> (nom réel, séquence ?), pour chaque objet du schéma
+    courant qui porte des droits. Deux objets sous la même clé : refus nommé."""
+    objets: dict[str, tuple[str, bool]] = {}
+    for r in conn.execute(_OBJETS):
+        if r["cle"] in objets:
+            raise RegimeIncoherent(
+                f"deux objets du schéma sous la clé « {r['cle']} » : "
+                f"{objets[r['cle']][0]} et {r['relname']}")
+        objets[r["cle"]] = (r["relname"], r["sequence"])
+    return objets
 
 
 def attendus() -> set[tuple[str, str, str | None]]:
@@ -228,23 +258,25 @@ def appliquer(conn, role: str) -> None:
 
     from .db.droits_du_role import DROITS, NON_ACCORDES
     _nommer_le_role_a_accorder(conn, role)
-    objets = {r["relname"]: r["sequence"] for r in conn.execute(_OBJETS)}
+    objets = objets_du_schema(conn)
     presents = set(objets) - set(NON_ACCORDES)
     if presents != set(DROITS):
         raise RegimeIncoherent(
             "db/droits_du_role.DROITS ne décrit pas le schéma : objets sans droits déclarés "
             f"{sorted(presents - set(DROITS))}, objets déclarés absents "
-            f"{sorted(set(DROITS) - presents)}")
+            f"{sorted(set(DROITS) - presents)} (une séquence possédée par une colonne se "
+            "déclare « table.colonne »)")
     schema = conn.execute("SELECT current_schema() AS s").fetchone()["s"]
     r, s = sql.Identifier(role), sql.Identifier(schema)
     # Le retrait au grain de la table emporte aussi les droits par colonne (REVOKE).
     conn.execute(sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA {s} FROM {r}").format(s=s, r=r))
     conn.execute(sql.SQL("REVOKE ALL ON ALL SEQUENCES IN SCHEMA {s} FROM {r}").format(s=s, r=r))
     for objet, privileges in sorted(DROITS.items()):
-        genre = sql.SQL("SEQUENCE" if objets[objet] else "TABLE")
+        nom, sequence = objets[objet]
+        genre = sql.SQL("SEQUENCE" if sequence else "TABLE")
         conn.execute(sql.SQL("GRANT {} ON {} {} TO {}").format(
             sql.SQL(", ").join(map(sql.SQL, privileges)), genre,
-            sql.Identifier(schema, objet), r))
+            sql.Identifier(schema, nom), r))
     # Le prédicat du démarrage, sur l'état obtenu : ce que le retrait n'a pas pu ôter
     # (attributs, appartenances, CREATE, propriété, droits à PUBLIC) annule la transaction.
     _verifier_le_role_a_accorder(conn, role)

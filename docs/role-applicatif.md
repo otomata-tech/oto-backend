@@ -76,6 +76,22 @@ UPDATE` qui exige `UPDATE`), qu'un relevé textuel ne voit pas — un premier re
 sans `UPDATE` des tables écrites par `ON CONFLICT DO UPDATE`. Resserrer une table (ajout
 seul, `UPDATE` par colonne) se fera table par table, prouvé par la suite jouée sous le rôle.
 
+**Une séquence possédée par une colonne se déclare « table.colonne »** (`"tool_calls.id":
+SEQUENCE`), jamais par son nom. Possédée : née d'un `SERIAL`, d'un `OWNED BY` ou d'une
+identité (dépendance `a` ou `i` dans `pg_depend`). Son nom suit la table à sa naissance,
+pas à un renommage : une base historique garde l'ancien. `tool_calls` est née
+`tool_call_log` (renommée au démarrage le 13/06/2026, `_migrate_tool_call_log`) ; sur une
+telle base, sa séquence s'appelle encore `tool_call_log_id_seq`, qu'une base neuve n'a
+jamais. La comparaison lit la clé de chaque objet dans le catalogue
+(`role_applicatif.objets_du_schema`), et le `GRANT` vise le nom réel. Une séquence
+autonome, sans colonne propriétaire (`resource_grants_share_id_seq`), se déclare par son
+nom. Deux objets sous la même clé : refus nommé.
+
+Pourquoi pas une migration `ALTER SEQUENCE … RENAME` : elle ne corrige que les noms déjà
+connus, sur les bases déjà vues, et chaque renommage futur rouvrirait l'écart ; elle se
+jouerait sous le propriétaire avant la montée, une étape de plus. La colonne propriétaire
+désigne la séquence de la même façon sur toutes les bases.
+
 Rôle déclaré, `oto-mcp base preparer` rejoue la table DANS la transaction du schéma
 (`init_db(apres=…)` → `role_applicatif.appliquer`) : contrôle que le rôle désigné est un
 rôle applicatif (ni `public`, ni `pg_*`, ni le rôle des migrations, ni superutilisateur,
@@ -253,3 +269,6 @@ propriétaire (section plus haut).
   `preparer` au journal système ; l'URL du propriétaire classée secret hors serveur.
 - 2026-12-19 : arbitrage — import de périmètre, `check-boot`, `index-concurrents` sous le
   propriétaire seulement (refus nommé sinon) ; `migrer` rejoue la table des droits.
+- 2026-12-21 : une séquence possédée par une colonne se déclare « table.colonne » ; le
+  `GRANT` vise son nom réel. Une base historique refusait la livraison :
+  `tool_call_log_id_seq` (table renommée) contre `tool_calls_id_seq` déclaré.

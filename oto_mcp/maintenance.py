@@ -1452,9 +1452,10 @@ def rechiffrer_coffre(argv: list[str]) -> int:
         print(f"REFUS : {e}", file=sys.stderr)
         return RECHIFFRER_REFUS
     except Exception as e:
-        # Le type seul : un message de pilote pourrait citer une valeur de la requête.
-        print(f"ERREUR : {type(e).__name__} — les lots déjà validés le restent ; relancer "
-              "à blanc pour voir ce qui reste", file=sys.stderr)
+        # Le type seul, sans trace : un message de pilote pourrait citer une valeur de la
+        # requête (une enveloppe), et le rapport n'en porte jamais.
+        logger.error("rechiffrer-coffre : ERREUR %s — les lots déjà validés le restent ; "
+                     "relancer à blanc pour voir ce qui reste", type(e).__name__)
         return RECHIFFRER_ERREUR
     print("\n".join(rc.lignes_du_rapport(rapport)))
     return RECHIFFRER_RESTE if rc.reste(rapport) else RECHIFFRER_FAIT

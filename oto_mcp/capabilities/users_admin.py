@@ -113,13 +113,39 @@ class GroupRevokeKeyInput(BaseModel):
 class GroupKeyGrant(BaseModel):
     """Echo of a platform-key grant (or revocation) on a TEAM (#1239). `daily_quota`
     is absent on a revocation; on a grant, `null` = unlimited. On a revocation,
-    `revoked` = grant edges archived, `denied` = refusals recorded."""
+    `revoked` = grant edges archived, `denied` = refusals newly recorded."""
     ok: bool
     group_id: int
     provider: str
     daily_quota: Optional[int] = None
     revoked: Optional[int] = None
     denied: Optional[int] = None
+
+
+class UserKeyRevocation(BaseModel):
+    """Echo of the revocation of a user's platform-key grant. `revoked` = grant edges
+    archived, `denied` = refusals newly recorded; both 0 = the user was already refused."""
+    ok: bool
+    sub: str
+    provider: str
+    revoked: int
+    denied: int
+
+
+class OrgKeyRevocation(BaseModel):
+    """Echo of the revocation of an org's platform-key share. `revoked` = grant edges
+    archived, `denied` = refusals newly recorded; both 0 = the org was already refused."""
+    ok: bool
+    org_id: int
+    provider: str
+    revoked: int
+    denied: int
+
+
+#: Le refus d'une révocation sans rien à révoquer (`_revoquer`), déclaré par les trois
+#: routes de révocation.
+_RIEN_A_REVOQUER = DeclaredError(404, "unknown_key",
+                                 "ni clé plateforme ni accord vivant : rien à révoquer")
 
 
 class OrgUnipileLimitInput(BaseModel):
@@ -581,7 +607,7 @@ CAPABILITIES += [
     ),
     Capability(
         key="platform.key.revoke", handler=_revoke_key, Input=RevokeKeyInput,
-        authz=SUPER_ADMIN,
+        Output=UserKeyRevocation, authz=SUPER_ADMIN, errors=(_RIEN_A_REVOQUER,),
         description="[super admin] Revoke a user's grant of a connector's platform key.",
         rest=RestBinding("DELETE", "/api/admin/users/{sub}/grants/{provider}", _SUB),
     ),
@@ -596,7 +622,8 @@ CAPABILITIES += [
     ),
     Capability(
         key="platform.org.revoke_key", handler=_revoke_org_key, Input=OrgRevokeKeyInput,
-        authz=SERVICE_OU(COMMERCE, SUPER_ADMIN),
+        Output=OrgKeyRevocation, authz=SERVICE_OU(COMMERCE, SUPER_ADMIN),
+        errors=(_RIEN_A_REVOQUER,),
         description="[super admin] Revoke an org's share of a connector's platform key.",
         rest=RestBinding("DELETE", "/api/admin/orgs/{id}/grants/{provider}", _ID),
     ),
@@ -616,8 +643,7 @@ CAPABILITIES += [
     Capability(
         key="platform.group.revoke_key", handler=_revoke_group_key, Input=GroupRevokeKeyInput,
         Output=GroupKeyGrant, authz=SUPER_ADMIN,
-        errors=(DeclaredError(404, "unknown_key",
-                              "ni clé plateforme ni accord vivant : rien à révoquer"),),
+        errors=(_RIEN_A_REVOQUER,),
         description="[super admin] Revoke a team's grant of a connector's platform key.",
         rest=RestBinding("DELETE", "/api/admin/groups/{id}/grants/{provider}", _GID,
                          allow_api_token=False),

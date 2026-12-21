@@ -478,19 +478,24 @@ def revoke(provider: str, scope: str,
     grantee = _parse_scope(scope)
     if grantee is None:
         return credentials_store.Revocation()
-    refs = ([instance_ref(label, provider)] if label
-            else [instance_ref(i["label"], provider)
-                  for i in credentials_store.list_platform_instances(provider)])
+    # Les clés au coffre : seules elles reçoivent une arête née archivée. Avec un
+    # `label` absent du coffre, ses arêtes vivantes s'archivent quand même, mais on ne
+    # pose pas de refus sur une clé qui n'existe pas : rien d'écrit, à l'appelant de
+    # le dire.
+    presentes = [instance_ref(i["label"], provider)
+                 for i in credentials_store.list_platform_instances(provider)
+                 if not label or i["label"] == label]
+    refs = [instance_ref(label, provider)] if label else list(presentes)
     with _connect() as conn:
         if not label:
             refs += [r for r in _live_refs_of(provider, grantee, conn) if r not in refs]
         if not refs:
             return credentials_store.Revocation()
         n = sum(db_grants.revoke_edges(ref, *grantee, conn=conn) for ref in refs)
-        if n == 0 and not any(db_grants.edge_exists(ref, *grantee, conn=conn)
-                              for ref in refs):
+        if n == 0 and presentes and not any(db_grants.edge_exists(ref, *grantee, conn=conn)
+                                            for ref in refs):
             db_grants.insert_grant(
-                resource_id=refs[0], grantor_kind=PLATFORM_SCOPE[0],
+                resource_id=presentes[0], grantor_kind=PLATFORM_SCOPE[0],
                 grantor_id=PLATFORM_SCOPE[1], grantee_kind=grantee[0],
                 grantee_id=grantee[1], constraints={}, source="manual",
                 created_by=None, revoked=True, conn=conn)

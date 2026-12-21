@@ -414,8 +414,8 @@ class Revocation:
     était déjà refusée à ce scope, ou il n'y avait rien à révoquer — à l'appelant de
     distinguer (une clé plateforme existe-t-elle ?) plutôt que de répondre `ok`."""
     archived: int = 0   # arêtes vivantes archivées (connecteur chaîné)
-    denied: int = 0     # refus inscrits : arête née archivée (chaîné), lignes du coffre
-                        # marquées `share_denied` (non chaîné)
+    denied: int = 0     # refus NOUVEAUX : arête née archivée (chaîné), lignes du coffre
+                        # où `share_denied` gagne ce scope (non chaîné)
 
 
 def platform_revoke(provider: str, scope: str, label: "str | None" = None) -> Revocation:
@@ -440,16 +440,16 @@ def platform_revoke(provider: str, scope: str, label: "str | None" = None) -> Re
         # la chaîne, ayant un avis (« révoqué »), ne retombe pas sur l'ancien chemin.
         return grants_chain.revoke(provider, scope, label=label)
     with _connect() as conn:
-        lignes = [row for row in _lignes_plateforme_verrouillees(conn, provider)
-                  if label is None or row["label"] == label]
-        for row in lignes:
-            _revoquer_ligne(conn, provider, scope, row)
-    return Revocation(denied=len(lignes))
+        nouveaux = sum(_revoquer_ligne(conn, provider, scope, row)
+                       for row in _lignes_plateforme_verrouillees(conn, provider)
+                       if label is None or row["label"] == label)
+    return Revocation(denied=nouveaux)
 
 
-def _revoquer_ligne(conn, provider: str, scope: str, row: dict) -> None:
+def _revoquer_ligne(conn, provider: str, scope: str, row: dict) -> bool:
     """Retire `scope` d'UNE ligne plateforme (verrouillée par l'appelant) et l'inscrit
-    révoqué (`meta.share_denied`)."""
+    révoqué (`meta.share_denied`). Rend True si le refus est NOUVEAU : au rejeu, il était
+    déjà inscrit, et la révocation ne doit pas le compter deux fois."""
     avant = list(row["share_down"] or [])
     down = [s for s in avant if s != scope]
     mode = row["share_mode"]
@@ -463,7 +463,8 @@ def _revoquer_ligne(conn, provider: str, scope: str, row: dict) -> None:
     else:
         meta.pop("rate_limit_by", None)
     refus = list(meta.get(_REVOQUES) or [])
-    if scope not in refus:
+    nouveau = scope not in refus
+    if nouveau:
         refus.append(scope)
     meta[_REVOQUES] = refus
     conn.execute(
@@ -471,6 +472,7 @@ def _revoquer_ligne(conn, provider: str, scope: str, row: dict) -> None:
         "meta=%s::jsonb, version=version+1 "
         "WHERE entity_type=%s AND entity_id=%s AND connector=%s AND account=''",
         (mode, json.dumps(down), json.dumps(meta), PLATFORM, row["label"], provider))
+    return nouveau
 
 
 # --- app OAuth de l'ÉDITEUR ---------------------------------------------------

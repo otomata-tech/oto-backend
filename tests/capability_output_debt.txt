@@ -87,10 +87,8 @@ platform.invite.create
 platform.invite.list
 platform.invite.revoke
 platform.key.grant
-platform.key.revoke
 platform.option.set
 platform.org.grant_key
-platform.org.revoke_key
 platform.user.get
 platform.user.list
 platform.user.set_role

@@ -7,9 +7,13 @@ C'était un faux succès.
 
 Désormais, la révocation archive aussi les arêtes vivantes qui désignent une clé du
 connecteur absente du coffre, et la réponse porte `revoked` (arêtes archivées) et `denied`
-(refus inscrits). Rien à révoquer et aucune clé plateforme : refus 404 `unknown_key`.
+(refus nouveaux). Rien à révoquer et aucune clé plateforme : refus 404 `unknown_key`.
 """
 from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
 
 import pytest
 
@@ -155,3 +159,130 @@ def test_ancien_chemin_sans_cle_la_revocation_est_refusee(base):
     with pytest.raises(AuthzDenied) as e:
         _revoquer(ANCIEN)
     assert e.value.code == "unknown_key"
+
+
+def test_ancien_chemin_le_rejeu_ne_compte_pas_un_refus_deja_inscrit(base):
+    from oto_mcp import credentials_store
+
+    credentials_store.set_platform_key("env", ANCIEN, "dc-1", set_by="op")
+    credentials_store.platform_grant(ANCIEN, "org:42", daily_quota=10)
+    assert _revoquer(ANCIEN)["denied"] == 1
+    assert _revoquer(ANCIEN) == {"ok": True, "org_id": 42, "provider": ANCIEN,
+                                 "revoked": 0, "denied": 0}
+
+
+# ── ce que la révocation ne touche pas ────────────────────────────────────────
+
+def _arete(resource_id: str, org_id: int = 42) -> None:
+    from oto_mcp.db import grants as db_grants
+    db_grants.insert_grant(resource_id=resource_id, grantor_kind="platform",
+                           grantor_id="platform", grantee_kind="org",
+                           grantee_id=str(org_id), constraints={})
+
+
+def test_ni_un_nom_prefixe_ni_un_autre_connecteur_ne_sont_touches(base):
+    """`hunter_x` commence par `hunter` ; `serper` est un autre connecteur du même
+    bénéficiaire. Leurs arêtes restent vivantes."""
+    _arete("platform:hunter:env")
+    _arete("platform:hunter_x:env")
+    _arete("platform:serper:env")
+
+    assert _revoquer(CHAINE)["revoked"] == 1
+    assert _vivantes() == ["platform:hunter_x:env", "platform:serper:env"]
+
+
+def test_le_souligne_d_un_nom_n_est_pas_un_joker(base):
+    """Dans `LIKE`, `_` vaut n'importe quel caractère : `ab_c` ne doit pas archiver
+    l'arête de `abxc`."""
+    from oto_mcp import grants_chain
+
+    _arete("platform:ab_c:env")
+    _arete("platform:abxc:env")
+
+    assert grants_chain.revoke("ab_c", "org:42").archived == 1
+    assert _vivantes() == ["platform:abxc:env"]
+
+
+# ── un libellé explicite sur une clé absente du coffre ────────────────────────
+
+def test_libelle_absent_sans_arete_rien_n_est_ecrit(base):
+    """Pas d'arête née archivée sur une clé qui n'existe pas."""
+    from oto_mcp import credentials_store, grants_chain
+
+    credentials_store.set_platform_key("env", CHAINE, "sk-1", set_by="op")
+    r = grants_chain.revoke(CHAINE, "org:42", label="absente")
+    assert (r.archived, r.denied) == (0, 0)
+    assert _lire("SELECT 1 FROM grants") == []
+
+
+def test_libelle_absent_ses_aretes_vivantes_sont_archivees(base):
+    from oto_mcp import grants_chain
+
+    _arete("platform:hunter:absente")
+    assert grants_chain.revoke(CHAINE, "org:42", label="absente").archived == 1
+    assert _vivantes() == []
+
+
+# ── la route REST servie ──────────────────────────────────────────────────────
+
+def _servir_delete(cle_capacite: str, chemin: str, params: dict):
+    """La route DELETE servie par l'adaptateur REST réel ; seules l'authentification et
+    la règle d'autz sont doublées."""
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+
+    from oto_mcp.capabilities import _rest_adapter, registry
+
+    cap = next(c for c in registry.CAPABILITIES if c.key == cle_capacite)
+    binding = next(b for b in cap.rest_bindings() if b.path == chemin)
+    cap = dataclasses.replace(
+        cap, authz=lambda raw, inp=None: ResolvedCtx(sub=raw.sub, org_id=None,
+                                                     role="super_admin"))
+
+    async def _auth(_req, _verifier, **_kw):
+        return "operateur", None
+
+    handler = _rest_adapter._make_handler(
+        cap, binding, None, _auth,
+        lambda _req, payload, status=200: JSONResponse(payload, status_code=status),
+        lambda _req, status, code, message=None, **kw: JSONResponse(
+            {"error": code, "detail": message}, status_code=status))
+
+    async def _receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    requete = Request({"type": "http", "method": "DELETE", "path": chemin, "headers": [],
+                       "query_string": b"", "path_params": params}, receive=_receive)
+    reponse = asyncio.run(handler(requete))
+    return reponse.status_code, json.loads(reponse.body)
+
+
+_ROUTES = [
+    ("platform.key.revoke", "/api/admin/users/{sub}/grants/{provider}",
+     {"sub": "membre", "provider": CHAINE}),
+    ("platform.org.revoke_key", "/api/admin/orgs/{id}/grants/{provider}",
+     {"id": "42", "provider": CHAINE}),
+]
+
+
+@pytest.mark.parametrize("cle_capacite, chemin, params", _ROUTES,
+                         ids=["user", "org"])
+def test_la_route_rest_rend_404_quand_il_n_y_a_rien_a_revoquer(
+        base, cle_capacite, chemin, params):
+    statut, corps = _servir_delete(cle_capacite, chemin, params)
+    assert statut == 404, corps
+    assert corps["error"] == "unknown_key"
+
+
+@pytest.mark.parametrize("cle_capacite, chemin, params", _ROUTES,
+                         ids=["user", "org"])
+def test_la_route_rest_compte_les_aretes_orphelines(base, cle_capacite, chemin, params):
+    scope = "user:membre" if "sub" in params else "org:42"
+    from oto_mcp.db import grants as db_grants
+    kind, ident = scope.split(":")
+    db_grants.insert_grant(resource_id="platform:hunter:env", grantor_kind="platform",
+                           grantor_id="platform", grantee_kind=kind, grantee_id=ident,
+                           constraints={})
+    statut, corps = _servir_delete(cle_capacite, chemin, params)
+    assert statut == 200, corps
+    assert (corps["revoked"], corps["denied"]) == (1, 0)

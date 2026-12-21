@@ -119,13 +119,6 @@ _REQUISES: tuple[Variable, ...] = (
              "Clé secrète S3 du store média.", ("oto_mcp/media_store.py:63",)),
     Variable("OTO_MCP_S3_BUCKET", Classe.REQUISE, None,
              "Bucket S3 du store média.", ("oto_mcp/media_store.py:70",)),
-    Variable("OTO_MCP_MASTER_KEY", Classe.REQUISE, None,
-             "Clé AES-256 (hex 64 ou base64) du coffre credentials — HORS DB. "
-             "Obligatoire DE FAIT : la lecture rend `None` sans lever, mais "
-             "`encrypt`/`decrypt` lèvent nommé au premier usage réel. Porte le "
-             "`key_ref` 0x01 du trousseau (mode plate, et lecture de 0x01 pendant la "
-             "transition vers Key Manager ; docs/connector-vault.md).",
-             ("oto_mcp/crypto.py:141",)),
     Variable("OTO_MCP_OAUTH_STATE_SECRET", Classe.REQUISE, None,
              "Clé qui signe l'état OAuth et les jetons courts (upload, invite, "
              "optout). Obligatoire DE FAIT à 4 des 5 sites qui la lisent (lèvent "
@@ -1304,6 +1297,15 @@ _REGLAGES: tuple[Variable, ...] = (
              "Second émetteur Logto toléré (coexistence multi-domaine), pour les "
              "personnes comme pour les services.",
              ("oto_mcp/server.py:228", "oto_mcp/auth/service_identity.py:91")),
+    Variable("OTO_MCP_MASTER_KEY", Classe.REGLAGE, None,
+             "Clé plate AES-256 (hex 64 ou base64) du coffre — HORS DB, `key_ref` 0x01 du "
+             "trousseau. Secret facultatif, que l'instance DÉCLARE porter "
+             "(`OTO_SECRETS_OPTIONNELS`) : exigée en mode plate (sans elle ni "
+             "`OTO_MCP_TROUSSEAU`, refus de démarrer) et pendant la transition vers Key "
+             "Manager (lecture de 0x01, écriture `01`) ; absente en mode Key Manager seul, "
+             "une fois le rechiffrement de fond vérifié (`oto-mcp maintenance "
+             "rechiffrer-coffre`, docs/connector-vault.md).",
+             ("oto_mcp/crypto.py:147",)),
     Variable("OTO_MCP_TROUSSEAU", Classe.REGLAGE, "",
              "Mode Key Manager du coffre : les clés de données ENVELOPPÉES de l'instance, "
              "en JSON `{\"02\": \"<sortie de GenerateDataKey>\"}` (key_ref en deux "
@@ -1312,26 +1314,26 @@ _REGLAGES: tuple[Variable, ...] = (
              "processus par `Decrypt` de Scaleway Key Manager, et ne vit qu'en RAM. Vide = "
              "mode plate. Posée, elle exige `OTO_MCP_KMS_CLE` et `OTO_MCP_KMS_REGION`, "
              "sinon refus de démarrer (docs/connector-vault.md).",
-             ("oto_mcp/crypto.py:192",)),
+             ("oto_mcp/crypto.py:198",)),
     Variable("OTO_MCP_KMS_CLE", Classe.REGLAGE, "",
              "Identifiant de la clé Scaleway Key Manager qui enveloppe les clés de "
              "`OTO_MCP_TROUSSEAU` (non secret). Exigée avec le trousseau, refusée sans lui.",
-             ("oto_mcp/crypto.py:193",)),
+             ("oto_mcp/crypto.py:199",)),
     Variable("OTO_MCP_KMS_REGION", Classe.REGLAGE, "",
              "Région Scaleway de cette clé Key Manager (ex. fr-par ; non secret). Exigée "
              "avec le trousseau, refusée sans lui.",
-             ("oto_mcp/crypto.py:194",)),
+             ("oto_mcp/crypto.py:200",)),
     Variable("OTO_MCP_CLE_ECRITURE", Classe.REGLAGE, "01",
              "Le key_ref sous lequel le coffre ÉCRIT (deux chiffres hexadécimaux) : `01` "
              "(clé plate) par défaut, `02` une fois le trousseau posé et vérifié. Un key_ref "
              "absent du trousseau refuse le démarrage.",
-             ("oto_mcp/crypto.py:195",)),
+             ("oto_mcp/crypto.py:201",)),
     Variable("CREDENTIALS_DIRECTORY", Classe.REGLAGE, "",
              "Posée par systemd, jamais à la main : le dossier des credentials de l'unité. "
              "Le coffre y lit `scw-kms`, la clé d'API de `Decrypt` de Key Manager "
              "(`LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key`, ligne ajoutée à l'unité au passage à Key "
              "Manager), en mode Key Manager seulement.",
-             ("oto_mcp/crypto.py:232",)),
+             ("oto_mcp/crypto.py:238",)),
     Variable("OTO_EXPORT_CLE_CIBLE", Classe.REGLAGE, None,
              "Clé maîtresse (hex 64 ou base64) de l'instance CIBLE d'un export par "
              "périmètre, pour cette seule exécution de `oto-mcp perimetre export` : les "

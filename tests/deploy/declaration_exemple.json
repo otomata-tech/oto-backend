@@ -13,7 +13,9 @@
       "hote_public": "mcp-preprod.exemple.test",
       "ask": false,
       "drain_max": 120,
-      "secrets_optionnels": [],
+      "secrets_optionnels": [
+        "OTO_MCP_MASTER_KEY"
+      ],
       "env": {
         "FOD_BASE_URL": "https://fod-base-url.exemple.test",
         "GOOGLE_WORKSPACE_CLIENT_ID": "https://google-workspace-client-id.exemple.test",
@@ -49,6 +51,7 @@
       "ask": false,
       "drain_max": 120,
       "secrets_optionnels": [
+        "OTO_MCP_MASTER_KEY",
         "MISTRAL_API_KEY",
         "OTO_MCP_LOGTO_M2M_SECRET"
       ],

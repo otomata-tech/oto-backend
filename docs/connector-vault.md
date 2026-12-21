@@ -405,27 +405,43 @@ Store = `credentials_store.py` (calqué sur le palier org, réutilise `db._conne
 
 ## Chiffrement au repos — `crypto.py`
 
-Enveloppe **AES-256-GCM**, **obligatoire** (`set_credential`/`_pk_encrypt` chiffrent toujours ; `crypto.encrypt`/`decrypt` lèvent si master key absente — pas de stockage ni lecture plaintext). Master key **hors-DB** (env `OTO_MCP_MASTER_KEY`, hex64 ou base64-32o ; en prod fetchée de Scaleway Secret Manager au boot, cible KMS unwrap, cf. `ADR 0002 (meta privé otomata-private/docs/adr)`). AAD = `connector_credentials:{entity_type}:{entity_id}:{connector}[:{account}]` (anti-transplant ; segment account omis si vide → compat ascendante mono-compte). Envelope = `key_ref(1o)‖nonce(12o)‖ct`.
+Enveloppe **AES-256-GCM**, **obligatoire** (`set_credential`/`_pk_encrypt` chiffrent toujours ; `crypto.encrypt`/`decrypt` lèvent si master key absente — pas de stockage ni lecture plaintext). Clés **hors-DB** : la clé plate (env `OTO_MCP_MASTER_KEY`, hex64 ou base64-32o, tirée du Secret Manager au boot) en mode plate et pendant la transition ; sous Key Manager, une clé de données enveloppée, ouverte par `Decrypt` (§Les modes de clé), et la clé plate retirée après le rechiffrement de fond. AAD = `connector_credentials:{entity_type}:{entity_id}:{connector}[:{account}]` (anti-transplant ; segment account omis si vide → compat ascendante mono-compte). Envelope = `key_ref(1o)‖nonce(12o)‖ct`.
 - Déchiffrement **JIT** dans `resolve_api_key`/`get_credential` uniquement, jamais loggé ; `status_for` lit la présence (`has_credential`/`credential_status`), ne déchiffre pas. Échec de déchiffrement = LÈVE (pas de fallback silencieux).
 - `platform_keys` : secret dans `api_key_enc` (même pattern, AAD `platform_keys:{provider}:{label}`).
 - **Le trousseau et `key_ref`** : le premier octet de l'enveloppe (`key_ref`) nomme la clé qui l'a scellée. `crypto.trousseau()` rend `{key_ref: clé}`, les clés que l'instance sait ouvrir ; `decrypt` lit `key_ref` et y prend sa clé (`cle_du_trousseau`), `encrypt` écrit sous le `key_ref` d'écriture déclaré (`key_ref_d_ecriture`, `OTO_MCP_CLE_ECRITURE`, `01` par défaut = `KEY_REF_ECRITURE`). `0x01` (`CLE_PLATE`) = `OTO_MCP_MASTER_KEY`, que portent toutes les enveloppes écrites avant le mode Key Manager ; les autres `key_ref` sont des clés de données enveloppées par Key Manager (§Les modes de clé). Un `key_ref` absent du trousseau lève `crypto.CleInconnue`, distincte d'une enveloppe qui ne s'ouvre pas (`EnveloppeIndechiffrable`, clé périmée ou AAD fausse) : un appelant qui jette un cache illisible ne l'avale pas. `key_ref` n'entre pas dans l'AAD : changer la clé d'une ligne ne change pas son identité. Personne d'autre ne lit la clé : l'export de périmètre aussi passe par le trousseau (l'import vérifie la clé `0x01` de la cible, §Les modes de clé).
 - **La liste des valeurs chiffrées** est `export_perimetre/rechiffrement.COLONNES_CHIFFREES` (colonne et AAD de la ligne) : `connector_credentials.secret_enc` (clés d'instance comprises), les satellites `meta.<nom>_enc`, `runner_triggers.hook_signing_secret_enc`, `transcription_jobs.api_key_enc`, `docs.public_token_enc`, `process_shares.token_enc`. `tests/export_perimetre/test_colonnes_chiffrees.py` refuse une colonne `*_enc` du schéma ou un appel à `crypto.encrypt` qu'elle ne couvre pas.
 - **La clé d'un travail de transcription ne survit pas au travail** : `transcription_jobs.api_key_enc` ne sert qu'au worker, le temps d'un appel. La fin du travail (`done`, `failed`, travail orphelin clos) la vide dans la même écriture que le statut ; un travail en file ou en cours la garde. Les travaux finis avant cette règle se vident par `oto-mcp maintenance cles-transcription-finies` (à blanc par défaut, des comptes par statut ; `--apply` vide par lots ; une suppression, lancée à part). Un NULL n'est jamais déchiffré : l'export de périmètre, sa vérification à l'import et `by_key_ref` le sautent.
 - **`oto_admin_vault_health`** (`GET /api/admin/vault/health`) : en plus des lignes du coffre qui ne se déchiffrent pas, `by_key_ref` compte, pour chaque valeur de `COLONNES_CHIFFREES`, les lignes par `key_ref` (premier octet lu en base, rien d'autre ; « illisible » si l'enveloppe n'a pas la forme base64).
-- Dump Postgres = **ciphertext only**. Perte de master key = perte totale → Secret Manager versionné + escrow.
+- Dump Postgres = **ciphertext only**. Perte de la clé qui a scellé une ligne = perte de la ligne → séquestre de chaque clé tenue au trousseau, et de `0x01` tant qu'une sauvegarde en porte (§Le rechiffrement de fond).
 
 
 ### Les modes de clé : plate et Key Manager
 
 Le mode est **déclaré**, jamais deviné : `crypto.declaration()` lit l'environnement, et
 `crypto.charger_trousseau()`, au démarrage du serveur (`server.main`, avant la base),
-refuse de démarrer sur toute incohérence, avec un message qui la nomme.
+refuse de démarrer sur toute incohérence, avec un message qui la nomme. Le journal du
+démarrage nomme le mode (`crypto.mode` : « plate », « Key Manager en transition »,
+« Key Manager seul »).
+
+Les deux clés du coffre, `OTO_MCP_MASTER_KEY` et `OTO_MCP_TROUSSEAU`, sont des secrets
+**facultatifs** : l'instance déclare ceux qu'elle porte dans `OTO_SECRETS_OPTIONNELS`, et
+cette déclaration EST son mode. Le lanceur (et la déclaration d'une instance cible) refuse
+une instance qui n'en déclare aucune (`env_secrets.CLES_DU_COFFRE`). ⚠️ Un environnement
+qui passe à une version où la clé plate est facultative ajoute d'abord
+`OTO_MCP_MASTER_KEY` à son `OTO_SECRETS_OPTIONNELS` : en mode plate, sans elle, le lanceur
+refuse en le nommant ; en transition, sans elle, le serveur démarrerait sous Key Manager
+seul et chaque lecture d'une ligne `0x01` lèverait `CleInconnue`.
 
 | mode | variables | clés du trousseau |
 | --- | --- | --- |
 | **plate** | `OTO_MCP_MASTER_KEY` seule (`OTO_MCP_CLE_ECRITURE` absente ou `01`) | `0x01` |
 | **Key Manager, transition** | `OTO_MCP_MASTER_KEY` + `OTO_MCP_TROUSSEAU` + `OTO_MCP_KMS_CLE` + `OTO_MCP_KMS_REGION`, écriture `01` puis `02` | `0x01` et `0x02` |
-| **Key Manager seul** (après le rechiffrement de fond et le retrait de la clé plate) | les trois variables Key Manager, écriture `02` | `0x02` |
+| **Key Manager seul** (après le rechiffrement de fond et le retrait de la clé plate) | les trois variables Key Manager, écriture `02` ; `OTO_MCP_MASTER_KEY` **absente** | `0x02` |
+
+La clé plate est exigée par la déclaration en mode plate (seule clé : sans elle,
+« aucune clé déclarée ») et dès que l'écriture est `01` (« la clé 0x01 n'est pas dans le
+trousseau ») ; c'est son absence, avec le trousseau, qui fait le mode Key Manager seul.
+`crypto.declaration()` le vérifie déjà : rien d'autre ne le devine.
 
 - `OTO_MCP_TROUSSEAU` (secret, tiré du Secret Manager par le lanceur comme les autres,
   déclaré dans `OTO_SECRETS_OPTIONNELS`) : `{"02": "<ciphertext rendu par GenerateDataKey>"}`.
@@ -468,7 +484,8 @@ refuse de démarrer sur toute incohérence, avec un message qui la nomme.
 
 **Refus nommés** (le serveur ne démarre pas) :
 
-- aucune clé déclarée (ni `OTO_MCP_MASTER_KEY`, ni `OTO_MCP_TROUSSEAU`) ;
+- aucune clé déclarée (ni `OTO_MCP_MASTER_KEY`, ni `OTO_MCP_TROUSSEAU`) — le lanceur le
+  refuse déjà sur `OTO_SECRETS_OPTIONNELS` ;
 - `OTO_MCP_CLE_ECRITURE` qui nomme un `key_ref` absent du trousseau (`02` sans trousseau,
   `01` sans clé plate) ou qui n'est pas un `key_ref` ;
 - `OTO_MCP_TROUSSEAU` illisible ou vide, qui porte `01`, un `key_ref` mal écrit ou une
@@ -486,18 +503,93 @@ refuse de démarrer sur toute incohérence, avec un message qui la nomme.
    `/etc/oto-mcp/scw-kms.key` (0600, root) ; PUIS, le fichier en place, le complément
    `LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key` de chaque unité (ci-dessus) et
    `systemctl daemon-reload` ; puis le secret `OTO_MCP_TROUSSEAU` (`/prod` et `/preprod`),
-   qu'elle ajoute à `OTO_SECRETS_OPTIONNELS`, et `OTO_MCP_KMS_CLE`, `OTO_MCP_KMS_REGION` dans
-   le `.env`.
+   qu'elle ajoute à `OTO_SECRETS_OPTIONNELS` à côté de `OTO_MCP_MASTER_KEY`, et
+   `OTO_MCP_KMS_CLE`, `OTO_MCP_KMS_REGION` dans le `.env`.
 2. Redémarrage (un déploiement) **en restant en écriture `01`** : le journal doit montrer
    `key_ref=0x01` et `key_ref=0x02` chargées, avec leurs empreintes. Rien n'est encore écrit
    sous `0x02`.
 3. Vérifier : `oto_admin_vault_health` sain, aucune erreur au journal.
 4. Passer `OTO_MCP_CLE_ECRITURE=02` dans le `.env`, redéployer : toute écriture neuve est
-   sous `0x02` (`by_key_ref` de `oto_admin_vault_health` le montre).
+   sous `0x02` (`by_key_ref` de `oto_admin_vault_health` le montre). Avant ce pas, les
+   conditions du §Le rechiffrement de fond (« Avant l'écriture en 02 ») sont remplies.
 5. Retour arrière : remettre `OTO_MCP_CLE_ECRITURE=01` suffit tant que la clé plate reste au
    trousseau ; les lignes déjà en `0x02` restent lisibles tant que le trousseau est posé.
-6. Ensuite (hors de ce mode) : le rechiffrement de fond des lignes `0x01`, puis le retrait
-   de `OTO_MCP_MASTER_KEY`.
+6. Ensuite : le rechiffrement de fond des lignes `0x01`, puis le retrait de
+   `OTO_MCP_MASTER_KEY` (ci-dessous).
+
+### Le rechiffrement de fond et le retrait de la clé plate
+
+`oto-mcp maintenance rechiffrer-coffre [--apply] [--lot N]` (`rechiffrement_coffre.py`)
+passe sous la clé d'écriture (`OTO_MCP_CLE_ECRITURE`) toute valeur de `COLONNES_CHIFFREES`
+qui n'y est pas encore, satellites JSONB compris. Il ne connaît aucun `key_ref` en dur.
+Il se joue sous le lanceur de l'instance, avec la clé d'API de `Decrypt`
+(docs/commands.md §lanceur).
+
+- Pour chaque valeur : déchiffrée par le trousseau (le `key_ref` de l'enveloppe choisit la
+  clé), rechiffrée sous la clé d'écriture et l'AAD de la même ligne, nouvelle enveloppe
+  rouverte et comparée au clair, puis `UPDATE … WHERE <clé primaire> AND <valeur> =
+  <ancienne enveloppe>` (pour `meta.<nom>_enc` : `jsonb_set`, sous la même condition sur
+  `meta ->> '<nom>_enc'`). La clé primaire de chaque table est portée par
+  `COLONNES_CHIFFREES` et tenue contre le schéma. Seul le chiffré change : ni `version`, ni
+  `set_at`.
+- **À blanc par défaut** : tout est lu, déchiffré, rechiffré et vérifié, rien n'est écrit.
+  `--apply` écrit, par lots (`--lot`, 200 par défaut), une transaction par lot et par
+  valeur chiffrée, validée seule : la commande est idempotente et se reprend après une
+  interruption (une ligne déjà sous la clé d'écriture n'est plus lue).
+- Une condition qui échoue veut dire qu'un autre a écrit la valeur entre la lecture et
+  l'écriture : comptée à part (« écritures concurrentes »), sans erreur, la valeur de
+  l'autre reste. Une relance reprend ce qui ne serait pas sous la clé d'écriture.
+- Une valeur illisible (clé absente du trousseau, enveloppe périmée ou corrompue, pas une
+  enveloppe) arrête tout, avec un refus qui nomme la table et la clé primaire de la ligne ;
+  jamais ignorée. Le lot en cours n'a rien écrit, les lots validés le restent.
+- Le rapport ne porte que des comptes : par valeur chiffrée, les lignes par `key_ref` avant
+  et après, les valeurs rechiffrées et les écritures concurrentes. Jamais une valeur ni un
+  fragment.
+- Codes de sortie : `0` fait (rien ne reste hors de la clé d'écriture), `1` refus (valeur
+  illisible), `2` erreur (aucune clé, déclaration incohérente, base injoignable), `3` à
+  blanc il y a à faire, ou appliqué il reste à faire (relancer).
+- **Retour arrière** : relancée sous l'écriture `01`, trousseau gardé, la même commande
+  ramène tout sous `0x01`.
+
+**La procédure**, dans l'ordre :
+
+1. **Avant l'écriture en `02`** : tous les environnements qui partagent la base — chaque
+   service (rôles, couleurs, canari), la maintenance, les scripts ponctuels et les
+   rattrapages de données — lisent `0x02` : trousseau déclaré, `LoadCredential=scw-kms`
+   posé, et un vrai appel `Decrypt` vérifié dans chacun (le journal de démarrage nomme
+   `key_ref=0x02` et son empreinte ; pour une commande, `rechiffrer-coffre` à blanc ouvre
+   le trousseau). Un environnement qui ne lit pas `0x02` lèverait `CleInconnue` sur la
+   première ligne écrite sous elle.
+2. **Les séquestres, avant l'écriture en `02`** : la clé de données `0x02` est mise en
+   séquestre par un humain (ouverte une fois par `Decrypt`), hors de tout coffre lisible
+   par des agents ; le séquestre de la clé plate `0x01` est vérifié. Chacun se vérifie par
+   son empreinte (`crypto.empreinte_cle`, calculée sur la copie séquestrée, sur une machine
+   isolée) comparée à celle que le journal de démarrage imprime pour son `key_ref`.
+3. **Après le passage en `02`**, revenir à un code ou à des variables sans trousseau (un
+   tag d'avant le mode Key Manager, `OTO_MCP_TROUSSEAU` retiré) est impossible tant qu'il
+   reste des lignes `0x02` : elles deviendraient illisibles. Le retour arrière est
+   « écriture `01`, trousseau gardé », puis le rechiffrement inverse ; le trousseau ne part
+   qu'une fois `0x02` à zéro.
+4. **Avant le rechiffrement** : une copie de la base.
+5. **Le rechiffrement** : à blanc, lire le rapport, puis `--apply` ; relancer jusqu'au
+   code `0`.
+6. **Après** : constater zéro `0x01` sur `COLONNES_CHIFFREES` (le rapport « après », ou
+   `by_key_ref` de `oto_admin_vault_health`). Puis restaurer une sauvegarde prise APRÈS le
+   rechiffrement dans une base jetable, et y ouvrir une ligne avec `0x02` seule (un
+   processus sans `OTO_MCP_MASTER_KEY`, son trousseau ne porte que `0x02`). **C'est la
+   preuve à avoir avant de retirer la clé maître.**
+7. **Le retrait** : retirer `OTO_MCP_MASTER_KEY` de `OTO_SECRETS_OPTIONNELS` de chaque
+   environnement et redéployer (le journal dit « mode Key Manager seul ») ; puis désactiver
+   la version du secret dans chaque environnement (un environnement qui la déclarerait
+   encore refuse alors de démarrer, en la nommant) ; la détruire une fois le séquestre
+   vérifié.
+8. **Le séquestre de `0x01`** n'est détruit que quand un inventaire de toutes les
+   sauvegardes — copies quotidiennes, instantanés, exports hors site verrouillés, dumps
+   manuels, la copie de l'étape 4 comprise — montre qu'aucune ne contient plus de ligne
+   `0x01`.
+9. Les scripts ponctuels et les rattrapages de données qui déchiffrent chargent la clé
+   d'API de Key Manager (`LoadCredential=scw-kms`, docs/commands.md) : sous Key Manager
+   seul, c'est leur seule clé.
 
 **Export de périmètre** : l'export rechiffre chaque secret sous la clé **plate** de la cible
 (`OTO_EXPORT_CLE_CIBLE`, `key_ref 0x01`) ; l'import compare l'empreinte du manifeste à la

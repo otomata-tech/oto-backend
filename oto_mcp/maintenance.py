@@ -123,6 +123,15 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                             Logto, sans jamais fermer de session —
                                             À BLANC par défaut — PAS un travail : voir
                                             plus bas
+    oto-mcp maintenance rechiffrer-coffre [--apply] [--lot N]
+                                            passe sous la clé d'écriture du coffre
+                                            (`OTO_MCP_CLE_ECRITURE`) toute valeur de
+                                            `COLONNES_CHIFFREES` qui n'y est pas encore,
+                                            par lots validés un à un, sous condition —
+                                            À BLANC par défaut ; relancée sous
+                                            l'écriture `01`, c'est le retour arrière
+                                            (docs/connector-vault.md) — PAS un travail :
+                                            voir plus bas
     oto-mcp maintenance cles-en-doublon     fusionne les lignes d'un même tableau qui
                                             portent la même clé métier (la révision de
                                             `bkey` les refuse) — À BLANC par défaut,
@@ -1404,6 +1413,53 @@ def jetons_de_lien(argv: list[str]) -> int:
     return LIENS_RESTE if rangement.reste(rapport) else LIENS_FAIT
 
 
+# Codes de sortie de `rechiffrer-coffre` — ceux de `jetons-de-lien`. Un geste
+# d'exploitant joué sous le lanceur de l'instance (il lui faut le trousseau entier).
+RECHIFFRER_FAIT = 0
+RECHIFFRER_REFUS = 1     # une valeur illisible : arrêt nommé (table, clé primaire) ; les
+                         # lots déjà validés le restent, le lot en cours n'a rien écrit
+RECHIFFRER_ERREUR = 2    # aucune clé, déclaration incohérente, base injoignable
+RECHIFFRER_RESTE = 3     # à blanc : il y a à rechiffrer ; appliqué : relancer
+
+
+def rechiffrer_coffre(argv: list[str]) -> int:
+    """`oto-mcp maintenance rechiffrer-coffre` : le rechiffrement de fond du coffre sous
+    la clé d'écriture (`rechiffrement_coffre.py`). À blanc par défaut."""
+    from . import crypto
+    from . import rechiffrement_coffre as rc
+    p = argparse.ArgumentParser(
+        prog="oto-mcp maintenance rechiffrer-coffre",
+        description=("Passe sous la clé d'écriture du coffre (OTO_MCP_CLE_ECRITURE) toute "
+                     "valeur chiffrée qui n'y est pas encore : déchiffrée par le trousseau, "
+                     "rechiffrée, vérifiée, puis écrite sous condition, par lots validés un "
+                     "à un. À blanc par défaut ; n'imprime que des comptes."))
+    p.add_argument("--apply", action="store_true",
+                   help="écrit ; sans lui, tout est vérifié et rien n'est écrit")
+    p.add_argument("--lot", type=int, default=rc.LOT_PAR_DEFAUT,
+                   help=f"lignes par transaction ({rc.LOT_PAR_DEFAUT} par défaut)")
+    args = p.parse_args(argv)
+    if args.lot < 1:
+        p.error("--lot : un entier positif")
+    logging.basicConfig(
+        level=os.environ.get("LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        rapport = rc.rechiffrer(appliquer=args.apply, lot=args.lot)
+    except crypto.TrousseauRefuse as e:
+        print(f"REFUS : {e}", file=sys.stderr)
+        return RECHIFFRER_ERREUR
+    except rc.ValeurIllisible as e:
+        print(f"REFUS : {e}", file=sys.stderr)
+        return RECHIFFRER_REFUS
+    except Exception as e:
+        # Le type seul : un message de pilote pourrait citer une valeur de la requête.
+        print(f"ERREUR : {type(e).__name__} — les lots déjà validés le restent ; relancer "
+              "à blanc pour voir ce qui reste", file=sys.stderr)
+        return RECHIFFRER_ERREUR
+    print("\n".join(rc.lignes_du_rapport(rapport)))
+    return RECHIFFRER_RESTE if rc.reste(rapport) else RECHIFFRER_FAIT
+
+
 # ── Les copies du coffre des connecteurs renommés ─────────────────────────────────────
 # Un connecteur renommé garde son coffre par une COPIE re-chiffrée (l'AAD porte le nom du
 # connecteur : la clé maîtresse est requise, une révision Alembic ne peut pas la faire).
@@ -1673,6 +1729,8 @@ def main(argv: list[str] | None = None) -> int:
         return secrets_d_application(argv[1:])
     if argv and argv[0] == "jetons-de-lien":
         return jetons_de_lien(argv[1:])
+    if argv and argv[0] == "rechiffrer-coffre":
+        return rechiffrer_coffre(argv[1:])
     if argv and argv[0] == "copies-du-coffre":
         return copies_du_coffre(argv[1:])
     if argv and argv[0] == "apps-lecteurs-actifs":

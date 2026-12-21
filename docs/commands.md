@@ -265,7 +265,11 @@ d'API du Secret Manager dans `$CREDENTIALS_DIRECTORY/scw` : hors d'une unité, c
 chiffre ou déchiffre ouvre lui-même son trousseau, avec la clé d'API de `Decrypt`. Une fois
 `/etc/oto-mcp/scw-kms.key` posé, ajouter à la ligne `systemd-run` ci-dessous
 `-p LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key` ; jamais avant (un chemin absent fait
-échouer la commande). En mode plate, la recette reste telle quelle.
+échouer la commande). En mode plate, la recette reste telle quelle. Un script ponctuel ou
+un rattrapage de données qui déchiffre en a besoin dès que la base porte des lignes `0x02` ;
+sous Key Manager seul, c'est sa seule clé. Le rechiffrement de fond lui-même :
+`lanceur maintenance rechiffrer-coffre [--apply] [--lot N]`, avec la même ligne
+`LoadCredential=scw-kms` (docs/connector-vault.md §Le rechiffrement de fond).
 
 ```bash
 # Sur la box (prod).

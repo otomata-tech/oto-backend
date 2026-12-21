@@ -193,6 +193,7 @@ chemins = [
   "oto_mcp/credentials_store.py",
   "oto_mcp/anthropic_cle.py",
   "oto_mcp/cles_plateforme_format.py",
+  "oto_mcp/rechiffrement_coffre.py",  # rechiffrement de fond du coffre (toutes les valeurs chiffrées)
   "oto_mcp/tenancy.py",
   "oto_mcp/session_org.py",
   "oto_mcp/session_visibility.py",

@@ -143,6 +143,9 @@ def _role(ecarts: list[str], nom: str, r) -> None:
                               "facultatif de l'inventaire")
         if len(set(optionnels)) != len(optionnels):
             ecarts.append(f"{ou}.secrets_optionnels : doublon")
+        sans_cle = env_secrets.refus_sans_cle_de_coffre(optionnels)
+        if sans_cle:
+            ecarts.append(f"{ou}.secrets_optionnels : {sans_cle}")
     env = r.get("env", {})
     if not isinstance(env, dict):
         ecarts.append(f"{ou}.env : un objet est attendu")

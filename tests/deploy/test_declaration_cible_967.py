@@ -71,6 +71,9 @@ def test_l_exemple_est_conforme(doc):
     # Secret conditionnel : tiré dès que `OTO_FERME_URL` est posée, il ne se déclare pas.
     (lambda d: d["roles"]["prod"].update(secrets_optionnels=["OTO_FERME_TOKEN"]),
      "OTO_FERME_TOKEN n'est pas un secret facultatif"),
+    # Une instance déclare au moins une clé du coffre : c'est la déclaration de son mode.
+    (lambda d: d["roles"]["prod"].update(secrets_optionnels=["MISTRAL_API_KEY"]),
+     "secrets_optionnels : aucune clé de coffre déclarée"),
 ])
 def test_chaque_ecart_est_nomme(doc, modifier, attendu):
     modifier(doc)
@@ -150,7 +153,8 @@ def test_les_fichiers_d_environnement(doc, tmp_path):
     assert ecrits == ["/etc/exemple/prod/app.env", "/etc/exemple/prod/lanceur.env",
                       "/etc/exemple/prod/port-blue.env", "/etc/exemple/prod/port-green.env"]
     lanceur = (tmp_path / "etc/exemple/prod/lanceur.env").read_text()
-    assert "OTO_SECRETS_OPTIONNELS=MISTRAL_API_KEY OTO_MCP_LOGTO_M2M_SECRET\n" in lanceur
+    assert ("OTO_SECRETS_OPTIONNELS=OTO_MCP_MASTER_KEY MISTRAL_API_KEY "
+            "OTO_MCP_LOGTO_M2M_SECRET\n") in lanceur
     app = (tmp_path / "etc/exemple/prod/app.env").read_text()
     assert "OTO_LEGAL_DOCS='{\"cgu\"" in app
 

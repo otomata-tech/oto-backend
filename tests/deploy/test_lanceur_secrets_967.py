@@ -29,7 +29,7 @@ def _sans_dormir(monkeypatch):
 def _env(tmp_path, **plus):
     (tmp_path / "scw").write_text("cle-api\n")
     env = {"OTO_SECRETS_REGION": "fr-par", "OTO_SECRETS_PROJET": "projet-1",
-           "OTO_SECRETS_CHEMIN": "/prod", "OTO_SECRETS_OPTIONNELS": "",
+           "OTO_SECRETS_CHEMIN": "/prod", "OTO_SECRETS_OPTIONNELS": "OTO_MCP_MASTER_KEY",
            "CREDENTIALS_DIRECTORY": str(tmp_path), "OTO_ENV": "prod"}
     env.update(plus)
     return env
@@ -55,14 +55,20 @@ def _gestionnaire(valeurs: dict, appels: list):
     return ouvrir
 
 
+#: Ce que l'instance du banc tire : les requis, puis la clé plate qu'elle déclare (mode
+#: plate, `_env`).
+def _a_tirer() -> list[str]:
+    return [*env_secrets.secrets_requis(), "OTO_MCP_MASTER_KEY"]
+
+
 def _tous_requis(suffixe="\n"):
-    return {n: f"valeur-{n}{suffixe}" for n in env_secrets.secrets_requis()}
+    return {n: f"valeur-{n}{suffixe}" for n in _a_tirer()}
 
 
 def test_tire_les_requis_par_nom_dans_le_projet_et_le_chemin_de_l_instance(tmp_path):
     appels = []
     env, noms = lanceur.preparer(_env(tmp_path), _gestionnaire(_tous_requis(), appels))
-    assert noms == list(env_secrets.secrets_requis())
+    assert noms == _a_tirer()
     for nom in noms:
         assert env[nom] == f"valeur-{nom}"          # fin de ligne retirée
     url, q, entetes, delai = appels[0]
@@ -101,9 +107,39 @@ def test_le_jeton_de_la_ferme_ne_se_declare_pas(tmp_path):
 
 def test_un_facultatif_declare_est_tire(tmp_path):
     valeurs = {**_tous_requis(), "MISTRAL_API_KEY": "m"}
-    env, noms = lanceur.preparer(_env(tmp_path, OTO_SECRETS_OPTIONNELS="MISTRAL_API_KEY"),
-                                 _gestionnaire(valeurs, []))
+    env, noms = lanceur.preparer(
+        _env(tmp_path, OTO_SECRETS_OPTIONNELS="OTO_MCP_MASTER_KEY MISTRAL_API_KEY"),
+        _gestionnaire(valeurs, []))
     assert noms[-1] == "MISTRAL_API_KEY" and env["MISTRAL_API_KEY"] == "m"
+
+
+# --- les clés du coffre : facultatives, mais au moins une, déclarée --------------
+def test_sans_cle_de_coffre_declaree_le_lanceur_refuse(tmp_path):
+    with pytest.raises(lanceur.Refus, match="aucune clé de coffre déclarée"):
+        lanceur.preparer(_env(tmp_path, OTO_SECRETS_OPTIONNELS=""), _gestionnaire({}, []))
+    with pytest.raises(lanceur.Refus, match="aucune clé de coffre déclarée"):
+        lanceur.preparer(_env(tmp_path, OTO_SECRETS_OPTIONNELS="MISTRAL_API_KEY"),
+                         _gestionnaire({}, []))
+
+
+def test_en_transition_les_deux_cles_sont_tirees(tmp_path):
+    valeurs = {**_tous_requis(), "OTO_MCP_TROUSSEAU": '{"02": "x"}'}
+    env, noms = lanceur.preparer(
+        _env(tmp_path, OTO_SECRETS_OPTIONNELS="OTO_MCP_MASTER_KEY OTO_MCP_TROUSSEAU"),
+        _gestionnaire(valeurs, []))
+    assert {"OTO_MCP_MASTER_KEY", "OTO_MCP_TROUSSEAU"} <= set(noms)
+
+
+def test_sous_key_manager_seul_la_cle_plate_n_est_ni_tiree_ni_lue(tmp_path):
+    """Après le retrait : la version du secret est désactivée, le lanceur ne la demande
+    même plus."""
+    appels = []
+    valeurs = {n: v for n, v in _tous_requis().items() if n != "OTO_MCP_MASTER_KEY"}
+    env, noms = lanceur.preparer(
+        _env(tmp_path, OTO_SECRETS_OPTIONNELS="OTO_MCP_TROUSSEAU"),
+        _gestionnaire({**valeurs, "OTO_MCP_TROUSSEAU": '{"02": "x"}'}, appels))
+    assert "OTO_MCP_MASTER_KEY" not in noms and "OTO_MCP_MASTER_KEY" not in env
+    assert all(q["secret_name"] != ["OTO_MCP_MASTER_KEY"] for _, q, _, _ in appels)
 
 
 def test_un_secret_introuvable_refuse_en_le_nommant(tmp_path):
@@ -115,8 +151,9 @@ def test_un_secret_introuvable_refuse_en_le_nommant(tmp_path):
 
 def test_un_facultatif_declare_mais_absent_refuse(tmp_path):
     with pytest.raises(lanceur.Refus, match="MISTRAL_API_KEY introuvable"):
-        lanceur.preparer(_env(tmp_path, OTO_SECRETS_OPTIONNELS="MISTRAL_API_KEY"),
-                         _gestionnaire(_tous_requis(), []))
+        lanceur.preparer(
+            _env(tmp_path, OTO_SECRETS_OPTIONNELS="OTO_MCP_MASTER_KEY MISTRAL_API_KEY"),
+            _gestionnaire(_tous_requis(), []))
 
 
 def test_un_secret_vide_refuse(tmp_path):
@@ -281,7 +318,7 @@ def test_un_refus_passager_puis_un_succes_demarre(tmp_path, capsys):
                               _api_instable(_tous_requis(), [_http(403), _http(500)], appels),
                               pause=pauses.append)
     assert env["DATABASE_URL"] == "valeur-DATABASE_URL"
-    assert pauses == [2, 4] * len(env_secrets.secrets_requis())
+    assert pauses == [2, 4] * len(_a_tirer())
     erreur = capsys.readouterr().err
     assert "DATABASE_URL : HTTP 403 — essai 1 sur 4" in erreur
     assert "DATABASE_URL : HTTP 500 — essai 2 sur 4" in erreur
@@ -310,7 +347,7 @@ def test_une_erreur_reseau_est_reessayee_puis_refusee(tmp_path, capsys):
 
 
 def test_aucune_valeur_au_journal(tmp_path, capsys):
-    valeurs = {n: f"SECRET-{n}" for n in env_secrets.secrets_requis()}
+    valeurs = {n: f"SECRET-{n}" for n in _a_tirer()}
     lanceur.preparer(_env(tmp_path), _api_instable(valeurs, [_http(500), _http(502)], []),
                      pause=lambda _s: None)
     assert "SECRET-" not in capsys.readouterr().err

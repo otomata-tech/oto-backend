@@ -12,8 +12,10 @@ CE QU'IL TIRE
 - les secrets CONDITIONNELS dont la variable déclencheuse est posée dans l'environnement
   de l'unité (`env_secrets.REQUIS_SI` : `OTO_FERME_TOKEN` dès que `OTO_FERME_URL` l'est) ;
 - en plus, les secrets facultatifs que l'instance DÉCLARE porter
-  (`OTO_SECRETS_OPTIONNELS`, noms séparés par des espaces — la variable est exigée,
-  vide si l'instance n'en porte aucun).
+  (`OTO_SECRETS_OPTIONNELS`, noms séparés par des espaces — la variable est exigée).
+  Les clés du coffre en sont : la déclaration en nomme au moins une
+  (`env_secrets.CLES_DU_COFFRE` : `OTO_MCP_MASTER_KEY`, `OTO_MCP_TROUSSEAU`), et c'est
+  elle qui dit le mode du coffre (docs/connector-vault.md §Les modes de clé).
 Un secret introuvable refuse le démarrage, qu'il soit requis ou déclaré : une absence
 muette ferait tourner une instance sans ce qu'on croit lui avoir donné.
 
@@ -32,7 +34,8 @@ CE QU'IL REFUSE
 - une variable secrète déjà présente dans l'environnement : le `.env` ne porte que le
   non-secret, et un secret qui y traîne serait une seconde source qui divergerait ;
 - un facultatif déclaré qui n'est pas un secret de l'inventaire, ou qui ne doit jamais
-  entrer dans le serveur (`env_secrets.HORS_SERVEUR`).
+  entrer dans le serveur (`env_secrets.HORS_SERVEUR`) ;
+- une déclaration qui ne porte aucune clé du coffre.
 
 UN REFUS PASSAGER NE SUFFIT PAS : chaque lecture est tentée jusqu'à 4 fois (pauses de 2, 4 et 8 s),
 quel que soit le code reçu, réseau compris ; chaque échec est journalisé (code HTTP ou erreur
@@ -113,6 +116,9 @@ def a_tirer(env: dict) -> list[str]:
                         "ne pas le déclarer")
     if len(set(optionnels)) != len(optionnels):
         raise Refus(f"{OPTIONNELS} nomme deux fois le même secret")
+    sans_cle = env_secrets.refus_sans_cle_de_coffre(optionnels)
+    if sans_cle:
+        raise Refus(f"{OPTIONNELS} : {sans_cle}")
     return requis + conditionnels + optionnels
 
 

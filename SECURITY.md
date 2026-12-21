@@ -90,7 +90,10 @@ The cap counts per user and per key (`usage_today`). It is the key's own `rate_l
 Connector credentials are stored **encrypted at rest** in `connector_credentials` (`oto_mcp/crypto.py`, `oto_mcp/credentials_store.py`).
 
 - **Algorithm**: AES-256-GCM. Envelope = `key_ref(1B) ‖ nonce(12B) ‖ ciphertext+tag`, base64.
-- **Key custody**: the master key lives **outside the database**, in the process environment (`OTO_MCP_MASTER_KEY`, 32 bytes). In the hosted deployment it is fetched from **Scaleway Secret Manager at boot** and never written to disk in clear; the only on-disk credential for that fetch is a scoped read-only IAM key.
+- **Key custody**: keys live **outside the database**. The envelope's `key_ref` byte selects the key from the instance's key ring (`crypto.trousseau()`), and the instance declares which keys it holds:
+  - *flat mode*: a single 32-byte key (`OTO_MCP_MASTER_KEY`, `key_ref` 0x01), fetched from **Scaleway Secret Manager at boot** and never written to disk in clear;
+  - *Key Manager mode*: a data key wrapped by **Scaleway Key Manager** (`OTO_MCP_TROUSSEAU`), unwrapped once per process by a `Decrypt` call whose API key is scoped to that single permission, and kept in memory only. During the transition both keys are loaded; a background re-encryption (`oto-mcp maintenance rechiffrer-coffre`) moves every encrypted value to the data key, after which `OTO_MCP_MASTER_KEY` is optional and removed.
+  The only on-disk credentials are scoped API keys (secret read, `Decrypt`).
 - **Mandatory**: `encrypt`/`decrypt` raise when the key is absent. No plaintext column and no plaintext fallback path exist — a database dump is ciphertext only.
 - **AAD binds each ciphertext to its own row**: `connector_credentials:{entity_type}:{entity_id}:{connector}[:{account}]`. A blob copied to another connector, entity or organization does not decrypt, so re-parenting a row requires decrypt-and-re-encrypt, never an `UPDATE`.
 - **Loud failure**: a wrong key yields an authentication-tag failure, never a silent bad decryption. Decryption is just-in-time inside resolution and **is never logged**; presence checks never decrypt.
@@ -99,7 +102,7 @@ Connector credentials are stored **encrypted at rest** in `connector_credentials
 
 **Secrets are never MCP tool arguments** — a raw secret in a tool argument would transit through the model's context. Credentials are posted only through the authenticated REST/dashboard surface, and a partial update is merged server-side from the vault, so the existing secret never travels back over the wire.
 
-⚠️ **One master key, not one per organization.** Per-organization key material (KEK/DEK envelope) is specified in **ADR 0039 and explicitly deferred**. Consequences, as that ADR states them: rotation is all-or-nothing, there is no per-organization cryptographic erasure, and a leaked master key would expose the whole vault. The `key_ref` byte exists for a future key ring but is never dispatched today — **there is no key rotation**.
+⚠️ **One instance key at a time, not one per organization.** Per-organization key material is specified in **ADR 0039 and explicitly deferred**. Consequences, as that ADR states them: there is no per-organization cryptographic erasure, and the instance key opens the whole vault. Rotation is instance-wide: a new key enters the key ring, writes move to it (`OTO_MCP_CLE_ECRITURE`), and the background re-encryption moves existing values; the reverse run is the rollback.
 
 ## 6. Data
 

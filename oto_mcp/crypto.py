@@ -21,7 +21,13 @@ distincte d'une enveloppe qui ne s'ouvre pas (`EnveloppeIndechiffrable`, `Invali
   ouverte UNE fois par processus (`Decrypt`, `dechiffrer_par_key_manager`) et ne vit
   qu'en RAM : jamais sur disque, jamais dans l'environnement. La clé d'API qui appelle
   `Decrypt` arrive par `LoadCredential=scw-kms` (`$CREDENTIALS_DIRECTORY/scw-kms`).
-  Pendant la transition, `OTO_MCP_MASTER_KEY` reste là pour lire `0x01`.
+  Pendant la transition, `OTO_MCP_MASTER_KEY` reste là pour lire `0x01` ; en **Key
+  Manager seul** (après le rechiffrement de fond, `rechiffrement_coffre`), elle est
+  absente et l'écriture est sous un `key_ref` du trousseau.
+La clé plate est donc exigée par la déclaration en mode plate (seule clé : sans elle,
+`charger_trousseau` refuse) et dès que l'écriture est `01` (`OTO_MCP_CLE_ECRITURE` absente
+du trousseau : refus) ; c'est son absence, avec le trousseau, qui fait le mode Key Manager
+seul (`mode`).
 Une déclaration incohérente lève `TrousseauRefuse`, et le serveur ne démarre pas
 (`charger_trousseau`, appelé par `server.main`). Les autres processus (maintenance,
 scripts du lanceur, export) passent par le même `trousseau`, ouvert à leur premier usage.
@@ -374,8 +380,16 @@ def charger_trousseau() -> None:
                    f"Key Manager, clé {d.kms_cle}, région {d.kms_region}")
         logger.info("coffre : clé key_ref=%s chargée (%s), empreinte %s",
                     _nom_ref(key_ref), origine, empreinte_cle(cle)[:12])
-    logger.info("coffre : mode %s, écriture sous key_ref=%s",
-                "Key Manager" if d.enveloppees else "plate", _nom_ref(d.ecriture))
+    logger.info("coffre : mode %s, écriture sous key_ref=%s", mode(d), _nom_ref(d.ecriture))
+
+
+def mode(d: Declaration) -> str:
+    """Le mode que `d` déclare : « plate » (clé plate seule), « Key Manager en
+    transition » (trousseau et clé plate), « Key Manager seul » (trousseau sans clé
+    plate : le rechiffrement de fond est fait, docs/connector-vault.md)."""
+    if not d.enveloppees:
+        return "plate"
+    return "Key Manager en transition" if d.plate is not None else "Key Manager seul"
 
 
 def parse_key(raw: str, nom: str) -> bytes:

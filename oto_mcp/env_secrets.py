@@ -59,6 +59,15 @@ FAMILLES_SECRETES: frozenset[str] = frozenset({"credential_management_annuaire_s
 # qui a sa ferme garde ainsi son jeton tel quel ; une instance sans ferme n'en tire aucun.
 REQUIS_SI: dict[str, str] = {"OTO_FERME_TOKEN": "OTO_FERME_URL"}
 
+# Les clés du coffre : toutes deux facultatives, mais une instance en porte au moins une,
+# et elle DÉCLARE lesquelles (`OTO_SECRETS_OPTIONNELS`) — c'est la déclaration de son mode
+# (docs/connector-vault.md §Les modes de clé) : la clé plate seule (mode plate), les deux
+# (transition vers Key Manager), le trousseau seul (Key Manager seul, après le
+# rechiffrement de fond). Le lanceur et la déclaration d'une instance cible refusent une
+# instance qui n'en déclare aucune (`refus_sans_cle_de_coffre`) ; `crypto.declaration`
+# juge ensuite la cohérence de ce qui est déclaré (clé d'écriture absente du trousseau…).
+CLES_DU_COFFRE: tuple[str, ...] = ("OTO_MCP_MASTER_KEY", "OTO_MCP_TROUSSEAU")
+
 # Secrets qui n'entrent JAMAIS dans l'environnement du serveur : la clé de la cible d'un
 # export ne vit que le temps d'une commande (`oto-mcp perimetre export`).
 HORS_SERVEUR: frozenset[str] = frozenset({"OTO_EXPORT_CLE_CIBLE",
@@ -92,3 +101,13 @@ def secrets_conditionnels(env) -> tuple[str, ...]:
     variable déclencheuse est posée (non vide), dans l'ordre de `REQUIS_SI`."""
     return tuple(secret for secret, declencheur in REQUIS_SI.items()
                  if env.get(declencheur))
+
+
+def refus_sans_cle_de_coffre(declares) -> str | None:
+    """Le refus, nommé, d'une liste de secrets facultatifs déclarés qui ne porte aucune clé
+    du coffre (`CLES_DU_COFFRE`) ; None si elle en porte une."""
+    if set(declares) & set(CLES_DU_COFFRE):
+        return None
+    return ("aucune clé de coffre déclarée : " + " ou ".join(CLES_DU_COFFRE)
+            + " (OTO_MCP_MASTER_KEY en mode plate et pendant la transition vers Key "
+            "Manager, OTO_MCP_TROUSSEAU en mode Key Manager — docs/connector-vault.md)")

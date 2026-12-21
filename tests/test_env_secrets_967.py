@@ -17,9 +17,24 @@ def test_hors_serveur_est_un_sous_ensemble_des_secrets():
 
 def test_les_requis_sont_les_secrets_de_classe_requise():
     requis = env_secrets.secrets_requis()
-    assert {"DATABASE_URL", "OTO_MCP_MASTER_KEY"} <= set(requis)
+    assert "DATABASE_URL" in requis
     assert all(inv.par_nom()[n].classe is inv.Classe.REQUISE for n in requis)
     assert not set(requis) & env_secrets.HORS_SERVEUR
+
+
+def test_les_cles_du_coffre_sont_des_secrets_facultatifs_declares():
+    """La clé plate n'est plus requise : l'instance déclare la ou les clés qu'elle porte
+    (plate, transition, Key Manager seul), et au moins une."""
+    assert env_secrets.CLES_DU_COFFRE == ("OTO_MCP_MASTER_KEY", "OTO_MCP_TROUSSEAU")
+    for nom in env_secrets.CLES_DU_COFFRE:
+        assert nom in env_secrets.SECRETS and nom not in env_secrets.secrets_requis()
+        assert inv.par_nom()[nom].classe is inv.Classe.REGLAGE
+        assert nom not in env_secrets.REQUIS_SI and nom not in env_secrets.HORS_SERVEUR
+    for declares in (["OTO_MCP_MASTER_KEY"], ["OTO_MCP_MASTER_KEY", "OTO_MCP_TROUSSEAU"],
+                     ["OTO_MCP_TROUSSEAU", "MISTRAL_API_KEY"]):
+        assert env_secrets.refus_sans_cle_de_coffre(declares) is None
+    for declares in ([], ["MISTRAL_API_KEY"]):
+        assert "aucune clé de coffre" in env_secrets.refus_sans_cle_de_coffre(declares)
 
 
 def test_la_moitie_secrete_d_un_credential_d_annuaire_est_un_secret():

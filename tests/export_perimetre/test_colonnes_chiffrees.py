@@ -23,7 +23,8 @@ import pathlib
 
 import pytest
 
-from oto_mcp.export_perimetre.rechiffrement import AAD, COLONNES_CHIFFREES, compter_key_refs
+from oto_mcp.export_perimetre.rechiffrement import (AAD, CLES_PRIMAIRES, COLONNES_CHIFFREES,
+                                                     compter_key_refs)
 
 RACINE = pathlib.Path(__file__).resolve().parents[2]
 NOMS = {c.nom for c in COLONNES_CHIFFREES}
@@ -37,6 +38,8 @@ _ECRITURES: dict[str, set[str]] = {
     "oto_mcp/runner_hook.py": {"runner_triggers.hook_signing_secret_enc"},
     "oto_mcp/capabilities/transcription.py": {"transcription_jobs.api_key_enc"},
     "oto_mcp/db/jetons_de_lien.py": {"docs.public_token_enc", "process_shares.token_enc"},
+    # le rechiffrement de fond sous la clé d'écriture : toute la table, par construction
+    "oto_mcp/rechiffrement_coffre.py": set(NOMS),
 }
 
 #: module → pourquoi il chiffre HORS de la table : sous une clé donnée, pas la nôtre.
@@ -160,6 +163,22 @@ def test_toute_colonne_enc_du_schema_est_dans_la_table(conn):
         f"colonne : {sorted(colonnes - enc)}")
     for c in COLONNES_CHIFFREES:
         assert c.colonne in schema.colonnes[c.table], c.nom
+
+
+def test_chaque_entree_porte_la_cle_primaire_de_sa_table(conn):
+    """Le rechiffrement de fond écrit sous la condition de la clé primaire : celle de la
+    table doit être celle du schéma, colonne pour colonne, dans l'ordre."""
+    assert set(CLES_PRIMAIRES) == {c.table for c in COLONNES_CHIFFREES}
+    for table, cle in CLES_PRIMAIRES.items():
+        lues = conn.execute(
+            "SELECT a.attname FROM pg_index i JOIN LATERAL unnest(i.indkey) "
+            "WITH ORDINALITY AS k(num, rang) ON TRUE JOIN pg_attribute a "
+            "ON a.attrelid = i.indrelid AND a.attnum = k.num "
+            "WHERE i.indrelid = %s::regclass AND i.indisprimary ORDER BY k.rang",
+            (table,)).fetchall()
+        assert tuple(r["attname"] for r in lues) == cle, table
+    for c in COLONNES_CHIFFREES:
+        assert c.cle_primaire == CLES_PRIMAIRES[c.table], c.nom
 
 
 def test_vault_health_compte_par_key_ref_sans_lire_la_valeur(conn, monkeypatch):

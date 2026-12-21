@@ -27,6 +27,9 @@ recopie ici :
   (`credentials_store.aad_satellite`) : HORS de `AAD`, l'export ne les rechiffre pas.
 
 Ces cinq colonnes (`AAD`, `classement.secrets`) sont celles que l'export rechiffre.
+Le rechiffrement de FOND, sous la clé d'écriture de cette instance, parcourt toute
+`COLONNES_CHIFFREES`, satellites compris (`rechiffrement_coffre`, `oto-mcp maintenance
+rechiffrer-coffre`) : chaque entrée y porte la clé primaire de sa ligne.
 
 ⚠️ Le clair ne vit que le temps d'un appel : ni fichier, ni journal, ni exception qui
 le porterait (`crypto.decrypt` et `decrypt_with_key` lèvent sans le citer).
@@ -52,31 +55,65 @@ AAD: dict[str, tuple[str, Callable[[dict], str]]] = {
     "process_shares": ("token_enc", lambda l: jetons_de_lien.aad_partage(l["id"])),
 }
 
+#: table → sa clé primaire : ce qui désigne la ligne quand le rechiffrement de fond
+#: (`rechiffrement_coffre`) réécrit sa valeur sous condition. Tenue contre le schéma
+#: (`tests/export_perimetre/test_colonnes_chiffrees.py`).
+CLES_PRIMAIRES: dict[str, tuple[str, ...]] = {
+    "connector_credentials": ("entity_type", "entity_id", "connector", "account"),
+    "runner_triggers": ("id",),
+    "transcription_jobs": ("id",),
+    "docs": ("id",),
+    "process_shares": ("id",),
+}
+
+#: table → les colonnes, hors clé primaire, que lit l'AAD de sa ligne.
+_LUES_PAR_L_AAD: dict[str, tuple[str, ...]] = {"transcription_jobs": ("audio_key",)}
 
 
 @dataclass(frozen=True)
 class Chiffree:
     """Une valeur chiffrée par `crypto` : la colonne `colonne` de `table`, ou, si
-    `cle_meta` est donnée, la clé `cle_meta` de sa colonne JSONB `colonne`."""
+    `cle_meta` est donnée, la clé `cle_meta` de sa colonne JSONB `colonne`.
+    `cle_primaire` désigne sa ligne (`CLES_PRIMAIRES`)."""
     table: str
     colonne: str
     aad: Callable[[dict], str]
+    cle_primaire: tuple[str, ...]
     cle_meta: Optional[str] = None
 
     @property
     def nom(self) -> str:
         return ".".join(filter(None, (self.table, self.colonne, self.cle_meta)))
 
+    @property
+    def lues(self) -> tuple[str, ...]:
+        """Les colonnes à lire pour désigner la ligne et calculer son AAD."""
+        return self.cle_primaire + _LUES_PAR_L_AAD.get(self.table, ())
+
+    def valeur_sql(self) -> tuple[str, list]:
+        """L'expression SQL de la valeur chiffrée et ses paramètres (la clé JSONB)."""
+        if self.cle_meta is None:
+            return self.colonne, []
+        return f"({self.colonne} ->> %s)", [self.cle_meta]
+
+
+def key_ref_sql(valeur: str) -> str:
+    """L'expression SQL du `key_ref` d'une enveloppe : le premier octet des quatre
+    premiers caractères base64, rien d'autre ; NULL si l'enveloppe n'a pas la forme
+    base64. `valeur` y figure deux fois (ses paramètres aussi)."""
+    return (f"CASE WHEN {valeur} ~ '^[A-Za-z0-9+/]{{4}}' "
+            f"THEN get_byte(decode(left({valeur}, 4), 'base64'), 0) END")
+
 
 def _satellite(nom: str) -> Chiffree:
     return Chiffree("connector_credentials", "meta", lambda l: credentials_store.aad_satellite(
         l["entity_type"], l["entity_id"], l["connector"], l["account"] or "", nom),
-        cle_meta=f"{nom}_enc")
+        CLES_PRIMAIRES["connector_credentials"], cle_meta=f"{nom}_enc")
 
 
 #: Toutes les valeurs chiffrées sous la clé de l'instance : la source unique.
 COLONNES_CHIFFREES: tuple[Chiffree, ...] = (
-    *(Chiffree(t, c, a) for t, (c, a) in AAD.items()),
+    *(Chiffree(t, c, a, CLES_PRIMAIRES[t]) for t, (c, a) in AAD.items()),
     *(_satellite(nom) for nom in credentials_store.SEALED_SATELLITES),
 )
 
@@ -89,11 +126,9 @@ def compter_key_refs(conn) -> dict[str, dict[str, int]]:
     sous « illisible ». Une seule requête ; la borne de temps est celle de l'appelant."""
     parties, params = [], []
     for c in COLONNES_CHIFFREES:
-        valeur, p = (c.colonne, []) if c.cle_meta is None else (f"({c.colonne} ->> %s)",
-                                                                 [c.cle_meta])
+        valeur, p = c.valeur_sql()
         parties.append(
-            f"SELECT %s::text AS nom, CASE WHEN {valeur} ~ '^[A-Za-z0-9+/]{{4}}' "
-            f"THEN get_byte(decode(left({valeur}, 4), 'base64'), 0) END AS key_ref, "
+            f"SELECT %s::text AS nom, {key_ref_sql(valeur)} AS key_ref, "
             f"count(*) AS n FROM {c.table} WHERE {valeur} IS NOT NULL GROUP BY 2")
         params += [c.nom, *p, *p, *p]   # dans l'ordre du texte : CASE, decode, WHERE
     compte: dict[str, dict[str, int]] = {c.nom: {} for c in COLONNES_CHIFFREES}

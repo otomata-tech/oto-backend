@@ -34,13 +34,16 @@ sa route (`/o/u/<token>` / `/o/d/<token>`) : un jeton de relance ne vérifie jam
 comme un jeton de digest, et réciproquement — `verify()` ne rend un `sub` que pour
 `_TYP`, `verify_digest()` que pour `_TYP_DIGEST`.
 
-⚠️ **Rotation de la clé de signature : les quatre liens de désinscription survivent.**
+⚠️ **Rotation de la clé de signature : trois liens de désinscription survivent.**
 Posée, `OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS` (l'ancienne clé, `cle_de_signature`) est
-essayée APRÈS la clé courante, pour les quatre `typ` de ce module et eux seuls
-(`_TYPS_SOUS_CLE_PRECEDENTE`) : un lien de désinscription déjà envoyé (relance, digest,
-résumé des lecteurs, alertes d'agents) continue de désinscrire. La signature, elle,
-n'utilise que la clé courante. Aucune autre famille de jetons ne lit l'ancienne clé
-(procédure et effets : `docs/cle-de-signature.md`).
+essayée APRÈS la clé courante, pour `optout`, `digest_optout` et `readers_digest_optout`
+seulement (`_TYPS_SOUS_CLE_PRECEDENTE`) : ces envois ne sont pas indispensables, et leur
+lien déjà envoyé doit continuer de désinscrire. Les alertes d'agents
+(`agent_alert_optout`) n'y sont PAS : ce sont des messages de service, qu'un lien forgé
+avec l'ancienne clé couperait sans bruit ; après une rotation, leur ancien lien est
+refusé et la personne règle ses alertes depuis ses réglages. La signature n'utilise que
+la clé courante ; aucune autre famille de jetons ne lit l'ancienne clé (procédure et
+effets : `docs/cle-de-signature.md`).
 """
 from __future__ import annotations
 
@@ -59,9 +62,10 @@ _TYP_LECTEURS = "readers_digest_optout"  # résumé des lecteurs d'une procédur
 _TYP_ALERTES = "agent_alert_optout"     # alertes d'agents par courriel (bloqué, clé en panne)
 
 # Les seuls `typ` qu'une ANCIENNE clé ouvre encore après une rotation (cf. l'en-tête du
-# module) : les quatre liens de désinscription, qui n'expirent pas. Un `typ` ajouté ici
-# plus tard n'y entre que par décision écrite (`docs/cle-de-signature.md`).
-_TYPS_SOUS_CLE_PRECEDENTE = frozenset({_TYP, _TYP_DIGEST, _TYP_LECTEURS, _TYP_ALERTES})
+# module) : les désinscriptions d'envois non indispensables, qui n'expirent pas. Pas les
+# alertes d'agents (messages de service). Un `typ` n'y entre que par décision écrite
+# (`docs/cle-de-signature.md`).
+_TYPS_SOUS_CLE_PRECEDENTE = frozenset({_TYP, _TYP_DIGEST, _TYP_LECTEURS})
 
 
 class OptOutSecretManquant(RuntimeError):

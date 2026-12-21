@@ -1,12 +1,14 @@
 """La rotation de la clé de signature (`OTO_MCP_OAUTH_STATE_SECRET`) : l'ancienne clé
 (`OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS`) ne vaut qu'en VÉRIFICATION, et seulement pour les
-quatre liens de désinscription (`optout`, `digest_optout`, `readers_digest_optout`,
-`agent_alert_optout`).
+liens de désinscription d'envois non indispensables (`optout`, `digest_optout`,
+`readers_digest_optout`). Les alertes d'agents (`agent_alert_optout`), messages de
+service, n'y ont pas droit.
 
 Pour CHAQUE famille de jetons signés par cette clé, ce banc prouve :
 
 - un jeton signé avec l'ANCIENNE clé est refusé quand l'ancienne clé est posée — sauf
-  les quatre liens de désinscription, acceptés avec elle et refusés sans elle ;
+  `optout`, `digest_optout` et `readers_digest_optout`, acceptés avec elle et refusés
+  sans elle ;
 - un jeton signé avec la clé COURANTE est accepté, ancienne clé posée ou non.
 
 S'y ajoutent : l'ancienne clé absente ou vide ne change rien ; égale à la courante, elle
@@ -121,6 +123,11 @@ REFUSEES_A_L_ANCIENNE_CLE = [
             lambda j: liens_fichiers.lire(j, liens_fichiers.LECTURE) is not None),
     Famille("desktop_handoff", _code_du_bureau,
             lambda j: desktop_handoff._ouvrir(j) is not None),
+    # Message de service : un désabonnement forgé avec l'ancienne clé couperait les
+    # alertes sans bruit. La personne les règle depuis ses réglages.
+    Famille("agent_alert_optout",
+            lambda: outreach_optout.lien_alertes(SUB).rsplit("/", 1)[1],
+            lambda j: outreach_optout.verify_alertes(j) == SUB),
 ]
 
 ACCEPTEES_A_L_ANCIENNE_CLE = [
@@ -131,9 +138,6 @@ ACCEPTEES_A_L_ANCIENNE_CLE = [
     Famille("readers_digest_optout",
             lambda: outreach_optout.lien_lecteurs(SUB).rsplit("/", 1)[1],
             lambda j: outreach_optout.verify_lecteurs(j) == SUB),
-    Famille("agent_alert_optout",
-            lambda: outreach_optout.lien_alertes(SUB).rsplit("/", 1)[1],
-            lambda j: outreach_optout.verify_alertes(j) == SUB),
 ]
 
 TOUTES = REFUSEES_A_L_ANCIENNE_CLE + ACCEPTEES_A_L_ANCIENNE_CLE

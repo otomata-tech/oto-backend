@@ -25,7 +25,7 @@ Recensé dans le code (lecteurs directs : `auth/flow.py`, `upload_tokens.py`,
 | désinscription des relances (`optout`) | `outreach_optout` | aucune | **accepté** si l'ancienne clé est posée |
 | désinscription du digest de signaux (`digest_optout`) | `outreach_optout` | aucune | **accepté** si l'ancienne clé est posée |
 | désinscription du résumé des lecteurs (`readers_digest_optout`) | `outreach_optout` | aucune | **accepté** si l'ancienne clé est posée |
-| désinscription des alertes d'agents (`agent_alert_optout`) | `outreach_optout` | aucune | **accepté** si l'ancienne clé est posée |
+| désinscription des alertes d'agents (`agent_alert_optout`) | `outreach_optout` | aucune | **refusé** (message de service, cf. plus bas) |
 
 `auth/pkce.make_state` / `verify_state` reçoivent leur clé en argument ; aucun appelant ne
 leur passe celle-ci aujourd'hui.
@@ -40,11 +40,19 @@ valeur d'AVANT la rotation.
 
 - **Vérification seule** : rien n'est jamais signé avec elle. Un lien frappé pendant ou
   après la rotation l'est sous la clé courante.
-- **Les quatre liens de désinscription seulement** : `optout`, `digest_optout`,
-  `readers_digest_optout` et `agent_alert_optout`, essayés d'abord sous la clé courante,
-  puis sous l'ancienne (`outreach_optout._TYPS_SOUS_CLE_PRECEDENTE`). Ce sont les seuls
-  jetons sans échéance : un lien de désinscription qui casse fait d'un refus une corvée.
+- **Trois liens de désinscription seulement** : `optout` (relances), `digest_optout`
+  (digest de signaux) et `readers_digest_optout` (résumé des lecteurs), essayés d'abord
+  sous la clé courante, puis sous l'ancienne (`outreach_optout._TYPS_SOUS_CLE_PRECEDENTE`).
+  Ces trois envois ne sont pas indispensables et leurs liens n'expirent pas : un lien de
+  désinscription qui casse fait d'un refus une corvée, il doit continuer de marcher.
   Le cloisonnement des `typ` reste entier : un lien de relance ne vaut jamais digest.
+- **Pas les alertes d'agents** (`agent_alert_optout`) : ce sont des messages de service
+  (agent bloqué, clé en panne). Un désabonnement forgé avec l'ancienne clé les couperait
+  sans bruit, et la personne raterait ses alertes — pire qu'un vieux lien de
+  désinscription qui ne marche plus. Après une rotation, l'ancien lien d'une alerte rend
+  « lien invalide » ; la personne règle ses alertes depuis ses réglages personnels du
+  tableau de bord (`PUT /api/me/agent-alert-emails`), et l'alerte suivante porte un lien
+  valide.
 - **Absente ou vide** : rien ne change.
 - **Égale à la clé courante** : le démarrage refuse (`cle_de_signature.verifier_reglages`,
   dans `server.main`), et la vérification qui la consulterait lève
@@ -59,9 +67,11 @@ valeur d'AVANT la rotation.
   frappe un nouveau), les liens de fichiers servis par l'instance (jusqu'à 7 jours : l'outil
   qui les a rendus en rend de nouveaux), les liens de CV (jusqu'à 30 jours), un code du
   bureau en vol.
-- **Ce qui tient** : les quatre liens de désinscription déjà envoyés (relances, digest de
-  signaux, résumé des lecteurs, alertes d'agents), tant que l'ancienne clé est posée.
-  Retirée, ils tombent tous : la page dit « lien invalide ».
+- **Ce qui tombe pour de bon** : les liens de désinscription des alertes d'agents déjà
+  envoyés. La personne passe par ses réglages (ci-dessus).
+- **Ce qui tient** : les liens de désinscription des relances, du digest de signaux et du
+  résumé des lecteurs déjà envoyés, tant que l'ancienne clé est posée. Retirée, ils
+  tombent : la page dit « lien invalide ».
 - **Les empreintes du journal changent** (`journal_secrets`, clé courante seule) :
   - `mask()` — le `#` + 12 hex qui remplace un jeton dans le journal d'appels
     (`tool_calls.args` des routes à paramètre secret et des arguments de capacité
@@ -77,9 +87,9 @@ valeur d'AVANT la rotation.
   les liens publics de documents et les invitations (rangés en base, pas signés par cette
   clé).
 - **Ce que l'ancienne clé garde** : le pouvoir de forger, pour un compte dont on connaît
-  l'identifiant, un lien qui le désinscrit de l'un des quatre courriels (relances, digest
-  de signaux, résumé des lecteurs, alertes d'agents). Rien d'autre : aucune lecture,
-  aucune écriture d'org, aucun autre jeton.
+  l'identifiant, un lien qui le désinscrit des relances, du digest de signaux ou du
+  résumé des lecteurs — trois envois non indispensables. Pas des alertes d'agents, ni
+  rien d'autre : aucune lecture, aucune écriture d'org, aucun autre jeton.
 
 ## Procédure
 

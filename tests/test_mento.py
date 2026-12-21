@@ -338,6 +338,16 @@ def test_retour_sans_refresh_token_ne_range_rien(env):
     assert not env.coffre.lignes
 
 
+def test_retour_sans_duree_du_jeton_ne_range_rien(env):
+    """Pas de durée par défaut : un jeton dont le fournisseur ne dit pas la durée est
+    refusé, nommément, et rien n'est rangé."""
+    env.http.jetons = [{"access_token": "AT1", "refresh_token": "RT1"}]
+    issue, _out = _callback({"code": "c", "state": _etat(env)})
+    assert issue == "exchange_failed"
+    assert not env.coffre.lignes
+    assert not env.http.gets, "l'identité n'est pas lue avec un jeton refusé"
+
+
 def test_le_retour_ne_journalise_ni_le_code_ni_le_jeton(env, caplog):
     env.http.refus_jeton = (400, {"error": "invalid_grant"})
     with caplog.at_level("DEBUG"):
@@ -443,6 +453,18 @@ def test_application_refusee_ne_marque_pas_la_personne(env):
     with pytest.raises(env.auth.MentoRenewalRefused, match="HTTP 401"):
         env.auth.access_token_for(SUB)
     assert not env.coffre.lignes[("member", MEMBRE, "")]["meta"].get("health_ko")
+
+
+def test_renouvellement_sans_duree_refuse_mais_garde_la_rotation(env):
+    """Le refresh token neuf est rangé (l'ancien est déjà consommé), le jeton d'accès
+    sans durée n'est ni servi ni mis en cache, et la personne n'est pas marquée."""
+    env.coffre.poser("RT1", _META)
+    env.http.jetons = [{"access_token": "AT2", "refresh_token": "RT2"}]
+    with pytest.raises(env.auth.MentoRenewalRefused, match="expires_in"):
+        env.auth.access_token_for(SUB)
+    ligne = env.coffre.lignes[("member", MEMBRE, "")]
+    assert ligne["secret"] == "RT2" and not ligne["meta"].get("health_ko")
+    assert not env.auth._JETONS
 
 
 def test_non_connecte_dit_quoi_faire(env):
@@ -570,6 +592,17 @@ def test_valeurs_tenues_aux_motifs_de_la_description(env, outil):
         outil.fn(op="list_meetings", team="equipe")
     with pytest.raises(McpError, match="`max_pages` is 1 to 5"):
         outil.fn(op="list_meetings", all_pages=True, max_pages=9)
+    with pytest.raises(McpError, match="`max_pages` only counts with `all_pages=true`"):
+        outil.fn(op="search_meetings", q="x", max_pages=2)
+    # un saut de ligne final ne passe pas (`fullmatch`, pas `match` + `$`)
+    with pytest.raises(McpError, match="`from` is a day"):
+        outil.fn(op="list_meetings", from_="2026-12-21\n")
+    with pytest.raises(McpError, match="`id` is a meeting id"):
+        outil.fn(op="get_meeting", id=_REUNION + "\n")
+    with pytest.raises(McpError, match="`team`"):
+        outil.fn(op="list_meetings", team="personal\n")
+    with pytest.raises(McpError, match="`from` is a position"):
+        outil.fn(op="get_transcript", id=_REUNION, from_="10:00\n")
     assert not env.http.gets
 
 
@@ -580,6 +613,18 @@ def test_un_401_oublie_le_jeton_et_reessaie_une_fois(env, outil):
     assert outil.fn(op="get_me") == {"owner_id": "p"}
     assert len(env.http.posts) == 2
     assert env.http.gets[-1][2]["Authorization"] == "Bearer AT3"
+
+
+def test_un_401_persistant_est_refuse_sans_marquer_la_personne(env, outil):
+    """Le second jeton vient d'être délivré : l'autorisation vit chez le fournisseur,
+    c'est le jeton lui-même que l'API refuse. Refus nommé, ligne non marquée."""
+    env.http.jetons = [{"access_token": "AT2", "refresh_token": "RT2", "expires_in": 3600},
+                       {"access_token": "AT3", "refresh_token": "RT3", "expires_in": 3600}]
+    env.http.api["/me"] = [(401, {"detail": "audience"})]
+    with pytest.raises(McpError, match="freshly renewed token.*nothing was marked"):
+        outil.fn(op="get_me")
+    assert len(env.http.gets) == 2
+    assert not env.coffre.lignes[("member", MEMBRE, "")]["meta"].get("health_ko")
 
 
 def test_refus_amont_de_la_table_d_erreurs_nomme_et_clos(env, outil):

@@ -298,10 +298,20 @@ def _cle(ligne: tuple, refresh_token: str) -> str:
     return hashlib.sha256("|".join((*ligne, refresh_token)).encode()).hexdigest()
 
 
+def _duree(jetons: dict) -> Optional[int]:
+    """The lifetime of the access token, in seconds, as the provider states it;
+    `None` when it does not (absent, not a positive integer): no lifetime is assumed."""
+    duree = jetons.get("expires_in")
+    if isinstance(duree, bool) or not isinstance(duree, int) or duree <= 0:
+        return None
+    return duree
+
+
 def _garder(ligne: tuple, jetons: dict) -> None:
+    """Caches the access token for its stated lifetime (`_duree`, already checked)."""
     with _VERROU:
         _JETONS[_cle(ligne, jetons["refresh_token"])] = (
-            jetons["access_token"], time.time() + int(jetons.get("expires_in") or 0))
+            jetons["access_token"], time.time() + _duree(jetons))
 
 
 def _en_cache(ligne: tuple, refresh_token: str) -> Optional[str]:
@@ -340,6 +350,9 @@ def exchange_and_persist(parsed: dict, code: str) -> dict:
         raise RuntimeError("mento.cc did not issue a refresh token: nothing was saved.")
     if not jetons.get("access_token"):
         raise RuntimeError("mento.cc did not issue an access token: nothing was saved.")
+    if _duree(jetons) is None:
+        raise RuntimeError("mento.cc did not state the access token's lifetime "
+                           "(`expires_in`): nothing was saved.")
     moi = mento_outil.appeler(jetons["access_token"], "/me", titulaire=_titulaire(ligne))
     owner_id = moi.get("owner_id") if isinstance(moi, dict) else None
     if not owner_id:
@@ -369,7 +382,9 @@ def _lire(ligne: tuple) -> dict:
 
 def _renouveler(ligne: tuple, refresh_token: str, *, reprise: bool = False) -> str:
     """Under the row's lock: re-read, reuse a token a concurrent caller just got,
-    otherwise renew and write the rotation in the same transaction."""
+    otherwise renew and write the rotation in the same transaction. An answer without
+    the token's lifetime is refused AFTER the rotation is written: the new refresh
+    token is kept, the old one is already spent."""
     with _verrou_ligne(ligne) as conn:
         row = _lire(ligne)
         refresh_token = row["secret"]
@@ -394,9 +409,15 @@ def _renouveler(ligne: tuple, refresh_token: str, *, reprise: bool = False) -> s
                     ligne[0], ligne[1], CONNECTOR, jetons["refresh_token"],
                     set_by=row.get("set_by"), meta=row.get("meta") or {},
                     account=ligne[2], conn=conn)
-            _garder(ligne, jetons)
+            if _duree(jetons) is not None:
+                _garder(ligne, jetons)
             refus = None
     if refus is None:
+        if _duree(jetons) is None:
+            raise MentoRenewalRefused(
+                "mento.cc renewed the access without stating its lifetime (`expires_in`): "
+                "the access token is not used; if it persists, tell the instance "
+                "operator.")
         connector_health.record_health(CONNECTOR, ligne, True, None)
         return jetons["access_token"]
     # A refusal is checked against the row before it marks anything: a secret that

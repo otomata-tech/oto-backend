@@ -66,18 +66,18 @@ _ARGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 }
 _OPS = tuple(_ARGS)
 
-_JOUR = re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$")
-_POSITION = re.compile(r"^(?:(?:\d+:)?\d{1,2}:)?\d+(?:\.\d+)?$")
-_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
-                   r"[0-9a-fA-F]{12}$")
-_EQUIPE = re.compile(r"^(?:personal|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
-                     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$")
+#: The description's patterns, matched WHOLE (`fullmatch`): a trailing newline fails.
+_JOUR = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])")
+_POSITION = re.compile(r"(?:(?:\d+:)?\d{1,2}:)?\d+(?:\.\d+)?")
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+                   r"[0-9a-fA-F]{12}")
+_EQUIPE = re.compile(r"personal|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+                     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _LONGUEURS = {"q": 200, "participant": 100, "tag": 50}
 
-#: The description's error table, by status (`connector.errors`).
+#: The description's error table, by status (`connector.errors`); a 401 is renewed and
+#: replayed once, then refused in its own words (`register._lire`).
 _MESSAGES = {
-    401: ("mento.cc refused the sign-in token (expired, revoked or for another "
-          "audience): the person must sign in again."),
     "conditions": ("The person has not accepted the current terms of use of mento.cc: "
                    "they accept them on me.mento.cc, then the call works."),
     403: ("mento.cc refused: the person's account is not active yet (access request "
@@ -135,13 +135,13 @@ def _check(op: str, given: dict) -> None:
         v = given.get(cle)
         if v is None:
             continue
-        if op == "get_transcript" and not _POSITION.match(v):
+        if op == "get_transcript" and not _POSITION.fullmatch(v):
             fautes.append(f"`{cle}` is a position: seconds, mm:ss or hh:mm:ss; got {v!r}")
-        elif op != "get_transcript" and not _JOUR.match(v):
+        elif op != "get_transcript" and not _JOUR.fullmatch(v):
             fautes.append(f"`{cle}` is a day, YYYY-MM-DD; got {v!r}")
-    if given.get("id") is not None and not _UUID.match(given["id"]):
+    if given.get("id") is not None and not _UUID.fullmatch(given["id"]):
         fautes.append(f"`id` is a meeting id (a UUID); got {given['id']!r}")
-    if given.get("team") is not None and not _EQUIPE.match(given["team"]):
+    if given.get("team") is not None and not _EQUIPE.fullmatch(given["team"]):
         fautes.append(f"`team` is a team id (a UUID) or `personal`; got {given['team']!r}")
     for cle, maxi in _LONGUEURS.items():
         v = given.get(cle)
@@ -152,6 +152,9 @@ def _check(op: str, given: dict) -> None:
     mp = given.get("max_pages")
     if mp is not None and not 1 <= mp <= MAX_PAGES:
         fautes.append(f"`max_pages` is 1 to {MAX_PAGES}")
+    if mp is not None and not given.get("all_pages"):
+        fautes.append("`max_pages` only counts with `all_pages=true` (one page is read "
+                      "otherwise)")
     if fautes:
         raise _bad("; ".join(fautes) + ". Nothing was done.")
 
@@ -200,8 +203,17 @@ def register(mcp: FastMCP) -> None:
                     mento_auth.oublier_jeton(sub)
                     if tentative == 1:
                         continue
-                    raise _bad(f"{_MESSAGES[401]} Even a renewed token is refused: "
-                               "reconnect from your connectors, « mento ».")
+                    # NOT marked `credential_rejected`: the token refused here was
+                    # issued a moment ago from the stored refresh token, so the
+                    # person's grant is alive at the provider. What the API refuses is
+                    # the token itself (its audience, the application's set-up): a
+                    # reconnection would mint the same kind of token, and a mark would
+                    # send the person into that loop while hiding an instance fault.
+                    raise _bad("mento.cc refuses even a freshly renewed token (HTTP "
+                               "401), though the sign-in is still accepted by its "
+                               "provider: the token's audience or the application's "
+                               "set-up is at fault, not the person's account. Tell the "
+                               "instance operator; nothing was marked.")
                 if 400 <= e.status_code < 500 and e.status_code != 429:
                     raise _bad(_upstream_message(e))
                 raise
@@ -212,7 +224,7 @@ def register(mcp: FastMCP) -> None:
     def _pages(params: dict, all_pages: bool, max_pages: Optional[int]) -> dict:
         """`{items, next_cursor, pages}`: one page, or with `all_pages` the following
         ones up to `max_pages`, by `next_cursor`."""
-        limite = (max_pages or MAX_PAGES) if all_pages else 1
+        limite = (MAX_PAGES if max_pages is None else max_pages) if all_pages else 1
         items: list = []
         suivant, lues = params.get("cursor"), 0
         while True:

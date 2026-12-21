@@ -27,6 +27,16 @@ DDL_COLONNE_TRANSCRIPT = (f"ALTER TABLE transcription_jobs ADD COLUMN IF NOT EXI
 COLONNE_KEY_MODE = "key_mode"
 DDL_COLONNE_KEY_MODE = (f"ALTER TABLE transcription_jobs ADD COLUMN IF NOT EXISTS "
                         f"{COLONNE_KEY_MODE} TEXT")
+# La clé chiffrée ne sert qu'au worker, le temps d'UN appel : un travail fini (`done`,
+# `failed`) n'en a plus l'usage, et on ne garde pas la clé d'un client dont on n'a plus
+# besoin. Elle est vidée dans la même écriture que le statut final, d'où une colonne
+# nullable. Posée par la révision `20261221_2330_transcr_cle_videe` et par le démarrage
+# (même DDL).
+COLONNE_CLE = "api_key_enc"
+DDL_CLE_NULLABLE = f"ALTER TABLE transcription_jobs ALTER COLUMN {COLONNE_CLE} DROP NOT NULL"
+#: Les statuts FINIS : aucun tour ne reprend un tel travail (pas de reprise
+#: automatique, #674) ; une nouvelle demande crée un nouveau travail, avec sa clé.
+STATUTS_FINIS = ("done", "failed")
 
 
 def create_transcription_job(*, project_id: int, sub: str, audio_key: str,
@@ -86,20 +96,24 @@ def claim_next_transcription_job() -> Optional[dict]:
 
 def mark_transcription_job_done(job_id: int, *, page_id: int, result: dict,
                                 transcript: list[dict]) -> None:
+    """Le travail aboutit : son résultat, et sa clé vidée dans la même écriture."""
     with _connect() as conn:
         conn.execute(
             "UPDATE transcription_jobs SET status = 'done', page_id = %s, "
-            "  result = %s::jsonb, transcript = %s::jsonb, updated_at = NOW() "
+            "  result = %s::jsonb, transcript = %s::jsonb, api_key_enc = NULL, "
+            "  updated_at = NOW() "
             "WHERE id = %s",
             (page_id, json.dumps(result), json.dumps(transcript), job_id),
         )
 
 
 def mark_transcription_job_failed(job_id: int, *, error: str) -> None:
+    """Le travail échoue, définitivement (aucune reprise) : sa clé est vidée dans la
+    même écriture que le statut."""
     with _connect() as conn:
         conn.execute(
             "UPDATE transcription_jobs SET status = 'failed', error = %s, "
-            "  updated_at = NOW() WHERE id = %s",
+            "  api_key_enc = NULL, updated_at = NOW() WHERE id = %s",
             (error, job_id),
         )
 
@@ -117,7 +131,7 @@ def fail_orphaned_transcription_jobs() -> int:
     (#674) : le refus dit de redemander. Rend le nombre de travaux clos."""
     with _connect() as conn:
         rows = conn.execute(
-            "UPDATE transcription_jobs SET status = 'failed', "
+            "UPDATE transcription_jobs SET status = 'failed', api_key_enc = NULL, "
             "  error = 'Interrompu : le serveur a redémarré pendant l''appel à Mistral. "
             "Rien n''a été écrit — relance transcription_create.', updated_at = NOW() "
             "WHERE status = 'running' "
@@ -125,6 +139,56 @@ def fail_orphaned_transcription_jobs() -> int:
             (RUNNING_ORPHELIN_S,),
         ).fetchall()
         return len(rows)
+
+
+#: Lignes vidées par écriture de la purge du stock : des transactions courtes, qui ne
+#: tiennent pas la table pendant qu'un tour du worker y écrit.
+LOT_PURGE_CLES = 500
+
+
+def compter_cles_des_travaux_finis() -> dict[str, int]:
+    """Par statut fini, le nombre de travaux qui portent encore une clé (les travaux finis
+    avant que la fin ne la vide). Des comptes, jamais une valeur."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT status, count(*) AS n FROM transcription_jobs "
+            " WHERE status = ANY(%s) AND api_key_enc IS NOT NULL GROUP BY status",
+            (list(STATUTS_FINIS),),
+        ).fetchall()
+    compte = {s: 0 for s in STATUTS_FINIS}
+    compte.update({r["status"]: int(r["n"]) for r in rows})
+    return compte
+
+
+def vider_cles_des_travaux_finis(lot: Optional[int] = None) -> dict[str, int]:
+    """Vide la clé d'AU PLUS `lot` (défaut `LOT_PURGE_CLES`) travaux finis qui la portent
+    encore, en une écriture ; rend le nombre vidé par statut (zéro partout : il n'y a
+    plus rien à vider).
+
+    Ne touche jamais un travail `pending` ou `running` : le statut est relu sous le
+    verrou de la ligne (`FOR UPDATE`), et une ligne qu'une autre écriture tient est
+    laissée de côté (`SKIP LOCKED`, comptée dans `reste`). `updated_at` ne bouge pas :
+    il date la fin du travail, que la file lit pour mesurer son débit."""
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            WITH lot AS (
+                SELECT id FROM transcription_jobs
+                 WHERE status = ANY(%s) AND api_key_enc IS NOT NULL
+                 ORDER BY id
+                 LIMIT %s
+                   FOR UPDATE SKIP LOCKED
+            )
+            UPDATE transcription_jobs j SET api_key_enc = NULL
+              FROM lot WHERE j.id = lot.id
+            RETURNING j.status
+            """,
+            (list(STATUTS_FINIS), int(lot or LOT_PURGE_CLES)),
+        ).fetchall()
+    vide = {s: 0 for s in STATUTS_FINIS}
+    for r in rows:
+        vide[r["status"]] += 1
+    return vide
 
 
 #: Combien de fins récentes servent à mesurer le débit de la file.

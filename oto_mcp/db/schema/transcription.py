@@ -14,7 +14,9 @@ TRANSCRIPTION_JOBS = """
 -- `oto_mcp/crypto.py`) : elle est résolue à la demande, dans le contexte de
 -- l'appel MCP (seul endroit où la cascade byo_user résout), puis portée jusqu'au
 -- worker qui, lui, tourne hors de tout contexte d'appel. Aucune colonne
--- plaintext (même règle que le coffre).
+-- plaintext (même règle que le coffre). Elle ne vit que le temps du travail : la
+-- fin (`done`, `failed`) la vide dans la même écriture que le statut — NULL sur
+-- un travail fini (`db/transcription.py::STATUTS_FINIS`).
 --
 -- `audio_key` pointe l'OBJET temporaire dans le média store (pas les octets en
 -- base) : l'audio est déjà téléchargé au dépôt du travail (encore dans le
@@ -33,7 +35,7 @@ CREATE TABLE IF NOT EXISTS transcription_jobs (
     mime TEXT,
     language TEXT,
     vocabulary TEXT,
-    api_key_enc TEXT NOT NULL,
+    api_key_enc TEXT,
     page_id BIGINT,
     result JSONB,
     -- Les tours verbatim `[{speaker, start, end, text}]`, rendus par la face REST

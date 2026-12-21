@@ -19,7 +19,8 @@ jamais par un contexte ambiant.
 l'appel est PAYANT : un échec ne se retente pas tout seul (`attempts` sert
 l'observation, pas une boucle de reprise) — l'agent redemande une transcription
 s'il le veut. L'objet audio temporaire est purgé après le tour, succès ou échec :
-aucune copie ne traîne plus longtemps que nécessaire.
+aucune copie ne traîne plus longtemps que nécessaire. La clé chiffrée non plus : chaque
+`mark_transcription_job_*` la vide dans la même écriture que le statut final.
 
 **Hors de la boucle d'événements**, comme les autres workers (`docs/event-loop-perf.md`) :
 le tour est SYNC, passé par `run_in_threadpool`.

@@ -17,7 +17,10 @@ l'org ACTIFS : ils n'existent plus une fois le travail rendu, d'où leur place i
 pas dans le worker (`oto_mcp/transcription_worker.py`).
 
 La clé est CHIFFRÉE (même enveloppe que le coffre, `oto_mcp/crypto.py`) avant d'être
-portée sur le travail — aucune colonne plaintext.
+portée sur le travail — aucune colonne plaintext — et vidée à la fin du travail, succès
+ou échec (`db/transcription.py`) : un travail fini ne porte plus de clé. Une nouvelle
+demande crée un nouveau travail et résout la clé à nouveau ; aucun chemin ne relance un
+travail fini.
 """
 from __future__ import annotations
 

@@ -136,6 +136,12 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                             multi-champs — À BLANC par défaut,
                                             `--apply` pour écrire, `--strict` pour
                                             qu'une clé illisible sorte en erreur
+    oto-mcp maintenance cles-transcription-finies
+                                            vide la clé d'API chiffrée des travaux de
+                                            transcription finis qui la portent encore,
+                                            par lots — À BLANC par défaut (des comptes
+                                            par statut), `--apply` pour écrire ; jamais
+                                            un travail en file ou en cours
 
 Trois propriétés qu'aucun de ces travaux ne perd en changeant de porte :
 **idempotents** (les rejouer ne change rien), **fail-open par travail** (un échec
@@ -352,6 +358,34 @@ def journal_tokens(*, dry_run: bool = True) -> dict:
     out["args"] = journal_purge.purge_arg_tokens(
         journal_secrets.secret_arg_names_by_tool(), journal_secrets.mask,
         dry_run=dry_run)
+    return out
+
+
+def cles_transcription_finies(*, dry_run: bool = True) -> dict:
+    """Vide la clé d'API chiffrée des travaux de transcription FINIS (`done`, `failed`)
+    qui la portent encore : ceux finis avant que la fin ne la vide d'elle-même
+    (`db/transcription.py`). Une clé de client dont on n'a plus l'usage ne se garde pas.
+
+    ⚠️ **C'est une SUPPRESSION, et un acte** : à blanc par défaut et hors de `all`. Sur
+    une base servie, elle se lance à part, sur accord, `--apply` pour écrire. À blanc,
+    elle compte par statut ; appliquée, elle vide par lots courts
+    (`LOT_PURGE_CLES`) jusqu'à ce qu'il n'y ait plus rien. Un travail `pending` ou
+    `running` n'est jamais touché : le worker en a besoin. Le rapport ne porte que des
+    comptes, jamais une valeur. Rejouée, elle ne trouve plus rien."""
+    from .db import transcription as tr
+    out: dict = {"applied": not dry_run, "a_vider": tr.compter_cles_des_travaux_finis()}
+    if dry_run:
+        return out
+    videes = {s: 0 for s in tr.STATUTS_FINIS}
+    lots = 0
+    while True:
+        lot = tr.vider_cles_des_travaux_finis()
+        if not any(lot.values()):
+            break
+        lots += 1
+        for s, n in lot.items():
+            videes[s] += n
+    out.update(videes=videes, lots=lots, reste=tr.compter_cles_des_travaux_finis())
     return out
 
 
@@ -1042,6 +1076,7 @@ _TRAVAUX: dict[str, Callable[..., dict]] = {
     "cles-en-doublon": cles_en_doublon,
     "journal-tokens": journal_tokens,
     "cles-plateforme-au-format": cles_plateforme_au_format,
+    "cles-transcription-finies": cles_transcription_finies,
     "check-boot": check_boot,
     "residu-projete": residu_projete,
     "portee-observation": portee_observation,
@@ -1064,7 +1099,7 @@ _TRAVAUX: dict[str, Callable[..., dict]] = {
 # Travaux dont l'écriture est un ACTE, pas une routine : à blanc par défaut, et
 # c'est `--apply` qui écrit. Ils ne sont dans aucun timer et jamais dans `all`.
 _ACTES = ("journal-tokens", "residu-projete", "cles-plateforme-au-format",
-          "cles-en-doublon")
+          "cles-en-doublon", "cles-transcription-finies")
 # ⚠️ `alertes-credential` est dans `_ALL` — donc dans le timer quotidien — ET son
 # envoi est fermé par `OTO_ALERTE_CREDENTIAL`. Les deux ensemble sont le dispositif :
 # le mécanisme tourne dès le tag (on voit ce qui partirait), l'effet attend une

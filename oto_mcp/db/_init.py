@@ -669,6 +669,10 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
     # pose la révision `0059` : ordre indifférent entre elles.
     if _colonne_absente(conn, "transcription_jobs", transcription.COLONNE_KEY_MODE):
         conn.execute(transcription.DDL_COLONNE_KEY_MODE)
+    # La clé d'un travail, vidée à sa fin : la colonne accepte NULL — le même relâchement
+    # que pose la révision `20261221_2330_transcr_cle_videe` : ordre indifférent entre
+    # elles (le garde des DDL ne le rejoue pas sur une base à jour).
+    conn.execute(transcription.DDL_CLE_NULLABLE)
     # Le dossier d'affichage d'un projet — le même que pose la révision `0063` : ordre
     # indifférent entre elles.
     if _colonne_absente(conn, "projects", projects.COLONNE_FOLDER):

@@ -85,6 +85,11 @@ schéma absent de la table, ou l'inverse, fait échouer la livraison et rien n'e
 **une table neuve déclare ses droits dans le commit qui la crée**. Jamais d'`ALTER DEFAULT
 PRIVILEGES` : une table née d'une migration reçoit ses droits dans la même transaction.
 
+Le droit de connexion à la base n'est pas dans cette table. En prod, la base ne donne pas
+`CONNECT` à `PUBLIC` : le rôle applicatif a besoin d'un `GRANT CONNECT ON DATABASE <base> TO
+<rôle>`. Le code ne l'accorde pas. C'est un geste d'exploitation, fait à la création du rôle
+(étape 2 de la bascule).
+
 ## Le contrôle au démarrage et la sonde
 
 - **Un seul prédicat** (`role_applicatif.exces_du_role`), évalué par le propriétaire
@@ -172,7 +177,7 @@ Pour notre box ; une cible, au même ordre, avec `$ETC_ROLE` et sa déclaration.
 1. **Deux montées avec ce code** dans les deux couleurs, régime toujours absent : le retour
    arrière redémarre la couleur précédente, qui doit savoir ne pas jouer le schéma.
 2. Créer le rôle applicatif (`LOGIN`, ni superutilisateur, ni `CREATEDB`, ni `CREATEROLE`,
-   membre d'aucun rôle), sans aucun droit.
+   membre d'aucun rôle), sans aucun droit hormis `GRANT CONNECT ON DATABASE <base> TO <rôle>`.
 3. **Changer le mot de passe du propriétaire.** Le nouveau ne va que dans
    `/etc/oto-mcp/migration.env`, écrit root:root 600 (la livraison refuse tout autre
    propriétaire ou mode) : `OTO_MCP_APP_ROLE=<rôle>` et
@@ -222,20 +227,11 @@ la refuse au serveur, qui la refuse aussi lui-même.
 
 ## Conflits avec la règle, ouverts
 
-Ils ne bloquent pas ce code, qui ne bascule rien ; ils bloquent la bascule.
-
-- **Les index d'unicité de clé métier du datastore** (`db/datastore.py`,
-  `datastore_ensure_key_index` / `datastore_drop_key_index`) : un `CREATE UNIQUE INDEX
-  CONCURRENTLY ds_bkey_<ns_id> ON datastore_rows` (et son `DROP`) joué **à la requête**,
-  quand un utilisateur déclare, change ou retire la clé d'un tableau
-  (`data_set_schema`, `data_patch_schema`, `data_create_datastore` avec schéma, liaison
-  d'un tableau à un projet, import, annulation du copilote, `data_delete_datastore`), et
-  par la maintenance quotidienne (`maintenance key-indexes`, dans `all`). Un rôle sans
-  propriété de `datastore_rows` ne peut ni le poser ni le retirer. Il faut changer de
-  forme avant la bascule — par exemple une colonne de clé normalisée sur
-  `datastore_rows` et UN index unique partiel `(ns_id, clé)` posé par le schéma, sans
-  plus aucun index par tableau.
-  `maintenance key-index-rebuild` relève du même chantier.
+Aucun ne reste. Les index d'unicité de clé métier du datastore (`ds_bkey_<ns_id>`, posés et
+retirés à la requête) sont levés par la PR #2316 (clé métier des datastores) : migrations
+`20261219_0125` et `20261219_0130_retrait_ds_bkey`. Le code ne pose plus aucun index par
+tableau ; UN index unique partiel `uq_datastore_rows_bkey` vient du schéma. En prod, il ne
+reste aucun `ds_bkey_*`.
 
 Tranchés : l'import de périmètre, les maintenances `check-boot` et `index-concurrents`, et
 `deploy/archive_connector_acl.py` (son `COMMENT ON TABLE` est l'attestation d'export

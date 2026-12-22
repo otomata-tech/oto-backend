@@ -39,7 +39,7 @@ def test_les_cases_sont_rendues_sous_leurs_noms_publics(monkeypatch):
     def faux(org_id, jours):
         vu.update(org_id=org_id, jours=jours)
         return [{"jour": "2026-11-03", "trigger_id": 5, "paye_par": "abonnement",
-                 "modele": "claude-opus-5-5", "travaux": 3, "entree": 10, "sortie": 20,
+                 "modele": "claude-opus-5-6", "travaux": 3, "entree": 10, "sortie": 20,
                  "lecture_cache": 30, "ecriture_cache": 40, "non_mesures": 1,
                  "secondes": 600, "non_chronometres": 1, "unites_reglees": 0}]
 
@@ -48,7 +48,7 @@ def test_les_cases_sont_rendues_sous_leurs_noms_publics(monkeypatch):
     assert vu == {"org_id": 7, "jours": 7}
     assert out == {"days": 7, "rows": [{
         "day": "2026-11-03", "trigger_id": 5, "paid_by": "abonnement",
-        "model": "claude-opus-5-5", "jobs": 3, "input": 10, "output": 20,
+        "model": "claude-opus-5-6", "jobs": 3, "input": 10, "output": 20,
         "cache_read": 30, "cache_write": 40, "unmeasured": 1,
         "seconds": 600, "untimed": 1, "budget_units": 0}]}
 
@@ -73,14 +73,14 @@ def base(pg_module_dsn):
 
             full = ('{"usage_input": 100, "usage_output": 50, "usage_cache_read": 1000,'
                     ' "usage_cache_write": 10, "paye_par": "abonnement",'
-                    ' "model": "claude-opus-5-5"}')
+                    ' "model": "claude-opus-5-6"}')
             job(1, '{"trigger_id": "5"}', full)
             job(1, '{"trigger_id": "5"}', full)
             # Sortie non déclarée (run coupé en vol) : pas un zéro, un non mesuré.
             job(1, '{"trigger_id": "5"}',
-                '{"usage_input": 7, "paye_par": "abonnement", "model": "claude-opus-5-5"}')
+                '{"usage_input": 7, "paye_par": "abonnement", "model": "claude-opus-5-6"}')
             # Lancé à la main, clé de la plateforme, modèle lu du payload.
-            job(1, '{"model": "claude-sonnet-5-5"}',
+            job(1, '{"model": "claude-sonnet-5-6"}',
                 '{"usage_input": 1, "usage_output": 2, "paye_par": "cle_plateforme"}')
             # Clé de trigger pas numérique : rangé « à la main », la lecture tient.
             job(1, '{"trigger_id": "pas-un-nombre"}',
@@ -105,14 +105,14 @@ def test_la_requete_somme_les_nombres_et_compte_les_non_mesures(base):
     rows = RJ.jetons_des_travaux(1, 30)
     par = {(r["trigger_id"], r["paye_par"], r["modele"]): r for r in rows}
     assert set(par) == {
-        (5, "abonnement", "claude-opus-5-5"),
-        (None, "cle_plateforme", "claude-sonnet-5-5"),
+        (5, "abonnement", "claude-opus-5-6"),
+        (None, "cle_plateforme", "claude-sonnet-5-6"),
         (None, "cle_org", None)}
-    a = par[(5, "abonnement", "claude-opus-5-5")]
+    a = par[(5, "abonnement", "claude-opus-5-6")]
     assert (a["travaux"], a["entree"], a["sortie"]) == (3, 207, 100)
     assert (a["lecture_cache"], a["ecriture_cache"]) == (2000, 20)
     assert a["non_mesures"] == 1
-    assert par[(None, "cle_plateforme", "claude-sonnet-5-5")]["non_mesures"] == 0
+    assert par[(None, "cle_plateforme", "claude-sonnet-5-6")]["non_mesures"] == 0
     assert all(isinstance(r["jour"], str) and len(r["jour"]) == 10 for r in rows)
     # La fenêtre : à 60 jours, la conclusion de 40 jours entre.
     assert sum(r["travaux"] for r in RJ.jetons_des_travaux(1, 60)) == 6

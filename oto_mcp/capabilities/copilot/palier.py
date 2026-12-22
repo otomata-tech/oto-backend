@@ -1,7 +1,7 @@
 """Which model answers a conversation (`docs/copilot.md` §Quel modèle répond).
 
 A conversation starts on the instance's DEFAULT model (`OTO_COPILOT_MODEL`, Claude Sonnet
-5.5) and moves to its STRONGER one (`OTO_COPILOT_MODEL_UP`, Claude Opus 5.5) on a fixed
+5.6) and moves to its STRONGER one (`OTO_COPILOT_MODEL_UP`, Claude Opus 5.6) on a fixed
 list of signs that the work is hard — never by asking a model to judge itself:
 
 - it changes what makes other things run or behave later — an agent, a schedule, a fleet,
@@ -17,23 +17,29 @@ list of signs that the work is hard — never by asking a model to judge itself:
 the default again. Never down inside one: a switch restarts the provider's cache, and the
 stronger model reads the default one's thinking blocks, not the reverse.
 
-**A conversation created before this existed has no model** (`model` NULL): it keeps the
-model and the tool list it was started with — changing either under it would invalidate
-its cache and, on these models, its earlier reasoning.
+**A conversation stored on a retired model runs on its successor**
+(`runner_models.SUCCESSEURS`), which reads the older model's thinking blocks; what the base
+stores is not rewritten.
+
+**A conversation created before this existed has no model** (`model` NULL): it runs on
+`HERITE` for good and keeps the tool list it was started with — changing it under it would
+invalidate its cache and its earlier reasoning.
 """
 from __future__ import annotations
 
 import logging
 import os
 
+from ... import runner_models
 from . import classement
 from .modele import MODELE
 
 logger = logging.getLogger(__name__)
 
-DEFAUT = "claude-sonnet-5-5"
-FORT = "claude-opus-5-5"
-#: What a conversation without a model ran on: the model of the first version.
+DEFAUT = "claude-sonnet-5-6"
+FORT = "claude-opus-5-6"
+#: What a conversation without a model runs on: the current stronger model, successor of
+#: the first version's.
 HERITE = MODELE
 #: Consecutive failed tool batches before the conversation moves up.
 ECHECS_DE_SUITE = 2
@@ -76,7 +82,7 @@ def verifier_reglages() -> None:
 
 
 def modele_du_fil(fil: dict) -> str:
-    return fil.get("model") or HERITE
+    return runner_models.courant(fil.get("model")) or HERITE
 
 
 def outils_a_la_demande(fil: dict) -> bool:
@@ -90,7 +96,7 @@ def monter(fil: dict, raison: str) -> bool:
     if not fil.get("model"):
         return False
     haut = fort()
-    if fil["model"] == haut:
+    if runner_models.courant(fil["model"]) == haut:
         return False
     logger.info("copilot : conversation %s passe de %s à %s (%s)",
                 fil.get("id"), fil["model"], haut, raison)

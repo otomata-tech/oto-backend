@@ -39,17 +39,16 @@ CODE = "copilot_daily_cap"
 #: four units of `access/credits_tours.UNITES_DU_MODELE`). Cache writes are 5-minute
 #: ones (1.25 × input): the only TTL the loop asks for.
 PRIX_PAR_MTOK: dict[str, dict[str, Decimal]] = {
-    "claude-opus-5-5": {
+    "claude-opus-5-6": {
         "input_tokens": Decimal("4"),
         "output_tokens": Decimal("20"),
         "cache_creation_input_tokens": Decimal("5"),
         "cache_read_input_tokens": Decimal("0.20"),
     },
-    "claude-sonnet-5-5": {
+    "claude-sonnet-5-6": {
         "input_tokens": Decimal("2"),
         "output_tokens": Decimal("10"),
         "cache_creation_input_tokens": Decimal("2.50"),
-        # 0.05 × input on Sonnet 5.5 (Anthropic pricing page); 0.20 was Sonnet 5's price.
         "cache_read_input_tokens": Decimal("0.10"),
     },
 }

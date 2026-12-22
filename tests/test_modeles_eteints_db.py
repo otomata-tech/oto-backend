@@ -12,7 +12,7 @@ import pytest
 
 from oto_mcp.capabilities._types import AuthzDenied
 
-OPUS, SONNET, HAIKU = "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"
+OPUS, SONNET, HAIKU = "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"
 
 
 @pytest.fixture
@@ -220,3 +220,17 @@ def test_un_travail_deja_en_file_est_arrete_a_la_reservation(org, monkeypatch):
            "payload": {"model": OPUS, "model_family": "anthropic"}}
     assert runner_jobs._avec_cle(job, "anthropic", "worker", worker=True) == {"refuse": True}
     assert vu["raison"] == _modele.RAISON_MODELE_ETEINT
+
+
+def test_un_modele_retire_reste_eteint_en_base_sans_interrupteur(org):
+    """L'org l'avait éteint : l'agent laissé dessus reste ARRÊTÉ, alors que son successeur
+    est allumé. L'écran, lui, ne montre plus un interrupteur qui n'existe plus."""
+    from oto_mcp import db
+    from oto_mcp.capabilities import _modele
+    db.modeles_eteints.poser(org, "claude-opus-5", False)
+    assert _reglage("get", org)["disabled"] == []
+    assert _modele.modele_eteint(org, "claude-opus-5")
+    assert not _modele.modele_eteint(org, OPUS)
+    with pytest.raises(AuthzDenied) as e:
+        _reglage("set", org, model="claude-opus-5", enabled=True)
+    assert e.value.code == "unknown_model"

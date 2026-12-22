@@ -100,12 +100,12 @@ def test_un_modele_que_personne_ne_sert_est_refuse_sur_la_route(client, org):
 
 
 def test_un_modele_servi_se_pose_et_se_relit(client, org):
-    r = _poser(client, org, procedure="veille-c", model="claude-opus-5")
+    r = _poser(client, org, procedure="veille-c", model="claude-opus-5-6")
     assert r.status_code == 200, r.text
     tid = r.json()["trigger"]["id"]
-    assert r.json()["trigger"]["model"] == "claude-opus-5"
+    assert r.json()["trigger"]["model"] == "claude-opus-5-6"
     r = client.post(ROUTE, headers=_h(org["membre"]), json={"op": "get", "trigger_id": tid})
-    assert r.json()["trigger"]["model"] == "claude-opus-5"
+    assert r.json()["trigger"]["model"] == "claude-opus-5-6"
 
 
 def test_le_catalogue_marque_se_serialise_sur_list(client, org):
@@ -114,16 +114,16 @@ def test_le_catalogue_marque_se_serialise_sur_list(client, org):
     runner = r.json()["runner"]
     assert runner["families"] == ["anthropic"]
     servis = {m["id"]: m["served"] for m in runner["models"]}
-    assert servis["claude-sonnet-5"] is True
+    assert servis["claude-sonnet-5-6"] is True
     assert servis["mistral-large-2512"] is False
 
 
 def test_un_effort_que_le_modele_n_admet_pas_est_refuse_sur_la_route(client, org):
     """`invalid_effort` à la pose, puis sur une retouche SANS `model` : jugé contre le
     modèle stocké de l'agent (Claude : low à max), pas contre l'union du catalogue."""
-    r = _poser(client, org, procedure="veille-d", model="claude-opus-5", effort="none")
+    r = _poser(client, org, procedure="veille-d", model="claude-opus-5-6", effort="none")
     assert (r.status_code, r.json().get("error")) == (400, "invalid_effort"), r.text
-    r = _poser(client, org, procedure="veille-d", model="claude-opus-5", effort="high")
+    r = _poser(client, org, procedure="veille-d", model="claude-opus-5-6", effort="high")
     assert r.status_code == 200, r.text
     tid = r.json()["trigger"]["id"]
     assert r.json()["trigger"]["effort"] == "high"

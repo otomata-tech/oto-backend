@@ -54,24 +54,17 @@ class Modele(NamedTuple):
 #: ⚠️ L'ORDRE est la préférence : le modèle proposé par défaut est le premier
 #: modèle SERVI de cette liste (cf. `catalogue`). Aucun n'est marqué en dur.
 MODELES: tuple[Modele, ...] = (
-    # La génération 5.5 EN TÊTE (11/11/2026) : chaque modèle précède son prédécesseur,
-    # parce que le défaut proposé est le premier servi ET que `repli_api` prend le premier
-    # modèle `anthropic` qui porte le tier (`sub:haiku` -> `claude-haiku-5-5`).
+    # Le modèle COURANT de chaque tier, lui seul (les retirés : `SUCCESSEURS`). Un modèle
+    # neuf se place DEVANT son prédécesseur : le défaut proposé est le premier servi, et
+    # `repli_api` prend le premier modèle `anthropic` qui porte le tier (`sub:opus` ->
+    # `claude-opus-5-6`).
+    # ⚠️ Opus 5.6 exige 30 jours de conservation des données chez Anthropic : sur la clé
+    # d'une org en « zero data retention », il répond 400 (Sonnet 5.6 n'exige rien).
     # Haiku 5.5 accepte `output_config.effort` (`low` à `max`, défaut `medium` —
-    # documentation Anthropic) : pas de `none`, contrairement à Haiku 4.5.
-    Modele("claude-sonnet-5-5", "Claude Sonnet 5.5", "anthropic"),
-    Modele("claude-opus-5-5", "Claude Opus 5.5", "anthropic"),
+    # documentation Anthropic) : pas de `none`.
+    Modele("claude-sonnet-5-6", "Claude Sonnet 5.6", "anthropic"),
+    Modele("claude-opus-5-6", "Claude Opus 5.6", "anthropic"),
     Modele("claude-haiku-5-5", "Claude Haiku 5.5", "anthropic"),
-    # ⚠️ Les modèles d'avant RESTENT, servis et routés : la base peut encore les nommer
-    # tant que la révision `20261116_2220_modeles_claude_55` n'est pas jouée (après le tag
-    # qui porte ce catalogue — prod et préprod partagent la base), les travaux déjà
-    # enfilés et les reprises de runs démarrés dessus (`modele_du_run`) tournent sur eux,
-    # et leurs tours se règlent sous leurs lignes de barème.
-    Modele("claude-sonnet-5", "Claude Sonnet 5", "anthropic"),
-    Modele("claude-opus-5", "Claude Opus 5", "anthropic"),
-    # ⚠️ `none` : Haiku 4.5 refuse `output_config.effort` (400, mesuré le 14/09/2026), que
-    # le worker Anthropic envoie sinon à chaque tour. Avec `none`, il n'en envoie aucun.
-    Modele("claude-haiku-4-5", "Claude Haiku 4.5", "anthropic", effort="none"),
     # La voie Conversations des workers de production (cf. oto-runner).
     Modele("mistral-large-2512", "Mistral Large", "mistral", max_output_tokens=8192),
     Modele("mistral-medium-2604", "Mistral Medium", "mistral", effort="high",
@@ -134,7 +127,7 @@ MODELES: tuple[Modele, ...] = (
     #
     # ⚠️ Des ids PRÉFIXÉS, et non les ids nus du catalogue Anthropic : la famille se
     # DÉDUIT du modèle (`famille`), donc deux voies d'exécution ne peuvent pas
-    # partager un id. `claude-sonnet-5-5` est la voie « clé de l'org » ;
+    # partager un id. `claude-sonnet-5-6` est la voie « clé de l'org » ;
     # `sub:sonnet` est la voie « abonnement ». Le runner retire le préfixe et passe
     # l'alias au programme, qui sert ce que le forfait de la personne autorise.
     Modele("sub:sonnet", "Claude Sonnet (abonnement)", "claude_subscription"),
@@ -143,6 +136,31 @@ MODELES: tuple[Modele, ...] = (
 )
 
 _PAR_ID = {m.id: m for m in MODELES}
+
+#: Les modèles Claude RETIRÉS du catalogue, et le modèle courant qui les remplace. Ils ne
+#: sont plus proposés, plus posables (`_modele.famille_declaree`), et n'ont plus
+#: d'interrupteur. Mais la base peut encore les nommer : un agent laissé dessus parce que
+#: son org l'avait éteint (révision `20261222_1220_modeles_claude_56`), une campagne, un
+#: travail en file, un run repris. Tout ce qui LIT un id le comprend donc par son
+#: successeur, et ce qui ENFILE part sur lui (`charge`). Un travail déjà enfilé et un
+#: `continue` gardent leur id (Anthropic les sert), et se règlent sous ses lignes de barème.
+SUCCESSEURS: dict[str, str] = {
+    "claude-sonnet-5-5": "claude-sonnet-5-6",
+    "claude-opus-5-5": "claude-opus-5-6",
+    "claude-sonnet-5": "claude-sonnet-5-6",
+    "claude-opus-5": "claude-opus-5-6",
+    "claude-haiku-4-5": "claude-haiku-5-5",
+}
+
+
+def courant(model: Optional[str]) -> Optional[str]:
+    """Le successeur d'un modèle retiré (`SUCCESSEURS`) ; tout autre id, tel quel."""
+    return SUCCESSEURS.get(model or "", model)
+
+
+def _lire(model: Optional[str]) -> Optional[Modele]:
+    """Le modèle du catalogue que nomme `model`, ou son successeur s'il est retiré."""
+    return _PAR_ID.get(courant(model) or "")
 
 #: Les familles connues — c'est-à-dire les seuls dépôts dont la présence se note.
 FAMILLES = frozenset(m.family for m in MODELES)
@@ -231,7 +249,7 @@ def hebergement(model: Optional[str]) -> Optional[dict]:
     liste est en Chine, même en secours (MiniMax M3 : premier hôte aux US). `role` :
     `only` (un seul hôte), sinon `first`, `backup`, et `last_backup` pour le dernier —
     l'ordre de `provider.order`. Lève `KeyError` sur un hôte que `HOTES` ne connaît pas."""
-    m = _PAR_ID.get(model or "")
+    m = _lire(model)
     if not m:
         return None
     slugs = ([p.split("/", 1)[0] for p in m.providers] if m.providers
@@ -257,8 +275,9 @@ FAMILLE_RECETTE = "recette"
 
 
 def famille(model: Optional[str]) -> Optional[str]:
-    """La famille d'un modèle du catalogue, ou None (absent, ou inconnu)."""
-    m = _PAR_ID.get(model or "")
+    """La famille d'un modèle du catalogue, ou d'un modèle retiré (celle de son
+    successeur) ; None s'il est absent ou inconnu."""
+    m = _lire(model)
     return m.family if m else None
 
 
@@ -286,21 +305,20 @@ def motif_sans_famille(model: Optional[str]) -> Optional[str]:
 #: par famille, puis par modèle quand il s'écarte de sa famille. Vide = le modèle n'en
 #: accepte aucun réglé par l'agent : il garde celui du catalogue. Sources : la
 #: documentation de chaque fournisseur (Anthropic `output_config.effort` low à max ;
-#: OpenRouter `reasoning.effort` none à max) et les bancs notés au catalogue (Haiku 4.5
-#: refuse tout effort ; Mistral Medium/Small : high|none).
+#: OpenRouter `reasoning.effort` none à max) et les bancs notés au catalogue
+#: (Mistral Medium/Small : high|none).
 _EFFORTS_FAMILLE: dict[str, tuple[str, ...]] = {
     "anthropic": ("low", "medium", "high", "xhigh", "max"),
     "openrouter": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
 }
 _EFFORTS_MODELE: dict[str, tuple[str, ...]] = {
-    "claude-haiku-4-5": (),
     "mistral-medium-2604": ("none", "high"),
     "mistral-small-2603": ("none", "high"),
 }
 
 def efforts_admis(model: Optional[str]) -> tuple[str, ...]:
     """Les efforts qu'un agent peut déclarer pour ce modèle (vide = aucun)."""
-    m = _PAR_ID.get(model or "")
+    m = _lire(model)
     if not m:
         return ()
     if m.id in _EFFORTS_MODELE:
@@ -334,18 +352,17 @@ def valider_effort(effort: Optional[str], model: Optional[str] = None) -> Option
 def charge(model: Optional[str], effort: Optional[str] = None) -> dict:
     """Ce qu'un travail emporte de son modèle : `{model, model_family}`, plus
     `effort` et `max_output_tokens` (14/09/2026) SI le modèle catalogué les déclare —
-    mistral-medium-2604 tourne en effort HAUT sous 16 000 jetons de complétion,
-    claude-haiku-4-5 sans effort — et `providers`, les hôtes OpenRouter épinglés. Une clé
-    que le modèle ne déclare pas ne part pas.
+    mistral-medium-2604 tourne en effort HAUT sous 16 000 jetons de complétion — et `providers`, les hôtes OpenRouter épinglés. Une clé
+    que le modèle ne déclare pas ne part pas. Un modèle RETIRÉ part sur son successeur.
 
     ⚠️ Un modèle que le catalogue ne connaît pas ne part PAS : sans famille, il
     atteindrait un worker quelconque qui tenterait de l'appeler chez un
     fournisseur qui ne le sert peut-être pas. Ne rien envoyer rend le travail au
     comportement d'avant — le worker tourne sur son propre modèle."""
-    m = _PAR_ID.get(model or "")
+    m = _lire(model)
     if not m:
         return {}
-    charge = {"model": model, "model_family": m.family}
+    charge = {"model": m.id, "model_family": m.family}
     if m.effort:
         charge["effort"] = m.effort
     if m.max_output_tokens:
@@ -371,11 +388,11 @@ def repli_api(model: Optional[str]) -> Optional[str]:
     façon de payer le même travail (OTO-130, repli plafond, 27/09/2026).
 
     Dérivé du même préfixe que la famille (`sub:sonnet` -> tier `sonnet` ->
-    `claude-sonnet-5-5`, le premier du tier dans l'ordre de `MODELES`) — jamais une
+    `claude-sonnet-5-6`, le premier du tier dans l'ordre de `MODELES`) — jamais une
     table à part qui divergerait du catalogue le jour où un tier est ajouté d'un côté
     et pas de l'autre. `None` si `model`
     n'est pas un abonnement, ou si aucun modèle `anthropic` ne porte ce tier."""
-    m = _PAR_ID.get(model or "")
+    m = _lire(model)
     if not m or m.family not in FAMILLES_PERSONNELLES:
         return None
     tier = (model or "").split(":", 1)[-1]

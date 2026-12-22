@@ -1111,9 +1111,7 @@ travail que ce que le modèle déclare :
 
 | Modèle | `effort` | `max_output_tokens` |
 |---|---|---|
-| `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-haiku-5-5` | — (celui du worker) | — (celui du worker) |
-| `claude-sonnet-5`, `claude-opus-5` | — (celui du worker) | — (celui du worker) |
-| `claude-haiku-4-5` | `none` | — |
+| `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-haiku-5-5` | — (celui du worker) | — (celui du worker) |
 | `mistral-large-2512` | — | 8 192 |
 | `mistral-medium-2604` | `high` | 16 000 |
 | `mistral-small-2603` | `high` | 16 000 |
@@ -1126,9 +1124,8 @@ lève sur un effort de travail qui raisonne sans plafond porté (oto-runner
 tout le catalogue. Ces plafonds reprennent ceux que les workers servaient déjà, et
 remplacent la variable d'hôte `OTO_RUNNER_MAX_TOKENS_EFFORT`.
 
-⚠️ **`none` ne raisonne pas, et chaque voie le dit à sa façon.** Côté Anthropic, il
-n'envoie aucun effort : Haiku 4.5 refuse `output_config.effort` (400), que le worker
-envoie sinon à chaque tour. Côté Mistral, il part tel quel (`reasoning_effort: "none"`),
+⚠️ **`none` ne raisonne pas, et chaque voie le dit à sa façon.** Côté Anthropic, le worker
+n'envoie alors aucun effort. Côté Mistral, il part tel quel (`reasoning_effort: "none"`),
 car c'est une valeur de l'API : `mistral-medium-2604` n'accepte que `high` et `none`
 (400 sur `medium`, mesuré le 14/09/2026), et l'omettre laisserait le défaut du
 fournisseur.
@@ -1147,8 +1144,7 @@ pour ce modèle** (`efforts_admis`) :
 
 | Famille / modèle | Efforts qu'un agent peut déclarer |
 |---|---|
-| `anthropic` (Claude 5 / 5.5) | `low` `medium` `high` `xhigh` `max` |
-| `claude-haiku-4-5` | aucun (il refuse tout effort) |
+| `anthropic` | `low` `medium` `high` `xhigh` `max` |
 | `openrouter` | `none` `minimal` `low` `medium` `high` `xhigh` `max` |
 | `mistral-medium-2604`, `mistral-small-2603` | `none` `high` |
 | `mistral-large-2512`, abonnements `sub:*` | aucun |
@@ -1197,6 +1193,53 @@ payable, et `repli_api` envoie `sub:sonnet|opus|haiku` au modèle 5.5 du même t
   (`docs/credits-au-moment-de-l-appel.md`) : sans elles, un tour sur clé refacturée est
   `credits_unpriced` — refusé en `enforce`, servi sans réservation en `report`. Celles des
   ids d'avant restent : travaux en vol et reprises se règlent sous elles.
+
+### La génération Claude 5.6 passe devant (22/12/2026)
+
+`claude-sonnet-5-6` et `claude-opus-5-6` sont EN TÊTE du catalogue, puis `claude-haiku-5-5`,
+le Haiku courant. Les ids d'avant (5.5 et 5) en sont RETIRÉS (ci-dessous). Sonnet 5.6 est le défaut proposé, et `sub:sonnet|opus` se replient sur la
+5.6. Tarifs identiques à la 5.5. Ce qui change pour un agent :
+
+- **un effort par défaut plus bas pour Sonnet** : sans effort déclaré, Anthropic sert Sonnet
+  5.6 en `medium`, là où Sonnet 5.5 était en `high`. Un agent qui en a besoin le déclare ;
+- ⚠️ **Opus 5.6 exige 30 jours de conservation des données** chez Anthropic : sur la clé
+  d'une org en « zero data retention », chaque tour répond 400. Sonnet 5.6 n'exige rien ;
+- ⚠️ **une réflexion rejouée après une édition de l'historique est un 400** : le worker doit
+  porter sa propre garde AVANT la révision.
+
+**Deux révisions, deux moments** :
+
+1. `20261222_1215_eteints_claude_56`, **avant la fusion** : une org qui a éteint une 5.5
+   (`orgs.disabled_models`) a aussi la 5.6 éteinte. La 5.5 reste dans la liste ;
+2. `20261222_1220_modeles_claude_56`, **après le tag de prod** (mêmes raisons que la 5.5,
+   ci-dessus) : la 5 ET la 5.5 passent à la 5.6, `claude-haiku-4-5` à `claude-haiku-5-5`, sur
+   `runner_triggers.model`, `forfait_prete_model` et `runner_fleets.model`. `runner_jobs`
+   n'est pas réécrit. **Un agent arrêté par un modèle éteint ne bouge pas si son successeur
+   est allumé** : le réécrire le relancerait.
+
+Comptage, attendu vide (`arrete` : des agents laissés exprès, au choix de leur org) :
+
+```sql
+SELECT t.source, t.model, t.model = ANY(o.disabled_models) AS arrete, count(*)
+FROM (SELECT 'agent' AS source, org_id, model FROM runner_triggers
+      UNION ALL SELECT 'pret', org_id, forfait_prete_model FROM runner_triggers
+      UNION ALL SELECT 'campagne', org_id, model FROM runner_fleets) t
+JOIN orgs o ON o.id = t.org_id
+WHERE t.model IN ('claude-sonnet-5', 'claude-opus-5', 'claude-haiku-4-5',
+                  'claude-sonnet-5-5', 'claude-opus-5-5')
+GROUP BY 1, 2, 3;
+```
+
+**Les ids retirés** (`runner_models.SUCCESSEURS`) ne sont plus au catalogue : ni proposés, ni
+interrupteur, et un agent posé dessus est refusé (`invalid_model`, le refus nomme le
+successeur). La base peut encore les nommer, donc tout ce qui LIT un id le comprend par son
+successeur :
+
+- un agent ou une campagne laissés dessus enfilent un travail sur le successeur (`charge`) —
+  sauf si leur org a éteint l'ancien id : ils restent arrêtés, jusqu'à ce que quelqu'un leur
+  pose un autre modèle ;
+- un travail déjà en file et un `continue` gardent leur id et se règlent sous ses lignes de
+  barème : **ne pas retirer ces lignes**.
 
 ⚠️ **Le backend se déploie avant le runner.** Un worker d'avant ce lot ignore
 `max_output_tokens` et applique sa variable d'hôte ; un worker d'après lève sur un
@@ -2732,7 +2775,7 @@ ces identifiants. D'où trois conséquences lisibles dans le code :
 - seul un **worker de plateforme** reçoit ce sandbox, et seul lui peut faire arrêter
   un travail faute de connexion — la file est ouverte aux membres, pas ce pouvoir.
 
-**Des ids PRÉFIXÉS.** La famille se DÉDUIT du modèle : `claude-sonnet-5-5` est la voie
+**Des ids PRÉFIXÉS.** La famille se DÉDUIT du modèle : `claude-sonnet-5-6` est la voie
 « clé de l'org », `sub:sonnet` est la voie « abonnement ». Le worker retire le préfixe.
 
 **La couture du partage : `_abonnement.peut_agir_pour`.** Au niveau de la PERSONNE : le
@@ -3066,8 +3109,7 @@ modèle, au même palier, payé aux jetons sur la clé API de l'org. Le repli le
   où la charge l'est déjà. Déplacer une dépense sans le dire serait la faire découvrir au
   relevé.
 - **Le travail rerouté est un travail `anthropic` ORDINAIRE** : la charge du modèle
-  d'arrivée (`runner_models.charge` — `model`, `model_family`, et son `effort` :
-  `claude-haiku-4-5` répond 400 sans `effort=none`) est réécrite DANS l'écriture de la
+  d'arrivée (`runner_models.charge` — `model`, `model_family`, et son `effort`) est réécrite DANS l'écriture de la
   prise, et la charge d'avant stampée (`charge_avant`), que le repli défait rend à
   l'octet. Sans ça, `noter_rapport` lèverait la pause
   d'un abonnement qui n'a pas tourné, et l'usage compterait zéro jeton pour une exécution

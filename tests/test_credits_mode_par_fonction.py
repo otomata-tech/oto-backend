@@ -40,7 +40,7 @@ def test_sans_reglage_chaque_fonction_a_le_mode_de_l_instance(monkeypatch):
 def test_les_appels_au_modele_en_enforce_les_outils_en_report(monkeypatch):
     monkeypatch.setenv("OTO_CREDITS_MODE", "report")
     monkeypatch.setenv("OTO_CREDITS_MODE_FUNCTIONS", "anthropic.messages:*=enforce")
-    assert modes.mode_de("anthropic", "messages:claude-opus-5-5") == "enforce"
+    assert modes.mode_de("anthropic", "messages:claude-opus-5-6") == "enforce"
     assert modes.mode_de("anthropic", "messages:") == "enforce"
     assert modes.mode_de("fullenrich", "submit") == "report"
     assert modes.mode_de("anthropic", "batches:x") == "report", "un autre préfixe"
@@ -355,3 +355,12 @@ def test_un_solde_illisible_est_un_refus_REJOUABLE_en_enforce_seulement(monkeypa
         "illisible n'est pas insuffisant : rejouable"
     monkeypatch.setenv("OTO_CREDITS_MODE", "report")
     assert tours.sous_le_plancher("alexis", 42, "claude-sonnet-5") is None
+
+
+def test_un_modele_retire_garde_sa_fonction_au_bareme():
+    """Des travaux en file et des runs repris s'y règlent encore : une entrée exacte qui le
+    nomme n'empêche pas le démarrage."""
+    from oto_mcp import runner_models
+    connues = tours.fonctions_connues("anthropic")
+    for retire, courant in runner_models.SUCCESSEURS.items():
+        assert {f"messages:{retire}", f"messages:{courant}"} <= connues

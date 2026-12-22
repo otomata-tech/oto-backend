@@ -69,6 +69,12 @@ def famille_declaree(model: Optional[str],
                 "déduit du modèle. Nomme un modèle, ou n'envoie ni l'un ni l'autre "
                 "(le modèle par défaut s'applique alors).")
         return None
+    if model in runner_models.SUCCESSEURS:
+        # Lu partout par son successeur, jamais POSÉ : l'écrire garderait l'ancien id.
+        raise AuthzDenied(
+            400, "invalid_model",
+            f"`{model}` est retiré de la plateforme : prends `{runner_models.courant(model)}`, "
+            "qui le remplace.")
     f = runner_models.famille(model)
     if f is None:
         connus = ", ".join(runner_models.IDS_PUBLICS)

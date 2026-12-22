@@ -52,7 +52,7 @@ def test_les_modeles_ouverts_sont_de_la_famille_openrouter_et_apres_les_autres()
 
 def test_le_defaut_propose_ne_bouge_pas_quand_openrouter_est_servi():
     cat = runner_models.catalogue({"anthropic", "openrouter"})
-    assert [m["id"] for m in cat if m["default"]] == ["claude-sonnet-5-5"]
+    assert [m["id"] for m in cat if m["default"]] == ["claude-sonnet-5-6"]
     seul = runner_models.catalogue({"openrouter"})
     assert [m["id"] for m in seul if m["default"]] == [FLASH]
 
@@ -62,7 +62,7 @@ def test_le_travail_emporte_les_hotes_epingles():
     assert c["model_family"] == "openrouter" and c["effort"] == "medium"
     assert c["max_output_tokens"] == 16000
     assert c["providers"] == ["stepfun/fp8", "streamlake/fp8", "deepinfra/fp8"]
-    assert "providers" not in runner_models.charge("claude-sonnet-5")
+    assert "providers" not in runner_models.charge("claude-sonnet-5-6")
 
 
 # ── 2. le dépôt de clé ──────────────────────────────────────────────────────
@@ -79,7 +79,7 @@ def test_openrouter_est_un_porteur_de_cle_a_cle_de_plateforme_fermee():
 
 def test_seule_la_famille_openrouter_est_journalisee_au_cout():
     assert tours_au_cout.au_cout(FLASH)
-    assert not tours_au_cout.au_cout("claude-sonnet-5")
+    assert not tours_au_cout.au_cout("claude-sonnet-5-6")
     assert not tours_au_cout.au_cout("mistral-large-2512")
     assert not tours_au_cout.au_cout(None)
 
@@ -290,7 +290,7 @@ def test_chaque_hote_epingle_dit_ou_il_tourne():
 
 
 def test_la_region_d_un_modele_est_la_pire_de_ses_hotes():
-    assert runner_models.hebergement("claude-sonnet-5")["region"] == "us"
+    assert runner_models.hebergement("claude-sonnet-5-6")["region"] == "us"
     assert runner_models.hebergement("mistral-large-2512")["region"] == "eu"
     flash = runner_models.hebergement(FLASH)
     assert flash["region"] == "cn" and flash["router"] == {"name": "OpenRouter", "region": "us"}
@@ -328,11 +328,11 @@ def test_ecartee_la_chine_n_est_plus_proposee_ni_posable(chine):
     etat = _modele.etat_servi({"families": ["openrouter", "anthropic"]}, 42)
     par_id = {m["id"]: m for m in etat["models"]}
     assert par_id[FLASH]["allowed"] is False and par_id[FLASH]["default"] is False
-    assert "allowed" not in par_id["claude-sonnet-5"]  # rien d'écarté hors de Chine
+    assert "allowed" not in par_id["claude-sonnet-5-6"]  # rien d'écarté hors de Chine
     with pytest.raises(AuthzDenied) as e:
         _modele.exige_region_permise(42, FLASH)
     assert (e.value.status, e.value.code) == (403, "model_region_blocked")
-    _modele.exige_region_permise(42, "claude-sonnet-5")
+    _modele.exige_region_permise(42, "claude-sonnet-5-6")
     _modele.exige_region_permise(42, "mistral-large-2512")
 
 

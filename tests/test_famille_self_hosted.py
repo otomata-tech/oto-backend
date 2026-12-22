@@ -81,21 +81,21 @@ def test_invalid_model_ne_nomme_pas_l_id_prive():
     with pytest.raises(AuthzDenied) as e:
         _modele.famille_declaree("gpt-9")
     assert e.value.code == "invalid_model"
-    assert "claude-sonnet-5-5" in e.value.message and ID not in e.value.message
+    assert "claude-sonnet-5-6" in e.value.message and ID not in e.value.message
 
 
 def test_model_required_ne_nomme_pas_l_id_prive():
     with pytest.raises(AuthzDenied) as e:
         _modele.exige_un_modele(None)
     assert e.value.code == "model_required"
-    assert "claude-sonnet-5-5" in e.value.message and ID not in e.value.message
+    assert "claude-sonnet-5-6" in e.value.message and ID not in e.value.message
 
 
 def test_unknown_model_ne_nomme_pas_l_id_prive():
     with pytest.raises(AuthzDenied) as e:
         om.basculer(1, "gpt-9", False)
     assert e.value.code == "unknown_model"
-    assert "claude-sonnet-5-5" in e.value.message and ID not in e.value.message
+    assert "claude-sonnet-5-6" in e.value.message and ID not in e.value.message
 
 
 # ── la réserve tient côté serveur, pas sur la seule variable du worker ────────

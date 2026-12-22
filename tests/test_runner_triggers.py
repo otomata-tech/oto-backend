@@ -65,7 +65,7 @@ def _ctx(sub="alexis", org_id=2):
 def _appel(ctx, **kw):
     # Un agent hébergé déclare son modèle (24/09/2026) : sa règle a son banc.
     if kw.get("op") == "create":
-        kw.setdefault("model", "claude-sonnet-5")
+        kw.setdefault("model", "claude-sonnet-5-6")
     return asyncio.run(RT._triggers(ctx, RT.TriggerInput(**kw)))
 
 
@@ -183,7 +183,7 @@ def _declencheur(**kw):
     base = {"id": 5, "org_id": 2, "cron": "5 6 * * *", "tz": "Europe/Paris",
             "next_due": "2026-08-14 04:05:00", "procedure": "veille-linkedin",
             "project_id": None, "tools": ["data_write"], "input": None,
-            "label": None, "max_steps": None, "model": "claude-sonnet-5"}
+            "label": None, "max_steps": None, "model": "claude-sonnet-5-6"}
     base.update(kw)
     return base
 
@@ -264,7 +264,7 @@ def test_retouche_sans_model_juge_l_effort_contre_le_modele_stocke(monkeypatch):
     """`none` est admis par un modèle du catalogue, pas par Claude : sans `model` dans
     la retouche, l'effort se juge contre celui de l'agent — refusé ici, pas écarté sans
     bruit à chaque run."""
-    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5")
+    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5-6")
     with pytest.raises(AuthzDenied) as e:
         _appel(_ctx(), op="update", trigger_id=3, effort="none")
     assert (e.value.status, e.value.code) == (400, "invalid_effort")
@@ -272,7 +272,7 @@ def test_retouche_sans_model_juge_l_effort_contre_le_modele_stocke(monkeypatch):
 
 
 def test_retouche_sans_model_accepte_un_effort_admis_par_le_modele_stocke(monkeypatch):
-    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5")
+    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5-6")
     _appel(_ctx(), op="update", trigger_id=3, effort="high")
     assert vu == {"effort": "high"}
 
@@ -280,7 +280,7 @@ def test_retouche_sans_model_accepte_un_effort_admis_par_le_modele_stocke(monkey
 def test_retouche_qui_pose_un_model_juge_l_effort_contre_lui(monkeypatch):
     """Le modèle posé par la retouche prime sur le stocké : `none` passe vers un modèle
     ouvert, même si l'agent tournait jusqu'ici sur Claude."""
-    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5")
+    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5-6")
     monkeypatch.setattr(RT._modele, "famille_declaree", lambda m: "openrouter")
     monkeypatch.setattr(RT._modele, "exige_modele_permis", lambda *a: None)
     _appel(_ctx(), op="update", trigger_id=3, model="deepseek/deepseek-v4-pro", effort="none")
@@ -288,7 +288,7 @@ def test_retouche_qui_pose_un_model_juge_l_effort_contre_lui(monkeypatch):
 
 
 def test_retouche_effort_vide_revient_au_catalogue_sans_juger(monkeypatch):
-    vu = _retouche_d_effort(monkeypatch, "claude-haiku-4-5")
+    vu = _retouche_d_effort(monkeypatch, "claude-haiku-5-5")
     _appel(_ctx(), op="update", trigger_id=3, effort="")
     assert vu == {"effort": None}
 
@@ -302,7 +302,7 @@ def test_changer_de_modele_juge_l_effort_porte(monkeypatch):
     """Le cas symétrique : la retouche pose `model` sans `effort`. L'effort que l'agent
     porte (`low`, admis par Claude) n'est admis par aucun réglage de mistral-large : refusé
     ici, avec la sortie (`effort=""`), plutôt que gardé en base et écarté à chaque run."""
-    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5", effort_stocke="low")
+    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5-6", effort_stocke="low")
     _vers_le_modele(monkeypatch, "mistral")
     with pytest.raises(AuthzDenied) as e:
         _appel(_ctx(), op="update", trigger_id=3, model="mistral-large-2512")
@@ -314,26 +314,26 @@ def test_changer_de_modele_nomme_les_efforts_admis(monkeypatch):
     vu = _retouche_d_effort(monkeypatch, "deepseek/deepseek-v4-pro", effort_stocke="minimal")
     _vers_le_modele(monkeypatch, "anthropic")
     with pytest.raises(AuthzDenied) as e:
-        _appel(_ctx(), op="update", trigger_id=3, model="claude-sonnet-5")
+        _appel(_ctx(), op="update", trigger_id=3, model="claude-sonnet-5-6")
     assert e.value.code == "invalid_effort" and "low, medium" in str(e.value) and vu == {}
 
 
 def test_changer_de_modele_garde_un_effort_qu_il_admet(monkeypatch):
-    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5", effort_stocke="low")
+    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5-6", effort_stocke="low")
     _vers_le_modele(monkeypatch, "openrouter")
     _appel(_ctx(), op="update", trigger_id=3, model="deepseek/deepseek-v4-pro")
     assert vu == {"model": "deepseek/deepseek-v4-pro"}
 
 
 def test_changer_de_modele_avec_effort_vide_passe(monkeypatch):
-    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5", effort_stocke="low")
+    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5-6", effort_stocke="low")
     _vers_le_modele(monkeypatch, "mistral")
     _appel(_ctx(), op="update", trigger_id=3, model="mistral-large-2512", effort="")
     assert vu == {"model": "mistral-large-2512", "effort": None}
 
 
 def test_changer_de_modele_sans_effort_porte_passe(monkeypatch):
-    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5")
+    vu = _retouche_d_effort(monkeypatch, "claude-sonnet-5-6")
     _vers_le_modele(monkeypatch, "mistral")
     _appel(_ctx(), op="update", trigger_id=3, model="mistral-large-2512")
     assert vu == {"model": "mistral-large-2512"}
@@ -683,7 +683,7 @@ def agent_lancable(monkeypatch):
     enfile, capturé."""
     enfile = {}
     monkeypatch.setattr(RT.db, "get_trigger", lambda i, o: _declencheur(
-        id=i, enabled=False, sub="membre", model="claude-sonnet-5"))
+        id=i, enabled=False, sub="membre", model="claude-sonnet-5-6"))
     monkeypatch.setattr(RT.db, "runner_arme",
                         lambda org: {"armed": True, "workers": 1,
                                      "last_seen": "2026-10-21 07:00:00",
@@ -713,7 +713,7 @@ def test_run_now_enfile_la_charge_de_l_horloge_au_nom_de_l_appelant(agent_lancab
     charge = agent_lancable["payload"]
     assert charge["trigger_id"] == 5, "le run se range sous l'agent"
     assert charge["procedure"] == "veille-linkedin" and charge["tools"] == ["data_write"]
-    assert charge["model"] == "claude-sonnet-5" and charge["model_family"] == "anthropic"
+    assert charge["model"] == "claude-sonnet-5-6" and charge["model_family"] == "anthropic"
     assert charge["input"], "sans instruction, le worker refuse : elle se dérive"
     assert charge["label"] == "à la demande — veille-linkedin"
     assert "max_steps" not in charge, "les champs None ne voyagent pas"
@@ -791,7 +791,7 @@ _CHARGE_D_ORIGINE = {
     "procedure": "veille-linkedin-v1", "project_id": 12, "tools": ["data_write", "serper_search"],
     "input": "Read the procedure `veille-linkedin-v1` … (occurrence of 2026-11-03 06:05)",
     "label": "à la demande — veille-linkedin-v1", "trigger_id": 5,
-    "model": "claude-sonnet-5", "model_family": "anthropic",
+    "model": "claude-sonnet-5-6", "model_family": "anthropic",
     "_plateforme": {"forfait": "x"}, "_perime_apres_s": 3600,
     "_chaine": {"parent_job": 1, "root_job": 1, "depth": 1},
 }
@@ -808,7 +808,7 @@ def run_relancable(agent_lancable, monkeypatch):
     monkeypatch.setattr(RT.db, "relances_en_vol", lambda j, t, o: 0)
     monkeypatch.setattr(RT.db, "get_trigger", lambda i, o: _declencheur(
         id=i, enabled=False, sub="membre", procedure="veille-linkedin-v2",
-        tools=["data_write"], model="claude-sonnet-5"))
+        tools=["data_write"], model="claude-sonnet-5-6"))
     vus = {}
     monkeypatch.setattr(RT.procedure_retiree, "archivee",
                         lambda org, sub, slug: vus.setdefault("archivee", slug) and None)
@@ -829,7 +829,7 @@ def test_rerun_rejoue_la_charge_d_origine_sous_l_agent_au_nom_de_l_appelant(run_
     assert charge["tools"] == ["data_write", "serper_search"]
     assert charge["input"] == _CHARGE_D_ORIGINE["input"], "la même instruction, à l'octet"
     assert charge["project_id"] == 12
-    assert charge["model"] == "claude-sonnet-5" and charge["model_family"] == "anthropic"
+    assert charge["model"] == "claude-sonnet-5-6" and charge["model_family"] == "anthropic"
     assert agent_lancable["_vus"]["archivee"] == "veille-linkedin-v1", \
         "l'archivage se juge sur la procédure qui va tourner"
 

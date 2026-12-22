@@ -72,7 +72,7 @@ def test_une_campagne_sans_instruction_en_recoit_une_qui_pointe_sa_file(monkeypa
     monkeypatch.setattr(RF._lignes_reservables, "cle_a_la_declaration",
                         lambda adresse, *, sub, org_id: 77)
     RF._fleets(_ctx(), RF.FleetInput(
-        op="create", model="claude-sonnet-5", label="essai", procedure="enrichissement", tools=["data_write"],
+        op="create", model="claude-sonnet-5-6", label="essai", procedure="enrichissement", tools=["data_write"],
         namespace="77", row_filter={"statut": "a_enrichir"}))
     servie = vus["input"]
     assert "`enrichissement`" in servie          # l'objet qui fait autorité
@@ -96,7 +96,7 @@ def test_un_declencheur_sans_instruction_pointe_sa_procedure(monkeypatch):
     monkeypatch.setattr(RT.db, "triggers_for_procedure", lambda org, p: [])
     monkeypatch.setattr(RT, "_outils_de_la_procedure", lambda ctx, slug: ["oto_kb"])
     asyncio.run(RT._triggers(_ctx(), RT.TriggerInput(
-        op="create", model="claude-sonnet-5", procedure="veille-hebdo", cron="0 8 * * 1")))
+        op="create", model="claude-sonnet-5-6", procedure="veille-hebdo", cron="0 8 * * 1")))
     assert "`veille-hebdo`" in vus["input"]
 
 
@@ -110,7 +110,7 @@ def test_une_instruction_fournie_passe_intacte(monkeypatch):
                         lambda adresse, *, sub, org_id: 77)
     ecrite = "Traite la file de droite à gauche et ne conclus rien."
     RF._fleets(_ctx(), RF.FleetInput(
-        op="create", model="claude-sonnet-5", label="essai", procedure="p", tools=["data_write"],
+        op="create", model="claude-sonnet-5-6", label="essai", procedure="p", tools=["data_write"],
         namespace="77", input=ecrite))
 
     assert vus["input"] == ecrite
@@ -139,7 +139,7 @@ def _launch_avec(monkeypatch, flotte):
         trace.append(("armer", kw))
         return dict(flotte, status="armed")
 
-    flotte = {"model": "claude-sonnet-5", **flotte}
+    flotte = {"model": "claude-sonnet-5-6", **flotte}
     monkeypatch.setattr(RF.db, "get_fleet", lambda fid, org: flotte)
     monkeypatch.setattr(RF.db, "update_fleet", _update)
     monkeypatch.setattr(RF.db, "armer", _armer)
@@ -189,7 +189,7 @@ def _tick_avec(monkeypatch, **declencheur):
     t = {"id": 5, "org_id": 2, "cron": "5 6 * * *", "tz": "Europe/Paris",
          "next_due": "2026-09-12 04:05:00", "procedure": "veille-du-matin",
          "project_id": None, "tools": ["data_write"], "input": None,
-         "label": None, "max_steps": None, "model": "claude-sonnet-5", **declencheur}
+         "label": None, "max_steps": None, "model": "claude-sonnet-5-6", **declencheur}
     monkeypatch.setattr(runner_tick.db, "due_triggers", lambda limit=50: [t])
     monkeypatch.setattr(runner_tick.db, "consume_due", lambda i, vu, p: True)
     monkeypatch.setattr(runner_tick.db, "perimer_travaux_du_declencheur",

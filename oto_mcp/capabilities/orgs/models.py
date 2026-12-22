@@ -46,7 +46,8 @@ class SetModelInput(BaseModel):
 
 class ModelesDeLOrg(BaseModel):
     org_id: int
-    #: Les ids des modèles éteints par un admin de l'org, triés. Vide = tous allumés.
+    #: Les ids des modèles éteints par un admin de l'org, triés. Vide = tous allumés. Un
+    #: modèle retiré du catalogue n'y est pas : il n'a plus d'interrupteur.
     disabled: list[str]
 
 
@@ -68,7 +69,9 @@ def lire(org_id: int) -> dict:
     eteints = db.modeles_eteints.eteints(org_id)
     if eteints is None:
         raise AuthzDenied(404, "unknown_org", f"Org #{org_id} inconnue.")
-    return {"org_id": org_id, "disabled": eteints}
+    # La base garde un id retiré : l'agent laissé dessus reste arrêté (`modele_eteint`).
+    return {"org_id": org_id,
+            "disabled": [m for m in eteints if m not in runner_models.SUCCESSEURS]}
 
 
 def basculer(org_id: int, model: str, allume: bool) -> dict:

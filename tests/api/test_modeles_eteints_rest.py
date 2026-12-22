@@ -82,21 +82,21 @@ def test_un_membre_lit_tous_allumes(client, org):
 
 
 def test_un_membre_ne_bascule_pas_et_un_etranger_ne_lit_pas(client, org):
-    r = client.put(org["route"], json={"model": "claude-opus-5", "enabled": False},
+    r = client.put(org["route"], json={"model": "claude-opus-5-6", "enabled": False},
                    headers=_h(org["membre"]))
     assert r.status_code == 403, r.text
     assert client.get(org["route"], headers=_h(org["dehors"])).status_code in (403, 404)
 
 
 def test_un_admin_eteint_puis_rallume(client, org):
-    r = client.put(org["route"], json={"model": "claude-opus-5", "enabled": False},
+    r = client.put(org["route"], json={"model": "claude-opus-5-6", "enabled": False},
                    headers=_h(org["admin"]))
     assert r.status_code == 200, r.text
-    assert r.json()["disabled"] == ["claude-opus-5"]
+    assert r.json()["disabled"] == ["claude-opus-5-6"]
     assert r.json()["agents_on_model"] == {"count": 0, "ids": []}
     assert client.get(org["route"], headers=_h(org["membre"])).json()["disabled"] == [
-        "claude-opus-5"]
-    r = client.put(org["route"], json={"model": "claude-opus-5", "enabled": True},
+        "claude-opus-5-6"]
+    r = client.put(org["route"], json={"model": "claude-opus-5-6", "enabled": True},
                    headers=_h(org["admin"]))
     assert r.json()["disabled"] == []
 

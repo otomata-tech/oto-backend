@@ -67,7 +67,7 @@ def test_reglement_aux_quatre_comptes(monkeypatch):
     monkeypatch.setattr(tours, "regler_tour",
                         lambda uid, sub, org, jetons, meta, modele: vu.update(
                             uid=uid, jetons=jetons, meta=meta))
-    cle.regler(REFACTUREE, "copilot:thr:000001", "s", 1, "claude-opus-5-5",
+    cle.regler(REFACTUREE, "copilot:thr:000001", "s", 1, "claude-opus-5-6",
                {"input_tokens": 5, "output_tokens": 7}, "thr")
     assert vu["jetons"] == {"input_tokens": 5, "output_tokens": 7,
                             "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
@@ -78,7 +78,7 @@ def test_journal_aux_quatre_comptes(monkeypatch):
     vu = []
     monkeypatch.setattr(tours_en_jetons.usage, "inserer_tour_en_jetons",
                         lambda row, _fenetre: vu.append(row) or True)
-    cle.journaliser(REFACTUREE, "copilot:thr:000001", "s", 1, "claude-opus-5-5",
+    cle.journaliser(REFACTUREE, "copilot:thr:000001", "s", 1, "claude-opus-5-6",
                     {"input_tokens": 5, "output_tokens": 7, "cache_creation": {"x": 1}},
                     "thr", "run-1")
     [row] = vu
@@ -87,7 +87,7 @@ def test_journal_aux_quatre_comptes(monkeypatch):
         "kind": "settlement", "tool": "anthropic", "sub": "s", "org_id": 1,
         "run_id": "run-1", "call_uid": "copilot:thr:000001", "key_mode": "platform",
         "ok": True}
-    assert row["args"] == {"copilot_thread": "thr", "model": "claude-opus-5-5",
+    assert row["args"] == {"copilot_thread": "thr", "model": "claude-opus-5-6",
                            "input_tokens": 5, "output_tokens": 7,
                            "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
 

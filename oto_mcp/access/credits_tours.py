@@ -88,8 +88,10 @@ def fonctions_connues(connector: str) -> frozenset[str]:
     function with a declared cost for any other. Empty: an unknown connector."""
     if connector == MODELE_CONNECTOR:
         from .. import runner_models
-        return frozenset(fonction_du_modele(m.id) for m in runner_models.MODELES
-                         if m.family == MODELE_CONNECTOR)
+        # The retired models too: jobs queued and runs resumed on them still settle there.
+        ids = (*(m.id for m in runner_models.MODELES), *runner_models.SUCCESSEURS)
+        return frozenset(fonction_du_modele(i) for i in ids
+                         if runner_models.famille(i) == MODELE_CONNECTOR)
     from oto.connectors.declared import DECLARED
     return frozenset(f for f, d in DECLARED.get(connector, {}).items() if "cost" in d)
 

@@ -760,6 +760,7 @@ def _publish_audience(ctx: ResolvedCtx, inp: ResourceInput, rid: str,
         raise AuthzDenied(404, "not_found", "projet introuvable.")
     from . import projects as P
     tools = inp.mcp_tools or list(row.get("mcp_tools") or [])
+    _publication.exiger_publiable(row)
     return P.publish_project_mcp(ctx, row, access_mode=access_mode,
                                  mcp_slug=inp.mcp_slug, mcp_tools=tools)
 

@@ -40,6 +40,16 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > `confirm=true` ; `op=list archived=true` rend les projets archivés de l'org consultée
 > (mêmes propriétaires que la liste vivante, sans les partages reçus : qui reçoit ne
 > gouverne pas).
+>
+> **Archiver retire la publication**, quel que soit son mode, dans la même transaction et par
+> l'écriture de `unpublish_mcp` (`db/projects._depublier`) : accès, outils et opt-ins, et le nom
+> d'un lien `secret`. **Le nom d'un projet `anonymous` ou `org` reste au sien**, publié ou non :
+> `409 slug_taken` pour tout autre projet ; lui peut le reprendre en se republiant. Non publié,
+> aucune vue ne le sert (`mcp_slug`, `mcp_url` nuls).
+> La réponse le dit (`unpublished`), l'activité aussi (`project.unpublish_mcp`). Tous les
+> chemins passent par `db.archive_project`. `op=unarchive` rend un projet **non publié**,
+> toujours : republier est un geste à part. Un projet archivé ne se publie pas : `409
+> project_archived`, dans tous les modes et par toutes les portes (`publish_project_mcp`).
 
 > **Une liste rend son INDEX, jamais les corps (14/08).** ⚠️ **Ce doc a laissé croire le
 > contraire jusqu'au 14/08** : `op=list` a longtemps rendu la fiche entière de chaque

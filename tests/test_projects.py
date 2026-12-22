@@ -56,7 +56,7 @@ def seams(monkeypatch):
                         lambda src, name, ot, oid, copied_by=None, context_org_id=None, **k:
                         rec["copy"].append((src, name, ot, oid, copied_by, context_org_id))
                         or (8, []))
-    monkeypatch.setattr(P.db, "archive_project", lambda pid: rec["archive"].append(pid))
+    monkeypatch.setattr(P.db, "archive_project", lambda pid: bool(rec["archive"].append(pid)))
     monkeypatch.setattr(P.db, "list_docs_for_project", lambda pid: [])
     rec["link"] = []
     rec["unlink"] = []
@@ -735,7 +735,7 @@ def test_archive_needs_govern(seams, monkeypatch):
 def test_archive_ok(seams):
     # ROW porte un brief : l'archivage se CONFIRME et dit ce qu'il range (oto#38).
     out = P._project(CTX, P.ProjectInput(op="archive", project_id=7, confirm=True))
-    assert out == {"ok": True, "id": 7, "archived": True,
+    assert out == {"ok": True, "id": 7, "archived": True, "unpublished": False,
                    "unreachable": {"pages": 0, "procedures": 0, "links": 1,
                                    "brief": True}} and seams["archive"] == [7]
 

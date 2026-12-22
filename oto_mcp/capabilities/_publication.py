@@ -104,6 +104,13 @@ def reserver_a_une_personne(ctx: ResolvedCtx, quoi: str, ou_le_faire: str) -> No
                       + " Rien n'a été publié. Publier pour l'org reste possible.")
 
 
+#: Le refus d'`exiger_publiable` sur un projet archivé, déclaré par les mêmes.
+REFUS_PROJET_ARCHIVE = DeclaredError(
+    409, "project_archived",
+    "publier l'endpoint d'un projet archivé, quel que soit le mode : le désarchiver "
+    "d'abord — rien n'est publié")
+
+
 def refuser_si_agent(ctx: ResolvedCtx, quoi: str, ou_le_faire: str) -> None:
     """Refuse une ouverture SANS LOGIN demandée depuis une conversation d'agent.
 
@@ -123,6 +130,16 @@ def refuser_si_agent(ctx: ResolvedCtx, quoi: str, ou_le_faire: str) -> None:
         f"what was read, so the gesture needs a person. {ou_le_faire} "
         "Tell whoever you are talking to rather than looking for another path — "
         "widening to the org is still possible, opening to the web is not.")
+
+
+def exiger_publiable(row: dict) -> None:
+    """Ce projet peut-il être publié en endpoint MCP, quel que soit le mode ? Appelée par
+    `publish_project_mcp`, et avant lui par chaque capacité qui déclare le refus."""
+    if row.get("archived_at") is not None:
+        raise AuthzDenied(
+            409, "project_archived",
+            "Ce projet est archivé : désarchive-le avant de le publier. Rien n'a été "
+            "publié.")
 
 
 def exiger_appartenance(sub: str, project_id: int) -> None:

@@ -409,8 +409,8 @@ def _view(row: dict, sub: Optional[str] = None, nb_partages: Optional[int] = Non
     """`nb_partages` : le nombre de partages vivants, quand une LISTE l'a lu en une
     requête (`db.project_grant_counts`) — sinon le projet lit ses bénéficiaires, nommés."""
     partages = None if nb_partages is not None else _partages_vivants(row["id"])
-    if _publication.en_pause(row.get("mcp_access")):
-        # Une publication en pause ne s'annonce pas : ni nom, ni adresse.
+    if (row.get("mcp_access") or "off") == "off" or _publication.en_pause(row["mcp_access"]):
+        # Ce qui n'est pas servi ne s'annonce pas : ni nom, ni adresse.
         row = {**row, "mcp_slug": None}
     return {
         "id": row["id"], "name": row["name"], "icon": row.get("icon"),
@@ -749,7 +749,8 @@ def publish_project_mcp(ctx: ResolvedCtx, row: dict, *, access_mode: str,
     (`_publication.reserver_a_une_personne`, sur `ctx`), l'appartenance au propriétaire
     (#1176, `_publication.exiger_appartenance`) : un gérant extérieur ne publie pas ; et un mode
     en pause ne se publie par aucun chemin (`_publication.refuser_mode_en_pause`). Lève
-    `AuthzDenied` sur entrée invalide (tools vide en public/org, slug manquant, slug pris)."""
+    `AuthzDenied` sur un projet archivé et sur entrée invalide (tools vide en public/org,
+    slug manquant, slug pris)."""
     sub, project_id = ctx.sub, int(row["id"])
     _publication.refuser_mode_en_pause(access_mode)
     if access_mode != "org":
@@ -758,6 +759,7 @@ def publish_project_mcp(ctx: ResolvedCtx, row: dict, *, access_mode: str,
             if access_mode == "secret" and expose_datastore is not False else "this project",
             "Publishing is done from the dashboard, on the project's page.")
     _publication.exiger_appartenance(sub, project_id)
+    _publication.exiger_publiable(row)
     tools = [t for t in (mcp_tools or []) if t and t.strip()]
     # Un endpoint `anonymous`/`org` EST un preset d'outils figé → liste requise. Un lien
     # `secret` (UI navigable lecture seule) peut tout exposer → liste vide autorisée (le
@@ -1612,11 +1614,15 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
             f"porte : {perdu['pages']} page(s), {perdu['procedures']} procédure(s) "
             f"liée(s), {perdu['links']} lien(s)"
             + (", et un brief non vide" if perdu["brief"] else "") + ". Rien n'est "
-            "détruit, et `op=unarchive` le remet en service. Repasse `confirm=true` "
+            "détruit, et `op=unarchive` le remet en service, non publié : son lien ou "
+            "son endpoint MCP, s'il en a un, est retiré. Repasse `confirm=true` "
             "si c'est bien voulu.", {"unreachable": perdu})
-    db.archive_project(int(inp.project_id))
+    depublie = db.archive_project(int(inp.project_id))
     db.log_project_activity(int(inp.project_id), sub, "project.archive", row.get("name"))
-    return {"ok": True, "id": inp.project_id, "archived": True, "unreachable": perdu}
+    if depublie:
+        db.log_project_activity(int(inp.project_id), sub, "project.unpublish_mcp", None)
+    return {"ok": True, "id": inp.project_id, "archived": True, "unpublished": depublie,
+            "unreachable": perdu}
 
 
 def _ce_que_l_archivage_range(row: dict) -> dict:
@@ -1947,10 +1953,11 @@ CAPABILITIES += [
             "and links whose namespace no longer resolves are skipped — both surfaced in the "
             "response `warnings`. Pass project_id = source + name = target) / handoff (a copy-paste « resume in Claude » blob "
             "that pre-writes the per-call `_project=` token for this project) / archive (hides it "
-            "from every list, destroys nothing; the response says what became unreachable — "
+            "from every list, destroys nothing, but removes its publication for good — "
+            "`unpublished: true`; the response says what became unreachable — "
             "pages, linked procedures, links, brief — and a project with a non-empty brief or "
             "a linked procedure needs `confirm=true`, else 409 `confirm_required`) / "
-            "unarchive (puts an archived project back; `was_archived_at` echoes what it "
+            "unarchive (puts an archived project back, unpublished; `was_archived_at` echoes what it "
             "undid; find archived ones with op=list `archived=true`) / link & unlink "
             "(attach an entity: "
             "target_type tableau|procedure|connecteur|recette + target_ref = its id (a tableau by its "
@@ -2059,6 +2066,7 @@ CAPABILITIES += [
                 _publication.REFUS_HORS_ORG,
                 _publication.REFUS_SANS_PERSONNE,
                 _publication.REFUS_MODE_EN_PAUSE,
+                _publication.REFUS_PROJET_ARCHIVE,
                 DeclaredError(400, "name_too_long",
                               f"op=create, update ou copy avec un `name` de plus de "
                               f"{NAME_MAX} caractères une fois rogné — rien n'a été "

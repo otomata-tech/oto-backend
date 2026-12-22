@@ -396,6 +396,7 @@ REFUS: tuple[DeclaredError, ...] = (
     _publication.REFUS_HORS_ORG,
     _publication.REFUS_SANS_PERSONNE,
     _publication.REFUS_MODE_EN_PAUSE,
+    _publication.REFUS_PROJET_ARCHIVE,
     DeclaredError(403, "inherit_beyond_sharer_rights",
                   "`credentials='inherit'` demandé par qui n'est pas membre de l'org "
                   "propriétaire du projet — on ne prête que les clés qu'on atteint"),

@@ -238,12 +238,12 @@ def test_projet_d_equipe_l_org_parente_suffit(depublie):
 def test_projet_perso_le_proprietaire_seul(depublie):
     m = depublie
     r = _ressource(MEMBRE, op="share", resource_type="project", resource_id=str(m["perso"]),
-                   audience="public", mcp_slug="membre-1176",
+                   audience="public", mcp_slug="perso-1176",
                    mcp_tools=OUTILS)
     assert r == ("refus", 403, CODE)      # membre de l'org de rangement, pas propriétaire
     assert _acces(m["perso"]) == "off"
     r = _ressource(AUTEUR, op="share", resource_type="project", resource_id=str(m["perso"]),
-                   audience="public", mcp_slug="membre-1176",
+                   audience="public", mcp_slug="perso-1176",
                    mcp_tools=OUTILS)
     assert r[0] == "ok", r
     assert _acces(m["perso"]) == "anonymous"

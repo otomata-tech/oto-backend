@@ -28,7 +28,8 @@ def _declencheurs(dsn) -> list[str]:
     with psycopg.connect(dsn) as c:
         return [r[0] for r in c.execute(
             "SELECT tgname FROM pg_trigger WHERE tgrelid = 'lectures_sensibles'::regclass "
-            "AND NOT tgisinternal ORDER BY tgname").fetchall()]
+            "AND NOT tgisinternal AND tgname = ANY(%s) ORDER BY tgname",
+            (_APRES,)).fetchall()]
 
 
 _AVANT = ["lectures_sensibles_ajout_seul"]

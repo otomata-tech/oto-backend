@@ -185,6 +185,21 @@ def test_un_droit_hors_dml_refuse_le_demarrage(base, monkeypatch, geste, motif):
         assert _livrer(base, monkeypatch) == 0
 
 
+def test_sans_lecture_de_la_conservation_la_sonde_nomme_l_ecart(base, monkeypatch):
+    """La sonde lit les baisses en attente APRÈS ses contrôles : SELECT retiré sur la
+    table de conservation, elle nomme le droit manquant, pas une erreur SQL."""
+    role = base[2]
+    with _proprio(base) as conn:
+        conn.execute(f"REVOKE SELECT ON lectures_sensibles_conservation FROM {role}")
+        conn.commit()
+    try:
+        with pytest.raises(role_applicatif.RegimeIncoherent,
+                           match=r"manquants \[.*lectures_sensibles_conservation:SELECT"):
+            _sous_le_service(base, monkeypatch, role_applicatif.sonde)
+    finally:
+        assert _livrer(base, monkeypatch) == 0
+
+
 @pytest.mark.parametrize("geste,motif", [
     ("ALTER ROLE {role} CREATEDB", "CREATEDB"),
     ("GRANT CREATE ON SCHEMA public TO {role}", "CREATE sur le schéma public"),

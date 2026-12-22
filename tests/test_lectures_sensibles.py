@@ -839,9 +839,9 @@ def test_le_corps_de_la_purge_est_fige():
     import hashlib
     assert hashlib.sha256(journal.CORPS_PURGE.encode()).hexdigest() == EMPREINTE_CORPS_PURGE, (
         "CORPS_PURGE a changé : la version précédente ne redémarrera plus sur la fonction "
-        "posée par celle-ci. Admettre l'ancien ET le nouveau corps "
-        "(role_applicatif.SECURITY_DEFINER_ADMISES) le temps d'un tag, ou livrer en deux "
-        "tags ; puis mettre l'empreinte à jour")
+        "posée par celle-ci. Livrer en deux tags : le premier admet l'ancien ET le "
+        "nouveau corps (role_applicatif.SECURITY_DEFINER_ADMISES) et pose encore "
+        "l'ancien, le second pose le nouveau ; puis mettre l'empreinte à jour")
 
 
 # ── la route de service : le rôle, puis la liste fermée d'orgs ───────────────

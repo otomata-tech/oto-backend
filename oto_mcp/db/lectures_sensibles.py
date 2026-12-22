@@ -118,9 +118,10 @@ ECHUE_EN_VIGUEUR = (f"l.lu_le < now() - make_interval(days => GREATEST({JOURS_MI
 #: ⚠️ Tout changement de ce corps empêche la version précédente de redémarrer : son
 #: contrôle compare la fonction posée à SON texte, et la révision qui pose le nouveau
 #: corps la ferait refuser au démarrage (droit en trop : SECURITY DEFINER non admise).
-#: Un nouveau corps se livre donc soit en admettant l'ancien ET le nouveau
-#: (`role_applicatif.SECURITY_DEFINER_ADMISES`) le temps d'un tag, soit en deux tags :
-#: le premier admet les deux, le second pose le nouveau. L'empreinte figée de
+#: Un nouveau corps se livre donc en deux tags : le premier admet l'ancien ET le
+#: nouveau corps (`role_applicatif.SECURITY_DEFINER_ADMISES`, qui doit alors en porter
+#: deux) et pose encore l'ancien ; le second pose le nouveau. Le retour arrière du
+#: second au premier reste ainsi possible. L'empreinte figée de
 #: `tests/test_lectures_sensibles.py` le rappelle.
 CORPS_PURGE = f"""
 DECLARE

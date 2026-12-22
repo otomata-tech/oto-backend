@@ -630,15 +630,17 @@ def sonde() -> dict:
     from .db._conn import _connect
     with _connect() as conn:
         refuser_le_proprietaire(conn)
-        baisses = lectures_sensibles.baisses_en_attente(conn)
         if role is None:
-            return {"regime": "avant la bascule", "baisses_conservation": baisses}
+            return {"regime": "avant la bascule",
+                    "baisses_conservation": lectures_sensibles.baisses_en_attente(conn)}
         verifier_le_role(conn, role)
         manquants, en_trop = ecarts(conn, role)
-    if manquants or en_trop:
-        raise RegimeIncoherent(
-            f"droits du rôle applicatif « {role} » : manquants [{_nommer(manquants)}], "
-            f"en trop [{_nommer(en_trop)}] — rejouer l'étape des migrations "
-            "(oto-mcp base preparer)")
+        if manquants or en_trop:
+            raise RegimeIncoherent(
+                f"droits du rôle applicatif « {role} » : manquants [{_nommer(manquants)}], "
+                f"en trop [{_nommer(en_trop)}] — rejouer l'étape des migrations "
+                "(oto-mcp base preparer)")
+        # Après les contrôles : un droit manquant sur la table est nommé comme un écart.
+        baisses = lectures_sensibles.baisses_en_attente(conn)
     return {"regime": "role applicatif", "role": role, "droits": len(attendus()),
             "baisses_conservation": baisses}

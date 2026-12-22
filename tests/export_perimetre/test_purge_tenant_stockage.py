@@ -50,13 +50,19 @@ def _archive(tenant_org: int, compte: str, voisin_org: int) -> tuple[bytes, list
 
 
 @pytest.fixture(scope="module")
-def base(live, pg_module_dsn):
+def base(dsn_role_applicatif, pg_module_dsn):
     with psycopg.connect(pg_module_dsn, autocommit=True, row_factory=dict_row) as c:
         semes = {m: semer(c, m) for m in (E, F)}
         for m in (E, F):
             c.execute("DELETE FROM billing_contracts WHERE org_id = %s", (semes[m]["org"],))
         membre(c, semes[F]["org"], f"{semes[F]['slug']}:carol")
-        yield {"dsn": pg_module_dsn, **semes}
+        c.execute("INSERT INTO unipile_accounts (sub, account_id, org_id, platform_seat) VALUES "
+                  "(%s, 'siege-plateforme', %s, true), (%s, 'siege-de-l-org', %s, false)",
+                  (semes[E]["alice"], semes[E]["org"], semes[E]["bob"], semes[E]["org"]))
+        c.execute("INSERT INTO user_model_subscriptions (sub, famille, sandbox_id) "
+                  "VALUES (%s, 'fictive', 'bac-de-bob')", (semes[E]["bob"],))
+        # Le code joint la base sous le rôle applicatif, comme le lanceur de prod.
+        yield {"dsn": dsn_role_applicatif, **semes}
 
 
 @pytest.fixture
@@ -407,6 +413,10 @@ def test_tout_en_un_passage_avec_constat_puis_rien(base, tmp_path, script, s3, c
     assert (f"{MOIS} : 3 ligne(s) retirée(s) ; ancienne version supprimée {ancienne} ; "
             f"nouvelle version {nouvelle}") in capsys.readouterr().out
     assert "annuaire" in e and "sauvegardes" in e
+    # Ce que la purge ne rend pas est nommé : relevé avant elle, elle en efface la trace.
+    assert e["sieges_unipile"]["identifiants"] == ["siege-plateforme"]
+    assert e["bacs_a_sable"]["identifiants"] == ["bac-de-bob"]
+    assert "dossier" in e
     assert f"project-files/{E}/abc/f.txt" in s3.versions               # hors préfixe
     assert not any(k in s3.versions for k in base[E]["objets"] if not k.startswith("project"))
     assert all(k in s3.versions for k in base[F]["objets"])            # le voisin

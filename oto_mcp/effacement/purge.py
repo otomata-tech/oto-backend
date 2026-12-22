@@ -28,7 +28,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Callable
 
-from ..export_perimetre.classement import CLASSEMENT, JOURNAL, Table
+from ..export_perimetre.classement import (CLASSEMENT, JOURNAL, NOURRIES_PAR_DECLENCHEUR,
+                                           Table)
 from ..export_perimetre.decouverte import Schema, lire_schema, verifier_classement
 from ..export_perimetre.objets import COLONNES_D_URL, COLONNES_DE_CLES, cle_du_chemin, cles_dans
 from ..export_perimetre.regles import vias
@@ -80,13 +81,16 @@ def compilateur(tout: dict[str, Cible]) -> Callable[[str], str]:
 
 
 def ordre_d_effacement(schema: Schema, tout: dict[str, Cible]) -> list[str]:
-    """Les tables qui s'écrivent, chaque ENFANT avant son parent ; la pierre tombale de
-    l'org en premier."""
+    """Les tables qui s'écrivent, chaque ENFANT avant son parent, une table qu'un
+    déclencheur nourrit après sa source ; la pierre tombale de l'org en premier."""
     ecrites = {t for t, c in tout.items() if c.decision.action in dp.ECRIVENT}
     deps = {t: ({k.cible for k in schema.cles_de(t) if k.cible in ecrites}
                 | {v.parent for v in vias(dp.regle_de(tout[t].entree, tout[t].decision))
                    if v.parent in ecrites}) - {t}
             for t in ecrites}
+    for nourrie, source in NOURRIES_PAR_DECLENCHEUR.items():
+        if nourrie in ecrites and source in ecrites:
+            deps[source].add(nourrie)       # l'ordre s'inverse plus bas : source d'abord
     ordre: list[str] = []
     while deps:
         prets = sorted(t for t, d in deps.items() if not d - set(ordre))

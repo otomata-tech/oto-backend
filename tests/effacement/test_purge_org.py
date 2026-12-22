@@ -34,7 +34,7 @@ from psycopg.rows import dict_row  # noqa: E402
 from oto_mcp.effacement import disposition as dp, purge  # noqa: E402
 from oto_mcp.effacement.perimetre import EffacementRefuse, Instantane, figer  # noqa: E402
 from oto_mcp.export_perimetre.decouverte import lire_schema  # noqa: E402
-from perimetre_banc import A, B, membre, org, semer  # noqa: E402
+from perimetre_banc import A, B, membre, org, semer, semer_cas_du_role  # noqa: E402
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
@@ -81,13 +81,10 @@ def base(dsn_role_applicatif, pg_module_dsn):
             "INSERT INTO grants (resource_id, grantor_kind, grantor_id, grantee_kind, "
             "grantee_id, parent_id) VALUES ('1', 'org', %s, 'user', %s, %s) RETURNING id",
             (str(b["org"]), b["alice"], racine)).fetchone()["id"]
-        # Une lecture sensible dans l'org effacée, et sa durée de conservation : la preuve
-        # reste (`disposition.EXCEPTIONS`), seule sa purge datée la retire.
-        c.execute("INSERT INTO lectures_sensibles (org_id, utilisateur_id, outil, connecteur, "
-                  "nature, patient, call_uid) VALUES (%s, %s, 'fictif_dossier', 'fictif', "
-                  "'visits', %s, 'c')", (a["org"], a["bob"], f"p-{A}"))
-        c.execute("INSERT INTO lectures_sensibles_conservation (org_id, jours, pose_par) "
-                  "VALUES (%s, 365, %s)", (a["org"], f"plateforme {A}"))
+        # Une lecture sensible et sa durée : la preuve reste (`disposition.EXCEPTIONS`),
+        # seule sa purge datée la retire. Une règle d'accès, des lignes sans org.
+        for m, s in ((A, a), (B, b)):
+            semer_cas_du_role(c, s, m)
         avant_b = _marquees(pg_module_dsn, B)
         yield {"dsn": dsn_role_applicatif, "proprietaire": pg_module_dsn, A: a, B: b, "carol": carol, "avant_b": avant_b,
                "derive": derive}
@@ -180,7 +177,10 @@ def test_les_objets_de_l_org_sont_tous_trouves_et_rien_du_voisin(base):
     # qui GARDE son compte, reste — son avatar, et ses images citées par URL (une ligne
     # qui reste pourrait les citer aussi).
     a_alice = {k for k in a if k.startswith(("avatars/", "images/"))}
-    assert cles == a - a_alice
+    # La pièce jointe que bob, qui part, a déposée hors de toute org part aussi.
+    piece = {k for k in cles if k.startswith("copilot-attachments/")}
+    assert len(piece) == 1 and piece.pop().endswith(f"/{A}.txt")
+    assert {k for k in cles if not k.startswith("copilot-attachments/")} == a - a_alice
     assert not cles & b
 
 
@@ -235,8 +235,13 @@ def test_la_purge_efface_l_org_et_rien_d_autre(base):
         # Ce qui est à alice, qui garde son compte : sa fiche, son ex-org perso, son projet
         # personnel, son droit « partout », son statut d'admin de tenant — et le tenant.
         attendu = {"users", "orgs", "projects", "org_entitlements", "tenant_admins",
-                   "tenants", "tenant_legal_docs", "connector_availability", "org_members"}
+                   "tenants", "tenant_legal_docs", "connector_availability", "org_members",
+                   "connector_instances"}
         assert set(reste) <= attendu, set(reste) - attendu
+        # La règle posée sur le compte d'alice part, et avec elle ses DEUX événements : sa
+        # pose, et la suppression que le déclencheur a écrite pendant la purge.
+        assert ecrit["connector_account_rules"] == 1
+        assert ecrit["connector_account_share_events"] == 2
         assert c.execute("SELECT count(*) AS n FROM users WHERE sub = %s",
                          (a["bob"],)).fetchone()["n"] == 0
         assert c.execute("SELECT count(*) AS n FROM users WHERE sub = ANY(%s)",

@@ -297,10 +297,10 @@ CLASSEMENT: dict[str, Table] = {
     # les applications de Custom API de l'org (adresse, mode, actions — jamais un secret) :
     # un réglage de l'org, elles partent avec elle ; `created_by`/`updated_by` = auteurs.
     "api_apps": possedee(ParOrg()),
-    "apify_runs": exclue(ParOrg(), "suivi de la clé PLATEFORME de l'instance d'origine : "
+    "apify_runs": exclue(_ORG_OU_COMPTE, "suivi de la clé PLATEFORME de l'instance d'origine : "
                          "ses runs ne se relèvent qu'avec cette clé, et le coût relevé "
                          "part avec le journal"),
-    "higgsfield_jobs": exclue(ParOrg(), "suivi de la clé PLATEFORME de l'instance d'origine : "
+    "higgsfield_jobs": exclue(_ORG_OU_COMPTE, "suivi de la clé PLATEFORME de l'instance d'origine : "
                               "ses travaux ne se relèvent qu'avec cette clé, et le prix "
                               "facturé part avec le journal"),
     "agent_episodes": exclue(ParOrg(), "état d'exploitation de la PLATEFORME sur les agents "
@@ -310,10 +310,10 @@ CLASSEMENT: dict[str, Table] = {
                              "par empreinte de motif, sans org ni propriétaire : la boucle "
                              "le remplit sur la cible, un opérateur y redécide"),
     "access_requests": possedee(ParOrg()),
-    "copilot_threads": exclue(ParOrg(), "conversation de l'agent intégré : un état de travail éphémère (le journal des appels, lui, part)"),
+    "copilot_threads": exclue(_ORG_OU_COMPTE, "conversation de l'agent intégré : un état de travail éphémère (le journal des appels, lui, part)"),
     "copilot_undos": exclue(ParSub(), "annulation offerte, valable une heure"),
     "copilot_spend": exclue(ParSub(), "dépense du jour de l'agent intégré : le plafond ne lit que le jour courant"),
-    "copilot_attachments": exclue(ParOrg(), "fichier joint à un message de l'agent intégré : montré au modèle le temps d'un tour, purgé avec les conversations"),
+    "copilot_attachments": exclue(_ORG_OU_COMPTE, "fichier joint à un message de l'agent intégré : montré au modèle le temps d'un tour, purgé avec les conversations"),
     "copilot_slack_threads": exclue(ParSub(), "où vit, dans Slack, une conversation de l'agent intégré : un rangement éphémère, il suit la conversation (qui n'est pas exportée)"),
     "copilot_slack_events": instance("messages de Slack déjà pris en charge par l'agent intégré : un registre de déduplication de quelques jours, sans propriétaire"),
     "runner_workers": possedee(ParOrg()),
@@ -428,6 +428,17 @@ CLASSEMENT: dict[str, Table] = {
                                 "naissance (#969)"),
     "platform_instructions": instance("le socle d'instructions de la plateforme"),
     "upload_tokens_used": instance("anti-rejeu des jetons signés par NOTRE clé (upload, state de flux)"),
+}
+
+
+# ── ce qu'un déclencheur écrit pendant une suppression ──────────────────────────────
+# Table → celle dont un DELETE y écrit une ligne (un déclencheur de la base journalise la
+# suppression). Une purge les vide donc APRÈS leur source, sinon la ligne écrite en
+# chemin survivrait ; et elle en supprime plus qu'elle n'en a compté au départ.
+# Confronté aux déclencheurs réels par `test_classement_couvre_schema.py`.
+NOURRIES_PAR_DECLENCHEUR = {
+    "connector_account_share_events": "connector_account_rules",
+    "datastore_row_revisions": "datastore_rows",
 }
 
 

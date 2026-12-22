@@ -11,6 +11,7 @@ Chaque refus est prouvé en lui PRÉSENTANT l'anomalie qu'il prétend attraper.
 from __future__ import annotations
 
 import dataclasses
+import re
 
 import pytest
 
@@ -66,6 +67,24 @@ def test_sous_le_role_une_table_inconnue_sans_droits_est_refusee(conn, dsn_role_
     finally:
         conn.execute("DROP TABLE table_sans_droits")
     assert "table `table_sans_droits` non classée" in message
+
+
+def test_les_tables_qu_un_declencheur_nourrit_sont_declarees(conn):
+    """Un déclencheur de suppression qui ÉCRIT ailleurs change ce que les purges comptent
+    et l'ordre où elles vident : chacun est déclaré, lu dans les déclencheurs réels."""
+    reels = {}
+    for r in conn.execute(
+            "SELECT DISTINCT t.tgrelid::regclass::text AS source, p.prosrc AS corps "
+            "FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid "
+            "JOIN pg_class c ON c.oid = t.tgrelid "
+            "WHERE NOT t.tgisinternal AND (t.tgtype & 8) <> 0 "       # DELETE
+            "AND c.relnamespace = 'public'::regnamespace"):
+        for nourrie in re.findall(r"INSERT INTO\s+(\w+)", r["corps"]):
+            reels[nourrie] = r["source"]
+    # L'attribution d'une case partage sa fonction entre les trois gestes : son DELETE
+    # retire la ligne, seules ses branches d'écriture insèrent.
+    assert reels.pop("datastore_cell_sources") == "datastore_rows"
+    assert reels == cl.NOURRIES_PAR_DECLENCHEUR
 
 
 def test_une_entree_qui_nomme_une_vue_classe_sa_table(schema):

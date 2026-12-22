@@ -5,8 +5,9 @@ description: >-
   Effacer de l'instance partagée un tenant tiers dont le périmètre a été transféré sur
   sa propre instance (`docs/export-perimetre.md`) : la base, le journal, les archives
   froides du journal et les objets du stockage (versions comprises), en un seul
-  passage, sur un seul go, avec un constat final par élément. Plus deux gestes hors
-  script : l'annuaire du tenant et les sauvegardes. Commande `scripts/purger_tenant.py`.
+  passage, sur un seul go, avec un constat final par élément. Plus les gestes hors
+  script : l'annuaire du tenant, les sauvegardes, les sièges de messagerie, les bacs à
+  sable, et la destruction du dossier du passage. Commande `scripts/purger_tenant.py`.
 ---
 
 # Purge d'un tenant parti sur sa propre instance
@@ -30,12 +31,15 @@ La commande est `scripts/purger_tenant.py`. Seul `tout` écrit ; `base`, `objets
 
 | élément | ce qui part | ce qui reste, et pourquoi |
 |---|---|---|
-| 1. base | Les lignes du périmètre dans toute table `possedee`, `indirecte` ou `exclue`, avec les dérivés du journal par org (`journal_totaux_jour`, `journal_jobs_jour`), la ligne du tenant et ses comptes. | **Conservées** (`purge.CONSERVEES`) : nos pièces, c'est-à-dire les acceptations de nos documents légaux et les tables de commerce et de facturation (voir plus bas). **Non touchées** : les tables `instance` sans propriétaire. |
+| 1. base | Les lignes du périmètre dans toute table `possedee`, `indirecte` ou `exclue`, avec les dérivés du journal par org (`journal_totaux_jour`, `journal_jobs_jour`), la ligne du tenant et ses comptes. | **Conservées** (`purge.CONSERVEES`) : nos pièces, c'est-à-dire les acceptations de nos documents légaux et les tables de commerce et de facturation (voir plus bas) ; le journal des lectures sensibles et sa durée ; les preuves d'effacement d'org terminées. **Non touchées** : les tables `instance` sans propriétaire, dont le budget d'unités (`credit_balances`, `credit_movements`, `credit_holds`). |
 | 2. journal | Les appels du périmètre (`tool_calls`), selon `purge.JOURNAL_REGLE` : une org du périmètre, ou un compte du tenant sans org. Les appels de nos administrateurs dans une org du tenant partent avec elle (leurs arguments portent des données du tenant) ; ils sont comptés à part (« dont N appels de support »). | Les appels d'un compte du tenant dans une org voisine, et ceux d'un voisin dont le compte effectif est du tenant : ils sont au voisin. |
 | 3. archives du journal | Dans chaque mois inscrit au registre `journal_archives`, quelle que soit sa date, EXACTEMENT les enregistrements que la règle du journal désigne (la même règle, compilée en Python). L'archive est réécrite sous la même clé ; la nouvelle version est relue par son versionId, puis l'ancienne est supprimée par le sien. | Les enregistrements des autres, octet pour octet. Un mois où la part du tenant vaut 0 n'est pas réécrit. |
 | 4. objets | Toutes les versions (et marqueurs de suppression) sous les préfixes de ses propriétaires, chacune supprimée par son versionId, `null` compris : `avatars/<sub>/`, `images/<sub>/`, `copilot-attachments/<sub>/`, `org-logos/<org>/`, `project-files/<projet>/`, `transcription-jobs/<projet>/`, `app-files/<app>/`. Le `/` final est exigé. | Les clés que la base désigne HORS de ces préfixes : comptées, jamais supprimées, à examiner. Les dépôts de transit (`tmp/`) expirent seuls en un jour. |
 | 5. annuaire | **Hors script** : la base de comptes de connexion du tenant, avec d'autres identifiants et une autre base. | — |
 | 6. sauvegardes | **Hors script** : les sauvegardes de la base antérieures au passage gardent tout, jusqu'à leur expiration. | jusqu'à leur échéance |
+| 7. sièges de messagerie | **Hors script** : les comptes Unipile du tenant sur la clé plateforme. La purge efface les lignes qui les désignent ; le compte à blanc relève donc leurs identifiants (`etat.json`, `hors_base.sieges_unipile`), et le constat les nomme. | ouverts et facturés, tant qu'ils ne sont pas rendus |
+| 8. bacs à sable | **Hors script** : ceux de ses abonnements de modèle (`user_model_subscriptions.sandbox_id`), relevés de même (`hors_base.bacs_a_sable`). | en place, tant qu'ils ne sont pas détruits |
+| 9. dossier du passage | **Hors script** : `P`, et `R` s'il y a eu une remise. Ils portent les identifiants du tenant et du contenu (voir « Détruire le dossier »). | — |
 
 Les tables partagées par plusieurs propriétaires, comme le journal `tool_calls`, les
 disponibilités de connecteurs, ou les nœuds et guides de plateforme, ne sont **jamais
@@ -45,9 +49,30 @@ vidées**. Chaque `DELETE` porte le prédicat de la ligne. Il n'y a jamais de `T
 facturation désignent `orgs` en `ON DELETE CASCADE` (par exemple `spend_blocks`,
 `oto_mcp/db/schema/credits.py:122`), et supprimer l'org les emporterait. La purge
 refuse donc (`reference_entrante`) un tenant qui a de la facturation : c'est attendu.
-Les soldes de crédit (`credit_balances`, payeur `org:<id>` en texte, sans clé) sont
-classés `instance` et restent. Conserver la facturation d'un tenant qui en a est un
+Le budget d'unités (`credit_balances`, `credit_movements`, `credit_holds`, payeur
+`org:<id>` ou `user:<compte>` en texte, sans clé) est classé `instance` et reste, comme à
+l'effacement d'une org. L'effacement d'une org, lui, n'a pas ce refus : il garde la ligne
+`orgs` (pierre tombale), que la facturation conservée désigne. Conserver la facturation d'un tenant qui en a est un
 sujet à part, à trancher avant sa purge.
+
+**Le journal des lectures sensibles.** `lectures_sensibles` est en ajout seul : la base
+refuse son `DELETE` au service, et seule sa purge datée la vide
+(`docs/lectures-sensibles.md`). La purge la garde donc, avec sa durée
+(`lectures_sensibles_conservation`), comme l'effacement d'une org. Ses lignes partent à
+leur échéance.
+
+**Les demandes d'effacement d'org** (`org_erasures`). Une demande terminée (`done`) est la
+preuve de l'effacement et ne porte plus rien de personnel : elle reste
+(`purge.CONSERVEES_SI`). Toute autre demande porte une adresse, un nom ou des comptes :
+elle part.
+
+**Les lignes sans org.** Une ligne dont `org_id` est vide est à son compte, et part avec
+lui (`ParSubSansOrg`) : appels, droits, conversations et pièces jointes de l'agent
+intégré, suivis de clé plateforme.
+
+**Le rôle.** Le passage tourne sous le rôle applicatif (`docs/role-applicatif.md`), sans
+droit de plus : il lit le schéma dans `pg_catalog`, où une table sans droits se voit et
+reste refusée si personne ne l'a classée. Ses tests se jouent sous ce rôle.
 
 ## Les refus (code 2, rien d'écrit)
 
@@ -80,7 +105,23 @@ sujet à part, à trancher avant sa purge.
 | 3 | Le passage, sur le **même** dossier. | le lanceur de prod | `purger_tenant.py tout --tenant <slug> --dossier P --appliquer [--extraction-faite E]` |
 | 4 | L'annuaire du tenant : supprimer sa base, dans le même créneau. | l'infrastructure | — |
 | 5 | Vérifier que les sauvegardes antérieures expirent, et retirer tout dump manuel qui contient la base. | l'infrastructure | — |
-| 6 | Le constat (`P/constat.json`) remis au titulaire, avec les étapes 4 et 5 faites. | l'opérateur | — |
+| 6 | Les sièges de messagerie et les bacs à sable que nomme `P/etat.json` (`hors_base`) : décider de leur sort, puis les rendre ou les détruire. | l'opérateur | — |
+| 7 | Le constat (`P/constat.json`) remis au titulaire, avec les étapes 4 à 6 faites. | l'opérateur | — |
+| 8 | **Détruire le dossier** `P`, et `R` s'il y a eu une remise, sur la machine et partout où ils ont été copiés. | le lanceur de prod | `find P R -type f -exec shred -u {} +`, puis `rm -r P R` |
+
+**Détruire le dossier.** Le dossier du passage garde ce que la purge vient de retirer :
+`etat.json` porte les identifiants des orgs, des équipes et des comptes du tenant, et ceux
+de ses sièges et bacs à sable ; `journal-archive/` porte ses lignes du journal, arguments
+d'appel compris ; `R` porte son journal et ses lignes tardives. Tant qu'il existe, la purge
+n'est pas finie. Il ne se détruit qu'après :
+
+- un constat COMPLET : la reprise d'un passage interrompu a besoin de `etat.json` et de
+  l'extraction ;
+- l'étape 6 : après la purge, seul `etat.json` désigne encore les sièges et les bacs ;
+- la remise du constat, et de `R` s'il est demandé, au titulaire.
+
+On garde du passage le constat remis, sans les listes d'identifiants, dans le dossier de la
+demande. Une extraction prise ailleurs (`--extraction-faite E`) se détruit avec le reste.
 
 Le compte à blanc tourne dans une transaction `READ ONLY` explicite, et ne prend pas le
 verrou de l'archivage quotidien. Le passage enchaîne :
@@ -91,6 +132,9 @@ verrou de l'archivage quotidien. Le passage enchaîne :
    - Le relevé est revérifié, puis les refus et les comptes sont rejoués dans
      l'instantané qui écrit.
    - Les tables sont vidées enfants d'abord, et chaque suppression doit égaler son compte.
+     Supprimer une règle d'accès ou une ligne de tableau écrit une ligne de journal, par
+     déclencheur : ces journaux (`classement.NOURRIES_PAR_DECLENCHEUR`) sont vidés après
+     leur source, et recomptés juste avant.
    - Le résidu, recompté, doit valoir 0. Alors seulement, le COMMIT.
 
    **Un refus ici laisse TOUT intact**, journal, archives et objets compris : rien n'a
@@ -125,7 +169,7 @@ verrou de l'archivage quotidien. Le passage enchaîne :
 
    Il alimente le **constat** (`P/constat.json`, et en texte) : par élément, ce qui était
    là, ce qui a été supprimé, ce qui reste (attendu 0), ce qui est conservé et pourquoi,
-   les appels de support, et les deux gestes hors script. Le code de sortie est 0 si
+   les appels de support, et les gestes hors script. Le code de sortie est 0 si
    tout reste vaut 0, 1 sinon.
 
 **Reprise.** `P/etat.json` dit les étapes faites. Une étape qui échoue arrête tout et s'y
@@ -153,5 +197,8 @@ archives : A ligne(s) du tenant avant, 0 restante(s)
   AAAA-MM : R ligne(s) retirée(s) ; ancienne version supprimée <versionId> ; nouvelle version <versionId>
 annuaire : À FAIRE HORS SCRIPT — …
 sauvegardes: À FAIRE HORS SCRIPT — …
+sieges_unipile: À FAIRE HORS SCRIPT — … : n
+bacs_a_sable: À FAIRE HORS SCRIPT — … : n
+dossier  : À FAIRE HORS SCRIPT — …
 COMPLET
 ```

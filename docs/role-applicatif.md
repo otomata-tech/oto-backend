@@ -121,6 +121,14 @@ Le droit de connexion à la base n'est pas dans cette table. En prod, la base ne
 <rôle>`. Le code ne l'accorde pas. C'est un geste d'exploitation, fait à la création du rôle
 (étape 2 de la bascule).
 
+**Un test qui lit le catalogue ou écrit par SQL composé se joue sous le rôle.** Les bancs
+à base (`live`) se connectent sous le propriétaire, superutilisateur du serveur de test :
+ils ne voient ni un droit manquant, ni ce qu'`information_schema` cache au rôle (toute
+table où il n'a aucun droit). La fixture `dsn_role_applicatif` (`tests/conftest.py`)
+accorde la table des droits par `appliquer` et y pointe `DATABASE_URL`. S'y jouent
+l'effacement d'org et la purge de tenant. Un code du service qui lit la liste des tables la
+lit dans `pg_catalog`.
+
 ## Le contrôle au démarrage et la sonde
 
 - **Un seul prédicat** (`role_applicatif.exces_du_role`), évalué par le propriétaire
@@ -311,3 +319,5 @@ propriétaire (section plus haut).
   par défaut) ; la livraison retire `TEMPORARY` ; la sonde refuse le propriétaire du
   schéma dans tous les régimes et alerte l'équipe sur un écart, sur une instance qui
   déclare le régime ; les objets d'extension sortent du contrôle hors du schéma.
+- 2026-12-22 : l'effacement d'org et la purge de tenant se jouent sous le rôle, et leurs
+  bancs aussi (`dsn_role_applicatif`) ; le schéma se lit dans `pg_catalog`.

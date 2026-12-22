@@ -2051,13 +2051,13 @@ l'enfilage à la main (`runner_jobs.charge_et_modele`). Le run se range sous l'a
 (22/12/2026 ; avant, sous l'appelant) : le même agent donne le même résultat, quel que
 soit celui qui clique. Une seule définition, `runner_triggers._porteur_du_run`, pour
 `run_now` (agent-recette compris) et `rerun`. Trois conséquences :
-- **Qui lance** (`_acces_agent.lancables`, servi `can_run`) : le propriétaire, ceux avec
-  qui IL a partagé l'agent en écriture (par leur nom, une équipe ou toute l'org), et les
-  admins de l'org. Un partage posé par quelqu'un d'autre — un admin, un ancien
-  propriétaire, la révision 0035 — laisse modifier l'agent, pas le lancer : 403
-  `trigger_run_forbidden`. **L'agent Slack de l'org** (`hook_auth=slack`) ne se lance et ne
-  se relance que par son propriétaire, avec ou sans `handoff`, enchaînement compris : les
-  membres, eux, lui écrivent dans Slack.
+- **Qui lance** (`_acces_agent.lancable`, servi `can_run`) : ceux qui modifient l'agent —
+  le propriétaire, les admins de l'org, et ceux avec qui il est partagé en écriture (par
+  leur nom, une équipe ou toute l'org), quel que soit celui qui a posé le partage :
+  propriétaire, admin, révision 0035, ancien réglage d'org, don. Un lecteur ne lance pas :
+  403 `trigger_run_forbidden`. **L'agent Slack de l'org** (`hook_auth=slack`) ne se lance
+  et ne se relance que par son propriétaire, avec ou sans `handoff`, enchaînement
+  compris : les membres, eux, lui écrivent dans Slack.
 - **L'abonnement** consommé est celui du propriétaire : la règle de prêt d'une retouche
   s'applique (`_abonnement.exiger_le_droit_de_modifier`, 400
   `subscription_personal_only`), jugée sur le modèle qui va tourner — pour `rerun`, celui
@@ -2581,11 +2581,14 @@ pas (absent de `list`, 404 sur `get`, même 404 qu'un agent inconnu).
 | niveau | `get`/`list`/`shares` | corps de livraison (`with_input`) | `update`, allumer/éteindre, `clear_queue` | `run_now`, `rerun` | `delete`, `share`/`unshare`, porte du webhook |
 |---|---|---|---|---|---|
 | `owner`, `admin` | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `editor` | ✓ | ✓ | ✓ | si le partage vient du propriétaire | — |
+| `editor` | ✓ | ✓ | ✓ | ✓ | — |
 | `viewer` | ✓ | — | — | — | — |
 
+L'agent Slack de l'org fait exception pour `run_now` et `rerun` : son `owner` seul.
+
 - Chaque déclencheur servi porte `my_access`, `can_edit`, `can_run`, `can_share` : le front grise
-  sur eux, il ne re-déduit pas la règle. Refus : `trigger_edit_forbidden` (403).
+  sur eux, il ne re-déduit pas la règle. Refus : `trigger_edit_forbidden`,
+  `trigger_run_forbidden` (403).
 - Les partages vivent dans `resource_grants`, kind **`runner_trigger`** (enregistré
   dans `ownership` par `_acces_agent`). Verbes : `op=shares|share|unshare` sur
   `oto_trigger` — pas `oto_resource`, qui partage hors de l'org et à une adresse sans

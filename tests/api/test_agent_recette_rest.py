@@ -197,16 +197,16 @@ def test_un_editeur_ne_repointe_pas_la_recette(client, org):
     assert r.status_code == 200, r.text
 
 
-def test_run_now_d_un_agent_partage_par_un_autre_que_son_proprietaire(client, org):
-    """`trigger_run_forbidden` : l'éditeur nommé par un admin modifie, ne lance pas. Nommé
-    par le propriétaire, il lance — et le run tourne sous le propriétaire."""
+def test_run_now_d_un_agent_partage(client, org):
+    """Partagé en lecture : `trigger_run_forbidden`. En écriture : il lance, et le run
+    tourne sous le propriétaire."""
     from oto_mcp import db, ownership
     from oto_mcp.capabilities import _acces_agent
     r = _poser(client, org["proprio"])
     tid = r.json()["trigger"]["id"]
     lancer = {"op": "run_now", "trigger_id": tid}
-    ownership.grant(_acces_agent.KIND, str(tid), "user", org["editeur"], role="editor",
-                    granted_by="usr_recette_admin")
+    ownership.grant(_acces_agent.KIND, str(tid), "user", org["editeur"], role="viewer",
+                    granted_by=org["proprio"])
     r = client.post(TRIGGERS, headers=_h(org["editeur"]), json=lancer)
     assert _err(r) == (403, "trigger_run_forbidden"), r.text
     ownership.grant(_acces_agent.KIND, str(tid), "user", org["editeur"], role="editor",

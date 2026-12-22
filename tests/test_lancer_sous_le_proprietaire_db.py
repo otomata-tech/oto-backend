@@ -3,9 +3,9 @@ l'heure prévue — joué sur une vraie base (22/12/2026).
 
 1. Le travail porte l'identité du propriétaire, quel que soit celui qui clique ; qui a
    cliqué reste sur le travail (`_lance_par`, servi `launched_by`).
-2. Lancent : le propriétaire, et ceux avec qui IL a partagé l'agent en écriture (par leur
-   nom, une équipe, l'org). Un partage posé par un autre laisse modifier, pas lancer
-   (`trigger_run_forbidden`), et `can_run` le dit avant le clic.
+2. Lancent ceux qui modifient l'agent : le propriétaire, les admins de l'org, et ceux avec
+   qui il est partagé en écriture, quel que soit celui qui a posé le partage. Sinon
+   `trigger_run_forbidden`, et `can_run` le dit avant le clic.
 3. Un agent sur l'abonnement du propriétaire ne se lance que si celui-ci le prête : la
    règle d'une retouche, jugée sur le modèle qui va tourner.
 4. Ce qui n'est pas un lancement à la main ne bouge pas : un maillon de chaîne, une app,
@@ -192,32 +192,45 @@ def _equipe(org) -> int:
     return gid
 
 
+def _lance_et_relance(org, qui, tid, sous=PROPRIO):
+    """`qui` lance puis relance : les deux runs tournent `sous` le propriétaire, et portent
+    le nom de `qui`."""
+    assert _peut_lancer(org, qui, tid) is True
+    job = _lancer(org, qui, tid)
+    assert (job["sub"], job["payload"]["_lance_par"]) == (sous, qui)
+    _fini(job["id"])
+    neuf = _travail(org, _appel(org, sub=qui, op="rerun", trigger_id=tid,
+                                job_id=job["id"])["job"]["id"])
+    assert (neuf["sub"], neuf["payload"]["_lance_par"]) == (sous, qui)
+    _fini(neuf["id"])
+
+
+@pytest.mark.parametrize("qui", [PROPRIO, ADMIN])
+def test_le_proprietaire_et_un_admin_de_l_org_lancent(org, qui):
+    _lance_et_relance(org, qui, _agent(org))
+
+
+@pytest.mark.parametrize("pose_par", [PROPRIO, ADMIN])
 @pytest.mark.parametrize("cible", ["nomme", "equipe", "org"])
-def test_un_partage_du_proprietaire_en_ecriture_ouvre_le_lancement(org, cible):
+def test_un_partage_en_ecriture_ouvre_le_lancement(org, cible, pose_par):
+    """Posé par le propriétaire ou par un admin : la même main sur l'agent."""
     tid = _agent(org)
-    _partager(org, tid, **{"nomme": {"share_with_sub": EQUIPIER},
-                           "equipe": {"share_with_group": _equipe(org)}
-                           if cible == "equipe" else {},
-                           "org": {"everyone": True}}[cible])
-    assert _peut_lancer(org, EQUIPIER, tid) is True
-    assert _lancer(org, EQUIPIER, tid)["sub"] == PROPRIO
+    _partager(org, tid, par=pose_par, **{"nomme": {"share_with_sub": EQUIPIER},
+                                         "equipe": {"share_with_group": _equipe(org)}
+                                         if cible == "equipe" else {},
+                                         "org": {"everyone": True}}[cible])
+    _lance_et_relance(org, EQUIPIER, tid)
 
 
-@pytest.mark.parametrize("pose_par", [ADMIN, MARQUE_0035, "don:ancien_proprietaire",
-                                      "reglage:partage_par_defaut"])
-def test_un_partage_qui_n_est_pas_du_proprietaire_laisse_modifier_pas_lancer(org, pose_par):
+@pytest.mark.parametrize("marque", [MARQUE_0035, "reglage:partage_par_defaut"])
+def test_un_partage_d_office_a_l_org_ouvre_le_lancement(org, marque):
+    """Le partage que la révision 0035 a posé sur les anciens agents, et celui de l'ancien
+    réglage d'org : leurs membres modifient l'agent, ils le lancent."""
     from oto_mcp import db
     tid = _agent(org)
-    db.grant_resource("runner_trigger", str(tid), "user", MEMBRE, role="editor",
-                      granted_by=pose_par)
-    assert _peut_lancer(org, MEMBRE, tid) is False
-    assert _appel(org, sub=MEMBRE, op="update", trigger_id=tid, input="x")["trigger"]["can_edit"]
-    e = _refus(org, MEMBRE, op="run_now", trigger_id=tid)
-    assert (e.status, e.code) == (403, "trigger_run_forbidden")
-    job = _lancer(org, PROPRIO, tid)["id"]
-    _fini(job)
-    assert _refus(org, MEMBRE, op="rerun", trigger_id=tid,
-                  job_id=job).code == "trigger_run_forbidden"
+    db.grant_resource("runner_trigger", str(tid), "org", str(org), role="editor",
+                      granted_by=marque)
+    _lance_et_relance(org, MEMBRE, tid)
 
 
 def _slack(org, tid):
@@ -248,27 +261,25 @@ def test_l_agent_slack_ne_se_lance_que_par_son_proprietaire(org, handoff):
 
 def test_un_lecteur_ne_lance_pas_et_un_agent_invisible_reste_inconnu(org):
     tid = _agent(org)
-    e = _refus(org, MEMBRE, op="run_now", trigger_id=tid)
-    assert (e.status, e.code) == (404, "trigger_not_found")
+    avant = _passe(org, tid, PROPRIO)
+    gestes = ({"op": "run_now"}, {"op": "rerun", "job_id": avant})
+    for geste in gestes:
+        e = _refus(org, MEMBRE, trigger_id=tid, **geste)
+        assert (e.status, e.code) == (404, "trigger_not_found")
     _partager(org, tid, share_with_sub=MEMBRE, role="viewer")
     assert _peut_lancer(org, MEMBRE, tid) is False
-    assert _refus(org, MEMBRE, op="run_now", trigger_id=tid).code == "trigger_run_forbidden"
+    for geste in gestes:
+        e = _refus(org, MEMBRE, trigger_id=tid, **geste)
+        assert (e.status, e.code) == (403, "trigger_run_forbidden")
 
 
-def test_le_partage_d_un_ancien_proprietaire_n_ouvre_plus_le_lancement(org):
+def test_apres_un_don_les_editeurs_lancent_sous_le_nouveau_proprietaire(org):
+    """Les partages restent, celui que le don laisse à l'ancien propriétaire compris."""
     tid = _agent(org)
     _partager(org, tid, share_with_sub=MEMBRE)
     _appel(org, op="give", trigger_id=tid, share_with_sub=EQUIPIER)
-    for qui in (MEMBRE, PROPRIO):
-        assert _peut_lancer(org, qui, tid) is False, qui
-    assert _lancer(org, EQUIPIER, tid)["sub"] == EQUIPIER
-
-
-def test_un_admin_lance_sous_le_proprietaire(org):
-    tid = _agent(org)
-    assert _peut_lancer(org, ADMIN, tid) is True
-    job = _lancer(org, ADMIN, tid)
-    assert (job["sub"], job["payload"]["_lance_par"]) == (PROPRIO, ADMIN)
+    for qui in (MEMBRE, PROPRIO, EQUIPIER):
+        _lance_et_relance(org, qui, tid, sous=EQUIPIER)
 
 
 # ── 3. l'abonnement du propriétaire ──────────────────────────────────────────

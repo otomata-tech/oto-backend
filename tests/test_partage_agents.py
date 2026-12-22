@@ -75,8 +75,6 @@ def org(monkeypatch):
         gens = sum(1 for (t, _) in partages if t != "org")
         return {int(i): {"org": org_role, "people": gens} for i in ids}
     monkeypatch.setattr(db, "visibilites_d_agents", _visibilites)
-    # Le droit de LANCER a son banc, en base (`test_lancer_sous_le_proprietaire_db.py`).
-    monkeypatch.setattr(db, "partages_par_leur_proprietaire", lambda ids, sub: set())
 
     class _Scope:
         def __init__(self, sub):

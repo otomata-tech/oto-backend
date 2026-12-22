@@ -7,8 +7,8 @@ Désormais un agent est à son propriétaire ; il le PARTAGE nommément :
 - `owner`  — celui au nom de qui l'agent tourne (`runner_triggers.sub`) ;
 - `admin`  — un admin de l'org de l'agent : tout, comme le propriétaire ;
 - `editor` — un partage `write` (personne ou équipe de l'org, ou l'org entière) : le modifie,
-  l'allume, l'éteint, vide sa file. Il ne le supprime pas, ne change pas sa porte de
-  webhook et ne le partage pas : ce sont des gestes de propriétaire ;
+  l'allume, l'éteint, le lance (`lancable`), vide sa file. Il ne le supprime pas, ne
+  change pas sa porte de webhook et ne le partage pas : ce sont des gestes de propriétaire ;
 - `viewer` — un partage `read` : le lit, sans les corps de livraison (des données
   de tiers reçues par le webhook).
 
@@ -21,7 +21,7 @@ partager hors de l'org et à une adresse sans compte.
 
 ⚠️ **Le partage ne change pas l'identité d'exécution** : l'agent tourne toujours
 sous son propriétaire, quel que soit celui qui l'a modifié — ou lancé à la main
-(`lancables`, 22/12/2026). Partager en écriture, c'est confier son identité — le front le
+(`lancable`, 22/12/2026). Partager en écriture, c'est confier son identité — le front le
 dit au moment de partager.
 
 ⚠️ **Un agent posé sur l'ABONNEMENT personnel de son propriétaire** ne se modifie que
@@ -205,36 +205,32 @@ def forfait_ferme(sub: str, agent: dict, pretes: Optional[set[int]] = None) -> b
     return int(agent["id"]) not in pretes
 
 
-def lancables(sub: str, agents: list[dict], niveaux: dict[int, Optional[str]]) -> set[int]:
-    """Parmi `agents`, ceux que `sub` peut LANCER à la main (`run_now`, `rerun`) : les
-    siens, ceux que leur propriétaire lui a partagés en écriture
-    (`db.partages_par_leur_proprietaire`), et tous pour un admin de l'org.
-
-    Le run agit avec les comptes du propriétaire, comme à l'heure prévue : c'est à lui
-    d'y consentir. Un partage posé par un admin laisse donc MODIFIER l'agent, pas le
-    lancer. Une requête, seulement s'il y a des agents partagés dans la liste.
+def lancable(agent: dict, acces: Optional[str]) -> bool:
+    """Qui tient `acces` sur `agent` peut-il le LANCER à la main (`run_now`, `rerun`) ?
+    Tout niveau qui le modifie (`ECRIRE`) : son propriétaire, les admins de l'org, et ceux
+    avec qui il est partagé en écriture, quel que soit celui qui a posé le partage (le
+    propriétaire, un admin, la révision 0035, l'ancien réglage d'org, le don).
 
     L'agent qui répond dans le Slack de l'org ne se lance que par son propriétaire : il
-    tourne d'ordinaire sous chaque membre qui lui écrit, un partage n'y prête rien."""
-    slack = {int(t["id"]) for t in agents if t.get("hook_auth") == runner_hook.SLACK
-             and niveaux[int(t["id"])] != "owner"}
-    agents = [t for t in agents if int(t["id"]) not in slack]
-    siens = {int(t["id"]) for t in agents if niveaux[int(t["id"])] in GOUVERNER}
-    a_lire = [int(t["id"]) for t in agents if niveaux[int(t["id"])] == "editor"]
-    return siens | (db.partages_par_leur_proprietaire(a_lire, sub) if a_lire else set())
+    tourne d'ordinaire sous chaque membre qui lui écrit.
+
+    Le SEUL endroit qui décide : le geste le lit (`runner_triggers._porteur_du_run`),
+    `can_run` en est la projection (`avec_acces`)."""
+    if agent.get("hook_auth") == runner_hook.SLACK:
+        return acces == "owner"
+    return acces in ECRIRE
 
 
-def avec_acces(t: dict, acces: Optional[str], *, lancable: bool,
-               ferme: bool = False) -> dict:
+def avec_acces(t: dict, acces: Optional[str], *, ferme: bool = False) -> dict:
     """Le déclencheur servi, augmenté de ce que l'APPELANT peut en faire — le front
     grise ses boutons sur ces champs plutôt que de re-déduire la règle.
 
     `ferme` (`forfait_ferme`) : `can_edit` et `can_run` disent alors non, même à un
     éditeur ou à un admin — la retouche ou le lancement serait refusé
     (`subscription_personal_only`). L'éteindre reste ouvert à tout niveau qui écrit, et
-    `my_access` le dit. `lancable` (`lancables`) : `can_run`."""
+    `my_access` le dit."""
     return {**t, "my_access": acces, "can_edit": acces in ECRIRE and not ferme,
-            "can_run": lancable and not ferme, "can_share": acces in GOUVERNER}
+            "can_run": lancable(t, acces) and not ferme, "can_share": acces in GOUVERNER}
 
 
 def avec_visibilites(org_id: int, agents: list[dict]) -> list[dict]:

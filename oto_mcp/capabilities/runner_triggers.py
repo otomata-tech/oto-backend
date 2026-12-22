@@ -565,8 +565,8 @@ class Trigger(BaseModel):
     #: Ce que l'APPELANT peut faire de cet agent (`_acces_agent`) : `owner`, `admin`,
     #: `editor` ou `viewer`. `can_edit` / `can_share` en sont la projection, pour
     #: qu'un écran grise ses boutons sans re-déduire la règle. `can_run` = peut le LANCER
-    #: à la main (`run_now`, `rerun`) : un run agit avec les comptes du propriétaire, un
-    #: éditeur que lui n'a pas nommé modifie donc l'agent sans pouvoir le lancer.
+    #: à la main (`run_now`, `rerun`) : comme `can_edit`, sauf l'agent Slack de l'org, que
+    #: son propriétaire seul lance. Le run agit toujours avec les comptes du propriétaire.
     my_access: Optional[str] = None
     can_edit: Optional[bool] = None
     can_run: Optional[bool] = None
@@ -1687,9 +1687,8 @@ def _porteur_du_run(ctx: ResolvedCtx, t: Optional[dict], *,
 
     ⚠️ Le porteur est le PROPRIÉTAIRE de l'agent (22/12/2026), comme à l'heure prévue : le
     même agent donne le même résultat, avec les mêmes comptes, quel que soit celui qui
-    clique. D'où le droit : lui, et ceux avec qui IL l'a partagé en écriture
-    (`_acces_agent.lancables`). Celui qui a cliqué reste écrit sur le travail
-    (`db.CHAMP_LANCE_PAR`, servi `launched_by`).
+    clique. Lance qui modifie l'agent (`_acces_agent.lancable`). Celui qui a cliqué reste
+    écrit sur le travail (`db.CHAMP_LANCE_PAR`, servi `launched_by`).
 
     Deux appels gardent l'identité de l'APPELANT, et le droit de modifier l'agent qu'ils
     demandaient déjà — ils ne sont pas un lancement à la main :
@@ -1703,20 +1702,17 @@ def _porteur_du_run(ctx: ResolvedCtx, t: Optional[dict], *,
         () if au_nom_de_l_appelant or enchaine else ("viewer",)))
     if au_nom_de_l_appelant:
         return ctx, None
-    if t.get("hook_auth") == runner_hook.SLACK and niveau != "owner":
+    if not _acces_agent.lancable(t, niveau):
         raise AuthzDenied(
             403, "trigger_run_forbidden",
             "cet agent répond dans le Slack de l'org : seul son propriétaire le lance ou "
-            "le relance à la main. Les membres lui écrivent dans Slack.")
+            "le relance à la main. Les membres lui écrivent dans Slack."
+            if niveau in _acces_agent.ECRIRE else
+            f"tu as accès à cet agent en {niveau} : le lancer est réservé à son "
+            "propriétaire, aux personnes avec qui il est partagé en écriture, et aux "
+            "admins de l'org.")
     if enchaine:
         return ctx, None
-    if not _lancable(ctx, t, niveau):
-        raise AuthzDenied(
-            403, "trigger_run_forbidden",
-            "lancer cet agent le fait agir avec les comptes de son propriétaire : c'est "
-            "réservé à son propriétaire, aux personnes avec qui IL l'a partagé en "
-            "écriture, et aux admins de l'org. Demande-lui de te le partager en éditeur "
-            "(`op=share`) ; un partage posé par quelqu'un d'autre ne suffit pas.")
     return dataclasses.replace(ctx, sub=t["sub"]), ctx.sub
 
 
@@ -2185,10 +2181,8 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         niveaux = _acces_agent.niveaux(ctx.sub, ctx.org_id, lus)
         vus = [t for t in lus if niveaux[int(t["id"])]]
         pretes = _acces_agent.forfaits_pretes(ctx.sub, vus)
-        lancables = _acces_agent.lancables(ctx.sub, vus, niveaux)
         return {"triggers": [_acces_agent.avec_acces(
                                  t, niveaux[int(t["id"])],
-                                 lancable=int(t["id"]) in lancables,
                                  ferme=_acces_agent.forfait_ferme(ctx.sub, t, pretes))
                              for t in _acces_agent.avec_visibilites(
                                  ctx.org_id, _servis_en_liste(ctx.org_id, vus))],
@@ -2206,7 +2200,6 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         return {"trigger": _acces_agent.avec_acces(
                     _acces_agent.avec_visibilites(
                         ctx.org_id, [_avec_hook(ctx.org_id, _avec_pertes(ctx.org_id, t))])[0], n,
-                    lancable=_lancable(ctx, t, n),
                     ferme=_acces_agent.forfait_ferme(ctx.sub, t)),
                 "runner": _modele.etat_servi(db.runner_arme(ctx.org_id), ctx.org_id, ctx.sub)}
 
@@ -2836,8 +2829,7 @@ def _apres_le_don(ctx: ResolvedCtx, t: dict, *, garder: bool, pret_avant: bool) 
     niveau = _acces_agent.niveau(ctx.sub, ctx.org_id, lu)
     servi = _acces_agent.avec_acces(
         _acces_agent.avec_visibilites(ctx.org_id, [_avec_hook(ctx.org_id, lu)])[0],
-        niveau, lancable=_lancable(ctx, lu, niveau),
-        ferme=_acces_agent.forfait_ferme(ctx.sub, lu))
+        niveau, ferme=_acces_agent.forfait_ferme(ctx.sub, lu))
     personnel = lu.get("model") in runner_models.MODELES_PERSONNELS
     pool = personnel and int(lu["id"]) in db.servis_par_le_pool([int(lu["id"])])
     if not personnel:
@@ -2913,8 +2905,7 @@ def _preter(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
                           "n'a été prêté ni repris. Relis-le, puis recommence.")
     logger.info("agent %s (org %s) : %s par %s (modèle %s)", t["id"], ctx.org_id,
                 inp.op, ctx.sub, modele)
-    return {"trigger": _avec_hook(ctx.org_id, _acces_agent.avec_acces(
-        ecrit, "owner", lancable=True))}
+    return {"trigger": _avec_hook(ctx.org_id, _acces_agent.avec_acces(ecrit, "owner"))}
 
 
 # ── L'AUTHENTIFICATION d'un webhook — REST seulement ──────────────────────────
@@ -3370,10 +3361,6 @@ async def _ajouter_tool_warnings(ctx: ResolvedCtx, rep: dict) -> dict:
     return rep
 
 
-def _lancable(ctx: ResolvedCtx, t: dict, niveau: Optional[str]) -> bool:
-    return bool(_acces_agent.lancables(ctx.sub, [t], {int(t["id"]): niveau}))
-
-
 def _avec_mon_acces(ctx: ResolvedCtx, rep: dict) -> dict:
     """Pose `my_access`/`can_edit`/`can_run`/`can_share` sur LE déclencheur d'une réponse qui ne
     l'a pas déjà (create, update, rotations, reprise…) — une règle, un endroit."""
@@ -3381,8 +3368,7 @@ def _avec_mon_acces(ctx: ResolvedCtx, rep: dict) -> dict:
     if t and "my_access" not in t:
         niveau = _acces_agent.niveau(ctx.sub, ctx.org_id, t)
         rep["trigger"] = _acces_agent.avec_acces(
-            t, niveau, lancable=_lancable(ctx, t, niveau),
-            ferme=_acces_agent.forfait_ferme(ctx.sub, t))
+            t, niveau, ferme=_acces_agent.forfait_ferme(ctx.sub, t))
     return rep
 
 
@@ -3691,9 +3677,8 @@ CAPABILITIES += [
                           "lecture), ou de le supprimer/partager (propriétaire et admins)"),
             DeclaredError(403, "trigger_run_forbidden",
                           "`run_now`/`rerun` d'un agent visible que l'appelant ne peut pas "
-                          "lancer : le run agit avec les comptes du propriétaire, il faut "
-                          "qu'IL le lui ait partagé en écriture ; l'agent Slack de l'org, "
-                          "par son propriétaire seul (`can_run` le dit)"),
+                          "lancer : partagé en lecture seule, ou l'agent Slack de l'org, "
+                          "que son propriétaire seul lance (`can_run` le dit)"),
             DeclaredError(404, "share_not_org_member",
                           "`share` vers quelqu'un qui n'est pas membre de l'org de l'agent"),
             DeclaredError(400, "share_target_required",
@@ -3746,7 +3731,7 @@ CAPABILITIES += [
             "ONE run now, without waiting for the clock — same payload as a scheduled "
             "occurrence, stamped with the current time; works on a paused agent; the run "
             "acts as the agent's OWNER, with their accounts, whoever starts it: only the "
-            "owner, org admins and people the OWNER shared it with as editor may "
+            "owner, org admins and people it is shared with as editor may "
             "(the org's Slack agent: its owner alone) "
             "(`can_run`, else `trigger_run_forbidden`); filed under the agent's own "
             "history with who started it; returns `job` {id, status, due_at} — the call does "

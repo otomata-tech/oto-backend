@@ -2779,8 +2779,28 @@ pool. La reprise ne RELÂCHE pas la règle, elle change le propriétaire — l'a
 **Le propriétaire DONNE son agent : `oto_trigger op=give` (04/10/2026).** Le pendant de la
 reprise pour un propriétaire présent — y compris vers un autre compte de la même
 personne. Même transfert (`_transferer`, `db.reprendre_trigger`) : le destinataire devient
-`runner_triggers.sub`, les travaux en attente le suivent, rendu `{trigger,
-previous_owner, jobs_moved}`.
+`runner_triggers.sub`, rendu `{trigger, previous_owner, jobs_moved}`.
+
+- **L'agent arrive ÉTEINT (22/12/2026)**, quel que soit son coup d'envoi (horloge,
+  webhook, événement) : il agit désormais avec les comptes du destinataire, c'est donc à
+  lui de l'allumer (`op=update enabled=true`). Pas d'étape d'acceptation. L'extinction est
+  dans la transaction du transfert (`eteindre=True`), et la file suit la règle d'une mise
+  en pause (`db._regler_la_file_a_l_extinction`, la même pour les deux gestes) :
+  - agent programmé : les occurrences en attente PÉRIMENT (`expired`, raison « agent
+    donné à un autre membre… »), sous l'identité qui les attendait ; `jobs_moved: 0` ;
+  - webhook : les événements en attente sont RETENUS (`held`) et passent au destinataire
+    (`jobs_moved` = leur nombre) ; ils partent quand il allume, ou il vide la file avant
+    (`op=clear_queue`). Un travail retenu qui portait une autre identité que celle du
+    donneur (un membre reconnu dans Slack) la garde. Une livraison reçue entre-temps
+    reçoit `409 trigger_paused`, comme pour tout agent en pause ;
+  - un travail déjà pris finit sous l'identité qui l'a pris.
+- **Aucune garde d'abonnement au don** : l'agent étant éteint, rien ne part sur le forfait
+  du destinataire. Elle se juge quand il l'allume (`exiger_a_la_pose`). La reprise
+  (`take_over`) garde la sienne : celui qui reprend agit, et son agent reste allumé.
+- **Le destinataire est prévenu par e-mail** (`runner_don_prevenu`, gabarit
+  `send_resource_transferred_email`) : qui lui donne quoi, que l'agent est éteint, combien
+  d'événements partiront à l'allumage, et le lien de la page de l'agent (la racine du
+  produit quand il ne déclare pas cette page). Best-effort : `notified` dans la réponse.
 
 - **Le propriétaire seul**, sinon `403 trigger_owner_required` — un éditeur modifie
   l'agent, un admin le gouverne, ni l'un ni l'autre ne dispose de sa propriété (l'admin
@@ -2811,13 +2831,10 @@ previous_owner, jobs_moved}`.
   (une transaction avec ses travaux), puis le partage gardé à l'ancien — un échec entre
   les deux laisse l'agent plus fermé que voulu, jamais plus ouvert.
 - **Rendu** : `{trigger, previous_owner, jobs_moved, kept_previous_owner,
-  lend_ended, handover_note}` — `lend_ended` = le prêt collectif de l'ancien, en
+  lend_ended, handover_note, notified}` — `lend_ended` = le prêt collectif de l'ancien, en
   vigueur, éteint par le don ; `trigger` est servi du point de vue du donneur (`can_edit`
-  dit s'il garde la main) ; `handover_note` dit en une phrase qui peut encore le modifier.
-- **Un agent ALLUMÉ sur un abonnement** : comme la reprise, la garde de pose se juge sur
-  le DESTINATAIRE. Refusée, rien n'est écrit — l'agent reste au donneur, sur son
-  forfait ; il l'éteint, le donne, et le destinataire le rallume sur le sien (ou sur le
-  pool). Éteint, il se donne librement. Il ne sort jamais du forfait en silence.
+  dit s'il garde la main) ; `handover_note` dit que l'agent est éteint, et qui peut encore
+  le modifier.
 
 **Un forfait est PERSONNEL.** Trois refus, tous avant l'écriture :
 `subscription_not_connected` (poser sans connexion = un agent programmé qui ne tourne

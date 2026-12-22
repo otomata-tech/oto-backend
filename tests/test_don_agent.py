@@ -8,10 +8,9 @@ geste. Ce que ces bancs tiennent :
    d'org non plus ; qui ne voit pas l'agent ne sait pas qu'il existe (`404`) ;
 2. le destinataire est UNE personne, membre RÉEL de l'org (`org_members`) — pas
    `everyone`, pas un super admin hors de l'org (`404 give_not_org_member`) ;
-3. le transfert est celui de la reprise : le destinataire devient le propriétaire,
-   les travaux en attente le suivent, le retour dit qui possédait l'agent ;
-4. un agent ALLUMÉ sur un abonnement passe la garde de pose jugée sur le
-   DESTINATAIRE — refusée, rien n'est écrit ; éteint, il se donne librement ;
+3. le transfert est celui de la reprise, mais l'agent arrive ÉTEINT (22/12/2026) : le
+   destinataire devient le propriétaire, le retour dit qui possédait l'agent ;
+4. aucune garde d'abonnement au don : elle se juge quand le destinataire l'allume ;
 5. se donner son propre agent ne fait rien ;
 6. après le don : l'ancien propriétaire reste éditeur NOMMÉ (`keep_previous_owner`,
    défaut true ; `false` ne laisse rien), partage MARQUÉ (`MARQUE_GARDE_AU_DON`) ; le
@@ -19,8 +18,7 @@ geste. Ce que ces bancs tiennent :
    `keep_previous_owner` hors de `give` est refusé ;
 7. une personne seule donne : sous un jeton de délégation, `give_human_only`.
 
-Le transfert en base (déclencheur + travaux en attente, une transaction) est celui
-de `take_over` : `test_reprise_agent_db.py`.
+Le transfert en base, la file et l'e-mail : `test_don_agent_eteint_db.py`.
 """
 from __future__ import annotations
 
@@ -51,7 +49,7 @@ def monde(monkeypatch):
             "adresses": {"collegue@exemple.test": [_COLLEGUE],
                          "super@exemple.test": [_SUPER_ADMIN_DEHORS]},
             "agent": _agent(), "transferts": [], "gardes": [], "partages": [],
-            "prets": []}
+            "prets": [], "prevenus": []}
 
     monkeypatch.setattr(RT.org_store, "get_org_role",
                         lambda org_id, sub: "org_member"
@@ -65,10 +63,11 @@ def monde(monkeypatch):
                         if etat["agent"] and tid == etat["agent"]["id"] and oid == _ORG
                         else None)
 
-    def _transferer(tid, oid, sub):
+    def _transferer(tid, oid, sub, *, eteindre):
         etat["transferts"].append((tid, oid, sub))
         ancien = etat["agent"]["sub"]
-        etat["agent"] = {**etat["agent"], "sub": sub}
+        etat["agent"] = {**etat["agent"], "sub": sub,
+                         "enabled": etat["agent"]["enabled"] and not eteindre}
         return dict(etat["agent"]), ancien, 2
 
     monkeypatch.setattr(RT.db, "reprendre_trigger", _transferer)
@@ -92,6 +91,9 @@ def monde(monkeypatch):
     monkeypatch.setattr(RT.db, "servis_par_le_pool", lambda ids: set())
     monkeypatch.setattr(RT._acces_agent, "avec_visibilites", lambda org_id, agents: agents)
     monkeypatch.setattr(RT._acces_agent, "forfait_ferme", lambda sub, agent: False)
+    monkeypatch.setattr(RT.runner_don_prevenu, "prevenir",
+                        lambda donneur, agent, *, retenus:
+                        etat["prevenus"].append((donneur, agent["sub"], retenus)) or True)
     return etat
 
 
@@ -114,6 +116,13 @@ def test_le_destinataire_DEVIENT_le_proprietaire_et_le_retour_le_dit(monde):
     assert rep["trigger"]["sub"] == _COLLEGUE
     assert rep["previous_owner"] == _PROPRIETAIRE
     assert rep["jobs_moved"] == 2
+    assert monde["prevenus"] == [(_PROPRIETAIRE, _COLLEGUE, 2)] and rep["notified"] is True
+
+
+def test_l_agent_arrive_ETEINT_et_le_retour_le_dit(monde):
+    rep = _donner()
+    assert rep["trigger"]["enabled"] is False
+    assert rep["handover_note"].startswith("It is switched off")
 
 
 def test_le_destinataire_se_designe_aussi_par_son_adresse(monde):
@@ -171,24 +180,11 @@ def test_se_donner_SON_agent_ne_fait_rien(monde):
     assert rep["previous_owner"] == _PROPRIETAIRE and rep["jobs_moved"] == 0
 
 
-def test_un_agent_ALLUME_sur_un_abonnement_passe_la_garde_du_DESTINATAIRE(monde):
-    monde["agent"] = _agent(model="sub:sonnet")
-    _donner()
-    assert monde["gardes"] == [(_COLLEGUE, None, "claude_subscription", _ORG)]
-
-
-def test_la_garde_refusee_n_ecrit_RIEN(monde):
-    """L'agent reste à son propriétaire, sur son forfait : il l'éteint, le donne,
-    et le destinataire le rallume sur le sien."""
-    monde["agent"] = _agent(model="sub:sonnet")
-    monde["refus"] = "subscription_not_connected"
-    e = _refus()
-    assert e.code == "subscription_not_connected"
-    assert monde["transferts"] == []
-
-
-def test_un_agent_ETEINT_sur_un_abonnement_se_donne_librement(monde):
-    monde["agent"] = _agent(model="sub:sonnet", enabled=False)
+@pytest.mark.parametrize("allume", [True, False])
+def test_un_agent_sur_un_abonnement_se_donne_sans_garde(monde, allume):
+    """Il arrive éteint : rien ne part sur le forfait du destinataire, connecté ou non.
+    La garde de pose se juge quand IL l'allume."""
+    monde["agent"] = _agent(model="sub:sonnet", enabled=allume)
     monde["refus"] = "subscription_not_connected"
     _donner()
     assert monde["gardes"] == []
@@ -255,6 +251,7 @@ def test_la_reprise_ne_fait_ni_l_un_ni_l_autre(monde, monkeypatch):
                             RT.TriggerInput(op="take_over", trigger_id=1))
     assert monde["partages"] == [] and monde["prets"] == []
     assert rep.get("kept_previous_owner") is None
+    assert rep["trigger"]["enabled"] is True and monde["prevenus"] == []
 
 
 def test_keep_previous_owner_hors_de_give_est_refuse(monde):

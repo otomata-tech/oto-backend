@@ -75,6 +75,26 @@ def test_resource_transferred_email_en(monkeypatch):
     assert "propriétaire" not in sent["html"]
 
 
+def test_un_agent_recu_dit_qu_il_reste_a_allumer_dans_les_deux_langues(monkeypatch):
+    """`a_allumer` (`runner_don_prevenu`) : l'agent arrive éteint, et les événements
+    retenus partiront à l'allumage. Sans lui, l'email ne change pas."""
+    sent = _captured(monkeypatch)
+
+    def envoyer(**kw):
+        email.send_resource_transferred_email(
+            "a@b.c", type_label="agent", name="Veille", app_url="https://app/agents/7",
+            sharer="Bob", brand="oto", **kw)
+        return sent["html"]
+
+    fr = envoyer(a_allumer=True, retenus=2)
+    assert "il est éteint" in fr and "2 événements reçus sont en attente" in fr
+    assert "https://app/agents/7" in fr
+    en = envoyer(a_allumer=True, retenus=1, locale="en")
+    assert "it is switched off" in en and "1 received event is on hold" in en
+    assert "en attente" not in envoyer(a_allumer=True)
+    assert "éteint" not in envoyer()
+
+
 # ── send_signal_digest_email ─────────────────────────────────────────────────
 
 def test_signal_digest_email_en(monkeypatch):

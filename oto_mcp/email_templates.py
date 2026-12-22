@@ -204,14 +204,42 @@ def send_resource_shared_email(to: str, *, type_label: str, name: str | None,
         mention=_charte.mention_transactionnelle(m, locale), locale=locale))
 
 
+def _agent_a_allumer(retenus: int, locale: str | None) -> str:
+    """Le paragraphe propre à un agent reçu : il est éteint, il agira avec les comptes de
+    son nouveau propriétaire, et c'est sur sa page qu'on l'allume."""
+    if locale == "en":
+        texte = ("it is switched off: nothing runs until you switch it on, from its page. "
+                 "it will then act with your connected accounts.")
+        if retenus:
+            texte += (f" {retenus} received event{'s' if retenus > 1 else ''} "
+                      f"{'are' if retenus > 1 else 'is'} on hold and will run when you "
+                      "switch it on; clear its queue first if you do not want that.")
+    else:
+        texte = ("il est éteint : rien ne tourne tant que vous ne l'avez pas allumé, depuis "
+                 "sa page. il agira alors avec vos comptes connectés.")
+        if retenus:
+            pluriel = retenus > 1
+            texte += (f" {retenus} événement{'s' if pluriel else ''} "
+                      f"reçu{'s' if pluriel else ''} "
+                      f"{'sont' if pluriel else 'est'} en attente et "
+                      f"{'partiront' if pluriel else 'partira'} à l'allumage ; "
+                      "videz d'abord sa file si vous ne le voulez pas.")
+    return f'<p style="{_charte.PARA}">{_email._esc(texte)}</p>'
+
+
 def send_resource_transferred_email(to: str, *, type_label: str, name: str | None,
                                     app_url: str, sharer: str | None = None,
                                     brand: str | None = None,
-                                    locale: str | None = None) -> bool:
+                                    locale: str | None = None,
+                                    a_allumer: bool = False, retenus: int = 0) -> bool:
     """Email à un utilisateur à qui on vient de TRANSFÉRER la propriété d'une
     ressource (ADR 0030). Best-effort. `type_label` déjà dans la langue de
     `locale`, cf. `send_resource_shared_email`. Voix funnel dans les deux
-    langues : vouvoiement/« you » + minuscules."""
+    langues : vouvoiement/« you » + minuscules.
+
+    `a_allumer` = un agent, qui arrive ÉTEINT (`runner_don_prevenu`) : l'email dit que
+    rien ne tourne avant que son nouveau propriétaire l'allume, et `retenus` combien
+    d'événements reçus partiront alors."""
     m = _charte.marque(brand)
     locale = locale or m.langue or None
     if locale == "en":
@@ -223,6 +251,7 @@ def send_resource_transferred_email(to: str, *, type_label: str, name: str | Non
         contenu = (f'<p style="{_charte.PARA}">{who} ownership of '
                    f'<strong>{_email._esc(titre)}</strong> on {_email._esc(m.nom)} to '
                    f'you — you are now the owner.</p>'
+                   + (_agent_a_allumer(retenus, locale) if a_allumer else "")
                    + _email._bouton(app_url, f"open in {m.nom}", brand))
     else:
         titre = f"{type_label} « {name} »" if name else f"un {type_label}"
@@ -233,6 +262,7 @@ def send_resource_transferred_email(to: str, *, type_label: str, name: str | Non
         contenu = (f'<p style="{_charte.PARA}">{who} la propriété de '
                    f'<strong>{_email._esc(titre)}</strong> sur {_email._esc(m.nom)} — '
                    f'vous en êtes désormais propriétaire.</p>'
+                   + (_agent_a_allumer(retenus, locale) if a_allumer else "")
                    + _email._bouton(app_url, f"ouvrir dans {m.nom}", brand))
     return _envoyer(m, to, subject, _charte.page(
         m, contenu, preheader=apercu,

@@ -67,7 +67,7 @@ def test_une_retouche_vide_ne_date_rien(agent):
 
 def test_le_transfert_date_l_agent(agent):
     rt, t = agent
-    rt.reprendre_trigger(t["id"], ORG, "john")
+    rt.reprendre_trigger(t["id"], ORG, "john", eteindre=False)
     assert _relire(rt, t["id"])
 
 

@@ -3320,8 +3320,8 @@ escalade.* La lentille `agents_en_echec` rendait la panne lisible ; rien ne l'an
   montrer, rien ne lui part.
 - **Couper ces courriels** : une personne peut ne plus recevoir les alertes de ses agents
   par courriel — l'agent bloqué ET la clé en panne (`alertes-credential`). Préférence de
-  la PERSONNE, toutes ses orgs : table `agent_alert_email_optouts`, posée et levée dans
-  ses réglages (`GET|PUT /api/me/agent-alert-emails`, capacité `me.agent_alert_emails`),
+  la PERSONNE, toutes ses orgs : table `agent_alert_email_optouts`, posée et levée sur
+  la page « préférences » de son compte (`GET|PUT /api/me/agent-alert-emails`, capacité `me.agent_alert_emails`),
   ou posée sans session par le lien signé du pied de chaque alerte (`/o/a/<token>`,
   `typ` à lui). Écartée par `alerte_agents_bloques.sans_refus`, ouvert sur erreur (une
   lecture ratée écrit à tout le monde). ⚠️ Si TOUS les destinataires d'une org ont

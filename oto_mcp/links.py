@@ -256,6 +256,13 @@ def table_lit_sa_vue(sub: Optional[str]) -> bool:
             and instance_paths().get("table") == DEFAULT_PATHS["table"])
 
 
+def a_l_ecran_des_alertes(sub: Optional[str]) -> bool:
+    """Le produit de ce compte a-t-il l'écran qui réactive les alertes d'agents par
+    courriel (page « préférences » du compte) ? Seul notre tableau de bord est connu
+    pour l'avoir : le front d'un tenant ne le déclare nulle part."""
+    return _tenant_of(sub) is None
+
+
 def _chemin_pour(kind: str, sub: Optional[str]) -> Optional[str]:
     entry = _tenant_of(sub)
     if entry is None:

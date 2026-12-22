@@ -398,7 +398,25 @@ def test_un_GET_alertes_n_ecrit_rien_et_un_POST_desinscrit(base_alertes):
     assert _alertes("GET", jeton).status_code == 200 and base_alertes == []
     rep = _alertes("POST", jeton)
     assert rep.status_code == 200 and base_alertes == [(SUB, "link")]
-    assert "Réglages personnels".encode() in rep.body
+    assert "page « préférences »".encode() in rep.body
+    assert "« alertes de tes agents par email »".encode() in rep.body
+
+
+def test_les_pages_alertes_nomment_l_ecran_en_anglais():
+    for page in (O.page_demande("en", kind="alertes", ecran=True),
+                 O.page_confirmation("en", kind="alertes", ecran=True)):
+        assert '"preferences" page' in page
+        assert '"your agents\' alerts by email"' in page
+
+
+@pytest.mark.parametrize("methode", ["GET", "POST"])
+def test_un_compte_de_tenant_ne_se_voit_annoncer_aucun_ecran(base_alertes, monkeypatch,
+                                                             methode):
+    from oto_mcp import links
+    monkeypatch.setattr(links, "_tenant_of", lambda sub: object())
+    rep = _alertes(methode, O.lien_alertes(SUB).rsplit("/", 1)[1])
+    assert rep.status_code == 200
+    assert "préférences".encode() not in rep.body and b"{reactiver}" not in rep.body
 
 
 def test_le_jeton_d_alertes_n_est_jamais_celui_d_un_autre_canal(base_alertes):

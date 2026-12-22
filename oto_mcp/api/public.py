@@ -377,17 +377,18 @@ def _desinscription(request: Request, *, sub: str | None, ecrire, kind: str) -> 
     dans son lien), sinon la préférence DÉCLARÉE du compte ; compte inconnu ⇒ FR, et le
     refus se pose quand même — il ne dépend pas de l'existence d'une fiche.
     """
-    from .. import outreach_optout
+    from .. import links, outreach_optout
     if not sub:
         return HTMLResponse(outreach_optout.page_refus(kind), status_code=400,
                             headers=_ENTETES_DESINSCRIPTION)
     lang = request.query_params.get("lang")
     locale = lang if lang in ("fr", "en") else (db.get_user(sub) or {}).get("locale")
+    ecran = links.a_l_ecran_des_alertes(sub)
     if request.method != "POST":
-        return HTMLResponse(outreach_optout.page_demande(locale, kind=kind),
+        return HTMLResponse(outreach_optout.page_demande(locale, kind=kind, ecran=ecran),
                             headers=_ENTETES_DESINSCRIPTION)
     ecrire(sub)
-    return HTMLResponse(outreach_optout.page_confirmation(locale, kind=kind),
+    return HTMLResponse(outreach_optout.page_confirmation(locale, kind=kind, ecran=ecran),
                         headers=_ENTETES_DESINSCRIPTION)
 
 
@@ -486,8 +487,8 @@ def agent_alerts_unsubscribe(request: Request) -> Response:
     """Désinscription des ALERTES D'AGENTS par courriel (agent bloqué, clé en panne) —
     route `/o/a/<token>`, **sans auth**. Même régime que `readers_digest_unsubscribe`
     (`_desinscription` : GET demande, POST désinscrit) ; jeton (`typ`) et table
-    (`agent_alert_email_optouts`) à lui. Se lève depuis les réglages personnels
-    (`PUT /api/me/agent-alert-emails`)."""
+    (`agent_alert_email_optouts`) à lui. Se lève depuis la page « préférences »
+    du compte (`PUT /api/me/agent-alert-emails`)."""
     from .. import outreach_optout
     from ..db import refus_alertes_agents
     return _desinscription(

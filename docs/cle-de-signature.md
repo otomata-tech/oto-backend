@@ -51,9 +51,10 @@ valeur d'AVANT la rotation.
   sans bruit, et la personne raterait ses alertes — pire qu'un vieux lien de
   désinscription qui ne marche plus. Après une rotation, l'ancien lien d'une alerte rend
   « lien invalide », et la page dit comment couper ces alertes autrement : répondre à
-  l'une d'elles. L'alerte suivante porte un lien valide. ⚠️ **Il n'existe pas encore
-  d'écran de réglage des alertes** dans l'application : seulement la route
-  `PUT /api/me/agent-alert-emails`, sans interface. La page ne promet donc pas d'écran.
+  l'une d'elles. L'alerte suivante porte un lien valide. Le tableau de bord de la plateforme
+  a un écran de réglage (page « préférences », route `PUT /api/me/agent-alert-emails`), pas
+  forcément le front d'un tenant ; un jeton refusé ne désignant aucun compte, la page de
+  refus n'annonce pas d'écran.
 - **Absente ou vide** : rien ne change.
 - **Égale à la clé courante, faite d'espaces, ou de moins de 32 caractères** : le démarrage
   refuse (`cle_de_signature.verifier_reglages`, dans `server.main`), et la vérification
@@ -107,8 +108,8 @@ valeur d'AVANT la rotation.
   lanceur refuse de démarrer (ci-dessous, Retour arrière). On ne tourne la clé qu'une fois
   les deux couleurs du rôle montées sur une version qui la porte.
 - **Un écran de réglage des alertes d'agents**, pour que la personne dont l'ancien lien
-  d'alerte est refusé puisse les couper elle-même. Il manque aujourd'hui (seulement la
-  route `PUT /api/me/agent-alert-emails`) : la page de refus renvoie, en attendant, à une
+  d'alerte est refusé puisse les couper elle-même. Le tableau de bord de la plateforme l'a
+  (page « préférences ») ; pour un produit qui ne l'a pas, la page de refus renvoie à une
   réponse par e-mail.
 
 ### Préproduction et production

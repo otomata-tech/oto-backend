@@ -549,7 +549,7 @@ Il se joue sous le lanceur de l'instance, avec la clé d'API de `Decrypt`
   primaire de chaque ligne) et sort en `1`. **Avec `--apply`**, la première arrête tout,
   avec un refus qui la nomme ; le lot en cours n'a rien écrit, les lots validés le restent.
 - **Les sessions en cache devenues illisibles** (`meta.<nom>_enc`, un satellite scellé qui
-  ne s'authentifie plus) sont retirées sous la même condition (`meta - '<nom>_enc'`) et
+  ne s'authentifie plus, ou qui n'est pas une enveloppe) sont retirées sous la même condition (`meta - '<nom>_enc'`) et
   comptées à part : c'est un cache, la personne se reconnecte. Ni pour une clé absente du
   trousseau, ni pour une autre colonne : celles-là restent des refus. Une ligne qui change
   d'identité (renommage du compte, fusion de comptes, passage au scope membre) rescelle ses
@@ -571,7 +571,10 @@ Il se joue sous le lanceur de l'instance, avec la clé d'API de `Decrypt`
   propriétaire, puis la ligne retirée ou reposée ; sur un jeton (`docs`, `process_shares`,
   `runner_triggers`) : le régénérer par son écran, ce qui réécrit la valeur sous la clé
   d'écriture ; sur `transcription_jobs.api_key_enc` : l'effacer (`NULL`) une fois la tâche
-  close. Le rechiffrement ne se poursuit qu'une fois la liste vide.
+  close. Une session en cache (`meta.<nom>_enc`) illisible ou qui n'est pas une enveloppe
+  n'apparaît jamais dans la liste : la commande la retire, la personne se reconnecte ; sous
+  une clé absente du trousseau, elle reste un refus (`CleInconnue`, ci-dessus). Le
+  rechiffrement ne se poursuit qu'une fois la liste vide.
 - **Retour arrière** : relancée sous l'écriture `01`, trousseau gardé, la même commande
   ramène tout sous `0x01`.
 

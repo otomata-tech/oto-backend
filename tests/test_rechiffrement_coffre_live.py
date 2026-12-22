@@ -320,13 +320,16 @@ def test_sans_aucune_cle_la_commande_refuse(live, monkeypatch, capsys):
 
 
 def _une_session_en_cache(etat: str):
-    """Une ligne `connector_credentials` dont la session en cache est sous 0x01 :
-    `perimee` (scellée pour une autre identité), `inconnue` (key_ref absent)."""
+    """Une ligne `connector_credentials` dont la session en cache ne s'ouvre pas :
+    `perimee` (scellée pour une autre identité, sous 0x01), `pas_enveloppe` (pas du
+    base64), `vide`, `inconnue` (key_ref absent du trousseau)."""
     from oto_mcp import credentials_store as cs, crypto
     ligne = ("user", f"cache-{etat}", "c_quatre", "")
-    jar = (crypto.encrypt("JAR", cs.aad_satellite("user", "autrefois", "c_quatre", "",
-                                                  "session_jar"))
-           if etat == "perimee" else base64.b64encode(b"\x03" + bytes(40)).decode())
+    jar = {"perimee": lambda: crypto.encrypt("JAR", cs.aad_satellite(
+               "user", "autrefois", "c_quatre", "", "session_jar")),
+           "pas_enveloppe": lambda: "!pas une enveloppe",
+           "vide": lambda: "",
+           "inconnue": lambda: base64.b64encode(b"\x03" + bytes(40)).decode()}[etat]()
     with _conn() as c:
         c.execute("INSERT INTO connector_credentials (entity_type, entity_id, connector, "
                   "account, secret_enc, meta) VALUES (%s, %s, %s, %s, %s, %s)",
@@ -342,17 +345,20 @@ def _meta(ligne) -> dict:
                          ligne).fetchone()["meta"]
 
 
+@pytest.mark.parametrize("etat", ["perimee", "pas_enveloppe", "vide"])
 def test_une_session_en_cache_illisible_est_retiree_et_comptee_a_part(coffre, trousseau,
-                                                                      capsys):
-    ligne = _une_session_en_cache("perimee")
+                                                                      capsys, etat):
+    ligne = _une_session_en_cache(etat)
     trousseau("02")
     assert _commande() == 3
     assert "sessions en cache illisibles à retirer 1" in capsys.readouterr().out
     assert "session_jar_enc" in _meta(ligne), "à blanc, rien n'est retiré"
     assert _commande("--apply") == 0
     sortie = capsys.readouterr().out
-    assert "connector_credentials.meta.session_jar_enc : avant 0x01=2 ; à rechiffrer 1 ; " \
-           "sessions en cache illisibles à retirer 1 ; rechiffrées 1 ; retirées 1" in sortie
+    assert "à rechiffrer 1 ; sessions en cache illisibles à retirer 1 ; rechiffrées 1 ; " \
+           "retirées 1" in sortie
+    assert "valeurs illisibles" not in sortie
+    assert "!pas une enveloppe" not in sortie
     assert _meta(ligne) == {"autre": "garde"}
     assert {r for r, _ in _lus().values()} == {"0x02"}
 

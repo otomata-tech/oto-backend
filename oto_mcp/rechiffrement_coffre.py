@@ -31,7 +31,8 @@ Trois modes :
   condition échoue ; c'est compté à part (`concurrentes`), sans erreur, et rien n'est
   perdu : la valeur de l'autre reste. Une relance reprend ce qui resterait.
 - **Une session en cache devenue illisible** (un satellite scellé de `meta` qui ne
-  s'authentifie plus, `EnveloppeIndechiffrable`) est retirée sous la même condition
+  s'authentifie plus, `EnveloppeIndechiffrable`, ou qui n'est pas une enveloppe) est
+  retirée sous la même condition
   (`meta - '<nom>_enc'`) et comptée à part (`retirees`) : c'est un cache, la personne se
   reconnecte. Jamais pour une clé absente du trousseau (`CleInconnue`), jamais pour une
   autre colonne : celles-là restent des refus.
@@ -101,10 +102,13 @@ def _geste(c: Chiffree, ligne: dict) -> tuple[str, Optional[str]]:
     aad = c.aad(ligne)
     try:
         clair = crypto.decrypt(ligne["valeur"], aad)
-    except crypto.EnveloppeIndechiffrable:
+    except (crypto.EnveloppeIndechiffrable, ValueError) as e:
+        # Un satellite de `meta` qui ne s'authentifie plus, ou qui n'est pas une
+        # enveloppe : un cache perdu, retiré (`credentials_store.satellites_suivent` et
+        # `api_session.read_jar` le traitent de même). Toute autre colonne : un refus.
         if c.cle_meta is not None:
             return _RETIRER, None
-        raise ValeurIllisible(_designation(c, ligne), "EnveloppeIndechiffrable") from None
+        raise ValeurIllisible(_designation(c, ligne), type(e).__name__) from None
     except (RuntimeError, ValueError) as e:
         raise ValeurIllisible(_designation(c, ligne), type(e).__name__) from None
     neuve = crypto.encrypt(clair, aad)

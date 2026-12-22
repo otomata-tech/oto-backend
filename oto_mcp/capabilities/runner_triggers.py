@@ -1683,12 +1683,15 @@ def _porteur_du_run(ctx: ResolvedCtx, t: Optional[dict], *,
                     au_nom_de_l_appelant: bool = False
                     ) -> tuple[ResolvedCtx, Optional[str]]:
     """Sous QUI part un run lancé à la main, et qui l'a lancé : `(contexte du porteur,
-    `lance_par`)`, après avoir jugé le droit de lancer.
+    `lance_par`)`, après avoir jugé le droit de lancer l'agent tel qu'il est aujourd'hui :
+    le niveau d'accès (`_acces_agent.lancable`), puis le forfait (`_exiger_le_forfait`, sur
+    le modèle de l'agent). `run_now` et `rerun` passent tous deux par ici : relancer demande
+    les mêmes droits que lancer, et `can_run` en est la projection.
 
     ⚠️ Le porteur est le PROPRIÉTAIRE de l'agent (22/12/2026), comme à l'heure prévue : le
     même agent donne le même résultat, avec les mêmes comptes, quel que soit celui qui
-    clique. Lance qui modifie l'agent (`_acces_agent.lancable`). Celui qui a cliqué reste
-    écrit sur le travail (`db.CHAMP_LANCE_PAR`, servi `launched_by`).
+    clique. Celui qui a cliqué reste écrit sur le travail (`db.CHAMP_LANCE_PAR`, servi
+    `launched_by`).
 
     Deux appels gardent l'identité de l'APPELANT, et le droit de modifier l'agent qu'ils
     demandaient déjà — ils ne sont pas un lancement à la main :
@@ -1713,15 +1716,16 @@ def _porteur_du_run(ctx: ResolvedCtx, t: Optional[dict], *,
             "admins de l'org.")
     if enchaine:
         return ctx, None
+    _exiger_le_forfait(ctx, t, t.get("model"))
     return dataclasses.replace(ctx, sub=t["sub"]), ctx.sub
 
 
-def _exiger_le_forfait(ctx: ResolvedCtx, porteur: ResolvedCtx, t: dict,
-                       modele: Optional[str]) -> None:
+def _exiger_le_forfait(ctx: ResolvedCtx, t: dict, modele: Optional[str]) -> None:
     """Un run qui consommera l'abonnement personnel du PROPRIÉTAIRE ne se lance que par
     lui, ou par qui il le prête pour cet agent : la règle d'une retouche
-    (`_abonnement.exiger_le_droit_de_modifier`), jugée sur le modèle QUI VA TOURNER."""
-    if porteur.sub == ctx.sub:
+    (`_abonnement.exiger_le_droit_de_modifier`). Jugée sur le modèle de l'agent
+    (`_porteur_du_run`), et pour `rerun` sur celui du run rejoué aussi : c'est lui qui part."""
+    if t["sub"] == ctx.sub:
         return
     prete = _acces_agent.prete(ctx.sub, t)
     _abonnement.exiger_le_droit_de_modifier(
@@ -1745,7 +1749,6 @@ def _lancer_maintenant(ctx: ResolvedCtx, inp: TriggerInput, *,
     porteur, lance_par = _porteur_du_run(ctx, t, au_nom_de_l_appelant=au_nom_de_l_appelant)
     if _declencheur_recette.est_recette(t):
         return _lancer_un_agent_recette(ctx, inp, t, porteur, lance_par)
-    _exiger_le_forfait(ctx, porteur, t, t.get("model"))
     _exiger_lancable(ctx, t, t.get("procedure"), t.get("model"))
     # Un travail de cet agent attend déjà un worker : un second ne partirait pas
     # plus tôt, il doublerait le run. Le prédicat est celui de `clear_queue`.
@@ -1909,7 +1912,8 @@ def _relancer(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     propriétaire a réduite depuis — l'élargissement que `tools_human_only` refuse. Un
     agent hébergé a `run_now`, qui part de la configuration du moment.
 
-    ⚠️ L'identité est le PROPRIÉTAIRE, comme `run_now` (`_porteur_du_run`), et seul un
+    ⚠️ L'identité est le PROPRIÉTAIRE, comme `run_now`, et relancer demande les mêmes
+    droits que lancer l'agent tel qu'il est aujourd'hui (`_porteur_du_run`). En plus, seul un
     run qui tournait DÉJÀ sous lui se relance (`rerun_other_identity`) : rejouer un run,
     c'est rejouer sa consigne avec les mêmes comptes. Un run d'avant un don, d'un membre
     qui a écrit à l'agent Slack ou d'un enchaînement ne se rejoue donc pas. Pas bornée
@@ -1948,7 +1952,7 @@ def _relancer(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         raise AuthzDenied(409, "job_not_finished",
                           f"le run {inp.job_id} n'est pas fini (`{job.get('status')}`) : "
                           "il se relance une fois terminé.")
-    _exiger_le_forfait(ctx, porteur, t, charge_d_origine.get("model"))
+    _exiger_le_forfait(ctx, t, charge_d_origine.get("model"))
     _exiger_lancable(ctx, t, charge_d_origine.get("procedure"),
                      charge_d_origine.get("model"))
     en_vol = db.relances_en_vol(int(inp.job_id), t["id"], ctx.org_id)

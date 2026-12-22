@@ -7,7 +7,8 @@ l'heure prévue — joué sur une vraie base (22/12/2026).
    qui il est partagé en écriture, quel que soit celui qui a posé le partage. Sinon
    `trigger_run_forbidden`, et `can_run` le dit avant le clic.
 3. Un agent sur l'abonnement du propriétaire ne se lance que si celui-ci le prête : la
-   règle d'une retouche, jugée sur le modèle qui va tourner.
+   règle d'une retouche. Relancer demande les mêmes droits que lancer, et le prêt sur le
+   modèle du run rejoué.
 4. Ce qui n'est pas un lancement à la main ne bouge pas : un maillon de chaîne, une app,
    la réparation des agents par la plateforme.
 """
@@ -312,6 +313,27 @@ def test_la_relance_se_juge_sur_le_modele_du_run_rejoue(org):
     assert _refus(org, MEMBRE, op="rerun", trigger_id=tid,
                   job_id=job).code == "subscription_personal_only"
     assert _appel(org, op="rerun", trigger_id=tid, job_id=job)["rerun_of"] == job
+
+
+def test_relancer_demande_les_memes_droits_que_lancer(org):
+    """L'agent est passé sur l'abonnement du propriétaire : qui ne le lance plus ne relance
+    pas non plus un run d'avant, avec le même refus. Prêté, les deux gestes s'ouvrent."""
+    tid = _agent(org)
+    _partager(org, tid, everyone=True)
+    avant = _passe(org, tid, PROPRIO)
+    _lance_et_relance(org, EQUIPIER, tid)
+    _appel(org, op="update", trigger_id=tid, model=ABONNEMENT)
+    gestes = ({"op": "run_now"}, {"op": "rerun", "job_id": avant})
+    for qui in (EQUIPIER, ADMIN):
+        assert _peut_lancer(org, qui, tid) is False
+        refus = [_refus(org, qui, trigger_id=tid, **g) for g in gestes]
+        assert {(e.status, e.code) for e in refus} == {(400, "subscription_personal_only")}
+        assert refus[0].message == refus[1].message
+    _lance_et_relance(org, PROPRIO, tid)
+    _appel(org, op="lend", trigger_id=tid, lent=True)
+    _lance_et_relance(org, EQUIPIER, tid)
+    assert _appel(org, sub=EQUIPIER, op="rerun", trigger_id=tid,
+                  job_id=avant)["rerun_of"] == avant
 
 
 # ── 4. ce qui n'est pas un lancement à la main ───────────────────────────────

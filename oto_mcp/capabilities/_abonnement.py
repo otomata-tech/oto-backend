@@ -213,8 +213,8 @@ def exiger_le_droit_de_modifier(sub: str, agent: dict, famille: Optional[str],
     administre l'org : personne ne doit avoir besoin du propriétaire pour arrêter
     un agent qui dérape (la suppression, elle, ne passe pas par ici).
 
-    LANCER l'agent à la main suit la même règle (`runner_triggers`, `champs` = le modèle
-    qui va tourner) : le run consomme le forfait du propriétaire."""
+    LANCER ou RELANCER l'agent à la main suit la même règle
+    (`runner_triggers._exiger_le_forfait`) : le run consomme le forfait du propriétaire."""
     if not est_abonnement(famille):
         return
     if peut_agir_pour(sub, agent.get("sub"), famille):

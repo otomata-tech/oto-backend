@@ -2050,7 +2050,7 @@ l'enfilage à la main (`runner_jobs.charge_et_modele`). Le run se range sous l'a
 ⚠️ **Il tourne sous le PROPRIÉTAIRE de l'agent, avec ses comptes, comme à l'heure prévue**
 (22/12/2026 ; avant, sous l'appelant) : le même agent donne le même résultat, quel que
 soit celui qui clique. Une seule définition, `runner_triggers._porteur_du_run`, pour
-`run_now` (agent-recette compris) et `rerun`. Trois conséquences :
+`run_now` (agent-recette compris) et `rerun`. Quatre conséquences :
 - **Qui lance** (`_acces_agent.lancable`, servi `can_run`) : ceux qui modifient l'agent —
   le propriétaire, les admins de l'org, et ceux avec qui il est partagé en écriture (par
   leur nom, une équipe ou toute l'org), quel que soit celui qui a posé le partage :
@@ -2060,8 +2060,11 @@ soit celui qui clique. Une seule définition, `runner_triggers._porteur_du_run`,
   compris : les membres, eux, lui écrivent dans Slack.
 - **L'abonnement** consommé est celui du propriétaire : la règle de prêt d'une retouche
   s'applique (`_abonnement.exiger_le_droit_de_modifier`, 400
-  `subscription_personal_only`), jugée sur le modèle qui va tourner — pour `rerun`, celui
-  du run rejoué.
+  `subscription_personal_only`), jugée sur le modèle de l'agent — pour `rerun`, sur celui
+  du run rejoué aussi, puisque c'est lui qui part.
+- **Relancer demande les mêmes droits que lancer** : `rerun` et `run_now` passent par
+  `_porteur_du_run`, qui juge l'agent tel qu'il est aujourd'hui (niveau d'accès et prêt
+  d'abonnement, soit `can_run`), avec les mêmes refus.
 - **Qui a cliqué** reste sur le travail (`_lance_par` dans la charge, écrit par
   `enqueue_job(lance_par=)` seul) et se lit dans l'historique : `launched_by` de
   `runner.jobs` (`list`, `get`), nul pour l'horloge, un webhook, un maillon de chaîne, une

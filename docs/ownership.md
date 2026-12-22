@@ -475,7 +475,9 @@ gardé), modifier, partager à une personne, une équipe ou une org. Banc :
 > `op=unshare` avec la même adresse le retire. **Refusé** (`pending_share_plain_only`) avec
 > `cascade=true`, `credentials="inherit"` ou `clear_expiry=true` : ce sont des gestes sur
 > un compte ou un partage existant, à refaire une fois la personne inscrite. `ttl_days`
-> se garde : l'échéance court depuis l'acceptation. Un `sub` inconnu reste un 404 : il désigne un compte, pas une adresse.
+> se garde : l'échéance court depuis l'acceptation. Accepté par un compte dont le partage de
+> la même APP a échu, il le reprend, avec son rôle d'app et son périmètre : jugé et dit
+> comme par `op=share` (`docs/apps.md` § Rôles d'une app). Un `sub` inconnu reste un 404 : il désigne un compte, pas une adresse.
 
 ## Partager UNE page sans son projet (kind `doc`, signal #1084)
 

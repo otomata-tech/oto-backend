@@ -673,6 +673,7 @@ sources = [
   "oto_mcp/capabilities/apps_garde_fous.py",
   "oto_mcp/capabilities/apps_sections.py",
   "oto_mcp/capabilities/apps_auteur_prevenu.py",
+  "oto_mcp/capabilities/apps_reprise.py",
   "oto_mcp/capabilities/apps_html.py",
   "oto_mcp/capabilities/apps_versions.py",
   "oto_mcp/capabilities/apps_source.py",

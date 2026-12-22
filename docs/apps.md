@@ -108,8 +108,16 @@ avec le partage (retrait) et suit la fusion de comptes comme lui. Un partage ÉC
 donne plus rien ; `op=roles` le liste à part (`expired_grants`, de même forme que
 `grants`, qui ne porte que les vivants). Repris, il garde son rôle et son périmètre de
 lignes (`db.grant_resource`), et la réponse d'`op=share` le dit : `reopened: true`,
-`app_role`, `scope`, absents de tout autre partage. Repris en Utiliser, le standard de
-sécurité se juge sur les périmètres vivants et celui qu'il retrouve. Changer
+`app_role`, `scope`, absents de tout autre partage. Une reprise se juge et se dit de la
+même façon quel que soit le chemin — `op=share`, ou l'acceptation d'un partage en
+attente par un compte dont le partage a échu (`capabilities/apps_reprise.py`). **Jugée** :
+en Utiliser, le standard de sécurité porte sur les périmètres vivants et celui que la
+reprise retrouve ; sous tout autre rôle de partage, un périmètre retrouvé se juge comme
+`op=set_scope` le poserait (sur une app exposée, refusé pour ce qu'il ajoute). **Dite** :
+qui gouverne l'app lit le rôle et le périmètre dans la réponse d'`op=share` et dans
+`op=roles` (`grants`, dès l'acceptation) ; la personne qui accepte reçoit
+`reopened: true`, `app_role` et `scoped_tables`, les tableaux que l'app lui montre et
+dont elle n'a qu'une partie des lignes — ni colonne ni valeur du périmètre. Changer
 le rôle de PARTAGE (Voir → Utiliser) ou l'échéance d'un partage vivant (la poser, la
 repousser, la retirer par `clear_expiry`) garde le rôle d'app. Un rôle ne se pose que
 sur un partage vivant. Nominatif d'abord, puis équipe, puis org ; à type égal, le
@@ -438,7 +446,8 @@ exposées hors standard (`oto-mcp maintenance apps-standard`, lecture seule,
 `docs/commands.md`) : celles-là cessent de s'écrire au premier geste.
 
 **Allumé, cinq gestes de plus** :
-- un partage Utiliser EN ATTENTE d'une app hors standard en ligne n'est pas honoré
+- un partage EN ATTENTE que le standard refuserait à `op=share` (Utiliser d'une app hors
+  standard en ligne, ou reprise d'un périmètre qui l'en sort) n'est pas honoré
   (`partage_en_attente.retenu`) : ni consommé ni accordé, il reste en attente
   (journalisé avec l'identifiant du partage et de l'app) et s'honore une fois l'app
   corrigée. L'invité qui l'accepte reçoit 409 `app_pending_security_fix`, sans détail

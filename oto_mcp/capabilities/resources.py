@@ -564,40 +564,6 @@ def _role_en_place(kind: str, rid: str, principal: tuple[str, str]) -> str:
     return en_place["role"] if en_place else "viewer"
 
 
-def _partage_d_app_echu(inp: ResourceInput, rid: str,
-                        principal: tuple[str, str]) -> Optional[dict]:
-    """Le partage ÉCHU que ce principal tient de l'app : le repartager le REPREND, avec le
-    rôle d'app et le périmètre qu'il porte (`db.grant_resource`). None = rien à reprendre."""
-    if inp.resource_type != "app":
-        return None
-    return next((g for g in db.apps.expired_app_grants(rid)
-                 if (g["principal_type"], str(g["principal_id"])) == principal), None)
-
-
-def _standard_d_app(inp: ResourceInput, rid: str, role: str,
-                    principal: Optional[tuple[str, str]],
-                    repris: Optional[dict] = None) -> None:
-    """Partager une app en Utiliser l'EXPOSE (on écrit par elle sans la modifier) : son
-    manifeste en ligne doit respecter le standard de sécurité des apps
-    (`apps.exiger_le_standard_de_l_app`, `docs/apps.md` § App security standard), sinon
-    400 `app_security_standard`, avant tout partage ou invitation. Voir n'écrit rien
-    par l'app (`app_view_only`) ; Modifier / Gérer réécrit le manifeste, aucun rôle ne
-    le borne ; un partage à qui possède déjà l'app n'expose rien de plus. `repris` = le
-    partage échu que le geste reprend : son périmètre se juge avec ceux en place."""
-    from . import apps
-    if inp.resource_type != "app" or role not in apps.ROLES_QUI_ECRIVENT_PAR_L_APP:
-        return
-    row = db.apps.get(int(rid))
-    if row is None:
-        return
-    if principal is not None and principal == (row.get("owner_type"), str(row.get("owner_id"))):
-        return
-    retrouve = (repris or {}).get("app_scope")
-    apps.exiger_le_standard_de_l_app(
-        row, "op=share", f"would be shared as Use ({role})",
-        scopes=apps.portees(row) + ([retrouve] if retrouve else []))
-
-
 def _creer_en_attente(ctx: ResolvedCtx, inp: ResourceInput, rid: str, kind: str,
                       role: str) -> dict:
     """Partage vers une adresse SANS COMPTE : un partage EN ATTENTE (29/09/2026).
@@ -673,7 +639,10 @@ PENDING_DESCRIPTION = (
     "and NOTHING else — they never join your org. op=share returns `pending: true` and "
     "`pending_note`; sharing again to the same address reuses it (`already_pending`). "
     "op=get lists it in `grants` with `pending: true`; op=unshare with the same `email` "
-    "withdraws it. Refused with cascade=true, credentials='inherit' or clear_expiry=true "
+    "withdraws it. An app share accepted by an account whose earlier share of it had "
+    "expired reopens that one, with its app role and row scope: once accepted, oto_apps "
+    "op=roles shows both in `grants`. "
+    "Refused with cascade=true, credentials='inherit' or clear_expiry=true "
     "(`pending_share_plain_only`): share again once they have an account. To give "
     "someone ONE resource, share it — never invite them into your org, which opens "
     "everything the org owns.")
@@ -977,8 +946,8 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
         # Le partage d'une app se juge (standard de sécurité) puis s'écrit sous le verrou
         # de l'app (`apps_verrou`) : une écriture simultanée du manifeste attend. Le
         # courriel d'un partage en attente part APRÈS, verrou rendu.
-        from . import apps_verrou
-        attente = repris = None
+        from . import apps_reprise, apps_verrou
+        attente = reprise = None
         # Rôle omis (`permission` au défaut : la face MCP ne distingue pas un défaut d'une
         # valeur passée) : retirer l'échéance ne change le rôle d'aucun partage vivant.
         garde_les_roles = (inp.clear_expiry and inp.role is None
@@ -989,14 +958,14 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
             except AuthzDenied as e:
                 if e.code != "unknown_user" or not inp.email or inp.sub:
                     raise
-                _standard_d_app(inp, rid, role, None)
+                apps_reprise.juger(kind, rid, role, None, None)
                 attente = _creer_en_attente(ctx, inp, rid, kind, role)
             if attente is None:
                 if garde_les_roles:
                     role = _role_en_place(kind, rid, (ptype, pid))
                     perm = _PERMISSION_OF_ROLE[role]
-                repris = _partage_d_app_echu(inp, rid, (ptype, str(pid)))
-                _standard_d_app(inp, rid, role, (ptype, str(pid)), repris)
+                reprise = apps_reprise.ranime(kind, rid, (ptype, str(pid)))
+                apps_reprise.juger(kind, rid, role, (ptype, str(pid)), reprise)
                 creds = _share_credentials(ctx.sub, inp, rid)
                 expires_at = ownership.grant(kind, rid, ptype, pid, role=role,
                                              granted_by=ctx.sub, ttl_days=inp.ttl_days,
@@ -1005,12 +974,7 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
             return _share_pending(ctx, inp, rid, role, perm, attente)
         out = {"ok": True, "resource_id": rid, "shared_with": plabel,
                "principal_type": ptype, "role": role, "permission": perm,
-               "expires_at": expires_at}
-        if repris:
-            from .apps import perimetre_servi
-            out.update(reopened=True, app_role=repris["app_role"],
-                       scope=perimetre_servi((db.apps.get(int(rid)) or {}).get("manifest"),
-                                             repris["app_scope"]))
+               "expires_at": expires_at, **apps_reprise.dite_a_qui_partage(rid, reprise)}
         if creds is not None:
             heritage.declarer(int(rid), ptype, pid, creds, ctx.sub)
             out["credentials"] = creds

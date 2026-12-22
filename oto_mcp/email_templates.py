@@ -273,12 +273,14 @@ def send_app_edited_email(to: str, *, name: str | None, editor: str | None,
 
 
 def send_app_share_on_hold_email(to: str, *, name: str | None, invitee: str | None,
-                                 app_url: str, brand: str | None = None,
+                                 app_url: str, reopens: bool = False,
+                                 brand: str | None = None,
                                  locale: str | None = None) -> bool:
-    """Email à l'ÉMETTEUR d'un partage Utiliser d'une app que l'instance garde en attente
+    """Email à l'ÉMETTEUR d'un partage d'une app que l'instance garde en attente
     (`partage_en_attente.retenu` : standard de sécurité exigé, app hors standard) :
-    l'invité a ouvert le lien, rien ne lui est encore donné. Best-effort. Voix funnel
-    dans les deux langues : vouvoiement/« you » + minuscules."""
+    l'invité a ouvert le lien, rien ne lui est encore donné. `reopens` = ce qui le retient
+    est le périmètre de lignes d'un partage échu que l'acceptation reprendrait. Best-effort.
+    Voix funnel dans les deux langues : vouvoiement/« you » + minuscules."""
     m = _charte.marque(brand)
     locale = locale or m.langue or None
     if locale == "en":
@@ -287,10 +289,14 @@ def send_app_share_on_hold_email(to: str, *, name: str | None, invitee: str | No
         subject = (f"{name} — share on hold on {m.nom}" if name
                    else f"an app share on hold on {m.nom}")
         apercu = "a share of your app is on hold"
+        motif = (f'they already held a share of this app, now expired. It would be '
+                 f'reopened with its row scope, and with that scope the app does not yet '
+                 f'meet the app security rules of {_email._esc(m.nom)}.' if reopens else
+                 f'the app does not yet meet the app security rules of '
+                 f'{_email._esc(m.nom)}.')
         contenu = (f'<p style="{_charte.PARA}">{qui} opened the link to '
                    f'<strong>{_email._esc(titre)}</strong> you shared on '
-                   f'{_email._esc(m.nom)}. The share stays on hold: the app does not yet '
-                   f'meet the app security rules of {_email._esc(m.nom)}.</p>'
+                   f'{_email._esc(m.nom)}. The share stays on hold: {motif}</p>'
                    f'<p style="{_charte.PARA}">Once the app is fixed, access is given '
                    f'the next time the link is opened.</p>'
                    + _email._bouton(app_url, f"open the app in {m.nom}", brand))
@@ -300,10 +306,15 @@ def send_app_share_on_hold_email(to: str, *, name: str | None, invitee: str | No
         subject = (f"{name} — partage en attente sur {m.nom}" if name
                    else f"un partage d’app en attente sur {m.nom}")
         apercu = "un partage de votre app est en attente"
+        motif = (f'cette personne tenait déjà un partage de cette app, arrivé à échéance. '
+                 f'Il serait repris avec son périmètre de lignes, et avec ce périmètre '
+                 f'l’app ne respecte pas encore les règles de sécurité des apps de '
+                 f'{_email._esc(m.nom)}.' if reopens else
+                 f'l’app ne respecte pas encore les règles de sécurité des apps de '
+                 f'{_email._esc(m.nom)}.')
         contenu = (f'<p style="{_charte.PARA}">{qui} a ouvert le lien vers '
                    f'<strong>{_email._esc(titre)}</strong> que vous avez partagée sur '
-                   f'{_email._esc(m.nom)}. Ce partage reste en attente : l’app ne respecte '
-                   f'pas encore les règles de sécurité des apps de {_email._esc(m.nom)}.</p>'
+                   f'{_email._esc(m.nom)}. Ce partage reste en attente : {motif}</p>'
                    f'<p style="{_charte.PARA}">Une fois l’app corrigée, l’accès est donné '
                    f'à la prochaine ouverture du lien.</p>'
                    + _email._bouton(app_url, f"ouvrir l’app dans {m.nom}", brand))

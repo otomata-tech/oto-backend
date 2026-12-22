@@ -1090,27 +1090,74 @@ def role_applicatif(*, dry_run: bool = False) -> dict:
     les rejoue. Lecture seule : `--dry-run` n'y change rien. Régime d'avant la bascule :
     rien à comparer.
 
-    **Un écart alerte l'équipe** (hors `--dry-run`) : le courriel d'équipe aux admins de
-    plateforme de l'instance (`alertes_equipe`), et le suivi d'erreurs ; puis l'erreur
+    **Un écart alerte l'équipe** (hors `--dry-run`), sur une instance qui déclare le régime
+    (`_instance_basculee`) : le courriel d'équipe aux admins de plateforme de l'instance
+    (`alertes_equipe`), et le suivi d'erreurs. Ailleurs, un avertissement au journal. Une
+    base injoignable n'est pas un écart : son propre message, sans courriel. Puis l'erreur
     remonte, journalisée par `run`, dont la sortie reste 0 hors `--strict`."""
     from . import role_applicatif as regime
     try:
         return regime.sonde()
     except Exception as e:
         if not dry_run:
-            _alerter_role_applicatif(f"{type(e).__name__} : {e}")
+            _signaler_role_applicatif(e)
         raise
+
+
+def _instance_basculee() -> bool:
+    """L'instance déclare le régime du rôle applicatif : `OTO_MCP_APP_ROLE` posée, ou
+    `OTO_MCP_ROLE_APPLICATIF_EXIGE` à oui — ou illisible, une déclaration tout de même."""
+    from . import interrupteurs, role_applicatif as regime
+    if regime.role_declare() is not None:
+        return True
+    try:
+        return regime.regime_exige()
+    except interrupteurs.InterrupteurIllisible:
+        return True
+
+
+#: Les SQLSTATE d'une base qui ne répond pas : connexion (classe 08), arrêt ou démarrage
+#: du serveur (57P01 à 57P03). Sans SQLSTATE : l'échec est côté client (pool, réseau).
+_INJOIGNABLE_ETATS = ("57P01", "57P02", "57P03")
+
+
+def _base_injoignable(e: BaseException) -> bool:
+    import psycopg
+    if not isinstance(e, psycopg.OperationalError):
+        return False
+    etat = getattr(e, "sqlstate", None)
+    return etat is None or etat.startswith("08") or etat in _INJOIGNABLE_ETATS
+
+
+def _signaler_role_applicatif(e: BaseException) -> None:
+    """Ce que la sonde du rôle applicatif dit d'un échec : rien de plus que l'erreur au
+    journal sur une instance qui ne déclare pas le régime ; une base injoignable, au
+    journal et au suivi d'erreurs ; un écart, l'alerte de l'équipe."""
+    if not _instance_basculee():
+        logger.warning("maintenance role-applicatif : instance qui ne déclare pas le régime "
+                       "du rôle applicatif — aucune alerte (%s)", type(e).__name__)
+        return
+    if _base_injoignable(e):
+        logger.error("maintenance role-applicatif : base injoignable, la sonde n'a rien "
+                     "relu (%s)", type(e).__name__)
+        _suivi_role_applicatif(f"role-applicatif : base injoignable ({type(e).__name__})")
+        return
+    _alerter_role_applicatif(f"{type(e).__name__} : {e}")
+
+
+def _suivi_role_applicatif(message: str) -> None:
+    try:
+        import sentry_sdk
+        sentry_sdk.capture_message(message, level="error")
+    except Exception:  # noqa: SILENT — le suivi indisponible n'empêche pas le reste
+        pass
 
 
 def _alerter_role_applicatif(ecart: str) -> None:
     """Le courriel d'équipe et le suivi d'erreurs d'un écart de la sonde du rôle
     applicatif. Personne à qui écrire, ou un envoi refusé : une ligne ERROR. Ne lève pas :
     l'écart lui-même remonte par l'appelant."""
-    try:
-        import sentry_sdk
-        sentry_sdk.capture_message(f"role-applicatif : {ecart}", level="error")
-    except Exception:  # noqa: SILENT — le suivi indisponible n'empêche pas le courriel
-        pass
+    _suivi_role_applicatif(f"role-applicatif : {ecart}")
     try:
         from . import alertes_equipe, email_templates
         equipe = alertes_equipe.destinataires()

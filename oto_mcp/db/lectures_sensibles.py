@@ -111,6 +111,13 @@ _JOURS_EN_VIGUEUR = (
 ECHUE_EN_VIGUEUR = (f"l.lu_le < now() - make_interval(days => GREATEST({JOURS_MIN}, "
                     f"COALESCE({_JOURS_EN_VIGUEUR}, {JOURS_DEFAUT})))")
 
+#: ⚠️ Tout changement de ce corps empêche la version précédente de redémarrer : son
+#: contrôle compare la fonction posée à SON texte, et la révision qui pose le nouveau
+#: corps la ferait refuser au démarrage (droit en trop : SECURITY DEFINER non admise).
+#: Un nouveau corps se livre donc soit en admettant l'ancien ET le nouveau
+#: (`role_applicatif.SECURITY_DEFINER_ADMISES`) le temps d'un tag, soit en deux tags :
+#: le premier admet les deux, le second pose le nouveau. L'empreinte figée de
+#: `tests/test_lectures_sensibles.py` le rappelle.
 CORPS_PURGE = f"""
 DECLARE
     n bigint;

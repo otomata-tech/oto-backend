@@ -318,6 +318,9 @@ _EXCES = """
             FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace
             WHERE n.nspname <> current_schema() AND n.nspname !~ '^pg_'
               AND n.nspname <> 'information_schema' AND f.prosecdef
+              AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                              WHERE d.classid = 'pg_proc'::regclass AND d.objid = f.oid
+                                AND d.deptype = 'e')
               AND EXISTS (SELECT 1 FROM aclexplode(
                             COALESCE(f.proacl, acldefault('f', f.proowner))) a
                           WHERE a.grantee = 0)
@@ -327,6 +330,9 @@ _EXCES = """
                  aclexplode(c.relacl) a
             WHERE n.nspname <> current_schema() AND n.nspname !~ '^pg_'
               AND n.nspname <> 'information_schema'
+              AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                              WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+                                AND d.deptype = 'e')
               AND a.grantee = 0 AND a.privilege_type = ANY(%(admis)s::text[])
             UNION
             SELECT DISTINCT format('%%s.%%s.%%s:%%s', n.nspname, c.relname, att.attname,
@@ -335,6 +341,9 @@ _EXCES = """
                  JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(att.attacl) a
             WHERE n.nspname <> current_schema() AND n.nspname !~ '^pg_'
               AND n.nspname <> 'information_schema' AND NOT att.attisdropped
+              AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                              WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+                                AND d.deptype = 'e')
               AND a.grantee = 0 AND a.privilege_type = ANY(%(admis)s::text[])
             ORDER BY 1) AS dml_public_ailleurs,
       ARRAY(SELECT DISTINCT format('%%s:%%s', c.relname, a.privilege_type)

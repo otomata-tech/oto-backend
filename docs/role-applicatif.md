@@ -138,7 +138,8 @@ Le droit de connexion à la base n'est pas dans cette table. En prod, la base ne
     propriétaire de la table qu'elle sert, en plpgsql, corps égal au texte attendu, pour
     seul réglage `search_path = <schéma>, pg_temp`, fermée à `PUBLIC` ;
   - hors du schéma de l'application, si une fonction `SECURITY DEFINER` y est exécutable
-    par `PUBLIC`, ou si une relation y donne un droit DML à `PUBLIC` ;
+    par `PUBLIC`, ou si une relation y donne un droit DML à `PUBLIC` ; les objets d'une
+    extension (`pg_depend`, `deptype = 'e'`) n'y entrent pas ;
   - qui reçoit un droit avec `GRANT OPTION`, sur une relation, une colonne, une fonction,
     un schéma ou la base ;
   - qui pose, ou reçoit, un privilège par défaut (`pg_default_acl`).
@@ -159,6 +160,10 @@ Le droit de connexion à la base n'est pas dans cette table. En prod, la base ne
   après un geste de l'hébergeur sur les droits d'un rôle, qui REMPLACE ses `GRANT`. Un
   écart (hors `--dry-run`) alerte l'équipe : courriel aux admins de plateforme de
   l'instance (`alertes_equipe`) et suivi d'erreurs ; la sortie du minuteur reste 0.
+  L'alerte ne part que sur une instance qui déclare le régime (`OTO_MCP_APP_ROLE` posée,
+  ou `OTO_MCP_ROLE_APPLICATIF_EXIGE` à oui ou illisible) ; ailleurs, un avertissement au
+  journal. Une base injoignable n'est pas un écart : elle a son propre message, au
+  journal et au suivi d'erreurs, sans courriel.
 - Régime d'avant la bascule : le démarrage le dit au journal, la sonde ne compare pas les
   droits. Sur une instance déclarée basculée (`OTO_MCP_ROLE_APPLICATIF_EXIGE`), ce régime
   est un refus.
@@ -306,4 +311,5 @@ propriétaire (section plus haut).
   prédicat étendu (droits à `PUBLIC` dans le schéma, droits hors du schéma, `TEMPORARY`
   sur la base, fonctions `SECURITY DEFINER` hors liste nommée, `GRANT OPTION`, privilèges
   par défaut) ; la livraison retire `TEMPORARY` ; la sonde refuse le propriétaire du
-  schéma dans tous les régimes et alerte l'équipe sur un écart.
+  schéma dans tous les régimes et alerte l'équipe sur un écart, sur une instance qui
+  déclare le régime ; les objets d'extension sortent du contrôle hors du schéma.

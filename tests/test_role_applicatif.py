@@ -148,8 +148,19 @@ def test_une_declaration_illisible_leve_meme_avec_le_role(monkeypatch, fn):
 # --- l'alerte du minuteur ---------------------------------------------------------------
 
 @pytest.fixture
-def alerte(monkeypatch):
+def suivi(monkeypatch):
+    import sentry_sdk
+    messages: list[str] = []
+    monkeypatch.setattr(sentry_sdk, "capture_message",
+                        lambda message, **kw: messages.append(message))
+    return messages
+
+
+@pytest.fixture
+def alerte(monkeypatch, suivi):
+    """Une instance basculée (rôle déclaré), dont la sonde trouve un écart."""
     from oto_mcp import alertes_equipe, email_templates
+    monkeypatch.setenv(ROLE, "oto_app")
     envoyes: list[tuple[str, str]] = []
     monkeypatch.setattr(alertes_equipe, "destinataires", lambda: ["a@exemple.test",
                                                                   "b@exemple.test"])
@@ -179,6 +190,43 @@ def test_strict_un_ecart_sort_en_un(alerte):
     from oto_mcp import maintenance
     assert maintenance.run(["role-applicatif"], strict=True) == 1
     assert len(alerte) == 2
+
+
+@pytest.mark.parametrize("exige", [None, "0"])
+def test_instance_non_basculee_un_avertissement_sans_alerte(alerte, suivi, monkeypatch,
+                                                            caplog, exige):
+    from oto_mcp import maintenance
+    monkeypatch.delenv(ROLE)
+    if exige is not None:
+        monkeypatch.setenv(EXIGE, exige)
+    with caplog.at_level("WARNING", logger="oto_mcp.maintenance"):
+        assert maintenance.run(["role-applicatif"]) == 0
+    assert alerte == [] and suivi == []
+    assert "ne déclare pas le régime" in caplog.text
+
+
+@pytest.mark.parametrize("exige", ["1", "peut-etre"])
+def test_instance_declaree_par_exige_alerte(alerte, monkeypatch, exige):
+    from oto_mcp import maintenance
+    monkeypatch.delenv(ROLE)
+    monkeypatch.setenv(EXIGE, exige)
+    assert maintenance.run(["role-applicatif"]) == 0
+    assert len(alerte) == 2
+
+
+def test_une_base_injoignable_n_envoie_pas_le_courriel_d_ecart(alerte, suivi, monkeypatch,
+                                                               caplog):
+    import psycopg
+    from oto_mcp import maintenance
+
+    def injoignable():
+        raise psycopg.OperationalError("connection refused")
+    monkeypatch.setattr(role_applicatif, "sonde", injoignable)
+    with caplog.at_level("ERROR", logger="oto_mcp.maintenance"):
+        assert maintenance.run(["role-applicatif"]) == 0
+    assert alerte == []
+    assert suivi == ["role-applicatif : base injoignable (OperationalError)"]
+    assert "base injoignable" in caplog.text
 
 
 def test_le_gabarit_de_l_alerte_echappe_l_ecart(monkeypatch):

@@ -253,6 +253,30 @@ def test_un_role_trop_puissant_est_refuse_par_le_demarrage_et_la_livraison(
         assert _livrer(base, monkeypatch) == 0
 
 
+def test_les_objets_d_extension_hors_du_schema_n_entrent_pas_dans_le_controle(
+        base, monkeypatch):
+    """Une vue ou une fonction d'extension ouverte à PUBLIC hors du schéma (le cas de
+    `pg_stat_statements`) : ni le démarrage ni la livraison ne la refusent. Le banc
+    rattache ses objets à une extension présente partout (`plpgsql`)."""
+    annexe = "annexe_" + uuid.uuid4().hex[:6]
+    with psycopg.connect(base[0], autocommit=True) as proprio:
+        proprio.execute(f"CREATE SCHEMA {annexe}")
+        proprio.execute(f"CREATE TABLE {annexe}.t (i int)")
+        proprio.execute(f"GRANT SELECT ON {annexe}.t TO PUBLIC")
+        proprio.execute(f"CREATE FUNCTION {annexe}.f() RETURNS int LANGUAGE sql "
+                        "SECURITY DEFINER AS 'SELECT 1'")
+        proprio.execute(f"ALTER EXTENSION plpgsql ADD TABLE {annexe}.t")
+        proprio.execute(f"ALTER EXTENSION plpgsql ADD FUNCTION {annexe}.f()")
+    try:
+        _sous_le_service(base, monkeypatch, role_applicatif.controler_le_demarrage)
+        assert _livrer(base, monkeypatch) == 0
+    finally:
+        with psycopg.connect(base[0], autocommit=True) as proprio:
+            proprio.execute(f"ALTER EXTENSION plpgsql DROP TABLE {annexe}.t")
+            proprio.execute(f"ALTER EXTENSION plpgsql DROP FUNCTION {annexe}.f()")
+            proprio.execute(f"DROP SCHEMA {annexe} CASCADE")
+
+
 def test_un_droit_transmissible_refuse_le_demarrage(base, monkeypatch):
     """Reçu avec GRANT OPTION : refus au démarrage ; la livraison le retire."""
     role = base[2]

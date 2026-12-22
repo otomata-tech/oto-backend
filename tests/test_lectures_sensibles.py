@@ -828,6 +828,22 @@ def test_ajout_seul():
     assert journal.JOURS_DEFAUT == 365
 
 
+#: L'empreinte du corps de la fonction de purge, figée.
+EMPREINTE_CORPS_PURGE = "108eb8682b46873711d39ce554e42ef108f64d2511a014b7bcc2131025ec27ba"
+
+
+def test_le_corps_de_la_purge_est_fige():
+    """Le contrôle du rôle compare la fonction posée au texte de SA version : un corps
+    changé empêche la version précédente de redémarrer. Avant de mettre l'empreinte à
+    jour, lire la règle au-dessus de `CORPS_PURGE` (db/lectures_sensibles.py)."""
+    import hashlib
+    assert hashlib.sha256(journal.CORPS_PURGE.encode()).hexdigest() == EMPREINTE_CORPS_PURGE, (
+        "CORPS_PURGE a changé : la version précédente ne redémarrera plus sur la fonction "
+        "posée par celle-ci. Admettre l'ancien ET le nouveau corps "
+        "(role_applicatif.SECURITY_DEFINER_ADMISES) le temps d'un tag, ou livrer en deux "
+        "tags ; puis mettre l'empreinte à jour")
+
+
 # ── la route de service : le rôle, puis la liste fermée d'orgs ───────────────
 
 @pytest.fixture

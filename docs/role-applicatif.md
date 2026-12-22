@@ -12,9 +12,9 @@ description: >-
 
 # Le rôle applicatif
 
-> Suivi : otomata-tech/socle#30. **Statut** : appliqué par le code, bascule à faire.
-> Aucune instance n'a le régime posé : tant que `OTO_MCP_APP_ROLE` est absente, tout
-> tourne exactement comme avant.
+> Suivi : otomata-tech/socle#30. **Statut** : appliqué, bascule faite en prod : le
+> service y joint la base sous le rôle applicatif. Une instance où `OTO_MCP_APP_ROLE`
+> est absente tourne exactement comme avant.
 
 ## La règle
 
@@ -45,7 +45,7 @@ cible (`docs/instance-cible.md`). Le tout sous `DATABASE_URL`, celle du proprié
 
 ## Deux régimes
 
-| | `OTO_MCP_APP_ROLE` absente (aujourd'hui) | `OTO_MCP_APP_ROLE` posée |
+| | `OTO_MCP_APP_ROLE` absente | `OTO_MCP_APP_ROLE` posée |
 |---|---|---|
 | le démarrage | joue `init_db` sous `DATABASE_URL` | ne joue AUCUN DDL ; le dit au journal (`boot: schéma non joué`) |
 | le schéma du démarrage | — | `oto-mcp base preparer`, par la livraison, avant le démarrage de la couleur |
@@ -186,7 +186,7 @@ décision du dirigeant) ; sous le régime, la ligne `systemd-run` de §5 prend e
 `migration.env`, migre sous le propriétaire, puis `base preparer` joue le schéma, avant le
 démarrage. La garde du retour arrière lit aussi sous le propriétaire.
 
-## Ce que la bascule demandera (exploitant), dans l'ordre
+## Ce que la bascule demande (exploitant), dans l'ordre
 
 Pour notre box ; une cible, au même ordre, avec `$ETC_ROLE` et sa déclaration.
 
@@ -232,14 +232,7 @@ la refuse au serveur, qui la refuse aussi lui-même.
 
 ## Risques
 
-- **Le service tourne en root sur notre box** (`deploy/oto-mcp.service`, `User=root`) :
-  il peut lire `/etc/oto-mcp/migration.env` sur le disque. La règle 4 tient pour son
-  ENVIRONNEMENT, pas contre une faille qui lirait des fichiers ; la fermer demande de faire
-  tourner les couleurs sous un utilisateur dédié.
-- La table au grain de la table laisse au service `UPDATE` et `DELETE` partout où il les
-  avait (journaux et preuves compris) ; c'est le resserrement suivant.
-- Le retour arrière vers un code d'AVANT ce régime, régime posé, rejouerait le schéma au
-  démarrage sous le rôle et échouerait : d'où l'étape 1 de la bascule.
+Les risques résiduels sont suivis au registre de sécurité privé.
 
 ## Conflits avec la règle, ouverts
 

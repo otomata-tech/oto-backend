@@ -141,7 +141,9 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                             transcription finis qui la portent encore,
                                             par lots — À BLANC par défaut (des comptes
                                             par statut), `--apply` pour écrire ; jamais
-                                            un travail en file ou en cours
+                                            un travail en file ou en cours ; s'il reste
+                                            des clés après `--apply`, sortie 1 même
+                                            sans `--strict`
 
 Trois propriétés qu'aucun de ces travaux ne perd en changeant de porte :
 **idempotents** (les rejouer ne change rien), **fail-open par travail** (un échec
@@ -361,6 +363,12 @@ def journal_tokens(*, dry_run: bool = True) -> dict:
     return out
 
 
+class ActeInacheve(RuntimeError):
+    """Un acte appliqué n'est pas allé au bout : `run` sort en erreur même sans
+    `--strict` (le fail-open vaut pour les routines du timer, pas pour un acte lancé à
+    la main, dont l'opérateur doit savoir qu'il faut le relancer)."""
+
+
 def cles_transcription_finies(*, dry_run: bool = True) -> dict:
     """Vide la clé d'API chiffrée des travaux de transcription FINIS (`done`, `failed`)
     qui la portent encore : ceux finis avant que la fin ne la vide d'elle-même
@@ -371,7 +379,12 @@ def cles_transcription_finies(*, dry_run: bool = True) -> dict:
     elle compte par statut ; appliquée, elle vide par lots courts
     (`LOT_PURGE_CLES`) jusqu'à ce qu'il n'y ait plus rien. Un travail `pending` ou
     `running` n'est jamais touché : le worker en a besoin. Le rapport ne porte que des
-    comptes, jamais une valeur. Rejouée, elle ne trouve plus rien."""
+    comptes, jamais une valeur. Rejouée, elle ne trouve plus rien.
+
+    Usage : `oto-mcp maintenance cles-transcription-finies` (à blanc), puis
+    `oto-mcp maintenance cles-transcription-finies --apply`. Si des clés restent après
+    `--apply` (lignes tenues par une autre écriture, sautées), elle lève `ActeInacheve`
+    et la commande sort en code 1, même sans `--strict` : la relancer."""
     from .db import transcription as tr
     out: dict = {"applied": not dry_run, "a_vider": tr.compter_cles_des_travaux_finis()}
     if dry_run:
@@ -386,6 +399,10 @@ def cles_transcription_finies(*, dry_run: bool = True) -> dict:
         for s, n in lot.items():
             videes[s] += n
     out.update(videes=videes, lots=lots, reste=tr.compter_cles_des_travaux_finis())
+    if any(out["reste"].values()):
+        # Des lignes sautées (`SKIP LOCKED` : une autre écriture les tenait) : l'acte n'est
+        # pas allé au bout, la sortie le dit, `--strict` ou non.
+        raise ActeInacheve(f"cles-transcription-finies : il reste des clés à vider {out}")
     return out
 
 
@@ -1134,8 +1151,9 @@ def run(noms: list[str], *, dry_run: bool = False, strict: bool = False) -> int:
     **Fail-open par défaut** : un travail qui casse est journalisé et n'empêche pas les
     suivants, et le code reste 0 — un timer de maintenance qui rougit pour une purge
     ratée réveille quelqu'un pour rien. `--strict` inverse ce choix, pour la CI.
+    Exception : un acte appliqué inachevé (`ActeInacheve`) sort en 1 quoi qu'il arrive.
     """
-    echecs = 0
+    echecs = inacheves = 0
     for nom in noms:
         fn = _TRAVAUX[nom]
         debut = time.monotonic()
@@ -1144,11 +1162,12 @@ def run(noms: list[str], *, dry_run: bool = False, strict: bool = False) -> int:
             logger.info("maintenance %s%s : %.0f ms — %s", nom,
                         " (à blanc)" if dry_run else "",
                         (time.monotonic() - debut) * 1000, out)
-        except Exception:
+        except Exception as e:
             echecs += 1
+            inacheves += isinstance(e, ActeInacheve)
             logger.error("maintenance %s : ÉCHEC après %.0f ms", nom,
                          (time.monotonic() - debut) * 1000, exc_info=True)
-    return 1 if (echecs and strict) else 0
+    return 1 if (inacheves or (echecs and strict)) else 0
 
 
 # Codes de sortie d'`index-concurrents`. Ce n'est PAS un travail : un travail est

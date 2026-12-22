@@ -19,7 +19,10 @@ rejoue, plutôt qu'une attente qui bloquerait la file derrière elle.
 
 **Retour arrière** : repose le NOT NULL tant qu'aucune clé n'a été vidée ; sinon il
 refuse en le disant (`ClesDejaVidees`) — une clé vidée ne se restitue pas, et l'ancien
-code fonctionne sur une colonne nullable.
+code fonctionne sur une colonne nullable. ⚠️ **Ne le lancer qu'une fois l'ANCIEN code
+resservi** (le code qui ne vide pas la clé) : sous le code neuf, le NOT NULL reposé ferait
+échouer chaque fin de travail (l'écriture du statut final vide la clé), et les travaux
+resteraient `running` jusqu'au ménage des orphelins, qui échouerait aussi.
 
 Révision : 20261221_2330_transcr_cle_videe
 Précédente : 20261219_0130_retrait_ds_bkey

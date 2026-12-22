@@ -244,3 +244,26 @@ def test_un_travail_fini_sans_cle_se_relit_et_ne_se_dechiffre_jamais(projet, mon
     with _connect() as conn:
         assert rechiffrement.compter_key_refs(conn)["transcription_jobs.api_key_enc"] == {}
     assert db.get_transcription_job(fini)["status"] == "done"
+
+
+def test_une_ligne_verrouillee_laisse_un_reste_et_la_purge_sort_en_erreur(projet):
+    """Une ligne tenue par une autre écriture est sautée (`SKIP LOCKED`) : `--apply`
+    n'est pas allé au bout, il le dit — `ActeInacheve`, et sortie 1 même sans
+    `--strict`."""
+    import os
+
+    import psycopg
+
+    from oto_mcp import maintenance
+    tenue = _travail(projet, status="done")
+    libre = _travail(projet, status="failed")
+    with psycopg.connect(os.environ["DATABASE_URL"]) as autre:
+        autre.execute("SELECT id FROM transcription_jobs WHERE id = %s FOR UPDATE",
+                      (tenue,))
+        with pytest.raises(maintenance.ActeInacheve, match="reste"):
+            _purge("--apply")
+        assert _cle(libre) is None and _cle(tenue) == "x"
+        assert maintenance.main(["cles-transcription-finies", "--apply"]) == 1
+        autre.rollback()
+    assert maintenance.main(["cles-transcription-finies", "--apply"]) == 0
+    assert _cle(tenue) is None

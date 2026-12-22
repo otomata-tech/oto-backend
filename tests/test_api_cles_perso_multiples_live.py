@@ -137,18 +137,19 @@ def test_deux_cles_perso_le_compte_nomme_lit_en_mode_session(monde):
 def test_cle_session_sans_nom_lue_puis_renommee_par_la_seconde_cle(monde):
     """Le parcours vécu : la clé A est posée SANS nom de compte et sert (son jar est
     scellé sous la ligne `''`) ; la pose de B, nommée, renomme A en `principal`
-    (`ensure_named_coexistence`). Le jar scellé pour l'ancienne ligne ne se relit plus :
-    c'est un cache perdu — l'appel se reconnecte, jamais une erreur interne."""
+    (`ensure_named_coexistence`). Le jar suit la ligne renommée, rescellé sous sa
+    nouvelle identité (`credentials_store.satellites_suivent`) : l'appel sous
+    `principal` le relit, sans se reconnecter ni lever."""
     _cle_session(monde, compte=None)
     assert _api_get({"path": "/api/items"}).ok
+    assert len(monde.service.etat.logins) == 1
     _cle_jeton(monde)
     issue = _api_get({"path": "/api/items", "_account": "principal"})
     assert issue.ok, issue.message
     assert issue.result.structured_content == {"items": [1, 2]}
-    assert len(monde.service.etat.logins) == 2
-    # Le jar neuf est scellé sous la ligne renommée : l'appel suivant ne se reconnecte pas.
+    assert len(monde.service.etat.logins) == 1
     assert _api_get({"path": "/api/items", "_account": "principal"}).ok
-    assert len(monde.service.etat.logins) == 2
+    assert len(monde.service.etat.logins) == 1
 
 
 def test_l_axe_compte_est_annonce_sur_les_outils_api_des_la_premiere_cle(monde):

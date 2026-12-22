@@ -105,8 +105,9 @@ def read_jar(row: Row, fields: dict) -> Optional[str]:
     try:
         text = credentials_store.unseal_satellite(*row[:2], CONNECTOR, row[2], SATELLITE)
     # `crypto.unseal` raises its OWN type, never `InvalidTag` (it translates it): catching
-    # the latter let a jar sealed for an older row (an account renamed by the first named
-    # key, `ensure_named_coexistence`) go up as "Internal server error."
+    # the latter let a jar sealed for an older row go up as "Internal server error." A row
+    # that changes identity now re-seals its jar (`credentials_store.satellites_suivent`);
+    # a jar left by an earlier rename is still a lost cache, and the call signs in again.
     except (crypto.EnveloppeIndechiffrable, ValueError):
         log.warning("api session: the stored jar of %s/%s (account=%r) does not decrypt "
                     "any more — signing in again", row[0], row[1], row[2])

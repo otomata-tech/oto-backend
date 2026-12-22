@@ -379,7 +379,7 @@ def _desinscription(request: Request, *, sub: str | None, ecrire, kind: str) -> 
     """
     from .. import outreach_optout
     if not sub:
-        return HTMLResponse(outreach_optout.page_refus(), status_code=400,
+        return HTMLResponse(outreach_optout.page_refus(kind), status_code=400,
                             headers=_ENTETES_DESINSCRIPTION)
     lang = request.query_params.get("lang")
     locale = lang if lang in ("fr", "en") else (db.get_user(sub) or {}).get("locale")

@@ -1200,7 +1200,8 @@ _REGLAGES: tuple[Variable, ...] = (
              "désinscription qui n'expirent pas (relances, digest de signaux, résumé des "
              "lecteurs) ; ni les alertes d'agents ni aucune autre famille de jetons ne la "
              "lit, et elle ne signe rien. Absente ou vide : rien ne change. Égale à la clé "
-             "courante : refus de démarrer. Secret facultatif, tiré par le lanceur "
+             "courante, faite d'espaces ou de moins de 32 caractères : refus de démarrer. "
+             "Secret facultatif, tiré par le lanceur "
              "(`OTO_SECRETS_OPTIONNELS`). Procédure : docs/cle-de-signature.md.",
              ("oto_mcp/cle_de_signature.py:36",)),
     Variable("BLS_API_KEY", Classe.REGLAGE, None,

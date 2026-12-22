@@ -50,13 +50,14 @@ valeur d'AVANT la rotation.
   (agent bloqué, clé en panne). Un désabonnement forgé avec l'ancienne clé les couperait
   sans bruit, et la personne raterait ses alertes — pire qu'un vieux lien de
   désinscription qui ne marche plus. Après une rotation, l'ancien lien d'une alerte rend
-  « lien invalide » ; la personne règle ses alertes depuis ses réglages personnels du
-  tableau de bord (`PUT /api/me/agent-alert-emails`), et l'alerte suivante porte un lien
-  valide.
+  « lien invalide », et la page dit comment couper ces alertes autrement : répondre à
+  l'une d'elles. L'alerte suivante porte un lien valide. ⚠️ **Il n'existe pas encore
+  d'écran de réglage des alertes** dans l'application : seulement la route
+  `PUT /api/me/agent-alert-emails`, sans interface. La page ne promet donc pas d'écran.
 - **Absente ou vide** : rien ne change.
-- **Égale à la clé courante** : le démarrage refuse (`cle_de_signature.verifier_reglages`,
-  dans `server.main`), et la vérification qui la consulterait lève
-  (`ClePrecedenteInvalide`). Jamais un repli silencieux.
+- **Égale à la clé courante, faite d'espaces, ou de moins de 32 caractères** : le démarrage
+  refuse (`cle_de_signature.verifier_reglages`, dans `server.main`), et la vérification
+  qui la consulterait lève (`ClePrecedenteInvalide`). Jamais un repli silencieux.
 - **Une seule génération** : une seconde rotation remplace l'ancienne clé ; les liens signés
   deux clés plus tôt tombent.
 
@@ -68,7 +69,7 @@ valeur d'AVANT la rotation.
   qui les a rendus en rend de nouveaux), les liens de CV (jusqu'à 30 jours), un code du
   bureau en vol.
 - **Ce qui tombe pour de bon** : les liens de désinscription des alertes d'agents déjà
-  envoyés. La personne passe par ses réglages (ci-dessus).
+  envoyés. La page de refus dit de répondre à une alerte (ci-dessus).
 - **Ce qui tient** : les liens de désinscription des relances, du digest de signaux et du
   résumé des lecteurs déjà envoyés, tant que l'ancienne clé est posée. Retirée, ils
   tombent : la page dit « lien invalide ».
@@ -86,32 +87,81 @@ valeur d'AVANT la rotation.
 - **Ce qui ne change pas** : le coffre (`OTO_MCP_MASTER_KEY`, autre clé), les jetons `oto_`,
   les liens publics de documents et les invitations (rangés en base, pas signés par cette
   clé).
-- **Ce que l'ancienne clé garde** : le pouvoir de forger, pour un compte dont on connaît
-  l'identifiant, un lien qui le désinscrit des relances, du digest de signaux ou du
-  résumé des lecteurs — trois envois non indispensables. Pas des alertes d'agents, ni
-  rien d'autre : aucune lecture, aucune écriture d'org, aucun autre jeton.
+- **Ce que l'ancienne clé garde** :
+  - forger, pour un compte dont on connaît l'identifiant, un lien qui le désinscrit des
+    relances, du digest de signaux ou du résumé des lecteurs. Le refus `optout` est
+    celui de la relance ET des e-mails d'activation d'un tenant (`outreach_optouts`, lu
+    par `db/activation.py`) : il coupe les deux ;
+  - vérifier les empreintes du journal calculées avant la rotation (`mask`,
+    `fingerprint`) : elles restent celles de l'ancienne clé.
+
+  Elle n'ouvre ni les alertes d'agents ni aucun autre jeton, aucune lecture, aucune
+  écriture d'org.
 
 ## Procédure
 
-Par rôle (préproduction, production) : chacun a sa propre valeur.
+### Préalables
+
+- **Les deux couleurs portent cette version** (la variable `_PREVIOUS` existe à partir de
+  la version qui introduit cette page). Un tag d'avant ne connaît pas la variable : son
+  lanceur refuse de démarrer (ci-dessous, Retour arrière). On ne tourne la clé qu'une fois
+  les deux couleurs du rôle montées sur une version qui la porte.
+- **Un écran de réglage des alertes d'agents**, pour que la personne dont l'ancien lien
+  d'alerte est refusé puisse les couper elle-même. Il manque aujourd'hui (seulement la
+  route `PUT /api/me/agent-alert-emails`) : la page de refus renvoie, en attendant, à une
+  réponse par e-mail.
+
+### Préproduction et production
+
+Elles partagent la base, et rien n'établit qu'elles portent chacune leur propre clé.
+Avant tout, **comparer les deux valeurs sans les afficher**, par code retour, avec la
+fonction `lire` de docs/instance-cible.md (étape 6 du passage au lanceur) :
+
+```
+cmp -s <(lire OTO_MCP_OAUTH_STATE_SECRET /prod) <(lire OTO_MCP_OAUTH_STATE_SECRET /preprod) \
+  && echo "même clé" || echo "clés distinctes"
+```
+
+« même clé » : tourner les deux rôles, avec la même nouvelle valeur et la même ancienne,
+l'un juste après l'autre. « clés distinctes » : chaque rôle se tourne pour lui-même.
+
+### Étapes, par rôle
 
 1. **Générer la nouvelle clé** dans un fichier 0600, jamais en argument visible :
    `python3 -c 'import secrets; print(secrets.token_urlsafe(48))' > <fichier>`.
 2. **Poser l'ancienne clé** dans le gestionnaire de secrets de l'instance, sous le nom
    `OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS`, à la valeur ACTUELLE de
-   `OTO_MCP_OAUTH_STATE_SECRET`.
-3. **Déclarer** `OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS` dans `OTO_SECRETS_OPTIONNELS` du rôle
-   (`docs/instance-cible.md` §Le lanceur) : un secret facultatif non déclaré n'est pas tiré.
-4. **Poser la nouvelle valeur** de `OTO_MCP_OAUTH_STATE_SECRET` (nouvelle version du secret),
-   puis supprimer le fichier de l'étape 1.
-5. **Redémarrer** le rôle. Le démarrage refuse si les deux valeurs sont égales (étape 2 ou 4
-   oubliée).
-6. **Vérifier** : un lien de désinscription de relance d'un courriel d'avant la rotation
-   (`/o/u/<jeton>`) rend la question, pas « lien invalide » ; une connexion OAuth neuve
-   aboutit ; un lien d'upload neuf s'ouvre.
+   `OTO_MCP_OAUTH_STATE_SECRET`. Non déclarée, elle n'est pas encore tirée : rien ne change.
+3. **Poser la nouvelle valeur** de `OTO_MCP_OAUTH_STATE_SECRET` (nouvelle version du secret),
+   puis supprimer le fichier de l'étape 1. Le processus qui tourne garde l'ancienne valeur
+   en mémoire jusqu'au redémarrage.
+4. **Déclarer** `OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS` dans `OTO_SECRETS_OPTIONNELS` du rôle
+   (`docs/instance-cible.md` §Le lanceur), **et redémarrer aussitôt**. Cet ordre est le
+   seul sûr : déclarer avant d'avoir posé la nouvelle clé laisserait, le temps d'un
+   redémarrage imprévu, deux valeurs égales — refus de démarrer.
+5. **Le démarrage refuse** si les deux valeurs sont égales (étape 3 oubliée) ou si
+   l'ancienne est faite d'espaces ou de moins de 32 caractères : corriger le secret,
+   redémarrer.
+6. **Vérifier** :
+   - un lien de désinscription de relance d'un courriel d'avant la rotation
+     (`/o/u/<jeton>`) rend la question, pas « lien invalide » ;
+   - un lien de désinscription d'alerte d'agent d'avant la rotation (`/o/a/<jeton>`) rend
+     « lien invalide » avec la consigne de répondre à une alerte : le refus attendu ;
+   - une connexion OAuth neuve aboutit ; un lien d'upload neuf s'ouvre.
 
 Pendant la bascule bleu/vert, la couleur sortante signe encore avec l'ancienne clé : un flux
 OAuth commencé sur elle et terminé sur l'entrante échoue, et se relance.
+
+### Retour arrière
+
+- **Revenir à un tag d'avant cette version** : son lanceur refuse un nom absent de son
+  inventaire (`deploy/lanceur_secrets.py`, `a_tirer` : « n'est pas un secret de
+  l'inventaire »). **Retirer d'abord** `OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS` de
+  `OTO_SECRETS_OPTIONNELS`, puis monter le tag. Les liens de désinscription signés avec
+  l'ancienne clé ne sont alors plus acceptés.
+- **Remettre l'ancienne valeur comme clé courante** : la poser seule laisserait
+  `_PREVIOUS` égale à la courante — refus de démarrer. Retirer la déclaration de
+  `_PREVIOUS` (ou lui donner une autre valeur) dans le même geste, puis redémarrer.
 
 ## Quand retirer l'ancienne clé
 

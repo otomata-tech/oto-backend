@@ -41,9 +41,9 @@ seulement (`_TYPS_SOUS_CLE_PRECEDENTE`) : ces envois ne sont pas indispensables,
 lien déjà envoyé doit continuer de désinscrire. Les alertes d'agents
 (`agent_alert_optout`) n'y sont PAS : ce sont des messages de service, qu'un lien forgé
 avec l'ancienne clé couperait sans bruit ; après une rotation, leur ancien lien est
-refusé et la personne règle ses alertes depuis ses réglages. La signature n'utilise que
-la clé courante ; aucune autre famille de jetons ne lit l'ancienne clé (procédure et
-effets : `docs/cle-de-signature.md`).
+refusé, et la page de refus dit comment les couper autrement (`_REFUS_PAR_KIND`). La
+signature n'utilise que la clé courante ; aucune autre famille de jetons ne lit
+l'ancienne clé (procédure et effets : `docs/cle-de-signature.md`).
 """
 from __future__ import annotations
 
@@ -347,6 +347,16 @@ _FORMULAIRE = ('<form method="post" action="" style="margin:20px 0 0">'
 _REFUS = ("Lien invalide",
           "Ce lien de désinscription n'est pas valide. Répondez simplement à "
           "l'email que vous avez reçu, on s'en occupe.")
+# Le lien d'une alerte d'agent n'est pas accepté à l'ancienne clé après une rotation
+# (`_TYPS_SOUS_CLE_PRECEDENTE`) : la page dit comment couper ces alertes autrement. Il
+# n'existe pas d'écran de réglage dans l'application (seulement la route
+# `PUT /api/me/agent-alert-emails`) : la page ne promet donc pas d'écran.
+_REFUS_PAR_KIND = {
+    "alertes": ("Lien invalide",
+                "Ce lien de désinscription n'est plus valide. Pour ne plus recevoir "
+                "par email les alertes de vos agents, répondez simplement à l'une de "
+                "ces alertes : on les coupe pour vous."),
+}
 
 
 def page_confirmation(locale: Optional[str] = None, *, kind: str = "relance") -> str:
@@ -368,6 +378,6 @@ def page_demande(locale: Optional[str] = None, *, kind: str = "relance") -> str:
                         suite=_FORMULAIRE.format(bouton=bouton))
 
 
-def page_refus() -> str:
-    titre, corps = _REFUS
+def page_refus(kind: str = "relance") -> str:
+    titre, corps = _REFUS_PAR_KIND.get(kind, _REFUS)
     return _PAGE.format(lang="fr", titre=titre, corps=corps, suite="")

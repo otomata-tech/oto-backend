@@ -22,8 +22,6 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-import _coffre_memoire
-
 from _app_instance_simule import coffre_depuis_les_reglages
 
 ORG = 42
@@ -60,8 +58,7 @@ class _Coffre:
             "secret": secret, "meta": dict(meta or {}), "set_by": set_by}
         self.ecritures.append(conn)
 
-    def marquer(self, entity_type, entity_id, provider, account, error, verdict=None,
-                conn=None):
+    def marquer(self, entity_type, entity_id, provider, account, error, verdict=None):
         self.rejets.append((entity_type, entity_id, account, verdict))
 
 
@@ -83,7 +80,6 @@ def env(monkeypatch):
     coffre = _Coffre()
     monkeypatch.setattr(credentials_store, "get_credential_with_meta", coffre.get)
     monkeypatch.setattr(credentials_store, "set_credential", coffre.set)
-    _coffre_memoire.brancher(monkeypatch)
     monkeypatch.setattr(connector_health, "mark_rejected", coffre.marquer)
     monkeypatch.setattr("oto_mcp.access.current_org", lambda sub: ORG)
     monkeypatch.setattr("oto_mcp.access.current_group", lambda sub: None)

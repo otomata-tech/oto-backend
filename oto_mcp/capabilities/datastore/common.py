@@ -24,7 +24,6 @@ from ... import deprecations, ownership, roles
 from ...datastore import hors_org
 from ...datastore.core import DatastoreNotFound, make_store
 from ...datastore.errors import est_un_nom_de_tableau, refus_tableau_par_nom
-from ...db.lecteur_activite import AUTRE_ORG_REST
 from .._types import AuthzDenied
 
 # Phrase unique du champ de date des sorties datastore (cf. l'avertissement ci-dessus).
@@ -64,7 +63,7 @@ def ns_not_found(sub: Optional[str], datastore: str) -> AuthzDenied:
             first = elsewhere[0][0]
             return AuthzDenied(
                 404, "datastore_not_found",
-                f"`{datastore}` {AUTRE_ORG_REST}"
+                f"`{datastore}` exists, but in another of your organizations: "
                 f"{where}. Replay the request with the header `X-Oto-Org: {first}`.")
     # noqa: SILENT — suggestion de tableau voisin : absente plutôt que fausse
     except Exception:  # noqa: BLE001 — un indice ne doit jamais casser la réponse

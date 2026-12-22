@@ -108,7 +108,7 @@ _CALLS = {
         "id": 812, "direct_link": "https://api.aircall.test/v1/calls/812",
         "direction": "inbound",
         "cost": "0", "ivr_options_selected": [],
-        "number": {"id": 1234, "digits": "+33 1 99 00 00 00",
+        "number": {"id": 1234, "digits": "+33 1 00 00 00 00",
                    "direct_link": "https://api.aircall.test/v1/numbers/1234",
                    "messages": {"welcome": "https://audio.test/w.mp3"}},
         "user": {"id": 456, "name": "Jane Doe", "availability_status": "available",
@@ -128,7 +128,7 @@ def test_list_rend_la_vue_resserree_et_nomme_ce_qui_manque(client):
     assert "fetch_short_urls" not in kw
     call = out["calls"][0]
     assert "direct_link" not in call and "cost" not in call
-    assert call["number"] == {"id": 1234, "digits": "+33 1 99 00 00 00"}
+    assert call["number"] == {"id": 1234, "digits": "+33 1 00 00 00 00"}
     assert call["user"] == {"id": 456, "name": "Jane Doe"}
     assert call["comments"][0]["posted_by"] == {"id": 456}
     assert out["meta"] == _CALLS["meta"]
@@ -146,10 +146,10 @@ def test_full_rend_le_brut(client):
 def test_search_route_ses_filtres(client):
     client.search_calls.return_value = {"meta": {}, "calls": []}
     _tool("aircall_calls")(op="search", direction="outbound", user_id=456,
-                           phone_number="+33199000000", fetch_contact=True)
+                           phone_number="+33100000000", fetch_contact=True)
     kw = client.search_calls.call_args.kwargs
     assert kw["direction"] == "outbound" and kw["user_id"] == 456
-    assert kw["phone_number"] == "+33199000000" and kw["fetch_contact"] is True
+    assert kw["phone_number"] == "+33100000000" and kw["fetch_contact"] is True
     assert "fetch_short_urls" not in kw
 
 

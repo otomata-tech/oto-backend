@@ -221,12 +221,12 @@ def _refus_au_contrat(code) -> McpError:
 
 def test_un_code_sous_data_oto_garde_sa_place_en_tete_du_journal():
     erreur = _refus_au_contrat("datastore_not_found")
-    assert calllog.erreur_journalisable("t_tableau", erreur) == (
+    assert calllog.erreur_journalisable("data_rows", erreur) == (
         "datastore_not_found: No datastore named `x`.")
     try:
         raise ToolError("Error calling tool 'data_rows'") from erreur
     except ToolError as enveloppe:
-        assert calllog.erreur_journalisable("t_tableau", enveloppe).startswith(
+        assert calllog.erreur_journalisable("data_rows", enveloppe).startswith(
             "datastore_not_found: ")
 
 

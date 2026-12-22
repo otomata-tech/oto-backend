@@ -38,7 +38,6 @@ from ._types import Capability, DeclaredError, RestBinding
 from .docs import partage as page
 from .registry import CAPABILITIES
 from .resources import (CREDENTIALS_DESCRIPTION, EXPIRY_DESCRIPTION,
-                        PAUSE_DESCRIPTION,
                         APP_DESCRIPTION, PENDING_DESCRIPTION, PUBLICATION_DESCRIPTION, TRANSFER_PROCEDURE,
                         ResourceInput, _resources)
 from .resources_contract import REFUS, ResourceOut, ResourceType
@@ -114,12 +113,12 @@ CAPABILITIES += [
             "op=share/unshare — ONE unified « Share », two axes (ADR 0048): "
             "AUDIENCE (`audience`) = where it goes: `person` (`email`) / `team` (`group_id`, a "
             "group of an org you belong to) / `org` (`org_id`, a whole org, client delivery) → a "
-            "grant; `public` → PUBLISH the project (listed, no login) with `mcp_tools` "
-            "(defaults to the already-published set); " + PAUSE_DESCRIPTION + " "
+            "grant; `public`/`secret` → PUBLISH the project (public = listed, secret = "
+            "unguessable link) with `mcp_tools` (defaults to the already-published set); "
             "`private` → unpublish. ROLE (`role`) = what they can do: `viewer` (read), "
             "`contributor` (an APP only: open it and use its buttons, without editing it), `editor` "
             "(write), `manager` (GOVERNANCE — re-share / delete / publish, grantable, but NOT "
-            "ownership transfer); public forces viewer. " + PUBLICATION_DESCRIPTION
+            "ownership transfer); public/secret force viewer. " + PUBLICATION_DESCRIPTION
             + " Legacy `permission` read|write is "
             "still accepted (mapped to viewer/editor). " + CREDENTIALS_DESCRIPTION
             + " " + EXPIRY_DESCRIPTION + " " + PENDING_DESCRIPTION

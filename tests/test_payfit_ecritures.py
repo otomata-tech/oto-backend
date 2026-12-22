@@ -259,35 +259,6 @@ def test_nir_et_motif_partent_masques_au_journal():
     assert NIR not in repr(via)
 
 
-COMMENTAIRE = "commentaire inventé 7391"
-_ADRESSE = {"streetNumber": "7391", "addressFirstLine": "rue Inventee", "city": "Villefictive"}
-_NAISSANCE = {"birthDate": "1901-02-03", "birthPlace": "Bourgfictif"}
-_PERSONNE = {"first_name": "Prenominvente", "last_name": "Nominvente",
-             "other_name": "Autrenominvente", "personal_email": "perso@example.com",
-             "personal_phone_number": "+33000007391", "gender": "genreinvente",
-             "number_of_children": 7391}
-
-
-@pytest.mark.parametrize("outil,arguments", [
-    ("payfit_act", {"personal_address": _ADRESSE, "birth_information": _NAISSANCE,
-                    "comment": COMMENTAIRE, **_PERSONNE}),
-    ("payfit_collaborator", {"personal_address": _ADRESSE, "birth_information": _NAISSANCE,
-                             "email": "travail@example.com", **_PERSONNE}),
-    ("payfit_absence", {"comment": COMMENTAIRE}),
-])
-def test_personal_arguments_leave_masked_in_the_log(outil, arguments):
-    from oto_mcp import calllog
-
-    for tool, args in ((outil, {"op": "create", **arguments}),
-                       ("oto_call", {"name": outil,
-                                     "arguments": {"op": "create", **arguments}})):
-        garde = repr(calllog.truncated_args(args, tool=tool))
-        assert "create" in garde
-        for clair in (COMMENTAIRE, "rue Inventee", "Villefictive", "1901-02-03", "Bourgfictif",
-                      "travail@example.com", *map(str, _PERSONNE.values())):
-            assert clair not in garde, (tool, clair)
-
-
 _ECRITURES = [("payfit_act", op) for op in (
     "create_collaborator", "create_contract", "create_absence", "cancel_absence",
     "set_affiliation", "request_regularization")] + [

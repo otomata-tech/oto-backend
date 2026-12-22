@@ -28,8 +28,6 @@ from oto_mcp import unipile_connect
 from oto_mcp.capabilities import unipile_me as um
 from oto_mcp.tools import unipile as tunipile
 
-_VRAIE_RECONCILIATION = unipile_connect.reconcile_pending
-
 _STATUT = {
     "subscribed": True, "mode": "platform", "byo": False,
     "channels": {"linkedin": {"connected": True, "account_id": "a1",
@@ -159,32 +157,6 @@ def test_rien_a_lier_n_est_pas_une_panne(monkeypatch, socle):
                         lambda sub: {"bound": False, "accounts": []})
     code, out = call("me.unipile.reconcile")
     assert (code, out) == (200, {"bound": False, "accounts": []})
-
-
-def test_un_etat_inconnu_se_repond_en_clair_et_non_en_erreur_interne(monkeypatch, socle):
-    """La vraie réconciliation derrière la route, sonde sans réponse : 200 et la phrase."""
-    import types
-
-    import oto.tools.unipile as core
-    stub_authz(monkeypatch)
-
-    def _sonde(aid):
-        raise core.UnipileError("Unipile 503", status_code=503)
-
-    compte = {"id": "a1", "provider": "LINKEDIN", "created_at": "2026-07-16 12:50:00+00"}
-    demande = {"nonce": "N", "org_id": 35, "provider": "LINKEDIN",
-               "created_at": "2026-07-16 12:00:00+00"}
-    for nom, valeur in (("list_unipile_pending_for_sub", [demande]), ("bound_unipile_account_ids", set()),
-                        ("foreign_unipile_account_ids", set()), ("dead_unipile_account_ids_for", set())):
-        monkeypatch.setattr(unipile_connect.db, nom, lambda *a, _v=valeur: _v)
-    monkeypatch.setattr(unipile_connect.access, "resolve_credential",
-                        lambda *a, **k: types.SimpleNamespace(key="K", is_platform=True, config={}))
-    monkeypatch.setattr(core, "make_unipile_client", lambda **k: types.SimpleNamespace(
-        list_accounts=lambda: [compte], account_alive=_sonde))
-    monkeypatch.setattr(unipile_connect, "reconcile_pending", _VRAIE_RECONCILIATION)
-    code, out = call("me.unipile.reconcile", body={"account_id": "a1"})
-    assert code == 200 and out["bound"] is False
-    assert out["reason"] == "provider_unreachable" and "Try again" in out["detail"]
 
 
 def test_reconcile_transmet_lindice_de_retour(monkeypatch, socle):

@@ -61,7 +61,7 @@ _PROFILE = {
     "first_name": "Jane",
     "last_name": "Doe",
     "email": "jane.doe@example.com",
-    "phone": "+33 6 39 98 56 78",
+    "phone": "+33 6 12 34 56 78",
     "photo_url": "https://media.licdn.com/jane.jpg",
     "public_profile_url": "https://linkedin.com/in/janedoe",
     "headline": "Head of Talent",

@@ -69,10 +69,10 @@ def test_une_session_interactive_est_attribuee(monkeypatch):
 def test_un_jeton_API_est_attribue_ET_nomme(monkeypatch):
     """LE défaut réparé. L'en-tête ne porte qu'un opaque `oto_…` : seule
     l'authentification sait à qui il appartient."""
-    row = _mw_avec_principal(monkeypatch, {"sub": "jane-example", "token_id": 77,
+    row = _mw_avec_principal(monkeypatch, {"sub": "alexis", "token_id": 77,
                                            "token_kind": "user"},
                              headers="Bearer oto_opaque")
-    assert row["sub"] == "jane-example", "un jeton API n'écrit plus une ligne anonyme"
+    assert row["sub"] == "alexis", "un jeton API n'écrit plus une ligne anonyme"
     assert (row["token_id"], row["token_kind"]) == (77, "user")
 
 
@@ -80,14 +80,14 @@ def test_une_delegation_du_runner_ne_ressemble_plus_a_une_session(monkeypatch):
     """Le compte seul ne suffisait pas : un travail exécuté au nom de quelqu'un
     et un geste fait par lui portaient le même `sub`, sans rien pour les
     distinguer."""
-    row = _mw_avec_principal(monkeypatch, {"sub": "jane-example", "token_id": 91,
+    row = _mw_avec_principal(monkeypatch, {"sub": "alexis", "token_id": 91,
                                            "token_kind": "delegation"},
                              headers="Bearer oto_opaque")
-    assert row["sub"] == "jane-example" and row["token_kind"] == "delegation"
+    assert row["sub"] == "alexis" and row["token_kind"] == "delegation"
 
 
 def test_le_jeton_lui_meme_n_entre_jamais_dans_la_ligne(monkeypatch):
-    row = _mw_avec_principal(monkeypatch, {"sub": "jane-example", "token_id": 77,
+    row = _mw_avec_principal(monkeypatch, {"sub": "alexis", "token_id": 77,
                                            "token_kind": "user"},
                              headers="Bearer oto_le-secret-en-clair")
     assert "oto_le-secret-en-clair" not in json.dumps(row, default=str)
@@ -128,6 +128,4 @@ def test_les_deux_chemins_d_authentification_PUBLIENT(monkeypatch):
     # republie ce que le premier appel a publié.
     assert len(succes) == 5, f"{len(succes)} chemins de succès — le banc doit suivre"
     src = inspect.getsource(ab._authenticate)
-    # Une de plus que de chemins de succès : un jeton de lecture d'org publie AVANT d'être
-    # jugé, pour que ses refus s'écrivent à son nom.
-    assert src.count("_publier_principal(") == 6
+    assert src.count("_publier_principal(") == 5

@@ -47,7 +47,6 @@ from typing import Callable
 import psycopg
 from psycopg.rows import tuple_row
 
-from ..connectors import adresse_de_carte
 from ..crypto import trousseau
 
 from .classement import (CLASSEMENT, EXCLUE, EXPORTEES, INSTANCE, JOURNAL, RAISON_JOURNAL,
@@ -327,8 +326,7 @@ def exporter_lecture(conn: psycopg.Connection, sortie: Path | str,
         try:
             with provisoire.open("x", encoding="utf-8") as f:
                 manifeste, cles = _ecrire(conn, f, lu, recoder, base_publique)
-                objets = _archiver(cles, stockage, archive, cle_cible, base_publique,
-                                   _depots_non_confirmes(conn, lu))
+                objets = _archiver(cles, stockage, archive, cle_cible, base_publique)
                 manifeste.update(
                     _entete(conn, lu.perimetre), ordre=lu.ordre,
                     references_instance=vers_instance, secrets=secrets, objets=objets,
@@ -348,19 +346,7 @@ def exporter_lecture(conn: psycopg.Connection, sortie: Path | str,
     return manifeste
 
 
-def _depots_non_confirmes(conn, lu: Lecture) -> dict:
-    """Les fichiers joints à une ligne dont l'objet n'est pas confirmé écrit : leur clé, et
-    l'heure à partir de laquelle la maintenance les retire. Une tranche du journal n'en lit
-    pas la table."""
-    if "app_row_files" not in lu.ordre:
-        return {}
-    return {r["s3_key"]: r["erase_after"] for r in conn.execute(
-        f"SELECT s3_key, erase_after FROM app_row_files WHERE ({lu.pred('app_row_files')}) "
-        "AND erase_after IS NOT NULL", lu.params)}
-
-
-def _archiver(cles: set[str], stockage, archive: Path, cle_cible, base_publique,
-              depots: dict) -> dict:
+def _archiver(cles: set[str], stockage, archive: Path, cle_cible, base_publique) -> dict:
     """L'archive des objets du périmètre, scellée pour la cible, inscrite au manifeste."""
     if not cles:
         return {"archive": None, "empreinte": None, "base_publique": base_publique,
@@ -369,7 +355,7 @@ def _archiver(cles: set[str], stockage, archive: Path, cle_cible, base_publique,
         raise ObjetsRefuses(f"le périmètre désigne {len(cles)} objet(s) : l'export les lit "
                             "dans le stockage source (`stockage`) et les scelle sous la clé "
                             "de l'instance cible (`cle_cible`)")
-    liste, empreinte = archiver(cles, stockage, archive, cle_cible, depots)
+    liste, empreinte = archiver(cles, stockage, archive, cle_cible)
     return {"archive": archive.name, "empreinte": empreinte, "base_publique": base_publique,
             "liste": liste}
 
@@ -410,7 +396,6 @@ def _ecrire(conn, f, lu: Lecture, recoder, base_publique: str) -> tuple[dict, se
     for t in ordre:
         n = 0
         for ligne in lu.lignes(conn, t):
-            ligne = adresse_de_carte.ligne_exportee(t, ligne)
             if recoder is not None:
                 ligne = recoder(t, ligne)
             cles |= cles_dans(ligne, base_publique)

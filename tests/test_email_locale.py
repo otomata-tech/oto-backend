@@ -12,8 +12,6 @@ Les appelants (invites/resources/docs/usage) sont couverts séparément, au
 plus près de leur lookup `users.locale` (`test_invitations_surface.py`,
 `test_project_delivery.py`, `test_docs.py`, `test_signal_reporter_notice.py`).
 """
-import pytest
-
 from oto_mcp import email
 
 
@@ -75,58 +73,6 @@ def test_resource_transferred_email_en(monkeypatch):
     assert sent["subject"] == "Campagne — project transferred to you on oto"
     assert "you are now the owner" in sent["html"]
     assert "propriétaire" not in sent["html"]
-
-
-def test_un_agent_recu_dit_qu_il_reste_a_allumer_dans_les_deux_langues(monkeypatch):
-    """`a_allumer` (`runner_don_prevenu`) : l'agent arrive éteint, et les événements
-    retenus partiront à l'allumage. Sans lui, l'email ne change pas."""
-    sent = _captured(monkeypatch)
-
-    def envoyer(**kw):
-        email.send_resource_transferred_email(
-            "a@b.c", type_label="agent", name="Veille", app_url="https://app/agents/7",
-            sharer="Bob", brand="oto", **kw)
-        return sent["html"]
-
-    fr = envoyer(a_allumer=True, retenus=2)
-    assert "il est éteint" in fr and "2 événements reçus sont en attente" in fr
-    assert "avec les réglages qu" in fr and "clear_queue" in fr
-    assert "https://app/agents/7" in fr
-    en = envoyer(a_allumer=True, retenus=1, locale="en")
-    assert "it is switched off" in en and "1 received event is on hold" in en
-    assert "with the settings the agent had when it received it" in en and "clear_queue" in en
-    assert "rotate_secret" not in fr + en
-    assert "renouveler son secret (rotate_secret)" in envoyer(a_allumer=True, secret=True)
-    assert "renewing its secret (rotate_secret)" in envoyer(a_allumer=True, secret=True,
-                                                            locale="en")
-    assert "en attente" not in envoyer(a_allumer=True)
-    assert "éteint" not in envoyer()
-
-
-@pytest.mark.parametrize("locale, garde_dit, relire", [
-    (None, "peut encore modifier et lancer cet agent, qui agit avec vos comptes ; "
-           "retirez-lui l'accès si vous ne le voulez pas.",
-     "relisez sa consigne avant de l'allumer."),
-    ("en", "can still edit and run this agent, which acts with your accounts; remove their "
-           "access if you do not want that.",
-     "review its instructions before switching it on."),
-])
-def test_un_agent_recu_dit_qui_peut_encore_le_modifier(monkeypatch, locale, garde_dit, relire):
-    sent = _captured(monkeypatch)
-
-    def envoyer(**kw):
-        email.send_resource_transferred_email(
-            "a@b.c", type_label="agent", name="Veille", app_url="https://app/agents/7",
-            sharer="Bob <i>&", brand="oto", locale=locale, **kw)
-        return sent["html"]
-
-    garde = envoyer(a_allumer=True, garde=True)
-    assert f"Bob &lt;i&gt;&amp; {garde_dit}" in garde and "<i>" not in garde
-    assert relire in garde
-    non_garde = envoyer(a_allumer=True, garde=False)
-    assert garde_dit not in non_garde and relire in non_garde
-    autre = envoyer()
-    assert garde_dit not in autre and relire not in autre, "propre à un agent"
 
 
 # ── send_signal_digest_email ─────────────────────────────────────────────────

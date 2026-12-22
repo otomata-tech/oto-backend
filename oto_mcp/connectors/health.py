@@ -63,7 +63,7 @@ UNAUTHORIZED = credentials_store.UNAUTHORIZED_VERDICT
 
 def record_health(provider: str, scope: "tuple | None", ok: bool,
                   error: "str | None", verdict: "str | None" = None,
-                  source: "str | None" = None, conn=None) -> None:
+                  source: "str | None" = None) -> None:
     """Persists the health state of the tested credential (`meta.health_ko` + reason +
     `meta.health_verdict`) — read by `status_for` (sheet) and
     `access.credential_rejection_for`, hence by the connector card's `ready` verdict.
@@ -74,8 +74,7 @@ def record_health(provider: str, scope: "tuple | None", ok: bool,
     "top up" rather than "set the key again". `source` = `CALL_SOURCE` for a mark seen
     by a call (lifted by the next successful call), `None` for the probe's (lifted only
     by the probe or by re-setting the key): writing it on every mark keeps an old call
-    source from outliving a newer probe verdict. `conn`: writes in the caller's
-    transaction (a caller that holds the row locked).
+    source from outliving a newer probe verdict.
 
     ⚠️ The only function that UNMARKS (`ok=True` clears `health_ko`/`health_reason`/
     `health_verdict`) — `mark_rejected` below only calls it with `ok=False`."""
@@ -86,7 +85,7 @@ def record_health(provider: str, scope: "tuple | None", ok: bool,
             scope[0], scope[1], provider, scope[2],
             {"health_ko": (not ok), "health_reason": (error if not ok else None),
              "health_verdict": (verdict if not ok else None),
-             "health_source": (source if not ok else None)}, conn=conn)
+             "health_source": (source if not ok else None)})
     # noqa: SILENT — declared debt: the unwritten health flag should be logged (#424, verdict C)
     except Exception:  # noqa: BLE001 — health is a bonus, never blocking
         pass
@@ -94,32 +93,17 @@ def record_health(provider: str, scope: "tuple | None", ok: bool,
 
 def mark_rejected(entity_type: Optional[str], entity_id: Optional[str],
                   provider: str, account: str, error: "str | None",
-                  verdict: "str | None" = None, conn=None) -> None:
+                  verdict: "str | None" = None) -> None:
     """Marks `health_ko` on `(entity_type, entity_id, provider, account)` — never
     on a scope outside `FLAGGABLE_SCOPES` (tenant/platform), never if `entity_id`
     is absent. For a module that ITSELF RECOGNIZES a dead grant on the row
     it knows to be the right one (never by generic deduction) — the caller ALWAYS
     RE-RAISES the original exception right after: marking is never a fallback
-    that swallows the real error. `conn`: see `record_health`."""
+    that swallows the real error."""
     if entity_type not in FLAGGABLE_SCOPES or not entity_id:
         return
     record_health(provider, (entity_type, entity_id, account or ""), False, error,
-                  verdict, conn=conn)
-
-
-def mark_rejected_if_unchanged(conn, entity_type: str, entity_id: str, provider: str,
-                               account: str, error: "str | None", *, sent: str,
-                               verdict: "str | None" = None) -> bool:
-    """`mark_rejected` on the row, re-read and held on `conn`, only if it still carries
-    `sent`, the secret the provider refused. False, nothing marked: the row is gone, or was
-    replaced during the call. The caller raises AFTER the transaction commits, otherwise
-    the mark is rolled back with it."""
-    row = credentials_store.get_credential_for_update(conn, entity_type, entity_id,
-                                                      provider, account)
-    if row is None or row["secret"] != sent:
-        return False
-    mark_rejected(entity_type, entity_id, provider, account, error, verdict, conn=conn)
-    return True
+                  verdict)
 
 
 # --- Seen AT CALL TIME: credits exhausted (option (a), 2026-09-25), key refused -----

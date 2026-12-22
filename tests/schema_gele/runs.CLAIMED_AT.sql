@@ -1,1 +1,0 @@
-ALTER TABLE runner_jobs ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ;

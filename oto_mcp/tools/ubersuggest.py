@@ -264,9 +264,9 @@ def register(mcp: FastMCP) -> None:
 
     from ..auth import ubersuggest as ub_auth
 
-    def _jeton(depart: dict) -> str:
+    def _jeton() -> str:
         try:
-            return ub_auth.access_token_for(access.current_user_sub_or_raise(), depart)
+            return ub_auth.access_token_for(access.current_user_sub_or_raise())
         except (RuntimeError, ValueError) as e:
             # RuntimeError: dead grant, client not recorded, core missing. ValueError:
             # the authorization server refused the renewal another way.
@@ -277,9 +277,8 @@ def register(mcp: FastMCP) -> None:
         and retries ONCE with a renewed one; a 4xx (plan limit, bad argument) becomes
         a named refusal, its body fenced; 429 and 5xx stay what they are, the error
         taxonomy classifies them as retryable. Free text is served fenced."""
-        depart: dict = {}
         for tentative in (1, 2):
-            jeton = _jeton(depart)
+            jeton = _jeton()
             c = ub_auth._coeur().UbersuggestClient(jeton)
             try:
                 data = c.call(upstream, args)

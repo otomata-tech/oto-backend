@@ -126,7 +126,7 @@ def minari(monkeypatch):
     """Un agent `minari` ; `trigger_signe` rejoue la garde SQL (id ET préréglage)."""
     monkeypatch.setenv("OTO_MCP_MASTER_KEY", "4" * 64)
     vu = {"livraisons": [], "deja": None, "signe": []}
-    t = {"id": 5, "org_id": ORG, "sub": "jane-example", "procedure": "apres-appel",
+    t = {"id": 5, "org_id": ORG, "sub": "alexis", "procedure": "apres-appel",
          "tools": ["a"], "input": "traite l'appel", "enabled": True,
          "kind": "webhook", "payload_mode": "inline", "payload_fields": None,
          "max_per_hour": None, "fraicheur_s": None, "model": "claude-sonnet-5",
@@ -241,7 +241,7 @@ def test_la_ROUTE_accepte_les_octets_recus_et_rend_202(minari):
 @pytest.fixture
 def pose(monkeypatch):
     monkeypatch.setenv("OTO_MCP_MASTER_KEY", "4" * 64)
-    ligne = {"id": 5, "org_id": ORG, "sub": "jane-example", "kind": "webhook",
+    ligne = {"id": 5, "org_id": ORG, "sub": "alexis", "kind": "webhook",
              "procedure": "veille", "tools": ["a"], "enabled": True,
              "payload_mode": "ignore", "payload_fields": None, "model": "claude-sonnet-5",
              "hook_auth": "bearer", "signing_secret_set": False, "hook_sources": None,
@@ -266,7 +266,7 @@ def pose(monkeypatch):
 
 
 def _auth(**kw):
-    return asyncio.run(RT._hook_auth(ResolvedCtx(sub="jane-example", org_id=ORG),
+    return asyncio.run(RT._hook_auth(ResolvedCtx(sub="alexis", org_id=ORG),
                                      RT.HookAuthInput(trigger_id=5, **kw)))
 
 

@@ -573,30 +573,3 @@ def test_plain_batch_receipt_carries_no_empty_upsert_keys(client):
     out = _tool("airtable_record")(
         base_id="app1", table="tbl1", op="create", records=[{"Nom": "a"}])
     assert "createdRecords" not in out and "updatedRecords" not in out
-
-
-# --- interrompu après une écriture ------------------------------------------------------
-
-@pytest.mark.parametrize("statut,non_confirme", [(401, False), (403, False), (None, True)])
-def test_un_lot_interrompu_apres_une_ecriture_rend_son_recu(client, statut, non_confirme):
-    import requests
-    from oto.tools.common.errors import UpstreamHTTPError
-    erreur = (UpstreamHTTPError(statut, "not authorized", service="airtable") if statut
-              else requests.ConnectionError("c"))
-    client.create_records.side_effect = [
-        {"records": [{"id": f"rec{i}"} for i in range(10)]}, erreur]
-    out = _tool("airtable_record")(base_id="app1", table="tbl1", op="create",
-                                   records=[{"Nom": f"n{i}"} for i in range(35)])
-    assert out["succeeded"] == 10 and out["stopped"]
-    assert out["failed"][0]["items"] == [10, 19]
-    assert out["failed"][0].get("unconfirmed", False) is non_confirme
-    assert out["not_attempted"] == [20, 34]
-    assert client.create_records.call_count == 2
-
-
-def test_un_lot_coupe_avant_toute_ecriture_leve(client):
-    import requests
-    client.create_records.side_effect = requests.ConnectionError("c")
-    with pytest.raises(requests.ConnectionError):
-        _tool("airtable_record")(base_id="app1", table="tbl1", op="create",
-                                 records=[{"Nom": f"n{i}"} for i in range(15)])

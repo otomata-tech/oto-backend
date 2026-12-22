@@ -107,7 +107,7 @@ def test_un_enfant_plus_outille_part_avec_ses_propres_outils(org, depuis_le_trav
     servis = db.charge_du_travail(int(out["job"]["id"]))["tools"]
     assert {"acme_siret", "acme_mail"} <= set(servis), servis
     assert "oto_trigger" not in servis, "l'enfant ne reçoit pas la liste du parent"
-    assert db.CHAMP_LANCE_PAR not in db.charge_du_travail(int(out["job"]["id"])), \
+    assert db.CHAMP_A_LA_MAIN not in db.charge_du_travail(int(out["job"]["id"])), \
         "lancé par un agent hébergé : pas un lancement à la main"
 
 
@@ -124,7 +124,7 @@ def test_une_personne_lance_l_agent_qu_elle_veut(org):
     enfant = _agent(org, ["acme_people", "acme_siret"])
     out = _run_now(org, enfant)
     assert out["ok"] and "chain" not in out["job"]
-    assert db.charge_du_travail(int(out["job"]["id"])).get(db.CHAMP_LANCE_PAR), \
+    assert db.charge_du_travail(int(out["job"]["id"]))[db.CHAMP_A_LA_MAIN] is True, \
         "une personne qui lance l'agent : lancé à la main (porte du crédit, repli)"
 
 

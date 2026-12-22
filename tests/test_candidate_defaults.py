@@ -9,14 +9,14 @@ from oto_mcp.field_filter_defaults import _CANDIDATE_PII
 
 # Mini-payload à la forme réelle Unipile (clés observées).
 _PROFILE = {
-    "first_name": "Jane", "last_name": "Example",
-    "headline": "Founder @ Exemple", "location": "Paris, Île-de-France",
-    "public_identifier": "jane-example", "provider_id": "ACoAAAExample",
+    "first_name": "Alexis", "last_name": "Laporte",
+    "headline": "Founder @ Otomata", "location": "Paris, Île-de-France",
+    "public_identifier": "laportealexis", "provider_id": "ACoAAAHDNbk",
     "profile_picture_url": "https://media/x.jpg",
     "profile_picture_url_large": "https://media/x-large.jpg",
     "background_picture_url": "https://media/bg.jpg",
     "birthdate": {"month": 3, "day": 14},
-    "contact_info": {"emails": ["jane-example@example.com"], "phones": ["+33639985678"]},
+    "contact_info": {"emails": ["alexis@otomata.tech"], "phones": ["+33612345678"]},
     "skills": [{"name": "Python", "endorsement_count": 5}, {"name": "LangChain"}],
     "languages": [{"name": "Français", "proficiency": "native"}],
     "recommendations": {"received": [
@@ -34,12 +34,12 @@ def _redact():
 
 def test_identity_is_anonymized():
     r = _redact()
-    assert r["first_name"] != "Jane" and r["first_name"]
-    assert r["last_name"] != "Example" and r["last_name"]
+    assert r["first_name"] != "Alexis" and r["first_name"]
+    assert r["last_name"] != "Laporte" and r["last_name"]
     # contact masqué mais format préservé
-    assert r["contact_info"]["emails"][0] != "jane-example@example.com"
+    assert r["contact_info"]["emails"][0] != "alexis@otomata.tech"
     assert "@" in r["contact_info"]["emails"][0]
-    assert r["contact_info"]["phones"][0] != "+33639985678"
+    assert r["contact_info"]["phones"][0] != "+33612345678"
 
 
 def test_reidentifiers_dropped():
@@ -51,7 +51,7 @@ def test_reidentifiers_dropped():
 
 def test_non_pii_preserved():
     r = _redact()
-    assert r["headline"] == "Founder @ Exemple"
+    assert r["headline"] == "Founder @ Otomata"
     assert r["location"] == "Paris, Île-de-France"
     assert r["background_picture_url"] == "https://media/bg.jpg"
 

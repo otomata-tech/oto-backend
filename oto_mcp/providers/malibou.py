@@ -43,9 +43,6 @@ CONNECTOR = _c(
             "organization_id", "Organization ID", secret=False,
             help="same page, actions menu → Copy organization ID."),
     ),
-    # The call log keeps the HTTP status of a refusal, not its message; the caller reads
-    # it whole.
-    erreurs_tues=True,
 )
 
 CATEGORY = "HR & recruiting"

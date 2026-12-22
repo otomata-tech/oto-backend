@@ -50,7 +50,7 @@ def _un_worker_par_defaut(monkeypatch):
         "families": ["anthropic"]})
 
 
-def _ctx(sub="jane-example", org_id=2):
+def _ctx(sub="alexis", org_id=2):
     return ResolvedCtx(sub=sub, org_id=org_id)
 
 
@@ -130,7 +130,7 @@ def test_l_etat_porte_la_file_que_voit_l_ordonnanceur_et_pourquoi_elle_manque(mo
     le motif, un `null` ne dirait pas si la campagne ne vise rien ou si le compte a
     échoué."""
     from oto_mcp import db
-    flotte = {"id": 7, "org_id": 2, "sub": "jane-example", "namespace": "t",
+    flotte = {"id": 7, "org_id": 2, "sub": "alexis", "namespace": "t",
               "row_filter": {"passe": "2"}}
     monkeypatch.setattr(db, "fleet_state", lambda fid, org: {
         "fleet": dict(flotte), "state": {"jobs_total": 3, "no_jobs_attached": False}})
@@ -196,7 +196,7 @@ def test_descriptions_outils_ne_se_modifie_pas():
 def test_retirer_de_tools_un_outil_que_le_reglage_nomme_est_refuse(monkeypatch):
     from oto_mcp import db
     monkeypatch.setattr(db, "get_fleet", lambda fid, org: {
-        "id": fid, "sub": "jane-example",
+        "id": fid, "sub": "alexis",
         "descriptions_outils": {"entieres": ["data_rows", "data_write"]}})
     monkeypatch.setattr(db, "update_fleet", lambda fid, org, champs: {"id": fid, **champs})
 
@@ -215,7 +215,7 @@ def test_un_non_operateur_n_ajoute_pas_un_outil_d_operateur_a_une_campagne(monke
     rôle plateforme n'entre dans la liste que par un opérateur ; reposer la liste passe."""
     from oto_mcp import db
     from oto_mcp.capabilities import _outils_plateforme as OP
-    monkeypatch.setattr(OP.access, "is_platform_operator", lambda sub: sub == "jane-example")
+    monkeypatch.setattr(OP.access, "is_platform_operator", lambda sub: sub == "alexis")
     monkeypatch.setattr(db, "get_fleet", lambda fid, org: {
         "id": fid, "tools": ["data_rows", "oto_admin_org"]})
     monkeypatch.setattr(db, "update_fleet", lambda fid, org, champs: {"id": fid, **champs})
@@ -355,7 +355,7 @@ def test_lancer_et_arreter_posent_une_INTENTION_jamais_un_fait():
 
 def test_une_flotte_est_org_scopee():
     with pytest.raises(AuthzDenied) as e:
-        _appel(ResolvedCtx(sub="jane-example", org_id=None), op="list")
+        _appel(ResolvedCtx(sub="alexis", org_id=None), op="list")
     assert e.value.code == "org_required"
 
 
@@ -396,7 +396,7 @@ def test_sans_option_beta_la_capacite_SERT(monkeypatch):
 def test_l_org_manquante_reste_le_premier_refus():
     """`org_required` reste le premier refus : les automatisations sont org-scopées."""
     with pytest.raises(AuthzDenied) as e:
-        _appel(ResolvedCtx(sub="jane-example", org_id=None), op="list")
+        _appel(ResolvedCtx(sub="alexis", org_id=None), op="list")
     assert e.value.code == "org_required"
 
 
@@ -585,7 +585,7 @@ def _ligne(**surcharges) -> dict:
     qui n'existe pas."""
     from oto_mcp.db import runner_fleets as dbf
     ligne = {
-        "id": 41, "org_id": 2, "sub": "jane-example", "label": "vague", "procedure": "p",
+        "id": 41, "org_id": 2, "sub": "alexis", "label": "vague", "procedure": "p",
         "project_id": 9, "tools": ["data_rows", "data_write"],
         "input": "Lis la procédure `p` et applique-la.", "max_steps": 40,
         "namespace": "vivier", "row_filter": {"lot": "a"}, "provider": "mistral",
@@ -740,7 +740,7 @@ def test_un_membre_ne_modifie_pas_l_automatisation_d_un_autre(monkeypatch):
 
 
 def test_le_declarant_modifie_la_sienne(monkeypatch):
-    ecrits = _une_flotte_de(monkeypatch, "jane-example", admin=False)
+    ecrits = _une_flotte_de(monkeypatch, "alexis", admin=False)
     assert _appel(_ctx(), op="update", fleet_id=1, label="x")["fleet"]["label"] == "x"
     assert ecrits == [{"label": "x"}]
 
@@ -768,7 +768,7 @@ def test_un_membre_n_arrete_pas_l_automatisation_d_un_autre(monkeypatch):
     assert demandes == [], "un refus ne pose aucun ordre d'arrêt"
 
 
-@pytest.mark.parametrize("proprietaire, admin", [("jane-example", False), ("collegue", True)])
+@pytest.mark.parametrize("proprietaire, admin", [("alexis", False), ("collegue", True)])
 def test_le_declarant_et_l_admin_arretent(monkeypatch, proprietaire, admin):
     _une_flotte_de(monkeypatch, proprietaire, admin=admin)
     monkeypatch.setattr(RF, "_run_courant", lambda: None)

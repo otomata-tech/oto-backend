@@ -185,10 +185,6 @@ EMPTY_MESSAGES: dict[str, str] = {
     "fr_accords_search": "Aucun accord déposé pour ce SIREN.",
     "sheets_spreadsheet": "La plage lue est vide : aucune cellule renseignée (0 ligne).",
     "sheets_chart": "Ce classeur ne contient aucun graphique.",
-    # A list, not a search: the generic sentence did not say that the vendor itself counted 0.
-    # Quotes and patients are other resources.
-    "nextmotion_lead": ("Nextmotion compte 0 prospect pour cet établissement. Ses patients et "
-                        "ses devis ne sont pas des prospects : ils se lisent à part."),
 }
 
 # Clés de COLLECTION reconnues — liste FERMÉE, et c'est tout l'intérêt : « toute clé

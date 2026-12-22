@@ -11,17 +11,15 @@ import logging
 import os
 import re
 import secrets
-from contextlib import nullcontext
 from datetime import date, datetime, timezone
 from typing import Any, Iterator, Optional
 
 import psycopg
-from .. import inscriptions
 from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
-from ._conn import _connect, dans_la_transaction
+from ._conn import _connect
 from .lecture_d_appel import lecture_d_appel
 
 
@@ -73,35 +71,13 @@ class CompteEnPause(RuntimeError):
         super().__init__(f"{quoi} : le compte {sub} est en pause ({motif})")
 
 
-#: L'adresse qu'`upsert_user` laisse sur une ligne en place : celle du jeton s'il la dit
-#: vérifiée, sinon celle de la ligne, que celle du jeton ne fait que remplir si elle manque.
-_ADRESSE_RETENUE_SQL = """CASE WHEN %(verifiee)s
-                              THEN COALESCE(%(email)s::text, users.email)
-                              ELSE COALESCE(users.email, %(email)s::text) END"""
-
-
 def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = None,
-                locale: Optional[str] = None, *, email_verified: bool = False,
-                mention_absente: bool = False,
-                par_jeton: bool = False, invitation: Optional[str] = None) -> None:
+                locale: Optional[str] = None, *, email_verified: bool = False) -> None:
     """Create the user row if missing, refresh email/name if known.
-
-    `mention_absente` : le jeton présenté ne porte pas `email_verified` du tout. Seul ce
-    cas fait consulter l'annuaire sur une adresse nouvelle (`auth.adresse_annuaire`) ;
-    une mention fausse ou illisible ne consulte rien.
 
     `email_verified` : le claim OIDC du jeton qui présente `email` (vrai SEULEMENT si
     le jeton le dit). Il ouvre, à la naissance du compte, l'acceptation automatique des
-    invitations et partages en attente pour cette adresse — fermée sans lui. Et lui seul
-    REMPLACE une adresse déjà enregistrée (#1986) : sans lui, `email` ne remplit qu'une
-    ligne neuve ou sans adresse, le nom et la langue suivent comme d'habitude. L'adresse
-    remplacée d'un compte d'administration est signalée à l'ancienne adresse et à
-    l'équipe (`auth.alerte_adresse_admin`), après le commit.
-
-    `par_jeton` : l'appelant est une porte d'entrée (REST, MCP) qui présente un jeton. Si
-    les inscriptions sont fermées, le compte ne naît alors qu'en acceptant une invitation
-    (`inscriptions.admettre`, avec le jeton d'`invitation` reçu s'il y en a un), dans la
-    transaction de sa naissance : les deux restent, ou aucun.
+    invitations et partages en attente pour cette adresse — fermée sans lui.
 
     ⚠️ **N'écrit que si une colonne posée CHANGE.** Appelée à chaque requête REST
     authentifiée et à chaque message MCP : l'ancien `INSERT … ON CONFLICT DO UPDATE`
@@ -129,24 +105,19 @@ def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = Non
     Les 14 autres sites d'appel ne passent rien (`None`) → `COALESCE(x, NULL) = x`,
     sans effet, comportement inchangé.
     """
-    sur_invitation = par_jeton and inscriptions.fermees_pour(sub)
-    admise: Optional[dict] = None     # l'invitation que la naissance a acceptée
-    suites: list = []                 # ce que cette acceptation fait après le commit
-    with _connect() as conn, (conn.transaction() if sur_invitation else nullcontext()):
+    with _connect() as conn:
         row = conn.execute(
-            f"""
+            """
             WITH maj AS (
                 UPDATE users SET
-                    email = {_ADRESSE_RETENUE_SQL},
+                    email = COALESCE(%(email)s, users.email),
                     name  = COALESCE(%(name)s,  users.name),
                     locale = COALESCE(users.locale, %(locale)s),
                     updated_at = NOW()
-                  FROM users AS avant
-                 WHERE users.sub = %(sub)s AND avant.sub = users.sub
+                 WHERE users.sub = %(sub)s
                    AND (users.email, users.name, users.locale) IS DISTINCT FROM
-                       ({_ADRESSE_RETENUE_SQL}, COALESCE(%(name)s, users.name),
+                       (COALESCE(%(email)s, users.email), COALESCE(%(name)s, users.name),
                         COALESCE(users.locale, %(locale)s))
-                RETURNING avant.email AS ancienne, users.email AS nouvelle
             ), ins AS (
                 INSERT INTO users (sub, email, name, locale)
                 SELECT %(sub)s::text, %(email)s::text, %(name)s::text, %(locale)s::text
@@ -154,13 +125,9 @@ def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = Non
                 ON CONFLICT (sub) DO NOTHING
                 RETURNING 1
             )
-            SELECT EXISTS (SELECT 1 FROM ins) AS inserted,
-                   (SELECT ancienne FROM maj) AS ancienne,
-                   (SELECT nouvelle FROM maj) AS nouvelle,
-                   (SELECT email FROM users WHERE sub = %(sub)s) AS enregistree
+            SELECT EXISTS (SELECT 1 FROM ins) AS inserted
             """,
-            {"sub": sub, "email": email, "name": name, "locale": locale,
-             "verifiee": email_verified},
+            {"sub": sub, "email": email, "name": name, "locale": locale},
         ).fetchone()
         # ⚠️ Une ligne qui vient de NAÎTRE peut être la résurrection d'un compte
         # qu'on a délibérément neutralisé, et le scénario n'a rien de théorique : un
@@ -238,19 +205,6 @@ def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = Non
                     raise TenantDesactive(coupe["slug"],
                                           coupe.get("disabled_reason") or "sans motif",
                                           f"le compte {sub} n'est pas créé")
-            if sur_invitation:
-                with dans_la_transaction(conn, suites):
-                    admise = inscriptions.admettre(sub, email, email_verified, invitation)
-    for suite in suites:
-        suite()
-    if row and row.get("ancienne") and row["ancienne"] != row.get("nouvelle"):
-        from ..auth import alerte_adresse_admin
-        alerte_adresse_admin.signaler(sub, row["ancienne"], row["nouvelle"])
-    enregistree = row.get("enregistree") if row else None
-    if (mention_absente and email and enregistree
-            and enregistree.strip().lower() != email.strip().lower()):
-        from ..auth import adresse_annuaire
-        adresse_annuaire.confirmer(sub, email)
     # Les DEUX effets de première inscription sont tentés, PUIS l'échec est rendu :
     # que l'un tombe ne dispense pas de l'autre, et l'erreur finale dit lesquels ont
     # manqué. Ils n'étaient ni journalisés ni remontés jusqu'au 2026-08-27 (sites B8
@@ -268,12 +222,10 @@ def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = Non
         # d'org en attente honorée par l'email VÉRIFIÉ (claim du jeton) → il rejoint
         # directement l'org au lieu de rester avec une invitation orpheline — si elle
         # relève de son tenant (`org_store.tenant_de_l_invitation`). Synchrone (une
-        # fois, au 1er insert). Déjà fait quand la naissance a accepté une invitation
-        # d'org ou de plateforme (`inscriptions.admettre`).
+        # fois, au 1er insert).
         try:
             from .. import org_store
-            if admise is None or admise.get("resource_kind"):
-                org_store.reconcile_signup_with_invitation(sub, email)
+            org_store.reconcile_signup_with_invitation(sub, email)
         except Exception:
             logger.error("upsert_user: invitation d'org NON honorée au signup "
                          "(sub=%s email=%s) — l'invité ne rejoint pas son org",
@@ -322,22 +274,6 @@ def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = Non
     # Le rapprochement reste possible en acte d'OPÉRATEUR : `migrate_sub(old, new,
     # operator_source=…)`, où « ces deux subs sont la même personne » est tranché hors
     # du code (ADR 0052 §6). Ce qui est retiré, c'est son déclenchement automatique.
-
-
-def remplacer_adresse(sub: str, adresse: str) -> None:
-    """Remplace l'adresse d'un compte EXISTANT par une adresse que l'annuaire garantit
-    (`auth.adresse_annuaire`), et signale le remplacement comme `upsert_user`. Ne crée
-    aucune ligne."""
-    with _connect() as conn:
-        row = conn.execute(
-            "UPDATE users SET email = %(email)s, updated_at = NOW() FROM users AS avant "
-            "WHERE users.sub = %(sub)s AND avant.sub = users.sub "
-            "AND users.email IS DISTINCT FROM %(email)s "
-            "RETURNING avant.email AS ancienne",
-            {"sub": sub, "email": adresse}).fetchone()
-    if row and row["ancienne"]:
-        from ..auth import alerte_adresse_admin
-        alerte_adresse_admin.signaler(sub, row["ancienne"], adresse)
 
 
 @lecture_d_appel
@@ -547,7 +483,6 @@ _SUB_COLUMNS = [
     # et `datastore_shares` : colonnes mortes, plus rien ne les lit, DROP en B2).
     # données de l'user
     ("apify_runs", "sub"),
-    ("travaux_lances", "sub"),
     ("higgsfield_jobs", "sub"),
     ("usage", "sub"), ("tool_calls", "sub"), ("usage_signals", "sub"),
     # Les totaux du journal par jour (#1147) suivent le journal : sans unicité (un
@@ -781,13 +716,6 @@ _SUB_COLUMNS = [
     # qui a déposé un fichier dans une app : c'est aussi qui le LIT (lui seul, et ses
     # runs) — il suit la personne, sinon ses fichiers lui deviendraient illisibles.
     ("app_files", "sub"),
-    # à qui était un objet qui attend son effacement : attribution, hors PK, UPDATE nu.
-    ("objets_a_retirer", "sub"),
-    # qui a joint un fichier à une ligne : attribution (`mine`), hors PK, UPDATE nu.
-    ("app_row_files", "uploaded_by"),
-    # qui l'avait joint, et qui l'a retiré : la trace suit la personne (l'effacement de son
-    # compte, lui, vide la colonne : `ON DELETE SET NULL`).
-    ("app_row_file_deletions", "uploaded_by"), ("app_row_file_deletions", "deleted_by"),
     # qui a ouvert un tableau à travers une app : attribution, hors PK, UPDATE nu.
     ("app_table_access", "granted_by"),
     # - qui a écrit un commentaire de ligne : une signature d'auteur (`mine`, le droit

@@ -31,7 +31,7 @@ _WEBHOOK = "https://hooks.acme.test/apollo"
 
 def _fiche(bavarde: bool = True) -> dict:
     """Une fiche à la FORME du relevé de production (volumes comparables)."""
-    org = {"name": "Acme", "primary_domain": "acme.test", "phone": "+33199000000",
+    org = {"name": "Acme", "primary_domain": "acme.test", "phone": "+33100000000",
            "industry": "software", "estimated_num_employees": 8000}
     if bavarde:
         org |= {"current_technologies": [{"uid": f"t{i}"} for i in range(400)],
@@ -96,7 +96,7 @@ def test_a_reveal_no_longer_serves_a_payload_the_client_refuses(monkeypatch):
     # ce qu'on vient chercher RESTE
     assert out["person"]["email"] == "jane@acme.test"
     assert out["person"]["last_name"] == "Doe"
-    assert org["name"] == "Acme" and org["phone"] == "+33199000000"
+    assert org["name"] == "Acme" and org["phone"] == "+33100000000"
 
 
 def test_the_id_that_does_not_poll_is_removed_and_named(monkeypatch):

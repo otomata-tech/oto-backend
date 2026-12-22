@@ -18,12 +18,10 @@ import psycopg
 
 logger = logging.getLogger(__name__)
 
-from . import objets_a_retirer
 from ._conn import _connect, transaction_d_ecriture
 from . import jetons_de_lien as _jetons
 from ._partage_vivant import PARTAGE_VIVANT, PARTAGE_VIVANT_G
 from . import backlinks as _backlinks
-from . import conservation_transcriptions as _transcriptions
 from . import favoris as _favoris
 from .datastore import (
     create_datastore,
@@ -72,13 +70,6 @@ _MCP_SLUG_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{1,}[a-z0-9])$")  # >=3 chars, pa
 # anonymous = sans login + LISTÉ (annuaire public) ; secret = sans login mais NON listé,
 # slug non devinable (URL secrète, généré serveur) ; org = JWT Logto + org épinglée.
 _MCP_ACCESS = ("off", "anonymous", "secret", "org")
-# Les modes en pause : ni publiables (`capabilities/_publication.refuser_mode_en_pause`),
-# ni servis (`get_project_by_mcp_slug`). La valeur reste valide en base.
-# Un mode ne rouvre que sur des projets republiés sous un nom neuf.
-MCP_ACCESS_EN_PAUSE = ("secret",)
-# La forme des noms du mode `secret` (`capabilities/projects._gen_secret_slug`) : un suffixe
-# généré de 32 caractères hexadécimaux. Aucun autre mode ne la prend.
-_SLUG_SECRET_RE = re.compile(r"(?:^|-)[0-9a-f]{32}$")
 
 
 def create_project(owner_type: str, owner_id: str, name: str,
@@ -252,28 +243,10 @@ def update_project(project_id: int, *, name: Optional[str] = None,
             stamp_rank_vector(conn, "projects", "id = %s", (project_id,))
 
 
-def _depublier(conn, project_id: int) -> bool:
-    """Retire la publication d'un projet, quel que soit son mode : accès, outils et opt-ins.
-    LE chemin de la dépublication, de l'archivage, du désarchivage et du changement de
-    propriétaire. Rend True s'il y avait une publication à retirer.
-
-    Le NOM reste sur la ligne, donc réservé à ce projet (`slug_taken` pour un autre) ;
-    celui d'un lien `secret` s'efface."""
-    return conn.execute(
-        "UPDATE projects SET mcp_slug = CASE WHEN mcp_access <> 'secret' THEN mcp_slug END, "
-        "mcp_access = 'off', mcp_tools = '{}', "
-        "mcp_expose_datastore = FALSE, mcp_expose_datastore_write = FALSE, "
-        "mcp_expose_docs = FALSE, updated_at = NOW() "
-        "WHERE id = %s AND mcp_access <> 'off'", (project_id,)).rowcount == 1
-
-
-def archive_project(project_id: int) -> bool:
-    """Archive un projet et retire sa publication, d'un seul tenant. Rend True s'il
-    était publié. Le désarchiver ne le republie pas."""
-    with _connect() as conn, conn.transaction():
+def archive_project(project_id: int) -> None:
+    with _connect() as conn:
         conn.execute("UPDATE projects SET archived_at = NOW(), updated_at = NOW() "
                      "WHERE id = %s", (project_id,))
-        return _depublier(conn, project_id)
 
 
 def unarchive_project(project_id: int):
@@ -282,10 +255,8 @@ def unarchive_project(project_id: int):
 
     Même forme que `org_store.unarchive_instruction` : la date d'AVANT, lue par une
     CTE dans la même instruction (`RETURNING archived_at` rendrait la valeur neuve,
-    donc NULL), pour que le journal dise ce que le geste a annulé.
-
-    Il revient NON PUBLIÉ, toujours."""
-    with _connect() as conn, conn.transaction():
+    donc NULL), pour que le journal dise ce que le geste a annulé."""
+    with _connect() as conn:
         row = conn.execute(
             "WITH avant AS (SELECT id, archived_at FROM projects "
             "               WHERE id = %s AND archived_at IS NOT NULL) "
@@ -293,54 +264,40 @@ def unarchive_project(project_id: int):
             "FROM avant a WHERE p.id = a.id RETURNING a.archived_at AS avant",
             (project_id,),
         ).fetchone()
-        if row is None:
-            return None
-        _depublier(conn, project_id)
-        return row["avant"]
+        return None if row is None else row["avant"]
 
 
 def reparent_project(project_id: int, new_owner_type: str, new_owner_id: str,
-                     context_org_id: Optional[int] = None) -> bool:
+                     context_org_id: Optional[int] = None) -> None:
     """Change le DÉTENTEUR d'un projet, et repose son « rangé chez » (`context_org_id`).
-    Rend True si le geste a retiré une publication.
 
     Les deux vont ensemble : un projet perso (`owner_type='user'`) TRAVAILLE sous son
     org de contexte (clés résolues par l'axe `project=`, org d'origine affichée) ; il se
     LISTE dans l'org perso de son propriétaire (décision du 28/09/2026), quel que soit
     ce contexte. `context_org_id` est NULL pour un projet non-perso (org/group/
     platform), dont le contexte se dérive de l'owner. L'appelant (`ownership`) calcule
-    l'org de contexte ; ici on l'écrit.
-
-    Publier est la décision du détenteur : elle ne le suit pas chez un autre. Un projet
-    publié qui change de détenteur, entre une équipe et son org compris, n'est plus publié,
-    quel que soit le mode, dans la même transaction."""
+    l'org de contexte ; ici on l'écrit."""
     if new_owner_type == "user":
         upsert_user(new_owner_id)
     ctx = int(context_org_id) if (new_owner_type == "user" and context_org_id) else None
-    with _connect() as conn, conn.transaction():
-        change = conn.execute(
-            "SELECT (owner_type, owner_id) IS DISTINCT FROM (%s::text, %s::text) AS change "
-            "FROM projects WHERE id = %s FOR UPDATE",
-            (new_owner_type, new_owner_id, project_id)).fetchone()
+    with _connect() as conn:
         conn.execute("UPDATE projects SET owner_type = %s, owner_id = %s, "
                      "context_org_id = %s, updated_at = NOW() WHERE id = %s",
                      (new_owner_type, new_owner_id, ctx, project_id))
-        return bool(change and change["change"]) and _depublier(conn, project_id)
 
 
 def get_project_by_mcp_slug(slug: str) -> Optional[dict]:
     """Projet publié sur le sous-domaine `<slug>.mcp.oto.cx`, ou None. Ignore les
-    projets non publiés (`mcp_access='off'`), ceux d'un mode en pause et les archivés
-    (deny-by-default en amont du serveur MCP anonyme → jamais de fuite sur un slug
-    retiré)."""
+    projets non publiés (`mcp_access='off'`) et archivés (deny-by-default en amont
+    du serveur MCP anonyme → jamais de fuite sur un slug retiré)."""
     slug = (slug or "").strip().lower()
     if not slug:
         return None
     with _connect() as conn:
         row = conn.execute(
             f"SELECT {_PROJECT_COLS} FROM projects "
-            "WHERE mcp_slug = %s AND mcp_access <> ALL(%s) AND archived_at IS NULL",
-            (slug, ["off", *MCP_ACCESS_EN_PAUSE]),
+            "WHERE mcp_slug = %s AND mcp_access <> 'off' AND archived_at IS NULL",
+            (slug,),
         ).fetchone()
         return dict(row) if row else None
 
@@ -392,8 +349,8 @@ def set_project_mcp_publication(project_id: int, *, slug: Optional[str],
                                 expose_datastore: bool = False,
                                 expose_datastore_write: bool = False,
                                 expose_docs: bool = False) -> None:
-    """Publie/dé-publie un projet en endpoint MCP. `access='off'` rend le
-    sous-domaine inerte (`_depublier`). Valide le format de slug et l'énumération d'accès —
+    """Publie/dé-publie un projet en endpoint MCP. `access='off'` retire le slug
+    (rend le sous-domaine inerte). Valide le format de slug et l'énumération d'accès —
     la GARDE métier (allowlist credential-safe) est appliquée en amont dans la capacité.
 
     `expose_datastore` = opt-in pour exposer les tools `data_*` (datastore de l'org
@@ -401,9 +358,6 @@ def set_project_mcp_publication(project_id: int, *, slug: Optional[str],
     endpoint `anonymous` est PUBLIC (annuaire) — n'y jamais exposer l'écriture du
     datastore d'une org ; un endpoint `org` a déjà un membre authentifié (sub) qui
     résout `data_*` nativement, l'opt-in y est sans objet.
-    Un nom du mode `secret` (celui que porte la ligne, ou sa forme) ne passe jamais à un
-    autre mode. Changer de nom ne libère pas l'ancien : il reste à ce projet, qui peut le
-    reprendre (`db/noms_de_projet.py`).
     `expose_datastore_write` = opt-in ADDITIONNEL (#193) pour l'écriture ; sans objet
     (forcé FALSE) si la lecture n'est pas exposée."""
     if access not in _MCP_ACCESS:
@@ -414,27 +368,20 @@ def set_project_mcp_publication(project_id: int, *, slug: Optional[str],
     # `anonymous` est public ; un endpoint `org` a déjà un membre authentifié).
     expose_docs = bool(expose_docs) and access == "secret"
     if access == "off":
-        with _connect() as conn:
-            _depublier(conn, project_id)
-        return
-    slug = (slug or "").strip().lower()
-    if not _MCP_SLUG_RE.match(slug):
-        raise ValueError(
-            "mcp_slug invalide: 3+ caractères [a-z0-9-], sans tiret en bordure")
-    from . import noms_de_projet
-    with _connect() as conn, conn.transaction():
-        noms_de_projet.verrouiller(conn)
-        if access in ("anonymous", "org"):
-            ancien = conn.execute(
-                "SELECT 1 FROM projects WHERE id = %s AND mcp_access = 'secret' "
-                "AND mcp_slug = %s", (project_id, slug)).fetchone()
-            if ancien or _SLUG_SECRET_RE.search(slug):
-                raise ValueError(
-                    "mcp_slug invalide: c'est un nom du partage par lien secret, qui ne se "
-                    "réutilise pas — choisis un nom neuf")
-        if noms_de_projet.pris(conn, project_id, slug):
-            raise ValueError(f"slug_taken: le sous-domaine « {slug} » est déjà pris")
-        noms_de_projet.garder(conn, project_id, slug)
+        slug = None
+    else:
+        slug = (slug or "").strip().lower()
+        if not _MCP_SLUG_RE.match(slug):
+            raise ValueError(
+                "mcp_slug invalide: 3+ caractères [a-z0-9-], sans tiret en bordure")
+    with _connect() as conn:
+        if slug is not None:
+            taken = conn.execute(
+                "SELECT id FROM projects WHERE mcp_slug = %s AND id <> %s",
+                (slug, project_id),
+            ).fetchone()
+            if taken:
+                raise ValueError(f"slug_taken: le sous-domaine « {slug} » est déjà pris")
         conn.execute(
             "UPDATE projects SET mcp_slug = %s, mcp_access = %s, mcp_tools = %s, "
             "mcp_expose_datastore = %s, mcp_expose_datastore_write = %s, "
@@ -1189,14 +1136,6 @@ def set_doc_public(doc_id: int, public: bool) -> Optional[str]:
         return token
 
 
-def pages_ouvertes_par_lien(doc_ids: list[int]) -> set[int]:
-    """Celles de ces pages qui portent un lien public, sans l'ouvrir."""
-    with _connect() as conn:
-        return {r["id"] for r in conn.execute(
-            "SELECT id FROM docs WHERE id = ANY(%s) AND public_token_enc IS NOT NULL",
-            (doc_ids,)).fetchall()}
-
-
 def get_doc_by_public_token(token: str) -> Optional[dict]:
     """Lecture publique d'un doc par son token (gap #4a) — son contenu ET son
     PROPRIÉTAIRE.
@@ -1621,18 +1560,14 @@ def delete_doc(doc_id: int) -> int:
 
     doc_links (Ship 4) est purgée en CASCADE des deux côtés (`from_doc` ET `to_doc`) :
     supprimer une page retire ses liens sortants ET les mentions vers elle. Les favoris
-    d'org des pages retirées partent dans la même transaction (`favoris.purger`), et ce
-    que les travaux de transcription gardaient de ces pages aussi
-    (`conservation_transcriptions.vider_des_pages`), si l'installation réduit les contenus gardés.
+    d'org des pages retirées partent dans la même transaction (`favoris.purger`).
     """
     with _connect() as conn, conn.transaction():
         rows = conn.execute(
             _SOUS_ARBRE
             + "DELETE FROM docs WHERE id IN (SELECT id FROM sub) RETURNING id",
             (doc_id,)).fetchall()
-        parties = [r["id"] for r in rows]
-        _favoris.purger(conn, "doc", parties)
-        _transcriptions.vider_des_pages(conn, parties)
+        _favoris.purger(conn, "doc", [r["id"] for r in rows])
         return max(0, len(rows) - 1)   # la page elle-même n'est pas un descendant
 
 
@@ -1953,26 +1888,16 @@ def list_project_files(project_id: int) -> list[dict]:
         return [dict(r) for r in rows]
 
 
-def project_files_expired(limit: int, pas_avant: datetime) -> list[dict]:
-    """Les fichiers dont l'échéance est passée (après `pas_avant`,
-    `objets_a_retirer.pas_avant`), les plus anciens d'abord."""
+def project_files_expired(limit: int = 50) -> list[dict]:
+    """Les fichiers dont l'échéance est passée, les plus anciens d'abord."""
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT id, project_id, s3_key, filename, title, expires_at FROM project_files "
-            "WHERE expires_at <= NOW() AND expires_at >= %s "
-            "ORDER BY expires_at LIMIT %s", (pas_avant, limit),
+            "SELECT id, project_id, s3_key, filename, title, expires_at, "
+            "expires_at < NOW() - INTERVAL '24 hours' AS en_retard FROM project_files "
+            "WHERE expires_at IS NOT NULL AND expires_at <= NOW() "
+            "ORDER BY expires_at LIMIT %s", (limit,),
         ).fetchall()
         return [dict(r) for r in rows]
-
-
-def gros_fichiers_anciens(vie_s: int, pas_avant: datetime) -> dict[str, int]:
-    """Ce que `pas_avant` écarte des deux purges : fichiers échus, dépôts jamais clos."""
-    with _connect() as conn:
-        return dict(conn.execute(
-            "SELECT (SELECT count(*) FROM project_files WHERE expires_at < %(b)s) AS fichiers, "
-            "  (SELECT count(*) FROM large_upload_slots "
-            "    WHERE opened_at + make_interval(secs => %(v)s) < %(b)s) AS depots",
-            {"b": pas_avant, "v": int(vie_s)}).fetchone())
 
 
 def project_files_large_active(org_id: int) -> list[dict]:
@@ -2060,16 +1985,15 @@ def liberer_gros_depot(s3_key: str) -> None:
         conn.execute("DELETE FROM large_upload_slots WHERE s3_key = %s", (s3_key,))
 
 
-def gros_depots_echus(vie_s: int, pas_avant: datetime) -> list[str]:
+def gros_depots_echus(vie_s: int) -> list[str]:
     """Les clés de stockage des dépôts que plus aucun lien ne peut clore (ouverts depuis
-    `vie_s` secondes ou plus, échus après `pas_avant`). Leur ligne reste : on la retire une fois l'objet traité
+    `vie_s` secondes ou plus). Leur ligne reste : on la retire une fois l'objet traité
     (`liberer_gros_depot`)."""
     with _connect() as conn:
         rows = conn.execute(
             "SELECT s3_key FROM large_upload_slots "
-            "WHERE opened_at <= clock_timestamp() - make_interval(secs => %(v)s) "
-            "  AND opened_at + make_interval(secs => %(v)s) >= %(b)s "
-            "ORDER BY opened_at", {"v": int(vie_s), "b": pas_avant}).fetchall()
+            "WHERE opened_at <= clock_timestamp() - make_interval(secs => %s) "
+            "ORDER BY opened_at", (int(vie_s),)).fetchall()
         return [r["s3_key"] for r in rows]
 
 
@@ -2193,30 +2117,28 @@ def get_extracted_text(file_id: int) -> Optional[dict]:
 
 
 def delete_project_file(file_id: int) -> Optional[dict]:
-    """Supprime la ligne et met son objet dans la file de retrait, d'un seul geste ; rend
-    `{s3_key}` (ou None si inconnu). Un gros fichier (`expires_at`) partira avec toutes ses
-    versions. À n'appeler que par `large_uploads.supprimer_fichier_projet`.
+    """Supprime la ligne et renvoie la `s3_key` à purger (ou None si inconnu).
 
     Le texte extrait part avec (CASCADE) : aucune ligne d'extraction ne survit à son
     fichier, donc aucune tâche fantôme ne revient dans la file."""
-    cles = objets_a_retirer.deplacer(
-        "project_files", [file_id], toutes_versions="expires_at IS NOT NULL",
-        project_id="project_id")
-    return {"s3_key": cles[0]} if cles else None
+    with _connect() as conn:
+        row = conn.execute(
+            "DELETE FROM project_files WHERE id = %s RETURNING project_id, s3_key",
+            (file_id,),
+        ).fetchone()
+        return dict(row) if row else None
 
 
 def set_project_file_public(file_id: int, public: bool,
                             public_url: Optional[str]) -> Optional[dict]:
-    """Bascule l'état public d'un fichier (ADR 0032 §3, B4b) ; renvoie la ligne à jour, ou
-    None si elle n'existe plus. L'accès est celui de l'OBJET : les autres lignes qui le
-    désignent (deux dépôts identiques d'avant les clés par dépôt) prennent le même état."""
+    """Bascule l'état public d'un fichier (ADR 0032 §3, B4b) ; renvoie la ligne à jour."""
     with _connect() as conn:
-        rows = conn.execute(
-            f"UPDATE project_files SET public = %s, public_url = %s WHERE s3_key = "
-            f"  (SELECT s3_key FROM project_files WHERE id = %s) RETURNING {_PFILE_COLS}",
+        row = conn.execute(
+            f"UPDATE project_files SET public = %s, public_url = %s WHERE id = %s "
+            f"RETURNING {_PFILE_COLS}",
             (public, public_url, file_id),
-        ).fetchall()
-        return next((dict(r) for r in rows if r["id"] == file_id), None)
+        ).fetchone()
+        return dict(row) if row else None
 
 
 # --- Copie profonde d'un projet (« modèle », ADR 0032 §7 B5a) -----------------

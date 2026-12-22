@@ -19,9 +19,7 @@ est faite — un passage coupé reprend à la première étape non notée :
 4. `comptes`  — le compte de connexion de chaque partant, et ses jetons `oto_` ;
    puis ATTENTE de `ATTENTE_APRES_COMPTES` : un JWT déjà émis vit encore une heure, et
    son premier appel recréerait la ligne `users` qu'on s'apprête à effacer ;
-5. `noms_publics` — l'empreinte des noms publics des projets qui partent : ils restent
-   réservés (`db/noms_de_projet.py`) ;
-   `base`     — la purge de la base (`purge.purger`), puis le recomptage : un résidu
+5. `base`     — la purge de la base (`purge.purger`), puis le recomptage : un résidu
    relance une passe, un résidu après deux passes est un échec nommé ;
 6. `archives` — les archives froides du journal, réécrites sans l'org ;
 7. `done`     — le reçu final, ce qui était personnel retiré de la demande, et un mail
@@ -77,11 +75,7 @@ def passer(*, dry_run: bool = False) -> dict:
 def avancer(d: dict) -> bool:
     """Fait avancer UNE demande `running`. Rend True quand elle est finie."""
     from .. import media_store
-    from ..db import noms_de_projet, objets_a_retirer
     from ..db._conn import _connect_autocommit
-    # Avant de détacher quoi que ce soit : ce que CET effacement laisse à retirer n'est pas
-    # de l'ancien stock.
-    objets_a_retirer.arriver()
     inst = Instantane.depuis_json(d["snapshot"])
     recu = dict(d.get("receipt") or {})
 
@@ -135,10 +129,6 @@ def avancer(d: dict) -> bool:
             le = datetime.fromisoformat(recu["comptes"]["le"])
             if inst.partants and _maintenant() < le + ATTENTE_APRES_COMPTES:
                 return False
-            # Avant la première ligne effacée, une seule fois : une purge reprise ne
-            # retrouverait plus les projets déjà partis.
-            if noms_de_projet.RECU not in recu:
-                noter(noms_de_projet.RECU, purge.noms_publics(conn, inst))
             ecrit = purge.purger(conn, inst)
             reste = purge.residu(conn, inst)
             if reste:

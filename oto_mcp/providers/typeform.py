@@ -37,7 +37,6 @@ CONNECTOR = _c(
                  "acts as the account that created it."),
         CredentialField(
             "region", "Data center", secret=False, required=False,
-            destination="setting",
             choices=("us", "eu", "eu2"),
             help="Where the account's responses are stored: empty or « us » "
                  "(api.typeform.com), « eu » (api.eu.typeform.com), « eu2 » "

@@ -160,7 +160,7 @@ def test_les_lecteurs_de_chaque_connecteur_lisent_le_coffre(live):
 
 def _console(op, **kw):
     from oto_mcp.capabilities import platform_connectors as pc
-    return pc._connector_setting(types.SimpleNamespace(sub="admin", channel="rest"),
+    return pc._connector_setting(types.SimpleNamespace(sub="admin"),
                                  pc.ConnectorSettingInput(op=op, **kw))
 
 

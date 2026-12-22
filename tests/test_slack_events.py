@@ -363,7 +363,7 @@ def pose(monkeypatch):
     monkeypatch.setattr(RT.db, "comptage_perime",
                         lambda o, t: {"expired_count": 0, "expired_since": None,
                                       "expired_last": None})
-    ligne = {"id": 5, "org_id": ORG, "sub": "jane-example", "kind": "webhook",
+    ligne = {"id": 5, "org_id": ORG, "sub": "alexis", "kind": "webhook",
              "procedure": "assistant", "tools": ["a"], "enabled": True,
              "payload_mode": "ignore", "payload_fields": None,
              "model": "claude-sonnet-5", "hook_auth": "bearer",
@@ -390,7 +390,7 @@ def pose(monkeypatch):
 
 
 def _poser_slack():
-    return asyncio.run(RT._hook_auth(ResolvedCtx(sub="jane-example", org_id=ORG),
+    return asyncio.run(RT._hook_auth(ResolvedCtx(sub="alexis", org_id=ORG),
                                      RT.HookAuthInput(trigger_id=5, hook_auth="slack")))
 
 
@@ -1060,40 +1060,9 @@ def test_la_note_arrivee_pendant_l_ATTENTE_arrete_tout(frais):
     assert 0 < frais["dormi"][0] <= slack_events.ATTENTE_DE_LA_NOTE_S
 
 
-def test_sans_marque_de_saisie_une_reponse_fraiche_part_apres_l_attente(frais):
-    """Sans `client_msg_id`, rien ne dit que ce n'est pas un agent : l'attente reste."""
+def test_une_vraie_reponse_fraiche_part_apres_l_attente(frais):
     assert _recevoir(_reponse_fraiche(frais))["job_id"] == 900
     assert len(frais["dormi"]) == 1 and frais["enfile"]["t"]["id"] == 12
-
-
-def test_une_reponse_TAPEE_part_sans_attendre(frais):
-    corps = _reponse_fraiche(frais)
-    corps["event"]["client_msg_id"] = "6f1c0b3e-0000-4000-8000-000000000000"
-    assert _recevoir(corps)["job_id"] == 900
-    assert frais["dormi"] == [] and frais["enfile"]["t"]["id"] == 12
-
-
-@pytest.mark.parametrize("valeur", ["", None, 7, {}])
-def test_une_marque_de_saisie_illisible_garde_l_attente(frais, valeur):
-    corps = _reponse_fraiche(frais)
-    corps["event"]["client_msg_id"] = valeur
-    assert _recevoir(corps)["job_id"] == 900
-    assert len(frais["dormi"]) == 1
-
-
-def test_un_message_NOTE_est_a_nous_meme_marque_comme_tape(frais):
-    frais["note_pendant"] = "users.info"
-    corps = _reponse_fraiche(frais)
-    corps["event"]["client_msg_id"] = "6f1c0b3e-0000-4000-8000-000000000000"
-    assert _recevoir(corps)["ignored"] == "agent_post"
-    assert frais["enfile"] is None and frais["dormi"] == []
-
-
-def test_une_MENTION_tapee_porte_la_marque_aussi():
-    corps = _reponse()
-    corps["event"].update(type="app_mention", client_msg_id="6f1c0b3e")
-    d = slack_events.demande_de(corps)
-    assert d.mention and d.tape
 
 
 def test_une_reponse_qui_n_est_plus_fraiche_part_sans_attendre(poste, monkeypatch):

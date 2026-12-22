@@ -27,7 +27,6 @@ import logging
 import os
 import re
 import secrets
-import time
 from dataclasses import dataclass
 from typing import Callable
 from urllib.parse import quote, unquote, urlsplit
@@ -68,15 +67,6 @@ class MediaError(Exception):
         super().__init__(message or code)
         self.status = status
         self.code = code
-
-
-class RefermetureRefusee(MediaError):
-    """Un objet n'a pas pu être remis en privé. `encore_public` : une version se lit encore
-    sans connexion (True), ou le stockage ne laisse pas le vérifier (None)."""
-
-    def __init__(self, motif: str, encore_public: bool | None):
-        super().__init__(500, "acl_failed", motif)
-        self.encore_public = encore_public
 
 
 def max_image_bytes() -> int:
@@ -616,12 +606,9 @@ def servi_en_ligne(ctype: str | None) -> bool:
 def upload_fichier_projet(project_id: int | str, data: bytes, ctype: str,
                           filename: str, *, max_bytes: int) -> str:
     """Range un fichier de projet déjà jugé (`type_de_fichier_projet`) et rend sa clé :
-    écrit sous son type s'il est servi en ligne, sinon neutre et en téléchargement. Une clé
-    par dépôt : deux fichiers au même contenu ne partagent pas d'objet, donc ni leur accès
-    public, ni leur suppression."""
+    écrit sous son type s'il est servi en ligne, sinon neutre et en téléchargement."""
     return upload_object("project-files", str(project_id), data, ctype, filename,
-                         max_bytes=max_bytes, servi=servi_fichier_projet(ctype),
-                         propre_au_depot=True)
+                         max_bytes=max_bytes, servi=servi_fichier_projet(ctype))
 
 
 def servi_fichier_projet(ctype: str) -> TypeServi:
@@ -728,10 +715,6 @@ def upload_image(prefix: str, owner_id: str, data: bytes, content_type: str) -> 
         raise MediaError(413, "image_too_large", f"Image > {max_image_bytes()} octets.")
     entetes = _entetes_publics(data)
     digest = hashlib.sha256(data).hexdigest()[:32]
-    if prefix != "images":
-        # Une image de profil est RETIRÉE quand on la remplace : une clé par dépôt, pour que
-        # le retrait de l'ancienne n'emporte pas la même image redéposée.
-        digest = f"{digest}-{secrets.token_hex(8)}"
     key = f"{prefix}/{quote(owner_id, safe='')}/{digest}.{_ALLOWED[entetes['ContentType']]}"
     try:
         _get_client().put_object(Bucket=_bucket(), Key=key, Body=data, **entetes)
@@ -874,25 +857,38 @@ def upload_transit(prefix: str, owner_id: str, data: bytes, content_type: str,
 
 def delete_transit(prefix: str, owner_id: str, digest: str) -> None:
     """Supprime un dépôt de transit (`upload_transit`) dès qu'il a servi, sans attendre
-    la purge de `tmp/`. Un échec LÈVE (`MediaError`) : l'appelant le journalise.
-    `prefix` ∈ `PREFIXES_TRANSIT`."""
+    la purge de `tmp/`. Contrairement à `delete_by_key`, un échec LÈVE (`MediaError`) :
+    l'appelant le journalise. `prefix` ∈ `PREFIXES_TRANSIT`."""
     if prefix not in PREFIXES_TRANSIT:
         raise MediaError(500, "unknown_prefix", f"Préfixe de transit inconnu : {prefix!r}.")
-    delete_by_key(cle_transit(prefix, owner_id, digest))
+    try:
+        _get_client().delete_object(Bucket=_bucket(), Key=cle_transit(prefix, owner_id, digest))
+    except MediaError:
+        raise
+    except Exception as e:  # boto / réseau
+        raise MediaError(500, "delete_failed", str(e))
 
 
-def cles_de_l_url(url: str | None) -> list[str]:
-    """Les clés que peut désigner l'URL d'un avatar ou d'un logo : son chemin tel quel
-    (`public_url`) et, s'il est encodé, décodé d'un niveau. Vide hors de ces deux dossiers
-    (une photo servie ailleurs) : il n'y a rien à retirer."""
+def delete_by_url(url: str) -> None:
+    """Supprime l'objet pointé par `url` (best-effort — n'échoue jamais).
+
+    Ne supprime que si l'URL appartient bien à notre base publique/bucket.
+    """
     if not url:
-        return []
-    base = (os.environ.get("OTO_MCP_S3_PUBLIC_BASE_URL") or "").rstrip("/")
-    chemin = (url[len(base) + 1:] if base and url.startswith(base + "/")
-              else urlsplit(url).path.lstrip("/"))
-    if chemin.split("/", 1)[0] not in ("avatars", "org-logos"):
-        return []
-    return list(dict.fromkeys((chemin, unquote(chemin))))
+        return
+    try:
+        base = os.environ.get("OTO_MCP_S3_PUBLIC_BASE_URL")
+        if base and url.startswith(base.rstrip("/") + "/"):
+            key = url[len(base.rstrip("/")) + 1:]
+        else:
+            # virtual-hosted : tout après le 1er "/" du path
+            key = urlsplit(url).path.lstrip("/")
+        if not key:
+            return
+        _get_client().delete_object(Bucket=_bucket(), Key=key)
+    # noqa: SILENT — best-effort : un orphelin S3 ne casse jamais la requête user
+    except Exception:
+        pass  # best-effort : un orphelin ne doit jamais casser la requête user
 
 
 # --- Blobs applicatifs DURABLES (documents de projet, ADR 0032 §3) -----------
@@ -902,8 +898,7 @@ def cles_de_l_url(url: str | None) -> list[str]:
 
 def upload_object(prefix: str, owner_id: str, data: bytes, content_type: str,
                   filename: str | None = None, *, max_bytes: int | None = None,
-                  propre_au_depot: bool = False, servi: TypeServi | None = None,
-                  avant: Callable[[str], None] | None = None) -> str:
+                  propre_au_depot: bool = False, servi: TypeServi | None = None) -> str:
     """Stocke un blob DURABLE (hors `tmp/`, pas d'ACL public) et renvoie sa **clé**
     S3 (à persister). L'URL d'accès se génère à la lecture via `presign_get`. Clé
     par hash de contenu → ré-upload identique idempotent. `max_bytes` (optionnel)
@@ -919,9 +914,7 @@ def upload_object(prefix: str, owner_id: str, data: bytes, content_type: str,
     (#562), décidé sur le contenu — neutre et en téléchargement s'il est actif ou
     non reconnu. C'est ce que serviront son URL présignée et son URL publique.
     `servi` : le type servi déjà jugé par l'appelant (un fichier de projet,
-    `upload_fichier_projet`), écrit tel quel.
-    `avant(clé)` : appelé juste avant l'écriture, pour qui note la clé d'abord (un dépôt
-    coupé ne laisse alors aucun objet que rien ne désigne) ; s'il lève, rien n'est écrit."""
+    `upload_fichier_projet`), écrit tel quel."""
     if prefix not in PREFIXES_DURABLES:
         raise MediaError(500, "unknown_prefix", f"Préfixe de blob durable inconnu : {prefix!r}.")
     if not data:
@@ -936,8 +929,6 @@ def upload_object(prefix: str, owner_id: str, data: bytes, content_type: str,
     # Le nom ENCODÉ va dans l'en-tête (RFC 5987, c'est sa place), jamais dans la clé.
     entetes = _entetes_durables(data, content_type, quote(filename or "file", safe=""),
                                 servi)
-    if avant is not None:
-        avant(key)
     try:
         _get_client().put_object(Bucket=_bucket(), Key=key, Body=data, **entetes)
         return key
@@ -1002,7 +993,8 @@ class ObjetLu:
 
 def _absent(e: Exception) -> bool:
     """L'objet n'existe pas (jamais posé, ou purgé) : le code d'erreur S3 de boto."""
-    return retrait_seau.introuvable(e)
+    code = (getattr(e, "response", None) or {}).get("Error", {}).get("Code")
+    return code in ("404", "NoSuchKey", "NotFound")
 
 
 def lire_objet(key: str, *, max_bytes: int | None = None) -> ObjetLu:
@@ -1047,28 +1039,8 @@ def presign_get(key: str, *, expiry: int | None = None,
             f"attachment; filename*=UTF-8''{quote(download_as, safe='')}")
     try:
         return _lien_de_lecture(params, expiry or presign_expiry())
-    except MediaError:
-        raise
     except Exception as e:
         raise MediaError(500, "presign_failed", str(e))
-
-
-#: La durée maximale d'un lien signé pour un jeton qui ne fait que lire une org.
-LIEN_LECTURE_D_ORG_MAX_S = 3600
-
-
-def _duree_admise(expiry: int) -> int:
-    """La durée d'un lien signé sous la requête en cours. Pour un jeton qui ne fait que
-    lire une org : une heure au plus, et jamais au-delà de l'échéance du jeton — le lien se
-    suffit à lui-même, il lui survivrait. Inchangée pour tout autre porteur."""
-    from . import verrou_org
-    lecture = verrou_org.lecture_de_la_requete()
-    if lecture is None:
-        return expiry
-    reste = int((lecture.expire_le or 0) - time.time())
-    if reste <= 0:
-        raise MediaError(403, "token_expired", "Le jeton qui demande ce lien est échu.")
-    return min(expiry, LIEN_LECTURE_D_ORG_MAX_S, reste)
 
 
 def _lien_de_lecture(params: dict, expiry: int, client=None) -> str:
@@ -1077,7 +1049,6 @@ def _lien_de_lecture(params: dict, expiry: int, client=None) -> str:
     l'instance sert ses liens elle-même (`OTO_MCP_FILES_BASE_URL`) — le lien de
     l'instance qui scelle ces mêmes paramètres pour la même durée (`liens_fichiers`)."""
     from . import liens_fichiers
-    expiry = _duree_admise(expiry)
     if liens_fichiers.actif():
         return liens_fichiers.lien(liens_fichiers.LECTURE, params, expiry=expiry)
     return (client or _get_client()).generate_presigned_url(
@@ -1099,47 +1070,14 @@ def url_presignee_du_stockage(operation: str, cible: dict, expiry: int) -> str:
 
 
 def delete_by_key(key: str) -> None:
-    """Efface un objet par sa clé. Un objet déjà absent compte comme effacé ; tout autre
-    échec LÈVE `MediaError` (`delete_failed`) : l'appelant garde la clé (`objets_a_retirer`).
-    Dans un seau versionné, ne pose qu'un marqueur : l'objet ne se sert plus, son contenu suit
-    la durée de vie des anciennes versions. Définitif : `supprimer_toutes_versions`."""
+    """Supprime un objet par sa clé (best-effort — n'échoue jamais)."""
     if not key:
         return
     try:
         _get_client().delete_object(Bucket=_bucket(), Key=key)
-    except MediaError:
-        raise
-    except Exception as e:  # boto / réseau
-        if not retrait_seau.introuvable(e):
-            raise MediaError(500, "delete_failed", _motif(e)) from None
-
-
-def _motif(e: Exception) -> str:
-    """Ce qu'on dit d'un refus : le code du stockage, ou le type de la panne — jamais son
-    texte, qui peut porter la clé."""
-    return retrait_seau.code_d_erreur(e) or type(e).__name__
-
-
-def _fermer_la_courante(key: str) -> None:
-    """Au mieux, quand `refermer` ne peut pas vérifier les versions : son refus est levé."""
-    try:
-        _get_client().put_object_acl(Bucket=_bucket(), Key=key, ACL="private")
-    # noqa: SILENT — l'appelant lève déjà son refus, quoi qu'il arrive ici
+    # noqa: SILENT — best-effort : un orphelin S3 ne casse jamais la requête user
     except Exception:
         pass
-
-
-def cles_sous(prefix: str) -> list[str]:
-    """Les clés des objets COURANTS d'une famille durable (`PREFIXES_DURABLES`). Lève
-    `MediaError` si le stockage refuse : une liste tronquée se lirait comme complète."""
-    if prefix not in PREFIXES_DURABLES:
-        raise MediaError(500, "unknown_prefix", f"Préfixe de blob durable inconnu : {prefix!r}.")
-    try:
-        pages = _get_client().get_paginator("list_objects_v2").paginate(
-            Bucket=_bucket(), Prefix=f"{prefix}/")
-        return [o["Key"] for page in pages for o in page.get("Contents", ())]
-    except Exception as e:  # boto / réseau
-        raise MediaError(500, "list_failed", str(e)) from None
 
 
 def supprimer_toutes_versions(key: str) -> int:
@@ -1152,24 +1090,28 @@ def supprimer_toutes_versions(key: str) -> int:
         return 0
     try:
         return retrait_seau.supprimer_toutes_versions(_get_client(), _bucket(), key)
-    except MediaError:
-        raise
     except Exception as e:  # boto / réseau
-        raise MediaError(500, "delete_failed", _motif(e)) from None
+        raise MediaError(500, "delete_failed", str(e)) from None
 
 
-def refermer(key: str) -> int:
-    """Remet en privé TOUTES les versions d'un objet et relit leur accès
-    (`retrait_seau.refermer`). **Lève** `RefermetureRefusee` si l'une reste publique, ou si le
-    stockage ne laisse ni les lister ni lire leur accès : « privé » ne se dit que vérifié. La
-    version courante est refermée même quand on ne peut pas vérifier les autres."""
+def retirer_fichier_projet(fichier: dict) -> bool:
+    """Retire du stockage l'objet d'un fichier de projet — LA voie de toutes les
+    suppressions (à la main, par l'outil ou la route, et à échéance). Un gros fichier
+    (`expires_at` renseigné, `large_uploads`) part avec TOUTES ses versions, sinon le
+    seau versionné garderait ses Go ; un fichier ordinaire, par sa clé (best-effort).
+    Rend False si le stockage a refusé, journalisé — jamais levé."""
+    key = fichier.get("s3_key")
+    if fichier.get("expires_at") is None:
+        delete_by_key(key)
+        return True
     try:
-        return retrait_seau.refermer(_get_client(), _bucket(), key)
-    except retrait_seau.ResteePublique as e:
-        raise RefermetureRefusee(str(e), True) from None
-    except Exception as e:  # boto / réseau
-        _fermer_la_courante(key)
-        raise RefermetureRefusee(_motif(e), None) from None
+        supprimer_toutes_versions(key)
+        return True
+    except MediaError as e:
+        logging.getLogger(__name__).warning(
+            "fichier de projet %s : versions du gros fichier non retirées : %s",
+            fichier.get("id"), e)
+        return False
 
 
 def client_et_seau():
@@ -1190,8 +1132,7 @@ def make_public(key: str) -> str:
 
 
 def make_private(key: str) -> None:
-    """Repasse un objet en `private`, TOUTES versions (`refermer`). **Lève**
-    `MediaError` si une version ne s'est pas refermée ou ne se vérifie pas.
+    """Repasse un objet en `private`. **Lève** `MediaError` si l'ACL n'a pas bougé.
 
     Symétrique de `make_public` — et ce n'est pas cosmétique. Tant que cette bascule
     était best-effort, une ACL refusée laissait l'objet `public-read` avec son URL
@@ -1199,8 +1140,12 @@ def make_private(key: str) -> None:
     l'écran disait privé, le fichier ne l'était pas (inventaire des silences du
     2026-08-27, site B1). L'asymétrie ÉTAIT le bug ; la symétrie est la correction.
     """
-    if key:
-        refermer(key)
+    if not key:
+        return
+    try:
+        _get_client().put_object_acl(Bucket=_bucket(), Key=key, ACL="private")
+    except Exception as e:
+        raise MediaError(500, "acl_failed", str(e))
 
 
 # --- Gros fichiers : dépôt multipart DIRECT vers le stockage -------------------------
@@ -1278,16 +1223,16 @@ def clore_multipart(key: str, upload_id: str, parties: list[dict]) -> None:
         raise MediaError(500, "complete_failed", str(e))
 
 
-def abandonner_multipart(key: str, upload_id: str) -> bool:
-    """Abandonne un dépôt multipart ; False si le stockage a refusé (un dépôt déjà clos ou
-    purgé n'est pas un refus). Ce qui échoue ici est repris par la boucle `fichiers_echus`
+def abandonner_multipart(key: str, upload_id: str) -> None:
+    """Abandonne un dépôt multipart (best-effort : un dépôt déjà clos ou purgé n'est pas
+    un refus). Ce qui échoue ici est repris par la boucle `fichiers_echus`
     (`abandonner_depots_anciens`) ; la règle de cycle de vie du seau (7 jours) reste un
     dernier filet."""
     try:
         _get_client().abort_multipart_upload(Bucket=_bucket(), Key=key, UploadId=upload_id)
-    except Exception as e:  # noqa: BLE001, SILENT — rendu à l'appelant ; la boucle réessaie
-        return retrait_seau.code_d_erreur(e) == "NoSuchUpload"
-    return True
+    # noqa: SILENT — best-effort : le cycle de vie du seau purge ce qui resterait
+    except Exception:
+        pass
 
 
 def depots_multipart(prefix: str) -> list[dict]:
@@ -1308,21 +1253,16 @@ def depots_multipart(prefix: str) -> list[dict]:
         raise MediaError(500, "list_failed", str(e)) from None
 
 
-def abandonner_depots_anciens(prefix: str, age_s: int, pas_avant) -> int:
+def abandonner_depots_anciens(prefix: str, age_s: int) -> int:
     """Abandonne les dépôts multipart ouverts sous `prefix` depuis plus de `age_s`
-    secondes, échus après `pas_avant` (leurs parties sont libérées) ; rend combien l'ont
-    été, et journalise les refus. Le nettoyage ne dépend pas
+    secondes (leurs parties sont libérées) ; rend combien. Le nettoyage ne dépend pas
     d'une règle de cycle de vie posée à la main sur le seau."""
     from datetime import datetime, timedelta, timezone
-    age, maintenant = timedelta(seconds=age_s), datetime.now(timezone.utc)
-    echus = [d for d in depots_multipart(prefix) if d["initiated"] + age < maintenant]
-    vieux = [d for d in echus if d["initiated"] + age >= pas_avant]
-    faits = sum(abandonner_multipart(d["key"], d["upload_id"]) for d in vieux)
-    if faits < len(echus):
-        logging.getLogger(__name__).warning(
-            "stockage : %d dépôt(s) par parties non abandonné(s) (refus), %d ancien(s) non "
-            "traité(s)", len(vieux) - faits, len(echus) - len(vieux))
-    return faits
+    limite = datetime.now(timezone.utc) - timedelta(seconds=age_s)
+    vieux = [d for d in depots_multipart(prefix) if d["initiated"] < limite]
+    for d in vieux:
+        abandonner_multipart(d["key"], d["upload_id"])
+    return len(vieux)
 
 
 def lire_debut(key: str, n: int = 65536) -> bytes:

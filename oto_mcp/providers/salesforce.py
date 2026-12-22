@@ -36,7 +36,7 @@ CONNECTOR = _c(
         # blocks authentication via login.salesforce.com — increasingly the
         # default — makes the consent fail. Experienced on 31/07.
         CredentialField("login_url", "Login URL (your My Domain)",
-                        secret=False, destination="url",
+                        secret=False,
                         help="https://<your-domain>.my.salesforce.com — WITHOUT the "
                              "\"-setup\" of the console domain. Sandbox: "
                              "https://<domain>.sandbox.my.salesforce.com"),

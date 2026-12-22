@@ -13,8 +13,7 @@ séquence. Ce qu'elle retire au service : le DDL, la propriété, `TRUNCATE`, `R
 écrit aussi par SQL composé (purges et imports de périmètre, ré-adressage des comptes sur
 toutes les colonnes `*_sub`, `ON CONFLICT DO UPDATE` qui exige `UPDATE`), qu'un relevé
 textuel ne voit pas ; resserrer une table (ajout seul, `UPDATE` par colonne) se fait
-table par table, prouvé par la suite jouée sous le rôle. Resserrée : `lectures_sensibles`
-(ajout seul, purgée par sa fonction, `FONCTIONS`).
+table par table, prouvé par la suite jouée sous le rôle.
 
 **Une séquence possédée par une colonne** (SERIAL, `OWNED BY`, identité) se déclare
 « table.colonne », jamais par son nom : ce nom suit la table à sa naissance, pas à son
@@ -50,7 +49,6 @@ DROITS: dict[str, tuple[str, ...]] = {
     "agent_health_settings": DML,
     "api_apps": DML,
     "apify_runs": DML,
-    "travaux_lances": DML,
     "apollo_phone_reveals": DML,
     "app_blobs": DML,
     "app_consents": DML,
@@ -58,8 +56,6 @@ DROITS: dict[str, tuple[str, ...]] = {
     "app_projects": DML,
     "app_reads": DML,
     "app_revisions": DML,
-    "app_row_file_deletions": DML,
-    "app_row_files": DML,
     "app_table_access": DML,
     "app_trees": DML,
     "apps": DML,
@@ -134,8 +130,6 @@ DROITS: dict[str, tuple[str, ...]] = {
     "limite_refus_jour": DML,
     "nodes": DML,
     "option_comps": DML,
-    "objets_a_retirer": DML,
-    "objets_a_retirer_debut": DML,
     "org_disabled_tools": DML,
     "org_entitlements": DML,
     "org_erasures": DML,
@@ -222,8 +216,6 @@ DROITS: dict[str, tuple[str, ...]] = {
     "app_consents.id": SEQUENCE,
     "app_files.id": SEQUENCE,
     "app_revisions.id": SEQUENCE,
-    "app_row_file_deletions.id": SEQUENCE,
-    "app_row_files.id": SEQUENCE,
     "app_trees.id": SEQUENCE,
     "apps.id": SEQUENCE,
     "billing_invoices.id": SEQUENCE,
@@ -252,7 +244,6 @@ DROITS: dict[str, tuple[str, ...]] = {
     "lectures_sensibles.id": SEQUENCE,
     "legal_acceptance_events.id": SEQUENCE,
     "nodes.id": SEQUENCE,
-    "objets_a_retirer.id": SEQUENCE,
     "org_erasures.id": SEQUENCE,
     "org_groups.id": SEQUENCE,
     "org_instructions.id": SEQUENCE,
@@ -291,7 +282,9 @@ DROITS: dict[str, tuple[str, ...]] = {
 #: Droits encore accordés en plus de `DROITS`, que le contrôle ne compte ni en manque ni en
 #: trop : la livraison les accorde, un état où ils manquent reste admis au démarrage et
 #: par la sonde.
-TOLERES: dict[str, tuple[str, ...]] = {}
+TOLERES: dict[str, tuple[str, ...]] = {
+    "lectures_sensibles": ("UPDATE", "DELETE"),
+}
 
 #: fonction (nom et arguments, tels que `pg_get_function_identity_arguments` les écrit)
 #: -> privilèges accordés au rôle applicatif. La livraison retire tout EXECUTE accordé au

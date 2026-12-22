@@ -10,7 +10,6 @@ import pytest
 
 from oto_mcp import (access, account_suspension, credentials_store, group_store, roles,
                      session_org)
-from oto_mcp.access import heritage
 from oto_mcp.mcp_errors import McpError
 
 ORG, GID, MOI, PRETEUSE = 7, 3, "u1", "preteuse"
@@ -149,47 +148,3 @@ def test_un_connecteur_mono_compte_designe_le_pret_par_sa_ref(coffre):
     ref = f"member:{ORG}:{PRETEUSE}:serper"
     assert f"`_instance=` with one of `{ref}`" in err.message
     assert err.data["lent_accounts"][0]["instance"] == ref
-
-
-# ── Qui atteint l'équipe sans en être membre ─────────────────────────────────
-
-@pytest.fixture(params=["admin_de_l_org", "beneficiaire_d_un_projet"])
-def hors_equipe(request, coffre, monkeypatch):
-    """MOI atteint GID sans en être membre : par la vue d'équipe d'un admin de l'org, ou
-    par l'héritage d'un projet que l'équipe partage."""
-    monkeypatch.setattr(group_store, "is_group_member", lambda sub, gid: False)
-    if request.param == "beneficiaire_d_un_projet":
-        monkeypatch.setattr(access, "current_group", lambda sub: None)
-        cles = heritage.ClesDuProjet(sub=MOI, projet=9, org=ORG, membre=True,
-                                     org_heritee=True, groupe_herite=GID)
-        monkeypatch.setattr(heritage, "du_contexte", lambda sub, org: cles)
-    return coffre
-
-
-def test_un_non_membre_n_est_pas_servi_par_le_pret_meme_nomme(hors_equipe):
-    with pytest.raises(McpError) as e:
-        _resoudre(account="jane")
-    assert "`jane` not found" in e.value.error.message
-
-
-def test_un_non_membre_passe_au_palier_suivant_sans_que_le_pret_lui_soit_propose(hors_equipe):
-    hors_equipe["org"] = {"principal": "K-ORG"}
-    assert _resoudre().key == "K-ORG"
-    hors_equipe["org"] = {}
-    with pytest.raises(McpError) as e:
-        _resoudre()
-    assert "jane" not in str(e.value.error)
-
-
-def test_un_non_membre_garde_les_cles_de_l_equipe_elle_meme(hors_equipe):
-    hors_equipe["equipe"] = {"siege": "K-EQUIPE"}
-    assert _resoudre().key == _resoudre(account="siege").key == "K-EQUIPE"
-
-
-def test_un_non_membre_n_est_pas_servi_sur_un_connecteur_mono_compte(hors_equipe):
-    hors_equipe["multi"] = False
-    hors_equipe["prets"] = {("", CHEZ_PRETEUSE): "K-PRET"}
-    with pytest.raises(McpError):
-        _resoudre()
-    hors_equipe["equipe"] = {"": "K-EQUIPE"}
-    assert _resoudre().key == "K-EQUIPE"

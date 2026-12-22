@@ -1,6 +1,6 @@
 """The coordinates of an OAuth application that belongs to the INSTANCE — one reader.
 
-Microsoft, jefacture, mento, instagram_meta, hubspot, slack, linkedin_ads, meta_ads and stripe sign their
+Microsoft, jefacture, mento, instagram_meta, hubspot, slack, linkedin_ads and meta_ads sign their
 consent flows with an application the instance operator registered once at the provider.
 Its coordinates come in two kinds, stored in two places:
 
@@ -13,7 +13,7 @@ Its coordinates come in two kinds, stored in two places:
 
 The split is decided by the NAME of the key (`connector_settings.a_la_forme_d_un_secret`,
 a closed list of patterns), the same predicate that makes `connector_settings` refuse a
-secret and that sends the admin route's `op=set` to the vault. A secret is read from
+secret and that routes the admin console's `op=set` to the vault. A secret is read from
 the vault ONLY: a stray plain row of the same key in `connector_settings` is never read
 (no fallback) — a missing secret is reported missing, by the connector's own refusal.
 
@@ -27,17 +27,6 @@ from typing import Sequence
 
 from .. import credentials_store
 from ..db import connector_settings as store
-from ..journal_reglages import ROUTE
-
-
-def commande(connector: str, cles: str = "<key>") -> str:
-    """How an operator sets a value, for the messages that name what is missing: over
-    REST, the value in the body — neither an agent's tool, nor the address, nor a
-    command's arguments, which are all kept somewhere. It is IN the refusal: a diagnostic
-    that does not state the gesture sends people searching."""
-    return (f'`POST {ROUTE}` with the JSON body {{"op": "set", "connector": "{connector}", '
-            f'"key": "{cles}", "value": "<value>"}} (the value goes in the body only: never '
-            "in the address or in a command's arguments)")
 
 
 def _partager(connector: str, cles: Sequence[str]) -> tuple[list[str], list[str]]:

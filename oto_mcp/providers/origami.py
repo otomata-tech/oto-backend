@@ -33,9 +33,3 @@ DESCRIPTION = (
     "statistics. Every real send goes through a trial mode (dry-run) enabled "
     "by default, before reaching real people."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "origami_campaign_create": "instructions",
-}

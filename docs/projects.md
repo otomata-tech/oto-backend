@@ -40,27 +40,6 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > `confirm=true` ; `op=list archived=true` rend les projets archivés de l'org consultée
 > (mêmes propriétaires que la liste vivante, sans les partages reçus : qui reçoit ne
 > gouverne pas).
->
-> **Archiver retire la publication**, quel que soit son mode, dans la même transaction et par
-> l'écriture de `unpublish_mcp` (`db/projects._depublier`) : accès, outils et opt-ins, et le nom
-> d'un lien `secret`. **Le nom d'un projet `anonymous` ou `org` reste au sien**, publié ou non :
-> `409 slug_taken` pour tout autre projet ; lui peut le reprendre en se republiant. Changer de
-> nom ne libère pas l'ancien : il reste réservé au projet qui l'a porté en dernier (activité
-> `project.mcp_name_kept`), et l'effacement d'une org n'en libère aucun
-> (`db/noms_de_projet.py`). Non publié,
-> aucune vue ne le sert (`mcp_slug`, `mcp_url` nuls).
-> La réponse le dit (`unpublished`), l'activité aussi (`project.unpublish_mcp`). Tous les
-> chemins passent par `db.archive_project`. `op=unarchive` rend un projet **non publié**,
-> toujours : republier est un geste à part. Un projet archivé ne se publie pas : `409
-> project_archived`, dans tous les modes et par toutes les portes (`publish_project_mcp`).
->
-> **Changer de propriétaire retire aussi la publication**, par la même écriture et dans la
-> transaction du transfert (`db.reparent_project`) : publier est la décision du propriétaire,
-> elle ne suit pas le projet chez un autre. Toujours, une équipe et sa propre org comprises (une
-> adresse publiée se sert au nom de l'org ou de l'équipe qui détient le projet). Un transfert au
-> propriétaire en place ne retire rien. Dit avant (`transfer_notice` sur la fiche
-> `oto_resource op=get`, message du 409 `confirm_loss_of_control`) et après (`unpublished`,
-> `publication_note`, activité `project.unpublish_mcp`).
 
 > **Une liste rend son INDEX, jamais les corps (14/08).** ⚠️ **Ce doc a laissé croire le
 > contraire jusqu'au 14/08** : `op=list` a longtemps rendu la fiche entière de chaque
@@ -364,8 +343,7 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > retire un objet déjà clos. Un dépôt jamais rangé est abandonné par la boucle
 > `fichiers_echus` dès que plus aucun lien ne peut le clore (vie du jeton + une heure
 > d'URL de partie + une heure) : ses parties, l'objet clos qu'aucun fichier de projet ne
-> référence, puis sa place (le stockage refuse : la clé entre d'abord dans la file des
-> objets à retirer, plus bas).
+> référence, puis sa place (le stockage refuse : la place reste pour la passe suivante).
 > À la clôture, seule la ligne refusée retire l'objet ; une erreur de la base avant elle
 > ou à la validation ne retire rien.
 > L'extraction de texte saute un fichier au-delà de `max_bytes()` (`unsupported`, sans le
@@ -375,8 +353,8 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > dépôt, puis supprimé automatiquement** (`OTO_MCP_LARGE_UPLOAD_KEEP_DAYS`, 1 à 365).
 > La clôture pose `project_files.expires_at` (révision `20261202_1132_file_expiry`, NULL =
 > gardé sans limite, tout autre fichier) ; la boucle `fichiers_echus` (horaire,
-> `OTO_FILES_EXPIRY_ENABLED`) retire le fichier du projet, puis l'objet — TOUTES ses
-> versions, sinon le seau versionné garderait le contenu — et l'écrit au journal du projet
+> `OTO_FILES_EXPIRY_ENABLED`) retire l'objet — TOUTES ses versions, sinon le seau
+> versionné garderait le contenu — PUIS la ligne et l'écrit au journal du projet
 > (`project.file_expired`). La durée est DITE partout où le fichier se dépose : la réponse
 > d'`oto_upload_url` (`kept_days`, `notice`, et la consigne de le dire à l'utilisateur), la
 > page d'upload (avant et après le dépôt), l'accusé de clôture (`expires_at`, `notice`), et
@@ -384,39 +362,12 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > ne recopie PAS un gros fichier (le droit et le plafond de l'org ne se jugent qu'au
 > dépôt) : un avertissement de la réponse le dit. Supprimé à la main (`oto_project_files
 > op=delete` ou `me.project_file.delete`), un gros fichier part aussi avec toutes ses
-> versions — toutes les voies passent par `large_uploads.supprimer_fichier_projet`. Il ne s'ouvre jamais au web
+> versions, l'objet D'ABORD puis la ligne (un refus du stockage garde la ligne : 500
+> `delete_failed`) — toutes les voies passent par `large_uploads.supprimer_fichier_projet`.
+> Un fichier échu que le stockage refuse de retirer plus d'un jour lève une alerte
+> (`fichiers_echus`). Il ne s'ouvre jamais au web
 > (`me.project_file.set_public` : 409 `large_file_not_public`) : il se partage par son URL
 > signée.
-
-> **Supprimer un fichier : remis en privé, puis effacé, jamais perdu de vue.** Dans un seau
-> versionné, une suppression pose un marqueur, et l'accès appartient à chaque version : on
-> les referme toutes. Pour tout ce qui a pu être public (`project-files/`, `avatars/`, `org-logos/`, `app-images/`) :
-> 1. la dernière référence part et la clé entre dans la file `objets_a_retirer`, d'une seule
->    transaction : le fichier ne se voit plus, sa clé ne se perd pas ;
-> 2. chaque version publique est remise en privé et son accès RELU (`media_store.refermer`) ;
-> 3. l'objet est effacé : un marqueur (les versions, privées, suivent la durée de vie du
->    seau), ou toutes les versions pour un gros fichier ;
-> 4. la ligne de la file ne part que si 2 et 3 ont abouti.
->
-> Un refus rend 500 `delete_failed` (fichier) — le message dit s'il se lit encore sans
-> connexion — ou ne se voit que dans les journaux (image de profil ou logo remplacés, purges).
-> La boucle `fichiers_echus` réessaie chaque heure, `maintenance app-files` chaque nuit ;
-> l'attente double, d'une heure à un jour, et dix refus d'affilée arrêtent le passage. Un
-> objet encore désigné par une autre ligne n'est pas effacé, seulement remis en privé si
-> aucune ne le dit public. `me.project_file.set_public` à `false` referme de même TOUTES les
-> versions, et rend 500 `acl_failed` si l'une reste ouverte ou ne se vérifie pas.
->
-> **Droits de stockage de la clé** : `ListBucketVersions`, `GetObjectAcl`,
-> `GetObjectVersionAcl`, `PutObjectAcl`, `PutObjectVersionAcl`, `DeleteObject`,
-> `DeleteObjectVersion`. Il en manque un : rien n'est dit supprimé ni privé, et la file garde.
->
-> **Le stock d'avant.** Ce qui était échu bien avant que la base ait la file (6 h pour les
-> gros fichiers, 48 h pour les fichiers d'app et les pièces jointes de l'agent intégré) n'est
-> pas purgé : il est compté (`anciens`, journaux) jusqu'à `OTO_EFFACEMENTS_ANCIENS=1`, posé par
-> instance. Une base sans retard n'en a pas, et sa purge ordinaire ne demande aucun réglage.
-> Les copies d'images d'apps qu'aucune organisation ne rattachait à l'arrivée de la file en
-> sont aussi, faute de date. `oto-mcp maintenance app-files --dry-run` compte ce qui partira de
-> soi-même d'ici un jour (`dans_24_h`).
 
 > **Désigner un fichier du projet au lieu de le transporter (ADR 0074, étape 1).**
 > `file_source.resolve` (le résolveur « fichier côté oto » des outils qui prennent une
@@ -428,10 +379,7 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > (org active, ADR 0023) ET `can_access(read)` — et ⚠️ **un refus répond mot pour mot
 > comme un fichier inconnu** (ou rangé sur un autre projet) : distinguer les deux dirait
 > l'existence du fichier. Plafond = celui de `file_source` (`max_bytes`, 25 Mo par défaut),
-> vérifié AVANT de matérialiser (`head_object`). Les fichiers Drive et Gmail suivent la même
-> limite : la taille annoncée est jugée d'abord, sinon la lecture s'arrête à la limite (une
-> pièce Gmail sans taille annoncée est jugée une fois reçue) ; le refus donne le lien Drive
-> (`fichier_borne.py`).
+> vérifié AVANT de matérialiser (`head_object`).
 
 > **Déposer par référence, et un fichier PRODUIT par l'agent (oto-backend#1149).** Le
 > dépôt côté serveur est `oto_import(source=…, target="project_file", project_id=…)` :
@@ -540,21 +488,6 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > mes modèles perso rangés dans cette org, et la bibliothèque plateforme — plus l'union de
 > toutes mes orgs.
 
-> ⚠️ **Le mode `secret` est en pause** (`db.projects.MCP_ACCESS_EN_PAUSE`). Publier dans ce
-> mode est refusé par toutes les voies (`oto_project op=publish_mcp`, `oto_resource` et
-> `oto_resource_v2` audience `secret`, faces MCP et REST) : 403 `secret_link_paused`, rien
-> n'est écrit et aucun autre mode n'est pris à la place. Un projet encore dans ce mode n'est
-> plus servi : `get_project_by_mcp_slug` ne le rend pas, l'adresse répond comme un nom
-> inconnu, 404 sur tous les chemins, certificat et session déjà ouverte compris.
-> Dépublier reste possible ; désarchiver ne le ressert pas. Sa vue le dit « en pause »
-> (`visible_to`), sans nom ni adresse (`mcp_slug`, `mcp_url`, `share_url` nuls), et son
-> historique non plus ne sert pas le nom. **Un nom de ce mode ne ressert jamais** : publier en
-> `secret` en génère un neuf à chaque fois, et `set_project_mcp_publication` refuse à un autre
-> mode celui que porte la ligne, ou tout nom de cette forme (400 `bad_slug`). Un mode ne
-> rouvre que sur des projets republiés sous un nom neuf. À la place : partager à des
-> personnes nommées, ou publier en `org`. Les colonnes, le slug et l'interface navigable
-> décrits ci-dessous restent dans le code.
-
 > **Partage NAVIGABLE d'un projet — `<slug>.share.oto.cx` (ADR 0032).** Un projet publié en
 > `secret` est servi sur son sous-domaine `<slug>.share.oto.cx` comme un petit site rendu
 > **server-side** (lisible humain ET agent WebFetch), en **lecture seule** : la racine = index
@@ -628,22 +561,19 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > d'Alexis après l'inventaire des chemins d'élargissement : « org = explicite, public =
 > interdit à l'agent ». `mcp_access` **n'a plus de défaut** (il valait `anonymous` — le
 > web entier, *et* listé dans l'annuaire public : publier sans rien préciser était le
-> geste le plus ouvert) ; et un mode servi sans compte se publie depuis la **session d'une
-> personne**, reconnue positivement : le canal que pose l'adaptateur (`ResolvedCtx.channel ==
-> "rest"`) et la session du tableau de bord (`session_tableau_de_bord.ecart` : un JWT vérifié
-> dont l'application cliente et l'émetteur sont déclarés par `OTO_DASHBOARD_CLIENT_IDS`, hors
-> « en tant que »). Tout le reste est refusé (`publication_reservee_a_l_humain`, 403), origine
-> inconnue et réglage absent compris — le démarrage avertit d'un réglage absent.
-> La garde vit dans `publish_project_mcp` (`_publication.reserver_a_une_personne`), avant toute
-> écriture : `oto_project`, `oto_resource`, leurs routes et tout appelant à venir la traversent,
-> republier (changer la liste d'outils) compris. Le mode `org` n'est pas concerné.
+> geste le plus ouvert) ; et `anonymous`/`secret` sont refusés
+> (`publication_reservee_a_l_humain`, 403) quand l'appel vient de la face **MCP**, que
+> `ResolvedCtx.channel` nomme depuis les deux seuils (`_mcp_adapter`, `_rest_adapter`).
 > L'asymétrie est délibérée : un contenu d'org reste dans une population nommée et se
 > reprend, un contenu servi sans login est indexable et ne se reprend pas.
-> `oto_doc op=set_public` (l'OUVERTURE seule : `public=false` reste permis), le lien d'une
-> procédure et `oto_procedure op=publish` (dont le `visibility` n'a pas de défaut) ont leur
-> propre règle (`_publication.refuser_si_agent`) ; le canal se lit sur le MONTAGE
-> (`tests/test_canal_d_appel.py`). `tests/test_ouvertures_sans_compte.py` joue chaque voie qui
-> publie un projet. **Sonde de
+> ⚠️ **Ce n'est pas un contrôle d'accès mais un cran d'intention** : un porteur de jeton
+> peut toujours appeler la face REST. Il vise le geste non voulu, pas l'adversaire — le
+> nommer « sécurité » ferait croire le vrai contrôle posé. Même régime pour `oto_doc
+> op=set_public` (l'OUVERTURE seule : `public=false` reste permis, sinon un agent
+> constaterait une fuite sans pouvoir la refermer) et `oto_procedure op=publish`, dont
+> le `visibility` perd aussi son défaut `public`. Le canal se lit sur le MONTAGE
+> (`tests/test_canal_d_appel.py`) : non posé, toutes ces gardes seraient vertes et
+> inertes. **Sonde de
 > publication NON bloquante** (`_mcp_unresolvable_tools`) : pour un preset sans login, les tools
 > **non credential-less** (`secret_kind≠none`) ou dont le connecteur n'a pas de clé résoluble pour
 > l'org propriétaire sont **publiés quand même** mais **échouent proprement à l'appel** (McpError,
@@ -653,10 +583,11 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 >   allowlist **figée = `mcp_tools`** (fail-closed, aucun autre tool visible), credential résolu via
 >   l'**org propriétaire** du projet (`access.current_org(None)`→org du projet, `_resolve_credential_anon` :
 >   org_secret > grant > clé plateforme, **sans quota**), rate-limité (token-bucket in-memory par IP+projet).
-> - **`secret`** (**en pause**, ni publiable ni servi — voir plus haut) : **identique à `anonymous` côté serving** (même face anonyme du registre MCP — le même serveur monté sans auth, oto-backend#534 —, même
+> - **`secret`** : **identique à `anonymous` côté serving** (même face anonyme du registre MCP — le même serveur monté sans auth, oto-backend#534 —, même
 >   résolution de credential, même allowlist), mais **non listé** dans l'annuaire (`list_published_mcp_projects`
 >   ne rend que `= 'anonymous'`) et **slug non devinable généré serveur** (`_gen_secret_slug` : préfixe
->   optionnel issu du slug saisi + suffixe `secrets.token_hex(16)`) → une **URL secrète**, neuve à chaque publication. Le dispatch traite `anonymous`/`secret` sur le même
+>   optionnel issu du slug saisi + suffixe `secrets.token_hex(6)`) → une **URL secrète**. Re-publier réutilise
+>   le slug existant (ne casse pas l'URL déjà distribuée). Le dispatch traite `anonymous`/`secret` sur le même
 >   chemin (`access_mode in ("anonymous","secret")`).
 > - **`org`** : JWT Logto, **épingle l'org** ; le sous-domaine est enregistré comme **resource Logto**
 >   (`auth.annuaire.ensure_api_resource`) + verifier **multi-audience** + PRM **host-aware**.
@@ -669,19 +600,11 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > text/html`) → **landing HTML** rendue **live depuis la ligne projet** (`anon_landing.render`, name/brief_md/
 > mcp_tools) ; Claude/Mistral (`POST`) → MCP (rewrite path `/`→`/mcp`, `_root_to_mcp` — Claude tape la racine).
 > Fichiers : `subdomain_project.py` (routing + rate-limit + `/api/mcp/tls-check` + `/api/public/mcp-projects`),
-> `anon_visibility.py` (allowlist fail-closed, relue à **chaque requête** : une transformation du
-> registre que consultent le listage et l'appel ; ni ressource ni prompt ; `oto_call` et
-> `oto_tool_schema` exigent un compte), `auth/anon.py` (shim OAuth **auto-approve**, `.well-known/*`
+> `anon_visibility.py` (allowlist fail-closed), `auth/anon.py` (shim OAuth **auto-approve**, `.well-known/*`
 > + `/register` + `/authorize`→302 sans login + `/token`→`anon-…`), `anon_landing.py` (HTML charté).
 > **Infra** : **wildcard** `*.mcp.oto.cx` (CF-proxied) + Caddy **on-demand TLS** gaté par `/api/mcp/tls-check`
 > (200 uniquement pour un slug **publié** → borne l'émission de certs). `publish_mcp` est la **seule** action
-> par projet — **zéro DNS** à chaque publication. **Une session MCP ne sert que l'endpoint de projet
-> qui l'a ouverte** (tous modes, `HostDispatch._http`) : présentée ailleurs, y compris sur l'adresse
-> principale, elle reçoit le `404 Session not found` d'une session inconnue. **Un nom sans projet
-> servi est refusé** : sous `*.mcp.<D>` et `*.share.<D>`, un nom inconnu, dépublié, archivé ou d'un
-> mode en pause reçoit le même `404 not_found` sur tous les chemins (`/mcp`, `/.well-known/*`,
-> `/api/*`), et une base illisible un `503` ; seul un projet `org` y atteint l'app authentifiée.
-> `tls-check` suit la même résolution : 404 ou 503, donc pas de certificat. **Surface web** : annuaire public **oto.ninja/apps**
+> par projet — **zéro DNS** à chaque publication. **Surface web** : annuaire public **oto.ninja/apps**
 > (`web/AppsView.vue`) via `GET /api/public/mcp-projects` (CORS `*`, liste les projets `anonymous` publiés).
 
 > **Corriger l'instruction servie sans republier (oto-backend#597, 24/09/2026).**
@@ -1123,7 +1046,7 @@ jour où la route bouge — c'est ce que faisait le contournement qui a produit 
 vers l'extérieur ; `url`, c'est où on le lit chez soi. S'y greffent : **livraison client cascade**
 (#52), **endpoint MCP + partage navigable par projet** — un projet publié est servi sur
 son sous-domaine dédié, modes **anonymous** (`<slug>.mcp.oto.cx`, sans login + listé) /
-**secret** (**en pause**, ni publiable ni servi ; `<slug>.share.oto.cx`, URL non devinable = **UI navigable** lecture seule des
+**secret** (`<slug>.share.oto.cx`, URL non devinable = **UI navigable** lecture seule des
 procédures/tableaux/docs, rendu server-side `share_ui`, + MCP au path `/mcp`) / **org**
 (authentifié) ; sonde credential-less **non bloquante** → `mcp_unresolvable_tools` en
 warning ; annuaire oto.ninja/apps. (Le partage public **chiffré** `/p/p` a été retiré,

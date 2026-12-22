@@ -27,7 +27,7 @@ from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
 pytestmark = pytest.mark.usefixtures("procedures_connues")
 
 ORG = 77
-PROPRIETAIRE = "jane-example"
+PROPRIETAIRE = "alexis"
 SECRET_SOURCE = "whsec_" + base64.b64encode(b"le secret de la source").decode()
 PORTEUR = "otoh_le_bon_porteur"
 

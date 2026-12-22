@@ -46,17 +46,6 @@ REPONSE_MISTRAL = {
     ],
     "usage": {"prompt_audio_seconds": 1800},
 }
-# La forme mesurée sur l'API réelle : un alias a sa propre entrée, et chaque entrée cite
-# les autres noms du même modèle. Une fin annoncée et un remplaçant n'arrêtent rien.
-MODELES_MISTRAL = {"object": "list", "data": [
-    {"id": "voxtral-mini-2602", "name": "Voxtral Mini Transcribe",
-     "aliases": ["voxtral-mini-latest"], "deprecation": "2026-01-01T12:00:00Z",
-     "deprecation_replacement_model": "voxtral-mini-transcribe-3"},
-    {"id": "voxtral-mini-latest", "name": "Voxtral Mini Transcribe",
-     "aliases": ["voxtral-mini-2602"], "deprecation": "2026-01-01T12:00:00Z",
-     "deprecation_replacement_model": "voxtral-mini-transcribe-3"},
-    {"id": "voxtral-mini-transcribe-3", "aliases": []},
-]}
 
 
 @pytest.fixture(scope="module")
@@ -152,8 +141,7 @@ def monde(monkeypatch):
     `get_job`/`claim_next_job` sous une forme différente dans le même namespace plat
     `db.*` — un nom nu écraserait l'un des deux à l'import (#674)."""
     from oto.tools.mistral import client as mistral_client
-    from oto_mcp import (access, db, file_source, media_store, ownership, session_org,
-                         transcription_modele)
+    from oto_mcp import access, db, file_source, media_store, ownership, session_org
 
     monkeypatch.setenv("OTO_MCP_MASTER_KEY", "4" * 64)  # chiffrement réel du job
 
@@ -161,7 +149,7 @@ def monde(monkeypatch):
             "creds": {"api_key": "k-test", "language": "", "vocabulary":
                       "pompe à chaleur, Placo\nBA13"},
             "reponse": _Resp(REPONSE_MISTRAL), "projet": 42, "journal": [],
-            "traces": [], "listes": [], "modeles": _Resp(MODELES_MISTRAL)}
+            "traces": []}
     s3 = _S3({FICHIER["s3_key"]: AUDIO})
     etat["s3"] = s3
 
@@ -257,15 +245,6 @@ def monde(monkeypatch):
     monkeypatch.setattr(db, "get_transcription_job", _get_job)
     monkeypatch.setattr(db, "mark_transcription_job_done", _mark_done)
     monkeypatch.setattr(db, "mark_transcription_job_failed", _mark_failed)
-    # La fin réussie demande le retrait de l'audio dans la file, qui vit en base : ici en
-    # mémoire (le vrai chemin : `test_transcription_audio_live.py`).
-    from contextlib import nullcontext
-
-    from oto_mcp import objets_a_retirer, transcription_worker
-    monkeypatch.setattr(transcription_worker, "transaction_d_ecriture", nullcontext)
-    monkeypatch.setattr(db.objets_a_retirer, "noter", lambda cles, **kw: None)
-    monkeypatch.setattr(objets_a_retirer, "reprendre",
-                        lambda cles: [media_store.delete_by_key(c) for c in cles])
     monkeypatch.setattr(db, "insert_tool_call", lambda row: etat["journal"].append(row))
     monkeypatch.setattr(session_org, "note_call_trace",
                         lambda **kw: etat["traces"].append(kw))
@@ -277,15 +256,7 @@ def monde(monkeypatch):
                                "files": files, "timeout": timeout})
         return etat["reponse"]
 
-    def _get(url, headers=None, timeout=None):
-        """La liste des modèles, lue avant l'envoi (`transcription_modele`)."""
-        etat["listes"].append(url)
-        return etat["modeles"]
-
     monkeypatch.setattr(mistral_client.requests, "post", _post)
-    monkeypatch.setattr(mistral_client.requests, "get", _get)
-    monkeypatch.setattr(transcription_modele, "_par_cle", {})
-    monkeypatch.setattr(transcription_modele, "_reponse_redirigee", False)
     return etat
 
 
@@ -710,7 +681,7 @@ def test_la_file_est_servie_par_plusieurs_voies(monkeypatch):
         return 1
 
     monkeypatch.setattr(w, "_transcribe_batch", _lot)
-    monkeypatch.setattr(w.db, "fail_orphaned_transcription_jobs", lambda: [])
+    monkeypatch.setattr(w.db, "fail_orphaned_transcription_jobs", lambda: 0)
 
     async def _tourner():
         try:
@@ -720,225 +691,3 @@ def test_la_file_est_servie_par_plusieurs_voies(monkeypatch):
 
     asyncio.run(_tourner())
     assert w.CONCURRENCE > 1 and etat["max"] == w.CONCURRENCE
-
-
-# ── Durée de conservation des travaux ────────────────────────────────────────────
-
-
-def _abouti(rest, monde):
-    ref = rest._create(_ctx(), rest.TranscriptionCreateInput(
-        project_id=42, source={"kind": "project_file", "file_id": 7}))
-    _tourner(monde)
-    return ref["job_id"], monde["jobs"][ref["job_id"]]
-
-
-def _lu(rest, jid):
-    return rest._read(_ctx(), rest.TranscriptionReadInput(job_id=jid))
-
-
-@pytest.mark.usefixtures("contenus_reduits")
-def test_le_travail_ne_garde_pas_les_mots_que_la_page_porte(rest, monde):
-    jid, job = _abouti(rest, monde)
-    assert [t["text"] for t in job["transcript"]] == ["", ""]
-    assert "toiture" not in json.dumps(job, ensure_ascii=False)
-    assert "conservation" not in _lu(rest, jid), "la marque ne se sert pas"
-
-
-@pytest.mark.usefixtures("contenus_reduits")
-def test_une_page_incomplete_laisse_sa_copie_au_travail(rest, monde, monkeypatch):
-    from oto_mcp import db
-    creer = db.create_doc
-    monkeypatch.setattr(db, "create_doc", lambda pid, titre, **kw: creer(
-        pid, titre, **{**kw, "body_md": kw["body_md"][:60]}))
-    jid, job = _abouti(rest, monde)
-    assert "toiture" in job["transcript"][0]["text"]
-    assert _lu(rest, jid)["transcript"] == job["transcript"]
-
-
-@pytest.mark.usefixtures("contenus_reduits")
-def test_les_tours_suivent_la_page_corrigee(rest, monde):
-    jid, _ = _abouti(rest, monde)
-    page = monde["pages"][0]
-    page["body_md"] = ("Résumé ajouté.\n\n" + page["body_md"]).replace(
-        "**Locuteur 1**", "**Camille**").replace("toiture", "verrière")
-    lu = _lu(rest, jid)["transcript"]
-    assert "verrière" in lu[0]["text"] and (lu[0]["speaker"], lu[0]["end"]) == ("Locuteur 1", 9.6)
-    page["body_md"] = "Page réécrite."
-    page["title"] = "Visite"
-    out = _lu(rest, jid)
-    assert out["transcript"] is None and out["page"]["title"] == "Visite"
-
-
-@pytest.mark.usefixtures("contenus_reduits")
-def test_une_page_supprimee_ou_passee_dans_un_projet_illisible_ne_rend_rien(
-        rest, monde, monkeypatch):
-    from oto_mcp import db, ownership
-    jid, _ = _abouti(rest, monde)
-    monde["pages"][0]["project_id"] = 77
-    monkeypatch.setattr(ownership, "can_access",
-                        lambda sub, rtype, rid, want="read": str(rid) == "42")
-    out = _lu(rest, jid)
-    assert out["page"] is None and out["transcript"] is None and out["turns"] == 2
-    monkeypatch.setattr(db, "get_doc_by_id", lambda did: None)
-    assert _lu(rest, jid)["page"] is None
-
-
-def test_un_travail_d_avant_la_regle_se_rend_tel_quel(rest, monde):
-    jid, job = _abouti(rest, monde)
-    tours = [{"speaker": None, "start": None, "end": None, "text": "Ancien."}]
-    job["result"].pop("conservation")
-    job["transcript"] = tours
-    monde["pages"].clear()
-    out = _lu(rest, jid)
-    assert out["transcript"] == tours and out["page"]["title"]
-
-
-def test_l_audio_d_un_travail_interrompu_est_purge_a_sa_cloture(monde, monkeypatch):
-    from oto_mcp import transcription_worker as w
-    monde["s3"].objets["transcription-jobs/42/x/a.mp3"] = b"x"
-    monkeypatch.setattr(w.db, "fail_orphaned_transcription_jobs",
-                        lambda: [{"id": 5, "audio_key": "transcription-jobs/42/x/a.mp3"}])
-
-    async def _un_tour():
-        try:
-            await asyncio.wait_for(w._menage(interval=5), timeout=0.5)
-        except asyncio.TimeoutError:
-            pass
-
-    asyncio.run(_un_tour())
-    assert "transcription-jobs/42/x/a.mp3" in monde["s3"].supprimes
-
-
-# --- le modèle disparu ou redirigé (`transcription_modele`) ---------------------------
-
-def _liste(*entrees):
-    return _Resp({"object": "list", "data": list(entrees)})
-
-
-_AUTRE = {"id": "voxtral-mini-transcribe-3", "aliases": []}
-#: Le nom demandé existe encore, mais comme alias d'un autre modèle.
-_REDIRIGE = _liste({"id": "voxtral-mini-2602",
-                    "aliases": ["voxtral-mini-latest", "voxtral-mini-transcribe-3"]}, _AUTRE)
-
-
-@pytest.fixture
-def alertes(monkeypatch):
-    import sentry_sdk
-    recues: list[str] = []
-    monkeypatch.setattr(sentry_sdk, "capture_message", lambda m, **kw: recues.append(m))
-    return recues
-
-
-def _passer(all_tools, monde):
-    ref = _appeler(all_tools, source=_pf())
-    _tourner(monde)
-    return _statut(all_tools, ref["job_id"])
-
-
-def test_modele_en_place_malgre_une_fin_annoncee_on_transcrit(all_tools, monde, alertes):
-    """Contre-épreuve : la date passée et le remplaçant annoncé ne coupent rien."""
-    assert _passer(all_tools, monde)["status"] == "done"
-    assert _champs(monde["envois"][0])["model"] == ["voxtral-mini-2602"]
-    assert alertes == []
-
-
-@pytest.mark.parametrize("modeles", [
-    pytest.param(_liste(_AUTRE), id="disparu"),
-    pytest.param(_liste({"id": "voxtral-mini-latest", "aliases": ["voxtral-mini-2602"]}),
-                 id="cité seulement en alias"),
-    pytest.param(_REDIRIGE, id="redirigé"),
-    pytest.param(_liste({"id": "voxtral-mini-2602", "aliases": ["voxtral-small-2602"]}),
-                 id="une autre famille du même mois"),
-])
-def test_modele_disparu_ou_redirige_aucun_audio_ne_part(all_tools, monde, alertes, modeles):
-    monde["modeles"] = modeles
-    out = _passer(all_tools, monde)
-    assert monde["envois"] == [] and monde["pages"] == [] and monde["journal"] == []
-    assert out["status"] == "failed"
-    assert "voxtral-mini-2602" in out["error"] and "n'a pas été envoyé" in out["error"]
-    assert monde["s3"].supprimes == [monde["jobs"][1]["audio_key"]]
-    assert len(alertes) == 1 and "k-test" not in alertes[0]
-
-
-@pytest.mark.parametrize("alias", ["voxtral-mini-latest", "voxtral-mini-transcribe-2602",
-                                   "voxtral-mini-transcribe-26-02"])
-def test_un_autre_nom_du_meme_modele_ne_coupe_rien(all_tools, monde, alertes, alias):
-    monde["modeles"] = _liste({"id": "voxtral-mini-2602", "aliases": [alias]})
-    assert _passer(all_tools, monde)["status"] == "done"
-    assert alertes == []
-
-
-@pytest.mark.parametrize("modeles", [
-    pytest.param(_Resp({"message": "indisponible"}, status_code=503), id="503"),
-    pytest.param(_liste(), id="vide"),
-    pytest.param(_Resp({"data": None}), id="sans données"),
-    pytest.param(_Resp(["x"]), id="autre forme"),
-])
-def test_liste_muette_on_transcrit_et_on_relit_ensuite(all_tools, monde, alertes, modeles):
-    monde["modeles"] = modeles
-    assert _passer(all_tools, monde)["status"] == "done"
-    assert alertes == []
-    monde["modeles"] = _liste(_AUTRE)          # rien n'a été retenu de la liste muette
-    assert _passer(all_tools, monde)["status"] == "failed"
-    assert len(monde["envois"]) == 1
-
-
-def test_liste_injoignable_on_transcrit(all_tools, monde, monkeypatch):
-    from oto.tools.mistral import client as mistral_client
-
-    def _get(*a, **kw):
-        raise mistral_client.requests.ConnectionError("réseau")
-
-    monkeypatch.setattr(mistral_client.requests, "get", _get)
-    assert _passer(all_tools, monde)["status"] == "done"
-
-
-def test_la_liste_est_gardee_puis_relue(all_tools, monde, monkeypatch):
-    from oto_mcp import transcription_modele
-    horloge = [1000.0]
-    monkeypatch.setattr(transcription_modele.time, "monotonic", lambda: horloge[0])
-    _passer(all_tools, monde)
-    _passer(all_tools, monde)
-    assert len(monde["listes"]) == 1
-    monde["creds"]["api_key"] = "k-autre"      # la liste dépend de la clé
-    _passer(all_tools, monde)
-    assert len(monde["listes"]) == 2
-    horloge[0] += transcription_modele.BON_S + 1
-    monde["modeles"] = _REDIRIGE
-    assert _passer(all_tools, monde)["status"] == "failed"
-    assert len(monde["listes"]) == 3
-    monde["modeles"] = _Resp(MODELES_MISTRAL)  # un refus se relit plus tôt
-    horloge[0] += transcription_modele.REFUS_S + 1
-    assert _passer(all_tools, monde)["status"] == "done"
-
-
-def test_la_reponse_nomme_un_autre_modele_les_audios_suivants_ne_partent_pas(
-        all_tools, monde, alertes):
-    monde["reponse"] = _Resp({**REPONSE_MISTRAL, "model": "voxtral-mini-transcribe-3"})
-    assert _passer(all_tools, monde)["status"] == "done"      # parti et payé : page rendue
-    assert len(alertes) == 1
-    monde["creds"]["api_key"] = "k-autre"
-    assert _passer(all_tools, monde)["status"] == "failed"
-    assert len(monde["envois"]) == 1 and len(alertes) == 1
-
-
-def test_une_reponse_sans_modele_ne_coupe_rien(all_tools, monde, alertes):
-    monde["reponse"] = _Resp({k: v for k, v in REPONSE_MISTRAL.items() if k != "model"})
-    for _ in range(2):
-        assert _passer(all_tools, monde)["status"] == "done"
-    assert alertes == []
-
-
-def test_modele_refuse_a_l_envoi_est_dit_et_retenu(all_tools, monde, alertes):
-    monde["reponse"] = _Resp({"type": "invalid_model", "message": "Invalid model"}, 400)
-    out = _passer(all_tools, monde)
-    assert out["status"] == "failed" and "refuse désormais le modèle" in out["error"]
-    assert _passer(all_tools, monde)["status"] == "failed"
-    assert len(monde["envois"]) == 1 and len(alertes) == 1
-
-
-def test_un_fichier_refuse_n_est_pas_un_modele_refuse(all_tools, monde, alertes):
-    monde["reponse"] = _Resp({"type": "invalid_request",
-                              "message": "invalid_model.m4a illisible"}, 400)
-    assert "a refusé ce fichier" in _passer(all_tools, monde)["error"]
-    assert alertes == []

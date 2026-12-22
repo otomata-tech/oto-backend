@@ -18,9 +18,8 @@ n'apprenne pas le standard le jour où on la partage.
 
 Les règles (`violations`), sur le manifeste normalisé (`apps_manifeste.forme`) :
 
-- `writes_without_roles` — le manifeste écrit (`set`, `add`, `remove`, des fichiers joints
-  aux lignes d'un tableau `files`, ou un dépôt de fichiers `files`) sans déclarer de
-  `roles` : chaque lecteur écrit tout ;
+- `writes_without_roles` — le manifeste écrit (`set`, `add`, `remove`, ou un dépôt de
+  fichiers `files`) sans déclarer de `roles` : chaque lecteur écrit tout ;
 - `default_role_writes` — le rôle par défaut (`apps_roles.resserrer`) écrit un tableau
   sans y avoir de périmètre de lignes (`rows`, `$email` / `$share`) : il doit être en
   lecture seule, ou n'écrire que les lignes du lecteur ;
@@ -61,7 +60,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from .apps_roles import joint, resserrer
+from .apps_roles import resserrer
 
 CODE = "app_security_standard"
 # Au plus ce nombre de violations détaillées dans le message (toutes dans `details`).
@@ -124,7 +123,7 @@ _NATURE = {"session": "sessions or tokens", "secret": "invitations, keys or cred
            "droits": "roles, permissions or access", "identite": "user accounts or profiles"}
 
 # Les clés d'un tableau qui n'écrivent pas : tout le reste qui est vrai écrit (`set`,
-# `add`, `remove`, `files`, et ce qu'un geste à venir déclarerait).
+# `add`, `remove`, et ce qu'un geste à venir déclarerait).
 _LECTURE = frozenset({"table", "fields", "label", "title"})
 
 
@@ -197,12 +196,11 @@ def admin(role: str, defaut: Optional[str]) -> bool:
 
 
 def gestes(t: dict) -> list[str]:
-    """Ce qu'un tableau (vu par un rôle) écrit : `set`, `add`, `remove`, `files`…"""
+    """Ce qu'un tableau (vu par un rôle) écrit : `set`, `add`, `remove`…"""
     t = t or {}
     out = [k for k in ("set", "add") if t.get(k)]
     out += sorted(k for k, v in t.items()
-                  if k not in _LECTURE and k not in ("set", "add")
-                  and (k != "files" or joint(t)) and v not in
+                  if k not in _LECTURE and k not in ("set", "add") and v not in
                   (None, False, [], {}, ""))
     return out
 
@@ -228,7 +226,7 @@ def _v(regle: str, table: Optional[str], ops: list[str], role: Optional[str], fi
 
 def _lecture_seule(role: str, alias: str) -> str:
     return (f'in roles.{role}.tables set "{alias}": {{"set": {{}}, "add": []'
-            + '} (and "remove": false if declared, and no "files": true). If roles.' + role + " has no `tables` "
+            + '} (and "remove": false if declared). If roles.' + role + " has no `tables` "
             "key yet, add one listing EVERY table the role keeps (`true` keeps a table as "
             "declared): a `tables` key opens only the tables it names.")
 
@@ -371,12 +369,6 @@ def a_surveiller(manifest: dict) -> list[str]:
             if secrets:
                 out.append(f"{qui} can write {', '.join(secrets)} on table “{alias}”: these "
                            "fields look like secrets. Keep them to an admin role.")
-    if roles:
-        ouvertes = {a for nom in roles for a in resserrer(m, nom).get("recipes") or {}}
-        out += [f"No role opens the recipe “{a}”: only the app's editors can run it. It "
-                "writes a table no role writes; name it in the `recipes` of a role "
-                "(roles.<role>.recipes) to open it."
-                for a in sorted(set(m.get("recipes") or {}) - ouvertes)]
     return out
 
 
@@ -389,12 +381,7 @@ def roles_a_declarer(manifest: dict) -> Optional[str]:
     if m.get("roles") or not ecrit(m):
         return None
     tables = m.get("tables") or {}
-    # `remove` s'hérite du manifeste : l'exemple le retire là où il est déclaré, sinon le
-    # rôle par défaut qu'il propose écrirait encore. Un rôle qui n'écrit rien lit les
-    # fichiers joints sans les changer : rien à retirer.
-    vues = ", ".join(f'"{a}": {{"set": {{}}, "add": []'
-                     + (', "remove": false' if tables[a].get("remove") else "")
-                     + "}" if gestes(tables[a])
+    vues = ", ".join(f'"{a}": {{"set": {{}}, "add": []}}' if gestes(tables[a])
                      else f'"{a}": true' for a in sorted(tables))
     return ('"roles": {"viewer": {"label": "Viewer", "tables": {' + vues + '}}, '
             '"member": {"label": "Member"}}, "default_role": "viewer"')

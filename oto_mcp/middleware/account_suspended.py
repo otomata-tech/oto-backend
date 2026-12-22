@@ -20,7 +20,6 @@ from .. import garde_identite
 from ..auth import entree_mcp
 from ..auth.hooks import current_token_emis_le, current_user_sub_from_token
 from ..db import CompteEnPause, TenantDesactive
-from ..inscriptions import InscriptionsFermees
 from ..mcp_errors import McpError
 
 logger = logging.getLogger(__name__)
@@ -66,13 +65,12 @@ class AccountSuspendedMiddleware(Middleware):
     async def on_request(self, context, call_next):
         try:
             sub = current_user_sub_from_token()
-        except (CompteEnPause, TenantDesactive, InscriptionsFermees) as refus:
+        except (CompteEnPause, TenantDesactive) as refus:
             # L'ANCIEN identifiant d'un compte en pause : sans ligne à lui (la fusion
             # l'a supprimée), `refus` ci-dessous ne le verrait pas — c'est `upsert_user`
             # qui reconnaît que son alias mène à un compte neutralisé. Même refus que
             # la face REST (`api.base._authenticate`), au contrat de ce middleware.
-            # Même levée pour la NAISSANCE d'un compte d'un tenant désactivé (#1165), et
-            # d'un compte sans invitation quand les inscriptions sont fermées.
+            # Même levée pour la NAISSANCE d'un compte d'un tenant désactivé (#1165).
             raise McpError(_erreur(refus.code, str(refus))) from refus
         # Tout autre échec d'identité MONTE (journalisé par le seam, #464) : le
         # rattraper laissait passer la requête ANONYME, donc sans la garde de pause.

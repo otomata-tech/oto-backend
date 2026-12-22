@@ -26,8 +26,6 @@ class FauxS3Versionne:
         # `DeleteObjectVersion` : par versionId ; `GetObject` ; `HeadObject` : le 403
         # d'un HEAD sans droit de lister) : le nombre de refus à venir.
         self.refus: dict[str, int] = {}
-        # Les versions lisibles sans connexion : l'accès appartient à la VERSION.
-        self.publiques: set[tuple[str, str]] = set()
         # Entrées par page de `list_object_versions` (`None` : une seule page).
         self.par_page: int | None = None
 
@@ -79,7 +77,8 @@ class FauxS3Versionne:
 
     def head_object(self, Bucket, Key, VersionId=None):  # noqa: N803
         self._refuser("HeadObject")
-        return {"ContentLength": len(self._version(Key, VersionId))}
+        self._version(Key, VersionId)
+        return {}
 
     def delete_object(self, Bucket, Key, VersionId=None):  # noqa: N803
         self._refuser("DeleteObject" if VersionId is None else "DeleteObjectVersion")
@@ -95,30 +94,8 @@ class FauxS3Versionne:
         else:
             self.versions.pop(Key, None)
 
-    def _designee(self, Key, VersionId):  # noqa: N803
-        self._version(Key, VersionId)
-        return (Key, VersionId or self.versions[Key][-1][0])
-
-    def get_object_acl(self, Bucket, Key, VersionId=None):  # noqa: N803
-        self._refuser("GetObjectAcl")
-        qui = {"URI": "http://acs.amazonaws.com/groups/global/AllUsers"}
-        publique = self._designee(Key, VersionId) in self.publiques
-        return {"Grants": [{"Grantee": {"ID": "nous"}, "Permission": "FULL_CONTROL"},
-                           *([{"Grantee": qui, "Permission": "READ"}] if publique else [])]}
-
-    def put_object_acl(self, Bucket, Key, ACL, VersionId=None):  # noqa: N803
-        self._refuser("PutObjectAcl")
-        designee = self._designee(Key, VersionId)
-        (self.publiques.add if ACL == "public-read" else self.publiques.discard)(designee)
-
-    def lisibles_sans_compte(self, cle: str) -> list[str]:
-        """Les versions de `cle` encore gardées qu'un inconnu peut lire."""
-        return [v for v, d in self.versions.get(cle, []) if d is not None
-                and (cle, v) in self.publiques]
-
     def get_paginator(self, nom):
         assert nom == "list_object_versions"
-        self._refuser("ListBucketVersions")
         faux = self
 
         class _P:

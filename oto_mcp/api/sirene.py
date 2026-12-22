@@ -25,7 +25,6 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from oto_mcp.fod import client as sirene_duckdb  # ADR 0028: scan offloaded to FOD
-from oto_mcp.fod.http import FodError
 
 
 AuthFn = Callable[..., Awaitable[tuple[str | None, JSONResponse | None]]]
@@ -86,7 +85,7 @@ def make_routes(
         if err:
             return err
         siren = _qp(request, "siren")
-        if not siren or not (siren.isascii() and siren.isdigit()) or len(siren) != 9:
+        if not siren or not siren.isdigit() or len(siren) != 9:
             return json_error(request, 400, "invalid_siren")
         try:
             siege = await _fod(sirene_duckdb.lookup_siege, siren, timeout=_FOD_TIMEOUT_FICHE_S)
@@ -99,7 +98,7 @@ def make_routes(
         if err:
             return err
         siren = _qp(request, "siren")
-        if not siren or not (siren.isascii() and siren.isdigit()) or len(siren) != 9:
+        if not siren or not siren.isdigit() or len(siren) != 9:
             return json_error(request, 400, "invalid_siren")
         active_only = _qp_bool(request, "active_only", True)
         try:
@@ -114,7 +113,7 @@ def make_routes(
         if err:
             return err
         s = _qp(request, "siret")
-        if not s or not (s.isascii() and s.isdigit()) or len(s) != 14:
+        if not s or not s.isdigit() or len(s) != 14:
             return json_error(request, 400, "invalid_siret")
         try:
             etab = await _fod(sirene_duckdb.lookup_siret, s, timeout=_FOD_TIMEOUT_FICHE_S)
@@ -149,12 +148,6 @@ def make_routes(
             )
         except asyncio.TimeoutError:
             return json_error(request, 504, f"fod_timeout: no response within {_FOD_TIMEOUT_SCAN_S}s")
-        except FodError as e:
-            if e.status_code != 400:
-                raise
-            if e.refus:  # named refusal: its whole body says what to send instead
-                return json_error(request, 400, e.refus["code"], details=e.refus)
-            return json_error(request, 400, "invalid_input", e.detail)
         return json_response(request, {
             "items": items,
             "count": len(items),

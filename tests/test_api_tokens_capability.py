@@ -117,7 +117,6 @@ def socle(monkeypatch):
                         created_by=None:
                         vus.append(("create", sub, label, ttl_days, scopes))
                         or _NATURES.append((kind, created_by)) or "oto_SECRET")
-    monkeypatch.setattr(at.db, "jeton_de_lecture_d_org", lambda **kw: None)
     monkeypatch.setattr(at.db, "revoke_api_token",
                         lambda sub, tid, revoked_by, reason, parent_id=None:
                         vus.append(("revoke", sub, tid, revoked_by, reason)) or True)

@@ -212,14 +212,7 @@ def test_nothing_else_touches_nodes_yet():
     nouvelle surface part de vide : elle n'a plus qu'une façon d'être remplie, ses
     propres verbes. Ses bornes sont dans le module — jamais un nœud marqué par la
     recopie (chaque écriture porte `props->>'legacy' IS NULL`), et la donnée métier va
-    dans la colonne `data`, jamais dans `props`.
-
-    **Le 2026-12-31, un compte** : `db/transfer_scope.py` rend le NOMBRE de nœuds natifs
-    qu'un jeton de lecture d'org laisse à la source. Le fichier n'est pas admis en entier :
-    cette seule ligne l'est, un `count(*)` qui écarte les lignes de tableau. Un titre, un
-    corps ou une écriture dans ce module rougirait ici."""
-    comptes = {("oto_mcp/db/transfer_scope.py",
-                "\"SELECT count(*) AS n FROM nodes n WHERE n.kind <> 'ligne' \"")}
+    dans la colonne `data`, jamais dans `props`."""
     allowed = {"oto_mcp/db/guides.py", "oto_mcp/db/_schema.py", "oto_mcp/db/_init.py",
                "oto_mcp/db/users.py", "oto_mcp/db/search.py", "oto_mcp/db/aux_embed.py",
                "oto_mcp/db/nodes.py", "oto_mcp/db/blocks.py", "oto_mcp/db/shell.py",
@@ -234,8 +227,7 @@ def test_nothing_else_touches_nodes_yet():
         if rel.startswith("oto_mcp/db/schema/"):
             continue
         for line in path.read_text(encoding="utf-8").splitlines():
-            if re.search(r"\b(FROM|INTO|UPDATE|TABLE|JOIN) nodes\b", line) \
-                    and (rel, line.strip()) not in comptes:
+            if re.search(r"\b(FROM|INTO|UPDATE|TABLE|JOIN) nodes\b", line):
                 offenders.append(f"{rel}: {line.strip()}")
     assert not offenders, (
         "quelqu'un lit/écrit `nodes` hors du périmètre M1 : "

@@ -314,14 +314,13 @@ def test_un_nom_partage_est_refuse_en_nommant_les_candidats(compte):
 
 def test_l_appel_passe_par_le_client_avec_les_en_tetes_constants(compte):
     with patch("oto_mcp.tools.api.HttpConnectorClient") as cls:
-        requete = cls.return_value.request   # l'appel d'origine, que la borne enveloppe
-        requete.return_value = {"id": "abs_1"}
+        cls.return_value.request.return_value = {"id": "abs_1"}
         out = _act("call", operation="create_absence",
                                     args={"start": "2026-10-01"})
     assert out == {"id": "abs_1"}
     base, mode, fields = cls.call_args.args
     assert (base, mode) == (FIELDS["base_url"], "bearer")
-    requete.assert_called_once_with(
+    cls.return_value.request.assert_called_once_with(
         "POST", "/absences", params=None, json={"start": "2026-10-01"})
 
 
@@ -354,11 +353,11 @@ def test_l_erreur_amont_est_traduite_comme_http_get(compte):
 @pytest.mark.parametrize("verbe", ["GET", "POST", "PUT", "PATCH", "DELETE"])
 def test_api_request_porte_chaque_verbe(compte, verbe):
     with patch("oto_mcp.tools.api.HttpConnectorClient") as cls:
-        requete = cls.return_value.request   # l'appel d'origine, que la borne enveloppe
-        requete.return_value = {"ok": True}
+        cls.return_value.request.return_value = {"ok": True}
         assert _act("request", method=verbe.lower(), path="/teams/t1",
                                         body={"a": 1}) == {"ok": True}
-    requete.assert_called_once_with(verbe, "/teams/t1", params=None, json={"a": 1})
+    cls.return_value.request.assert_called_once_with(verbe, "/teams/t1", params=None,
+                                                     json={"a": 1})
 
 
 @pytest.mark.parametrize("kw, motif", [

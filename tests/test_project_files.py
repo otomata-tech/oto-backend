@@ -178,13 +178,12 @@ def test_cross_org_member_blocked(seams, monkeypatch):
 
 @pytest.fixture
 def delete_seams(seams, monkeypatch):
-    calls = {"deleted": [], "activity": []}
+    calls = {"deleted": [], "s3": [], "activity": []}
     monkeypatch.setattr(P.db, "get_project_file",
                         lambda fid: {"id": fid, "project_id": 7, "s3_key": "k/abc/file.pdf",
                                      "filename": "file.pdf", "title": "Brief"} if fid == 1 else None)
-    from oto_mcp import large_uploads
-    monkeypatch.setattr(large_uploads, "supprimer_fichier_projet",
-                        lambda f: calls["deleted"].append(f["id"]) or True)
+    monkeypatch.setattr(P.db, "delete_project_file", lambda fid: calls["deleted"].append(fid))
+    monkeypatch.setattr(P.media_store, "delete_by_key", lambda key: calls["s3"].append(key))
     monkeypatch.setattr(P.db, "log_project_activity",
                         lambda pid, sub, action, detail: calls["activity"].append((pid, sub, action, detail)))
     monkeypatch.setattr(P.ownership, "can_access", lambda sub, t, rid, want="read": True)
@@ -195,18 +194,42 @@ def test_delete_removes_row_and_object(delete_seams):
     out = P._project_files(CTX, P.ProjectFilesInput(op="delete", project_id=7, file_id=1))
     assert out == {"ok": True}
     assert delete_seams["deleted"] == [1]
+    assert delete_seams["s3"] == ["k/abc/file.pdf"]              # l'objet stocké part aussi
     assert delete_seams["activity"] == [(7, "u1", "project.file_delete", "Brief")]
 
 
-def test_delete_que_le_stockage_refuse_le_dit_et_journalise(delete_seams, monkeypatch):
-    """Le fichier a quitté le projet : le refus dit ce qui reste à faire, et par qui."""
-    from oto_mcp import large_uploads
-    monkeypatch.setattr(large_uploads, "supprimer_fichier_projet", lambda f: False)
-    monkeypatch.setattr(large_uploads, "suppression_en_attente", lambda f: "retried")
+def test_delete_d_un_gros_fichier_retire_toutes_ses_versions(delete_seams, monkeypatch):
+    """Un gros fichier (`expires_at` renseigné) part avec TOUTES ses versions, par la voie
+    commune `media_store.retirer_fichier_projet` — jamais par `delete_by_key`, qui ne
+    poserait qu'un marqueur dans un seau versionné."""
+    from datetime import datetime, timezone
+    monkeypatch.setattr(P.db, "get_project_file", lambda fid: {
+        "id": fid, "project_id": 7, "s3_key": "project-files/7/a/film.mp4",
+        "filename": "film.mp4", "title": None, "expires_at": datetime.now(timezone.utc)})
+    versions = []
+    monkeypatch.setattr(P.media_store, "supprimer_toutes_versions",
+                        lambda key: versions.append(key) or 2)
+    assert P._project_files(CTX, P.ProjectFilesInput(op="delete", project_id=7,
+                                                     file_id=1)) == {"ok": True}
+    assert delete_seams["deleted"] == [1]
+    assert versions == ["project-files/7/a/film.mp4"] and delete_seams["s3"] == []
+
+
+def test_delete_d_un_gros_fichier_que_le_stockage_refuse_garde_la_ligne(delete_seams,
+                                                                        monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setattr(P.db, "get_project_file", lambda fid: {
+        "id": fid, "project_id": 7, "s3_key": "project-files/7/a/film.mp4",
+        "filename": "film.mp4", "title": None, "expires_at": datetime.now(timezone.utc)})
+
+    def refuse(key):
+        raise P.media_store.MediaError(500, "delete_failed", "refusé")
+
+    monkeypatch.setattr(P.media_store, "supprimer_toutes_versions", refuse)
     with pytest.raises(AuthzDenied) as e:
         P._project_files(CTX, P.ProjectFilesInput(op="delete", project_id=7, file_id=1))
-    assert (e.value.status, e.value.code, e.value.message) == (500, "delete_failed", "retried")
-    assert delete_seams["activity"] == [(7, "u1", "project.file_delete", "Brief")]
+    assert (e.value.status, e.value.code) == (500, "delete_failed")
+    assert delete_seams["deleted"] == [] and delete_seams["activity"] == []
 
 
 def test_delete_requires_file_id(delete_seams):
@@ -233,7 +256,7 @@ def test_delete_needs_write_access(delete_seams, monkeypatch):
     with pytest.raises(AuthzDenied) as e:
         P._project_files(CTX, P.ProjectFilesInput(op="delete", project_id=7, file_id=1))
     assert e.value.code == "forbidden" and e.value.status == 403
-    assert delete_seams["deleted"] == []
+    assert delete_seams["deleted"] == [] and delete_seams["s3"] == []
 
 
 def test_capability_registered():

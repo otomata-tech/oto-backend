@@ -22,7 +22,7 @@ CONNECTOR = _c(
     help="posts, pages, media and taxonomies (application password)",
     href="https://wordpress.org",
     credential_fields=(
-        CredentialField("site_url", "Site URL", secret=False, destination="url",
+        CredentialField("site_url", "Site URL", secret=False,
                         help="e.g. https://blog.example.com"),
         CredentialField("username", "WordPress username", secret=False,
                         help="your wp-admin login username"),
@@ -42,10 +42,3 @@ DESCRIPTION = (
     "custom content types, media, categories and tags. Everything starts as a "
     "draft, publishing is a separate step."
 )
-
-# The arguments whose shape the site decides: the call log keeps their field names and sizes,
-# never the values (`journal_valeurs.py`).
-VALEURS_LIBRES = {
-    "wordpress_article": "markdown excerpt",
-    "wordpress_content": "data",
-}

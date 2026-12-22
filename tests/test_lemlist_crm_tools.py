@@ -170,8 +170,8 @@ def test_une_valeur_absente_de_la_liste_est_une_reponse_par_le_vrai_client(monke
     with patch("oto_mcp.access.resolve_api_key", return_value=("fake-key", False)):
         out = _tool("lemlist_unsubscribe").fn(op=op, **{arg: "a@example.test"})
     assert [m for m, _ in sent] == ["GET", "GET"]
-    assert sent[0][1].endswith("/v2/unsubscribes/variables/a%40example.test")
-    assert sent[1][1].endswith("/v2/unsubscribes/variables/%40example.test")
+    assert sent[0][1].endswith("/v2/unsubscribes/variables/a@example.test")
+    assert sent[1][1].endswith("/v2/unsubscribes/variables/@example.test")
     assert out == {"value": "a@example.test", "unsubscribed": False}
 
 

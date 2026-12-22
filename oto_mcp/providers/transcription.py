@@ -55,7 +55,7 @@ LOGO_DOMAIN = "mistral.ai"
 
 DESCRIPTION = (
     "Transcription of audio recordings (visits, meetings, voice notes) with "
-    "Mistral Voxtral, processed by Mistral AI, a company based in France: the file "
-    "dropped on a project becomes a project page, one paragraph per speaker turn, "
-    "with the organization's business vocabulary."
+    "Mistral Voxtral, hosted in the EU: the file dropped on a project becomes a "
+    "project page, one paragraph per speaker turn, with the organization's "
+    "business vocabulary."
 )

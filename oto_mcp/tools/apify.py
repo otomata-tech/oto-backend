@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import logging
 import math
-import re
 import time
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional
@@ -40,7 +39,7 @@ from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 from oto.tools.common.errors import UpstreamHTTPError
 
-from .. import access, path_ids, session_org, travaux_lances
+from .. import access, session_org
 from ..connectors import verify as connector_verify
 from . import apify_recu
 from .lecture import LECTURE
@@ -620,50 +619,6 @@ def _plafond(usd: float, borne: Optional[_Borne] = None) -> float:
     return usd
 
 
-#: What Apify puts in a path (`APIFY_ID_REGEX`, `USERNAME`, `ACTOR_NAME` of its public
-#: package @apify/consts): a run by its id; an actor or a dataset by its id, or by its
-#: owner's username and its name, `username~name`. An actor also comes as the Store shows
-#: it, `username/actor-name`, which the client writes with a `~`.
-_ID = r"[A-Za-z0-9]{17}"
-_USERNAME = r"[A-Za-z0-9_.-]{3,30}"
-_RUN = re.compile(_ID)
-_ACTOR = re.compile(rf"{_ID}|{_USERNAME}[~/][A-Za-z0-9][A-Za-z0-9-]{{0,62}}")
-_DATASET = re.compile(rf"{_ID}|{_USERNAME}~[A-Za-z0-9_.-]{{1,63}}")
-
-
-#: Where an address writes them: the page of an actor in the Store, the pages of the
-#: console (a run's `consoleUrl` among them), the calls of the API.
-_CONSOLE, _API = r"(?:/organization/[^/#]+)?", r"/v2"
-_ACTOR_PLACES = {
-    "apify.com": re.compile(r"/(?!store/)([^/#]+/[^/#]+)[/#]"),
-    "console.apify.com": re.compile(_CONSOLE + r"/actors/([^/#]+)[/#]"),
-    "api.apify.com": re.compile(_API + r"/act(?:or)?s/([^/#]+)[/#]")}
-_RUN_PLACES = {
-    "console.apify.com": re.compile(_CONSOLE + r"/(?:view|actors(?:/(?:tasks/)?[^/#]+)?)/runs/([^/#]+)[/#]"),
-    "api.apify.com": re.compile(_API + r"/(?:actor-runs|act(?:or)?s/[^/#]+/runs)/([^/#]+)[/#]")}
-_DATASET_PLACES = {
-    "console.apify.com": re.compile(_CONSOLE + r"/storage/datasets/([^/#]+)[/#]"),
-    "api.apify.com": re.compile(_API + r"/datasets/([^/#]+)[/#]")}
-
-
-def _actor_in_path(actor_id: str) -> str:
-    return path_ids.segment("actor_id", path_ids.written_in(actor_id, _ACTOR_PLACES), form=_ACTOR,
-                            source="`username/actor-name` as the Store shows it, or the actor's id")
-
-
-def _run_in_path(run_id: str) -> str:
-    return path_ids.segment("run_id", path_ids.written_in(run_id, _RUN_PLACES), form=_RUN,
-                            source="the run id its launch returned")
-
-
-def _dataset_in_path(dataset_id: str) -> str:
-    """A dataset named `username/dataset-name` is written with a `~`, as the client does
-    for an actor."""
-    value = path_ids.written_in(dataset_id, _DATASET_PLACES)
-    return path_ids.segment("dataset_id", value.replace("/", "~"), form=_DATASET,
-                            source="the run's `defaultDatasetId`, or `username~dataset-name`")
-
-
 def _plafond_du_lancement(client: "ApifyClient", actor_id: str, max_items: Optional[int],
                           demande: Optional[float]) -> float:
     """The `max_total_charge_usd` a run starts with: the caller's (refused above the
@@ -711,12 +666,10 @@ def _dire_plafond_ramene(usd: float, borne: _Borne) -> None:
 
 
 def _noter_lancement(run_id: str, actor_id: str, outil: str,
-                     plafond: Optional[float], dataset_id: Any = None) -> None:
-    """Note who launched this run and its dataset (`travaux_lances`). On the platform key
-    a second record also carries its ceiling and its billing (`_hors_du_lanceur`). A
-    customer's own key pays Apify directly. Never blocks the run: a miss is logged."""
-    travaux_lances.noter("apify_run", run_id)
-    travaux_lances.noter("apify_dataset", dataset_id)
+                     plafond: Optional[float]) -> None:
+    """Record a run started on the platform key: the record names the org that
+    launched it (`_hors_du_lanceur`). A customer's own key pays Apify directly. Never
+    blocks the run: a miss is logged."""
     releve = session_org.current_call_trace() or {}
     if releve.get("key_mode") != "platform":
         return
@@ -975,7 +928,6 @@ def lancer_acteur(
     # Not the synchronous endpoint: it answers with the items only — no run id,
     # no cost — so a run through it could never be billed. Start the run, wait
     # for it by slices, then read its dataset: the finished run carries its cost.
-    actor_id = _actor_in_path(actor_id)
     debut = _maintenant()
     client = _client()
     plafond = _plafond_du_lancement(client, actor_id, max_items, max_total_charge_usd)
@@ -990,7 +942,7 @@ def lancer_acteur(
     if not isinstance(run_id, str) or not run_id:
         raise _bad(f"Apify started {actor_id} without a readable run id — "
                    "find the run with `apify_actors` / the Apify console.")
-    _noter_lancement(run_id, actor_id, outil, plafond, run.get("defaultDatasetId"))
+    _noter_lancement(run_id, actor_id, outil, plafond)
     # From here the run EXISTS: every refusal names it, so the agent can pick it
     # up with `apify_run_status` instead of launching (and paying for) it again.
     with _upstream_du_run(run_id):
@@ -1102,7 +1054,6 @@ def register(mcp: FastMCP) -> None:
         Args:
             actor_id: `username/actor-name` (as shown in the Store) or its id.
         """
-        actor_id = _actor_in_path(actor_id)
         with _upstream():
             out = _client().actor(actor_id)
         _gratuit()
@@ -1180,7 +1131,6 @@ def register(mcp: FastMCP) -> None:
             wait_for_finish: seconds to wait before returning (max 60) — enough to
                 catch a short run without polling.
         """
-        actor_id = _actor_in_path(actor_id)
         client = _client()
         plafond = _plafond_du_lancement(client, actor_id, max_items, max_total_charge_usd)
         with _upstream():
@@ -1192,8 +1142,7 @@ def register(mcp: FastMCP) -> None:
         run = _run_of(out)
         run_id = run.get("id") if run else None
         if isinstance(run_id, str) and run_id:
-            _noter_lancement(run_id, actor_id, "apify_run", plafond,
-                             run.get("defaultDatasetId"))
+            _noter_lancement(run_id, actor_id, "apify_run", plafond)
         # Launching is free; the cost comes from `apify_run_status`.
         _gratuit()
         return _avec_recu(out, _recu(out, run_id if isinstance(run_id, str) else None))
@@ -1209,7 +1158,6 @@ def register(mcp: FastMCP) -> None:
             (null while running or not final yet), `billing` who pays it — `credits`
             (billed on this call), `apify_account` (your own key), `pending`,
             `launching_org`."""
-        run_id = _run_in_path(run_id)
         with _upstream():
             client = _client()
             out = client.run_status(run_id, wait_for_finish=wait_for_finish)
@@ -1224,7 +1172,6 @@ def register(mcp: FastMCP) -> None:
             gracefully: let the actor finish its current item and flush its results
                 (a hard abort may lose what wasn't pushed yet).
         """
-        run_id = _run_in_path(run_id)
         with _upstream():
             out = _client().abort_run(run_id, gracefully=gracefully)
         # Aborting is free; the run's final cost is recorded by `apify_run_status`.
@@ -1252,7 +1199,6 @@ def register(mcp: FastMCP) -> None:
                 objects with dozens of fields per item.
             clean: skip empty/hidden items.
         """
-        dataset_id = _dataset_in_path(dataset_id)
         with _upstream():
             out = _client().dataset_items(
                 dataset_id, limit=limit, offset=offset, fields=fields,

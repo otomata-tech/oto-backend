@@ -16,7 +16,7 @@ from oto_mcp.tools import unipile_messagerie as M
 
 GROUPE = "120000000000000001@g.us"          # forme d'un JID de groupe (18 chiffres)
 LID = "111111111111111@lid"                 # forme d'un identifiant de confidentialité
-TEL = "33639980000@s.whatsapp.net"          # forme d'un vrai numéro
+TEL = "33600000000@s.whatsapp.net"          # forme d'un vrai numéro
 
 
 def _page(items, **env):
@@ -97,11 +97,11 @@ def test_un_identifiant_de_confidentialite_n_est_pas_un_numero():
 
 
 def test_un_vrai_numero_n_est_jamais_touche():
-    fil = {"id": "c1", "name": "+33 6 39 98 00 00",
-           "attendee": {"id": TEL, "display_name": "+33 6 39 98 00 00"}}
+    fil = {"id": "c1", "name": "+33 6 00 00 00 00",
+           "attendee": {"id": TEL, "display_name": "+33 6 00 00 00 00"}}
     out = M.page_de_fils(_page([fil]), limit=20)
-    assert out["items"][0]["name"] == "+33 6 39 98 00 00"
-    assert out["items"][0]["attendee"]["display_name"] == "+33 6 39 98 00 00"
+    assert out["items"][0]["name"] == "+33 6 00 00 00 00"
+    assert out["items"][0]["attendee"]["display_name"] == "+33 6 00 00 00 00"
     assert "false_numbers_removed" not in out
 
 

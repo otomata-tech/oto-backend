@@ -71,27 +71,17 @@ def _verify(fields: dict, config: dict | None = None,
     **Authenticated ≠ usable** (oto#69 class): does not distinguish scopes —
     an n8n key carries the account's entire perimeter.
     """
-    _guarded(fields["api_key"], fields["base_url"],
-             egress.titulaire_d_instance(instance)).list_workflows(limit=1)
-
-
-def _guarded(api_key: str, base_url: str, titulaire: tuple):
-    """The client of a card. An instance behind an HTTP authentication has it in its
-    address (`user:password@`, beside n8n's own key): it is taken out of the URL before
-    the guard reads it, and sent by the session to this address only."""
     from oto.tools.n8n import N8nClient
 
-    base_url, auth = egress_transport.sans_identifiants(base_url, connector="n8n",
-                                                        field="base_url")
-    egress.check_url(base_url, connector="n8n", titulaire=titulaire)
-    client = egress_transport.pinned(N8nClient(api_key=api_key, base_url=base_url),
-                                     connector="n8n", titulaire=titulaire)
-    client.session.auth = auth
-    return client
+    titulaire = egress.titulaire_d_instance(instance)
+    egress.check_url(fields["base_url"], connector="n8n", titulaire=titulaire)
+    egress_transport.pinned(N8nClient(
+        api_key=fields["api_key"], base_url=fields["base_url"],
+    ), connector="n8n", titulaire=titulaire).list_workflows(limit=1)
 
 
 def register(mcp: FastMCP) -> None:
-    from oto.tools.n8n import N8nClient  # noqa: F401 — the return type below
+    from oto.tools.n8n import N8nClient
 
     connector_verify.register("n8n", _verify)
 
@@ -101,7 +91,10 @@ def register(mcp: FastMCP) -> None:
         # network is exactly the case the guard must refuse without a
         # declared exception (`oto_mcp/egress.py`).
         titulaire = egress.titulaire_des_champs(creds)
-        return _guarded(creds.get("api_key"), creds.get("base_url"), titulaire)
+        egress.check_url(creds.get("base_url") or "", connector="n8n", titulaire=titulaire)
+        return egress_transport.pinned(
+            N8nClient(api_key=creds.get("api_key"), base_url=creds.get("base_url")),
+            connector="n8n", titulaire=titulaire)
 
     @mcp.tool()
     def n8n_list_workflows(

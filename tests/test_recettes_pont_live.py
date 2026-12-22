@@ -531,17 +531,17 @@ def test_regle_generale_max_sends_borne_les_envois(connecteur):
     assert appels == ["acme_act:sendx2", "acme_act:create"]
 
 
-def test_un_appel_annule_en_vol_est_regle_et_journalise_comme_une_coupure(serveur,
-                                                                       monkeypatch):
+def test_un_appel_annule_en_vol_n_est_ni_regle_ni_journalise_comme_un_succes(serveur,
+                                                                          monkeypatch):
     """Le pont qui ferme (fin du code, délai) annule les appels encore en vol : l'appel
-    est réglé une fois, comme coupé, et sa ligne dit `cancelled`, jamais un succès."""
-    from oto_mcp import access, fin_d_appel
+    annulé n'a pas abouti. `executer_cible` laissait `ok` vrai — réglé par
+    `regler_appel` et journalisé réussi."""
+    from oto_mcp import access
     from oto_mcp.db._conn import _connect
     from oto_mcp.recipes import pont
     m, appels = serveur
-    regles, coupes = [], []
+    regles = []
     monkeypatch.setattr(access, "regler_appel", lambda *a, **k: regles.append(a))
-    monkeypatch.setattr(access, "regler_echec", lambda *a, **k: coupes.append(a))
     marque = uuid.uuid4().hex
 
     async def jouer():
@@ -552,17 +552,14 @@ def test_un_appel_annule_en_vol_est_regle_et_journalise_comme_une_coupure(serveu
         tache.cancel()
         with pytest.raises(asyncio.CancelledError):
             await tache
-        await fin_d_appel.vider()
 
     asyncio.run(jouer())
     assert regles == []
-    ((sub, outil, _releve, issue),) = coupes
-    assert (sub, outil) == (SUB, "acme_lent") and isinstance(issue, asyncio.CancelledError)
     with _connect() as conn:
         lignes = conn.execute(
-            "SELECT ok, error_kind FROM tool_calls WHERE sub = %s AND tool = 'acme_lent' "
+            "SELECT ok FROM tool_calls WHERE sub = %s AND tool = 'acme_lent' "
             "AND args->>'marque' = %s", (SUB, marque)).fetchall()
-    assert [(r["ok"], r["error_kind"]) for r in lignes] == [(False, "cancelled")]
+    assert [r["ok"] for r in lignes] == [False]
 
 
 def test_un_compte_a_nommer_est_un_refus_nomme_dans_une_recette(serveur, monkeypatch):

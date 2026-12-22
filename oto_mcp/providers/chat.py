@@ -23,9 +23,3 @@ LOGO_DOMAIN = "google.com"
 DESCRIPTION = (
     "Google Chat, on your Google account: list the spaces (rooms and DMs) you belong to, read their messages and post to them. A consent that only asks for the Chat scopes."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "chat_act": "text user",
-}

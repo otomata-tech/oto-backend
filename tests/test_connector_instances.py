@@ -46,7 +46,7 @@ def test_ref_roundtrip_group_org_platform():
 def test_ref_account_percent_encoded_roundtrip():
     # Un account libre peut contenir `:` et `@` — le percent-encoding garde le
     # split(":") non-ambigu et le roundtrip EXACT.
-    acc = "team:sales@corp.example"
+    acc = "team:sales@corp.io"
     ref = instance_refs.make_member_ref(8, "usr_x", "google", acc)
     assert ":" not in ref.split(":", 4)[4].replace("%3A", "")  # segment encodé
     assert "%3A" in ref and "%40" in ref

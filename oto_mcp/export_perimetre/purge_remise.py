@@ -13,8 +13,7 @@ chez nous seulement :
 ⚠️ Ces fichiers portent du CONTENU : les produire est un geste sur décision, jamais un
 contrôle de routine. On ne remet JAMAIS un secret, même chiffré ou haché : les tables
 de secrets (`TABLES_DE_SECRETS`) sont exclues, et de toute autre table tombent les
-colonnes `secrets` du classement et toute colonne `*_enc` ou `*_hash`, et de l'adresse
-d'une application, ses identifiants (`connectors/adresse_de_carte`).
+colonnes `secrets` du classement et toute colonne `*_enc` ou `*_hash`.
 """
 from __future__ import annotations
 
@@ -22,7 +21,6 @@ import gzip
 import json
 import os
 
-from ..connectors import adresse_de_carte
 from .purge import Lecture
 
 COLONNES_DE_DATE = ("created_at", "updated_at")
@@ -59,7 +57,7 @@ def tardives(conn, lu: Lecture, depuis: str, dossier: str) -> dict[str, int]:
         if not dates:
             continue
         apres = " OR ".join(f"{c} > %(depuis)s" for c in dates)
-        lignes = [adresse_de_carte.ligne_exportee(t, r["l"]) for r in conn.execute(
+        lignes = [r["l"] for r in conn.execute(
             f"SELECT (to_jsonb(x) - %(secrets)s::text[])::text AS l FROM {t} x "
             f"WHERE ({lu.pred(t)}) AND ({apres})",
             {**lu.params, "depuis": depuis, "secrets": colonnes_secretes(lu, t)})]

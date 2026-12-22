@@ -102,19 +102,6 @@ def get_run_head(run_id: str) -> Optional[dict]:
     return dict(row) if row else None
 
 
-#: `est_le_sien` sans organisation à comparer : seul le compte se juge.
-TOUTE_ORG = object()
-
-
-def est_le_sien(head: dict, sub: Optional[str], org_id: object = TOUTE_ORG) -> bool:
-    """Le run `head` (`get_run_head`) est-il celui de ce compte et, si elle est donnée,
-    de cette organisation ? LA règle de propriété d'un run, celle de `db.finish_run`
-    (`IS NOT DISTINCT FROM`) : sans compte (stdio local), les runs sans compte sont les
-    siens. Un run absent de l'index n'est tranché que par l'appelant."""
-    return head.get("sub") == sub and (org_id is TOUTE_ORG
-                                       or head.get("org_id") == org_id)
-
-
 def run_connu(run_id: str) -> bool:
     """Ce `run_id` désigne-t-il un run ? L'index (`runs`), le FAIT d'ouverture au journal
     (`tool_calls.tool = 'run_start'`), OU une ligne qu'il TIENT (`claimed_run`).

@@ -15,8 +15,8 @@ harnais browser server-side = **service navigateur HÉBERGÉ Browserbase**
 connecteur d'**API privée cookie-bound**. État réel (2026-06-24) :
 
 - **LinkedIn** : `tools/linkedin.py` **supprimé** — passe par **Unipile** (hébergé,
-  connecteur `unipile`). Le client LinkedIn par navigateur local a été retiré de la
-  bibliothèque de connecteurs à la 1.286.0.
+  connecteur `unipile`). Le browser LinkedIn local ne survit que dans oto-cli
+  (fallback) et oto-core (`oto.tools.browser.linkedin/`).
 - **Substrat `browserbase.py`** : Chrome HÉBERGÉ (off-box → anti-OOM) + **Context**
   per-user (profil persistant = la session loguée, = le credential coffre) + **Live
   View** pour le login interactif (l'user gère SSO/captcha/2FA — pas d'export de

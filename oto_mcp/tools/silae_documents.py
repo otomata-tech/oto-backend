@@ -23,7 +23,6 @@ from typing import Literal, Optional
 from fastmcp import FastMCP
 
 from .. import access
-from ..fichier_borne import SILAE_DOCUMENT_MAX, sous_plafond
 from .silae import _NAME, _bad, _client, check_op, months, need, only, run
 
 logger = logging.getLogger(__name__)
@@ -39,7 +38,6 @@ DOCUMENTS_POLICY_UNREADABLE = (
     "it is an incident on oto's side.")
 
 _REPORTS = ("charges_table", "contributions_detail", "declaration_summaries")
-_TROP_GROS = "Ask for a shorter range, or open it in Silae."
 _GROUPINGS = {"none": "sans_groupement", "monthly": "mensuel", "quarterly": "trimestriel"}
 # Control characters other than tab / CR / LF: their presence means "not text".
 _CONTROLE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -137,11 +135,8 @@ def register(mcp: FastMCP) -> None:
             only(op, ("task_id",), **args)
             need(op, task_id=task_id)
             _documents_allowed()
-            etat = run(lambda: sous_plafond(
-                lambda: _client().statut_edition(edition, task_id,
-                                                 numero_dossier=numero_dossier,
-                                                 max_bytes=SILAE_DOCUMENT_MAX),
-                sinon=_TROP_GROS))
+            etat = run(lambda: _client().statut_edition(edition, task_id,
+                                                        numero_dossier=numero_dossier))
             return {"status": etat["statut"], "progress": etat["progression"],
                     "error": etat["messageErreur"], "duration": etat["dureeExecution"],
                     "document": _render(etat["document"]) if etat["document"] else None}
@@ -159,10 +154,7 @@ def register(mcp: FastMCP) -> None:
             if op == "start":
                 lance = run(lambda: c.lancer_recap_declarations(numero_dossier, periode=periode))
             else:
-                return _render(run(lambda: sous_plafond(
-                    lambda: c.recap_declarations(numero_dossier, periode=periode,
-                                                 max_bytes=SILAE_DOCUMENT_MAX),
-                    sinon="Open it in Silae.")))
+                return _render(run(lambda: c.recap_declarations(numero_dossier, periode=periode)))
         else:
             debut, fin = months(op, periode, periode_debut, periode_fin)
             plage = dict(periode_debut=debut, periode_fin=fin, format=format or "pdf")
@@ -170,10 +162,7 @@ def register(mcp: FastMCP) -> None:
                 if op == "start":
                     lance = run(lambda: c.lancer_edition_tableau_charges(numero_dossier, **plage))
                 else:
-                    return _render(run(lambda: sous_plafond(
-                        lambda: c.edition_tableau_charges(numero_dossier, **plage,
-                                                          max_bytes=SILAE_DOCUMENT_MAX),
-                        sinon=_TROP_GROS)))
+                    return _render(run(lambda: c.edition_tableau_charges(numero_dossier, **plage)))
             else:
                 options = dict(detail_salaries=detail_salaries,
                                grouper_par_organismes=grouper_par_organismes,
@@ -182,10 +171,8 @@ def register(mcp: FastMCP) -> None:
                     lance = run(lambda: c.lancer_edition_detail_cotisations(
                         numero_dossier, **plage, **options))
                 else:
-                    return _render(run(lambda: sous_plafond(
-                        lambda: c.edition_detail_cotisations(numero_dossier, **plage, **options,
-                                                             max_bytes=SILAE_DOCUMENT_MAX),
-                        sinon=_TROP_GROS)))
+                    return _render(run(lambda: c.edition_detail_cotisations(
+                        numero_dossier, **plage, **options)))
         tache = lance.get("guidTache") if isinstance(lance, dict) else None
         if not tache:
             raise _bad(f"Silae: the task was not started (no guidTache in {lance!r})")
@@ -249,12 +236,10 @@ def register(mcp: FastMCP) -> None:
         need(op, periode=periode, etablissement=etablissement, type_dsn=type_dsn,
              fraction=fraction)
         _documents_allowed()
-        blob = run(lambda: sous_plafond(
-            lambda: _client().contenu_partiel_dsn(
-                numero_dossier, periode=periode, etablissement=etablissement, type_dsn=type_dsn,
-                fraction=fraction, segments=segments, code_organisme=code_organisme,
-                numero_affiliation=numero_affiliation, max_bytes=SILAE_DOCUMENT_MAX),
-            sinon="Ask for fewer `segments`, or open it in Silae."))
+        blob = run(lambda: _client().contenu_partiel_dsn(
+            numero_dossier, periode=periode, etablissement=etablissement, type_dsn=type_dsn,
+            fraction=fraction, segments=segments, code_organisme=code_organisme,
+            numero_affiliation=numero_affiliation))
         texte, encoding = _dsn_as_text(blob)
         out = _render(texte)
         out["source_encoding"] = encoding

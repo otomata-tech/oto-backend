@@ -92,9 +92,7 @@ def test_la_fiche_est_la_liste_plus_les_beneficiaires(detail, base):
     ajouts = set(detail.model_fields) - set(base.model_fields)
     # Un TABLEAU dit aussi qui le tient à travers une app seulement (`through_app`,
     # `docs/apps.md` § Accès par l'app) : des bénéficiaires, que `grants` ne voit pas.
-    # Un PROJET publié dit ce qu'un transfert arrêterait (`transfer_notice`).
-    attendus = {"grants"} | {C.DatastoreResourceDetail: {"through_app"},
-                             C.ProjectResourceDetail: {"transfer_notice"}}.get(detail, set())
+    attendus = {"grants", "through_app"} if detail is C.DatastoreResourceDetail else {"grants"}
     assert ajouts - set(C._Avertissement.model_fields) == attendus
 
 
@@ -253,8 +251,7 @@ def test_refus_unknown_user(monkeypatch):
     assert (e.value.status, e.value.code) == (404, "unknown_user")
 
 
-@pytest.mark.parametrize("kw", [{"cascade": True}, {"credentials": "inherit"},
-                                {"clear_expiry": True}])
+@pytest.mark.parametrize("kw", [{"cascade": True}, {"credentials": "inherit"}])
 def test_refus_pending_share_plain_only(monkeypatch, kw):
     """Un partage EN ATTENTE ne porte que l'objet et son rôle : la cascade et le prêt
     de clés se posent sur un compte, donc après l'inscription. Refusé avant d'écrire."""
@@ -357,14 +354,8 @@ _REJOUES = {
     # #1176 : rejoué sur base réelle, les deux surfaces, dans
     # `tests/test_publication_exige_appartenance_1176.py`.
     "publish_requires_membership",
-    # Les deux surfaces, dans `tests/test_mode_de_publication_en_pause.py`.
-    "secret_link_paused",
-    # Les deux surfaces, dans `tests/test_ouvertures_sans_compte.py`.
-    "publication_reservee_a_l_humain",
-    # Rejoué sur base réelle dans `tests/test_partage_archivage.py`.
-    "project_archived",
     # oto#39 : rejoué dans `tests/test_partages_echeance_39.py`.
-    "ttl_days_grant_only", "clear_expiry_grant_only", "ttl_days_and_clear_expiry",
+    "ttl_days_grant_only",
     "not_group_member", "not_org_member", "unknown_user", "unknown_org",
     "unknown_group", "confirm_loss_of_control", "transfer_failed",
     "pending_share_plain_only",

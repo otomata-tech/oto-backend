@@ -88,10 +88,10 @@ def s(monkeypatch):
     monkeypatch.setattr(_acces_agent, "niveau", lambda sub, org, t: rec["niveaux"].get((sub, int(t["id"]))))
     monkeypatch.setattr(db, "file_du_declencheur", lambda tid, org: {"pending": rec["pending"]})
 
-    def lancer(ctx, trigger_id, handoff):
-        rec["run_now"].append((ctx, trigger_id, handoff))
+    def run_now(ctx, inp):
+        rec["run_now"].append((ctx, inp))
         return {"job": {"id": 77}}
-    monkeypatch.setattr(T, "lancer_pour_une_app", lancer)
+    monkeypatch.setattr(T, "_triggers_sync", run_now)
 
     def issue(app_id, sub, action, fp, h, ttl):
         rec["consents"][h] = {"app_id": app_id, "sub": sub, "action": action, "fp": fp,
@@ -110,8 +110,7 @@ def s(monkeypatch):
                         lambda cid, jid: list(rec["consents"].values())[cid - 1].update(job=jid))
     monkeypatch.setattr(db.apps, "agent_jobs", lambda org, tid, limit: rec["jobs"][:limit])
     monkeypatch.setattr(db.apps, "run_results",
-                        lambda ids, sub, org: {i: rec["results"][i] for i in ids
-                                               if i in rec["results"]})
+                        lambda ids: {i: rec["results"][i] for i in ids if i in rec["results"]})
     monkeypatch.setattr(db.apps, "job_of_org",
                         lambda org, jid: next((j for j in rec["jobs"] if j["id"] == jid), None))
     rec["droits"] = droits
@@ -371,9 +370,9 @@ def test_lancer_dans_l_org_du_projet_au_nom_du_lecteur(s):
     args = dict(action="start_agent", agent="enrich", input="acme.com")
     out = call(consent=consent(**args), **args)
     assert out == {"job_id": 77}
-    (ctx, trigger_id, handoff), = s["run_now"]
-    assert (ctx.sub, ctx.org_id, trigger_id) == (LECTEUR, ORG, 9)
-    assert "acme.com" in handoff and "app 5" in handoff
+    (ctx, inp), = s["run_now"]
+    assert (ctx.sub, ctx.org_id, inp.op, inp.trigger_id) == (LECTEUR, ORG, "run_now", 9)
+    assert "acme.com" in inp.handoff and "app 5" in inp.handoff
     assert next(iter(s["consents"].values()))["job"] == 77
 
 

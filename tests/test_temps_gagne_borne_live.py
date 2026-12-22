@@ -263,36 +263,3 @@ def test_sans_agent_vu_rien_n_est_lu(base, monkeypatch):
     with _compteur(RJ, monkeypatch) as vu:
         assert RJ.formes_des_runs_conclus(ORG, 28, [], time_saved.classe) == ([], [])
     assert vu["requetes"] == 0
-
-
-def test_un_destinataire_en_empreinte_compte_comme_en_clair(
-        base, effets, monkeypatch, contenus_deux_positions):
-    """Le journal garde d'un destinataire une empreinte (`journal_messages`) si
-    `OTO_CONTENUS_REDUITS=1`, sa valeur sinon : la même en a une seule, deux valeurs deux ;
-    un appel relayé rejoint l'appel direct."""
-    from oto_mcp import calllog, db, time_saved, tool_registry
-    monkeypatch.setitem(tool_registry._EFFETS, "crisp_act", "act")
-    a, b = "un@exemple.test", "deux@exemple.test"
-
-    def ligne(email):
-        return calllog.truncated_args({"op": "send", "email": email, "content": "x"},
-                                      tool="crisp_act")
-
-    def relaye(run, email, minutes):
-        """Les deux lignes d'un `oto_call` : l'enveloppe, et la cible sous son nom."""
-        enveloppe = calllog.truncated_args(
-            {"name": "crisp_act", "arguments": {"op": "send", "email": email}}, tool="oto_call")
-        return [(run, "oto_call", enveloppe, True, minutes, "mcp"),
-                (run, "crisp_act", ligne(email), True, minutes, "mcp")]
-
-    assert ligne(a)["email"] == ligne(a)["email"] != ligne(b)["email"]
-    assert (a not in json.dumps([ligne(a), relaye("r", a, 0)])) is contenus_deux_positions
-    # Tous les appels à la même minute : le même jour, quelle que soit l'heure de l'essai.
-    _poser(base, [(ORG, {"trigger_id": 5}, "done", 9, "r1"),
-                  (ORG, {"trigger_id": 5}, "done", 8, "r2")],
-           [("r1", "crisp_act", ligne(a), True, 0, "mcp"),
-            ("r1", "crisp_act", ligne(a), True, 0, "mcp"),
-            ("r1", "crisp_act", ligne(b), True, 0, "mcp"),
-            *relaye("r2", a, 0), *relaye("r2", "trois@exemple.test", 0)])
-    formes, _ = db.formes_des_runs_conclus(ORG, 7, [5], time_saved.classe)
-    assert sorted(f["actions"] for f in formes) == [1, 2]

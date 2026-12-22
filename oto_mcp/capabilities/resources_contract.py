@@ -188,8 +188,6 @@ class DatastoreResourceDetail(DatastoreResource, _Avertissement):
 
 class ProjectResourceDetail(ProjectResource, _Avertissement):
     grants: list[ResourceGrant]
-    # Ce qu'un transfert arrêterait, à dire avant l'accord. Absent d'un projet non publié.
-    transfer_notice: Optional[str] = None
 
 
 class GuideResourceDetail(GuideResource, _Avertissement):
@@ -244,15 +242,11 @@ class ResourceTransferred(_Avertissement):
     new_owner: Optional[str] = None
     cascade: Optional[list[CascadeEntry]] = None
     notified: Optional[bool] = None
-    # Un projet qui était publié ne l'est plus : `unpublished`, et quoi faire ensuite.
-    # Absents de tout autre transfert.
-    unpublished: Optional[Literal[True]] = None
-    publication_note: Optional[str] = None
 
 
 class ResourceShared(_Avertissement):
     """`op=share` en audience `person`/`team`/`org` (ou sans audience — grant
-    legacy). L'audience `public`/`private` ne passe PAS par ici : elle
+    legacy). L'audience `public`/`secret`/`private` ne passe PAS par ici : elle
     publie le projet et rend `PublishedProject`."""
     ok: Literal[True]
     resource_id: str
@@ -264,12 +258,6 @@ class ResourceShared(_Avertissement):
     credentials: Optional[Literal["own", "inherit"]] = None
     # otomata-tech/oto#39 — l'échéance ÉCRITE en base (null = sans échéance).
     expires_at: Optional[str] = None
-    # Partage d'APP échu et repris, seulement : `reopened`, avec le rôle d'app (null = le
-    # rôle par défaut) et le périmètre de lignes (null = aucun) qu'il retrouve, sous les
-    # noms d'`oto_apps op=roles`. Absents de tout autre partage.
-    reopened: Optional[Literal[True]] = None
-    app_role: Optional[str] = None
-    scope: Optional[dict] = None
     cascade: Optional[list[CascadeEntry]] = None
     notified: Optional[bool] = None
     # Partage EN ATTENTE vers une adresse sans compte (29/09/2026) : l'accès à CET
@@ -293,7 +281,7 @@ class ResourceUnshared(_Avertissement):
 
 
 class PublishedProject(BaseModel):
-    """`op=share` en audience `public` (publication MCP, ADR 0048 B3) ou
+    """`op=share` en audience `public`/`secret` (publication MCP, ADR 0048 B3) ou
     `private` (dépublication) : le geste rend la **vue PROJET**, pas un accusé.
 
     ⚠️ Cette forme est celle de `projects._view()`, qui vit dans un autre module.
@@ -384,15 +372,9 @@ REFUS: tuple[DeclaredError, ...] = (
                   "personne, une équipe ou une org"),
     DeclaredError(400, "ttl_days_grant_only",
                   "`ttl_days` hors du partage d'une ressource à une personne, une équipe "
-                  "ou une org (autre op, ou audience public/private)"),
-    DeclaredError(400, "clear_expiry_grant_only",
-                  "`clear_expiry` hors du partage d'une ressource à une personne, une "
-                  "équipe ou une org (autre op, ou audience public/private)"),
-    DeclaredError(400, "ttl_days_and_clear_expiry",
-                  "`ttl_days` et `clear_expiry` ensemble : poser une échéance, ou la "
-                  "retirer — rien n'est écrit"),
+                  "ou une org (autre op, ou audience public/secret/private)"),
     DeclaredError(400, "publication_unsupported",
-                  "audience `public`/`private` sur autre chose qu'un "
+                  "audience `public`/`secret`/`private` sur autre chose qu'un "
                   "projet — seul un projet se publie"),
     DeclaredError(403, "forbidden",
                   "`transfer` demandé par un gérant : la cession de propriété est "
@@ -400,9 +382,6 @@ REFUS: tuple[DeclaredError, ...] = (
     # #1176 — audience public/secret par un gérant qui n'est pas membre de l'org
     # propriétaire : levé par `publish_project_mcp`, la règle unique de publication.
     _publication.REFUS_HORS_ORG,
-    _publication.REFUS_SANS_PERSONNE,
-    _publication.REFUS_MODE_EN_PAUSE,
-    _publication.REFUS_PROJET_ARCHIVE,
     DeclaredError(403, "inherit_beyond_sharer_rights",
                   "`credentials='inherit'` demandé par qui n'est pas membre de l'org "
                   "propriétaire du projet — on ne prête que les clés qu'on atteint"),
@@ -420,9 +399,8 @@ REFUS: tuple[DeclaredError, ...] = (
                   "`sub` — un partage par `email` sans compte devient un partage EN "
                   "ATTENTE"),
     DeclaredError(400, "pending_share_plain_only",
-                  "partage en attente (adresse sans compte) avec `cascade`, "
-                  "`credentials='inherit'` ou `clear_expiry` : à refaire une fois la "
-                  "personne inscrite"),
+                  "partage en attente (adresse sans compte) avec `cascade` ou "
+                  "`credentials='inherit'` : à refaire une fois la personne inscrite"),
     DeclaredError(404, "unknown_org", "org destinataire inconnue"),
     DeclaredError(404, "unknown_group", "groupe destinataire inconnu"),
     DeclaredError(409, "confirm_loss_of_control",

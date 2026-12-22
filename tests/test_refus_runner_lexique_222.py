@@ -63,7 +63,7 @@ def _socle(monkeypatch):
 
 
 def _ctx(org_id=2):
-    return ResolvedCtx(sub="jane-example", org_id=org_id)
+    return ResolvedCtx(sub="alexis", org_id=org_id)
 
 
 def _flotte(**kw):
@@ -145,7 +145,7 @@ def test_status_not_settable():
 
 def test_not_launchable(monkeypatch):
     _pour_lancer(monkeypatch, {"id": 1, "status": "running", "procedure": "p",
-                               "input": "x", "tools": [], "sub": "jane-example"})
+                               "input": "x", "tools": [], "sub": "alexis"})
     msg = _refus(409, "not_launchable", _flotte(op="launch", fleet_id=1))
     assert msg.startswith("cette automatisation est `running`")
 
@@ -178,7 +178,7 @@ def test_no_runner_armed_dit_l_effet_pas_la_machine(monkeypatch):
     sans = {"armed": False, "workers": 0, "last_seen": None, "families": ["anthropic"]}
     monkeypatch.setattr(RF.db, "runner_arme", lambda org: sans)
     _pour_lancer(monkeypatch, {"id": 1, "status": "draft", "procedure": "p",
-                               "input": "x", "tools": [], "sub": "jane-example"})
+                               "input": "x", "tools": [], "sub": "alexis"})
     msg = _refus(400, "no_runner_armed", _flotte(op="launch", fleet_id=1))
     assert msg.startswith("rien n'exécute les automatisations de cette org")
     msg = _refus(400, "no_runner_armed",

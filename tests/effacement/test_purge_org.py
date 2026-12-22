@@ -12,16 +12,11 @@ par les règles qu'on éprouve :
 
 Le banc de l'export fait d'`alice` un membre de deux orgs (l'org et son ex-org perso) et
 de `bob` un membre de la seule org : `alice` reste, `bob` part avec l'org.
-
-Tout ce qui est éprouvé se joue sous le RÔLE APPLICATIF (`dsn_role_applicatif`), celui du
-service et de `oto-mcp maintenance effacements` ; le propriétaire ne sert qu'à semer et à
-chercher les marqueurs dans toutes les tables.
 """
 from __future__ import annotations
 
 import json
 import sys
-import uuid
 from pathlib import Path
 
 import pytest
@@ -35,7 +30,7 @@ from psycopg.rows import dict_row  # noqa: E402
 from oto_mcp.effacement import disposition as dp, purge  # noqa: E402
 from oto_mcp.effacement.perimetre import EffacementRefuse, Instantane, figer  # noqa: E402
 from oto_mcp.export_perimetre.decouverte import lire_schema  # noqa: E402
-from perimetre_banc import A, B, membre, org, semer, semer_cas_du_role  # noqa: E402
+from perimetre_banc import A, B, membre, org, semer  # noqa: E402
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
@@ -44,21 +39,19 @@ def _tables(c) -> list[str]:
     return sorted(lire_schema(c).colonnes)
 
 
-def _marquees(dsn: str, m: str) -> dict[str, int]:
-    """Par table, les lignes dont le TEXTE porte le marqueur `m` (second chemin), lues
-    sous le propriétaire (`dsn`) : toutes les tables, droits du rôle ou non."""
+def _marquees(c, m: str) -> dict[str, int]:
+    """Par table, les lignes dont le TEXTE porte le marqueur `m` (second chemin)."""
     out = {}
-    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as c:
-        for t in _tables(c):
-            n = c.execute(f"SELECT count(*) AS n FROM {t} x "
-                          "WHERE row_to_json(x)::text LIKE %s", (f"%{m}%",)).fetchone()["n"]
-            if n:
-                out[t] = n
+    for t in _tables(c):
+        n = c.execute(f"SELECT count(*) AS n FROM {t} x WHERE row_to_json(x)::text LIKE %s",
+                      (f"%{m}%",)).fetchone()["n"]
+        if n:
+            out[t] = n
     return out
 
 
 @pytest.fixture(scope="module")
-def base(dsn_role_applicatif, pg_module_dsn):
+def base(live, pg_module_dsn):
     with psycopg.connect(pg_module_dsn, autocommit=True, row_factory=dict_row) as c:
         a, b = semer(c, A), semer(c, B)
         # Une membre PARTAGÉE entre les deux orgs : elle garde son compte, et seule sa
@@ -82,12 +75,15 @@ def base(dsn_role_applicatif, pg_module_dsn):
             "INSERT INTO grants (resource_id, grantor_kind, grantor_id, grantee_kind, "
             "grantee_id, parent_id) VALUES ('1', 'org', %s, 'user', %s, %s) RETURNING id",
             (str(b["org"]), b["alice"], racine)).fetchone()["id"]
-        # Une lecture sensible et sa durée : la preuve reste (`disposition.EXCEPTIONS`),
-        # seule sa purge datée la retire. Une règle d'accès, des lignes sans org.
-        for m, s in ((A, a), (B, b)):
-            semer_cas_du_role(c, s, m)
-        avant_b = _marquees(pg_module_dsn, B)
-        yield {"dsn": dsn_role_applicatif, "proprietaire": pg_module_dsn, A: a, B: b, "carol": carol, "avant_b": avant_b,
+        # Une lecture sensible dans l'org effacée, et sa durée de conservation : la preuve
+        # reste (`disposition.EXCEPTIONS`), seule sa purge datée la retire.
+        c.execute("INSERT INTO lectures_sensibles (org_id, utilisateur_id, outil, connecteur, "
+                  "nature, patient, call_uid) VALUES (%s, %s, 'fictif_dossier', 'fictif', "
+                  "'visits', %s, 'c')", (a["org"], a["bob"], f"p-{A}"))
+        c.execute("INSERT INTO lectures_sensibles_conservation (org_id, jours, pose_par) "
+                  "VALUES (%s, 365, %s)", (a["org"], f"plateforme {A}"))
+        avant_b = _marquees(c, B)
+        yield {"dsn": pg_module_dsn, A: a, B: b, "carol": carol, "avant_b": avant_b,
                "derive": derive}
 
 
@@ -99,13 +95,6 @@ def test_la_disposition_couvre_le_schema_reel(base):
     with _conn(base) as c:
         schema, classement = purge.preparer(c)
     assert set(classement) == set(schema.colonnes)
-
-
-def test_le_banc_joue_sous_le_role_applicatif(base):
-    """Sans quoi tout ce qui suit ne dirait rien de ce que le service sait faire."""
-    from oto_mcp import role_applicatif
-    with _conn(base) as c:
-        role_applicatif.verifier_le_role(c, c.execute("SELECT current_user AS u").fetchone()["u"])
 
 
 def test_la_disposition_mord_sur_une_table_non_tranchee(base, monkeypatch):
@@ -128,9 +117,9 @@ def test_le_perimetre_separe_qui_part_de_qui_reste(base):
 def test_le_plan_compte_sans_rien_ecrire(base):
     with _conn(base) as c:
         inst = figer(c, base[A]["org"])
-        avant = _marquees(base["proprietaire"], A)
+        avant = _marquees(c, A)
         p = purge.plan(c, inst)
-        assert _marquees(base["proprietaire"], A) == avant
+        assert _marquees(c, A) == avant
     effacees = p["tables"][dp.EFFACER]
     assert effacees["org_members"] == 3          # alice, bob, carol
     assert effacees["users"] == 1                # bob seul
@@ -178,107 +167,15 @@ def test_les_objets_de_l_org_sont_tous_trouves_et_rien_du_voisin(base):
     # qui GARDE son compte, reste — son avatar, et ses images citées par URL (une ligne
     # qui reste pourrait les citer aussi).
     a_alice = {k for k in a if k.startswith(("avatars/", "images/"))}
-    # La pièce jointe que bob, qui part, a déposée hors de toute org part aussi.
-    piece = {k for k in cles if k.startswith("copilot-attachments/")}
-    assert len(piece) == 1 and piece.pop().endswith(f"/{A}.txt")
-    assert {k for k in cles if not k.startswith("copilot-attachments/")} == a - a_alice
+    assert cles == a - a_alice
     assert not cles & b
-
-
-def test_les_fichiers_de_ligne_partent_sans_leur_app_ni_leur_tableau(base):
-    """Trouvés par leur clé, l'app d'arrivée et même le tableau supprimés ; ceux du voisin
-    restent ; et leurs lignes sont du périmètre de la purge."""
-    from perimetre_banc import BASE_SOURCE, fichiers_de_ligne
-    with _conn(base, autocommit=False) as c:
-        a, b = fichiers_de_ligne(c, base[A], A), fichiers_de_ligne(c, base[B], B)
-        inst = figer(c, base[A]["org"])
-        cles = purge.cles_d_objet(c, inst, BASE_SOURCE)
-        assert len(a) == 2 and a <= cles and not b & cles
-        assert purge.plan(c, inst)["tables"]["effacer"]["app_row_files"] == 2
-        c.rollback()
-
-
-def test_la_trace_des_retraits_part_avec_l_org(base):
-    with _conn(base, autocommit=False) as c:
-        for m in (A, B):
-            c.execute("INSERT INTO app_row_file_deletions (org_id, file_id, ns_id, row_id, "
-                      "uploaded_by, deleted_by) VALUES (%s, 1, 1, 'l', %s, %s)",
-                      (base[m]["org"], base[m]["bob"], base[A]["bob"]))
-        purge.purger(c, figer(c, base[A]["org"]))
-        (l,) = c.execute("SELECT org_id, uploaded_by, deleted_by "
-                         "FROM app_row_file_deletions").fetchall()
-        # Celle du voisin reste, sans le compte parti avec l'org effacée.
-        assert (l["org_id"], l["uploaded_by"]) == (base[B]["org"], base[B]["bob"])
-        assert l["deleted_by"] is None
-        c.rollback()
-
-
-def test_un_tableau_cede_puis_supprime_ne_laisse_rien_a_l_ancienne_org(base):
-    """A cède son tableau à B, B le supprime : l'export de A n'a pas ses fichiers,
-    l'effacement de B les prend."""
-    from oto_mcp import db
-    from oto_mcp.export_perimetre import extraction
-    a, b, cle = base[A]["org"], base[B]["org"], f"app-files/9999/{uuid.uuid4().hex}"
-    ns = db.create_datastore("org", str(a), "cede")
-    with _conn(base) as c:
-        c.execute("INSERT INTO app_row_files (ns_id, row_id, org_id, s3_key, name, media_type, "
-                  "size) VALUES (%s, 'l', %s, %s, 'f.pdf', 'application/pdf', 3)", (ns, a, cle))
-        db.reparent_datastore(ns, "org", str(b))
-        db.delete_datastore_by_id(ns)
-        try:
-            assert cle not in purge.cles_d_objet(c, figer(c, a), None)
-            assert cle in purge.cles_d_objet(c, figer(c, b), None)
-            exportees = {}
-            for o in (a, b):
-                with c.transaction(force_rollback=True):
-                    # L'export refuse un compte membre des deux : hors de propos ici.
-                    c.execute("DELETE FROM org_members WHERE sub = %s", (f"partagee-{A}",))
-                    lu = extraction.ouvrir(c, [o])
-                    exportees[o] = {r["s3_key"] for r in c.execute(
-                        f"SELECT s3_key FROM app_row_files WHERE {lu.pred('app_row_files')}",
-                        lu.params)}
-            assert cle not in exportees[a] and cle in exportees[b]
-        finally:
-            c.execute("DELETE FROM app_row_files WHERE s3_key = %s", (cle,))
-
-
-def test_l_org_d_arrivee_d_un_tableau_cede_s_efface_fichiers_compris(base):
-    """A cède son tableau à B, l'app par laquelle un fichier est arrivé reste chez A :
-    l'effacement de B prend la ligne et l'objet, et laisse l'app ; celui de A, l'inverse."""
-    from oto_mcp import db
-    a, b = base[A]["org"], base[B]["org"]
-    ns = db.create_datastore("org", str(a), "cede-vivant")
-    app = db.apps.create(("org", str(a)), a, title="Z", manifest={}, html="", thumbnail=None,
-                         by=base[A]["alice"])["id"]
-    cle = f"app-files/{app}/{uuid.uuid4().hex}/f.pdf"
-    try:
-        with _conn(base) as c:
-            c.execute("INSERT INTO app_row_files (ns_id, row_id, org_id, app_id, s3_key, name, "
-                      "media_type, size) VALUES (%s, 'l', %s, %s, %s, 'f.pdf', "
-                      "'application/pdf', 3)", (ns, a, app, cle))
-        db.reparent_datastore(ns, "org", str(b))
-        for efface, reste in ((a, {"fichier": 1, "app": 0}), (b, {"fichier": 0, "app": 1})):
-            with _conn(base, autocommit=False) as c:
-                inst = figer(c, efface)
-                assert (cle in purge.cles_d_objet(c, inst, None)) is (efface == b)
-                purge.purger(c, inst)
-                assert c.execute(
-                    "SELECT (SELECT count(*) FROM app_row_files WHERE s3_key = %s) AS fichier, "
-                    "(SELECT count(*) FROM apps WHERE id = %s) AS app",
-                    (cle, app)).fetchone() == reste
-                c.rollback()
-    finally:
-        db.delete_datastore_by_id(ns)
-        with _conn(base) as c:
-            c.execute("DELETE FROM app_row_files WHERE s3_key = %s", (cle,))
-            c.execute("DELETE FROM apps WHERE id = %s", (app,))
 
 
 def test_la_repetition_ne_laisse_aucune_trace(base):
     with _conn(base) as c:
-        avant = _marquees(base["proprietaire"], A)
+        avant = _marquees(c, A)
         assert purge.repeter(c, figer(c, base[A]["org"]))["lignes"] > 0
-        assert _marquees(base["proprietaire"], A) == avant
+        assert _marquees(c, A) == avant
 
 
 def test_un_abonnement_ne_retient_plus_l_effacement(base):
@@ -311,9 +208,9 @@ def test_la_purge_efface_l_org_et_rien_d_autre(base):
         assert purge.residu(c, inst) == {}
         # Rien d'autrui : le voisin est intact, ligne pour ligne — son partage DÉRIVÉ
         # d'un partage de l'org effacée reste, révoqué (vérifié plus bas).
-        assert _marquees(base["proprietaire"], B) == base["avant_b"]
+        assert _marquees(c, B) == base["avant_b"]
         # Rien d'oublié : le marqueur ne survit que là où on le garde à dessein.
-        reste = _marquees(base["proprietaire"], A)
+        reste = _marquees(c, A)
         # Le contrat du voisin porte le marqueur du voisin seulement ; celui de l'org reste.
         assert reste.pop("billing_contracts") == 1
         # La preuve d'acceptation de bob reste, sous son seul identifiant (qui porte le
@@ -325,13 +222,8 @@ def test_la_purge_efface_l_org_et_rien_d_autre(base):
         # Ce qui est à alice, qui garde son compte : sa fiche, son ex-org perso, son projet
         # personnel, son droit « partout », son statut d'admin de tenant — et le tenant.
         attendu = {"users", "orgs", "projects", "org_entitlements", "tenant_admins",
-                   "tenants", "tenant_legal_docs", "connector_availability", "org_members",
-                   "connector_instances"}
+                   "tenants", "tenant_legal_docs", "connector_availability", "org_members"}
         assert set(reste) <= attendu, set(reste) - attendu
-        # La règle posée sur le compte d'alice part, et avec elle ses DEUX événements : sa
-        # pose, et la suppression que le déclencheur a écrite pendant la purge.
-        assert ecrit["connector_account_rules"] == 1
-        assert ecrit["connector_account_share_events"] == 2
         assert c.execute("SELECT count(*) AS n FROM users WHERE sub = %s",
                          (a["bob"],)).fetchone()["n"] == 0
         assert c.execute("SELECT count(*) AS n FROM users WHERE sub = ANY(%s)",

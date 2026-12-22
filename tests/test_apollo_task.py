@@ -28,9 +28,6 @@ from unittest.mock import MagicMock
 import pytest
 from oto_mcp.mcp_errors import McpError
 
-#: An identifier of the shape Apollo gives.
-_ID = "5e66b6381e05b4008c8331b8"
-
 
 def _mount(monkeypatch, client=None, tool="apollo_act"):
     import oto.tools.apollo.client as apollo_client
@@ -200,8 +197,8 @@ def test_the_reader_reads_one_page_and_asks_the_count_by_type_only_when_wanted(m
 
 def test_send_email_is_unchanged(monkeypatch):
     fn, _calls, client, _u = _mount(monkeypatch, _ok_client())
-    fn(op="send_email", message_id=_ID)
-    client.send_email_now.assert_called_once_with(_ID, surface=None)
+    fn(op="send_email", message_id="m1")
+    client.send_email_now.assert_called_once_with("m1", surface=None)
     with pytest.raises(McpError, match="message_id required"):
         fn(op="send_email")
     client.create_task.assert_not_called()

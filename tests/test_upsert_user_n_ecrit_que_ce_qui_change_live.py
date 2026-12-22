@@ -69,7 +69,7 @@ def test_un_changement_d_adresse_s_ecrit(live):
     sub = _neuf()
     upsert_user(sub, email=f"{sub}@acme.test", name="Julie")
     avant = _ligne(sub)
-    upsert_user(sub, email=f"{sub}@globex.test", name="Julie", email_verified=True)
+    upsert_user(sub, email=f"{sub}@globex.test", name="Julie")
     apres = _ligne(sub)
     assert apres["email"] == f"{sub}@globex.test"
     assert apres["version"] != avant["version"]

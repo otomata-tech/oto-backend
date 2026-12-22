@@ -63,7 +63,7 @@ def table(live):
     ns = str(ns_id)
     st = _store()
     st.set_schema(ns, SCHEMA)
-    row = st.append_row(ns, {"siren": "000001677", "raison_sociale": "TEMOIN",
+    row = st.append_row(ns, {"siren": "552032534", "raison_sociale": "TEMOIN",
                              "statut": "a_enrichir"})
     return st, ns, ns_id, row["_id"]
 

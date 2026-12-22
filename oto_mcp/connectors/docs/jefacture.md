@@ -14,10 +14,10 @@ operator only. Create an **application** on the Banqup developer portal (jefactu
 
 {{callback:/api/jefacture/oauth/callback}}
 
-then a platform admin sets the two values, once per base: `POST /api/admin/connectors/settings`, one call per value, in the JSON body — never in the address, in a command's arguments or in a conversation with an agent:
+then set the two values at platform scope, once per base:
 
-- `{"op": "set", "connector": "jefacture", "key": "client_id", "value": "…"}`
-- `{"op": "set", "connector": "jefacture", "key": "client_secret", "value": "…"}`
+- `oto_admin_connector_setting(op="set", connector="jefacture", key="client_id", value="…")`
+- `oto_admin_connector_setting(op="set", connector="jefacture", key="client_secret", value="…")`
 
 until they are set, the card stays visible and « connect » refuses **naming the missing key**. `client_secret` is a real secret: never returned by an API, never logged. Each instance has its own callback URL — activate each one.
 

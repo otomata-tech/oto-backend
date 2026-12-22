@@ -93,7 +93,7 @@ def test_annoter_une_colonne_OBJET_passe_comme_une_colonne_SCALAIRE(table):
     accusait le tableau de ne pas porter une colonne qu'il déclare."""
     from oto_mcp.datastore.core import RowValidationError
     st, ns, ns_id = table
-    geste = {"siren": "000001677",
+    geste = {"siren": "552032534",
              "effectif": 12, "effectif.comment": "bilan 2025",
              "entreprise_social": {"forme": "SAS", "capital": 10000},
              "entreprise_social.comment": "extrait du registre"}

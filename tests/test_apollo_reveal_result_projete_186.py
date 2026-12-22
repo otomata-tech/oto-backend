@@ -24,7 +24,7 @@ from oto_mcp import access
 def _personne(pid: str) -> dict:
     return {
         "id": pid, "name": "Prénom Nom", "title": "CEO",
-        "phone_numbers": [{"sanitized_number": "+33639980000", "type_cd": "mobile",
+        "phone_numbers": [{"sanitized_number": "+33600000000", "type_cd": "mobile",
                            "dnc_status_cd": None}],
         "employment_history": [{"organization_name": "X"}] * 20,
         "account": {"id": "acc", "name": "Employeur", "blob": "y" * 1500},
@@ -74,7 +74,7 @@ def test_le_defaut_projette_chaque_element_de_people(monkeypatch):
         assert "current_technologies" not in p["organization"]
         assert "technology_names" not in p["organization"]
         # ce qu'on vient chercher reste
-        assert p["phone_numbers"][0]["sanitized_number"] == "+33639980000"
+        assert p["phone_numbers"][0]["sanitized_number"] == "+33600000000"
         assert p["id"] and p["name"] and p["organization"]["name"] == "Employeur"
     # la projection se DIT, sur le chemin réel, avec l'échappatoire
     bloc = out["projection"]

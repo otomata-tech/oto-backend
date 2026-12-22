@@ -298,29 +298,3 @@ def test_refus_local_du_client_rendu_en_erreur_d_outil(client):
     client.list_contacts.side_effect = ValueError("`limit` must be an integer between 1 and 100")
     with pytest.raises(McpError, match="between 1 and 100"):
         _fn("resend_contact")(limit=500)
-
-
-# --- interrompu après une écriture ------------------------------------------------------
-
-@pytest.mark.parametrize("coupure", [True, False])
-def test_upsert_en_lot_interrompu_apres_une_ecriture_rend_son_recu(client, coupure):
-    import requests
-    erreur = requests.ConnectionError("c") if coupure else _upstream(
-        401, "restricted_api_key", "This API key is restricted to only send emails")
-    client.upsert_contact.side_effect = [
-        {"email": "a@example.com", "action": "created"}, erreur]
-    out = _fn("resend_contact")(op="upsert", contacts=[
-        {"email": f"{c}@example.com"} for c in "abcd"])
-    assert out["created"] == ["a@example.com"] and out["succeeded"] == 1
-    assert out["failed"][0]["index"] == 1
-    assert out["failed"][0].get("unconfirmed", False) is coupure
-    assert out["not_attempted"] == [2, 3] and out["stopped"]
-
-
-def test_upsert_en_lot_coupe_avant_toute_ecriture_leve(client):
-    import requests
-    client.upsert_contact.side_effect = [
-        {"email": "a@example.com", "action": "unchanged"}, requests.ConnectionError("c")]
-    with pytest.raises(requests.ConnectionError):
-        _fn("resend_contact")(op="upsert", contacts=[{"email": f"{c}@example.com"}
-                                                     for c in "ab"])

@@ -31,7 +31,7 @@ PAGE = "https://www.linkedin.com/company/acme/"
 SEARCH = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"
 LEAD = {"lead": {"first_name": "Jane", "last_name": "Doe", "title": "Head of Sales",
                  "linkedin_url": "https://www.linkedin.com/in/jane-doe/", "location": "Paris",
-                 "email": "jane@acme.example", "email_status": "valid", "phone": ["+33639980000"],
+                 "email": "jane@acme.example", "email_status": "valid", "phone": ["+33600000000"],
                  "positions": [{"title": "Head of Sales", "work_email": "j@acme.example"}]},
         "company": {"name": "Acme", "website": "acme.com", "linkedin_url": PAGE}}
 LISTE = "7b2e4f6a-1c3d-4e5f-8a9b-0c1d2e3f4a5b"
@@ -39,7 +39,7 @@ LISTE_FINIE = {"id": LISTE, "status": "FINISHED", "companies_not_found": ["tails
                "companies": [{"company_name": "Acme", "company_website": "https://acme.example",
                               "linkedin_url": "https://www.linkedin.com/company/acme/",
                               "employee_count": 248, "industry": "Software",
-                              "phone": "+33199000000"}]}
+                              "phone": "+33100000000"}]}
 FINIE = {"search": {"uuid": SEARCH, "status": "finished", "results_ready": True},
          "leads": [LEAD], "pagination": {"page": 1, "per_page": 100, "total_count": 1, "has_more": False}}
 

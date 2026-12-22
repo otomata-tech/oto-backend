@@ -18,7 +18,6 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .http import FodError, etat as _etat
-from .segment import segment as _segment
 
 _CHEMIN = "/api/marques"
 
@@ -80,6 +79,4 @@ def rechercher(q: str, *, match: str = "exact", offices: Optional[list[str]] = N
 
 
 def fiche(office: str, numero: str) -> Optional[dict[str, Any]]:
-    bureau = _segment("office", office, source="FR, EU or WO")
-    depot = _segment("numero", numero, source="the filing number a search returns")
-    return _lire(_etat("GET", f"{_CHEMIN}/{bureau}/{depot}", (200, 422, 429)))
+    return _lire(_etat("GET", f"{_CHEMIN}/{office}/{numero}", (200, 422, 429)))

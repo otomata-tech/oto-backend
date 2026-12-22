@@ -101,10 +101,7 @@ def _gens(calls):
 
 
 def _verdicts(*ps):
-    """Ce que `jev_items` rend : une probabilité par fiche, None = pas de réponse (panne)."""
     return IssueCible(ok=True, result={"model": "jev-2026-09", "usage": {"cost": 6e-05},
                                        "answers": [{"index": i, "key": str(i),
-                                                    **({"error": "Jev is temporarily unavailable"}
-                                                       if p is None else {"answers": {
-                                                           "fit": {"type": "noul", "noul": p}}})}
+                                                    "answers": {"fit": {"type": "noul", "noul": p}}}
                                                    for i, p in enumerate(ps)]})

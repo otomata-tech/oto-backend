@@ -187,32 +187,3 @@ def test_la_meta_gardee_avec_la_releve_entre_au_mouvement(live):
                                      1)
     assert m["meta"] == {"call_id": uid, "key_mode": "tenant", "job_id": "e-1",
                          "from": "hold_expired", "scale_version": 1}
-
-
-@pytest.mark.parametrize("echue_d_abord", [False, True], ids=["coupe_puis_echeance",
-                                                            "echeance_puis_coupe"])
-def test_un_appel_coupe_et_son_echeance_ne_reglent_qu_une_fois(live, echue_d_abord):
-    """Un appel coupé en vol après l'envoi solde sa réservation au montant réservé ; son
-    échéance, avant ou après, n'y ajoute rien."""
-    import asyncio
-
-    from oto_mcp import access
-    from oto_mcp.access import credits
-    from oto_mcp.db._conn import _connect
-    payeur, uid = _payeur(), uuid.uuid4().hex
-    _verser(payeur, 100)
-    _reserver(payeur, 10, uid=uid)
-    with _connect() as conn:
-        conn.execute("UPDATE credit_holds SET deadline = now() - interval '1 second' "
-                     "WHERE call_uid = %s", (uid,))
-    releve = {credits.CLE: {"uid": uid, "outil": "x", "args": {}, "envoye": True, "hold": {
-        "payer": payeur, "connector": "pennylane", "function": "get_quote",
-        "unit": "requests", "quantity": 1, "reserved": 10, "lignes": {},
-        "key_mode": "platform"}}}
-
-    def couper():
-        access.regler_echec("u", "x", releve, asyncio.CancelledError())
-
-    for geste in ((credits.echoir, couper) if echue_d_abord else (couper, credits.echoir)):
-        geste()
-    assert _solde(payeur) == (90, 0)

@@ -63,7 +63,7 @@ def test_le_round_trip_ENTIER_sur_une_readonly_PASSE(banc):
 def test_le_lot_accepte_l_identique_sur_une_readonly_et_garde_le_comment(banc):
     st, etat = banc
     st.update_row("viviers", "r1", {"adresse": {"comment": "registre — 2 rue B"}})
-    out = st._write_rows_to_ns(7, [{"siren": "000001735", "adresse": "1 rue A",
+    out = st._write_rows_to_ns(7, [{"siren": "552081317", "adresse": "1 rue A",
                                     "libre": "x"}], key="siren", cle_passee=True)
     assert out["updated"] == 1
     assert etat["lignes"]["r1"]["adresse"]["comment"] == "registre — 2 rue B"
@@ -107,9 +107,9 @@ def test_une_valeur_nue_identique_PRESERVE_les_couches(banc):
     couches = {"valeur": "x", "comment": "c", "link": "https://l", "origine": "o"}
     st.update_row("viviers", "r1", {"libre": "x"})
     assert etat["lignes"]["r1"]["libre"] == couches
-    st.append_row("viviers", {"siren": "000001735", "libre": "x"}, upsert=True)
+    st.append_row("viviers", {"siren": "552081317", "libre": "x"}, upsert=True)
     assert etat["lignes"]["r1"]["libre"] == couches
-    st._write_rows_to_ns(7, [{"siren": "000001735", "libre": "x"}], key="siren",
+    st._write_rows_to_ns(7, [{"siren": "552081317", "libre": "x"}], key="siren",
                          cle_passee=True)
     assert etat["lignes"]["r1"]["libre"] == couches
     # Une valeur DIFFÉRENTE, elle, reste une réécriture : comment/link tombent,
@@ -139,15 +139,15 @@ def test_sur_un_schema_legacy_la_cle_identique_est_de_l_ADRESSAGE(banc):
                       "fields": [{"key": "siren", "readonly": True},
                                  {"key": "adresse", "readonly": True},
                                  {"key": "libre"}]}
-    st.append_row("viviers", {"siren": "000001735", "libre": "x",
+    st.append_row("viviers", {"siren": "552081317", "libre": "x",
                               "adresse": {"comment": "registre — 2 rue B"}}, upsert=True)
-    st.update_row("viviers", "r1", {"siren": "000001735", "libre": "y"})
+    st.update_row("viviers", "r1", {"siren": "552081317", "libre": "y"})
     assert etat["lignes"]["r1"]["libre"] == "y" and etat["creees"] == []
     assert etat["lignes"]["r1"]["adresse"]["comment"] == "registre — 2 rue B"
     with pytest.raises(RowValidationError, match="`siren`"):
         st.update_row("viviers", "r1", {"siren": "999999999"})
     with pytest.raises(RowValidationError, match="`adresse`"):
-        st.update_row("viviers", "r1", {"siren": "000001735", "adresse": "2 rue B"})
+        st.update_row("viviers", "r1", {"siren": "552081317", "adresse": "2 rue B"})
 
 
 def test_identique_se_juge_au_TYPE_pres():

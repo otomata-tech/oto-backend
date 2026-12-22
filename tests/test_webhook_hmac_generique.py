@@ -217,7 +217,7 @@ class _Conn:
 def porte(monkeypatch):
     monkeypatch.setenv("OTO_MCP_MASTER_KEY", "4" * 64)
     vu = {"livraisons": [], "enfile": None}
-    t = {"id": 5, "org_id": ORG, "sub": "jane-example", "procedure": "appels",
+    t = {"id": 5, "org_id": ORG, "sub": "alexis", "procedure": "appels",
          "tools": ["a"], "input": "go", "enabled": True, "kind": "webhook",
          "payload_mode": "ignore", "payload_fields": None, "max_per_hour": None,
          "fraicheur_s": None, "model": "claude-sonnet-5", "project_id": None,
@@ -415,7 +415,7 @@ def test_un_secret_COLLE_ferme_la_fenetre_et_la_signature_decide(porte):
 # ── 5. la POSE (`PUT …/hook-auth`) ─────────────────────────────────────────────
 
 def _ctx():
-    return ResolvedCtx(sub="jane-example", org_id=ORG)
+    return ResolvedCtx(sub="alexis", org_id=ORG)
 
 
 def _auth(**kw):
@@ -434,7 +434,7 @@ def base(monkeypatch):
     monkeypatch.setattr(RT.db, "comptage_perime",
                         lambda o, t: {"expired_count": 0, "expired_since": None,
                                       "expired_last": None})
-    ligne = {"id": 5, "org_id": ORG, "sub": "jane-example", "kind": "webhook",
+    ligne = {"id": 5, "org_id": ORG, "sub": "alexis", "kind": "webhook",
              "procedure": "veille", "tools": ["a"], "enabled": True,
              "payload_mode": "ignore", "payload_fields": None,
              "model": "claude-sonnet-5", "hook_auth": "bearer",

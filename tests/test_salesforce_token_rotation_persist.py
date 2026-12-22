@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import pytest
 
-import _coffre_memoire
 from oto_mcp import credentials_store
 from oto_mcp.tools.salesforce import _rotation_writer
 
@@ -57,7 +56,6 @@ def coffre(monkeypatch):
     monkeypatch.setattr(credentials_store, "unpack_secret", _unpack)
     monkeypatch.setattr(credentials_store, "pack_secret", _pack)
     monkeypatch.setattr(credentials_store, "set_credential", _set)
-    _coffre_memoire.brancher(monkeypatch, connexion=True)
     return store, ecritures, metas
 
 

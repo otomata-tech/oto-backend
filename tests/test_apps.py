@@ -75,7 +75,6 @@ def seams(monkeypatch):
     # aucun par défaut.
     rec["vivants"] = []
     monkeypatch.setattr(db.apps, "app_role_grants", lambda rid: rec["vivants"])
-    monkeypatch.setattr(db.apps, "expired_app_grants", lambda rid: [])
     rec["en_attente"] = []
     from oto_mcp import partage_en_attente
     monkeypatch.setattr(partage_en_attente, "lister", lambda kind, rid: rec["en_attente"])
@@ -111,16 +110,6 @@ def seams(monkeypatch):
     monkeypatch.setattr(M, "tableau_de_l_org",
                         lambda ns, org: org is not None and org_des_tableaux.get(str(ns)) == org)
     monkeypatch.setattr(A, "org_de_l_app", lambda app: ORG_DU_PROJET)
-    # Le guide `brand` de chaque org : aucun par défaut.
-    rec["marques"] = {}
-    from oto_mcp.capabilities import apps_marque
-    # Le préfixe d'outils que le tenant de l'org déclare (le second nom du pont) : aucun.
-    rec["prefixe"] = ""
-    from oto_mcp import tool_alias
-    monkeypatch.setattr(db, "org_tenant_slug", lambda org, conn=None: "acme")
-    monkeypatch.setattr(tool_alias, "declared_prefix_of_tenant",
-                        lambda slug: rec["prefixe"] if slug == "acme" else "")
-    monkeypatch.setattr(apps_marque, "_guide", lambda org: rec["marques"].get(org, ""))
 
     def has_option(sub, option, *, org=None):
         rec["options"].append((sub, option, org))
@@ -627,88 +616,10 @@ def test_ecrire_rend_les_avertissements_du_html(seams):
     assert all(w.startswith("Not exposed yet") for w in ok.get("warnings", []))
 
 
-def test_le_pont_sous_le_nom_que_le_tenant_declare(seams, monkeypatch):
-    html = '<script>const T = window.acme; T.rows("leads", {filter: {score: 1}})</script>'
-    champs = [{"op": "create", "title": "x", "manifest": GOOD, "html": html},
-              {"op": "validate", "manifest": GOOD, "html": html}]
-
-    def tris():
-        return [any("on score" in w for w in
-                    A._app(CTX, A.AppInput(**c)).get("warnings", [])) for c in champs]
-    assert tris() == [False, False]              # aucun nom déclaré
-    seams["prefixe"] = "acme"
-    assert tris() == [True, True]
-
-    def casse(org, conn=None):
-        raise RuntimeError("base en panne")
-    monkeypatch.setattr(db, "org_tenant_slug", casse)
-    assert tris() == [False, False]              # illisible : `oto` seul, et ça s'écrit
-
-
-_MARQUE = "accent: #AB12CD\n"
-
-
-@pytest.mark.parametrize("champs", [
-    {"op": "create", "title": "x", "manifest": GOOD, "html": "<p>x</p>"},
-    {"op": "update", "app_id": 5, "html": "<p>x</p>"},
-    {"op": "patch", "app_id": 5, "edits": [{"find": "x", "replace": "y"}]},
-    {"op": "restore", "app_id": 5, "revision_id": 3},
-    {"op": "validate", "manifest": GOOD, "html": "<p>x</p>"},
-    {"op": "validate", "app_id": 5},
-])
-def test_chaque_ecriture_dit_une_page_hors_marque(seams, champs):
-    def marque():
-        out = A._app(CTX, A.AppInput(**champs))
-        return [w for w in out.get("warnings", []) if "off brand" in w]
-    assert marque() == []                       # l'org n'a pas de marque
-    seams["marques"][42] = _MARQUE
-    assert len(marque()) == 1
-
-
-def test_publier_dit_une_page_hors_marque(seams, monkeypatch):
-    seams["marques"][42] = _MARQUE
-    monkeypatch.setattr(db.app_versions, "draft", lambda i: {
-        "manifest": {}, "html": "<p>y</p>", "rev": "d1", "by": "u1"})
-    monkeypatch.setattr(db.app_versions, "publish", lambda i, **k: dict(ROW, id=i))
-    out = A._app(CTX, A.AppInput(op="publish", app_id=5, expected_rev="d1"))
-    assert any("off brand" in w for w in out["warnings"])
-
-
-def test_la_marque_est_celle_de_l_org_de_l_app(seams):
-    """L'org active de qui écrit (7) n'est pas celle de l'app (42)."""
-    ailleurs = ResolvedCtx(sub="u1", org_id=7)
-    ecrire = A.AppInput(op="update", app_id=5, html="<p>x</p>")
-    seams["marques"][7] = _MARQUE
-    assert "warnings" not in A._app(ailleurs, ecrire)
-    seams["marques"][42] = _MARQUE
-    del seams["marques"][7]
-    assert "off brand" in A._app(ailleurs, ecrire)["warnings"][0]
-
-
-def test_la_borne_ne_coupe_pas_la_marque(seams):
-    seams["marques"][42] = _MARQUE
-    html = "\n".join(f'oto.rows("leads", {{orderBy: "f{i}"}})' for i in range(50))
-    # Et des garde-fous qui rempliraient la borne à eux seuls.
-    m = {"tables": {f"users{i}": {"table": "12", "fields": ["name"], "add": ["name"]}
-                    for i in range(30)} | GOOD["tables"]}
-    out = A._avertir(m, html, org=42)["warnings"]
-    assert len(out) == A.MAX_WARNINGS and "off brand" in out[1]
-
-
-def test_un_guide_de_marque_illisible_n_empeche_pas_d_ecrire(seams, monkeypatch):
-    from oto_mcp.capabilities import apps_marque
-
-    def casse(org):
-        raise RuntimeError("base en panne")
-    monkeypatch.setattr(apps_marque, "_guide", casse)
-    out = A._app(CTX, A.AppInput(op="update", app_id=5, html="<p>y</p>"))
-    assert out["app"] and "warnings" not in out and seams["update"]
-
-
 def test_un_defaut_du_lecteur_de_html_n_ecrit_rien(seams, monkeypatch):
     """Les avertissements se calculent AVANT l'écriture : un lecteur qui casse refuse
     sans laisser une app créée qu'un agent recréerait en doublon."""
-    def casse(manifest, html, ponts=()):
+    def casse(manifest, html):
         raise RuntimeError("lecteur en panne")
     monkeypatch.setattr(A, "avertissements", casse)
     with pytest.raises(RuntimeError):
@@ -890,18 +801,19 @@ def test_poser_un_role_que_le_brouillon_corrige_passe(seams, monkeypatch):
 
 
 def test_partager_en_utiliser_une_app_hors_standard_est_refuse(seams, exige, monkeypatch):
-    from oto_mcp.capabilities import apps_reprise
+    from oto_mcp.capabilities import resources
     monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, manifest=GOOD) if i == 5
                         else None)
-    e = _hors_standard(lambda: apps_reprise.juger("app", "5", "contributor", ("user", "u2"),
-                                                  None))
+    inp = resources.ResourceInput(op="share", resource_type="app", resource_id="5")
+    e = _hors_standard(lambda: resources._standard_d_app(inp, "5", "contributor",
+                                                         ("user", "u2")))
     assert "would be shared as Use" in e.message
-    _hors_standard(lambda: apps_reprise.juger("app", "5", "contributor", None, None))
-    apps_reprise.juger("app", "5", "viewer", ("user", "u2"), None)  # Voir : n'écrit rien
-    apps_reprise.juger("app", "5", "editor", ("user", "u2"), None)  # Modifier : réécrit
-    apps_reprise.juger("app", "5", "contributor", ("user", "u1"), None)  # à qui la possède
+    _hors_standard(lambda: resources._standard_d_app(inp, "5", "contributor", None))
+    resources._standard_d_app(inp, "5", "viewer", ("user", "u2"))  # Voir : n'écrit rien
+    resources._standard_d_app(inp, "5", "editor", ("user", "u2"))  # Modifier : réécrit
+    resources._standard_d_app(inp, "5", "contributor", ("user", "u1"))  # à qui la possède
     monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, manifest=CONFORME))
-    apps_reprise.juger("app", "5", "contributor", ("user", "u2"), None)
+    resources._standard_d_app(inp, "5", "contributor", ("user", "u2"))
 
 
 
@@ -1134,7 +1046,7 @@ def test_eteint_la_creation_partagee_par_defaut_passe_avertie(seams):
 
 def test_eteint_preter_poser_un_role_et_partager_passent(seams, monkeypatch):
     from oto_mcp import roles
-    from oto_mcp.capabilities import apps_appel, apps_reprise
+    from oto_mcp.capabilities import apps_appel, resources
     monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, manifest=GOOD) if i == 5
                         else None)
     monkeypatch.setattr(ownership, "can_govern", lambda *a: True)
@@ -1148,7 +1060,8 @@ def test_eteint_preter_poser_un_role_et_partager_passent(seams, monkeypatch):
     monkeypatch.setattr(db.apps, "set_acts_as", preter)
     with pytest.raises(Prete):
         A._app(CTX, A.AppInput(op="act_as", app_id=5, enabled=True, expected_rev="abc"))
-    apps_reprise.juger("app", "5", "contributor", ("user", "u2"), None)
+    inp = resources.ResourceInput(op="share", resource_type="app", resource_id="5")
+    resources._standard_d_app(inp, "5", "contributor", ("user", "u2"))
 
 
 def test_un_brouillon_prive_reglage_eteint_ne_dit_pas_qu_il_serait_refuse_ici(seams):
@@ -1169,8 +1082,8 @@ def test_le_reglage_du_standard_se_lit_en_interrupteur(monkeypatch):
 
 
 def test_la_description_dit_si_le_standard_refuse():
-    exige = A.description_app(False, True, False)
-    eteint = A.description_app(False, False, False)
+    exige = A.description_app(False, True)
+    eteint = A.description_app(False, False)
     assert "SECURITY STANDARD (a prerequisite, refused otherwise)" in exige
     assert "SECURITY STANDARD (warned, not refused, on this instance)" in eteint
     assert "refused otherwise" not in eteint

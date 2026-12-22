@@ -28,8 +28,6 @@ from typing import Optional
 
 import requests
 
-from . import lost_answer
-
 logger = logging.getLogger(__name__)
 
 _FIRE_URL = "https://api.anthropic.com/v1/claude_code/routines/{routine_id}/fire"
@@ -54,16 +52,10 @@ class RoutineFireError(RuntimeError):
     jamais l'URL (qui porte l'id de routine)."""
 
     def __init__(self, message: str, *, status: Optional[int] = None,
-                 retryable: bool = False, peut_etre_parti: bool = False):
+                 retryable: bool = False):
         super().__init__(message)
         self.status = status
         self.retryable = retryable
-        #: Sans réponse sûre de l'amont : le run a pu partir, relancer peut le doubler.
-        self.peut_etre_parti = peut_etre_parti
-
-
-_PEUT_ETRE_PARTI = ("le run a PU partir : regarde les sessions de la routine sur "
-                    "claude.ai/code/routines avant de recommencer")
 
 
 def fire(routine_id: str, token: str, text: Optional[str] = None) -> dict:
@@ -104,13 +96,9 @@ def fire(routine_id: str, token: str, text: Optional[str] = None) -> dict:
     except requests.RequestException as e:
         # Pas de `str(e)` nu : le message de requests porte l'URL, donc l'id de
         # routine, qui finirait dans le contexte de l'agent et dans Sentry.
-        if lost_answer.outcome_unknown(e) is False:
-            raise RoutineFireError(
-                f"routine injoignable ({type(e).__name__}), rien n'est parti — réessaie "
-                "dans un instant", retryable=True) from None
         raise RoutineFireError(
-            f"pas de réponse au déclenchement ({type(e).__name__}) — {_PEUT_ETRE_PARTI}",
-            peut_etre_parti=True) from None
+            f"routine injoignable ({type(e).__name__}) — réessaie dans un instant",
+            retryable=True) from None
 
     if r.status_code == 401:
         raise RoutineFireError(
@@ -135,14 +123,10 @@ def fire(routine_id: str, token: str, text: Optional[str] = None) -> dict:
         hint = (" — la routine est en pause : réactive-la sur claude.ai/code/routines"
                 if "pause" in detail.lower() else "")
         raise RoutineFireError(f"déclenchement refusé : {detail}{hint}", status=400)
-    if r.status_code >= 400 and lost_answer.unknown_status(r.status_code):
-        raise RoutineFireError(
-            f"déclenchement non confirmé (HTTP {r.status_code}) — {_PEUT_ETRE_PARTI}",
-            status=r.status_code, peut_etre_parti=True)
     if r.status_code >= 400:
         raise RoutineFireError(
             f"déclenchement refusé (HTTP {r.status_code}) : {_detail(r)}",
-            status=r.status_code)
+            status=r.status_code, retryable=r.status_code >= 500)
 
     data = r.json() if r.content else {}
     return {

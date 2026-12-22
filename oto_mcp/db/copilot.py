@@ -17,10 +17,8 @@ Trois règles tenues ici plutôt qu'en prose :
 from __future__ import annotations
 
 import json
-from datetime import datetime
 from typing import Optional
 
-from . import objets_a_retirer
 from ._conn import _connect
 
 #: Les colonnes JSON d'une conversation que la boucle réécrit à chaque étape.
@@ -218,29 +216,21 @@ def volume_depose(sub: str, heures: int) -> int:
     return int(row["octets"])
 
 
-def pieces_purgeables(jours: int, pas_avant: datetime, limite: int = 5000) -> list[dict]:
-    """Les pièces déposées il y a plus de `jours` ; celles échues avant `pas_avant`
-    (`objets_a_retirer.pas_avant`) restent."""
+def pieces_purgeables(jours: int, limite: int = 5000) -> list[dict]:
+    """Les pièces déposées il y a plus de `jours` (leur clé, pour retirer l'objet)."""
     with _connect() as conn:
         return conn.execute(
             "SELECT id, s3_key FROM copilot_attachments "
-            "WHERE created_at + make_interval(days => %(j)s) < NOW() "
-            "  AND created_at + make_interval(days => %(j)s) >= %(b)s ORDER BY created_at "
-            "LIMIT %(l)s", {"j": int(jours), "b": pas_avant, "l": int(limite)}).fetchall()
+            "WHERE created_at < NOW() - make_interval(days => %s) ORDER BY created_at "
+            "LIMIT %s", (int(jours), int(limite))).fetchall()
 
 
-def pieces_anciennes(jours: int, pas_avant: datetime) -> int:
-    """Combien `pas_avant` en écarte de la purge."""
+def oublier_pieces(ids: list[str]) -> int:
+    if not ids:
+        return 0
     with _connect() as conn:
-        return int(conn.execute(
-            "SELECT count(*) AS n FROM copilot_attachments "
-            "WHERE created_at + make_interval(days => %s) < %s",
-            (int(jours), pas_avant)).fetchone()["n"])
-
-
-def oublier_pieces(ids: list[str]) -> list[str]:
-    """Supprime des pièces et met leur objet dans la file de retrait ; rend les clés."""
-    return objets_a_retirer.deplacer("copilot_attachments", ids, sub="sub", org_id="org_id")
+        return int(conn.execute("DELETE FROM copilot_attachments WHERE id = ANY(%s)",
+                                (list(ids),)).rowcount)
 
 
 def compter_purgeables(jours: int) -> dict:

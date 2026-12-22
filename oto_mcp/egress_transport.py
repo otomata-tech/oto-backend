@@ -55,22 +55,18 @@ from __future__ import annotations
 import os
 import socket
 import sys
-import unicodedata
-from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
-from urllib.parse import unquote, urljoin, urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
-from requests.auth import HTTPBasicAuth
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 from urllib3.exceptions import (ConnectTimeoutError, NameResolutionError,
                                 NewConnectionError)
 from urllib3.util import connection as _connexion
 
-from . import duree_totale, egress
+from . import egress
 
 
 @dataclass(frozen=True)
@@ -129,8 +125,6 @@ class _Epinglee:
 
         derniere: Exception | None = None
         for adresse in _ordre(adresses):
-            if duree_totale.echue():
-                break
             try:
                 sock = _ouvrir(adresse, self.port, self.timeout,
                                self.source_address, self.socket_options)
@@ -145,16 +139,8 @@ class _Epinglee:
                 derniere.__cause__ = e
             else:
                 sys.audit("http.client.connect", self, hote, self.port)
-                duree_totale.tenir(sock)
                 return sock
-        raise derniere or ConnectTimeoutError(
-            self, f"Connection to {hote} timed out.")
-
-    def putrequest(self, *a, **kw):
-        # Une connexion gardée d'une requête à l'autre peut dater d'avant la borne en cours.
-        if self.sock is not None:
-            duree_totale.tenir(self.sock)
-        return super().putrequest(*a, **kw)
+        raise derniere  # type: ignore[misc]
 
 
 @lru_cache(maxsize=4096)
@@ -183,10 +169,6 @@ def _classes_de_pool(politique: Politique) -> dict:
     return {"http": PoolHttp, "https": PoolHttps}
 
 
-#: Ce qu'un appelant change sur la requête préparée, juste avant qu'elle parte.
-AvantEnvoi = Callable[[requests.PreparedRequest], None]
-
-
 class AdaptateurEpingle(HTTPAdapter):
     """L'adaptateur `requests` qui monte les connexions épinglées d'une politique."""
 
@@ -196,17 +178,10 @@ class AdaptateurEpingle(HTTPAdapter):
     #: chaque connexion est jugée par la garde d'egress, sur l'adresse jointe.
     guarded_transport = True
 
-    def __init__(self, politique: Politique, *, avant_envoi: AvantEnvoi | None = None, **kw):
+    def __init__(self, politique: Politique, **kw):
         self._politique = politique
-        self._avant_envoi = avant_envoi
         self._pools = _classes_de_pool(politique)
         super().__init__(**kw)
-
-    def send(self, request, *a, **kw):
-        """Le dernier passage avant la connexion, à chaque saut d'une redirection suivie."""
-        if self._avant_envoi is not None:
-            self._avant_envoi(request)
-        return super().send(request, *a, **kw)
 
     def init_poolmanager(self, *a, **kw):
         super().init_poolmanager(*a, **kw)
@@ -218,7 +193,7 @@ class AdaptateurEpingle(HTTPAdapter):
         self._pools = _classes_de_pool(state["_politique"])
         super().__setstate__(state)
 
-    __attrs__ = HTTPAdapter.__attrs__ + ["_politique", "_avant_envoi"]
+    __attrs__ = HTTPAdapter.__attrs__ + ["_politique"]
 
     def proxy_manager_for(self, proxy, **proxy_kwargs):
         p = self._politique
@@ -236,13 +211,12 @@ def _magasin_ca() -> str | None:
 
 
 def harden(s: requests.Session, *, connector: str, field: str = "base_url",
-           titulaire: tuple, avant_envoi: AvantEnvoi | None = None) -> requests.Session:
+           titulaire: tuple) -> requests.Session:
     """Monte le transport épinglé sur `s` (http:// et https://), coupe les proxies
     d'environnement et reprend son magasin de certificats (`_magasin_ca`). Rend `s`.
-    `titulaire` OBLIGATOIRE : au nom de qui la session sort (`Politique`). `avant_envoi` :
-    joué sur chaque requête préparée, redirections comprises."""
-    adaptateur = AdaptateurEpingle(Politique(connector, field, egress._valider(titulaire)),
-                                   avant_envoi=avant_envoi)
+    `titulaire` OBLIGATOIRE : au nom de qui la session sort (`Politique`)."""
+    adaptateur = AdaptateurEpingle(Politique(connector, field,
+                                             egress._valider(titulaire)))
     s.mount("http://", adaptateur)
     s.mount("https://", adaptateur)
     s.trust_env = False
@@ -252,66 +226,11 @@ def harden(s: requests.Session, *, connector: str, field: str = "base_url",
     return s
 
 
-def session(*, connector: str, field: str = "url", titulaire: tuple,
-            avant_envoi: AvantEnvoi | None = None) -> requests.Session:
+def session(*, connector: str, field: str = "url",
+            titulaire: tuple) -> requests.Session:
     """Une session `requests` neuve, gardée (`harden`), au nom de `titulaire`."""
     return harden(requests.Session(), connector=connector, field=field,
-                  titulaire=titulaire, avant_envoi=avant_envoi)
-
-
-#: Ce qu'une lecture rend à la place des identifiants d'une adresse
-#: (`connectors/adresse_de_carte`) : jamais une valeur à envoyer.
-MASQUE = "***"
-
-
-class IdentifiantsDeCarte(HTTPBasicAuth):
-    """Les identifiants de l'adresse d'une carte, envoyés à l'origine de cette carte
-    (schéma, hôte, port) et à aucune autre."""
-
-    def __init__(self, compte: str, mot_de_passe: str, origine: tuple):
-        super().__init__(compte, mot_de_passe)
-        self._origine = origine
-
-    def __call__(self, r):
-        return super().__call__(r) if origine(r.url) == self._origine else r
-
-
-def origine(url: str) -> tuple:
-    """`(schéma, hôte, port)` d'une adresse, lus comme la connexion. Lève
-    `egress.EgressRefused` sur une adresse que la garde refuserait de lire."""
-    return (urlsplit(url).scheme, *egress.destination(url, connector="carte", field="url"))
-
-
-def sans_identifiants(url: str, *, connector: str,
-                      field: str) -> tuple[str, IdentifiantsDeCarte | None]:
-    """`(adresse, authentification)` de l'adresse d'une CARTE, à appeler AVANT la garde
-    et tout envoi : l'adresse sans ses identifiants, qui ne paraissent donc dans aucune
-    erreur, aucun journal ni aucun saut, et l'`auth` à poser sur la session qui sert cette
-    carte (None sans identifiants). Lus comme `requests` les lit (`get_auth_from_url`).
-
-    Un seul `@` devant l'hôte et pas de masque, sinon refus. Une adresse illisible est
-    rendue telle quelle : la garde la refuse."""
-    url = (url or "").strip()
-    try:
-        morceaux = urlsplit(url)
-    except ValueError:
-        return url, None
-    devant, arobase, hote = morceaux.netloc.partition("@")
-    illisible = "\\" in url or any(unicodedata.category(c) == "Cc" for c in url)
-    if not arobase or illisible:
-        return url, None
-    if not devant or "@" in hote:
-        raise egress.EgressRefused(
-            f"connecteur `{connector}` : `{field}` porte devant l'hôte des identifiants "
-            "illisibles : attendu `compte:mot de passe@hôte`, un `@` du mot de passe "
-            "écrit `%40`.")
-    nue = morceaux._replace(netloc=hote).geturl()
-    if MASQUE in unquote(devant).split(":"):
-        raise egress.EgressRefused(
-            f"connecteur `{connector}` : `{field}` porte `{MASQUE}` à la place de ses "
-            "identifiants : les saisir à nouveau sur la carte.")
-    paire = requests.utils.get_auth_from_url(url)
-    return nue, IdentifiantsDeCarte(*paire, origine(nue)) if any(paire) else None
+                  titulaire=titulaire)
 
 
 def pinned(client, *, connector: str, field: str = "base_url", titulaire: tuple):
@@ -321,74 +240,3 @@ def pinned(client, *, connector: str, field: str = "base_url", titulaire: tuple)
     niveau module dans la lib reste hors du transport (`docs/connector-vault.md`)."""
     harden(client.session, connector=connector, field=field, titulaire=titulaire)
     return client
-
-
-class LectureRefusee(ValueError):
-    """Une lecture que `telecharger` refuse : adresse non admise, trop de sauts, corps
-    au-delà du plafond. Son texte se sert tel quel."""
-
-
-class HoteNonAdmis(LectureRefusee):
-    """L'adresse, ou un saut de redirection, vise un hôte hors de la liste admise.
-    `adresse` : l'adresse refusée, qui peut porter une signature ; elle ne se sert pas."""
-
-    def __init__(self, message: str, adresse: str) -> None:
-        super().__init__(message)
-        self.adresse = adresse
-
-
-class CorpsTropGros(LectureRefusee):
-    """Le corps dépasse le plafond."""
-
-
-#: Sauts de redirection suivis par `telecharger`.
-MAX_SAUTS = 3
-
-
-def telecharger(url: str, *, connector: str, field: str, plafond: int,
-                jeton: str | None = None, hotes: frozenset[str] | None = None,
-                ) -> tuple[bytes, requests.Response]:
-    """`(corps, réponse)` d'un GET vers une adresse RENDUE par un fournisseur : session
-    gardée au titulaire `egress.AGENT` (aucune exception nommée), https seul.
-
-    - `hotes` : liste EXACTE des hôtes admis, à chaque saut ; sans elle, tout hôte
-      public. `jeton` (en-tête `Authorization: Bearer`) l'exige.
-    - Les redirections sont suivies à la main : chaque saut repasse par les mêmes
-      contrôles, avant sa requête.
-    - Le corps est lu en flux et compté décompressé : au-delà de `plafond` octets, la
-      lecture s'arrête.
-
-    Lève `LectureRefusee`, `egress.EgressRefused`, ou l'erreur de `requests` (statut
-    HTTP d'échec compris)."""
-    if jeton and not hotes:
-        raise TypeError("un jeton ne part que vers une liste d'hôtes (`hotes`)")
-    entetes = {"Authorization": f"Bearer {jeton}"} if jeton else {}
-    with session(connector=connector, field=field, titulaire=egress.AGENT) as s:
-        for _ in range(MAX_SAUTS + 1):
-            # Jugée sur l'URL PRÉPARÉE, celle qui part : une seule lecture de l'adresse.
-            demande = s.prepare_request(requests.Request("GET", url, headers=entetes))
-            u = urlsplit(demande.url)
-            if u.scheme != "https":
-                raise LectureRefusee(f"`{field}`: not an https address, not read.")
-            if hotes is not None and u.netloc not in hotes:
-                raise HoteNonAdmis(f"`{field}`: the host `{u.hostname}` is not one of "
-                                   f"{', '.join(sorted(hotes))}, not read.", demande.url)
-            with s.send(demande, stream=True, allow_redirects=False,
-                        timeout=(10, 60)) as r:
-                r.raise_for_status()
-                if r.status_code < 300:
-                    return _lire_borne(r, plafond, field), r
-                suite = s.get_redirect_target(r)
-                if not suite:
-                    raise LectureRefusee(f"`{field}`: HTTP {r.status_code} without a file.")
-                url = urljoin(demande.url, suite)
-    raise LectureRefusee(f"`{field}`: more than {MAX_SAUTS} redirects.")
-
-
-def _lire_borne(r: requests.Response, plafond: int, field: str) -> bytes:
-    corps = bytearray()
-    for morceau in r.iter_content(64 * 1024):
-        corps += morceau
-        if len(corps) > plafond:
-            raise CorpsTropGros(f"`{field}`: over {plafond // (1024 * 1024)} MB, not read.")
-    return bytes(corps)

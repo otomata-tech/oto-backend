@@ -46,7 +46,7 @@ def test_both_filters_default_to_none(monkeypatch):
     """Absents = None, pas [] : le service distingue « pas de filtre » d'une
     liste vide, et un [] qui deviendrait un filtre vide ne renverrait rien."""
     sent = _capture(monkeypatch)
-    fod_fr.search_acco(siren="000001495")
+    fod_fr.search_acco(siren="443975933")
     assert sent["body"]["categories_entreprise"] is None
     assert sent["body"]["exclude_categories"] is None
 

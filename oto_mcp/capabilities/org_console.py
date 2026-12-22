@@ -17,7 +17,6 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel
 
-from .. import runner_models
 from . import scheduled_emails
 from .connectors import apify_charge_cap as connectors_apify_charge_cap, sharing as connectors_sharing
 from .groups import core as groups, guide as groups_guide, invites as groups_invites, members as groups_members
@@ -513,10 +512,9 @@ CAPABILITIES += [
             "a reply in a conversation with the in-app agent continues it, without "
             "tagging the app; direct messages are never affected) | model_regions "
             "(where the org's agents' models may run: set takes `allow_cn` true|false; "
-            "default true. " + runner_models.FILTRE_CN + " " + runner_models.OU_LIRE_LE_LIEU
-            + " False: models with "
-            "`runner.models[].hosting.region` = cn are no longer offered "
-            "(`allowed: false`), an agent cannot be set on one (`model_region_blocked`), and a job already queued on one is "
+            "default true; false = models with any host in China — `runner.models[].hosting"
+            ".region` = cn — are no longer offered (`allowed: false`), an agent cannot be "
+            "set on one (`model_region_blocked`), and a job already queued on one is "
             "stopped at the claim with the reason written) | models (the models the org "
             "turned off for its agents: get returns `disabled` = their ids; set takes "
             "`model` + `enabled` true|false; off = no longer offered (`allowed: false, "

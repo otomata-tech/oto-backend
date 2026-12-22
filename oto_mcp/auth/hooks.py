@@ -15,7 +15,6 @@ import logging
 import os
 from typing import Iterator, Optional
 
-from .. import inscriptions
 from ..tenant_migration import alias_drain_armed
 
 logger = logging.getLogger(__name__)
@@ -42,19 +41,16 @@ class IdentiteIndisponible(RuntimeError):
 def _raison_d_echec(exc: BaseException) -> str:
     """La RAISON d'un échec de canonicalisation, en une étiquette stable pour le
     journal : `alias_<motif>` (chaîne d'alias refusée), `compte_en_pause`,
-    `tenant_desactive`, `inscriptions_fermees`, sinon la classe de l'erreur d'infrastructure."""
+    `tenant_desactive`, sinon la classe de l'erreur d'infrastructure."""
     from ..db.sub_aliases import AliasNonResolvable
     from ..db.tenants import TenantDesactive
     from ..db.users import CompteEnPause
-    from ..inscriptions import InscriptionsFermees
     if isinstance(exc, AliasNonResolvable):
         return f"alias_{exc.motif}"
     if isinstance(exc, CompteEnPause):
         return "compte_en_pause"
     if isinstance(exc, TenantDesactive):
         return "tenant_desactive"
-    if isinstance(exc, InscriptionsFermees):
-        return "inscriptions_fermees"
     return f"base_indisponible:{type(exc).__name__}"
 
 
@@ -165,12 +161,11 @@ def prime_identity() -> None:
     « ne pas geler l'event loop sur le chemin chaud de chaque tool call ») : le même
     remède, appliqué à l'identité juste au-dessus, qu'il avait manquée.
 
-    Sans portée ouverte, sous override REST, ou sans commande de drain ni inscriptions
-    fermées : ne fait rien — il n'y a alors rien à résoudre, et rien à mémoriser. Ne
-    rattrape aucune erreur : l'appelant (la portée) décide quoi faire d'un échec, et sa
-    décision est de laisser le chemin d'avant se rejouer là où il se rejouait."""
-    if _identity_cache.get() is None or _sub_override.get() or not (
-            alias_drain_armed() or inscriptions.sur_invitation()):
+    Sans portée ouverte, sans commande de drain, ou sous override REST : ne fait rien —
+    il n'y a alors rien à résoudre, et rien à mémoriser. Ne rattrape aucune erreur :
+    l'appelant (la portée) décide quoi faire d'un échec, et sa décision est de laisser
+    le chemin d'avant se rejouer là où il se rejouait."""
+    if _identity_cache.get() is None or _sub_override.get() or not alias_drain_armed():
         return
     current_user_sub_from_token()
 
@@ -228,19 +223,6 @@ def current_token_emis_le() -> Optional[float]:
     return emis_le_du_jeton(token)
 
 
-def requete_authentifiee() -> bool:
-    """Une requête authentifiée est en cours (jeton MCP, porteur REST) : elle devrait donc
-    avoir un compte. Lecture de contexte, aucune base."""
-    if _porteur_rest.get() is not None:
-        return True
-    try:
-        from fastmcp.server.dependencies import get_access_token  # type: ignore
-        return get_access_token() is not None
-    # noqa: SILENT — hors contexte de requête MCP : aucun jeton
-    except Exception:  # noqa: BLE001
-        return False
-
-
 def current_user_sub_from_token() -> Optional[str]:
     """Sub de l'utilisateur courant depuis le bearer JWT MCP (ou l'override REST)."""
     override = _sub_override.get()
@@ -276,10 +258,7 @@ def current_user_sub_from_token() -> Optional[str]:
     # sous la commande du drain — un compte MCP-only n'est donc rafraîchi que
     # commande posée. Ce passager est relevé par le test du même nom ; le
     # sortir de là est un changement de comportement, pas un nettoyage.
-    # Inscriptions fermées : l'identité passe aussi par `upsert_user`, drain armé ou non —
-    # c'est lui qui juge la naissance d'un compte (`inscriptions`).
-    drain = alias_drain_armed()
-    if not drain and not inscriptions.fermees_pour(sub):
+    if not alias_drain_armed():
         return sub
     # Une portée ouverte ⟹ la canonicalisation (un SELECT) et le
     # rafraîchissement (une lecture, une écriture seulement si l'adresse ou le
@@ -291,15 +270,12 @@ def current_user_sub_from_token() -> Optional[str]:
     # de servir l'identité d'un autre (cf. `_identity_cache`).
     cache = _identity_cache.get()
     if cache is not None and sub in cache:
-        if isinstance(cache[sub], Exception):
-            raise cache[sub]
         return cache[sub]
     from .. import db
     try:
-        canonique = db.resolve_sub(sub) if drain else sub
+        canonique = db.resolve_sub(sub)
         db.upsert_user(canonique, email=claims.get("email"), name=claims.get("name"),
-                       email_verified=claims.get("email_verified") is True,
-                       mention_absente=claims.get("email_verified") is None, par_jeton=True)
+                       email_verified=claims.get("email_verified") is True)
     except Exception as exc:
         # C'est ICI, et nulle part ailleurs, que se dit POURQUOI une requête n'a pas
         # d'identité (oto-backend#464) : les appelants ne rattrapent plus l'échec pour
@@ -310,17 +286,12 @@ def current_user_sub_from_token() -> Optional[str]:
         logger.warning("identité MCP refusée — raison=%s sub_jeton=%s %s : la requête "
                        "est refusée, pas servie anonyme", raison, sub,
                        _decrire_jeton(token), exc_info=raison.startswith("base_"))
-        echec = IdentiteIndisponible(raison) if raison.startswith("base_") else exc
-        # Inscriptions fermées : l'identité se juge une fois par message, échec compris ;
-        # chaque demandeur suivant reçoit le même.
-        if cache is not None and inscriptions.fermees_pour(sub):
-            cache[sub] = echec
-        if echec is exc:
-            raise
-        raise echec from exc
-    # Après les deux appels, jamais avant. Inscriptions libres : un refus
-    # (`AliasNonResolvable`, `CompteEnPause`) ne se mémorise pas — il doit se lever pour
-    # CHAQUE demandeur, comme avant, plutôt que d'être rendu en valeur.
+        if raison.startswith("base_"):
+            raise IdentiteIndisponible(raison) from exc
+        raise
+    # Après les deux appels, jamais avant : un refus (`AliasNonResolvable`,
+    # `CompteEnPause`) ne se mémorise pas — il doit se lever pour CHAQUE
+    # demandeur, comme avant, plutôt que d'être rendu en valeur.
     if cache is not None:
         cache[sub] = canonique
     return canonique

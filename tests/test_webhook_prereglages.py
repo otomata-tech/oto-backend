@@ -46,7 +46,7 @@ class _Conn:
 def porte(monkeypatch):
     """Un agent webhook ; `trigger_par_secret` rejoue la garde SQL (haché ET mode)."""
     vu = {"livraisons": [], "acceptees": 0, "deja": None, "sans_preuve_appels": 0}
-    t = {"id": 5, "org_id": ORG, "sub": "jane-example", "procedure": "lemlist-replies",
+    t = {"id": 5, "org_id": ORG, "sub": "alexis", "procedure": "lemlist-replies",
          "tools": ["a"], "input": "go", "enabled": True, "kind": "webhook",
          "payload_mode": "inline", "payload_fields": None, "max_per_hour": None,
          "fraicheur_s": None, "model": "claude-sonnet-5", "project_id": None, "max_steps": None,
@@ -267,7 +267,7 @@ def test_un_agent_AUTHENTIFIE_ne_porte_pas_l_avertissement(porte):
 # ── 4. la POSE ────────────────────────────────────────────────────────────────
 
 def _ctx():
-    return ResolvedCtx(sub="jane-example", org_id=ORG)
+    return ResolvedCtx(sub="alexis", org_id=ORG)
 
 
 def _appel(**kw):
@@ -292,7 +292,7 @@ def base(monkeypatch):
     monkeypatch.setattr(RT.db, "comptage_perime",
                         lambda o, t: {"expired_count": 0, "expired_since": None,
                                       "expired_last": None})
-    ligne = {"id": 5, "org_id": ORG, "sub": "jane-example", "kind": "webhook",
+    ligne = {"id": 5, "org_id": ORG, "sub": "alexis", "kind": "webhook",
              "procedure": "veille", "tools": ["a"], "enabled": True,
              "payload_mode": "ignore", "payload_fields": None,
              "model": "claude-sonnet-5", "hook_auth": "bearer",
@@ -461,11 +461,11 @@ def test_sentry_ne_recoit_ni_l_ADRESSE_ni_le_CORPS_d_un_webhook():
     assert ev["request"]["url"] == "https://mcp.example/api/hooks/[redacted]"
 
 
-def test_sentry_les_autres_routes_gardent_leur_adresse():
+def test_sentry_les_autres_routes_gardent_leur_requete():
     from oto_mcp import sentry_setup
-    ev = {"request": {"url": "https://mcp.example/api/me", "query_string": "a=1"}}
+    ev = {"request": {"url": "https://mcp.example/api/me", "data": {"x": 1}}}
     sentry_setup._before_send_transaction(ev, {})
-    assert ev["request"] == {"url": "https://mcp.example/api/me"}
+    assert ev["request"] == {"url": "https://mcp.example/api/me", "data": {"x": 1}}
 
 
 # ── 7. `hook_slug` ne sort JAMAIS brut (un Output DÉCRIT, il ne filtre pas) ────

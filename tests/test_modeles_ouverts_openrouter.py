@@ -47,7 +47,7 @@ def test_les_modeles_ouverts_sont_de_la_famille_openrouter_et_apres_les_autres()
     for m in ouverts:
         assert m.providers and m.max_output_tokens and m.effort, m.id
         # jamais fp4 ni un alias `~` : la liste borne le prix réglé et la quantification
-        assert all(p.endswith("/fp8") and not p.startswith("~") for p in m.providers), m.id
+        assert not any("fp4" in p or p.startswith("~") for p in m.providers), m.id
 
 
 def test_le_defaut_propose_ne_bouge_pas_quand_openrouter_est_servi():
@@ -286,51 +286,21 @@ def test_chaque_hote_epingle_dit_ou_il_tourne():
     tourne : `hebergement` lève, et ce banc le voit."""
     for m in runner_models.MODELES:
         h = runner_models.hebergement(m.id)
-        assert h is None or (h["region"] in ("us", "eu", "cn") and h["hosts"]), m.id
-        lieu = runner_models.lieu_de_traitement(m.id)
-        assert lieu["note"] and lieu["maker"]["name"], m.id
-        # Les hôtes d'un modèle ont tous une région, ou aucun : sinon `hosting` nul
-        # cacherait un hôte en Chine.
-        slugs, _ = runner_models._chaine(m)
-        assert len({runner_models.HOTES[s][1] is None for s in slugs}) == 1, m.id
+        assert h and h["region"] in ("us", "eu", "cn") and h["hosts"], m.id
 
 
-def test_la_region_d_un_modele_est_la_pire_de_ses_hotes(monkeypatch):
-    # Aucun lieu prouvé : `hosting` nul, et le lieu dit à côté.
-    for sans, pays in (("claude-sonnet-5", "US"), ("sub:sonnet", "US"),
-                       ("mistral-large-2512", "FR")):
-        assert runner_models.hebergement(sans) is None
-        lieu = runner_models.lieu_de_traitement(sans)
-        assert (lieu["status"], lieu["maker"]["country"]) == ("not_guaranteed", pays)
-    assert runner_models.lieu_de_traitement("mistral-large-2512")["note"] == (
-        "Mistral AI, a French company; the provider does not commit to a processing "
-        "location.")
+def test_la_region_d_un_modele_est_la_pire_de_ses_hotes():
+    assert runner_models.hebergement("claude-sonnet-5")["region"] == "us"
+    assert runner_models.hebergement("mistral-large-2512")["region"] == "eu"
     flash = runner_models.hebergement(FLASH)
     assert flash["region"] == "cn" and flash["router"] == {"name": "OpenRouter", "region": "us"}
     assert [(h["name"], h["region"], h["role"]) for h in flash["hosts"]] == [
         ("StepFun", "cn", "first"), ("StreamLake", "cn", "backup"),
         ("DeepInfra", "us", "last_backup")]
-    # StepFun ne déclare aucun lieu : `cn` pour le filtre, non garanti dans la phrase.
-    assert runner_models.lieu_de_traitement(FLASH)["status"] == "not_guaranteed"
-    assert runner_models.lieu_de_traitement(FLASH)["note"] == (
-        "Requests first go through OpenRouter, an American company. StepFun: Terms "
-        "governed by Hong Kong law; processing location not guaranteed. StreamLake, "
-        "DeepInfra: Region declared by the host, as recorded on 2026-11-12.")
-    assert runner_models.lieu_de_traitement("minimax/minimax-m3")["status"] == "declared"
-    # MiniMax M3 : deux hôtes, tous aux US.
-    minimax = runner_models.hebergement("minimax/minimax-m3")
-    assert minimax["region"] == "us"
-    assert [(h["name"], h["region"], h["role"]) for h in minimax["hosts"]] == [
-        ("Parasail", "us", "first"), ("DeepInfra", "us", "last_backup")]
     # Premier hôte aux US, un secours en Chine : la Chine, dite.
-    m = runner_models._PAR_ID[FLASH]
-    monkeypatch.setitem(runner_models._PAR_ID, FLASH,
-                        m._replace(providers=("parasail/fp8", "streamlake/fp8")))
-    mixte = runner_models.hebergement(FLASH)
-    assert mixte["hosts"][0]["region"] == "us" and mixte["region"] == "cn"
+    minimax = runner_models.hebergement("minimax/minimax-m3")
+    assert minimax["hosts"][0]["region"] == "us" and minimax["region"] == "cn"
     assert runner_models.hebergement("inconnu") is None
-    assert runner_models.lieu_de_traitement("inconnu") is None
-    assert runner_models.en_chine("inconnu") is False
 
 
 def test_un_hote_inconnu_leve(monkeypatch):
@@ -366,17 +336,6 @@ def test_ecartee_la_chine_n_est_plus_proposee_ni_posable(chine):
     _modele.exige_region_permise(42, "mistral-large-2512")
 
 
-def test_le_filtre_n_ecarte_que_les_modeles_d_un_hote_en_chine(chine):
-    """Tout le catalogue, filtre posé puis levé : un lieu non garanti ou qui dépend de
-    l'installation n'écarte rien."""
-    from oto_mcp.capabilities import _modele
-    ecartes = {"deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4-pro"}
-    for permise, attendu in ((False, ecartes), (True, set())):
-        chine["permise"] = permise
-        assert {m.id for m in runner_models.MODELES
-                if _modele.region_bloquee(42, m.id)} == attendu
-
-
 def test_permise_par_defaut_rien_ne_change(chine):
     from oto_mcp.capabilities import _modele
     etat = _modele.etat_servi({"families": ["openrouter"]}, 42)
@@ -393,87 +352,3 @@ def test_un_travail_deja_en_file_est_arrete_a_la_reservation(chine, monkeypatch)
     out = runner_jobs._avec_cle(job, "openrouter", "worker:x", worker=True, metre=True)
     assert arrete["jid"] == 5 and "Chine" in arrete["raison"]
     assert out["delegation_refusee"] == arrete["raison"]
-
-
-# ── 6. les hôtes servis viennent du catalogue, à la réservation ──────────────
-
-M3 = "minimax/minimax-m3"
-_ANCIENNE = ["parasail/fp8", "streamlake/fp8", "gmicloud/fp8"]
-
-
-@pytest.fixture
-def reserver(monkeypatch, chine):
-    """Le `claim` d'un worker de plateforme, sur un travail tel que la file le garde."""
-    from oto_mcp.capabilities import _modele
-    from oto_mcp.capabilities._types import ResolvedCtx
-    monkeypatch.setattr(_modele, "modele_eteint", lambda org, model: False)
-    monkeypatch.setattr(runner_jobs, "_delegue", lambda j, bail, sub: j)
-    monkeypatch.setattr(runner_jobs, "_cle_de_modele", lambda org, depot: ("cle-org", None))
-    monkeypatch.setattr(runner_jobs.db, "arreter_definitivement", lambda *a: True)
-
-    def _reserver(payload, kind="start"):
-        monkeypatch.setattr(runner_jobs.db, "claim_next_job", lambda *a, **k: {
-            "id": 5, "org_id": 42, "sub": "u-1", "kind": kind, "payload": payload})
-        return runner_jobs._jobs(
-            ResolvedCtx(sub="worker:x", org_id=None, platform_worker=True),
-            runner_jobs.JobsInput(op="claim", provider="openrouter"))["job"]
-    return _reserver
-
-
-def _charge_en_file(model=M3, **kw):
-    return {"model": model, "model_family": "openrouter", "effort": "medium",
-            "max_output_tokens": 16000, **kw}
-
-
-def test_un_travail_reste_en_file_part_avec_les_hotes_du_jour(reserver):
-    en_file = _charge_en_file(providers=list(_ANCIENNE))
-    servi = reserver(en_file)
-    assert servi["model_key"] == "cle-org"
-    assert servi["payload"]["providers"] == runner_models.hotes(M3)
-    assert en_file["providers"] == _ANCIENNE, "le travail stocké ne change pas"
-
-
-def test_la_suite_d_un_run_part_avec_les_hotes_du_jour(reserver):
-    """`modele_du_run` rend le modèle du run, pas ses hôtes : la réservation les pose."""
-    servi = reserver(_charge_en_file(FLASH), kind="continue")
-    assert servi["payload"]["providers"] == runner_models.hotes(FLASH)
-
-
-def test_chine_ecartee_seuls_les_hotes_du_catalogue_partent(reserver, chine):
-    """La région se juge et l'appel part sur la même liste."""
-    chine["permise"] = False
-    servi = reserver(_charge_en_file(providers=list(_ANCIENNE)))
-    assert "delegation_refusee" not in servi
-    regions = {runner_models.HOTES[p.split("/")[0]][1] for p in servi["payload"]["providers"]}
-    assert regions == {"us"}
-    arrete = reserver(_charge_en_file(FLASH, providers=["deepinfra/fp8"]))
-    assert "Chine" in arrete["delegation_refusee"] and "model_key" not in arrete
-
-
-def test_un_modele_sorti_du_catalogue_est_arrete_a_la_reservation(reserver):
-    arrete = reserver(_charge_en_file("z-ai/glm-5.3", providers=["parasail/fp8"]))
-    assert "inconnu du catalogue" in arrete["delegation_refusee"]
-    assert "model_key" not in arrete
-
-
-def test_un_modele_sans_hote_epingle_n_en_emporte_aucun():
-    servi = runner_jobs._charge_servie({"id": 5, "org_id": 42, "payload": {
-        "model": "claude-sonnet-5", "model_family": "anthropic",
-        "providers": ["parasail/fp8"]}})
-    assert "providers" not in servi["payload"]
-
-
-@pytest.mark.parametrize("kind", ["start", "continue"])
-def test_les_hotes_ne_se_declarent_pas_a_l_enfilage(monkeypatch, chine, kind):
-    """Comme la famille : retirés de la charge reçue, déduits du modèle."""
-    from oto_mcp.capabilities import _modele
-    from oto_mcp.capabilities._types import ResolvedCtx
-    monkeypatch.setattr(_modele, "modele_eteint", lambda org, model: False)
-    monkeypatch.setattr(runner_jobs._abonnement, "exiger_a_la_pose", lambda *a, **k: None)
-    monkeypatch.setattr(runner_jobs.db, "modele_du_run", lambda run, org: {
-        "model": M3, "model_family": "openrouter"})
-    charge = runner_jobs.charge_et_modele(
-        ResolvedCtx(sub="u-1", org_id=42),
-        runner_jobs.JobsInput(op="enqueue", kind=kind, run_id="run-9",
-                              payload={"model": M3, "providers": ["autre/fp8"]}))
-    assert charge.get("providers") == (runner_models.hotes(M3) if kind == "start" else None)

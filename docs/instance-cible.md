@@ -516,16 +516,10 @@ credential**, rien d'autre : ni la bibliothèque bleu/vert ni le lanceur ne chan
 - [ ] Chez le titulaire, dans **son** organisation Scaleway : un projet dédié qui ne porte
   que la clé ; une clé Key Manager `aes_256_gcm`, région de la base, rotation périodique,
   protégée (`ProtectKey`) ; une application IAM dont la seule permission sur ce projet est
-  `KeyManagerKeyDecrypt`, et sa clé d'API. Le tout **par rôle** : la permission porte sur le
-  projet entier, et un rôle ne reçoit pas l'accès de l'autre. La clé de données se crée par un humain
-  (`GenerateDataKey` sans clair), jamais par la machine. Noms, protection et codes de refus :
-  docs/connector-vault.md §Les modes de clé, « La clé chez Key Manager ».
-- [ ] **Credential** : la clé d'API de l'application IAM du rôle dans
-  `/etc/<i>/<r>/scw-kms.key` (0600, root), à côté de son `migration.env` et de son
-  `runner.env`. **Un accès par rôle**, dérivé du nom du rôle (`CLE_KMS`,
-  `deploy/cible/declaration.py`) et jamais déclaré : un rôle ne reçoit pas l'accès de
-  l'autre. Le chemin commun à l'instance, `/etc/<i>/scw-kms.key`, n'est plus lu : s'il est
-  seul présent, l'amorce refuse en disant quoi renommer. PUIS, le fichier en place (un chemin absent fait
+  `KeyManagerKeyDecrypt`, et sa clé d'API. La clé de données se crée par un humain
+  (`GenerateDataKey` sans clair), jamais par la machine.
+- [ ] **Credential** : la clé d'API de l'application IAM dans `/etc/<i>/scw-kms.key`
+  (0600, root), à côté de `scw.key`. PUIS, le fichier en place (un chemin absent fait
   échouer l'unité), un complément à la main pour l'unité du rôle et sa maintenance — le
   gabarit `deploy/cible/instance@.service` ne porte pas la ligne, et l'amorce le réécrit à
   chaque déploiement, alors qu'elle ne touche pas aux compléments :
@@ -533,23 +527,14 @@ credential**, rien d'autre : ni la bibliothèque bleu/vert ni le lanceur ne chan
   # /etc/systemd/system/<i>-<r>@.service.d/scw-kms.conf
   # /etc/systemd/system/<i>-<r>-maintenance.service.d/scw-kms.conf
   [Service]
-  LoadCredential=scw-kms:/etc/<i>/<r>/scw-kms.key
+  LoadCredential=scw-kms:/etc/<i>/scw-kms.key
   ```
-  puis `systemctl daemon-reload`. L'archive du journal et le runner n'ouvrent pas le coffre :
-  pas de complément pour eux. Les commandes `systemd-run` de la montée
-  (`deploy/cible/deployer.sh`) reçoivent la clé d'elles-mêmes dès que le rôle déclare
-  `OTO_MCP_TROUSSEAU` dans ses `secrets_optionnels` ; l'amorce refuse alors une montée si
-  `/etc/<i>/<r>/scw-kms.key` manque ou n'est pas en 0600, avant toute bascule. La montée refuse
-  de même, avant toute migration, si ce fichier n'est pas la clé seule sur une ligne, ou si
-  l'unité du rôle ou celle de sa maintenance ne porte pas le complément ci-dessus. Retiré
-  ensuite, la maintenance ne joue rien et sort en `2`, en citant ce fichier
-  (`OTO_MCP_KMS_FICHIER`, écrite dans `lanceur.env`). Une commande
-  lancée à la main qui doit ouvrir le coffre ajoute
-  `-p LoadCredential=scw-kms:/etc/<i>/<r>/scw-kms.key`.
+  puis `systemctl daemon-reload`. Les commandes `systemd-run` du lanceur (migrations jouées
+  par la montée, `deploy/cible/deployer.sh`) ne la portent pas ; une commande lancée à la main
+  qui doit ouvrir le coffre ajoute `-p LoadCredential=scw-kms:/etc/<i>/scw-kms.key`.
 - [ ] **Secret** : `OTO_MCP_TROUSSEAU` sous le chemin de chaque rôle, valeur
   `{"02": "<ciphertext rendu par GenerateDataKey>"}`, ajouté aux `secrets_optionnels` de la
-  déclaration, et nulle part ailleurs : nommé dans une unité, un complément ou un autre
-  fichier d'environnement, il échapperait à ces contrôles, et la montée le refuse.
+  déclaration.
 - [ ] **Variables** (non secrètes, dans le `.env` du rôle) : `OTO_MCP_KMS_CLE` (l'id de la
   clé) et `OTO_MCP_KMS_REGION`.
 - [ ] Déployer **en écriture `01`** : le journal du démarrage nomme `key_ref=0x01` et

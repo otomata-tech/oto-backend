@@ -16,8 +16,6 @@ from oto_mcp import providers
 from oto_mcp.connectors import verify as connector_verify
 from oto_mcp.tool_visibility import namespace_of
 
-pytestmark = pytest.mark.usefixtures("trace_sans_base")
-
 EXPECTED_TOOLS = {
     "apify_store_search", "apify_actors", "apify_actor",
     "apify_run_sync", "apify_run", "apify_run_status", "apify_abort_run",
@@ -241,7 +239,7 @@ def test_the_job_is_the_run_apify_names_else_the_one_that_was_asked():
     """L'id de la RÉPONSE fait foi ; sans lui, celui de l'appel — jamais une ligne
     facturable sans job, que le facturier ne saurait pas compter une seule fois."""
     fini = {"status": "SUCCEEDED", "usageTotalUsd": 0.01}
-    _, traces = _statut({"data": {**fini, "id": RUN}}, run_id="3KH8gEpp4d8uQSe8T")
+    _, traces = _statut({"data": {**fini, "id": RUN}}, run_id="  autre  ")
     assert traces == [{"quantity": 10000, "apify_run_id": RUN}]
     _, traces = _statut({"data": dict(fini)}, run_id=RUN)
     assert traces == [{"quantity": 10000, "apify_run_id": RUN}]
@@ -287,7 +285,7 @@ def test_every_other_apify_tool_traces_a_free_call():
     appels = {
         "apify_run": ("run", {"actor_id": "apify/x", "wait_for_finish": 60}),
         "apify_abort_run": ("abort_run", {"run_id": RUN}),
-        "apify_dataset_items": ("dataset_items", {"dataset_id": "WkzbQMuFYuamGv3YF"}),
+        "apify_dataset_items": ("dataset_items", {"dataset_id": "ds1"}),
         "apify_actor": ("actor", {"actor_id": "apify/x"}),
         "apify_actors": ("actors", {}),
         "apify_store_search": ("store_search", {"search": "maps"}),

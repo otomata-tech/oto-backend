@@ -49,7 +49,7 @@ def test_un_fournisseur_sans_cle_de_plateforme_n_a_pas_de_cle_partagee(monkeypat
     from oto_mcp import access
     monkeypatch.setattr(access, "resolve_credential",
                         lambda *a, **k: pytest.fail("rien n'est résolu"))
-    assert CE.cle_partagee(ORG, "mistral", sub="jane-example") is None
+    assert CE.cle_partagee(ORG, "mistral", sub="alexis") is None
 
 
 @pytest.mark.parametrize("mode,attendu", [
@@ -64,9 +64,9 @@ def test_seul_un_rang_partage_est_une_cle_partagee(monkeypatch, mode, attendu):
         vu.update(org=session_org.current_call_org(), sub=sub, k=k)
         return _RC(mode)
     monkeypatch.setattr(access, "resolve_credential", resoudre)
-    rc = CE.cle_partagee(ORG, "anthropic", sub="jane-example")
+    rc = CE.cle_partagee(ORG, "anthropic", sub="alexis")
     assert (rc is not None) is attendu
-    assert vu["org"] == ORG and vu["sub"] == "jane-example", "dans l'org DU TRAVAIL"
+    assert vu["org"] == ORG and vu["sub"] == "alexis", "dans l'org DU TRAVAIL"
     assert vu["k"]["check_usage"] is False and vu["k"]["emit_on_failure"] is False
 
 
@@ -78,7 +78,7 @@ def test_pas_de_grant_pas_de_cle_partagee(monkeypatch):
     def refus(*a, **k):
         raise McpError(ErrorData(code=INVALID_PARAMS, message="no key"))
     monkeypatch.setattr(access, "resolve_credential", refus)
-    assert CE.cle_partagee(ORG, "anthropic", sub="jane-example") is None
+    assert CE.cle_partagee(ORG, "anthropic", sub="alexis") is None
 
 
 def test_sans_demandeur_la_cascade_de_l_org_seule(monkeypatch):
@@ -127,7 +127,7 @@ def remise(monkeypatch):
 
 
 def _travail(**kw):
-    return {"id": 9, "org_id": ORG, "sub": "jane-example", "delegated_token": "otd_x",
+    return {"id": 9, "org_id": ORG, "sub": "alexis", "delegated_token": "otd_x",
             "payload": {"model_family": "anthropic"}, **kw}
 
 
@@ -140,7 +140,7 @@ def test_sans_cle_d_org_la_cle_partagee_part_ESTAMPILLEE(remise):
     rendu = _reserver()
     assert rendu["model_key"] == "sk-partagee"
     assert rendu["meter_usage"] is True, "le worker doit rapporter chaque appel"
-    assert remise["demande"] == (ORG, "anthropic", "jane-example"), "au nom du demandeur"
+    assert remise["demande"] == (ORG, "anthropic", "alexis"), "au nom du demandeur"
     assert remise["estampilles"] == [(9, "worker:banc", "anthropic", "platform")]
 
 
@@ -204,7 +204,7 @@ def test_sous_le_plancher_le_travail_s_arrete_AVANT_l_estampille(remise, monkeyp
     assert "model_key" not in rendu and "insufficient_credits" in rendu["delegation_refusee"]
     assert remise["estampilles"] == [] and "insufficient_credits" in remise["arret"]
     assert "rendu" not in remise
-    assert vu["demande"] == ("jane-example", ORG, "claude-sonnet-5"), "le payeur, au modèle du travail"
+    assert vu["demande"] == ("alexis", ORG, "claude-sonnet-5"), "le payeur, au modèle du travail"
 
 
 def test_un_solde_ILLISIBLE_au_plancher_rend_le_travail_a_la_file(remise, monkeypatch):
@@ -328,7 +328,7 @@ _ESTAMPILLE = {"depot": "anthropic", "mode": "platform", "tentative": 2}
 
 
 def _prise(**kw):
-    return {"org_id": ORG, "sub": "jane-example", "attempts": 2, "model": "claude-sonnet-5",
+    return {"org_id": ORG, "sub": "alexis", "attempts": 2, "model": "claude-sonnet-5",
             "cle_partagee": _ESTAMPILLE, **kw}
 
 
@@ -370,7 +370,7 @@ def _metrer(tour=0, attempt=None, **usage):
 def test_un_tour_se_reserve_a_son_max_tokens_avant_l_appel(budget):
     assert _reserver_tour(3, 8000) == {"ok": True, "held": True, "reserved": 3}
     assert budget["reserver"] == [
-        ("runner:9:2:3", "jane-example", ORG, 8000, "claude-sonnet-5")], \
+        ("runner:9:2:3", "alexis", ORG, 8000, "claude-sonnet-5")], \
         "le travail, la tentative, le tour ; le demandeur et l'org du travail paient, " \
         "au prix du modèle que nomme le travail"
     assert budget["contexte"] == [{
@@ -431,14 +431,14 @@ def test_un_tour_se_regle_a_ses_quatre_comptes_de_jetons(budget):
     assert out == {"ok": True, "metered": True, "amount": 7, "exceeded": True,
                    "duplicate": False}
     [(uid, sub, org, tokens, meta, model)] = budget["regler"]
-    assert (uid, sub, org, model) == ("runner:9:2:3", "jane-example", ORG, "claude-sonnet-5")
+    assert (uid, sub, org, model) == ("runner:9:2:3", "alexis", ORG, "claude-sonnet-5")
     assert tokens == {"input_tokens": 100, "output_tokens": 50,
                       "cache_creation_input_tokens": 0, "cache_read_input_tokens": 1_000}
     assert meta == {"runner_job_id": 9, "attempt": 2, "turn": 3,
                     "model": "claude-sonnet-5", "key_mode": "platform"}
     [ligne] = budget["journal"]
     assert (ligne["tool"], ligne["call_uid"], ligne["sub"], ligne["org_id"],
-            ligne["key_mode"]) == ("anthropic", "runner:9:2:3", "jane-example", ORG, "platform")
+            ligne["key_mode"]) == ("anthropic", "runner:9:2:3", "alexis", ORG, "platform")
     assert {u: ligne["args"][u] for u in tokens} == tokens, "les mêmes jetons au journal"
 
 
@@ -696,7 +696,7 @@ def test_en_off_un_tour_n_ecrit_rien(monkeypatch):
 
 
 def _conclu(**kw):
-    return {"status": "done", "run_id": "r1", "org_id": ORG, "sub": "jane-example",
+    return {"status": "done", "run_id": "r1", "org_id": ORG, "sub": "alexis",
             "attempts": 2, "cle_partagee": _ESTAMPILLE, **kw}
 
 
@@ -760,9 +760,9 @@ def test_cle_partagee_stricte_leve_sur_un_coffre_qui_casse(monkeypatch):
     def casse(*a, **k):
         raise RuntimeError("pool")
     monkeypatch.setattr(access, "resolve_credential", casse)
-    assert CE.cle_partagee(ORG, "anthropic", sub="jane-example") is None
+    assert CE.cle_partagee(ORG, "anthropic", sub="alexis") is None
     with pytest.raises(CE.CleIllisible):
-        CE.cle_partagee(ORG, "anthropic", sub="jane-example", strict=True)
+        CE.cle_partagee(ORG, "anthropic", sub="alexis", strict=True)
 
 
 # ── le modèle dans la clé du barème ──────────────────────────────────────────
@@ -873,7 +873,7 @@ def _hold_du_tour(**kw):
     """Une réservation de tour telle que `db.credits.regler` la rend en la fermant."""
     return {"payer": f"org:{ORG}", "connector": "anthropic",
             "function": "messages:claude-sonnet-5", "unit": "output_tokens",
-            "quantity": 4096, "reserved": 410, "scale_version": 1, "acting_sub": "jane-example",
+            "quantity": 4096, "reserved": 410, "scale_version": 1, "acting_sub": "alexis",
             "job": {"tour": {"org_id": ORG, "run_id": "r-1",
                              "key_mode": "platform",
                              "meta": {"runner_job_id": 9, "attempt": 2, "turn": 3}}},
@@ -893,7 +893,7 @@ def test_un_tour_jamais_rapporte_s_ecrit_sous_sa_cle_au_max_tokens(monkeypatch, 
     assert {k: row[k] for k in ("kind", "tool", "call_uid", "org_id", "sub", "run_id",
                                 "key_mode", "ok")} == {
         "kind": "settlement", "tool": "anthropic", "call_uid": "runner:9:2:3",
-        "org_id": ORG, "sub": "jane-example", "run_id": "r-1", "key_mode": "platform",
+        "org_id": ORG, "sub": "alexis", "run_id": "r-1", "key_mode": "platform",
         "ok": True}
     assert row["args"] == {"runner_job_id": 9, "attempt": 2, "turn": 3,
                            "from": origine, "unreported": True,

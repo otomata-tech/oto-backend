@@ -1834,7 +1834,7 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(name="linkedin_unipile", annotations=LECTURE)
     def linkedin_unipile(
-        op: Literal["list", "read", "attendees"] = "list",
+        op: Literal["list", "read", "attendees", "contacts"] = "list",
         chat_id: Optional[str] = None,
         limit: Optional[int] = None,
         cursor: Optional[str] = None,
@@ -1868,9 +1868,7 @@ def register(mcp: FastMCP) -> None:
           `source`: pass it to `oto_import` (target="project_file") to file it, or to
           any tool taking a `source` — the server fetches the file.
         - **"attendees"**: participants of a thread (`chat_id`).
-
-        LinkedIn has no contact book to read: your connections are
-        `linkedin_unipile_network(op="relations")`.
+        - **"contacts"**: your messaging contact book (counterparts). Paginated.
 
         A page of threads with their full last message is heavy (~100,000 characters
         for 20): for a sweep, slim it with `fields` (e.g. `["id", "name",
@@ -1878,10 +1876,10 @@ def register(mcp: FastMCP) -> None:
         `text_max_chars` (e.g. 200) — op="list" and op="read".
 
         Args:
-            op: list (default) | read | attendees.
+            op: list (default) | read | attendees | contacts.
             chat_id: thread id (read, attendees).
-            limit: page size (list, read).
-            cursor: pagination (list).
+            limit: page size (list, read, contacts).
+            cursor: pagination (list, contacts).
             with_names: op="list" — enrichment of counterpart names.
             fields: op="list"/"read" — keys kept per item (`parent.key` for a sub-key;
                 `id` always kept); a key absent from the whole page is refused.
@@ -1914,7 +1912,10 @@ def register(mcp: FastMCP) -> None:
         if op == "attendees":
             return client.list_chat_attendees(_need(chat_id, "chat_id", op))
 
-        raise _bad("op must be 'list', 'read' or 'attendees' — sending, "
+        if op == "contacts":
+            return client.list_attendees(cursor=cursor, limit=limit)
+
+        raise _bad("op must be 'list', 'read', 'attendees' or 'contacts' — sending, "
                    "reacting and changing a thread is `linkedin_unipile_act`.")
 
     def _comment_image_bytes(image) -> bytes:

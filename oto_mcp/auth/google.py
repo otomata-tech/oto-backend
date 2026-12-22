@@ -90,7 +90,6 @@ from typing import Optional
 from .. import credentials_store, db
 from ..providers.search_console import WEBMASTERS, WEBMASTERS_READONLY
 from . import flow as oauth_flow
-from . import ligne_relue
 from ..connectors import flow as connector_flow
 from ..connectors import health as connector_health
 from ..connectors import link as connector_link
@@ -1029,30 +1028,9 @@ class GoogleScopeInsufficient(RuntimeError):
     only at a wider access level): the person re-authorizes from the service's card."""
 
 
-class GoogleConnectionChanged(RuntimeError):
-    """The account was connected again during the call, twice."""
-
-
-def _noter(ligne: tuple, refresh_token: str, refus: Optional[str]) -> bool:
-    """The outcome of a refresh on the row, if it still carries the refresh token that was
-    sent: healthy, or rejected with `refus`. False, nothing noted, otherwise."""
-    from ..db import _connect
-
-    et, eid, email = ligne
-    with _connect() as conn:
-        if refus is not None:
-            return connector_health.mark_rejected_if_unchanged(
-                conn, et, eid, "google", email, refus, sent=refresh_token)
-        meme = credentials_store.remplacer_secret(
-            conn, et, eid, "google", email, attendu=refresh_token, nouveau=refresh_token)
-        if meme:
-            connector_health.record_health("google", ligne, True, None, conn=conn)
-        return meme
-
-
 def credentials_for(sub: str, account: Optional[str] = None,
                     service: Optional[str] = None, *, source_account: bool = False,
-                    require_scopes: tuple[str, ...] = (), _reprise: bool = False):
+                    require_scopes: tuple[str, ...] = ()):
     """Return a valid `google.oauth2.credentials.Credentials` for this sub.
 
     The account is chosen by the COMMON resolution of multi-account connectors
@@ -1076,10 +1054,7 @@ def credentials_for(sub: str, account: Optional[str] = None,
     (send from one mailbox a file of another account's Drive).
 
     Transparent refresh when this process holds no valid access token for the row
-    (`_JETONS`: in memory, never in the vault). Its outcome is noted on the row only if
-    the row still carries the token that was sent; connected again meanwhile (the row IS
-    the account: same address), the call is taken up once, on the new row (`_reprise`).
-    Raises an actionable
+    (`_JETONS`: in memory, never in the vault). Raises an actionable
     RuntimeError (no account, unknown account, service not authorized) or a
     McpError (ambiguity, conflicting names, refused instance).
     """
@@ -1124,28 +1099,19 @@ def credentials_for(sub: str, account: Optional[str] = None,
     # refresh and the health are written there, on THIS account's row.
     et, eid = rc.entity_type, rc.entity_id
     email = row.get("google_email") or ""
-    ligne = (et, eid, email)
-
-    def _reprendre():
-        """The row changed under the call: once more on what it holds now. Removed: that
-        resolution says so."""
-        if _reprise:
-            raise GoogleConnectionChanged(ligne_relue.changee("Google"))
-        return credentials_for(sub, email or None, service, source_account=True,
-                               require_scopes=require_scopes, _reprise=True)
-
     if _emis_par_un_autre_client(row, app):
         # The served app has changed since the connection (set, changed or removed): this
         # token will no longer refresh. We say so before any network call — and before
         # a token held in memory masks the failure for an hour.
-        if not _noter(ligne, row["refresh_token"],
-                      "token issued by an OAuth client other than the served app"):
-            return _reprendre()
+        connector_health.mark_rejected(
+            et, eid, "google", email,
+            "token issued by an OAuth client other than the served app")
         raise GoogleReauthRequired(
             f"The Google account {email or '(no email)'} was connected under a different OAuth "
             "app than the one served today (your organization's app has changed): "
             f"reconnect this account at {_reconnecter(sub)}. Nothing was done.")
 
+    ligne = (et, eid, email)
     # What the refresh bounds the token to: the row's scopes that we still declare
     # (`_declared_scopes`), and, if Google refuses those, the called service's alone
     # (`_service_bound`). The memory key is the bound actually SENT, so a token bounded
@@ -1159,7 +1125,7 @@ def credentials_for(sub: str, account: Optional[str] = None,
         envoye = repli if access_token is not None else borne
     if access_token is None:
         account = email
-        mort = None
+        scope = ligne
         try:
             try:
                 resp = _refresh_access_token(row["refresh_token"], sub, app,
@@ -1184,27 +1150,25 @@ def credentials_for(sub: str, account: Optional[str] = None,
                 "(identifier, secret) must be checked by an administrator. "
                 "Nothing was done.") from e
         except GoogleReauthRequired as e:
-            mort = e
-        if mort is not None:
-            # Dead grant: we MARK the row that was read, never purge. We raise AFTERWARDS,
-            # without changing the contract of `credentials_for` (always valid
+            # Dead grant: we MARK (shared helper oto#25 lot b2), never purge —
+            # same scope guard as atlassian/folk/salesforce/zoho. We raise
+            # AFTERWARDS, without changing the contract of `credentials_for` (always valid
             # `Credentials` or an exception, never a silent `None`).
-            if not _noter(ligne, row["refresh_token"], str(mort) or "refresh refused"):
-                return _reprendre()
+            connector_health.mark_rejected(
+                et, eid, "google", account, str(e) or None)
             raise GoogleReauthRequired(
                 f"The token of Google account {account or '(no email)'} is expired or "
                 "revoked (Google answers invalid_grant): reconnect this account at "
-                f"{_reconnecter(sub)}. Nothing was done.") from mort
-        # A successful refresh clears a `health_ko` set by an earlier dead refresh
-        # (oto#25 lot b3, same reason as the Salesforce rotation).
-        if not _noter(ligne, row["refresh_token"], None):
-            return _reprendre()
+                f"{_reconnecter(sub)}. Nothing was done.") from e
         access_token = resp["access_token"]
         expires_in = int(resp.get("expires_in", 0) or 0)
         # Kept in THIS process only: two concurrent refreshes each get a valid token
         # (Google does not rotate the refresh token), the last one kept wins.
         _garder(ligne, row["refresh_token"], envoye, access_token,
                 time.time() + expires_in)
+        # A successful refresh clears a `health_ko` set by an earlier dead refresh
+        # (oto#25 lot b3, same reason as the Salesforce rotation).
+        connector_health.record_health("google", scope, True, None)
 
     # The Google client also refreshes ON ITS OWN (googleapiclient): it needs
     # the app that issued the token — verified above, it is `app`.

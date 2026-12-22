@@ -14,12 +14,6 @@ seule instance servie : `main` n'est que le tronc (CI seule), un tag `vX.Y.Z` es
 > votre place.**
 >
 > Les décisions de conception vivent dans `docs/`.
->
-> **Le cœur TypeScript (`oto-now/oto-core`) mène, ce dépôt le rejoint.** Une notion nouvelle (droits, contenu, agents,
-> connecteurs) se conçoit d'abord là-bas ; ici, on reprend ses noms, ses règles et ses contrats. Avant de changer un
-> comportement, lire ce que fait le cœur (`docs/conception/` et le code) et s'y conformer ; un écart voulu se justifie
-> dans la PR. Un correctif urgent n'attend pas. ⚠️ Dans la suite de ce fichier, « oto-core » désigne un **autre**
-> paquet : la bibliothèque **Python** de connecteurs (`oto-now/connectors`, publiée sur PyPI sous ce nom).
 
 ## Stack & environnement
 
@@ -255,7 +249,6 @@ sur un tiers (`boucles_de_fond.py`, `config.est_la_production()`) · **détails 
 - `deploiement.md` — le modèle tronc unique : main = tronc (CI seule), tag = prod, garde « tronc vert », domaines servis, pièges du tag, gestes d'exploitation
 - `namespace-fr.md` — sources `fr_`, deux stocks SIRENE, `dirigeants` vide à trois lectures, `data.oto.zone`
 - `rest-api.md` — endpoints, OpenAPI, jetons, CORS
-- `jeton-lecture-organisation.md` — le jeton qui ne fait que lire une org, pour la transférer
 - `version-servie.md` — dater un changement : les 3 surfaces, les 3 coordonnées qui mentent
 - `verrou-dependances.md` — `uv.lock` versionné, installation par le verrou (CI, déploiement), le job hebdomadaire
   au plus récent, et ce que l'installation exacte retire du venv

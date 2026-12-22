@@ -225,8 +225,8 @@ def test_update_row_key_collision_raises_valueerror_not_500(monkeypatch):
     monkeypatch.setattr(dsm.db, "datastore_active_lease", lambda ns_id, rid: None)
     monkeypatch.setattr(dsm.db, "datastore_merge_row_locked", _fusion_en_violation)
 
-    with pytest.raises(ValueError, match="siren=000002246"):
-        st.update_row("t", "row-x", {"siren": "000002246"})
+    with pytest.raises(ValueError, match="siren=852238906"):
+        st.update_row("t", "row-x", {"siren": "852238906"})
 
 
 def test_update_row_unexplained_violation_reraises(monkeypatch):

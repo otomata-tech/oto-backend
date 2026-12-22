@@ -195,7 +195,7 @@ def test_un_export_neutralise_se_relit_tel_qu_il_est_parti():
     la lecture la retire. Une apostrophe devant autre chose est une donnée."""
     from oto_mcp.csv_tolerant import read_rows
 
-    headers, rows = read_rows("'=nom,tel,note\n'=SUM(1),'+33199006789,'bonjour\n", ",")
+    headers, rows = read_rows("'=nom,tel,note\n'=SUM(1),'+33123456789,'bonjour\n", ",")
 
     assert headers == ["=nom", "tel", "note"]
-    assert rows == [{"=nom": "=SUM(1)", "tel": "+33199006789", "note": "'bonjour"}]
+    assert rows == [{"=nom": "=SUM(1)", "tel": "+33123456789", "note": "'bonjour"}]

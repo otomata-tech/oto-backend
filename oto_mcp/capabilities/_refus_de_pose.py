@@ -10,19 +10,12 @@ Deux natures de refus remontent du coffre, et elles appellent deux gestes oppos�
   quand même — une clé non vérifiée ne s'écrit pas.
 
 Les refus de la vérification `anthropic` sont DÉCLARÉS par ces capacités
-(`REFUS_DE_POSE`), pour que `/openapi.json` les publie.
+(`REFUS_DE_VERIFICATION`), pour que `/openapi.json` les publie.
 """
 from __future__ import annotations
 
 from .. import credentials_store
 from ._types import AuthzDenied, DeclaredError
-
-#: La pose, à tout palier, qui change la destination de la carte sans rapporter le secret.
-REFUS_DE_DESTINATION = DeclaredError(
-    400, "secret_to_reenter",
-    "la saisie change la destination de la carte (hôte, région, mode de connexion, étapes "
-    "de session) sans apporter le secret : celui du coffre vaut pour la précédente et n'est "
-    "pas repris. `detail` nomme le champ à saisir à nouveau ; rien n'est écrit")
 
 REFUS_DE_VERIFICATION = (
     DeclaredError(400, "anthropic_workspace_required",
@@ -36,9 +29,6 @@ REFUS_DE_VERIFICATION = (
                   "Anthropic n'a pas pu vérifier la clé `anthropic` (réseau, délai, 429, "
                   "5xx) : elle n'est pas posée — réessayer"),
 )
-
-#: Ce que déclarent les quatre poses partagées.
-REFUS_DE_POSE = (REFUS_DE_DESTINATION, *REFUS_DE_VERIFICATION)
 
 
 def refus_de_pose(e: ValueError) -> AuthzDenied:

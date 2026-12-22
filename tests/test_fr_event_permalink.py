@@ -38,8 +38,8 @@ _EVENT = {
     "typeavis": "annonce",
     "typeavis_lib": "Avis initial",
     "tribunal": "Greffe du Tribunal des Activités Economiques de Paris",
-    "commercant": "ALIMENTS EXEMPLE",
-    "registre": ["000001677", "000 001 677"],
+    "commercant": "DANONE",
+    "registre": ["552032534", "552 032 534"],
     "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/"
                     "?q.id=id:B202601212014",
     # Le descriptif de CE qui a changé — le pendant de `jugement`, que
@@ -61,7 +61,7 @@ _EVENT_SANS_LIEN = {k: v for k, v in _EVENT.items() if k != "url_complete"} | {
 _EVENT_DPC = {
     "id": "A202600450001", "dateparution": "2026-05-12", "familleavis": "dpc",
     "familleavis_lib": "Dépôts des comptes", "typeavis": "annonce",
-    "commercant": "ALIMENTS EXEMPLE", "registre": ["000001677", "000 001 677"],
+    "commercant": "DANONE", "registre": ["552032534", "552 032 534"],
     "depot": {"typeDepot": "Comptes annuels et rapports",
               "dateCloture": "2025-12-31"},
     "url_complete": "https://www.bodacc.fr/pages/annonces-commerciales-detail/"
@@ -74,7 +74,7 @@ class _Entreprises:
     def __init__(self, *a, **k): ...
 
     def get_by_siren(self, siren):
-        return {"siren": siren, "nom_complet": "ALIMENTS EXEMPLE"}
+        return {"siren": siren, "nom_complet": "DANONE"}
 
 
 class _Inpi:
@@ -110,7 +110,7 @@ def fr_get(monkeypatch):
 
 
 def test_le_permalien_traverse(fr_get):
-    ev = fr_get(siren="000001677")["recent_events"][0]
+    ev = fr_get(siren="552032534")["recent_events"][0]
     assert ev["url_complete"] == _EVENT["url_complete"], \
         "l'événement porte son lien officiel en amont : fr_get doit le rendre (#341)"
 
@@ -118,14 +118,14 @@ def test_le_permalien_traverse(fr_get):
 def test_le_bruit_reste_dehors(fr_get):
     """Le correctif ouvre UN champ, pas les vannes : la plomberie DILA et la géo
     d'annonce restent projetées — c'est la moitié légitime de l'allowlist."""
-    ev = fr_get(siren="000001677")["recent_events"][0]
+    ev = fr_get(siren="552032534")["recent_events"][0]
     for bruit in ("numeroannonce", "ispdf_unitaire", "pdf_parution_subfolder",
                   "ville", "cp", "region_nom_officiel"):
         assert bruit not in ev
 
 
 def test_pas_de_cle_a_null_sans_lien_amont(fr_get):
-    ev = fr_get(siren="000001677")["recent_events"][1]
+    ev = fr_get(siren="552032534")["recent_events"][1]
     assert "url_complete" not in ev, \
         "une clé à null laisserait croire que la source n'a pas de lien"
 
@@ -133,12 +133,12 @@ def test_pas_de_cle_a_null_sans_lien_amont(fr_get):
 def test_le_descriptif_de_modification_traverse(fr_get):
     """Le pendant de `jugement` pour la famille modification : sans lui, un avis
     « Modifications diverses » ne dit littéralement rien (arbitrage #341)."""
-    ev = fr_get(siren="000001677")["recent_events"][0]
+    ev = fr_get(siren="552032534")["recent_events"][0]
     assert ev["modificationsgenerales"]["descriptif"] == \
         "modification survenue sur le capital (augmentation)"
 
 
 def test_le_contenu_du_depot_de_comptes_traverse(fr_get):
-    ev = fr_get(siren="000001677")["recent_events"][2]
+    ev = fr_get(siren="552032534")["recent_events"][2]
     assert ev["depot"]["typeDepot"] == "Comptes annuels et rapports"
     assert ev["url_complete"], "le permalien vaut pour toutes les familles d'avis"

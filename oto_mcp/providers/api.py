@@ -36,19 +36,6 @@ CORE_AUTH_MODES = ("bearer", "header", "query", "basic", "oauth2", "session", "v
 HOST_AUTH_MODES = ("oauth2_user",)
 AUTH_MODES = CORE_AUTH_MODES + HOST_AUTH_MODES
 
-# The header that tells the remote service which oto account makes the call, sent only
-# when the card's `caller_header` is `on` (`connectors/api_appelant.py`). Its name is
-# reserved whatever the setting: neither a constant header nor the key's header.
-CALLER_HEADER = "X-Oto-Sub"
-CALLER_FIELD, CALLER_ON = "caller_header", "on"
-
-
-def is_caller_header(name) -> bool:
-    """`name` is read as `X-Oto-Sub` by a server: case ignored, `_` as `-` (CGI and WSGI
-    give both the same variable)."""
-    return str(name or "").strip().lower().replace("_", "-") == CALLER_HEADER.lower()
-
-
 CONNECTOR = _c(
     "api", ["api"], auth_modes={"byo_user", "byo_org"}, secret_kind="fields",
     # Presented as "Custom API": the connector a person looks for when the tool they
@@ -87,15 +74,12 @@ CONNECTOR = _c(
     # `when=` = the modes that make the field RELEVANT; `required` then applies
     # WITHIN those modes. The three fields without `when` apply whatever the mode.
     credential_fields=(
-        CredentialField("base_url", "Base URL", secret=False, destination="url",
+        CredentialField("base_url", "Base URL", secret=False,
                         help="root of the API (e.g. https://api.acme.com). `http://` "
                              "is accepted. An INTERNAL address (loopback, "
                              "private network) is refused until it has been "
                              "declared as a named exception by the platform "
-                             "operator — the refusal says how. A service behind an HTTP "
-                             "authentication: `https://user:password@host`, sent beside "
-                             "the key, never shown again; ignored in `basic` mode, "
-                             "refused in `bearer` and `oauth2` modes"),
+                             "operator — the refusal says how"),
         # `mcp` (23/11/2026): the base URL is a remote MCP server (Streamable HTTP), its
         # tools reached by name (`connectors/api_mcp.py`) — never mounted in the catalogue.
         CredentialField("protocol", "Protocol", secret=False, required=False,
@@ -104,7 +88,7 @@ CONNECTOR = _c(
                              "action. `mcp`: the base URL is an MCP server (Streamable "
                              "HTTP); agents list its tools (`api(op=\"mcp_tools\")`) and "
                              "call them (`api_act(op=\"call_mcp\")`), same auth"),
-        CredentialField("auth_mode", "Auth mode", secret=False, destination="setting",
+        CredentialField("auth_mode", "Auth mode", secret=False,
                         choices=AUTH_MODES,
                         help="what the API expects to authenticate you — it decides the "
                              "fields to fill in next"),
@@ -123,24 +107,11 @@ CONNECTOR = _c(
                              "documentation (e.g. /openapi.json) — serves the `api_doc` tool, "
                              "when set. Same auth as the rest, no separate "
                              "public route"),
-        CredentialField(CALLER_FIELD, "Tell the API which oto account calls", secret=False,
-                        required=False, choices=("off", CALLER_ON),
-                        help="`off` (default): nothing is sent. `on`: every call to the base "
-                             "URL carries the caller's oto account id in the `X-Oto-Sub` "
-                             "header, never an email address, so that the service can "
-                             "trace its callers. The id is the one the caller's sign-in "
-                             "server gives; a call made while viewing oto as someone else "
-                             "is refused. Turn it on only for a service of yours: "
-                             "a third-party API should not receive this id. It names the "
-                             "account, it does not prove that a person was present, and it "
-                             "is only worth trusting if the service also requires the "
-                             "card's key"),
         CredentialField("token", "Token / API key", secret=True,
                         when=("bearer", "header", "query"),
                         help="value of the bearer, or of the key (header/query modes)"),
         CredentialField("header_name", "Header name", secret=False,
-                        when=("header",), reserved=is_caller_header,
-                        help="e.g. x-api-key (`X-Oto-Sub` is reserved)"),
+                        when=("header",), help="e.g. x-api-key"),
         CredentialField("query_param", "Param name", secret=False,
                         when=("query",), help="e.g. api_key"),
         CredentialField("username", "Username", secret=False,
@@ -155,7 +126,7 @@ CONNECTOR = _c(
         # (`oto.tools.http.session.SessionConfig`: an unknown key raises, and the visitor
         # mode has its own closed set). Not a secret: paths, field names, hosts. Its
         # whitespace is kept — a constant may hold one.
-        CredentialField("session", "Session steps", secret=False, destination="setting",
+        CredentialField("session", "Session steps", secret=False,
                         when=("session", "visitor"),
                         whitespace_significant=True,
                         help="JSON object describing the sign-in. `login`: {path, "
@@ -173,7 +144,7 @@ CONNECTOR = _c(
                              "followed; no `follow`, no login pages by default. E.g. "
                              "{\"login\": {\"path\": \"/api/session\", \"method\": "
                              "\"GET\"}}"),
-        CredentialField("token_url", "Token URL", secret=False, destination="url",
+        CredentialField("token_url", "Token URL", secret=False,
                         when=("oauth2", "oauth2_user"),
                         help="token endpoint of the authorization server (client "
                              "credentials in `oauth2` mode; code exchange and renewal "
@@ -191,7 +162,6 @@ CONNECTOR = _c(
         # a secret — a PUBLIC client (PKCE S256, no client secret), registered at the
         # API's authorization server with oto's callback as redirect URI.
         CredentialField("authorize_url", "Authorization URL", secret=False,
-                        destination="url",
                         when=("oauth2_user",),
                         help="authorization endpoint of the API's sign-in server "
                              "(`authorization_endpoint` of its "
@@ -234,11 +204,3 @@ DESCRIPTION = (
     "site with no account is read in visitor mode: oto opens its entry page and calls with "
     "the cookies it sets."
 )
-
-# The arguments whose shape the remote API decides: the call log keeps their field names and sizes,
-# never the values (`journal_valeurs.py`).
-VALEURS_LIBRES = {
-    "api_act": "args params body document headers variables",
-    "api_get": "params",
-    "api_post": "body params",
-}

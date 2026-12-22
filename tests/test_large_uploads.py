@@ -189,7 +189,7 @@ def monde(monkeypatch, s3):
         etat["places"][key] = (perimetre, datetime.now(timezone.utc))
         return len(etat["places"])
 
-    def echus(vie_s, pas_avant):
+    def echus(vie_s):
         limite = datetime.now(timezone.utc) - timedelta(seconds=vie_s)
         return [k for k, (_p, at) in etat["places"].items() if at <= limite]
 
@@ -198,10 +198,6 @@ def monde(monkeypatch, s3):
     monkeypatch.setattr("oto_mcp.db.liberer_gros_depot",
                         lambda key: etat["places"].pop(key, None))
     monkeypatch.setattr("oto_mcp.db.gros_depots_echus", echus)
-    from oto_mcp.db import objets_a_retirer as file
-    etat["a_retirer"] = []
-    monkeypatch.setattr(file, "noter", lambda cles, **kw: etat["a_retirer"].extend(cles))
-    monkeypatch.setattr(file, "pas_avant", lambda marge, **kw: file.TOUJOURS)
     monkeypatch.setattr("oto_mcp.access.org_has", droit)
     monkeypatch.setattr("oto_mcp.db.verrou_gros_fichiers", verrou)
     return etat
@@ -573,6 +569,24 @@ def test_page_d_upload_dit_la_duree_de_garde():
     assert 'class="avis"' not in upload_page_html("fichier", "fr")
 
 
+def test_fichiers_echus_retire_objet_puis_ligne(monkeypatch):
+    from oto_mcp import fichiers_echus
+    ordre = []
+    monkeypatch.setattr("oto_mcp.db.project_files_expired", lambda n: [
+        {"id": 5, "project_id": 7, "s3_key": "project-files/7/x/film.mp4",
+         "filename": "film.mp4", "title": None,
+         "expires_at": datetime.now(timezone.utc) - timedelta(days=1)}])
+    monkeypatch.setattr("oto_mcp.media_store.supprimer_toutes_versions",
+                        lambda k: ordre.append(("objet", k)) or 1)
+    monkeypatch.setattr("oto_mcp.db.delete_project_file",
+                        lambda i: ordre.append(("ligne", i)) or {"project_id": 7})
+    monkeypatch.setattr("oto_mcp.db.log_project_activity",
+                        lambda pid, sub, action, detail: ordre.append((action, detail)))
+    assert fichiers_echus.purger() == 1
+    assert ordre == [("objet", "project-files/7/x/film.mp4"), ("ligne", 5),
+                     ("project.file_expired", "film.mp4")]
+
+
 def test_un_depot_que_plus_aucun_lien_ne_clot_est_abandonne(s3, monde):
     vieux = [_ouvrir()[0]["target"]["upload_id"] for _ in range(3)]
     frais, _ = _ouvrir()
@@ -607,9 +621,9 @@ def test_un_objet_clos_jamais_range_part_avec_sa_place_echue(s3, monde):
     assert range_["target"]["key"] in s3.objets
 
 
-def test_un_objet_echu_refuse_entre_dans_la_file(s3, monde, monkeypatch):
-    """Le stockage refuse : la clé entre dans la file avant que la place, sa seule trace, ne
-    soit libérée."""
+def test_la_place_echue_reste_si_l_objet_n_a_pas_pu_partir(s3, monde, monkeypatch):
+    """La boucle retire l'objet D'ABORD : le stockage refuse, la place reste pour la
+    passe suivante, qui la libère une fois l'objet parti."""
     payload, _ = _ouvrir()
     t = payload["target"]
     s3.poser_partie(t["upload_id"], 1, MP4)
@@ -617,13 +631,17 @@ def test_un_objet_echu_refuse_entre_dans_la_file(s3, monde, monkeypatch):
                                 media_store.parties_recues(t["key"], t["upload_id"]))
     per, at = monde["places"][t["key"]]
     monde["places"][t["key"]] = (per, at - timedelta(seconds=large_uploads._vie_d_un_depot() + 1))
+    retirer = media_store.supprimer_toutes_versions
 
     def refuse(key):
         raise media_store.MediaError(500, "delete_failed", "refusé")
 
     monkeypatch.setattr(media_store, "supprimer_toutes_versions", refuse)
     large_uploads.abandonner_depots_echus()
-    assert monde["a_retirer"] == [t["key"]] and monde["places"] == {}
+    assert t["key"] in monde["places"] and t["key"] in s3.objets
+    monkeypatch.setattr(media_store, "supprimer_toutes_versions", retirer)
+    large_uploads.abandonner_depots_echus()
+    assert monde["places"] == {} and t["key"] not in s3.objets
 
 
 @pytest.mark.parametrize("panne", ["liberer", "ligne"])
@@ -706,7 +724,6 @@ def test_la_boucle_abandonne_les_depots_echus(monkeypatch):
     from oto_mcp import fichiers_echus
     appels = []
     monkeypatch.setattr(fichiers_echus, "purger", lambda lot: 0)
-    monkeypatch.setattr(fichiers_echus, "reprendre", lambda: appels.append("reprise"))
     monkeypatch.setattr(large_uploads, "abandonner_depots_echus",
                         lambda: appels.append("abandon") or 0)
 
@@ -716,7 +733,22 @@ def test_la_boucle_abandonne_les_depots_echus(monkeypatch):
     monkeypatch.setattr(fichiers_echus.asyncio, "sleep", stop)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(fichiers_echus.run_fichiers_echus_loop())
-    assert appels == ["reprise", "abandon"]
+    assert appels == ["abandon"]
+
+
+def test_fichier_echu_dont_le_stockage_refuse_garde_sa_ligne(monkeypatch):
+    from oto_mcp import fichiers_echus
+    monkeypatch.setattr("oto_mcp.db.project_files_expired", lambda n: [
+        {"id": 5, "project_id": 7, "s3_key": "k", "filename": "f.mp4", "title": None,
+         "expires_at": datetime.now(timezone.utc) - timedelta(days=1)}])
+
+    def refuse(k):
+        raise media_store.MediaError(500, "delete_failed", "refusé")
+
+    monkeypatch.setattr("oto_mcp.media_store.supprimer_toutes_versions", refuse)
+    monkeypatch.setattr("oto_mcp.db.delete_project_file",
+                        lambda i: pytest.fail("la ligne doit rester pour le tour suivant"))
+    assert fichiers_echus.purger() == 0      # rien de retiré : la boucle dort, puis reprend
 
 
 def test_supprimer_toutes_versions_retire_versions_et_marqueurs(s3):
@@ -1033,6 +1065,44 @@ def test_un_depot_compte_tant_qu_un_lien_peut_le_clore(s3, monde, monkeypatch):
 
 # ── Toutes les voies de suppression d'un fichier de projet passent par UNE fonction ─────
 
+def test_retirer_fichier_projet_selon_le_genre(s3, monkeypatch):
+    s3.versions = {"project-files/7/a/film.mp4": ["v1", "v2"]}
+    s3.objets["project-files/7/a/film.mp4"] = {"Body": b"x"}
+    gros = {"id": 1, "s3_key": "project-files/7/a/film.mp4",
+            "expires_at": datetime.now(timezone.utc)}
+    assert media_store.retirer_fichier_projet(gros) is True
+    assert s3.versions["project-files/7/a/film.mp4"] == []
+    cles = []
+    monkeypatch.setattr(media_store, "delete_by_key", cles.append)
+    assert media_store.retirer_fichier_projet(
+        {"id": 2, "s3_key": "project-files/7/b/doc.pdf", "expires_at": None}) is True
+    assert cles == ["project-files/7/b/doc.pdf"]
+
+    def refuse(k):
+        raise media_store.MediaError(500, "delete_failed", "refusé")
+
+    monkeypatch.setattr(media_store, "supprimer_toutes_versions", refuse)
+    assert media_store.retirer_fichier_projet(gros) is False
+
+
+def test_un_gros_fichier_part_objet_d_abord_puis_ligne(monkeypatch):
+    ordre = []
+    monkeypatch.setattr(media_store, "retirer_fichier_projet",
+                        lambda f: ordre.append("objet") or True)
+    monkeypatch.setattr("oto_mcp.db.delete_project_file",
+                        lambda i: ordre.append("ligne") or {"project_id": 7})
+    gros = {"id": 1, "s3_key": "k", "expires_at": datetime.now(timezone.utc)}
+    assert large_uploads.supprimer_fichier_projet(gros) is True
+    assert ordre == ["objet", "ligne"]
+    ordre.clear()
+    assert large_uploads.supprimer_fichier_projet({**gros, "expires_at": None}) is True
+    assert ordre == ["ligne", "objet"]
+    # Le stockage refuse : la ligne d'un gros fichier reste.
+    ordre.clear()
+    monkeypatch.setattr(media_store, "retirer_fichier_projet", lambda f: False)
+    assert large_uploads.supprimer_fichier_projet(gros) is False and ordre == []
+
+
 def test_la_route_de_suppression_passe_par_la_voie_commune(monkeypatch):
     from oto_mcp.capabilities import media_and_files as M
     from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
@@ -1048,21 +1118,33 @@ def test_la_route_de_suppression_passe_par_la_voie_commune(monkeypatch):
                           M.ProjectFileInput(project_id=7, file_id=1)) == {"ok": True}
     assert voie == [fichier["s3_key"]]
     monkeypatch.setattr(large_uploads, "supprimer_fichier_projet", lambda f: False)
-    monkeypatch.setattr(large_uploads, "suppression_en_attente", lambda f: "retried")
     with pytest.raises(AuthzDenied) as e:
         M._file_delete(ResolvedCtx(sub="u1", org_id=42),
                        M.ProjectFileInput(project_id=7, file_id=1))
     assert (e.value.status, e.value.code) == (500, "delete_failed")
 
 
+def test_fichier_echu_depuis_plus_d_un_jour_alerte(monkeypatch, caplog):
+    import logging
+    from oto_mcp import fichiers_echus
+    monkeypatch.setattr("oto_mcp.db.project_files_expired", lambda n: [
+        {"id": 5, "project_id": 7, "s3_key": "k", "filename": "f.mp4", "title": None,
+         "expires_at": datetime.now(timezone.utc) - timedelta(days=2), "en_retard": True}])
+    monkeypatch.setattr(large_uploads, "supprimer_fichier_projet", lambda f: False)
+    with caplog.at_level(logging.ERROR, logger="oto_mcp.fichiers_echus"):
+        assert fichiers_echus.purger() == 0
+    assert any("plus de 24 h" in r.getMessage() for r in caplog.records)
+
+
 def test_une_seule_fonction_retire_la_ligne_d_un_fichier_de_projet():
-    """Garde mécanique : `delete_project_file` ne s'appelle que depuis
-    `large_uploads.supprimer_fichier_projet` — une voie neuve de suppression ne peut pas
-    oublier de remettre l'objet en privé, ni les versions d'un gros fichier."""
+    """Garde mécanique : `delete_project_file` et `retirer_fichier_projet` ne s'appellent
+    que depuis `large_uploads.supprimer_fichier_projet` — une voie neuve de suppression
+    ne peut pas oublier l'ordre ni les versions d'un gros fichier."""
     import ast
     from pathlib import Path
     racine = Path(__file__).resolve().parents[1] / "oto_mcp"
-    appelants: dict = {"delete_project_file": set(), "supprimer_fichier_projet": set()}
+    appelants: dict = {"delete_project_file": set(), "retirer_fichier_projet": set(),
+                       "supprimer_fichier_projet": set()}
     for chemin in racine.rglob("*.py"):
         arbre = ast.parse(chemin.read_text(encoding="utf-8"))
         for fn in ast.walk(arbre):
@@ -1076,6 +1158,7 @@ def test_une_seule_fonction_retire_la_ligne_d_un_fichier_de_projet():
                         appelants[nom].add(f"{chemin.relative_to(racine)}:{fn.name}")
     seule = {"large_uploads.py:supprimer_fichier_projet"}
     assert appelants["delete_project_file"] == seule
+    assert appelants["retirer_fichier_projet"] == seule
     assert appelants["supprimer_fichier_projet"] >= {
         "capabilities/project_files.py:_project_files",
         "capabilities/media_and_files.py:_file_delete",

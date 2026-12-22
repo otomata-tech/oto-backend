@@ -23,8 +23,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import _coffre_memoire
-
 from _app_instance_simule import coffre_depuis_les_reglages
 
 from oto_mcp import providers
@@ -132,7 +130,6 @@ def env(monkeypatch):
     monkeypatch.setattr(credentials_store, "get_credential_with_meta", coffre.get_with_meta)
     monkeypatch.setattr(credentials_store, "get_credential", coffre.get)
     monkeypatch.setattr(credentials_store, "set_credential", coffre.set)
-    _coffre_memoire.brancher(monkeypatch)
     monkeypatch.setattr(credentials_store, "list_accounts", coffre.list_accounts)
     monkeypatch.setattr(credentials_store, "list_credentials", coffre.list_credentials)
     monkeypatch.setattr(credentials_store, "update_meta", coffre.update_meta)
@@ -447,20 +444,6 @@ def test_un_401_oublie_le_jeton_et_reessaie_une_fois(env, outil):
     assert env.coeur.auth.refresh.call_count == 2
 
 
-def test_le_compte_au_second_envoi(env, outil):
-    from oto.tools.common.errors import UpstreamHTTPError
-
-    def premier_envoi():
-        env.coffre.poser("NEUF", {"email": "autre@example.test"})
-        raise UpstreamHTTPError(401, "expired")
-
-    outil.client.get_me.side_effect = premier_envoi
-    env.coeur.auth.refresh.side_effect = [_grant("AT2", "RT2"), _grant("AT3", "RT3")]
-    with pytest.raises(McpError, match="changed during the call"):
-        outil.fn(op="get_me")
-    assert outil.client.get_me.call_count == 1
-
-
 def test_refus_amont_nomme_et_clos(outil):
     from oto.tools.common.errors import UpstreamHTTPError
 
@@ -532,22 +515,3 @@ def test_full_refuse_sur_une_op_qui_rend_entier(outil):
     with pytest.raises(McpError, match="does not take `full`"):
         outil.fn(op="get_document", space_id=_ESPACE, document_id=_DOC, full=True)
     outil.client.get_document.assert_not_called()
-
-
-def test_le_jeton_envoye_est_le_jeton_controle(env, outil, monkeypatch):
-    from oto.tools.common.errors import UpstreamHTTPError
-    from oto_mcp.auth import jefacture as a
-
-    controler = a.exiger_le_compte
-
-    def puis_change(sub, depart):
-        controler(sub, depart)
-        env.coffre.poser("NEUF", {"email": "autre@example.test"})
-    monkeypatch.setattr(a, "exiger_le_compte", puis_change)
-    env.coeur.auth.refresh.side_effect = lambda ci, cs, rt: _grant("AT-" + rt, rt)
-    env.coeur.JefactureClient.side_effect = None
-    outil.client.get_me.side_effect = [UpstreamHTTPError(401, "expired"), {"ok": 1}]
-    with pytest.raises(McpError):
-        outil.fn(op="get_me")
-    assert [c.kwargs["access_token"] for c in env.coeur.JefactureClient.call_args_list] \
-        == ["AT-RT1"]

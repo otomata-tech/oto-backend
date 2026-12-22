@@ -68,8 +68,8 @@ def test_creates_a_plain_org_when_none_at_all(monkeypatch):
 
 def test_le_nom_vient_du_domaine_pro_sinon_de_la_personne():
     assert personal._home_label("a@acme.io", "Alice") == "Acme"
-    assert personal._home_label("adresse.fictive@gmail.com", "Alice") == "Alice"
-    assert personal._home_label("jane.exemple-fictif@gmail.com", None) == "jane.exemple-fictif"
+    assert personal._home_label("a@gmail.com", "Alice") == "Alice"
+    assert personal._home_label("bob.martin@gmail.com", None) == "bob.martin"
     assert personal._home_label(None, None) == "Mon org"
 
 

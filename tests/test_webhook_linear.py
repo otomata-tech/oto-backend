@@ -183,7 +183,7 @@ def linear(monkeypatch):
     """Un agent `linear` ; `trigger_signe` rejoue la garde SQL (id ET préréglage)."""
     monkeypatch.setenv("OTO_MCP_MASTER_KEY", "4" * 64)
     vu = {"livraisons": [], "deja": None, "signe": []}
-    t = {"id": 5, "org_id": ORG, "sub": "jane-example", "procedure": "usine-a-connecteurs",
+    t = {"id": 5, "org_id": ORG, "sub": "alexis", "procedure": "usine-a-connecteurs",
          "tools": ["a"], "input": "traite le ticket", "enabled": True,
          "kind": "webhook", "payload_mode": "inline", "payload_fields": None,
          "max_per_hour": None, "fraicheur_s": None, "model": "claude-sonnet-5",
@@ -360,7 +360,7 @@ def test_la_ROUTE_rend_200_a_Linear_sur_les_octets_recus(linear):
 
 @pytest.fixture
 def pose(monkeypatch):
-    ligne = {"id": 5, "org_id": ORG, "sub": "jane-example", "kind": "webhook",
+    ligne = {"id": 5, "org_id": ORG, "sub": "alexis", "kind": "webhook",
              "procedure": "veille", "tools": ["a"], "enabled": True,
              "payload_mode": "ignore", "payload_fields": None, "model": "claude-sonnet-5",
              "hook_auth": "bearer", "signing_secret_set": False, "hook_sources": None}
@@ -383,7 +383,7 @@ def pose(monkeypatch):
 
 
 def _auth(**kw):
-    return asyncio.run(RT._hook_auth(ResolvedCtx(sub="jane-example", org_id=ORG),
+    return asyncio.run(RT._hook_auth(ResolvedCtx(sub="alexis", org_id=ORG),
                                      RT.HookAuthInput(trigger_id=5, **kw)))
 
 
@@ -415,6 +415,6 @@ def test_un_agent_linear_refuse_la_rotation_de_porteur(pose, monkeypatch):
                         lambda t, o: {"recues_24h": 0, "refusees_24h": 0,
                                       "derniere": None})
     with pytest.raises(AuthzDenied) as e:
-        asyncio.run(RT._triggers(ResolvedCtx(sub="jane-example", org_id=ORG),
+        asyncio.run(RT._triggers(ResolvedCtx(sub="alexis", org_id=ORG),
                                  RT.TriggerInput(op="rotate_secret", trigger_id=5)))
     assert e.value.code == "signature_mode"

@@ -99,6 +99,7 @@ def test_profile_company_is_cached(client):
     ("list", {}, "list_chats"),
     ("read", {"chat_id": "c1"}, "list_messages"),
     ("attendees", {"chat_id": "c1"}, "list_chat_attendees"),
+    ("contacts", {}, "list_attendees"),
 ])
 def test_chat_ops_route_to_the_right_client_method(client, op, kwargs, method):
     _tool("linkedin_unipile")(op=op, **kwargs)
@@ -122,27 +123,6 @@ def test_chat_send_refuses_without_a_destination(client):
     with pytest.raises(McpError, match="chat_id"):
         _tool("linkedin_unipile_act")(op="send", text="hello")
     client.send_message.assert_not_called()
-
-
-def test_contacts_is_refused_before_any_call_naming_what_works(client):
-    """LinkedIn n'a pas de carnet de contacts (Unipile : 501 à chaque appel) : l'op a quitté
-    la signature, et l'ancien appel refuse en nommant les gestes qui aboutissent."""
-    from fastmcp import FastMCP
-    from oto_mcp import error_taxonomy
-    from oto_mcp.tools import unipile as U
-
-    m = FastMCP("t")
-    U.register(m)
-    outil = asyncio.run(m.get_tool("linkedin_unipile"))
-    assert outil.parameters["properties"]["op"]["enum"] == ["list", "read", "attendees"]
-    with pytest.raises(Exception) as e:
-        asyncio.run(m.call_tool("linkedin_unipile", {"op": "contacts", "limit": 5}))
-    info = error_taxonomy.classify(e.value)
-    assert (info.code, info.retryable) == ("invalid_input", False)
-    for geste in ('linkedin_unipile_network(op="relations")', 'op="attendees"',
-                  "linkedin_unipile_search("):
-        assert geste in info.message
-    assert client.method_calls == []
 
 
 @pytest.mark.parametrize("limit", [0, 26, 50])

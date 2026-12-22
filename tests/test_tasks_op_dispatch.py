@@ -236,8 +236,8 @@ def test_account_selects_the_google_account(monkeypatch, client, tool, kwargs):
     seen = {}
     monkeypatch.setattr("oto_mcp.auth.google.credentials_for",
                         lambda sub, account=None, service=None: seen.update(sub=sub, account=account))
-    _call(tool, account="jane-example@example.com", **kwargs)
-    assert seen == {"sub": "sub-1", "account": "jane-example@example.com"}
+    _call(tool, account="alexis@otomata.tech", **kwargs)
+    assert seen == {"sub": "sub-1", "account": "alexis@otomata.tech"}
 
 
 def test_a_missing_google_account_is_an_actionable_error(monkeypatch, client):

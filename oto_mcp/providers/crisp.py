@@ -62,9 +62,3 @@ DESCRIPTION = (
     "details and custom data, and replies to a contact (confirmed apart). A "
     "website token and the website ID, set by a workspace owner."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "crisp_act": "text people_id nickname email phone address data",
-}

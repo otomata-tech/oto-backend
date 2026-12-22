@@ -53,7 +53,7 @@ def _fake_merge_locked(rows):
 
 @pytest.fixture()
 def banc(monkeypatch):
-    """Un tableau `viviers` peuplé d'UNE ligne (siren 000001735), schéma commutable.
+    """Un tableau `viviers` peuplé d'UNE ligne (siren 552081317), schéma commutable.
 
     Rend `(store, etat)` — `etat["schema"]` bascule le régime, `etat["creees"]` relève
     les insertions réellement parties en base : c'est ce compteur qui distingue « la
@@ -61,7 +61,7 @@ def banc(monkeypatch):
     """
     st = dsm.DatastorePg("u", acting_org=35)
     etat = {"schema": _OUVERT,
-            "lignes": {"r-existante": {"siren": "000001735", "raison_sociale": "ACME"}},
+            "lignes": {"r-existante": {"siren": "552081317", "raison_sociale": "ACME"}},
             "creees": []}
     monkeypatch.setattr(st, "_resolve", lambda ns, write=False: 7)
     monkeypatch.setattr(dsm.db, "get_datastore_by_id",
@@ -162,7 +162,7 @@ def test_la_fusion_par_cle_est_INCHANGEE_en_ferme(banc):
     fusionne, en ligne seule (pas seulement en lot)."""
     st, etat = banc
     etat["schema"] = _FERME
-    out = st.append_row("viviers", {"siren": "000001735", "raison_sociale": "ACME SA"})
+    out = st.append_row("viviers", {"siren": "552081317", "raison_sociale": "ACME SA"})
     assert out["_id"] == "r-existante"
     assert etat["lignes"]["r-existante"]["raison_sociale"] == "ACME SA"
     assert etat["creees"] == []
@@ -187,7 +187,7 @@ def test_le_lot_refuse_AUSSI_et_nomme_la_ligne(banc):
     st, etat = banc
     etat["schema"] = _FERME
     with pytest.raises(BusinessKeyRequired) as exc:
-        st._write_rows_to_ns(7, [{"siren": "000001735", "raison_sociale": "ACME SA"},
+        st._write_rows_to_ns(7, [{"siren": "552081317", "raison_sociale": "ACME SA"},
                                  {"raison_sociale": "sans clé"}], key="siren")
     msg = str(exc.value)
     assert "row 2/2" in msg and "1 row already written" in msg
@@ -266,7 +266,7 @@ def test_le_refus_est_une_ValueError():
 def test_527_cas_1_id_juste_et_siren_juste_met_a_jour_sans_bruit(banc):
     st, etat = banc
     etat["schema"] = _FERME
-    st.update_row("viviers", "r-existante", {"siren": "000001735", "raison_sociale": "ACME SA"})
+    st.update_row("viviers", "r-existante", {"siren": "552081317", "raison_sociale": "ACME SA"})
     assert etat["lignes"]["r-existante"]["raison_sociale"] == "ACME SA"
     assert not any("business key" in n for n in st.off_notices)
 
@@ -274,7 +274,7 @@ def test_527_cas_1_id_juste_et_siren_juste_met_a_jour_sans_bruit(banc):
 def test_527_cas_2_id_faux_est_refuse_ligne_introuvable(banc):
     st, etat = banc
     with pytest.raises(dsm.RowNotFound):
-        st.update_row("viviers", "r-inexistante", {"siren": "000001735"})
+        st.update_row("viviers", "r-inexistante", {"siren": "552081317"})
     assert etat["creees"] == []
 
 
@@ -285,10 +285,10 @@ def test_527_cas_4_ferme_un_siren_inexistant_est_refuse_et_rien_n_est_ecrit(banc
     with pytest.raises(ValueError) as exc:
         st.update_row("viviers", "r-existante", {"siren": "349763571"})
     msg = str(exc.value)
-    assert "000001735" in msg and "349763571" in msg, "l'ancienne ET la nouvelle valeur"
+    assert "552081317" in msg and "349763571" in msg, "l'ancienne ET la nouvelle valeur"
     assert "siren" in msg
     assert "new_rows" in msg, "la sortie passe par le schéma, pas par un « forcer »"
-    assert etat["lignes"]["r-existante"]["siren"] == "000001735", "rien n'est écrit"
+    assert etat["lignes"]["r-existante"]["siren"] == "552081317", "rien n'est écrit"
 
 
 def test_527_cas_4_ouvert_un_siren_inexistant_passe_mais_est_dit(banc):
@@ -300,7 +300,7 @@ def test_527_cas_4_ouvert_un_siren_inexistant_passe_mais_est_dit(banc):
     assert etat["lignes"]["r-existante"]["siren"] == "349763571"
     dits = [n for n in st.off_notices if "business key" in n]
     assert len(dits) == 1, st.off_notices
-    assert "000001735" in dits[0] and "349763571" in dits[0] and "r-existante" in dits[0]
+    assert "552081317" in dits[0] and "349763571" in dits[0] and "r-existante" in dits[0]
 
 
 def test_527_une_cle_qui_n_etait_pas_posee_n_est_pas_une_reecriture(banc):
@@ -320,7 +320,7 @@ def test_527_la_cle_annotee_est_jugee_sur_sa_valeur(banc):
     st, etat = banc
     etat["schema"] = _FERME
     st.update_row("viviers", "r-existante",
-                  {"siren": {"valeur": "000001735", "comment": "registre"}})
+                  {"siren": {"valeur": "552081317", "comment": "registre"}})
     assert not any("business key" in n for n in st.off_notices)
 
 
@@ -367,7 +367,7 @@ def test_151_le_lot_garde_les_details_en_nommant_la_ligne(banc):
     st, etat = banc
     etat["schema"] = _FERME_MOTIF
     with pytest.raises(BusinessKeyRequired) as exc:
-        st._write_rows_to_ns(7, [{"siren": "000001735"}, {"siren": "389256712"}],
+        st._write_rows_to_ns(7, [{"siren": "552081317"}, {"siren": "389256712"}],
                              key="siren")
     assert "row 2/2" in str(exc.value)
     assert exc.value.details["cle_portee"] is True

@@ -25,7 +25,6 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from oto_mcp.fod import fr as fod_fr
-from oto_mcp.mcp_errors import McpError
 
 AuthFn = Callable[..., Awaitable[tuple]]
 
@@ -98,8 +97,6 @@ def make_routes(
         ref = request.path_params["id_or_numero"]
         try:
             row = await _fod(fod_fr.get_acco, ref, timeout=_FOD_TIMEOUT_FICHE_S)
-        except McpError as e:
-            return json_error(request, 400, "invalid_id", e.error.message)
         except asyncio.TimeoutError:
             return json_error(request, 504, f"fod_timeout: no response within {_FOD_TIMEOUT_FICHE_S}s")
         if not row:

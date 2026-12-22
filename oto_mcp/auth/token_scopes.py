@@ -107,12 +107,6 @@ ISSUE = "issue"
 # lit en base, par l'appelant (`inclus(…, orgs_des=…)`) ; ce module reste pur.
 #
 #     {"issue": {"orgs": {"2": "write"}}}
-#
-# Hors d'un plafond, le même mot est la portée de LECTURE D'UNE ORG : une seule org, en
-# `read`, et aucune autre famille à côté. Elle n'ouvre que les lectures de
-# `auth/lecture_d_org.py`, sur ce que l'org et ses équipes possèdent.
-#
-#     {"orgs": {"2": "read"}}
 ORGS = "orgs"
 
 # Ce qu'ouvre `issue` : SES jetons — émettre, lister ses enfants, révoquer un enfant.
@@ -258,15 +252,12 @@ def parse(raw: object) -> Optional[dict]:
     `None`/absent ⇒ jeton non porté (pleins pouvoirs du sub, comportement
     historique). Sinon `{"namespaces": {nom: "read"|"write"}}` et/ou
     `{"projects": {id: "read"}}`, au moins une entrée — une portée vide serait un
-    jeton inerte, presque sûrement une erreur de saisie. Ou `{"orgs": {id: "read"}}`,
-    seule : la lecture d'une org entière (`auth/lecture_d_org`).
+    jeton inerte, presque sûrement une erreur de saisie.
     """
     if raw is None:
         return None
     if not isinstance(raw, dict):
         raise ScopeError("scopes doit être un objet {\"namespaces\": {…}, \"projects\": {…}}")
-    if ORGS in raw:
-        return {ORGS: _parse_org_lue(raw)}
     unknown = set(raw) - {NAMESPACES, PROJECTS, RUNNER, ISSUE}
     if unknown:
         raise ScopeError(f"clé(s) de portée inconnue(s) : {sorted(unknown)}")
@@ -292,27 +283,9 @@ def parse(raw: object) -> Optional[dict]:
     return out
 
 
-def _parse_org_lue(raw: dict) -> dict[str, str]:
-    """La portée de lecture d'une org : exclusive, une seule org, `read` seulement."""
-    if set(raw) != {ORGS}:
-        raise ScopeError("scopes.orgs se demande seul, sans autre famille de portée")
-    orgs = _parse_orgs(raw[ORGS], "scopes.orgs")
-    if len(orgs) != 1:
-        raise ScopeError("scopes.orgs nomme UNE organisation")
-    if set(orgs.values()) != {READ}:
-        raise ScopeError("scopes.orgs n'ouvre que la lecture (`read`)")
-    return orgs
-
-
-def org_lue(scopes: Optional[dict]) -> Optional[int]:
-    """L'org d'une portée de lecture d'org, None pour toute autre portée."""
-    orgs = (scopes or {}).get(ORGS)
-    return int(next(iter(orgs))) if orgs else None
-
-
-def _parse_orgs(brut: object, ou: str = "scopes.issue.orgs") -> dict[str, str]:
+def _parse_orgs(brut: object) -> dict[str, str]:
     if not isinstance(brut, dict) or not brut:
-        raise ScopeError(f"{ou} doit être un objet non vide {{id: read|write}}")
+        raise ScopeError("scopes.issue.orgs doit être un objet non vide {id: read|write}")
     out: dict[str, str] = {}
     for oid, perm in brut.items():
         try:
@@ -397,9 +370,6 @@ def authorize(scopes: Optional[dict], method: str, path: str) -> bool:
         return True
     method = (method or "").upper()
     path = path.rstrip("/") or "/"
-    if scopes.get(ORGS):
-        from . import lecture_d_org
-        return lecture_d_org.ouvre(method, path)
     if (method, path) == _FILTERED:
         return True                       # lecture filtrée par le handler
     if scopes.get(RUNNER) is True:
@@ -519,9 +489,6 @@ def filter_datastores(rows: list) -> list:
     scopes = current()
     if scopes is None:
         return rows
-    if scopes.get(ORGS):                  # déjà bornée à l'org par `ownership`
-        return [{**r, "permission": READ, "can_write": False, "can_govern": False}
-                for r in rows]
     grants = (scopes or {}).get(NAMESPACES) or {}
     out = []
     for r in rows:

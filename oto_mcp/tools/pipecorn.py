@@ -75,7 +75,7 @@ from typing import Literal, Optional
 from fastmcp import FastMCP
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import access, output_projection, session_org, travaux_lances
+from .. import access, output_projection, session_org
 from ..access import credits as budget
 from ..access import credits_releve
 from ..connectors import verify as connector_verify
@@ -442,8 +442,6 @@ def register(mcp: FastMCP) -> None:
                 phone_type=phone_type, phone_country_codes=phone_country_codes),
                 rc.is_platform)
             budget.reponses([submitted])
-            travaux_lances.noter("pipecorn_enrichment", submitted.get("enrichment_id")
-                                 if isinstance(submitted, dict) else None)
             # Nothing is spent until the lookup finishes: a TRACED zero, not an absence.
             if rc.is_platform:
                 session_org.note_call_trace(quantity=0, units=1)

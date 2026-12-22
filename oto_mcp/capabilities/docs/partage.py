@@ -39,8 +39,8 @@ from . import common, view
 DESCRIPTION = (
     "resource_type=\"doc\" shares ONE PAGE ALONE (resource_id = its oto_doc id), "
     "read-only: role `viewer` (the default — editor/manager are refused with "
-    "`doc_viewer_only`), audience person/team/org only (a page is not published this "
-    "way). The recipient reads it with oto_doc op=get and finds it with oto_doc "
+    "`doc_viewer_only`), audience person/team/org only (public/secret do not apply to a "
+    "page). The recipient reads it with oto_doc op=get and finds it with oto_doc "
     "op=shared_with_me — never its project, sibling pages, sub-pages, revisions or "
     "backlinks. Sharing a page takes the right to govern its project; op=unshare closes "
     "it at once; op=list lists the pages you shared one by one; a page is never "

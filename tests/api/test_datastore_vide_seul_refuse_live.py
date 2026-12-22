@@ -112,7 +112,7 @@ def fiche(live):
     ns = str(ns_id)
     make_store(SUB).set_schema(ns, SCHEMA)
     row = make_store(SUB).append_row(
-        ns, {"siren": "000001677", "contacts": ["a@exemple.invalid"], "statut": "nouveau"})
+        ns, {"siren": "552032534", "contacts": ["a@exemple.invalid"], "statut": "nouveau"})
     return ns, ns_id, row["_id"]
 
 
@@ -267,7 +267,7 @@ def test_un_vide_sur_une_colonne_DEJA_vide_passe_et_ne_dit_rien(client, live):
     ns_id = db.create_datastore("user", SUB, ns)
     ns = str(ns_id)
     make_store(SUB).set_schema(ns, SCHEMA)
-    rid = make_store(SUB).append_row(ns, {"siren": "000001677"})["_id"]
+    rid = make_store(SUB).append_row(ns, {"siren": "552032534"})["_id"]
     r = client.patch(f"/api/datastores/{ns}/rows/{rid}", headers=_h(),
                      json={"contacts": []})
     assert r.status_code == 200, r.text
@@ -289,7 +289,7 @@ def test_un_LOT_qui_porte_la_cle_metier_ne_casse_pas_et_la_liste_vide_remplace(l
     store = make_store(SUB)
     store.set_schema(ns, {"key": "siren", "fields": [{"key": "siren", "type": "text"},
                                                      {"key": "contacts"}]})
-    store.write_rows(ns, [{"siren": "000001677", "contacts": ["a@exemple.invalid"]}])
-    out = store.write_rows(ns, [{"siren": "000001677", "contacts": []}], key="siren")
+    store.write_rows(ns, [{"siren": "552032534", "contacts": ["a@exemple.invalid"]}])
+    out = store.write_rows(ns, [{"siren": "552032534", "contacts": []}], key="siren")
     assert out["updated"] == 1, out
     assert _blob(ns_id, out["ids"][0])["contacts"] == []

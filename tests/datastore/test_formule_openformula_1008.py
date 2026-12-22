@@ -157,9 +157,9 @@ def test_plage_parse_et_champs_references():
 
 def test_counta_compte_les_telephones_non_vides_sur_plusieurs_contacts():
     row = {"entreprise_telephone": "", "contacts": [
-        {"telephone": "0639980000", "nom": "A"},
+        {"telephone": "0600000000", "nom": "A"},
         {"telephone": "", "nom": "B"},
-        {"telephone": "0639980000", "nom": "C"},
+        {"telephone": "0700000000", "nom": "C"},
     ]}
     v, p = F.evaluer_avec_provenance(F.parse(HAS_TEL), row)
     assert v is True
@@ -174,7 +174,7 @@ def test_counta_zero_sur_contacts_vide_ou_sans_telephone():
 
 
 def test_colonne_plate_gagne_sans_regarder_les_contacts():
-    row = {"entreprise_telephone": "0639980000", "contacts": []}
+    row = {"entreprise_telephone": "0600000000", "contacts": []}
     v, p = F.evaluer_avec_provenance(F.parse(HAS_TEL), row)
     assert v is True
     assert "valeur(s) trouvée(s)" not in p  # la branche gagnante ne teste pas COUNTA
@@ -186,7 +186,7 @@ def test_recalcul_declenche_par_une_ecriture_qui_ne_touche_que_contacts():
     recalcule déjà `has_telephone` correctement, sans câblage supplémentaire."""
     schema = {"fields": CHAMPS_HAS_TEL + [
         {"key": "has_telephone", "type": "formula", "formula": HAS_TEL}]}
-    merged = {"entreprise_telephone": "", "contacts": [{"telephone": "0639980000"}]}
+    merged = {"entreprise_telephone": "", "contacts": [{"telephone": "0600000000"}]}
     mixin = ControlesMixin()
     mixin._appliquer_formules(schema, merged)
     assert merged["has_telephone"][dsv2.VALUE_LAYER] is True
@@ -553,14 +553,14 @@ def test_counta_ignore_une_cellule_qui_n_a_que_des_couches():
 
 
 def test_counta_compte_une_valeur_reelle_en_cellule_a_couches():
-    v, p = _has_tel([{"telephone": {"valeur": "0639980000", "comment": "source"}}])
+    v, p = _has_tel([{"telephone": {"valeur": "0600000000", "comment": "source"}}])
     assert v is True
     assert "1 valeur(s) trouvée(s)" in p
 
 
 def test_counta_melange_vide_assume_et_valeur_reelle():
     contacts = [{"telephone": dict(_VIDE_ASSUME)},
-                {"telephone": "0639980000"},
+                {"telephone": "0600000000"},
                 {"telephone": dict(_VIDE_ASSUME)}]
     v, _ = _has_tel(contacts)
     assert v is True
@@ -568,7 +568,7 @@ def test_counta_melange_vide_assume_et_valeur_reelle():
 
 def test_la_provenance_ne_compte_que_les_valeurs_reelles():
     contacts = [{"telephone": dict(_VIDE_ASSUME)},
-                {"telephone": "0639980000"},
+                {"telephone": "0600000000"},
                 {"telephone": {"valeur": "", "comment": "source"}}]
     _, p = _has_tel(contacts)
     assert "1 valeur(s) trouvée(s)" in p, p
@@ -591,8 +591,8 @@ def test_counta_ignore_les_conteneurs_vides():
 def test_counta_les_cas_deja_corrects_le_restent():
     for contacts in ([], [{"nom": "A"}], [{"telephone": ""}], [{"telephone": None}]):
         assert _has_tel(contacts)[0] is False, contacts
-    assert _has_tel([{"telephone": "0639980000"}])[0] is True
-    assert _has_tel([{"telephone": ""}, {"telephone": "0639980000"}])[0] is True
+    assert _has_tel([{"telephone": "0600000000"}])[0] is True
+    assert _has_tel([{"telephone": ""}, {"telephone": "0700000000"}])[0] is True
 
 
 def test_le_scalaire_en_vide_assume_reste_vide():
@@ -618,7 +618,7 @@ def test_counta_de_bout_en_bout_sur_ce_que_le_store_range(live):
         "nu": ({"telephone": "@empty"}, False),
         "couches": ({"telephone": {"valeur": "@empty", "comment": "rien trouvé"}}, False),
         "couches_vide": ({"telephone": {"valeur": "", "comment": "source"}}, False),
-        "reel": ({"telephone": {"valeur": "0639980000", "comment": "source"}}, True),
+        "reel": ({"telephone": {"valeur": "0600000000", "comment": "source"}}, True),
     }
     for nom, (element, attendu) in cas.items():
         r = st.append_row(ns, {"entreprise_telephone": "", "contacts": [element]})

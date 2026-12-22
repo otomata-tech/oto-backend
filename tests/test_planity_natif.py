@@ -241,7 +241,7 @@ def test_referentiel_un_salon_est_rendu_avec_ses_compteurs(coeur):
         _salon(employees=[_employe(), _employe("emp-2", "Camille")])]
     out = asyncio.run(_outil(coeur, "planity_list_salons")())
     assert out == [{"id": "biz-un", "name": "Salon Exemple", "slug": "salon-exemple",
-                    "phone": "0199000000", "opening_hours": "10:00-19:00",
+                    "phone": "0100000000", "opening_hours": "10:00-19:00",
                     "employee_count": 2, "calendar_count": 1}]
 
 

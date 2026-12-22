@@ -7,8 +7,7 @@ RETIRÉ le 15/09/2026 (oto-backend#560 : 7 caractères, ~34 bits, brute-forçabl
 le token long est désormais l'UNIQUE façon d'entrer.
 
 create/list/revoke gatés `ORG_ADMIN_OF` (platform-admin par escalade) ; accept en
-`SUB_ONLY` (modèle bearer : le token suffit, cf. `org_store.accept_invitation`, sauf au
-rang d'admin : le compte doit avoir l'adresse invitée, vérifiée) ;
+`SUB_ONLY` (modèle bearer : le token suffit, cf. `org_store.accept_invitation`) ;
 claim en `SUB_ONLY` sans token — l'adresse VÉRIFIÉE du compte désigne l'invitation,
 pour l'invité déjà inscrit qui ouvre un lien vers l'org plutôt que le mail.
 
@@ -100,9 +99,9 @@ class InvitationEmitted(BaseModel):
     `ok: true` peut mentir. Traiter `emailed: false` comme « à partager soi-même ».
 
     ⚠️ `invite_url` est le lien **NU** (`/invitation/<token>`) : le token qu'il porte
-    EST le secret porteur — le détenir suffit à rejoindre l'org comme membre (seule une
-    invitation au rang d'admin vérifie que l'accepteur est bien `email`). À traiter comme
-    un jeton, pas comme un identifiant. Le magic-link Logto, quand il est minté, ne part que dans
+    EST le secret porteur — le détenir suffit à rejoindre l'org (il n'y a pas de
+    vérification que l'accepteur est bien `email`). À traiter comme un jeton, pas
+    comme un identifiant. Le magic-link Logto, quand il est minté, ne part que dans
     le MAIL — le partager depuis cette réponse ne transporte donc jamais la
     connexion sans saisie. Et une org rattachée à un front tiers n'en obtient aucun
     (l'OTT serait inerte sur son émetteur).
@@ -192,8 +191,7 @@ class InvitationDeclined(BaseModel):
 
 class InvitationAccepted(BaseModel):
     """Invitation consommée (modèle bearer : le token SUFFIT, l'identité de
-    l'accepteur n'est pas confrontée à l'email invité ; sauf au rang d'admin, d'org ou
-    d'équipe, qui demande l'adresse invitée, vérifiée).
+    l'accepteur n'est pas confrontée à l'email invité).
 
     ⚠️ **`org_id: null` avec `ok: true` est un succès qui ne rejoint rien** : c'est une
     invitation de PLATEFORME (attribution d'onboarding), consommée sans adhésion. Un
@@ -222,13 +220,6 @@ class InvitationAccepted(BaseModel):
     # membre, sinon son org active (un objet partagé à une personne se lit par son
     # numéro, d'où qu'elle soit). Null quand aucune n'est connue.
     resource_org_id: Optional[int] = None
-    # Partage d'app qui REPREND un partage échu de ce compte (22/12/2026) : `reopened`,
-    # le rôle d'app qu'il garde (null = celui par défaut) et les tableaux de l'app où un
-    # périmètre borne ses lignes (null = aucun : pas de périmètre, ou il modifie l'app).
-    # Absents de toute autre acceptation, et de la répétition d'une acceptation déjà faite.
-    reopened: Optional[Literal[True]] = None
-    app_role: Optional[str] = None
-    scoped_tables: Optional[list[str]] = None
 
 
 # --- Inputs -----------------------------------------------------------------
@@ -284,17 +275,10 @@ def emit_invitation(ctx: ResolvedCtx, *, org_id: int | None, email: str | None,
 
     Une invitation qui donne le rang d'ADMIN (d'org ou d'équipe) demande une session,
     jamais un jeton (`_session_exigee`) — les trois niveaux passent ici,
-    les deux faces aussi. Inviter un simple membre reste ouvert au jeton. Elle se fait
-    toujours à une adresse : seul le compte qui l'a peut l'accepter
-    (`_garde_rang_d_admin`)."""
-    admin = role == "org_admin" or group_role == "group_admin"
-    if admin:
+    les deux faces aussi. Inviter un simple membre reste ouvert au jeton."""
+    if role == "org_admin" or group_role == "group_admin":
         exiger_session("Inviter quelqu'un comme admin")
     email_addr = _norm_email(email, required=send_email)
-    if admin and not email_addr:
-        raise AuthzDenied(400, "invalid_email",
-                          "Une invitation à un rôle d'administrateur se fait à une adresse : "
-                          "seul le compte qui l'a peut l'accepter. Indique son email.")
     front_base, brand = org_store.org_front(org_id)
     _, token = org_store.create_invitation(
         org_id, email_addr, role, invited_by=ctx.sub, source=source,
@@ -367,8 +351,7 @@ def _invite_revoke(ctx: ResolvedCtx, inp: InviteRevokeInput) -> dict:
 
 
 def _invite_accept(ctx: ResolvedCtx, inp: InviteAcceptInput) -> dict:
-    """Accepte une invitation d'org par token mail. Modèle bearer : le secret suffit,
-    sauf au rang d'admin (`_garde_rang_d_admin`).
+    """Accepte une invitation d'org par token mail. Modèle bearer : le secret suffit.
 
     `active_org` est **lu après l'écriture**, jamais recopié de l'invitation : depuis
     oto#161 accepter ne déplace plus une maison réelle établie, et annoncer l'org
@@ -378,9 +361,8 @@ def _invite_accept(ctx: ResolvedCtx, inp: InviteAcceptInput) -> dict:
         raise AuthzDenied(400, "missing_token", "Aucun token d'invitation fourni.")
     _garde_org_suspendue(inp.token)
     _garde_invitation_plateforme(inp.token)
-    _garde_rang_d_admin(ctx, inp.token)
     _garde_partage_d_app(ctx, inp.token)
-    _garde_partage_d_app_retenu(ctx, inp.token)
+    _garde_partage_d_app_retenu(inp.token)
     res = org_store.accept_invitation(inp.token, ctx.sub)
     if not res:
         raise AuthzDenied(410, "invalid_or_expired", "Invitation invalide, expirée ou déjà utilisée.")
@@ -407,59 +389,6 @@ def _garde_invitation_plateforme(token: str) -> None:
         raise AuthzDenied(403, "platform_invite_not_allowed",
                           "Cette invitation rattache à une org sans avoir été émise par "
                           "le super admin : elle ne peut pas être acceptée.")
-
-
-def donne_le_rang_d_admin(inv: dict) -> bool:
-    """L'invitation donne-t-elle le rang d'admin, d'org ou d'équipe ? Même définition
-    qu'à l'émission (`emit_invitation`)."""
-    return ((inv.get("org_id") is not None and inv.get("org_role") == "org_admin")
-            or (inv.get("group_id") is not None and inv.get("group_role") == "group_admin"))
-
-
-def _garde_rang_d_admin(ctx: ResolvedCtx, token: str) -> None:
-    """Une invitation au rang d'admin ne s'accepte que par un compte dont l'adresse
-    VÉRIFIÉE est l'adresse invitée. Sans adresse, elle ne s'accepte pas : l'émetteur la
-    refait. Une invitation déjà consommée ou inconnue passe : c'est l'acceptation qui la
-    juge (idempotence, 410)."""
-    inv = org_store.get_invitation_by_token(token)
-    if not inv or not donne_le_rang_d_admin(inv):
-        return
-    if not (inv.get("email") or "").strip():
-        raise AuthzDenied(
-            403, "not_the_invitee",
-            "Cette invitation donne un rôle d'administrateur sans être adressée à "
-            "personne : demande à l'émetteur de t'en envoyer une à l'adresse de ton compte.")
-    adresse = _adresse_verifiee_pour(ctx.sub, inv["org_id"])
-    if not adresse:
-        raise AuthzDenied(
-            403, "email_not_verified",
-            "Cette invitation donne un rôle d'administrateur : elle s'accepte avec "
-            "l'adresse invitée, et celle de ton compte n'a pas pu être vérifiée. Vérifie-la "
-            "puis reconnecte-toi, et rouvre le lien.")
-    if not _same_address(inv["email"], adresse):
-        raise AuthzDenied(
-            403, "not_the_invitee",
-            "Cette invitation donne un rôle d'administrateur et elle est adressée à une "
-            "autre adresse que celle de ton compte : connecte-toi avec l'adresse invitée, "
-            "ou demande à l'émetteur d'inviter la tienne.")
-
-
-def _adresse_verifiee_pour(sub: str, org_id: int | None) -> str | None:
-    """L'adresse vérifiée du compte, pour rejoindre `org_id` ou un objet qui y vit : celle que garantit notre
-    annuaire (`_adresse_verifiee`). Quand il ne répond pas, ou que le compte relève de
-    l'annuaire du tenant de cette org, celle que le jeton de CETTE requête dit vérifiée
-    (`email_verified`). L'annuaire d'un autre tenant ne garantit rien ici."""
-    from ...api.base import email_verifie_de
-    try:
-        return annuaire.logto_user_primary_email(sub, strict=True)
-    except annuaire.AnnuaireIndisponible:
-        pass
-    except tenancy.ForeignTenantDirectory:
-        if org_id is None or tenancy.current().tenant_of(sub) != db.org_tenant_slug(org_id):
-            return None
-    if email_verifie_de(sub) is not True:
-        return None
-    return (db.get_user(sub) or {}).get("email")
 
 
 def _invite_claim(ctx: ResolvedCtx, inp: InviteClaimInput) -> dict:
@@ -521,8 +450,6 @@ def _accepted(ctx: ResolvedCtx, res: dict) -> dict:
                 "resource_org_id": _org_ou_l_ouvrir(ctx.sub, res["resource_type"],
                                                     res.get("resource_id")),
                 "name": res.get("resource_name"),
-                **{k: res[k] for k in ("reopened", "app_role", "scoped_tables")
-                   if k in res},
                 "active_org": org_store.get_active_org(ctx.sub)}
     org = org_store.get_org(res["org_id"]) if res.get("org_id") else None
     if res.get("org_id"):
@@ -546,21 +473,14 @@ _PARTAGES_LIES_A_L_ADRESSE = frozenset({"app"})
 
 
 def _garde_partage_d_app(ctx: ResolvedCtx, token: str) -> None:
-    """Refuse d'accepter le partage en attente d'une APP depuis un compte dont l'adresse
-    VÉRIFIÉE n'est pas l'adresse invitée (`_adresse_verifiee_pour`, jugée sur l'org où
-    vit l'app). Une invitation déjà consommée ou inconnue passe : c'est l'acceptation qui
-    la juge (idempotence, 410)."""
+    """Refuse d'accepter le partage en attente d'une APP depuis un compte qui n'a pas
+    l'adresse invitée (l'adresse du compte, `users.email`, celle que l'annuaire a
+    vérifiée à l'inscription). Une invitation déjà consommée ou inconnue passe : c'est
+    l'acceptation qui la juge (idempotence, 410)."""
     inv = org_store.get_invitation_by_token(token)
     if not inv or inv.get("resource_kind") not in _PARTAGES_LIES_A_L_ADRESSE:
         return
-    adresse = _adresse_verifiee_pour(
-        ctx.sub, _org_de_la_ressource(inv["resource_kind"], inv.get("resource_id")))
-    if not adresse:
-        raise AuthzDenied(
-            403, "email_not_verified",
-            "Ce partage d'app s'accepte avec l'adresse invitée, et celle de ton compte "
-            "n'a pas pu être vérifiée. Vérifie-la puis reconnecte-toi, et rouvre le lien.")
-    if not _same_address(inv.get("email"), adresse):
+    if not _same_address(inv.get("email"), (db.get_user(ctx.sub) or {}).get("email")):
         raise AuthzDenied(
             403, "not_the_invitee",
             "Ce partage d'app est adressé à une autre adresse que celle de ton compte : "
@@ -568,17 +488,16 @@ def _garde_partage_d_app(ctx: ResolvedCtx, token: str) -> None:
             "l'app avec la tienne.")
 
 
-def _garde_partage_d_app_retenu(ctx: ResolvedCtx, token: str) -> None:
+def _garde_partage_d_app_retenu(token: str) -> None:
     """Le partage en attente d'une app que l'instance retient (`partage_en_attente.
-    retenu`, standard de sécurité exigé et app hors standard, avec le périmètre que ce
-    compte reprendrait) : il reste en attente, et
+    retenu`, standard de sécurité exigé et app hors standard) : il reste en attente, et
     l'invité l'apprend par un code à lui, sans détail sur l'app — pas par le 410 d'une
     invitation morte. Il s'honorera une fois l'app corrigée. Seule une invitation EN
     ATTENTE se juge (`get_invitation_by_token` ne rend qu'elle) : consommée, échue ou
     retirée, elle garde le 410 de l'acceptation."""
     from ... import partage_en_attente
     inv = org_store.get_invitation_by_token(token)
-    if inv and inv.get("resource_kind") and partage_en_attente.retenu(inv, ctx.sub):
+    if inv and inv.get("resource_kind") and partage_en_attente.retenu(inv):
         raise AuthzDenied(409, "app_pending_security_fix",
                           "Ce partage d'app n'est pas encore disponible : réessaie plus tard.")
 
@@ -688,26 +607,17 @@ CAPABILITIES += [
         description=("Accept an invitation by its mail token. An org/team invitation "
                      "joins the org; a pending SHARE of one resource (`resource_type` "
                      "in the answer) gives access to that resource only, and joins "
-                     "nothing. An invitation to an ADMIN role (org or team) is accepted "
-                     "only by the account whose verified email it was sent to. "
-                     "A pending share of an APP is accepted only by the "
-                     "account whose verified email it was sent to; if that account's earlier "
-                     "share of the app had expired, it is reopened (`reopened: true`) "
-                     "with the `app_role` and row scope it had (`scoped_tables`: the "
-                     "tables where only part of the rows is theirs)."),
+                     "nothing. A pending share of an APP is accepted only by the "
+                     "account whose address it was sent to."),
         rest=RestBinding("POST", "/api/me/invitations/accept"),
         errors=(DeclaredError(403, "org_suspended",
                               "l'org de l'invitation est suspendue : on ne la rejoint pas"),
                 DeclaredError(403, "platform_invite_not_allowed",
                               "invitation plateforme qui porte une org sans avoir été "
                               "émise par le super admin"),
-                DeclaredError(403, "email_not_verified",
-                              "invitation au rang d'admin, ou partage en attente d'une "
-                              "app : l'adresse du compte n'est pas vérifiée"),
                 DeclaredError(403, "not_the_invitee",
-                              "invitation au rang d'admin, ou partage en attente d'une "
-                              "app, accepté depuis un compte dont l'adresse n'est pas "
-                              "l'adresse invitée (ou invitation d'admin sans adresse)"),
+                              "partage en attente d'une app accepté depuis un compte "
+                              "dont l'adresse n'est pas l'adresse invitée"),
                 DeclaredError(409, "app_pending_security_fix",
                               "partage en attente d'une app que l'instance retient : il "
                               "reste en attente et s'honorera plus tard"),),

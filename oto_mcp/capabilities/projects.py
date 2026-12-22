@@ -308,10 +308,7 @@ def _visible_to(row: dict, partages: Optional[list[str]] = None,
     # La publication PRIME sur la propriété : dite en tête, avant tout le reste.
     pub = str(row.get("mcp_access") or "off")
     prefix = ""
-    if _publication.en_pause(pub):
-        prefix = ("publication par lien secret en pause : ce lien n'est plus servi. "
-                  "Au-delà de ça : ")
-    elif pub == "anonymous":
+    if pub == "anonymous":
         prefix = ("⚠️ N'IMPORTE QUI sur le web — ce projet est publié sans login et "
                   "listé dans l'annuaire public. Au-delà de ça : ")
     elif pub == "secret":
@@ -398,20 +395,10 @@ def _partages_vivants(project_id) -> list[str]:
             if not g.get("expired")]
 
 
-def _detail_d_activite(action: str, detail: Optional[str]) -> Optional[str]:
-    """Le détail d'un événement tel qu'il se sert : `project.publish_mcp` porte
-    `<mode>:<nom>`, et le nom d'un mode en pause ne se sert pas (`_view`)."""
-    mode = (detail or "").partition(":")[0]
-    return mode if action == "project.publish_mcp" and _publication.en_pause(mode) else detail
-
-
 def _view(row: dict, sub: Optional[str] = None, nb_partages: Optional[int] = None) -> dict:
     """`nb_partages` : le nombre de partages vivants, quand une LISTE l'a lu en une
     requête (`db.project_grant_counts`) — sinon le projet lit ses bénéficiaires, nommés."""
     partages = None if nb_partages is not None else _partages_vivants(row["id"])
-    if (row.get("mcp_access") or "off") == "off" or _publication.en_pause(row["mcp_access"]):
-        # Ce qui n'est pas servi ne s'annonce pas : ni nom, ni adresse.
-        row = {**row, "mcp_slug": None}
     return {
         "id": row["id"], "name": row["name"], "icon": row.get("icon"),
         "folder": row.get("folder"), "position": row.get("position"),
@@ -736,7 +723,7 @@ def unpublish_project_mcp(sub: str, project_id: int) -> dict:
     return _view(db.get_project_by_id(project_id), sub)
 
 
-def publish_project_mcp(ctx: ResolvedCtx, row: dict, *, access_mode: str,
+def publish_project_mcp(sub: str, row: dict, *, access_mode: str,
                         mcp_slug: Optional[str], mcp_tools: Optional[list[str]],
                         expose_datastore: Optional[bool] = None,
                         expose_datastore_write: Optional[bool] = None,
@@ -745,33 +732,24 @@ def publish_project_mcp(ctx: ResolvedCtx, row: dict, *, access_mode: str,
     """Cœur de la publication MCP d'un projet (ADR 0032) — partagé par la capacité
     `oto_project` et par le « Partager » unifié (`oto_resource` audience public/secret,
     ADR 0048 B3). Le caller a déjà gaté `can_govern` ; s'y ajoute ICI, pour tous les
-    chemins, la session d'une personne pour un mode servi sans compte
-    (`_publication.reserver_a_une_personne`, sur `ctx`), l'appartenance au propriétaire
-    (#1176, `_publication.exiger_appartenance`) : un gérant extérieur ne publie pas ; et un mode
-    en pause ne se publie par aucun chemin (`_publication.refuser_mode_en_pause`). Lève
-    `AuthzDenied` sur un projet archivé et sur entrée invalide (tools vide en public/org,
-    slug manquant, slug pris)."""
-    sub, project_id = ctx.sub, int(row["id"])
-    _publication.refuser_mode_en_pause(access_mode)
-    if access_mode != "org":
-        _publication.reserver_a_une_personne(
-            ctx, "this project and the tables linked to it"
-            if access_mode == "secret" and expose_datastore is not False else "this project",
-            "Publishing is done from the dashboard, on the project's page.")
+    chemins et tous les modes d'accès, l'appartenance au propriétaire (#1176,
+    `_publication.exiger_appartenance`) : un gérant extérieur ne publie pas. Lève
+    `AuthzDenied` sur entrée invalide (tools vide en public/org, slug manquant, slug pris)."""
+    project_id = int(row["id"])
     _publication.exiger_appartenance(sub, project_id)
-    _publication.exiger_publiable(row)
     tools = [t for t in (mcp_tools or []) if t and t.strip()]
     # Un endpoint `anonymous`/`org` EST un preset d'outils figé → liste requise. Un lien
     # `secret` (UI navigable lecture seule) peut tout exposer → liste vide autorisée (le
     # front applique déjà la même règle avant l'appel).
     _require(bool(tools) or access_mode == "secret", "missing_tools",
-             "`mcp_tools` (liste non vide) requis pour un endpoint public ou org.", 400)
+             "`mcp_tools` (liste non vide) requis pour un endpoint public ou org — "
+             "seul un lien « secret » peut tout exposer en lecture seule.", 400)
     # Datastore exposé (LECTURE) : DÉFAUT au partage `secret` (#193), refermable ;
     # réservé à `secret`. L'ÉCRITURE est un opt-in additionnel séparé.
     expose_ds = ((access_mode == "secret") if expose_datastore is None
                  else bool(expose_datastore))
     _require(not (expose_ds and access_mode != "secret"), "datastore_secret_only",
-             "mcp_expose_datastore ne s'applique pas à ce mode (un endpoint "
+             "mcp_expose_datastore est réservé à l'accès `secret` (un endpoint "
              "`anonymous` est public, un endpoint `org` résout déjà data_* via le "
              "membre authentifié).", 400)
     expose_ds_write = bool(expose_datastore_write) and expose_ds
@@ -780,14 +758,14 @@ def publish_project_mcp(ctx: ResolvedCtx, row: dict, *, access_mode: str,
     # le livrable qu'on partage, les pages sont de la doc interne.
     expose_docs_eff = bool(expose_docs) and access_mode == "secret"
     _require(not (expose_docs and access_mode != "secret"), "docs_secret_only",
-             "mcp_expose_docs ne s'applique pas à ce mode (un endpoint "
+             "mcp_expose_docs est réservé à l'accès `secret` (un endpoint "
              "`anonymous` est public ; un endpoint `org` résout oto_doc via le "
              "membre authentifié).", 400)
-    # Slug effectif : `secret` → non devinable et NEUF à chaque publication (jamais celui
-    # que la ligne porte) ; anonymous/org → slug saisi requis, qu'un nom du mode `secret`
-    # ne peut pas être (`db.set_project_mcp_publication`).
+    # Slug effectif : `secret` → non devinable (réutilise l'existant pour ne pas casser
+    # l'URL déjà distribuée) ; anonymous/org → slug saisi requis.
     if access_mode == "secret":
-        slug = _gen_secret_slug(mcp_slug)
+        slug = (row.get("mcp_slug") if row.get("mcp_access") == "secret" and row.get("mcp_slug")
+                else _gen_secret_slug(mcp_slug))
     else:
         _require(bool(mcp_slug), "missing_slug", "`mcp_slug` requis.", 400)
         slug = mcp_slug
@@ -1086,8 +1064,7 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
         # → l'Historique dashboard affiche « par X » réel (refonte UX, ADR 0032).
         rows = db.list_project_activity(int(inp.project_id))
         activity = [{
-            "sub": r.get("sub"), "action": r["action"],
-            "detail": _detail_d_activite(r["action"], r.get("detail")),
+            "sub": r.get("sub"), "action": r["action"], "detail": r.get("detail"),
             "created_at": r.get("created_at"),
             "actor": ({"name": r.get("actor_name"), "email": r.get("actor_email")}
                       if r.get("actor_name") or r.get("actor_email") else None),
@@ -1575,11 +1552,19 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
         # ⚠️ Le défaut était `anonymous` : publier sans rien préciser ouvrait le projet
         # au web ET le listait dans l'annuaire public. Un mode d'accès se choisit.
         _require(inp.mcp_access, "missing_mcp_access",
-                 "`mcp_access` requis : 'org' (les membres de l'org, avec leur compte) ou "
+                 "`mcp_access` requis : 'org' (les membres de l'org, avec leur compte), "
+                 "'secret' (URL non devinable, sans login, sans expiration) ou "
                  "'anonymous' (le web entier, et listé dans l'annuaire public). Il n'y "
                  "a pas de défaut raisonnable ici — le plus ouvert l'était.")
+        if inp.mcp_access in ("anonymous", "secret"):
+            quoi = "this project"
+            if inp.mcp_expose_datastore is not False:
+                quoi = "this project and the tables linked to it"
+            _publication.refuser_si_agent(
+                ctx, quoi,
+                "Publishing is done from the dashboard, on the project's page.")
         return publish_project_mcp(
-            ctx, row, access_mode=inp.mcp_access, mcp_slug=inp.mcp_slug,
+            sub, row, access_mode=inp.mcp_access, mcp_slug=inp.mcp_slug,
             mcp_tools=inp.mcp_tools, expose_datastore=inp.mcp_expose_datastore,
             expose_datastore_write=inp.mcp_expose_datastore_write,
             expose_docs=inp.mcp_expose_docs,
@@ -1614,15 +1599,11 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
             f"porte : {perdu['pages']} page(s), {perdu['procedures']} procédure(s) "
             f"liée(s), {perdu['links']} lien(s)"
             + (", et un brief non vide" if perdu["brief"] else "") + ". Rien n'est "
-            "détruit, et `op=unarchive` le remet en service, non publié : son lien ou "
-            "son endpoint MCP, s'il en a un, est retiré. Repasse `confirm=true` "
+            "détruit, et `op=unarchive` le remet en service. Repasse `confirm=true` "
             "si c'est bien voulu.", {"unreachable": perdu})
-    depublie = db.archive_project(int(inp.project_id))
+    db.archive_project(int(inp.project_id))
     db.log_project_activity(int(inp.project_id), sub, "project.archive", row.get("name"))
-    if depublie:
-        db.log_project_activity(int(inp.project_id), sub, "project.unpublish_mcp", None)
-    return {"ok": True, "id": inp.project_id, "archived": True, "unpublished": depublie,
-            "unreachable": perdu}
+    return {"ok": True, "id": inp.project_id, "archived": True, "unreachable": perdu}
 
 
 def _ce_que_l_archivage_range(row: dict) -> dict:
@@ -1953,11 +1934,10 @@ CAPABILITIES += [
             "and links whose namespace no longer resolves are skipped — both surfaced in the "
             "response `warnings`. Pass project_id = source + name = target) / handoff (a copy-paste « resume in Claude » blob "
             "that pre-writes the per-call `_project=` token for this project) / archive (hides it "
-            "from every list, destroys nothing, but removes its publication for good — "
-            "`unpublished: true`; the response says what became unreachable — "
+            "from every list, destroys nothing; the response says what became unreachable — "
             "pages, linked procedures, links, brief — and a project with a non-empty brief or "
             "a linked procedure needs `confirm=true`, else 409 `confirm_required`) / "
-            "unarchive (puts an archived project back, unpublished; `was_archived_at` echoes what it "
+            "unarchive (puts an archived project back; `was_archived_at` echoes what it "
             "undid; find archived ones with op=list `archived=true`) / link & unlink "
             "(attach an entity: "
             "target_type tableau|procedure|connecteur|recette + target_ref = its id (a tableau by its "
@@ -2040,22 +2020,21 @@ CAPABILITIES += [
             "since a run you cannot find is usually one you opened elsewhere. "
             "lint (optional stale_days, default 90) = health of this project's pages: "
             "stale (untouched since), empty (trivial body), duplicate_titles (likely merges). "
-            "publish_mcp (mcp_slug + mcp_access anonymous|org + mcp_tools = the fixed "
+            "publish_mcp (mcp_slug + mcp_access anonymous|secret|org + mcp_tools = the fixed "
             "tool allowlist) publishes the project as a dedicated MCP endpoint "
             "`<mcp_slug>.mcp.oto.cx/mcp`, the toolset served under the OWNER ORG's credentials — "
-            "`anonymous` = no login + LISTED in the public directory; `org` = Logto JWT + "
-            "pins the org. `secret` (unlisted link, no login) is paused for now: refused "
-            "403 `secret_link_paused`, nothing published — share with named people "
-            "(oto_resource op=share audience=person) or publish in `org`. For anonymous, "
+            "`anonymous` = no login + LISTED in the public directory; `secret` = no login but "
+            "UNLISTED, the slug is server-generated & unguessable (a secret URL; mcp_slug is an "
+            "optional readable prefix); `org` = Logto JWT + pins the org. For anonymous/secret, "
             "tools that aren't credential-less or resolvable for the org are published anyway but "
             "FAIL cleanly at call time — they come back in `mcp_unresolvable_tools` (configure an "
-            "org key or drop them). mcp_expose_datastore and mcp_expose_docs are refused on "
-            "anonymous/org (the datastore and the pages stay private). Publishing takes "
-            "governing the project AND being a member of the org that owns it (the parent org "
-            "of an owning team; the owner themself for a personal project) — a manager from outside is refused 403 "
-            "`publish_requires_membership`. A mode without login is published by a person signed "
-            "in to the dashboard: refused to an agent and to an API token, 403 "
-            "`publication_reservee_a_l_humain`. unpublish_mcp removes it, open to whoever "
+            "org key or drop them). mcp_expose_datastore (SECRET only) opts the `data_*` tools "
+            "in: they then act under the OWNER ORG's authority (read/write the org's namespaces) "
+            "without a login — off by default (the datastore stays private); refused on "
+            "anonymous/org. Publishing takes governing the project AND being a member of "
+            "the org that owns it (the parent org of an owning team; the owner themself "
+            "for a personal project) — a manager from outside is refused 403 "
+            "`publish_requires_membership`. unpublish_mcp removes it, open to whoever "
             "governs. get returns "
             "mcp_slug/mcp_access/mcp_tools/mcp_expose_datastore/mcp_url."
         ),
@@ -2064,9 +2043,6 @@ CAPABILITIES += [
                               "procédure liée, sans `confirm=true` — rien n'a été "
                               "archivé ; `details.unreachable` dit ce qui l'aurait été"),
                 _publication.REFUS_HORS_ORG,
-                _publication.REFUS_SANS_PERSONNE,
-                _publication.REFUS_MODE_EN_PAUSE,
-                _publication.REFUS_PROJET_ARCHIVE,
                 DeclaredError(400, "name_too_long",
                               f"op=create, update ou copy avec un `name` de plus de "
                               f"{NAME_MAX} caractères une fois rogné — rien n'a été "

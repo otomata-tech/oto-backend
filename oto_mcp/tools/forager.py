@@ -55,7 +55,6 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access, session_org
 from ..connectors import verify as connector_verify
-from ..path_ids import absent_if_blank
 
 # Every op of every tool, as their `Literal`s declare them — what the setting below may
 # name. `forager_account` is absent on purpose: it reads the account the key belongs to
@@ -223,7 +222,7 @@ def register(mcp: FastMCP) -> None:
                     f"{links.ou_poser_la_cle(sub, org=access.current_org(sub), connecteur='forager')}.")
         creds = rc.fields
         client = ForagerClient(api_key=creds.get("api_key"),
-                               account_id=absent_if_blank(creds.get("account_id")))
+                               account_id=creds.get("account_id"))
         if not rc.is_platform:
             return client, lambda result: result
 

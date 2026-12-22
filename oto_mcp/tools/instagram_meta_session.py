@@ -56,11 +56,6 @@ class InstagramReauthRequired(RuntimeError):
     with a transient outage, which must not mark anything at all."""
 
 
-class InstagramConnexionChangee(RuntimeError):
-    """The connection was removed, or replaced by another account, during the call:
-    nothing was written nor marked."""
-
-
 def _date_fr(horodatage: Optional[str]) -> str:
     """"8 novembre 2026" — a date you read, not an ISO 8601 you decipher.
 
@@ -89,7 +84,7 @@ def _message_expire(expires_at: Optional[str]) -> str:
         "(statistiques)\".")
 
 
-def resolve_token(sub: str, *, reprise: bool = False) -> tuple[str, str]:
+def resolve_token(sub: str) -> tuple[str, str]:
     """`(token, user_id)` of the connected account — renewed FIRST if needed.
 
     Three refusals, and each names its cause because they call for three different
@@ -119,9 +114,7 @@ def resolve_token(sub: str, *, reprise: bool = False) -> tuple[str, str]:
     coeur = _coeur()
     expires_at, connected_at = meta.get("expires_at"), meta.get("connected_at")
     if coeur.is_expired(expires_at, connected_at):
-        if not _marquer_mort(entity_type, entity_id, "", row["secret"],
-                             expires_at) and not reprise:
-            return resolve_token(sub, reprise=True)  # reconnected, or removed, meanwhile
+        _marquer_mort(entity_type, entity_id, "", expires_at)
         raise InstagramReauthRequired(_message_expire(expires_at))
     jeton = row["secret"]
     if coeur.needs_refresh(expires_at, meta.get("refreshed_at") or connected_at):
@@ -130,33 +123,16 @@ def resolve_token(sub: str, *, reprise: bool = False) -> tuple[str, str]:
     return jeton, user_id
 
 
-def _marquer_mort(entity_type: str, entity_id: str, account: str, jeton: str,
-                  expires_at: Optional[str]) -> bool:
-    """Records the rejection on the row the call REALLY uses — only if it still carries
-    `jeton`. False: it was removed, or replaced since it was read.
+def _marquer_mort(entity_type: str, entity_id: str, account: str,
+                  expires_at: Optional[str]) -> None:
+    """Records the rejection on the row the call REALLY uses.
 
     This is what lets the card say "authorization expired, to
     reconnect" BEFORE anyone calls: without marking, the user only discovers
     the expiry by trying, and the card shows "connected" on an account that
     no longer is."""
-    with ig_auth.verrou_ligne((entity_type, entity_id, account)) as conn:
-        return connector_health.mark_rejected_if_unchanged(
-            conn, entity_type, entity_id, CONNECTOR, account, _message_expire(expires_at),
-            sent=jeton)
-
-
-def _jeton_de_la_ligne(entity_type: str, entity_id: str, account: str, meta: dict) -> str:
-    """The token the row carries NOW, for a row that changed during the call: served if it
-    is the same Instagram account (renewed by another call, or reconnected), refused
-    otherwise."""
-    from ..auth import ligne_relue
-
-    row = credentials_store.get_credential_with_meta(entity_type, entity_id, CONNECTOR,
-                                                     account)
-    if not row or not ligne_relue.meme_compte(meta, row.get("meta"), "user_id",
-                                              inconnu=False):
-        raise InstagramConnexionChangee(ligne_relue.changee("Instagram"))
-    return row["secret"]
+    connector_health.mark_rejected(entity_type, entity_id, CONNECTOR, account,
+                                   _message_expire(expires_at))
 
 
 def _renouveler(coeur, entity_type: str, entity_id: str, account: str,
@@ -168,52 +144,49 @@ def _renouveler(coeur, entity_type: str, entity_id: str, account: str,
     write: separating them would have made two places to rewrite an expiry, hence
     one day two ways of writing it, one of them wrong.
 
-    One renewal at a time per row (`verrou_ligne`). The answer is written, or the row
-    marked, only if the row still carries the token that was sent; if it carries another
-    one of the same account, that one is served.
+    The secret is replaced WHOLE (for this connector, the blob IS the token) and the
+    `meta` passed back COMPLETE: `set_credential` without `meta` overwrites it with `{}`, which
+    would erase the account identifier and the expiry — that is, everything that
+    makes it possible to serve, then to renew the next time.
 
     The health marking is cleared HERE: a successful renewal is the only
     proof that the row works again, and without this clearing the card would stay red
     on a healthy connection (same reason as the Google rotation).
     """
-    ligne = (entity_type, entity_id, CONNECTOR, account)
-    mort = None
-    with ig_auth.verrou_ligne((entity_type, entity_id, account)) as conn:
-        row = credentials_store.get_credential_with_meta(*ligne)
-        meme = bool(row) and row["secret"] == jeton
-        if meme:
-            try:
-                frais = coeur.refresh_long_lived(jeton, expires_at=expires_at)
-            except coeur.InstagramAuthExpired as e:
-                mort = e
-                meme = connector_health.mark_rejected_if_unchanged(
-                    conn, *ligne, _message_expire(expires_at), sent=jeton)
-            except Exception as e:
-                # Transient outage: we mark NOTHING — marking would make the card say
-                # "authorization dead" about a living authorization, and would send
-                # the user to redo a consent they do not need. We also do not
-                # serve the token we just failed to extend: the outage would then surface
-                # one call later, where nothing would explain it. Only the TYPE is said:
-                # the text of a network error is not ours to repeat.
-                raise RuntimeError(
-                    "Renewing the Instagram authorization did not succeed "
-                    f"({type(e).__name__}). Your authorization is not at fault — retry."
-                ) from None
-            else:
-                meme = credentials_store.remplacer_secret(
-                    conn, *ligne, attendu=jeton, nouveau=frais["access_token"])
-        if meme and mort is None:
-            maintenant = coeur.utcnow()
-            fin = coeur.iso(maintenant + timedelta(seconds=frais["expires_in"]))
-            credentials_store.update_meta(*ligne, {
-                "expires_at": fin, "refreshed_at": coeur.iso(maintenant),
-                "health_ko": False, "health_reason": None, "health_verdict": None,
-                "health_source": None}, conn=conn)
-    if not meme:
-        return _jeton_de_la_ligne(entity_type, entity_id, account, meta)
-    if mort is not None:  # raised once the transaction is committed: the mark stays
-        raise InstagramReauthRequired(_message_expire(expires_at)) from mort
-    logger.info("instagram_meta: authorization renewed (%s, until %s)", entity_id, fin)
+    try:
+        frais = coeur.refresh_long_lived(jeton, expires_at=expires_at)
+    except coeur.InstagramAuthExpired as e:
+        _marquer_mort(entity_type, entity_id, account, expires_at)
+        raise InstagramReauthRequired(_message_expire(expires_at)) from e
+    except Exception as e:
+        # Transient outage: we mark NOTHING — marking would make the card say
+        # "authorization dead" about a living authorization, and would send
+        # the user to redo a consent they do not need. We also do not
+        # serve the token we just failed to extend: the outage would then surface
+        # one call later, where nothing would explain it.
+        raise RuntimeError(
+            f"Renewing the Instagram authorization did not succeed: {e} "
+            "Your authorization is not at fault — retry.") from e
+    maintenant = coeur.utcnow()
+    neuf = dict(meta)
+    neuf["expires_at"] = coeur.iso(maintenant + timedelta(seconds=frais["expires_in"]))
+    neuf["refreshed_at"] = coeur.iso(maintenant)
+    neuf.pop("health_ko", None)
+    neuf.pop("health_reason", None)
+    # `set_by` = the owner of the consent, read from the row itself:
+    # writing it on behalf of a system job would make "who set this key" lie.
+    # ⚠️ The split is only valid at the member tier, where `entity_id` is
+    # `{org}:{sub}`. At `user` scope, `entity_id` IS the sub — and a qualified sub
+    # (tenant) looks deceptively like it: we would attribute the row to half of an
+    # identifier. This connector only writes at member level; the guard is here
+    # so that this stays true if another tier is added.
+    sub = (str(entity_id).partition(":")[2]
+           if entity_type == credentials_store.MEMBER else "")
+    credentials_store.set_credential(entity_type, entity_id, CONNECTOR,
+                                     frais["access_token"], set_by=sub or None,
+                                     meta=neuf, account=account)
+    logger.info("instagram_meta: authorization renewed (%s, until %s)",
+                entity_id, neuf["expires_at"])
     return frais["access_token"]
 
 
@@ -269,9 +242,8 @@ def renouveler_les_jetons(*, dry_run: bool = False) -> dict:
                 # so the card says so without waiting for the next call — and
                 # not in dry-run: "dry-run" means we write NOTHING, including
                 # this marking, otherwise the command lies about what it does.
-                if not dry_run and not _marquer_mort(entity_type, entity_id, account,
-                                                     row["secret"], expires_at):
-                    continue  # reconnected, or removed, meanwhile
+                if not dry_run:
+                    _marquer_mort(entity_type, entity_id, account, expires_at)
                 sortie["expires"] += 1
                 continue
             if not coeur.needs_refresh(expires_at, emis):
@@ -280,13 +252,10 @@ def renouveler_les_jetons(*, dry_run: bool = False) -> dict:
                 _renouveler(coeur, entity_type, entity_id, account, row["secret"],
                             meta, expires_at)
             sortie["renouveles"] += 1
-        except InstagramConnexionChangee:
-            logger.info("instagram_meta: %s changed during its renewal — left as it is",
-                        entity_id)
-        except Exception as e:  # noqa: BLE001 — a dead row does not stop the pass
+        except Exception:  # noqa: BLE001 — a dead row does not stop the pass
             sortie["echecs"] += 1
-            logger.warning("instagram_meta: renewal failed for %s (%s)",
-                           entity_id, type(e).__name__)
+            logger.warning("instagram_meta: renewal failed for %s",
+                           entity_id, exc_info=True)
     return sortie
 
 
@@ -333,10 +302,9 @@ async def _client() -> InstagramClient:
         org_id = _ctx_org(sub)
         entity_type, entity_id = _scope(org_id, sub)
         row = _row(org_id, sub) or {}
-        # `jeton`, the one Meta refused: if the row carries another one of this account
-        # since, that one is served without renewing.
-        return _renouveler(_coeur(), entity_type, entity_id, "", jeton,
-                           {"user_id": user_id}, (row.get("meta") or {}).get("expires_at"))
+        return _renouveler(_coeur(), entity_type, entity_id, "",
+                           row.get("secret") or jeton, dict(row.get("meta") or {}),
+                           (row.get("meta") or {}).get("expires_at"))
 
     return _coeur().InstagramClient(jeton, user_id, renew=renouveler_a_chaud)
 
@@ -360,9 +328,7 @@ async def appeler(geste: str, fn, *args):
     coeur = _coeur()
     try:
         return await asyncio.to_thread(fn, *args)
-    except McpError:
-        raise  # already a named refusal (the renewal is busy)
-    except (InstagramReauthRequired, InstagramConnexionChangee) as e:
+    except InstagramReauthRequired as e:
         # The catch-up tried and Meta refused: the message already carries the date.
         raise _bad(str(e)) from e
     except coeur.InstagramAuthExpired as e:

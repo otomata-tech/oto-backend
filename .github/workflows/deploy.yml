@@ -12,14 +12,12 @@ name: Deploy prod
 #    le run de `ci.yml` poussé sur `main` à ce sha exact a conclu `success`, job `test`
 #    compris (volets touchés + socle de gardes, `scripts/selection_tests.py`, et les
 #    contrats des consommateurs). Elle réutilise ce verdict, elle ne le rejoue pas.
-# 2. La SUITE COMPLÈTE, verte sur le commit EXACT du tag (#1185). `passage` cherche un run qui
-#    l'a déjà jouée sur ce commit (`scripts/suite_verte.py`) : trouvé, elle ne se rejoue pas ;
-#    absent, `suite` la joue ici, en parts parallèles (#1111, `suite-tests.yml` : plan par durées
-#    mesurées, parts à `-n` dérivé de leur machine, verdict qui rougit sur un test perdu), 10 à
-#    15 min ; réponse de GitHub illisible, rien ne part. `test` n'est que l'agrégateur (le nom que
-#    `deploy` attend). Une relance « Re-run failed jobs » ne rejoue pas une part déjà verte.
-#    `sans_garde_tronc` ne contourne QUE la garde 1 : la suite se joue alors toujours ici, sans
-#    rien demander à l'historique des runs. Les durées se
+# 2. La SUITE COMPLÈTE, jouée ici une seule fois sur l'arbre du tag (#1185), répartie en
+#    parts parallèles (#1111, `suite-tests.yml` : plan par durées mesurées, parts à `-n`
+#    dérivé de leur machine, verdict qui rougit sur un test perdu) : ~3 min 30 à 4 min.
+#    `test` n'est que l'agrégateur (le nom que `deploy` attend). « Une seule fois » : une
+#    relance « Re-run failed jobs » ne rejoue pas une part déjà verte, et
+#    `sans_garde_tronc` ne contourne QUE la garde 1, jamais cette suite. Les durées se
 #    régénèrent depuis l'artefact `suite-durees` d'un run complet vert (docs/commands.md
 #    §Suite parallèle en CI).
 on:
@@ -104,46 +102,19 @@ jobs:
           esac
           echo "ref=$REF" >> "$GITHUB_OUTPUT"
 
-  # La suite complète a-t-elle déjà passé sur le commit du tag ? Le script vient du commit de CE
-  # workflow, pas de l'arbre du tag : redéployer un ancien tag en profite, même s'il ne le porte pas.
-  passage:
-    name: Suite complète déjà verte ?
-    needs: [tag]
-    if: ${{ inputs.sans_garde_tronc != true }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      passage: ${{ steps.passage.outputs.passage }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - id: passage
-        name: Chercher son run, sur le commit exact
-        env:
-          DEPLOY_REF: ${{ inputs.tag || github.ref_name }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/suite_verte.py "$DEPLOY_REF" >> "$GITHUB_OUTPUT"
-
   # La suite complète, sur l'arbre DU TAG, répartie en parts parallèles comme dans
-  # `ci.yml` (`suite-tests.yml`, #1111) : cible vide. Jouée quand `passage` n'a rien trouvé, ou
-  # n'a pas cherché (`sans_garde_tronc`) ; jamais quand sa recherche a échoué : `test` rougit.
+  # `ci.yml` (`suite-tests.yml`, #1111) : cible vide.
   suite:
-    needs: [tag, passage]
-    if: >-
-      !cancelled() && needs.tag.result == 'success' && (needs.passage.result == 'skipped' ||
-      (needs.passage.result == 'success' && needs.passage.outputs.passage == ''))
+    needs: [tag]
     uses: ./.github/workflows/suite-tests.yml
     with:
       ref: ${{ needs.tag.outputs.ref }}
 
   # Nommé exactement `test` : c'est le verdict que la prod attend (`deploy` le `needs`). Il
-  # ne conclut `success` que si la suite entière a conclu `success`, ici ou dans le run que
-  # `passage` a trouvé ; `always()` le fait tourner aussi quand elle rougit, pour le dire — et
-  # pour le constat ci-dessous.
+  # ne conclut `success` que si la suite entière a conclu `success` ; `always()` le fait
+  # tourner aussi quand elle rougit, pour le dire — et pour le constat ci-dessous.
   test:
-    needs: [tag, passage, suite]
+    needs: [tag, suite]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -151,15 +122,9 @@ jobs:
       - name: La suite complète a conclu « success »
         env:
           RESULTAT: ${{ needs.suite.result }}
-          RECHERCHE: ${{ needs.passage.result }}
-          PASSAGE: ${{ needs.passage.outputs.passage }}
         run: |
-          if [ "$RECHERCHE" = success ] && [ -n "$PASSAGE" ]; then
-            echo "Suite complète déjà verte sur ce commit : $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$PASSAGE" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
           if [ "$RESULTAT" != success ]; then
-            echo "::error title=Suite complète : $RESULTAT::suite-tests.yml conclut « $RESULTAT » sur l'arbre du tag, recherche d'un passage : « $RECHERCHE » — le détail est dans leurs jobs."
+            echo "::error title=Suite complète : $RESULTAT::suite-tests.yml conclut « $RESULTAT » sur l'arbre du tag — le détail est dans ses jobs (suite / …)."
             exit 1
           fi
           echo "suite-tests.yml : success"
@@ -168,20 +133,20 @@ jobs:
       # c'est une approximation, dite comme telle dans le résumé). Un constat, pas une
       # garde : il ne change pas le verdict du job. Le rapport JUnit est celui de toutes
       # les parts, fusionné par l'agrégateur de `suite-tests.yml` (artefact `junit-suite`).
-      - if: failure() && needs.suite.result != 'skipped'
+      - if: failure() && needs.tag.result == 'success'
         continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.tag.outputs.ref }}
           fetch-depth: 2  # le parent, pour le constat
-      - if: failure() && needs.suite.result != 'skipped'
+      - if: failure() && needs.tag.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: junit-suite
           path: ${{ runner.temp }}/junit-suite
       - name: Constat — ce rouge aurait-il filé avec la sélection ?
-        if: failure() && needs.suite.result != 'skipped'
+        if: failure() && needs.tag.result == 'success'
         continue-on-error: true
         run: |
           python3 scripts/selection_tests.py --base "$(git rev-parse HEAD^)" --tete HEAD \
@@ -189,8 +154,6 @@ jobs:
 
   deploy:
     needs: [syntaxe-plancher, test]
-    # Sans cette condition, `suite` sautée (déjà verte) ferait sauter ce job en silence.
-    if: ${{ !cancelled() && needs.syntaxe-plancher.result == 'success' && needs.test.result == 'success' }}
     runs-on: [self-hosted, oto-platform]
     # reset + réinstall oto-core + restart + healthcheck (~60 s) + rollback éventuel.
     timeout-minutes: 15
@@ -238,7 +201,7 @@ jobs:
       # déployer un correctif. `sans_garde_tronc` rouvre ce chemin. Il n'est PAS
       # atteignable depuis une poussée de tag : il faut un `workflow_dispatch` délibéré,
       # donc quelqu'un qui l'a voulu, et le journal garde qui a demandé quoi. La suite
-      # complète (`suite`, ci-dessus) se rejoue alors toujours.
+      # complète (`test`, ci-dessus) tourne dans tous les cas.
       - name: Ce sha est sur le tronc et y a un verdict CI vert
         if: ${{ inputs.sans_garde_tronc != true }}
         env:

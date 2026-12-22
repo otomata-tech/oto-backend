@@ -12,8 +12,8 @@ livraison est refusée sur `motif_sans_famille` (21/10/2026).
 
 ⚠️ **Le catalogue refuse à l'ÉCRITURE, jamais à la lecture.** Une valeur inconnue
 déjà en base (une flotte déclarée avec un modèle libre avant ce lot) se lit
-toujours, mais aucun travail ne part sur elle : l'agent est arrêté sur un motif qui
-nomme le modèle (`motif_sans_famille`), jamais servi par un autre.
+toujours ; elle ne voyage simplement pas avec le travail, puisque rien ne sait la
+router.
 
 Pur : aucune dépendance (hors la bibliothèque standard), pour que la base comme les
 capacités puissent le lire.
@@ -73,11 +73,6 @@ MODELES: tuple[Modele, ...] = (
     # le worker Anthropic envoie sinon à chaque tour. Avec `none`, il n'en envoie aucun.
     Modele("claude-haiku-4-5", "Claude Haiku 4.5", "anthropic", effort="none"),
     # La voie Conversations des workers de production (cf. oto-runner).
-    # ⚠️ Seuls des modèles Mistral en service général, nommés par leur VERSION (l'id finit
-    # par quatre chiffres) : jamais un alias `-latest`, qui change de modèle sans préavis,
-    # jamais un modèle Labs (`labs-…`) ni en préversion. Tenu par
-    # `tests/test_modeles_mistral_stables.py`, qui juge aussi la transcription et les
-    # embeddings.
     Modele("mistral-large-2512", "Mistral Large", "mistral", max_output_tokens=8192),
     Modele("mistral-medium-2604", "Mistral Medium", "mistral", effort="high",
            max_output_tokens=16000),
@@ -97,8 +92,6 @@ MODELES: tuple[Modele, ...] = (
     # liste ; la garder serrée garde le coût d'un run prévisible. Le DERNIER hôte d'une
     # liste est un secours de capacité, moins cher que les autres sur l'entrée et la
     # sortie : `order` ne l'atteint que si les précédents refusent (429, panne).
-    # ⚠️ Un hôte peut cesser de servir un modèle sans prévenir :
-    # `python -m scripts.hotes_openrouter` dit lesquels ont disparu, et les prix.
     # Le raisonnement partage le plafond de complétion avec la réponse : chacun déclare
     # le sien (`max_output_tokens`), comme les modèles Mistral qui raisonnent.
     #
@@ -109,20 +102,13 @@ MODELES: tuple[Modele, ...] = (
            providers=("stepfun/fp8", "streamlake/fp8", "deepinfra/fp8")),
     Modele("deepseek/deepseek-v4-pro", "DeepSeek V4 Pro", "openrouter",
            effort="medium", max_output_tokens=16000,
-           # Relevé du 22/12/2026, $/M (entrée/sortie/cache lu) : 0,853/1,707/0,071 et
-           # 0,837/1,673/0,069. GMI Cloud ne le sert plus, et aucun autre hôte fp8 ne tient
-           # l'écart : SiliconFlow est à +15 % sur le cache lu, l'essentiel de l'entrée d'un
-           # run long ; DeepInfra à +55 % sur l'entrée.
-           providers=("streamlake/fp8", "baidu/fp8")),
+           providers=("streamlake/fp8", "baidu/fp8", "gmicloud/fp8")),
     # GLM-5.3 (z-ai/glm-5.3) RETIRÉ le 12/11/2026 : sur un run long (60 tours), il conclut
     # par du texte après une écriture au lieu d'enchaîner (20 tours sur 60), ce qui
     # termine le travail dans la boucle. À ne remettre qu'après un run long qui enchaîne.
     Modele("minimax/minimax-m3", "MiniMax M3", "openrouter",
            effort="medium", max_output_tokens=16000,
-           # Relevé du 22/12/2026, $/M : 0,30/1,20/0,060 et 0,28/1,10/0,056. StreamLake et
-           # GMI Cloud ne le servent plus ; ces deux-là sont les seuls hôtes fp8 au tarif
-           # standard.
-           providers=("parasail/fp8", "deepinfra/fp8")),
+           providers=("parasail/fp8", "streamlake/fp8", "gmicloud/fp8")),
     # ⚠️ Un modèle OUVERT servi par le GPU de L'INSTANCE (famille `self_hosted`) : un
     # serveur compatible Chat Completions (llama.cpp, vLLM) que l'opérateur fait tourner
     # lui-même. Aucun dépôt de clé, aucun connecteur : la réservation le remet sur la clé
@@ -195,35 +181,26 @@ def libelle_abonnement(famille: str, *, en: bool) -> str:
     return LIBELLES_ABONNEMENT[famille]["en" if en else "fr"]
 
 
-#: OÙ TOURNE un modèle, hôte par hôte : `(nom, région, statut, phrase)`.
-#: La RÉGION (`us`, `eu`, `cn`) est ce que `hosting` sert et ce que le filtre `allow_cn`
-#: juge ; `None` quand aucune n'est prouvée — `hosting` vaut alors `null`. Le STATUT et la
-#: PHRASE disent ce qu'on sait du lieu (`processing_location`) : `declared`, l'hôte le
-#: déclare ; `not_guaranteed`, aucun engagement de lieu (Anthropic sans `inference_geo`,
-#: Mistral à son adresse globale : leur documentation, lue le 28/12/2026) ;
-#: `installation_dependent`, le serveur que l'instance fait tourner.
-#: ⚠️ Un hôte épinglé (`Modele.providers`) absent d'ici fait échouer un banc : un modèle
-#: ne se sert jamais sans dire ce qu'on sait de son lieu.
-_SANS_ENGAGEMENT = "the provider does not commit to a processing location."
-#: Les hôtes atteints par OpenRouter. Sources lues le 12/11/2026 :
+#: OÙ TOURNE un modèle (12/11/2026) : ce que l'écran dit au client — le pays des
+#: serveurs qui reçoivent chaque tour (la consigne, les lignes lues, les résultats
+#: d'outils). Une RÉGION par hôte : `us`, `eu`, `cn`. Sources lues le 12/11/2026 :
 #: `GET https://openrouter.ai/api/v1/providers` (`headquarters`, `datacenters`) pour
-#: Baidu (CN), StreamLake (CN), DeepInfra (US) et Parasail (US). StepFun n'y a pas de
-#: siège : ses conditions (platform.stepfun.ai, « userservice ») relèvent du droit de
-#: Hong Kong — sa région reste `cn` pour le filtre, son lieu n'est pas garanti.
-_DECLAREE = "Region declared by the host, as recorded on 2026-11-12."
-HOTES: dict[str, tuple[str, Optional[str], str, str]] = {
-    "anthropic": ("Anthropic", None, "not_guaranteed",
-                  f"Anthropic, an American company; {_SANS_ENGAGEMENT}"),
-    "mistral": ("Mistral AI", None, "not_guaranteed",
-                f"Mistral AI, a French company; {_SANS_ENGAGEMENT}"),
-    "stepfun": ("StepFun", "cn", "not_guaranteed",
-                "Terms governed by Hong Kong law; processing location not guaranteed."),
-    "streamlake": ("StreamLake", "cn", "declared", _DECLAREE),
-    "baidu": ("Baidu", "cn", "declared", _DECLAREE),
-    "deepinfra": ("DeepInfra", "us", "declared", _DECLAREE),
-    "parasail": ("Parasail", "us", "declared", _DECLAREE),
-    "self_hosted": ("Self-hosted", None, "installation_dependent",
-                    "Depends on the installation."),
+#: Anthropic (US), Mistral (FR), Baidu (CN), StreamLake (CN), DeepInfra (US),
+#: Parasail (US) et GMICloud (US, centres US) ; StepFun n'y a pas de siège : ses
+#: conditions (platform.stepfun.ai, « userservice ») relèvent du droit de Hong Kong,
+#: donc `cn`. ⚠️ Un hôte épinglé (`Modele.providers`) absent d'ici fait échouer un
+#: banc : un modèle ne se sert jamais sans dire où il tourne.
+HOTES: dict[str, tuple[str, str]] = {
+    "anthropic": ("Anthropic", "us"),
+    "mistral": ("Mistral AI", "eu"),
+    "stepfun": ("StepFun", "cn"),
+    "streamlake": ("StreamLake", "cn"),
+    "baidu": ("Baidu", "cn"),
+    "deepinfra": ("DeepInfra", "us"),
+    "parasail": ("Parasail", "us"),
+    "gmicloud": ("GMI Cloud", "us"),
+    #: Le GPU que l'instance fait tourner elle-même, dans sa région européenne.
+    "self_hosted": ("Self-hosted", "eu"),
 }
 #: Qui a CONSTRUIT le modèle, et son pays (ISO) — distinct d'où il tourne : un modèle
 #: chinois peut tourner aux États-Unis. Clé : la famille, ou le préfixe de l'id
@@ -237,96 +214,39 @@ FABRICANTS: dict[str, tuple[str, str]] = {
     "thinkingmachines": ("Thinking Machines Lab", "US"),
 }
 #: Le routeur entre l'agent et l'hôte, quand il y en a un : il voit aussi chaque tour.
-#: `(nom, région, phrase)`. OpenRouter, Inc. — New York (openrouter.ai/terms, lu le
-#: 12/11/2026).
-ROUTEURS: dict[str, tuple[str, str, str]] = {"openrouter": (
-    "OpenRouter", "us", "Requests first go through OpenRouter, an American company.")}
+#: OpenRouter, Inc. — New York (openrouter.ai/terms, lu le 12/11/2026).
+ROUTEURS: dict[str, tuple[str, str]] = {"openrouter": ("OpenRouter", "us")}
 #: L'hôte d'une famille servie par le seul fournisseur du modèle.
 _HOTE_DE_LA_FAMILLE = {"anthropic": "anthropic", "claude_subscription": "anthropic",
                        "mistral": "mistral", "self_hosted": "self_hosted"}
 #: Du plus au moins sensible : la région d'un modèle est la PIRE de ses hôtes.
 _ORDRE_DES_REGIONS = ("cn", "us", "eu")
-#: Du moins au plus assuré : le statut d'un modèle est le MOINS assuré de ses hôtes.
-_ORDRE_DES_STATUTS = ("not_guaranteed", "installation_dependent", "declared")
-#: Ce que le filtre `allow_cn` écarte, ce qu'il ne certifie pas, et où lire le lieu — le
-#: même texte partout où il est servi.
-OU_LIRE_LE_LIEU = (
-    "Where each model runs is in `runner.models[].processing_location` (`status`, `note`, "
-    "`maker`): read it when `hosting` is null, which means no location is proven, not "
-    "that nothing is known.")
-FILTRE_CN = (
-    "Excludes models whose host declares that it processes data in China. For models "
-    'marked "not guaranteed" or "depends on the installation", oto cannot certify the '
-    "location.")
-
-
-def _chaine(m: "Modele") -> tuple[list[str], Optional[tuple[str, str, str]]]:
-    """Les hôtes d'un modèle dans l'ordre où ils sont essayés, et son routeur."""
-    slugs = ([p.split("/", 1)[0] for p in m.providers] if m.providers
-             else [_HOTE_DE_LA_FAMILLE[m.family]])
-    return slugs, ROUTEURS.get(m.family)
-
-
-def _fabricant(m: "Modele") -> dict:
-    cle = m.family if m.family in FABRICANTS else m.id.split("/", 1)[0]
-    nom, pays = FABRICANTS[cle]
-    return {"name": nom, "country": pays}
-
-
-def en_chine(model: Optional[str]) -> bool:
-    """Ce que juge le filtre `allow_cn` : UN hôte ou le routeur du modèle a la région `cn`,
-    même en secours. Faux pour un modèle inconnu. Lève `KeyError` sur un hôte inconnu."""
-    m = _PAR_ID.get(model or "")
-    if not m:
-        return False
-    slugs, routeur = _chaine(m)
-    return any(HOTES[s][1] == "cn" for s in slugs) or bool(routeur and routeur[1] == "cn")
 
 
 def hebergement(model: Optional[str]) -> Optional[dict]:
-    """La région de `model` : `{region, hosts: [{name, region, role}], maker: {name,
-    country}, router: {name, region} | None}`. None pour un modèle inconnu, et pour un
-    modèle dont un hôte n'a pas de région prouvée.
+    """Où tourne `model` : `{region, hosts: [{name, region, role}], maker: {name,
+    country}, router: {name, region} | None}`, None pour un modèle inconnu.
 
     `region` est la PIRE région de ses hôtes, routeur compris — `cn` dès qu'UN hôte de la
-    liste est en Chine, même en secours. `role` : `only` (un seul hôte), sinon `first`,
-    `backup`, et `last_backup` pour le dernier — l'ordre de `provider.order`.
-    Lève `KeyError` sur un hôte que `HOTES` ne connaît pas."""
+    liste est en Chine, même en secours (MiniMax M3 : premier hôte aux US). `role` :
+    `only` (un seul hôte), sinon `first`, `backup`, et `last_backup` pour le dernier —
+    l'ordre de `provider.order`. Lève `KeyError` sur un hôte que `HOTES` ne connaît pas."""
     m = _PAR_ID.get(model or "")
     if not m:
         return None
-    slugs, routeur = _chaine(m)
-    if any(HOTES[s][1] is None for s in slugs):
-        return None
+    slugs = ([p.split("/", 1)[0] for p in m.providers] if m.providers
+             else [_HOTE_DE_LA_FAMILLE[m.family]])
     roles = (["only"] if len(slugs) == 1
              else ["first"] + ["backup"] * (len(slugs) - 2) + ["last_backup"])
     hosts = [{"name": HOTES[s][0], "region": HOTES[s][1], "role": r}
              for s, r in zip(slugs, roles)]
+    routeur = ROUTEURS.get(m.family)
     regions = {h["region"] for h in hosts} | ({routeur[1]} if routeur else set())
+    cle = m.family if m.family in FABRICANTS else m.id.split("/", 1)[0]
+    fabricant = FABRICANTS[cle]
     return {"region": next(r for r in _ORDRE_DES_REGIONS if r in regions),
-            "hosts": hosts, "maker": _fabricant(m),
+            "hosts": hosts, "maker": {"name": fabricant[0], "country": fabricant[1]},
             "router": ({"name": routeur[0], "region": routeur[1]} if routeur else None)}
-
-
-def lieu_de_traitement(model: Optional[str]) -> Optional[dict]:
-    """Ce qu'on sait du lieu où tourne `model` : `{status, note, maker}`, pour TOUT modèle
-    du catalogue ; None pour un modèle inconnu. Derrière un routeur, la phrase le dit
-    d'abord, puis celle de chaque hôte (les hôtes à même phrase sont nommés ensemble)."""
-    m = _PAR_ID.get(model or "")
-    if not m:
-        return None
-    slugs, routeur = _chaine(m)
-    statuts = {HOTES[s][2] for s in slugs}
-    if routeur:
-        par_phrase: dict[str, list[str]] = {}
-        for s in slugs:
-            par_phrase.setdefault(HOTES[s][3], []).append(HOTES[s][0])
-        note = " ".join([routeur[2], *(f"{', '.join(noms)}: {phrase}"
-                                       for phrase, noms in par_phrase.items())])
-    else:
-        note = HOTES[slugs[0]][3]
-    return {"status": next(s for s in _ORDRE_DES_STATUTS if s in statuts),
-            "note": note, "maker": _fabricant(m)}
 
 
 #: La famille d'un travail SANS modèle qui joue une recette publiée (agent-recette,
@@ -360,15 +280,6 @@ def motif_sans_famille(model: Optional[str]) -> Optional[str]:
         return MOTIF_SANS_MODELE
     return (f"cet agent déclare un modèle inconnu du catalogue (`{model}`) : "
             "il ne sera pas exécuté")
-
-
-#: Le code qui ouvre le motif d'arrêt d'une campagne au modèle sorti du catalogue.
-CODE_MODELE_INCONNU = "unknown_model"
-
-
-class ModeleInconnu(ValueError):
-    """Un travail allait partir sur un modèle que le catalogue ne connaît pas. Son message
-    est le motif que lit la personne (`motif_sans_famille`)."""
 
 
 #: Les efforts qu'un AGENT peut demander (`effort` sur un déclencheur ou une flotte),
@@ -420,13 +331,6 @@ def valider_effort(effort: Optional[str], model: Optional[str] = None) -> Option
     return effort
 
 
-def hotes(model: Optional[str]) -> list[str]:
-    """Les hôtes OpenRouter épinglés AUJOURD'HUI pour ce modèle, dans l'ordre de
-    préférence ; vide pour un modèle inconnu, ou servi par son seul fournisseur."""
-    m = _PAR_ID.get(model or "")
-    return list(m.providers) if m else []
-
-
 def charge(model: Optional[str], effort: Optional[str] = None) -> dict:
     """Ce qu'un travail emporte de son modèle : `{model, model_family}`, plus
     `effort` et `max_output_tokens` (14/09/2026) SI le modèle catalogué les déclare —
@@ -434,17 +338,13 @@ def charge(model: Optional[str], effort: Optional[str] = None) -> dict:
     claude-haiku-4-5 sans effort — et `providers`, les hôtes OpenRouter épinglés. Une clé
     que le modèle ne déclare pas ne part pas.
 
-    `{}` sans modèle : la réservation arrête ce travail (`runner_jobs._SANS_MODELE`).
-
-    ⚠️ Un modèle que le catalogue ne connaît pas LÈVE `ModeleInconnu`. Rendre `{}` ferait
-    passer l'agent pour un agent sans modèle, ou le ferait tourner sur celui du worker.
-    Chaque appelant l'écarte AVANT, avec son refus lisible ; ceci tient la règle si l'un
-    d'eux l'oubliait."""
-    if not model:
-        return {}
-    m = _PAR_ID.get(model)
+    ⚠️ Un modèle que le catalogue ne connaît pas ne part PAS : sans famille, il
+    atteindrait un worker quelconque qui tenterait de l'appeler chez un
+    fournisseur qui ne le sert peut-être pas. Ne rien envoyer rend le travail au
+    comportement d'avant — le worker tourne sur son propre modèle."""
+    m = _PAR_ID.get(model or "")
     if not m:
-        raise ModeleInconnu(motif_sans_famille(model))
+        return {}
     charge = {"model": model, "model_family": m.family}
     if m.effort:
         charge["effort"] = m.effort
@@ -462,7 +362,7 @@ def charge(model: Optional[str], effort: Optional[str] = None) -> dict:
             log.warning("effort déclaré %r écarté : le modèle %s ne l'admet pas, le travail "
                         "garde l'effort du catalogue (%r)", effort, model, m.effort)
     if m.providers:
-        charge["providers"] = hotes(model)
+        charge["providers"] = list(m.providers)
     return charge
 
 
@@ -534,7 +434,6 @@ def catalogue(familles_servies, familles_sans_cle=()) -> list[dict]:
     defaut = next((m.id for m in MODELES if m.family in proposables), None)
     return [{"id": m.id, "label": m.label, "family": m.family,
              "default": m.id == defaut, "served": m.family in servies,
-             "hosting": hebergement(m.id),
-             "processing_location": lieu_de_traitement(m.id)}
+             "hosting": hebergement(m.id)}
             for m in MODELES
             if m.family not in FAMILLES_PRIVEES or m.family in servies]

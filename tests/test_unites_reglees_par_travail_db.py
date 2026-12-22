@@ -54,10 +54,10 @@ def _travail_pris(org: int, payload: dict) -> int:
     run_id = f"r-{uuid.uuid4().hex[:8]}"
     with _connect() as c:
         c.execute("INSERT INTO runs (run_id, sub, org_id, label) VALUES (%s, %s, %s, %s)",
-                  (run_id, "jane-example", org, "banc"))
+                  (run_id, "alexis", org, "banc"))
         return c.execute(
             "INSERT INTO runner_jobs (org_id, kind, payload, status, claimed_by, attempts, "
-            "sub, run_id) VALUES (%s, 'start', %s::jsonb, 'claimed', %s, 1, 'jane-example', %s) "
+            "sub, run_id) VALUES (%s, 'start', %s::jsonb, 'claimed', %s, 1, 'alexis', %s) "
             "RETURNING id", (org, json.dumps(payload), PORTEUR, run_id)).fetchone()["id"]
 
 

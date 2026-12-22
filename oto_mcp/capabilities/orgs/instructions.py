@@ -33,7 +33,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ... import (access, db, deprecations, group_store, guide_store, org_store,
                 ownership, procedure_diagram, procedure_empreinte, procedure_retrait, roles,
-                slots as slots_mod, tool_alias, tool_registry, verrou_org)
+                slots as slots_mod, tool_alias, tool_registry)
 from ...db import responsables
 from .._auteurs import nommer_l_auteur, nommer_les_auteurs
 from .._lecture_bornee import bornee
@@ -1102,8 +1102,7 @@ def _paliers_de(ctx: ResolvedCtx) -> list[tuple[str, str]]:
     qu'une lecture par nom sert, et la relire coûterait une requête de plus à chaque
     chargement de procédure pour un fait qui ne masque rien."""
     paliers = []
-    # Un jeton qui ne fait que lire l'org n'atteint pas le palier personnel : il ne le nomme pas.
-    if ctx.sub is not None and verrou_org.org_lue() is None:
+    if ctx.sub is not None:
         paliers.append(("user", str(ctx.sub)))
     if ctx.org_id is not None:
         paliers.append(("org", str(ctx.org_id)))

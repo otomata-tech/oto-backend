@@ -11,7 +11,7 @@ import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Iterator, Optional
 
 import psycopg
 from psycopg.rows import dict_row
@@ -293,39 +293,6 @@ def connexion_partagee() -> bool:
     return _emprunt_partage.get() is not None or _transaction_partagee.get() is not None
 
 
-# Une portée de LECTURE SEULE (`lecture_seule`) : chaque transaction ouverte dedans porte
-# `READ ONLY`. La TRANSACTION, jamais la session — la connexion repart au pool et sert
-# ensuite une écriture ordinaire.
-_lecture_seule: ContextVar[bool] = ContextVar("_lecture_seule", default=False)
-
-
-class HorsPoolEnLecture(RuntimeError):
-    """Une connexion hors pool (autocommit) demandée dans une portée `lecture_seule()` :
-    elle n'a pas de transaction où poser la lecture seule."""
-
-
-@contextmanager
-def lecture_seule() -> Iterator[None]:
-    """Tout ce que le bloc demande à la base se fait en transaction `READ ONLY` : une
-    écriture échoue (`ReadOnlySqlTransaction`). Vaut pour chaque emprunt au pool, celui
-    d'un fil de travail compris (la variable de contexte suit la copie du contexte)."""
-    jeton = _lecture_seule.set(True)
-    try:
-        yield
-    finally:
-        _lecture_seule.reset(jeton)
-
-
-def _borner_la_transaction(conn: psycopg.Connection) -> None:
-    """Pose, dans la transaction qui s'ouvre, ce que la portée en cours exige d'elle —
-    `LOCAL` : rendu avec la transaction, jamais laissé sur la connexion."""
-    if _lecture_seule.get():
-        conn.execute("SET TRANSACTION READ ONLY")
-    duree = _duree_bornee_ms.get()
-    if duree is not None:
-        conn.execute(f"SET LOCAL statement_timeout = {int(duree)}")
-
-
 class TransactionEnEchec(RuntimeError):
     """Une requête du bloc `transaction_d_ecriture()` a échoué sans que l'erreur
     remonte : la transaction est annulée, et le dit."""
@@ -362,7 +329,9 @@ def transaction_d_ecriture() -> Iterator[None]:
     _hors_boucle.verifier()
     with _get_pool().connection() as conn:
         with conn.transaction():
-            _borner_la_transaction(conn)
+            duree = _duree_bornee_ms.get()
+            if duree is not None:
+                conn.execute(f"SET LOCAL statement_timeout = {int(duree)}")
             jeton = _transaction_partagee.set(conn)
             try:
                 yield
@@ -374,39 +343,6 @@ def transaction_d_ecriture() -> Iterator[None]:
                 raise TransactionEnEchec(
                     "transaction_d_ecriture() : une requête a échoué dans le bloc, rien "
                     "n'est écrit")
-
-
-# Les gestes remis après le commit, le temps d'un `dans_la_transaction()` — vide sinon.
-_apres_commit: ContextVar[Optional[list]] = ContextVar("_apres_commit", default=None)
-
-
-def apres_commit(geste: Callable[[], None]) -> None:
-    """Joue `geste` une fois la transaction de `dans_la_transaction()` validée ; tout de
-    suite hors d'un tel bloc. Pour ce qui sort de la base (un appel à un autre service) :
-    il ne tient pas la connexion, et ne part pas pour un travail ensuite annulé."""
-    file = _apres_commit.get()
-    if file is None:
-        geste()
-    else:
-        file.append(geste)
-
-
-@contextmanager
-def dans_la_transaction(conn: psycopg.Connection, suites: list) -> Iterator[None]:
-    """Les `_connect()` du bloc passent par `conn`, dans la transaction que l'appelant y
-    tient ouverte : ils voient ses écritures, n'empruntent rien de plus au pool, et sont
-    validés ou annulés avec elle. Même mécanique que `transaction_d_ecriture()`, pour qui
-    a déjà sa connexion. Les gestes confiés à `apres_commit()` s'ajoutent à `suites`, que
-    l'appelant joue après son commit."""
-    jeton, jeton_suites = _transaction_partagee.set(conn), _apres_commit.set(suites)
-    try:
-        yield
-    finally:
-        _apres_commit.reset(jeton_suites)
-        _transaction_partagee.reset(jeton)
-    if conn.info.transaction_status == psycopg.pq.TransactionStatus.INERROR:
-        raise TransactionEnEchec(
-            "dans_la_transaction() : une requête a échoué dans le bloc, rien n'est écrit")
 
 
 @contextmanager
@@ -424,21 +360,16 @@ def _connect() -> Iterator[psycopg.Connection]:
         return
     emprunt = _emprunt_partage.get()
     if emprunt is not None:
-        conn = emprunt.obtenir()
-        if not _lecture_seule.get():
-            yield conn
-            return
-        with conn.transaction():
-            _borner_la_transaction(conn)
-            yield conn
+        yield emprunt.obtenir()
         return
     pool = _get_pool()
     with pool.connection() as conn:
-        if _duree_bornee_ms.get() is None and not _lecture_seule.get():
+        duree = _duree_bornee_ms.get()
+        if duree is None:
             yield conn
             return
         with conn.transaction():
-            _borner_la_transaction(conn)
+            conn.execute(f"SET LOCAL statement_timeout = {int(duree)}")
             yield conn
 
 
@@ -471,10 +402,6 @@ def _connect_autocommit(*, bornee: bool = True) -> Iterator[psycopg.Connection]:
     en plein appel, et un verrou de session oublié survivrait au retour de la connexion
     dans le pool ; ici, la fermeture de la connexion le rend."""
     _hors_boucle.verifier()
-    if _lecture_seule.get():
-        raise HorsPoolEnLecture(
-            "connexion hors pool demandée dans une portée lecture_seule() : une lecture "
-            "n'en a pas besoin")
     options = _ddl_options() if bornee else _connect_options(borne_par_defaut=False)
     with _place_hors_pool(attendre=not bornee):
         with psycopg.connect(_database_url(), options=options,

@@ -49,8 +49,9 @@ import hashlib
 import json
 import logging
 from typing import Callable, Optional
+from urllib.parse import urlsplit
 
-from .. import credentials_store, crypto, egress, egress_transport
+from .. import credentials_store, crypto, egress
 
 log = logging.getLogger("oto_mcp.connectors.api_session")
 
@@ -68,29 +69,6 @@ Row = tuple[str, str, str]
 
 def _mode(fields: dict) -> str:
     return (fields.get("auth_mode") or "").strip().lower()
-
-
-#: The modes whose key does not travel as the bearer of the call: identifiers in the base
-#: URL serve beside it (or, in `basic` mode, yield to the card's own login).
-_IDENTIFIER_MODES = ("header", "query", "none", "basic", *JAR_MODES)
-
-
-def _identifiers_allowed(fields: dict, name: str) -> bool:
-    """`base_url` in the modes above; `token_url` in `oauth2` mode, whose client secret is
-    in the body."""
-    if name == "token_url":
-        return _mode(fields) == "oauth2"
-    return _mode(fields) in _IDENTIFIER_MODES
-
-
-def without_identifiers(fields: dict, name: str) -> tuple:
-    """`(address, auth)` of the card's `name`, before the egress guard reads it: the
-    identifiers placed before its host are taken out where they serve
-    (`egress_transport.sans_identifiants`), left for the guard to refuse elsewhere."""
-    url = (fields.get(name) or "").strip()
-    if _identifiers_allowed(fields, name):
-        return egress_transport.sans_identifiants(url, connector=CONNECTOR, field=name)
-    return url, None
 
 
 def is_session(fields: dict) -> bool:
@@ -112,15 +90,12 @@ def guard(base_url: str, *, titulaire: tuple) -> Callable[[str], None]:
     """The egress guard of every login hop. Raises `egress.EgressRefused`. The
     operator's named exceptions apply only to a hop on the card's own host, and only
     those that name the card's holder (`titulaire`, `egress.titulaire_de`)."""
-    def host_of(url: str) -> str:
-        # The exception is granted on the host of the connection.
-        return egress.destination(url, connector=CONNECTOR, field="session")[0]
-
-    base_host = host_of(base_url)
+    base_host = (urlsplit(base_url).hostname or "").lower()
 
     def check(url: str) -> None:
+        host = (urlsplit(url).hostname or "").lower()
         egress.check_url(url, connector=CONNECTOR, field="session",
-                         titulaire=titulaire if host_of(url) == base_host else egress.AUCUN)
+                         titulaire=titulaire if host == base_host else egress.AUCUN)
     return check
 
 

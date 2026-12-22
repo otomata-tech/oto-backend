@@ -171,7 +171,6 @@ def socle(monkeypatch):
                         lambda sub, **kw: vus.append(("create", sub, kw)) or "oto_ENFANT")
     monkeypatch.setattr(at.db, "list_api_tokens",
                         lambda sub, **kw: vus.append(("list", sub, kw)) or [])
-    monkeypatch.setattr(at.db, "jeton_de_lecture_d_org", lambda **kw: None)
     monkeypatch.setattr(at.db, "revoke_api_token",
                         lambda sub, tid, **kw: vus.append(("revoke", sub, tid, kw)) or True)
     monkeypatch.setattr(at.org_store, "org_du_compte_de_service", lambda sub: None)

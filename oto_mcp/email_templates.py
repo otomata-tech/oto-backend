@@ -204,72 +204,14 @@ def send_resource_shared_email(to: str, *, type_label: str, name: str | None,
         mention=_charte.mention_transactionnelle(m, locale), locale=locale))
 
 
-def _agent_a_allumer(retenus: int, secret: bool, locale: str | None, *,
-                     garde: bool, sharer: str | None) -> str:
-    """Les paragraphes propres à un agent reçu : il est éteint, il agira avec les comptes
-    de son nouveau propriétaire, et lui seul l'allume, sur sa page. `retenus` : ce qui
-    partira à l'allumage, et comment l'écarter avant. `secret` : l'agent se déclenche par
-    un webhook dont le secret se renouvelle. `garde` : l'ancien propriétaire (`sharer`)
-    en reste éditeur."""
-    if locale == "en":
-        textes = ["it is switched off: nothing runs until you switch it on, from its page. "
-                  "it will then act with your connected accounts."]
-        if garde:
-            textes.append(f"{sharer or 'its previous owner'} can still edit and run this "
-                          "agent, which acts with your accounts; remove their access if you "
-                          "do not want that.")
-        textes.append("review its instructions before switching it on.")
-        if retenus:
-            pluriel = retenus > 1
-            textes.append(
-                f"{retenus} received event{'s' if pluriel else ''} "
-                f"{'are' if pluriel else 'is'} on hold and will run when you switch it on, "
-                "with the settings the agent had when it received "
-                f"{'them' if pluriel else 'it'}. to discard "
-                f"{'them' if pluriel else 'it'}, clear its queue before switching it on "
-                "(clear_queue).")
-        if secret:
-            textes.append("it is started by a webhook: we suggest renewing its secret "
-                          "(rotate_secret), then giving the new one to the sender.")
-    else:
-        textes = ["il est éteint : rien ne tourne tant que vous ne l'avez pas allumé, depuis "
-                  "sa page. il agira alors avec vos comptes connectés."]
-        if garde:
-            textes.append(f"{sharer or 'son ancien propriétaire'} peut encore modifier et "
-                          "lancer cet agent, qui agit avec vos comptes ; retirez-lui l'accès "
-                          "si vous ne le voulez pas.")
-        textes.append("relisez sa consigne avant de l'allumer.")
-        if retenus:
-            pluriel = retenus > 1
-            textes.append(
-                f"{retenus} événement{'s' if pluriel else ''} reçu{'s' if pluriel else ''} "
-                f"{'sont' if pluriel else 'est'} en attente et "
-                f"{'partiront' if pluriel else 'partira'} à l'allumage, avec les réglages "
-                f"qu'avait l'agent {'à leur' if pluriel else 'à sa'} réception. pour "
-                f"{'les' if pluriel else 'le'} retirer, videz sa file "
-                "avant de l'allumer (clear_queue).")
-        if secret:
-            textes.append("il se déclenche par un webhook : nous vous conseillons de "
-                          "renouveler son secret (rotate_secret), puis de donner le nouveau "
-                          "à la source.")
-    return "".join(f'<p style="{_charte.PARA}">{_email._esc(t)}</p>' for t in textes)
-
-
 def send_resource_transferred_email(to: str, *, type_label: str, name: str | None,
                                     app_url: str, sharer: str | None = None,
                                     brand: str | None = None,
-                                    locale: str | None = None,
-                                    a_allumer: bool = False, retenus: int = 0,
-                                    secret: bool = False, garde: bool = False) -> bool:
+                                    locale: str | None = None) -> bool:
     """Email à un utilisateur à qui on vient de TRANSFÉRER la propriété d'une
     ressource (ADR 0030). Best-effort. `type_label` déjà dans la langue de
     `locale`, cf. `send_resource_shared_email`. Voix funnel dans les deux
-    langues : vouvoiement/« you » + minuscules.
-
-    `a_allumer` = un agent, qui arrive ÉTEINT (`runner_don_prevenu`) : l'email dit que
-    rien ne tourne avant que son nouveau propriétaire l'allume, `retenus` combien
-    d'événements reçus partiront alors, `secret` qu'un webhook a un secret à renouveler, et
-    `garde` que l'ancien propriétaire peut encore le modifier et le lancer."""
+    langues : vouvoiement/« you » + minuscules."""
     m = _charte.marque(brand)
     locale = locale or m.langue or None
     if locale == "en":
@@ -281,8 +223,6 @@ def send_resource_transferred_email(to: str, *, type_label: str, name: str | Non
         contenu = (f'<p style="{_charte.PARA}">{who} ownership of '
                    f'<strong>{_email._esc(titre)}</strong> on {_email._esc(m.nom)} to '
                    f'you — you are now the owner.</p>'
-                   + (_agent_a_allumer(retenus, secret, locale, garde=garde, sharer=sharer)
-                      if a_allumer else "")
                    + _email._bouton(app_url, f"open in {m.nom}", brand))
     else:
         titre = f"{type_label} « {name} »" if name else f"un {type_label}"
@@ -293,8 +233,6 @@ def send_resource_transferred_email(to: str, *, type_label: str, name: str | Non
         contenu = (f'<p style="{_charte.PARA}">{who} la propriété de '
                    f'<strong>{_email._esc(titre)}</strong> sur {_email._esc(m.nom)} — '
                    f'vous en êtes désormais propriétaire.</p>'
-                   + (_agent_a_allumer(retenus, secret, locale, garde=garde, sharer=sharer)
-                      if a_allumer else "")
                    + _email._bouton(app_url, f"ouvrir dans {m.nom}", brand))
     return _envoyer(m, to, subject, _charte.page(
         m, contenu, preheader=apercu,
@@ -335,14 +273,12 @@ def send_app_edited_email(to: str, *, name: str | None, editor: str | None,
 
 
 def send_app_share_on_hold_email(to: str, *, name: str | None, invitee: str | None,
-                                 app_url: str, reopens: bool = False,
-                                 brand: str | None = None,
+                                 app_url: str, brand: str | None = None,
                                  locale: str | None = None) -> bool:
-    """Email à l'ÉMETTEUR d'un partage d'une app que l'instance garde en attente
+    """Email à l'ÉMETTEUR d'un partage Utiliser d'une app que l'instance garde en attente
     (`partage_en_attente.retenu` : standard de sécurité exigé, app hors standard) :
-    l'invité a ouvert le lien, rien ne lui est encore donné. `reopens` = ce qui le retient
-    est le périmètre de lignes d'un partage échu que l'acceptation reprendrait. Best-effort.
-    Voix funnel dans les deux langues : vouvoiement/« you » + minuscules."""
+    l'invité a ouvert le lien, rien ne lui est encore donné. Best-effort. Voix funnel
+    dans les deux langues : vouvoiement/« you » + minuscules."""
     m = _charte.marque(brand)
     locale = locale or m.langue or None
     if locale == "en":
@@ -351,14 +287,10 @@ def send_app_share_on_hold_email(to: str, *, name: str | None, invitee: str | No
         subject = (f"{name} — share on hold on {m.nom}" if name
                    else f"an app share on hold on {m.nom}")
         apercu = "a share of your app is on hold"
-        motif = (f'they already held a share of this app, now expired. It would be '
-                 f'reopened with its row scope, and with that scope the app does not yet '
-                 f'meet the app security rules of {_email._esc(m.nom)}.' if reopens else
-                 f'the app does not yet meet the app security rules of '
-                 f'{_email._esc(m.nom)}.')
         contenu = (f'<p style="{_charte.PARA}">{qui} opened the link to '
                    f'<strong>{_email._esc(titre)}</strong> you shared on '
-                   f'{_email._esc(m.nom)}. The share stays on hold: {motif}</p>'
+                   f'{_email._esc(m.nom)}. The share stays on hold: the app does not yet '
+                   f'meet the app security rules of {_email._esc(m.nom)}.</p>'
                    f'<p style="{_charte.PARA}">Once the app is fixed, access is given '
                    f'the next time the link is opened.</p>'
                    + _email._bouton(app_url, f"open the app in {m.nom}", brand))
@@ -368,15 +300,10 @@ def send_app_share_on_hold_email(to: str, *, name: str | None, invitee: str | No
         subject = (f"{name} — partage en attente sur {m.nom}" if name
                    else f"un partage d’app en attente sur {m.nom}")
         apercu = "un partage de votre app est en attente"
-        motif = (f'cette personne tenait déjà un partage de cette app, arrivé à échéance. '
-                 f'Il serait repris avec son périmètre de lignes, et avec ce périmètre '
-                 f'l’app ne respecte pas encore les règles de sécurité des apps de '
-                 f'{_email._esc(m.nom)}.' if reopens else
-                 f'l’app ne respecte pas encore les règles de sécurité des apps de '
-                 f'{_email._esc(m.nom)}.')
         contenu = (f'<p style="{_charte.PARA}">{qui} a ouvert le lien vers '
                    f'<strong>{_email._esc(titre)}</strong> que vous avez partagée sur '
-                   f'{_email._esc(m.nom)}. Ce partage reste en attente : {motif}</p>'
+                   f'{_email._esc(m.nom)}. Ce partage reste en attente : l’app ne respecte '
+                   f'pas encore les règles de sécurité des apps de {_email._esc(m.nom)}.</p>'
                    f'<p style="{_charte.PARA}">Une fois l’app corrigée, l’accès est donné '
                    f'à la prochaine ouverture du lien.</p>'
                    + _email._bouton(app_url, f"ouvrir l’app dans {m.nom}", brand))
@@ -1033,48 +960,6 @@ def send_admin_facteurs_email(to: str, *, compte: str, role: str, changement: st
             "(UTC). Le titulaire a reçu le même avis.</p>"
             f'<p style="{_charte.PARA}">s\'il ne reconnaît pas ce geste : retirer son rôle '
             "(<code>oto_admin_user op=set_role</code>), puis remettre ses facteurs à zéro "
-            "avec lui.</p>")
-    return _envoyer(m, to, subject, _charte.page(
-        m, contenu, preheader=subject,
-        mention=_charte.mention_transactionnelle(m, "en" if en else None),
-        locale="en" if en else "fr"))
-
-
-def send_admin_adresse_email(to: str, *, ancienne: str, nouvelle: str, role: str,
-                             quand: str, titulaire: bool,
-                             locale: str | None = None) -> bool:
-    """L'alerte d'une adresse remplacée sur un compte d'administration de la plateforme
-    (`auth.alerte_adresse_admin`). À l'ANCIENNE adresse (`titulaire`) : « si ce n'est pas
-    vous », sans la nouvelle ; aux autres admins : les deux adresses et le geste à faire."""
-    m = _charte.marque(None)
-    en = titulaire and locale == "en"
-    avant, apres = _email._esc(ancienne), _email._esc(nouvelle)
-    date, rang = _email._esc(quand), _email._esc(role)
-    if titulaire and en:
-        subject = "e-mail address changed on your administrator account"
-        contenu = (
-            f'<p style="{_charte.PARA}">the e-mail address of your platform administrator '
-            f"account ({rang}) is no longer <strong>{avant}</strong>: it was replaced on "
-            f"{date} (UTC). Messages about this account now go to the new address.</p>"
-            f'<p style="{_charte.PARA}">if this was not you, reply to this message or warn '
-            "another platform administrator right away.</p>")
-    elif titulaire:
-        subject = "adresse changée sur votre compte administrateur"
-        contenu = (
-            f'<p style="{_charte.PARA}">l\'adresse de votre compte administrateur de la '
-            f"plateforme ({rang}) n'est plus <strong>{avant}</strong> : elle a été remplacée "
-            f"le {date} (UTC). Les messages de ce compte partent désormais à la nouvelle "
-            "adresse.</p>"
-            f'<p style="{_charte.PARA}">si ce n\'est pas vous, répondez à ce message ou '
-            "prévenez sans attendre un autre administrateur de la plateforme.</p>")
-    else:
-        subject = f"[équipe] adresse changée : {ancienne}"
-        contenu = (
-            f'<p style="{_charte.PARA}">l\'adresse du compte administrateur '
-            f"<strong>{avant}</strong> ({rang}) a été remplacée par <strong>{apres}</strong>, "
-            f"le {date} (UTC). L'ancienne adresse a reçu un avis.</p>"
-            f'<p style="{_charte.PARA}">si le titulaire ne reconnaît pas ce geste : retirer '
-            "son rôle (<code>oto_admin_user op=set_role</code>), puis rétablir son adresse "
             "avec lui.</p>")
     return _envoyer(m, to, subject, _charte.page(
         m, contenu, preheader=subject,

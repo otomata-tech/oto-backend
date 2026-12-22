@@ -45,13 +45,3 @@ DESCRIPTION = (
     "retrieve the signed PDF, work from templates or in bulk sends. "
     "Everyone sets their own key: documents go out in the name of their account."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "signwell_act": "recipients name subject message options",
-    "signwell_bulk_send": "csv csv_base64 name subject message",
-    "signwell_document": "files recipients name subject message options",
-    "signwell_template": (
-        "files recipients placeholders template_fields name subject message options"),
-}

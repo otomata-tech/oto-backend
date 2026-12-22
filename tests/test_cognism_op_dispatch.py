@@ -94,9 +94,9 @@ def test_search_explicit_page_size_wins(client):
 
 
 def test_search_passes_filters_and_cursor_through(client):
-    _tool("cognism_search")(op="contact", filters={"firstName": "Jane"},
+    _tool("cognism_search")(op="contact", filters={"firstName": "Stjepan"},
                             last_returned_key="cur-1")
-    assert client.search_contacts.call_args.args[0] == {"firstName": "Jane"}
+    assert client.search_contacts.call_args.args[0] == {"firstName": "Stjepan"}
     assert client.search_contacts.call_args.kwargs["last_returned_key"] == "cur-1"
 
 

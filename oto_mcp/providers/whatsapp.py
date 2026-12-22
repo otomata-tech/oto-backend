@@ -32,9 +32,3 @@ DESCRIPTION = (
     "WhatsApp Web: list your conversations, read a thread and send a "
     "message, under your own number."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "whatsapp_act": "text recipient_id",
-}

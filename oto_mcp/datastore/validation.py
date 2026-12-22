@@ -29,12 +29,10 @@ from .motifs import _pattern_re
 from .declaration import (_fields, borne_du_motif, cle_d_element, max_length_of,
                           pattern_of, status_field, validation_active)
 from . import dates, liens, telephone
-from . import regle_attendue as ra
 from . import validation_complete as vc
 from .etats_declares import etats_trahis
 from .types_declares import types_trahis
 from .cycle_de_vie import lifecycle_of, refus_de_transition, table_des_transitions
-from .trace import Faute, recu
 from .hors_schema import _unknown_subkey_refusal, _unknown_subkeys
 from .couches_exigees import couches_manquantes, gabarit_de_couche
 from .phrases_de_refus import (
@@ -45,13 +43,6 @@ from .phrases_de_refus import (
 _NUM_RE = re.compile(r"^-?\d+(\.\d+)?$")
 
 
-def _type_attendu(path: str, attendu: str, value: Any) -> Faute:
-    """« colonne : type attendu, type reçu » — la trace d'une faute de forme, et la phrase
-    servie quand elle ne cite pas la valeur."""
-    texte = f"{path}: expected {attendu}, got {recu(value)}"
-    return Faute(texte, texte, colonne=path, regle=ra.TYPE)
-
-
 def _conformite_scalaire(value: Any, ftype: Optional[str], path: str,
                          cible: Any = None) -> list[str]:
     """La FORME d'une valeur scalaire, sans son appartenance à une liste — que
@@ -59,52 +50,47 @@ def _conformite_scalaire(value: Any, ftype: Optional[str], path: str,
     tenir : ils rendent `[]`. `cible` = la `target` d'un lien (`ref`), que le refus
     nomme pour dire où lire l'`_id`."""
     if ftype == "text":
-        return [] if isinstance(value, str) else [_type_attendu(path, "text", value)]
+        return [] if isinstance(value, str) else [f"{path}: expected text, got {type(value).__name__}"]
     if ftype == "number":
         if isinstance(value, bool):
-            return [_type_attendu(path, "number", value)]
+            return [f"{path}: expected number, got bool"]
         if isinstance(value, (int, float)):
             return []
         if isinstance(value, str) and _NUM_RE.match(value.strip()):
             return []  # coercible — l'agent écrit souvent "42"
-        return [Faute(f"{path}: expected number, got {value!r}",
-                      _type_attendu(path, "number", value))]
+        return [f"{path}: expected number, got {value!r}"]
     if ftype == "bool":
-        return [] if isinstance(value, bool) else [
-            Faute(f"{path}: expected bool, got {value!r}", _type_attendu(path, "bool", value))]
+        return [] if isinstance(value, bool) else [f"{path}: expected bool, got {value!r}"]
     if ftype in ("date", "datetime"):
         # #859 : LE juge des dates est `dates.lire` — la même lecture que la
         # normalisation d'écriture, les filtres et le script de reprise.
         if dates.est_lisible(value, ftype):
             return []
-        return [Faute(f"{path}: expected a readable date ({ftype}) — {dates.FORMES_ACCEPTEES} "
-                      f"—, got {value!r}", _type_attendu(path, ftype, value))]
+        return [f"{path}: expected a readable date ({ftype}) — {dates.FORMES_ACCEPTEES} "
+                f"—, got {value!r}"]
     if ftype == "url":
         if isinstance(value, str) and value.startswith(("http://", "https://")):
             return []
-        return [Faute(f"{path}: expected an http(s) URL, got {value!r}",
-                      _type_attendu(path, "url", value))]
+        return [f"{path}: expected an http(s) URL, got {value!r}"]
     if ftype == "email":
         if isinstance(value, str) and "@" in value and " " not in value.strip():
             return []
-        return [Faute(f"{path}: expected an email, got {value!r}",
-                      _type_attendu(path, "email", value))]
+        return [f"{path}: expected an email, got {value!r}"]
     if ftype == "phone":
         # oto#103 : jugé sur la forme COMPACTE (`telephone.normaliser`) — la mise en
         # forme lisible passe, une phrase ou un identifiant ne passe pas.
         if telephone.est_un_numero(value):
             return []
-        return [Faute(f"{path}: expected a phone number (international `+` and "
-                      f"country code, or national digits), got {value!r}",
-                      _type_attendu(path, "phone", value))]
+        return [f"{path}: expected a phone number (international `+` and "
+                f"country code, or national digits), got {value!r}"]
     if ftype == "ref":
         # Une cellule de lien porte l'`_id` d'une ligne de sa cible — sa FORME est
         # jugée, pas son existence (`liens.py` dit pourquoi). Le nom de la ligne est
         # le cas qu'on attrape : il a la forme d'un texte, jamais celle d'un `_id`.
         if liens.est_un_id_de_ligne(value):
             return []
-        return [Faute(f"{path}: expected a row `_id` (a link), got {value!r} — "
-                      f"{liens.ou_trouver(cible)}", _type_attendu(path, "ref", value))]
+        return [f"{path}: expected a row `_id` (a link), got {value!r} — "
+                f"{liens.ou_trouver(cible)}"]
     return []
 
 
@@ -126,9 +112,7 @@ def _hors_options(value: Any, options: Optional[list], path: str,
     allowed = [str(o) for o in options]
     if hors is not None:
         hors.append({"champ": path, "valeur": value, "options": allowed})
-    return [Faute(f"{path}: value {montrable(value)!r} not among the options ({', '.join(allowed)})",
-                  f"{path}: expected one of the declared options, got {recu(value)}",
-                  colonne=path, regle=ra.CHOIX)]
+    return [f"{path}: value {montrable(value)!r} not among the options ({', '.join(allowed)})"]
 
 
 def elements_reecrits(apres: Any, en_place: Any, cle: Optional[str]) -> Optional[set]:
@@ -206,17 +190,16 @@ def _type_error(value: Any, ftype: Optional[str], path: str,
         # (oto-backend#412) : `5` est l'option `"5"`, comme pour `required_when`, le
         # filtre et le tri. Seul un composite n'en est pas une.
         if valeur_comparee(value) is None:
-            return _faute([Faute(f"{path}: expected an enumeration value, got {value!r}",
-                                 _type_attendu(path, "enum", value))])
+            return _faute([f"{path}: expected an enumeration value, got {value!r}"])
         return _faute(_hors_options(value, options, path, hors))
     if ftype == "object":
         if not isinstance(value, dict):
-            return _faute([_type_attendu(path, "object", value)])
+            return _faute([f"{path}: expected object, got {type(value).__name__}"])
         return _row_errors(fields or [], value, path, closed=closed, hors=hors,
                            charge=charge, chemin=chemin)
     if ftype == "list":
         if not isinstance(value, list):
-            return _faute([_type_attendu(path, "list", value)])
+            return _faute([f"{path}: expected list, got {type(value).__name__}"])
         errors: list[str] = []
         of = of or {}
         sub_fields = of.get("fields")
@@ -241,7 +224,7 @@ def _type_error(value: Any, ftype: Optional[str], path: str,
             icharge = charge if ecrit else None
             if isinstance(sub_fields, list):
                 if not isinstance(item, dict):
-                    cible.append(_type_attendu(ipath, "object", item))
+                    cible.append(f"{ipath}: expected object, got {type(item).__name__}")
                     car.noter(icharge, ichemin, gabarit({"type": "object",
                                                          "fields": sub_fields}))
                 else:
@@ -335,9 +318,8 @@ def _row_errors(fields: list, data: dict, path: str,
                 if cle in vus:
                     continue
                 vus.add(cle)
-            errors.append(Faute(_unknown_subkey_refusal(
-                f"{path}.{cle}" if path else cle, fields),
-                f"{path or 'row'}: undeclared attribute"))
+            errors.append(_unknown_subkey_refusal(
+                f"{path}.{cle}" if path else cle, fields))
             # La charge nomme la clé DÉCLARÉE la plus proche, avec son gabarit : la
             # valeur envoyée sous le mauvais nom n'est pas recopiée.
             par_cle = {str(x["key"]): x for x in fields if x.get("key")}
@@ -378,7 +360,7 @@ def _row_errors(fields: list, data: dict, path: str,
                 isinstance(poses.get(key), dict)
                 and any(k in poses[key] for k in inconnues)))
             if couche_posee:
-                errors.append(Faute(inconnue, f"{fpath}: unknown sub-field(s)"))
+                errors.append(inconnue)
                 for p in proches:
                     if p:
                         car.noter(charge, car.champ(car.champ(chemin, str(key)), p),
@@ -443,13 +425,11 @@ def _row_errors(fields: list, data: dict, path: str,
                 seul_appel = (written is not None and pose
                               and isinstance(rw, dict) and rw
                               and not (set(rw) & written))
-                errors.append(Faute(f"{fpath}: required field missing{cause} — "
-                                    f"it expects {_forme_attendue(f)}"
-                                    + _clause_aiguillage(fields, rw)
-                                    + (_clause_un_seul_appel(rw) if seul_appel else "")
-                                    + _CLAUSE_VIDE_ASSUME,
-                                    f"{fpath}: required field missing",
-                                    colonne=fpath, regle=ra.REQUIS))
+                errors.append(f"{fpath}: required field missing{cause} — "
+                              f"it expects {_forme_attendue(f)}"
+                              + _clause_aiguillage(fields, rw)
+                              + (_clause_un_seul_appel(rw) if seul_appel else "")
+                              + _CLAUSE_VIDE_ASSUME)
                 if details is not None:
                     details.setdefault("expected_column", str(key))
                 attendu = gabarit(f)
@@ -489,7 +469,7 @@ def _row_errors(fields: list, data: dict, path: str,
                     and isinstance(value, str)
                     and value not in [str(o) for o in (f.get("options") or [])]):
                 cible = gardees[0]
-                errs_type[-1] = errs_type[-1].suivie_de(
+                errs_type[-1] += (
                     f" — this value goes in `{cible.get('key')}` "
                     f"({_forme_attendue(cible)}), not in `{key}`")
                 if details is not None:
@@ -527,8 +507,7 @@ def _row_errors(fields: list, data: dict, path: str,
             # liste déjà trop longue rendrait la ligne inécritable pour toujours, y
             # compris sur un champ sans rapport — le défaut que le type venait de
             # quitter, laissé sur son voisin immédiat.
-            trop = Faute(*[f"{fpath}: {len(value)} items, maximum {mi}"] * 2, colonne=fpath,
-                         regle=ra.NOMBRE)
+            trop = f"{fpath}: {len(value)} items, maximum {mi}"
             # Pas de charge : dire QUELS éléments retirer demanderait de recopier la
             # liste, et c'est à l'agent de choisir.
             if pose:
@@ -542,8 +521,7 @@ def _row_errors(fields: list, data: dict, path: str,
             if n > ml:
                 # La longueur CONSTATÉE autant que la borne : un refus qui ne dit
                 # pas de combien on dépasse fait deviner (signal #383).
-                errors.append(Faute(*[f"{fpath}: {n} characters, maximum {ml}"] * 2,
-                                    colonne=fpath, regle=ra.LONGUEUR))
+                errors.append(f"{fpath}: {n} characters, maximum {ml}")
                 car.noter(fcharge, fchemin, gabarit(f))
                 trop_long = True
         # #387 : la FORME, là où la taille ne sépare rien. Restreint aux clés que le
@@ -562,19 +540,16 @@ def _row_errors(fields: list, data: dict, path: str,
             # s'exécute que sur un sujet de taille connue. Au-delà : refus, sans
             # exécuter le motif.
             if len(texte) > borne_du_motif(f):
-                errors.append(Faute(*[
+                errors.append(
                     f"{fpath}: {len(texte)} characters — a column with a pattern is read on "
-                    f"{borne_du_motif(f)} characters at most"] * 2,
-                    colonne=fpath, regle=ra.MOTIF))
+                    f"{borne_du_motif(f)} characters at most")
                 car.noter(fcharge, fchemin, gabarit(f))
             elif not _pattern_re(motif).search(texte):
                 # La valeur CONSTATÉE autant que le motif attendu : sans le motif, le
                 # refus ne laisse rien à corriger ; sans la valeur, il fait relire la
                 # ligne pour savoir ce qui coince.
-                errors.append(Faute(
-                    f"{fpath}: {texte!r} does not match the pattern `{motif}`",
-                    f"{fpath}: expected the declared pattern, got {recu(value)}",
-                    colonne=fpath, regle=ra.MOTIF))
+                errors.append(
+                    f"{fpath}: {texte!r} does not match the pattern `{motif}`")
                 car.noter(fcharge, fchemin, gabarit(f))
     return errors
 
@@ -700,9 +675,7 @@ def validate_row(schema: Optional[dict], merged: dict, *,
             if states and str(new) not in states:
                 inconnu = f"{key}: unknown state {new!r} (states: {sorted(states)})"
                 if pose_etat:
-                    errors.append(Faute(inconnu, f"{key}: expected one of the declared states, "
-                                                 f"got {recu(new)}",
-                                        colonne=str(key), regle=ra.CHOIX))
+                    errors.append(inconnu)
                 elif gelees is not None:
                     gelees.append({"champ": str(key), "refus": inconnu})
             # L'état PRÉCÉDENT se déballe aussi : dès la deuxième écriture la ligne
@@ -721,10 +694,9 @@ def validate_row(schema: Optional[dict], merged: dict, *,
                 if table is not None:
                     allowed = set(table.get(str(unwrap(prev_status))) or [])
                     if str(new) not in allowed:
-                        errors.append(Faute(refus_de_transition(
+                        errors.append(refus_de_transition(
                             str(key), str(unwrap(prev_status)), str(new),
-                            sorted(allowed)), f"{key}: transition not allowed",
-                            colonne=str(key), regle=ra.TRANSITION))
+                            sorted(allowed)))
     if errors and charge:
         details.update(car.rendre(charge))
     return errors

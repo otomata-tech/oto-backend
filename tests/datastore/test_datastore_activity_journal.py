@@ -270,7 +270,7 @@ def test_row_activity_covers_rest_and_mcp(monkeypatch):
         {"created_at": "2026-07-28 16:05:09", "kind": "rest", "tool": "data_write",
          "args": {"datastore": "leads-clients", "ns_id": 160, "id": "row-1",
                   "fields": ["statut"], "from_status": "enrichi", "to_status": "ecarte"},
-         "ok": True, "error": None, "sub": "u-1", "email": "jane-example@example.com",
+         "ok": True, "error": None, "sub": "u-1", "email": "alexis@otomata.tech",
          "run_id": None, "run_label": None, "doctrine": None, "outcome": None},
         # ligne MCP historique : aucun des champs neufs → null / []
         {"created_at": "2026-07-27 09:00:00", "kind": "mcp", "tool": "data_rows",
@@ -458,7 +458,7 @@ def test_activity_surface_names_the_author(monkeypatch):
 
     def _emails(subs):
         seen.append(sorted(subs))
-        return {"u-1": "jane-example@example.com"}
+        return {"u-1": "alexis@otomata.tech"}
 
     monkeypatch.setattr(dsa.db, "emails_by_subs", _emails)
     entries = [{"sub": "u-1", "email": None}, {"sub": "u-1", "email": None},
@@ -467,7 +467,7 @@ def test_activity_surface_names_the_author(monkeypatch):
     dsa._attach_emails(entries)
 
     assert len(seen) == 1 and seen[0] == ["u-1", "u-1", "u-9"]
-    assert entries[0]["email"] == entries[1]["email"] == "jane-example@example.com"
+    assert entries[0]["email"] == entries[1]["email"] == "alexis@otomata.tech"
     assert entries[2]["email"] is None and entries[3]["email"] is None
 
 
@@ -628,7 +628,7 @@ def test_datastore_lens_correlates_on_the_id_without_a_tenant_bound(monkeypatch)
     sql = sink["sql"]
     id_axis, name_axis = sql.split(" UNION ALL ")
     assert "l.args->>'ns_id' = %s" in id_axis
-    assert "l.org_id = %s" not in id_axis                      # l'id ne se borne pas
+    assert "org_id" not in id_axis                      # l'id ne se borne pas
     assert ("COALESCE(l.args->>'datastore', l.args->>'namespace') = ANY(%s) "
             "AND l.org_id = %s") in name_axis   # le nom, si
 

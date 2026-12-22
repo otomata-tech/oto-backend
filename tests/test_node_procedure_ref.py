@@ -115,7 +115,7 @@ def seams(monkeypatch):
     monkeypatch.setattr(N.db_node, "ancestors_of", lambda nid, max_depth=12: [])
     monkeypatch.setattr(N.db_node, "siblings_of", lambda p, owner, cap=50: {})
     monkeypatch.setattr(N.db_shell, "direct_grants", lambda sub: [])
-    monkeypatch.setattr(N.db_shell, "names_of", lambda subs: {"u1": "Jane"})
+    monkeypatch.setattr(N.db_shell, "names_of", lambda subs: {"u1": "Alexis"})
     monkeypatch.setattr(N.ownership, "active_org_principals",
                         lambda sub, org: [("org", "2"), ("user", "u1"), ("group", "9")])
     return etat

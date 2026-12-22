@@ -7,17 +7,11 @@ colonnes ajoutables, agents, fichiers). Il peut en plus déclarer des **rôles**
 manifeste pour qui le tient, jamais plus :
 
 - `tables` : absent = tous les tableaux du manifeste ; présent = ceux-là SEULS, chacun
-  `true` (tel que déclaré) ou `{fields?, set?, add?, remove?, files?}`, dont chaque clé
-  ABSENTE hérite du manifeste et chaque clé PRÉSENTE en est un sous-ensemble (`set: {}`,
-  `add: []`, `remove: false` : aucune écriture). Les fichiers joints aux lignes : hérités,
-  ils se lisent, et se joignent ou se retirent si le rôle écrit déjà dans le tableau ;
-  `files: true` écrit dans le rôle les ouvre en écriture à lui seul, `files: false` les
-  ferme, lecture comprise ;
+  `true` (tel que déclaré) ou `{fields?, set?, add?, remove?}`, dont chaque clé ABSENTE
+  hérite du manifeste et chaque clé PRÉSENTE en est un sous-ensemble (`set: {}`,
+  `add: []`, `remove: false` : aucune écriture) ;
 - `agents` : absent = ceux du manifeste ; présent = une liste de noms, ou
   `{nom: true | {run?, input?}}` (`run: false` : lire ses runs sans le lancer) ;
-- `recipes` : absent = celles du manifeste, sauf une recette qui écrit dans un tableau que
-  ce rôle n'écrit pas (`ecrit_librement`) ; présent = une liste de noms, celles-là seules
-  (`[]` : aucune) — y nommer une recette l'ouvre, tableau en lecture seule ou non ;
 - `files` : absent = comme le manifeste ; `false` = ni dépôt ni liste de fichiers ;
 - `rows` : un PÉRIMÈTRE DE LIGNES, `{tableau: {champ: "$email" | "$share"}}` — ce
   lecteur ne voit, n'écrit et n'ajoute que les lignes dont le champ porte son adresse
@@ -85,7 +79,7 @@ def _table_du_role(where: str, spec: Any, t: dict, problems: list[str]) -> Optio
     if spec is True:
         return {}
     if not isinstance(spec, dict):
-        problems.append(f"{where} must be true or an object with fields / set / add / remove / files.")
+        problems.append(f"{where} must be true or an object with fields / set / add / remove.")
         return None
     out: dict = {}
     if "fields" in spec:
@@ -147,14 +141,7 @@ def _table_du_role(where: str, spec: Any, t: dict, problems: list[str]) -> Optio
             problems.append(f"{where}.remove: the app can't remove rows from this table.")
         else:
             out["remove"] = spec["remove"]
-    if "files" in spec:
-        if not isinstance(spec["files"], bool):
-            problems.append(f"{where}.files must be true or false.")
-        elif spec["files"] and not t.get("files"):
-            problems.append(f"{where}.files: the app keeps no files on this table.")
-        else:
-            out["files"] = spec["files"]
-    inconnues = sorted(set(spec) - {"fields", "set", "add", "remove", "files"})
+    inconnues = sorted(set(spec) - {"fields", "set", "add", "remove"})
     if inconnues:
         problems.append(f"{where}: unknown keys: {', '.join(inconnues)}.")
     return out
@@ -273,21 +260,6 @@ def forme(raw: dict, clean: dict, alias_ok) -> list[str]:
                     else:
                         problems.append(f"{where}.agents.{alias} must be true or an object.")
                 role["agents"] = agents
-        if "recipes" in r:
-            noms = _noms(r["recipes"])
-            if noms is None:
-                problems.append(f"{where}.recipes must be a list of recipe names.")
-            else:
-                inconnues = [n for n in noms if n not in (clean.get("recipes") or {})]
-                if inconnues:
-                    problems.append(f"{where}.recipes: the app declares no recipe "
-                                    f"{', '.join(inconnues)}.")
-                for n in noms:
-                    t = ((clean.get("recipes") or {}).get(n) or {}).get("table")
-                    if t and "tables" in role and t not in role["tables"]:
-                        problems.append(f"{where}.recipes: “{n}” writes into table “{t}”, "
-                                        "which this role doesn't open.")
-                role["recipes"] = [n for n in noms if n not in inconnues]
         if "rows" in r:
             lignes = _lignes_du_role(where, r["rows"], r.get("tables"), clean, role, problems)
             if lignes is not None:
@@ -311,8 +283,7 @@ def forme(raw: dict, clean: dict, alias_ok) -> list[str]:
                     problems.append(f"{where}.sections: `*` is reserved for markup every "
                                     "role gets.")
                 role["sections"] = s
-        inconnues = sorted(set(r) - {"label", "tables", "agents", "recipes", "files", "sections",
-                                       "rows"})
+        inconnues = sorted(set(r) - {"label", "tables", "agents", "files", "sections", "rows"})
         if inconnues:
             problems.append(f"{where}: unknown keys: {', '.join(inconnues)}.")
         roles[key] = role
@@ -358,20 +329,6 @@ def champs_de_perimetre(clean: dict) -> dict[str, set[str]]:
     return out
 
 
-def joint(t: dict) -> bool:
-    """Ce tableau, vu par un rôle, laisse-t-il joindre et retirer des fichiers ?"""
-    return bool(t.get("files")) and t.get("attach") is not False
-
-
-def _fichiers_du_role(t: dict, spec: dict) -> dict:
-    """`attach: false` sur un tableau à fichiers que le rôle lit sans les changer : il n'y
-    écrit rien d'autre (`set`, `add`, `remove`) et ne dit pas `files: true` lui-même."""
-    if not t.get("files") or spec.get("files") is True or any(
-            t.get(k) for k in ("set", "add", "remove")):
-        return t
-    return {**t, "attach": False}
-
-
 def resserrer(manifest: dict, role: Optional[str]) -> dict:
     """Le manifeste vu par qui tient `role` (None = le manifeste entier), SANS la
     définition des rôles. Ne fait que retirer."""
@@ -380,11 +337,9 @@ def resserrer(manifest: dict, role: Optional[str]) -> dict:
     if r is None:
         return m
     tables = manifest.get("tables") or {}
-    du_role = r.get("tables")
-    if du_role is not None:
-        tables = {a: {**tables[a], **spec} for a, spec in du_role.items() if a in tables}
-    m["tables"] = {a: _fichiers_du_role(t, (du_role or {}).get(a) or {})
-                   for a, t in tables.items()}
+    if "tables" in r:
+        tables = {a: {**tables[a], **spec} for a, spec in r["tables"].items() if a in tables}
+    m["tables"] = tables
     agents = manifest.get("agents") or {}
     if "agents" in r:
         out = {}
@@ -397,44 +352,8 @@ def resserrer(manifest: dict, role: Optional[str]) -> dict:
                       "input": run and bool(agents[a].get("input")) and spec.get("input", True)}
         agents = out
     m["agents"] = agents
-    # Une liste de noms : celles-là SEULES (`[]` : aucune recette pour ce rôle). Sans
-    # liste, pas une recette qui écrit là où ce rôle n'écrit pas. Et jamais
-    # une recette dont le tableau d'écriture n'est pas ouvert à ce rôle : le lecteur de
-    # manifeste du front refuse l'app ENTIÈRE quand une recette nomme un tableau absent.
-    recettes = {a: v for a, v in (manifest.get("recipes") or {}).items()
-                if (not v.get("table") or v["table"] in tables)
-                and (a in r["recipes"] if "recipes" in r else
-                     not v.get("table") or ecrit_librement(
-                         m, _bornes(manifest, r), str(tables[v["table"]].get("table"))))}
-    if recettes:
-        m["recipes"] = recettes
-    else:
-        m.pop("recipes", None)
     m["files"] = bool(manifest.get("files")) and r.get("files", True)
     return m
-
-
-def _bornes(manifest: dict, r: dict) -> set[str]:
-    """Les tableaux, par numéro, dont un rôle borne les lignes (`rows`)."""
-    tables = manifest.get("tables") or {}
-    return {str(tables[a].get("table")) for a, champs in (r.get("rows") or {}).items()
-            if champs and a in tables}
-
-
-def ecrit_librement(resserre: dict, bornes, ns: str) -> bool:
-    """Le manifeste RESSERRÉ écrit-il le tableau `ns` (son numéro, sous n'importe quel
-    alias : `set`, `add` ou `remove`), sans que ses lignes soient bornées ? C'est ce qui
-    ouvre par défaut une recette qui y écrit : elle n'écrit ni par `set`, ni dans un
-    périmètre de lignes."""
-    return str(ns) not in bornes and any(
-        t.get("set") or t.get("add") or t.get("remove")
-        for t in (resserre.get("tables") or {}).values() if str(t.get("table")) == str(ns))
-
-
-def recettes_nommees(manifest: dict, role: Optional[str]) -> list[str]:
-    """Les recettes que `role` nomme lui-même (`roles.<r>.recipes`)."""
-    r = (manifest.get("roles") or {}).get(role) if role else None
-    return list((r or {}).get("recipes") or [])
 
 
 def choix_du_lecteur(sub: str, app: dict) -> dict:

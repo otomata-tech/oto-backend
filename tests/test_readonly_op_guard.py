@@ -3,7 +3,6 @@ POST `{op:…}` : la garde ne peut pas se baser sur la méthode HTTP, elle lit l
 corps (`_peek_op`) et n'autorise que les ops de lecture (`_READ_OPS`), en rejouant le
 corps intact au handler aval.
 """
-import asyncio
 import json
 
 import pytest
@@ -67,53 +66,6 @@ async def test_multi_chunk_body_reassembled():
     assert (await replay())["body"] == b'"get"}'
 
 
-def _suite(*messages):
-    """Un `receive` qui rend `messages` dans l'ordre, puis attend ; `lus` les compte."""
-    reste, lus = list(messages), []
-
-    async def receive():
-        if not reste:
-            await asyncio.Event().wait()
-        lus.append(reste.pop(0))
-        return lus[-1]
-    return receive, lus
-
-
-PARTI = {"type": "http.disconnect"}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("corps", [
-    [b'{"op":"list"}'], [b'{"op":', b'"list"', b"}"], [b""]])
-async def test_le_corps_rejoue_la_suite_vient_du_vrai_receive(corps):
-    messages = [{"type": "http.request", "body": c, "more_body": i < len(corps) - 1}
-                for i, c in enumerate(corps)]
-    receive, lus = _suite(*messages, PARTI)
-    _, replay = await _peek_op(receive)
-    assert lus == messages
-    assert [await replay() for _ in messages] == messages
-    assert await replay() == PARTI
-
-
-@pytest.mark.asyncio
-async def test_le_corps_rejoue_la_lecture_attend_le_depart_du_client():
-    receive, _ = _suite({"type": "http.request", "body": b"{}", "more_body": False})
-    _, replay = await _peek_op(receive)
-    await replay()
-    with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(replay(), 0.05)
-
-
-@pytest.mark.asyncio
-async def test_un_depart_pendant_le_corps_est_rejoue_puis_reste_dit():
-    debut = {"type": "http.request", "body": b'{"op":', "more_body": True}
-    receive, lus = _suite(debut, PARTI)
-    op, replay = await _peek_op(receive)
-    assert op is None
-    rendus = [await asyncio.wait_for(replay(), 1) for _ in range(4)]
-    assert rendus == [debut, PARTI, PARTI, PARTI] and lus == [debut, PARTI]
-
-
 def test_read_ops_cover_dashboard_reads():
     for o in ("list", "get", "search", "revisions", "inventory", "list_templates",
               "state"):  # `state` : compteurs d'une campagne (oto#221)
@@ -158,10 +110,7 @@ ECRITURES = {
     "resources.govern.v2": {"share", "unshare", "transfer"},
     "runner.fleets": {"create", "update", "launch", "stop", "take", "beat", "ack_stop"},
     "runner.jobs": {"enqueue", "claim", "bind_run", "extend", "complete", "defer", "reserve",
-                    "meter", "forfait",
-                    # N'écrit rien, mais n'est servie qu'aux workers : une consultation
-                    # n'a pas à tenir une requête ouverte. Refusée, comme le reste.
-                    "wait"},
+                    "meter", "forfait"},
     "runner.triggers": {"create", "update", "delete", "clear_queue", "rotate_secret",
                         "take_over", "give", "rotate_address", "share", "unshare",
                         "connect_source", "disconnect_source", "run_now", "rerun", "link",

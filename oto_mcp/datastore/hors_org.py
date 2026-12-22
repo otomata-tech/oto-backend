@@ -33,7 +33,6 @@ from __future__ import annotations
 from typing import Optional
 
 from .. import db, org_store, ownership, session_org
-from ..db.lecteur_activite import AUTRE_ORG_MCP
 
 
 def run_courant() -> Optional[str]:
@@ -100,7 +99,7 @@ def indice_autre_org(sub: Optional[str], datastore: str,
         ou = ", ".join(f"org {o} \"{n or 'unnamed'}\"" for o, n in ailleurs)
         ici = (f"org {org_courante} \"{_nom(org_courante)}\""
                if org_courante is not None else "your personal space (no org)")
-        return (f"{AUTRE_ORG_MCP}{ou}. This call was "
+        return (f"it exists in another of your organizations: {ou}. This call was "
                 f"resolved in {ici} — pass `_org={ailleurs[0][0]}` on the call.")
     # noqa: SILENT — un indice est un bonus : absent plutôt que faux, jamais une erreur interne à la place du refus
     except Exception:  # noqa: BLE001

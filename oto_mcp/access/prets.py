@@ -361,22 +361,14 @@ class PretsDuParcours:
     def __init__(self):
         self.ecartes: dict = {}
         self.servis: dict = {}
-        self.sans_leurs_prets: set[int] = set()
 
-    def au_palier_equipe(self, group_id: int, porteur: str, sub: str, nom: Optional[str], *,
+    def au_palier_equipe(self, group_id: int, porteur: str, nom: Optional[str], *,
                          multi: bool) -> tuple[bool, Optional[tuple]]:
-        """`(decided, hit)` at a team's rung (`_au_palier`). A loan to a team serves its
-        MEMBERS: whoever reaches the team otherwise (an org admin who governs it, the
-        beneficiary of a project it shares) is served the team's own keys, never its
-        loans. Membership is read only when a loan exists."""
+        """`(decided, hit)` at a team's rung (`_au_palier`)."""
         if porteur in RESOLVEUR_PROPRE:
             return False, None
-        from .. import group_store
-        pretes = prets_de_l_equipe(group_id, porteur)
-        if pretes and not group_store.is_group_member(sub, group_id):
-            self.sans_leurs_prets.add(int(group_id))
-            return False, None
-        return self._au_palier("group", str(group_id), pretes, porteur, nom, multi=multi)
+        return self._au_palier("group", str(group_id), prets_de_l_equipe(group_id, porteur),
+                               porteur, nom, multi=multi)
 
     def au_palier_org(self, org_id: int, porteur: str, sub: str, nom: Optional[str], *,
                       multi: bool) -> tuple[bool, Optional[tuple]]:
@@ -387,15 +379,15 @@ class PretsDuParcours:
         return self._au_palier("org", str(org_id), prets_de_l_org(org_id, porteur, sub),
                                porteur, nom, multi=multi)
 
-    def cle_de_l_equipe(self, group_id: int, porteur: str, *compte: str) -> Optional[str]:
-        """The key a team rung reads (`compte`: the account, on a multi-account
-        connector): its own row only for a carrier of `RESOLVEUR_PROPRE` (whose loans its
-        resolver judges) and for a caller its loans do not serve (`au_palier_equipe`),
-        else with the loans `group_store` reads as team keys."""
+    @staticmethod
+    def cle_de_l_equipe(group_id: int, porteur: str, account: str) -> Optional[str]:
+        """The key a multi-account team rung reads: its own row only for a carrier of
+        `RESOLVEUR_PROPRE` (whose loans its resolver judges), else with the loans
+        `group_store` reads as team keys."""
         from .. import group_store
-        if porteur in RESOLVEUR_PROPRE or int(group_id) in self.sans_leurs_prets:
-            return credentials_store.get_credential("group", str(group_id), porteur, *compte)
-        return group_store.get_group_secret(group_id, porteur, *compte)
+        if porteur in RESOLVEUR_PROPRE:
+            return credentials_store.get_credential("group", str(group_id), porteur, account)
+        return group_store.get_group_secret(group_id, porteur, account)
 
     def _au_palier(self, palier: str, eid: str, pretes: list[dict], porteur: str,
                    nom: Optional[str], *, multi: bool) -> tuple[bool, Optional[tuple]]:

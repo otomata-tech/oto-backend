@@ -56,11 +56,9 @@ from typing import Optional
 from urllib.parse import quote
 
 from . import media_store, upload_tokens
+from .journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
-
-#: Le retard d'une purge jouée chaque heure (`objets_a_retirer.pas_avant`).
-MARGE_DES_ECHUS = timedelta(hours=6)
 
 TYP = "upload_large"
 #: Le plafond du dépôt scaleway en parties.
@@ -369,7 +367,8 @@ def terminer(payload: dict) -> dict:
         # même lien reprend.
         if (e.status, e.code) == (415, "file_type") and db.consume_upload_token(
                 payload["jti"]):
-            _jeter(key, pid)
+            db.liberer_gros_depot(key)
+            _retirer(key)
         raise
     filename = target.get("filename") or "file"
     echeance = datetime.now(timezone.utc) + timedelta(days=keep_days())
@@ -408,7 +407,8 @@ def terminer(payload: dict) -> dict:
         # Le droit ou la place a manqué entre le premier jugement et l'écriture : ce
         # dépôt n'est pas rangé, et son objet ne reste pas.
         if db.consume_upload_token(payload["jti"]):
-            _jeter(key, pid)
+            db.liberer_gros_depot(key)
+            _retirer(key)
         raise refus
     db.log_project_activity(pid, sub, "project.file_add", target.get("title") or filename)
     return {"ok": True, "kind": "project_file",
@@ -419,52 +419,34 @@ def terminer(payload: dict) -> dict:
 
 
 def supprimer_fichier_projet(fichier: dict) -> bool:
-    """Supprime un fichier de projet — LA voie de toutes les suppressions (l'outil, la
-    route, l'échéance). Il quitte le projet et sa clé entre dans la file des objets à retirer,
-    d'une transaction ; puis l'objet est remis en privé et effacé (`objets_a_retirer`). Rend
-    False si le stockage a refusé : le fichier ne se voit plus, sa clé attend dans la file, la
-    boucle réessaie (`suppression_en_attente` le dit à la personne)."""
-    from . import db, objets_a_retirer
-    parti = db.delete_project_file(int(fichier["id"]))
-    return parti is None or objets_a_retirer.reprendre([parti["s3_key"]]).tout
-
-
-def suppression_en_attente(fichier: dict) -> str:
-    """Ce que lit la personne quand `supprimer_fichier_projet(fichier)` a rendu False."""
+    """Supprime un fichier de projet, sa ligne ET son objet — LA voie de toutes les
+    suppressions (l'outil, la route, l'échéance). Un gros fichier (`expires_at`
+    renseigné) : l'objet d'abord, TOUTES versions comprises, puis la ligne ; si le
+    stockage refuse, la ligne reste (rien n'est perdu de vue) et la fonction rend False.
+    Un fichier ordinaire : la ligne, puis son objet par sa clé (best-effort)."""
     from . import db
-    reste = db.objets_a_retirer.etat(fichier["s3_key"]) or {}
-    public = reste.get("encore_public")
-    acces = (" Until then it can STILL BE READ without signing in."
-             if public else
-             " Whether it can still be read at its former public address could not be checked."
-             if public is None and fichier.get("public") else
-             " It is private: its former public address no longer works."
-             if fichier.get("public") else "")
-    return ("The file is no longer in the project, but the storage refused to delete it: it is "
-            "NOT deleted yet. The deletion is retried automatically, there is nothing to redo."
-            + acces + " If this keeps happening, tell the administrator of this instance.")
+    if fichier.get("expires_at") is not None:
+        if not media_store.retirer_fichier_projet(fichier):
+            return False
+        db.delete_project_file(int(fichier["id"]))
+        return True
+    db.delete_project_file(int(fichier["id"]))
+    media_store.retirer_fichier_projet(fichier)
+    return True
 
 
 def _abandonner_le_depot(payload: dict) -> bool:
-    """Arrête un dépôt pour de bon, par celui qui consomme le jeton : ses parties
-    abandonnées, son objet déjà clos (une reprise) retiré, sa place libérée. Rend False si le
+    """Arrête un dépôt pour de bon, par celui qui consomme le jeton : sa place libérée,
+    ses parties abandonnées, son objet déjà clos (une reprise) retiré. Rend False si le
     jeton était déjà consommé (rien n'est touché)."""
     from . import db
     target = payload["target"]
     if not db.consume_upload_token(payload["jti"]):
         return False
+    db.liberer_gros_depot(target["key"])
     media_store.abandonner_multipart(target["key"], target["upload_id"])
-    _jeter(target["key"], int(target["project_id"]))
+    _retirer(target["key"])
     return True
-
-
-def _jeter(key: str, project_id: int) -> None:
-    """Retire un objet refusé, puis libère sa place. Refusé par le stockage, l'objet entre
-    d'abord dans la file des objets à retirer : la place portait la seule trace de sa clé."""
-    from . import db
-    if not _retirer(key):
-        db.objets_a_retirer.noter([key], toutes_versions=True, project_id=project_id)
-    db.liberer_gros_depot(key)
 
 
 def _retirer(key: str) -> bool:
@@ -476,7 +458,7 @@ def _retirer(key: str) -> bool:
         media_store.supprimer_toutes_versions(key)
         return True
     except media_store.MediaError as e:
-        logger.warning("large_uploads: objet refusé non retiré : %s", e.code)
+        logger.warning("large_uploads: objet refusé non retiré (%s) : %s", key, type_de(e))
         return False
 
 
@@ -493,7 +475,7 @@ def _juger_le_debut(target: dict) -> str:
         raise upload_tokens.UploadError(
             415, "file_type",
             f"The content of this file isn't a {ext} file (judged on its bytes): it was "
-            "not added to the project. Name it after what it is.")
+            "removed. Name it after what it is.")
     return target["served_type"]
 
 
@@ -509,35 +491,17 @@ def abandonner_depots_echus() -> int:
     """Abandonne les dépôts par parties que plus aucun lien ne peut clore : ouverts
     depuis plus que la vie d'un jeton, plus celle d'une URL de partie, plus une heure de
     marge — retire leurs lignes de dépôts ouverts, et l'objet déjà clos qu'aucun fichier
-    de projet ne référence (une clôture arrêtée entre la fermeture et la ligne). Ceux qui
-    étaient échus avant que la base ait la file attendent (`objets_a_retirer.pas_avant`).
-    Joué par la boucle `fichiers_echus` ; rend combien de dépôts du stockage."""
+    de projet ne référence (une clôture arrêtée entre la fermeture et la ligne). Joué par
+    la boucle `fichiers_echus` ; rend combien de dépôts du stockage."""
     from . import db
-    seuil = db.objets_a_retirer.pas_avant(MARGE_DES_ECHUS)
-    echues = db.gros_depots_echus(_vie_d_un_depot(), seuil)
+    echues = db.gros_depots_echus(_vie_d_un_depot())
     ranges = db.cles_de_fichiers_projet(echues)
     for key in echues:
-        # Rangé, la place seule part ; sinon l'objet aussi, ou sa clé entre dans la file.
-        if key in ranges:
+        # L'objet d'abord ; la place ne part que s'il est parti (ou rangé) — sinon elle
+        # reste, et la passe suivante reprend.
+        if key in ranges or _retirer(key):
             db.liberer_gros_depot(key)
-        else:
-            _jeter(key, int(key.split("/")[1]))
-    return media_store.abandonner_depots_anciens("project-files/", _vie_d_un_depot(), seuil)
-
-
-def anciens(*, a_blanc: bool = False) -> dict[str, int]:
-    """Ce qui attend `OTO_EFFACEMENTS_ANCIENS` : fichiers échus, dépôts jamais clos."""
-    from . import db
-    return db.gros_fichiers_anciens(
-        _vie_d_un_depot(), db.objets_a_retirer.pas_avant(MARGE_DES_ECHUS, a_blanc=a_blanc))
-
-
-def dans_24_h(*, purges, jours_apps: int, jours_pieces: int) -> dict[str, int]:
-    """`db.objets_a_retirer.dans_24_h`, avec les échéances des gros fichiers."""
-    from . import db
-    return db.objets_a_retirer.dans_24_h(
-        echus=db.objets_a_retirer.pas_avant(MARGE_DES_ECHUS, a_blanc=True), purges=purges,
-        vie_depot_s=_vie_d_un_depot(), jours_apps=jours_apps, jours_pieces=jours_pieces)
+    return media_store.abandonner_depots_anciens("project-files/", _vie_d_un_depot())
 
 
 def libelle(target: dict, lang: str = "en") -> str:

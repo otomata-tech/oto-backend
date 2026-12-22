@@ -22,8 +22,6 @@ create a key in ElevenLabs (Developers → API Keys → *Create key*) and paste 
 
 - ⚠️ the audio is a **download link that expires** (`expires_in`, one hour by default; the file is deleted after a day): download it right away, never store the link
 - every `elevenlabs_act` call spends credits and is **never retried** automatically: a replay bills twice
-- at most **2 generations at a time** per organization, and a few on the whole server (`generation_busy`, refused before anything is spent): run them one after the other, and retry in a moment
-- on the **shared key**, an audio too large to be served once generated answers `error: audio_too_large` with the `credits` counted on the quota: ElevenLabs billed it — do not retry it unchanged
 - on the **shared key**, `text` is at most **5,000 characters** per call (`text_too_long`, refused before anything is spent): cut a longer script into lines, read one call each, or use your own key, which lifts this limit
 - on the **shared key**, a transcription's length is **declared** (`audio_seconds`, refused when absent: `audio_seconds_required`), not measured: the quota is checked against it, and the call bills at least where the last word ends. What bounds an understated length is the size: at most **1 MB** of audio per call (`audio_too_large`, refused before anything is spent) — a few minutes of compressed speech at worst. Your own key lifts both rules
 - an empty account answers like a refused key on ElevenLabs' side (401); the connector tells the two apart and says which

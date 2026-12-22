@@ -30,13 +30,12 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 import requests
 
 from .. import egress, egress_transport
 from ..texte_tiers import cloture
-from . import api_appelant, api_bornes, api_session
 
 logger = logging.getLogger(__name__)
 
@@ -93,13 +92,8 @@ def _session(fields: dict, row) -> requests.Session:
     # On behalf of the card's holder (its vault row, `egress.titulaire_de`): only the
     # operator's named exceptions that name it apply; none without a row.
     titulaire = egress.titulaire_de(*(row or (None, None))[:2])
-    try:
-        appelant = api_appelant.pour(fields,
-                                     api_session.without_identifiers(fields, "base_url")[0])
-    except api_appelant.AppelantRefuse as e:
-        raise McpRefused("mcp_caller_refused", f"{e}.") from None
     s = egress_transport.harden(requests.Session(), connector="api", field="base_url",
-                                titulaire=titulaire, avant_envoi=appelant)
+                                titulaire=titulaire)
     s.max_redirects = 0
     if mode == "oauth2_user":
         from ..auth import api_oauth
@@ -115,13 +109,10 @@ def _session(fields: dict, row) -> requests.Session:
         s.headers["Authorization"] = f"Bearer {token}"
         return s
     if mode == "oauth2":
-        token_url, token_auth = api_session.without_identifiers(fields, "token_url")
-        egress.check_url(token_url, connector="api", field="token_url",
+        egress.check_url(fields.get("token_url") or "", connector="api", field="token_url",
                          titulaire=titulaire)
     with egress_transport.session(connector="api", field="token_url",
                                   titulaire=titulaire) as jeton:
-        if mode == "oauth2":
-            fields, jeton.auth = {**fields, "token_url": token_url}, token_auth
         auth = build_auth(mode, fields, token_session=jeton)
         auth.configure(s)
     q = auth.query_params()
@@ -256,61 +247,26 @@ class _Client:
             logger.info("api mcp: session close not acknowledged")
 
 
-def _ouvrir(fields: dict, row, avant: Callable[[], None] = lambda: None) -> _Client:
-    """`avant` runs once the token is obtained and before anything is sent with it."""
-    if not (fields.get("base_url") or "").strip():
+def _ouvrir(fields: dict, row) -> _Client:
+    url = (fields.get("base_url") or "").strip()
+    if not url:
         raise McpRefused("mcp_no_url", "The Custom API card has no base URL.")
-    url, auth = api_session.without_identifiers(fields, "base_url")
     egress.check_url(url, connector="api", field="base_url",
                      titulaire=egress.titulaire_de(*(row or (None, None))[:2]))
-    s = _session(fields, row)
-    s.auth = s.auth or auth      # `basic` mode: the card's own login goes first
-    avant()
-    c = _Client(url, s)
+    c = _Client(url, _session(fields, row))
     c.request("initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
                              "clientInfo": {"name": "oto-custom-api", "version": "1"}})
     c.notify("notifications/initialized")
     return c
 
 
-def _connexion(fields: dict, row) -> Optional[dict]:
-    """The per-member sign-in the call starts on, or None (another mode, or none yet)."""
-    if (fields.get("auth_mode") or "").strip().lower() != "oauth2_user" or row is None:
-        return None
-    from ..auth import api_oauth
-    try:
-        return api_oauth._lire(row)
-    except api_oauth.ApiOAuthRefused:
-        return None     # said by the session, which needs the same row
-
-
-def _meme_connexion(depart: Optional[dict], row) -> None:
-    """Refuses the replay when the row is now another sign-in than the call's."""
-    if depart is None:
-        return
-    from ..auth import api_oauth
-    try:
-        api_oauth._meme_connexion(depart, api_oauth._lire(row))
-    except api_oauth.ApiOAuthRefused as e:
-        raise McpRefused(e.code, e.message) from None
-
-
 def _une_fois(fields: dict, row, fn):
-    """`fn(client)` in one session, bounded like any call to this card (`api_bornes`); a
-    refused per-member token is dropped and the call replayed ONCE with a fresh one."""
-    try:
-        with api_bornes.appel(row):
-            return _rejoue(fields, row, fn)
-    except api_bornes.BorneAtteinte as e:
-        raise McpRefused(e.code, f"{e}.") from None
-
-
-def _rejoue(fields: dict, row, fn):
-    depart = _connexion(fields, row)
+    """`fn(client)` in one session; a refused per-member token is dropped and the call
+    replayed ONCE with a fresh one."""
     for tentative in (0, 1):
         c = None
         try:
-            c = _ouvrir(fields, row, lambda: _meme_connexion(depart, row))
+            c = _ouvrir(fields, row)
             return fn(c)
         except McpRefused as e:
             mode = (fields.get("auth_mode") or "").strip().lower()

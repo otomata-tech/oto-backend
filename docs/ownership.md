@@ -68,8 +68,7 @@ sont des reliques nullable, **DROP différé** (Phase H) après cutover prod vé
 > **transfert de propriété** reste plus strict — `can_transfer = owner ∪ escalade` (jamais
 > un gérant, ADR 0048 §3) ; le handler `oto_resource op=transfer` le re-garde après le gate
 > `RESOURCE_GOVERN`. Surface unifiée : **`oto_resource op=share`** accepte deux axes —
-> **audience** (`person`/`team`/`org` → grant ; `public` → publication projet, `secret` en
-> pause : `docs/projects.md` ;
+> **audience** (`person`/`team`/`org` → grant ; `public`/`secret` → publication projet ;
 > `private` → dépublier) × **rôle** ; l'ancien `permission` read/write est accepté en entrée
 > (mappé). ⚠️ **Son défaut diverge entre les deux surfaces, à dessein (ADR 0068)** :
 > `oto_resource` garde `"write"` — son schéma servi est un **cliquet** (empreinte JSON
@@ -123,12 +122,6 @@ JAMAIS `owner_pairs()`** (union de toutes les orgs = fuite fail-open ; tripwire
 `test_owner_scope_tripwire.py`). Plus de « perso » : tout user a une org perso dédiée
 (`orgs.personal_of`), défauts de création = org active.
 **Détail (datastore pilote, oto_resource, migration, abolition du perso) : `docs/ownership.md`**.
-
-## Sous un jeton qui ne fait que lire une org : la propriété, et elle seule
-
-`verrou_org.org_lue()` rend alors l'org : listes et accès par identifiant se bornent à ce
-que l'org et TOUTES ses équipes possèdent (`a_l_org_lue`). Ni objet personnel, ni objet
-reçu, ni gouvernance d'ailleurs. Détail : `docs/jeton-lecture-organisation.md`.
 
 ## Une liste s'en tient à l'org consultée (décision d'Alexis du 07/10/2026)
 
@@ -310,8 +303,8 @@ résolution des `[[…]]` (`db/backlinks`). Pour un tableau, il est écrit et pl
 > projection CONTENU dérivée → SQL du plan contenu inchangé). `manager` (gérant) rend la
 > **gouvernance grantable** : `can_govern = owner ∪ grant gérant ∪ escalade roles.py` ; le
 > **transfert** reste `can_transfer = owner ∪ escalade` (jamais un gérant). Surface unique
-> `oto_resource op=share` : axe **audience** (person/team/org→grant ; public→publication
-> projet ; private→dépublier ; secret en pause, refusé) × **rôle**. Rétro-compat `permission` en entrée.
+> `oto_resource op=share` : axe **audience** (person/team/org→grant ; public/secret→publication
+> projet ; private→dépublier) × **rôle**. Rétro-compat `permission` en entrée.
 > Une LISTE dont le propriétaire est déjà lu juge sa gouvernance par **`can_govern_many`** :
 > même règle que `can_govern` (`_gouverne`, écrite une fois), escalade jugée une fois par
 > propriétaire distinct, partages `gérant` lus en une requête (`db.manager_resource_grants`)
@@ -341,15 +334,13 @@ porte le refus nommé **403 `publish_requires_membership`**, déclaré par chaqu
 qui l'atteint :
 - l'endpoint MCP — `publish_project_mcp`, le cœur commun d'`oto_project op=publish_mcp`
   (tous modes, `org` compris) et d'`oto_resource`/`oto_resource_v2` audience
-  `public`, sur les deux faces ;
+  `public`/`secret`, sur les deux faces ;
 - la page publique — `oto_doc op=set_public public=true` (garde `write` d'abord) ;
 - le fichier public — `POST /api/me/projects/{project_id}/files/{file_id}/public` avec
   `public=true` (garde `write` d'abord).
 
 `op=update` ne publie pas (les champs de publication y sont refusés,
-`publication_field_on_update`) ; un projet publié sans compte demande en plus la session d'une
-personne dans le tableau de bord (`_publication.reserver_a_une_personne`,
-`docs/projects.md`) ; corriger `mcp_instructions_md` reste sous `can_govern`.
+`publication_field_on_update`) ; corriger `mcp_instructions_md` reste sous `can_govern`.
 
 **Ce qui reste ouvert au gérant extérieur** : dépublier (`audience=private`,
 `unpublish_mcp`, refermer une page ou un fichier — réduire la portée n'est jamais
@@ -440,26 +431,16 @@ gardé), modifier, partager à une personne, une équipe ou une org. Banc :
 > `0012_partages_echeance`, jouée **avant la fusion** (le code lit la colonne à chaque
 > contrôle d'accès). **Le refus vit dans chaque LECTURE** de la table, par un seul
 > prédicat (`db/_partage_vivant.py`) ; `tests/test_partages_echeance_39.py` refuse toute
-> lecture de `resource_grants` qui ne le porte pas, sauf exemption motivée. Les deux :
-> `list_resource_grants`, la liste de gouvernance d'`op=get`, et
-> `apps.expired_app_grants`, la liste `expired_grants` d'`oto_apps op=roles` (à part de
-> `grants`, les vivants) : le partage échu y est rendu **marqué** (`expires_at`, et
-> `expired: true` dans `op=get`) au lieu d'être tu — le propriétaire le constate, comme un
-> jeton expiré. Elles n'ouvrent aucun accès.
+> lecture de `resource_grants` qui ne le porte pas, sauf exemption motivée. La seule :
+> `list_resource_grants`, la liste de gouvernance d'`op=get`, qui rend le partage échu
+> **marqué** (`expires_at`, `expired: true`) au lieu de le taire — le propriétaire le
+> constate, comme un jeton expiré. Elle n'ouvre aucun accès.
 
 > **Re-partager.** Omis, `ttl_days` laisse à un partage VIVANT son échéance (un
 > re-partage qui ne change qu'un rôle ne la retire pas en silence) ; un partage neuf ou
 > ÉCHU n'en reçoit pas (re-partager ce qui a expiré le rouvre). Retirer une échéance :
-> `clear_expiry=true`, sur la même ligne — le partage garde son identité, son rôle d'app,
-> son périmètre et les tableaux ouverts par l'app (`docs/apps.md`), et son rôle de partage
-> quand `role` est omis ; refusé avec `ttl_days`
-> (`400 ttl_days_and_clear_expiry`), hors d'un partage à un principal
-> (`400 clear_expiry_grant_only`) et vers une adresse sans compte
-> (`400 pending_share_plain_only`). Sans partage en place, il en pose un sans échéance,
-> comme l'omission. `cascade=true` pose la même échéance sur les tableaux et procédures
-> liés, ou l'y retire : avec `clear_expiry` et `role` omis, chaque partage lié vivant garde
-> son propre rôle ; un partage lié absent est posé, un échu repris, en lecteur et sans
-> échéance. L'héritage des clés (`access/heritage.evaluer`) ne lit une arête
+> `unshare` puis `share`. `cascade=true` pose la même échéance sur les tableaux et
+> procédures liés. L'héritage des clés (`access/heritage.evaluer`) ne lit une arête
 > `project_credentials` que pour un principal dont le partage du projet est vivant.
 > Hors périmètre : `data_share` (partage d'un tableau par sa propre surface) ne pose pas
 > d'échéance.
@@ -482,11 +463,9 @@ gardé), modifier, partager à une personne, une équipe ou une org. Banc :
 > adresse rend le premier (`already_pending`, un index unique partiel l'impose). `op=get`
 > liste le partage en attente dans `grants` (`pending: true`, sans `principal_id`) ;
 > `op=unshare` avec la même adresse le retire. **Refusé** (`pending_share_plain_only`) avec
-> `cascade=true`, `credentials="inherit"` ou `clear_expiry=true` : ce sont des gestes sur
-> un compte ou un partage existant, à refaire une fois la personne inscrite. `ttl_days`
-> se garde : l'échéance court depuis l'acceptation. Accepté par un compte dont le partage de
-> la même APP a échu, il le reprend, avec son rôle d'app et son périmètre : jugé et dit
-> comme par `op=share` (`docs/apps.md` § Rôles d'une app). Un `sub` inconnu reste un 404 : il désigne un compte, pas une adresse.
+> `cascade=true` ou `credentials="inherit"` : ce sont des gestes sur un compte, à refaire
+> une fois la personne inscrite. `ttl_days` se garde : l'échéance court depuis
+> l'acceptation. Un `sub` inconnu reste un 404 : il désigne un compte, pas une adresse.
 
 ## Partager UNE page sans son projet (kind `doc`, signal #1084)
 

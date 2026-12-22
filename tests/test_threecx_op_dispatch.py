@@ -14,7 +14,6 @@ import asyncio
 from unittest.mock import MagicMock
 
 import pytest
-from oto_mcp.fichier_borne import THREECX_ENREGISTREMENT_MAX
 from oto_mcp.mcp_errors import McpError
 
 _USER = {"base_url": "https://pbx.exemple.fr", "auth_mode": "user", "username": "u@exemple.fr",
@@ -138,8 +137,7 @@ def test_enregistrement_depose_en_transit(construits, egress_vu, monkeypatch, li
 
     monkeypatch.setattr("oto_mcp.transit.deposer", deposer)
     out = _tool("threecx_recording")(42, link=link)
-    inst.download_recording.assert_called_once_with(
-        42, max_bytes=THREECX_ENREGISTREMENT_MAX)
+    inst.download_recording.assert_called_once_with(42)
     assert vus == [("threecx-recordings", b"RIFF", "audio/x-wav", "a.wav", link)]
     assert out["source"]["kind"] == "transit"
 
@@ -276,7 +274,7 @@ def test_export_ne_rend_aucune_cellule_texte_en_formule():
 
     lignes = [
         {"SourceDisplayName": '=HYPERLINK("http://exemple.invalid";"x")',
-         "SourceCallerId": "+33639985678", "DestinationDisplayName": "-2+3",
+         "SourceCallerId": "+33612345678", "DestinationDisplayName": "-2+3",
          "Reason": "@SUM(A1)", "DestinationCallerId": "\t=1", "Status": "\r=1",
          "Direction": "Inbound", "SourceDn": "1001", "CallCost": 0.5,
          "TalkingDuration": "PT1M16.46S", "RingingDuration": "-PT1S"},
@@ -285,7 +283,7 @@ def test_export_ne_rend_aucune_cellule_texte_en_formule():
         X._csv(lignes).decode("utf-8-sig")), delimiter=";"))
     cell = dict(zip(entete, ligne))
     assert cell["SourceDisplayName"] == '\'=HYPERLINK("http://exemple.invalid";"x")'
-    assert cell["SourceCallerId"] == "'+33639985678"
+    assert cell["SourceCallerId"] == "'+33612345678"
     assert cell["DestinationDisplayName"] == "'-2+3"
     assert cell["Reason"] == "'@SUM(A1)"
     assert cell["DestinationCallerId"] == "'\t=1" and cell["Status"] == "'\r=1"

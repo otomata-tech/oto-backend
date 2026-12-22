@@ -4,8 +4,7 @@ Sur une vraie base : la demande part chez le titulaire (le mail est capturé, le
 en est tiré), seul le titulaire confirme, la confirmation suspend l'org, l'annulation
 la rouvre ; puis le travail de fond, au terme du délai, purge, écrit le reçu et retire
 de la demande ce qui était personnel. Les gestes HORS base (stockage, Unipile, Logto,
-archives du journal) sont remplacés : chacun a son banc. Le code joint la base sous le
-rôle applicatif (`dsn_role_applicatif`), comme le service et le travail de fond.
+archives du journal) sont remplacés : chacun a son banc.
 """
 from __future__ import annotations
 
@@ -15,17 +14,16 @@ psycopg = pytest.importorskip("psycopg")
 from psycopg.rows import dict_row  # noqa: E402
 
 from _seau_versionne import FauxS3Versionne  # noqa: E402
-from oto_mcp import config, db, org_store  # noqa: E402
+from oto_mcp import config, org_store  # noqa: E402
 from oto_mcp.capabilities import org_erasure as cap  # noqa: E402
 from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx  # noqa: E402
-from oto_mcp.db import noms_de_projet  # noqa: E402
 from oto_mcp.effacement import demandes, externes, travail  # noqa: E402
 
 TITULAIRE, MEMBRE, AUTRE = "cycle-titulaire", "cycle-membre", "cycle-autre"
 
 
 @pytest.fixture(scope="module")
-def base(dsn_role_applicatif, pg_module_dsn):
+def base(live, pg_module_dsn):
     with psycopg.connect(pg_module_dsn, autocommit=True, row_factory=dict_row) as c:
         for s in (TITULAIRE, MEMBRE, AUTRE):
             c.execute("INSERT INTO users (sub, email) VALUES (%s, %s)", (s, f"{s}@exemple.test"))
@@ -35,10 +33,8 @@ def base(dsn_role_applicatif, pg_module_dsn):
         c.execute("INSERT INTO org_members (org_id, sub, org_role) VALUES (%s, %s, 'org_admin'),"
                   " (%s, %s, 'org_member'), (%s, %s, 'org_admin')",
                   (o, TITULAIRE, o, MEMBRE, autre, AUTRE))
-        c.execute("INSERT INTO projects (owner_type, owner_id, name, mcp_slug) "
-                  "VALUES ('org', %s, 'p', 'nom-public-cycle')", (str(o),))
-        c.execute("INSERT INTO projects (owner_type, owner_id, name, mcp_slug) "
-                  "VALUES ('org', %s, 'p', 'nom-public-ailleurs')", (str(autre),))
+        c.execute("INSERT INTO projects (owner_type, owner_id, name) VALUES ('org', %s, 'p')",
+                  (str(o),))
     yield {"dsn": pg_module_dsn, "org": o}
 
 
@@ -198,9 +194,6 @@ def test_le_travail_purge_au_terme_du_delai_puis_retire_le_personnel(base, mails
                          "AND owner_id = %s", (str(base["org"]),)).fetchone()["n"] == 1
         assert c.execute("SELECT count(*) AS n FROM users WHERE sub = ANY(%s)",
                          ([TITULAIRE, MEMBRE],)).fetchone()["n"] == 2
-    # Ce que CET effacement détachera n'est pas de l'ancien stock : la file est datée d'avant.
-    with psycopg.connect(base["dsn"]) as c:
-        assert c.execute("SELECT count(*) FROM objets_a_retirer_debut").fetchone()[0] == 1
     # Le droit accordé, le passage suivant reprend.
     # Les comptes de connexion partent, puis la base ATTEND l'échéance des jetons émis.
     assert travail.passer()["en_attente"] == 1
@@ -219,12 +212,6 @@ def test_le_travail_purge_au_terme_du_delai_puis_retire_le_personnel(base, mails
     assert seau.versions == {}
     assert fin["receipt"]["repetition"]["lignes"] > 0
     assert fin["receipt"]["base"]["total"] > 0
-    # Le nom public du projet effacé reste réservé, par son empreinte seule.
-    assert fin["receipt"]["noms_publics"] == [noms_de_projet.empreinte("nom-public-cycle")]
-    assert "nom-public" not in str(fin["receipt"])
-    neuf = db.create_project("org", "999999", "neuf")
-    with pytest.raises(ValueError, match="slug_taken"):
-        db.set_project_mcp_publication(neuf, slug="nom-public-cycle", access="org", tools=["t"])
     assert {"fin": d["id"]} in mails
     with psycopg.connect(base["dsn"], row_factory=dict_row) as c:
         assert c.execute("SELECT count(*) AS n FROM projects WHERE owner_type = 'org' "

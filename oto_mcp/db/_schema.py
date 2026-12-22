@@ -123,7 +123,6 @@ ASSEMBLAGE: tuple[str, ...] = (
     schema.lectures_sensibles.VOIE_ET_COMPTE,  # la voie et le compte de chaque lecture sensible
     schema.lectures_sensibles.DELAI_DE_BAISSE,  # le délai d'une baisse de la conservation
     schema.credits.CAUSE_DES_BLOCAGES,  # la cause d'un blocage de dépense : limite du jour ou crédits épuisés
-    schema.stockage.OBJETS_A_RETIRER,     # objets du stockage retirés, pas encore effacés
     schema.projects.GROS_DEPOTS_OUVERTS,  # dépôts de gros fichiers ouverts, comptés par org
     schema.projects.COMMENTAIRES,    # commentaires des personnes sur une page de mémoire
     schema.apps.IMAGES_CONNUES,      # images apprises avant lecture d'une app, et leur copie média
@@ -132,9 +131,6 @@ ASSEMBLAGE: tuple[str, ...] = (
     schema.runs.MODEL_SUBSCRIPTION_REPLI_PLATEFORME,  # repli d'un abonnement épuisé sur la clé de plateforme
     schema.runs.MODEL_SUBSCRIPTION_REPLI_QUAND,  # repli au plafond seulement, ou aussi déconnecté
     schema.apps.ARBRES,              # apps en plusieurs fichiers : contenus dédupliqués et arbres
-    schema.apps.FICHIERS_DE_LIGNE,   # fichiers joints à une ligne de tableau, servis par les apps
-    schema.usage.TRAVAUX_LANCES,     # qui a lancé un travail différé sous une clé partagée
-    schema.runs.CLAIMED_AT,          # instant de la dernière réservation d'un travail
 )
 
 _SCHEMA = "".join(ASSEMBLAGE)

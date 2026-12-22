@@ -17,7 +17,6 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .http import FodError, get as _get, post as _post
-from .segment import segment as _segment, siren as _siren, siret as _siret
 
 
 class _Entreprises:
@@ -37,16 +36,16 @@ class _Entreprises:
         })
 
     def get_by_siren(self, siren: str) -> Optional[dict[str, Any]]:
-        return _get(f"/api/fr/entreprises/{_siren(siren)}")
+        return _get(f"/api/fr/entreprises/{siren}")
 
     def get_directors(self, siren: str) -> list[dict[str, Any]]:
-        return _get(f"/api/fr/entreprises/{_siren(siren)}/directors")
+        return _get(f"/api/fr/entreprises/{siren}/directors")
 
 
 class _Bodacc:
     def search_by_siren(self, siren: str, famille: Optional[str] = None,
                         limit: int = 20) -> dict[str, Any]:
-        return _get(f"/api/fr/bodacc/{_siren(siren)}", {"famille": famille, "limit": limit})
+        return _get(f"/api/fr/bodacc/{siren}", {"famille": famille, "limit": limit})
 
     def search_batch(self, sirens: list[str], famille: Optional[str] = None,
                      chunk_size: Optional[int] = None, date_from: Optional[str] = None,
@@ -59,18 +58,18 @@ class _Bodacc:
 
 class _Inpi:
     def list_exercises(self, siren: str) -> list[dict[str, Any]]:
-        return _get(f"/api/fr/inpi/{_siren(siren)}/exercises")
+        return _get(f"/api/fr/inpi/{siren}/exercises")
 
     def get_bilan(self, siren: str, date_cloture: str) -> Optional[dict[str, Any]]:
-        return _get(f"/api/fr/inpi/{_siren(siren)}/bilan", {"date_cloture": date_cloture})
+        return _get(f"/api/fr/inpi/{siren}/bilan", {"date_cloture": date_cloture})
 
 
 class _Egapro:
     def declaration(self, siren: str, year: int) -> Optional[dict[str, Any]]:
-        return _get(f"/api/fr/egapro/{_siren(siren)}/declaration", {"year": year})
+        return _get(f"/api/fr/egapro/{siren}/declaration", {"year": year})
 
     def latest_declaration(self, siren: str) -> Optional[dict[str, Any]]:
-        return _get(f"/api/fr/egapro/{_siren(siren)}/latest")
+        return _get(f"/api/fr/egapro/{siren}/latest")
 
 
 entreprises = _Entreprises()
@@ -93,8 +92,7 @@ def search_boamp(query=None, descripteur=None, departement=None, date_from=None,
 
 
 def get_boamp(idweb: str) -> Optional[dict[str, Any]]:
-    avis = _segment("idweb", idweb, source="the id a BOAMP notice carries, such as `26-50647`")
-    return _get(f"/api/fr/tenders/{avis}")
+    return _get(f"/api/fr/tenders/{idweb}")
 
 
 def search_decp(mot_cle=None, titulaire_siret=None, acheteur_siret=None, lieu=None,
@@ -124,8 +122,7 @@ def search_aides(insee=None, code_postal=None, effectif=None, nature=None,
 
 
 def get_aide(id_aid: str, raw: bool = False) -> Optional[dict[str, Any]]:
-    aide = _segment("id_aid", id_aid, source="the `id` fr_aides_search returns")
-    return _get(f"/api/fr/aides/{aide}", {"raw": raw} if raw else None)
+    return _get(f"/api/fr/aides/{id_aid}", {"raw": raw} if raw else None)
 
 
 def search_acco(query=None, themes=None, nature=None, siren=None, siret=None,
@@ -147,9 +144,7 @@ def search_acco(query=None, themes=None, nature=None, siren=None, siret=None,
 
 
 def get_acco(id_or_numero: str) -> Optional[dict[str, Any]]:
-    accord = _segment("id_or_numero", id_or_numero,
-                      source="an agreement id (ACCOTEXT…) or deposit number (T…)")
-    return _get(f"/api/fr/accords/{accord}")
+    return _get(f"/api/fr/accords/{id_or_numero}")
 
 
 def acco_themes() -> list[dict[str, Any]]:
@@ -160,8 +155,8 @@ def acco_themes() -> list[dict[str, Any]]:
 # par-appel (header X-Sirene-Key) ; FOD ne la stocke pas (ADR 0028/0037). BYO ou plateforme.
 
 def insee_siret(siret: str, api_key: str) -> dict[str, Any]:
-    return _get(f"/api/fr/insee/siret/{_siret(siret)}", headers={"X-Sirene-Key": api_key})
+    return _get(f"/api/fr/insee/siret/{siret}", headers={"X-Sirene-Key": api_key})
 
 
 def insee_headquarters(siren: str, api_key: str) -> Optional[dict[str, Any]]:
-    return _get(f"/api/fr/insee/headquarters/{_siren(siren)}", headers={"X-Sirene-Key": api_key})
+    return _get(f"/api/fr/insee/headquarters/{siren}", headers={"X-Sirene-Key": api_key})

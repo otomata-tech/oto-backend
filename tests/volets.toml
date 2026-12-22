@@ -33,7 +33,6 @@ tests = [
   "tests/test_capability_outputs.py",
   "tests/test_sorties_listes_projetees.py",
   "tests/test_mcp_errors_facade.py",
-  "tests/test_telechargements_bornes.py",
   "tests/test_attempt_errors_traverse_le_contrat.py",
   "tests/test_openapi.py",
   "tests/test_openapi_sections_330.py",
@@ -96,7 +95,6 @@ chemins = [
   "oto_mcp/calllog.py",
   "oto_mcp/client_disconnect_guard.py",
   "oto_mcp/client_trace.py",
-  "oto_mcp/fin_d_appel.py",
   "oto_mcp/deprecations.py",
   "oto_mcp/discovery.py",
   "oto_mcp/error_taxonomy.py",
@@ -118,7 +116,6 @@ chemins = [
   "oto_mcp/version.py",
   "oto_mcp/version_header.py",
   "oto_mcp/sentry_setup.py",
-  "oto_mcp/adresses.py",
   "oto_mcp/hang_watch.py",
   "oto_mcp/loop_watch.py",
   "oto_mcp/boucles_de_fond.py",
@@ -143,8 +140,6 @@ chemins = [
   "oto_mcp/ferme.py",
   "oto_mcp/scheduler.py",
   "oto_mcp/interrupteurs.py",
-  "oto_mcp/contenus_reduits.py",
-  "oto_mcp/lost_answer.py",
   "oto_mcp/handshake_log.py",
   "oto_mcp/empreinte_deps.py",
   "oto_mcp/entetes_securite.py",
@@ -156,7 +151,6 @@ chemins = [
   "oto_mcp/borne_session.py",
   "oto_mcp/egress.py",
   "oto_mcp/egress_transport.py",
-  "oto_mcp/duree_totale.py",
   "oto_mcp/quota_dns.py",
   "oto_mcp/crypto.py",
   "oto_mcp/env_inventory.py",
@@ -173,24 +167,19 @@ chemins = [
   "oto_mcp/auth/__init__.py",
   "oto_mcp/auth/anon.py",
   "oto_mcp/auth/annuaire.py",
-  "oto_mcp/auth/assistants_logto.py",
   "oto_mcp/auth/decouverte.py",
   "oto_mcp/auth/entree_mcp.py",
   "oto_mcp/auth/flow.py",
   "oto_mcp/auth/hooks.py",
   "oto_mcp/auth/inscription_dynamique.py",
-  "oto_mcp/auth/ligne_relue.py",  # après un renouvellement : la ligne a-t-elle changé
   "oto_mcp/auth/pkce.py",
   "oto_mcp/auth/revocation_mot_de_passe.py",
   "oto_mcp/auth/revocation_2fa.py",
   "oto_mcp/auth/alerte_facteurs_admin.py",  # alerte des facteurs d'un admin : courriels + suivi
-  "oto_mcp/auth/alerte_adresse_admin.py",  # alerte d'un changement d'adresse d'un admin
-  "oto_mcp/auth/adresse_annuaire.py",  # adresse confirmée par l'annuaire, hors requête
   "oto_mcp/auth/empreintes_2fa_pose.py",
   "oto_mcp/auth/platform_worker.py",
   "oto_mcp/auth/service_identity.py",
   "oto_mcp/auth/token_scopes.py",
-  "oto_mcp/auth/lecture_d_org.py",  # ce qu'ouvre un jeton qui ne lit qu'une org
   # lecteur et migration des secrets d'application de l'instance : sept connecteurs
   "oto_mcp/auth/app_instance.py",
   "oto_mcp/auth/app_instance_rangement.py",
@@ -218,7 +207,6 @@ chemins = [
   "oto_mcp/roles.py",
   "oto_mcp/ownership.py",
   "oto_mcp/verrou_org.py",
-  "oto_mcp/session_tableau_de_bord.py",  # la session d'une personne dans l'écran déclaré
   "oto_mcp/garde_admin.py",  # garde des rôles plateforme : session + MFA (CASA 3.3.1)
   "oto_mcp/outils_du_travail.py",  # liste d'outils du travail hébergé, tenue à chaque appel
   "oto_mcp/url_perimeter.py",
@@ -316,7 +304,6 @@ chemins = [
   "oto_mcp/api/public.py",
   "oto_mcp/api/receveurs.py",
   "oto_mcp/api/routes.py",
-  "oto_mcp/api/routes_a_op.py",
   "oto_mcp/api/routes_lourdes.py",
   # La base : connexion, schéma assemblé, migrations, tables partagées.
   "oto_mcp/db/__init__.py",
@@ -374,7 +361,6 @@ chemins = [
   "oto_mcp/db/google.py",
   "oto_mcp/db/grants.py",
   "oto_mcp/db/historique.py",
-  "oto_mcp/db/lecteur_activite.py",
   "oto_mcp/db/attribution_cellules.py",
   "oto_mcp/db/index_concurrent.py",
   "oto_mcp/db/index_releve.py",
@@ -393,8 +379,6 @@ chemins = [
   "oto_mcp/db/usage_org.py",
   "oto_mcp/db/platform_instructions.py",
   "oto_mcp/db/portee.py",
-  "oto_mcp/db/lecture_unique.py",
-  "oto_mcp/db/agregats.py",
   "oto_mcp/db/query.py",
   "oto_mcp/db/revision.py",
   "oto_mcp/db/sub_aliases.py",
@@ -409,7 +393,6 @@ chemins = [
   "oto_mcp/capabilities/node_view.py",
   "oto_mcp/capabilities/recent_changes.py",
   "oto_mcp/db/recent_changes.py",
-  "oto_mcp/inscriptions.py",
   "oto_mcp/partage_en_attente.py",
 ]
 
@@ -557,9 +540,6 @@ sources = [
   "oto_mcp/db/slack_reglage.py",
   "oto_mcp/db/apify_runs.py",
   "oto_mcp/db/higgsfield_jobs.py",
-  # Quelle org relit un travail différé, sous une clé partagée.
-  "oto_mcp/travaux_lances.py",
-  "oto_mcp/db/travaux_lances.py",
   "oto_mcp/higgsfield_releve.py",
   # Le tour d'un modèle facturé au coût (OpenRouter), journalisé au `meter` du runner.
   "oto_mcp/tours_au_cout.py",
@@ -597,7 +577,6 @@ tests = [
   "tests/**/test_slack_events.py",
   "tests/**/test_slack_agent_posts_db.py",
   "tests/**/test_slack_reglage.py",
-  "tests/api/test_slack_reglage_rest.py",
   "tests/**/test_migration_20261109_slack_mention_only.py",
   "tests/**/test_migration_20261119_slack_mention_dflt.py",
   "tests/**/test_slack_post_note_l_agent.py",
@@ -632,13 +611,11 @@ nom = "transcription"
 sources = [
   "oto_mcp/transcript.py",
   "oto_mcp/transcription_worker.py",
-  "oto_mcp/transcription_modele.py",
   "oto_mcp/capabilities/transcription.py",
   "oto_mcp/db/transcription.py",
-  "oto_mcp/db/conservation_transcriptions.py",
   "oto_mcp/db/schema/transcription.py",
 ]
-tests = ["tests/**/test_transcri*.py", "tests/**/test_conservation_transcriptions*.py"]
+tests = ["tests/**/test_transcri*.py"]
 
 [[volet]]
 nom = "export de périmètre"
@@ -692,16 +669,11 @@ sources = [
   "oto_mcp/capabilities/apps.py",
   "oto_mcp/capabilities/apps_manifeste.py",
   "oto_mcp/capabilities/apps_appel.py",
-  "oto_mcp/capabilities/apps_fusion.py",
   "oto_mcp/capabilities/apps_roles.py",
-  "oto_mcp/capabilities/apps_recettes_ouvertes.py",
   "oto_mcp/capabilities/apps_garde_fous.py",
   "oto_mcp/capabilities/apps_sections.py",
   "oto_mcp/capabilities/apps_auteur_prevenu.py",
-  "oto_mcp/capabilities/apps_reprise.py",
-  "oto_mcp/capabilities/apps_retraits.py",
   "oto_mcp/capabilities/apps_html.py",
-  "oto_mcp/capabilities/apps_marque.py",
   "oto_mcp/capabilities/apps_versions.py",
   "oto_mcp/capabilities/apps_source.py",
   "oto_mcp/capabilities/apps_arbre.py",
@@ -788,8 +760,6 @@ sources = [
   "oto_mcp/capabilities/project_files.py",
   "oto_mcp/project_audit.py",
   "oto_mcp/db/projects.py",
-  # Un ancien nom public reste réservé à son projet.
-  "oto_mcp/db/noms_de_projet.py",
   "oto_mcp/db/project_nodes.py",
   "oto_mcp/db/schema/projects.py",
 ]
@@ -803,7 +773,6 @@ sources = [
   "oto_mcp/outreach_optout.py",
   "oto_mcp/capabilities/outreach.py",
   "oto_mcp/capabilities/scheduled_emails.py",
-  "oto_mcp/db/conservation_emails.py",
   "oto_mcp/db/emails.py",
   "oto_mcp/db/outreach.py",
   "oto_mcp/db/schema/emails.py",
@@ -811,7 +780,7 @@ sources = [
   "oto_mcp/tools/email.py",
   "oto_mcp/tools/mail_obfuscation.py",
 ]
-tests = ["tests/**/test_email*.py", "tests/**/test_conservation_emails*.py", "tests/**/test_outreach*.py", "tests/**/test_mail*.py",
+tests = ["tests/**/test_email*.py", "tests/**/test_outreach*.py", "tests/**/test_mail*.py",
          "tests/**/test_markdown_assaini.py", "tests/**/test_markdown_microsoft.py",
          "tests/**/test_gmail_signature_178.py"]
 
@@ -822,16 +791,11 @@ sources = [
   "oto_mcp/csv_*.py",
   "oto_mcp/media_store.py",
   "oto_mcp/retrait_seau.py",
-  "oto_mcp/objets_a_retirer.py",
-  "oto_mcp/db/objets_a_retirer.py",
-  "oto_mcp/db/schema/stockage.py",
   "oto_mcp/transit.py",
   "oto_mcp/upload_tokens.py",
   "oto_mcp/large_uploads.py",
   "oto_mcp/liens_fichiers.py",
   "oto_mcp/fichiers_echus.py",
-  "oto_mcp/fichier_borne.py",
-  "oto_mcp/places_audio.py",
   "oto_mcp/capabilities/uploads.py",
   "oto_mcp/api/uploads.py",
   "oto_mcp/api/upload_page.py",
@@ -842,13 +806,11 @@ sources = [
   "oto_mcp/tools/images_base64.py",
   "oto_mcp/formula_backfill_worker.py",
 ]
-tests = ["tests/**/test_file*.py", "tests/test_fichier_borne.py", "tests/test_places_audio.py", "tests/**/test_upload*.py", "tests/**/test_csv*.py", "tests/**/test_media*.py",
+tests = ["tests/**/test_file*.py", "tests/**/test_upload*.py", "tests/**/test_csv*.py", "tests/**/test_media*.py",
          "tests/test_transit.py", "tests/test_large_uploads.py",
          "tests/**/test_liens_fichiers*.py",
          "tests/test_migration_20261202_file_expiry.py",
-         "tests/test_migration_20261202_large_upload_slots.py",
-         "tests/test_objets_a_retirer*.py",
-         "tests/test_migration_20261225_objets_a_retirer.py"]
+         "tests/test_migration_20261202_large_upload_slots.py"]
 
 [[volet]]
 nom = "recherche"
@@ -869,13 +831,7 @@ tests = ["tests/**/test_search*.py", "tests/**/test_recherche*.py", "tests/**/te
 [[volet]]
 nom = "journal et suivi"
 sources = [
-  "oto_mcp/appels_relayes.py",
-  "oto_mcp/outils_connus.py",
-  "oto_mcp/journal_messages.py",
-  "oto_mcp/journal_reglages.py",
   "oto_mcp/journal_secrets.py",
-  "oto_mcp/journal_valeurs.py",
-  "oto_mcp/valeurs_secretes.py",
   "oto_mcp/journal_erreurs.py",
   "oto_mcp/capabilities/monitoring.py",
   "oto_mcp/capabilities/org_monitoring.py",
@@ -928,43 +884,6 @@ sources = ["oto_mcp/apollo_receiver.py", "oto_mcp/apollo_releve.py", "oto_mcp/db
 tests = ["tests/**/test_apollo*.py"]
 
 [[volet]]
-nom = "identifiants de chemin"
-sources = ["oto_mcp/path_ids.py", "oto_mcp/refused_identifier.py"]
-tests = [
-  "tests/**/test_refused_identifier.py",
-  "tests/**/test_valeurs_vides.py",
-  "tests/**/test_error_taxonomy_ecriture_partielle.py",
-  "tests/**/test_error_taxonomy_identifiant.py",
-  "tests/**/test_oto_call_dispatch.py",
-  "tests/**/test_folk*.py",
-  "tests/**/test_resend*.py",
-  "tests/**/test_path_ids.py",
-  "tests/**/test_firecrawl*.py",
-  "tests/**/test_apollo*.py",
-  "tests/**/test_apify*.py",
-  "tests/**/test_reddit*.py",
-  "tests/**/test_dropcontact*.py",
-  "tests/**/test_fullenrich*.py",
-  "tests/**/test_hubspot*.py",
-  "tests/**/test_lemlist_push_rows.py",
-]
-
-[[volet]]
-nom = "écriture interrompue"
-sources = ["oto_mcp/interrupted_write.py"]
-tests = [
-  "tests/**/test_interrupted_write.py",
-  "tests/**/test_hubspot*.py",
-  "tests/**/test_lemlist_push_rows.py",
-  "tests/**/test_folk*.py",
-  "tests/**/test_airtable*.py",
-  "tests/**/test_resend*.py",
-  "tests/**/test_affinity*.py",
-  "tests/**/test_drive_op_dispatch.py",
-  "tests/**/test_wordpress*.py",
-]
-
-[[volet]]
 nom = "pipecorn (receveur des imports)"
 sources = ["oto_mcp/pipecorn_receiver.py"]
 tests = ["tests/**/test_pipecorn*.py"]
@@ -1012,17 +931,6 @@ sources = [
   "oto_mcp/session_humaine.py",
 ]
 tests = ["tests/**/test_lectures_sensibles*.py"]
-
-[[volet]]
-nom = "jeton de lecture d'une org"
-# Un jeton qui ne fait que lire une organisation : sa vie, ce qu'il laisse, ce que ses
-# réponses taisent. La table des routes ouvertes (`auth/lecture_d_org.py`) est transverse.
-sources = [
-  "oto_mcp/capabilities/org_read_tokens.py",
-  "oto_mcp/capabilities/transfer_scope.py",
-  "oto_mcp/db/transfer_scope.py",
-]
-tests = ["tests/**/test_lecture_d_org*.py"]
 
 [[volet]]
 nom = "connexion du client de bureau"

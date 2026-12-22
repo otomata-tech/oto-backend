@@ -24,7 +24,6 @@ from typing import Awaitable, Callable, Optional
 
 from fastmcp.server.auth.providers.jwt import JWTVerifier
 from pydantic import ValidationError
-from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
@@ -33,15 +32,12 @@ logger = logging.getLogger(__name__)
 
 from .. import client_trace, geste
 from ..auth import hooks as auth_hooks
-from ..auth import lecture_d_org
 from ..datastore.errors import (CODE_TABLEAU_PAR_NOM, est_un_nom_de_tableau,
                                refus_tableau_par_nom)
 from ..json_body import InvalidJsonBody, read_json_body
 from ._authz import accepts_service, refus_hors_vue
 from ._types import AuthzDenied, Capability, EventStream, NotModified, RawCtx
 from ._execution import execute
-from . import _lecture_d_org_sorties as _sorties
-from ..db._conn import lecture_seule
 
 # Le principal que l'authentification REST dépose dans le scope (`api.base`). Nom
 # recopié et non importé : la couche capacité ne dépend pas de `api` (ADR 0004).
@@ -101,11 +97,8 @@ def _make_handler(cap: Capability, binding, verifier, authenticate, json_respons
         kwargs_auth["allow_issuer_token"] = True
     if accepts_service(cap.authz):
         kwargs_auth["allow_service"] = True
-    # Ce que cette route ouvre à un jeton qui ne fait que lire une org — None : rien.
-    lecture = lecture_d_org.LECTURES.get((binding.verb, binding.path))
 
     async def _handler(request: Request) -> JSONResponse:
-        request.scope[lecture_d_org.CLE] = lecture
         # Les options ne sont passées QUE lorsqu'elles quittent leur défaut : le défaut
         # reste un appel à deux arguments, donc les appelants (et les stubs de test)
         # écrits avant ces crans continuent de fonctionner tels quels.
@@ -254,7 +247,6 @@ def _make_handler(cap: Capability, binding, verifier, authenticate, json_respons
         # elle vaut pour toutes les routes générées, donc elle se pose ici et pas
         # dans une route. `finally` obligatoire : une ContextVar non reset fuit sur
         # la requête suivante servie par la même tâche.
-        lit_une_org = bool(request.scope.get(lecture_d_org.CLE_JETON))
         jeton_client = client_trace.set_current(
             ip=client_trace.ip_de_requete(request),
             user_agent=request.headers.get("user-agent"),
@@ -285,6 +277,8 @@ def _make_handler(cap: Capability, binding, verifier, authenticate, json_respons
         poses_run: list = []
         try:
             if run_demande:
+                from starlette.concurrency import run_in_threadpool
+
                 from .. import session_org
                 from . import run_thread
                 org_du_run = await run_in_threadpool(run_thread.run_de_l_en_tete, sub,
@@ -304,14 +298,7 @@ def _make_handler(cap: Capability, binding, verifier, authenticate, json_respons
                 handler. Ce qu'une copie ne rend PAS, c'est une écriture de ContextVar
                 faite DANS le thread — aucune capacité n'en fait, et le jour où l'une
                 s'y mettrait, c'est ici que ça se saurait."""
-                if lit_une_org:
-                    champs_du_chemin = {(binding.path_map or {}).get(ph, ph)
-                                        for ph in request.path_params}
-                    _exiger_la_lecture(lecture_d_org.ecart_des_champs(
-                        lecture, set(data) - champs_du_chemin, inp))
                 ctx_ = cap.authz(RawCtx(sub=sub), inp)
-                if lit_une_org:
-                    _exiger_la_lecture(lecture_d_org.ecart_du_contexte(ctx_.org_id))
                 # Vue « en tant que » BORNÉE à O (oto#270) : quelle que soit la façon
                 # dont la règle a résolu l'org (en-tête, chemin, champ d'entrée, projet
                 # visé), elle doit être O. Un seul verrou pour les ~200 routes générées.
@@ -327,15 +314,7 @@ def _make_handler(cap: Capability, binding, verifier, authenticate, json_respons
                 org_suspension.garde_capacite(cap.key, ctx_)
                 return ctx_, inp
 
-            if lit_une_org:
-                # Ce que la portée promet se tient en base, pas seulement dans la table
-                # d'admission : une écriture oubliée échoue.
-                with lecture_seule():
-                    ctx, result = await execute(cap.handler, _amont)
-                    result = await run_in_threadpool(
-                        _sorties.servir, (binding.verb, binding.path), ctx, result)
-            else:
-                ctx, result = await execute(cap.handler, _amont)
+            ctx, result = await execute(cap.handler, _amont)
         except AuthzDenied as d:
             # `message` EN 4e ARG, sinon il est jeté et le client ne voit qu'un code nu.
             # Les auteurs de capacités écrivent des refus actionnables (« Enregistre
@@ -378,13 +357,6 @@ def _make_handler(cap: Capability, binding, verifier, authenticate, json_respons
             request.scope[CLE_VIDE] = True
         return json_response(request, result, status=binding.status)
     return _handler
-
-
-def _exiger_la_lecture(ecart: Optional[lecture_d_org.Ecart]) -> None:
-    """Refuse la requête d'un jeton de lecture d'org qui sort de ce qu'il ouvre."""
-    if ecart is not None:
-        raise AuthzDenied(403, lecture_d_org.CODE, ecart.detail,
-                          details={"reason": ecart.raison})
 
 
 def _cors_of(request, json_response) -> dict:

@@ -22,9 +22,8 @@ from typing import Literal, Optional
 
 from fastmcp import FastMCP
 
-from ..path_ids import absent_if_blank
 from ._microsoft_graph import (bad, client_for, markdown_html, need, raw, refuse_ignored,
-                               run, run_write)
+                               run)
 
 #: The Microsoft service these tools call: its scopes, its card (`auth/microsoft`).
 _SERVICE = "outlook_calendar"
@@ -167,10 +166,9 @@ def register(mcp: FastMCP) -> None:
                            location=location, attendees=attendees,
                            online_meeting=online_meeting)
             debut, fin = need(start, "start", op), need(end, "end", op)
-            agenda = absent_if_blank(calendar_id)
             c = _client()
             evenements = _run(lambda: c.list_events(start=debut, end=fin,
-                                                    calendar_id=agenda, limit=limit,
+                                                    calendar_id=calendar_id, limit=limit,
                                                     timezone=timezone))
             return {"events": [vue(e) for e in evenements], "count": len(evenements)}
 
@@ -188,19 +186,13 @@ def register(mcp: FastMCP) -> None:
             debut, fin = need(start, "start", op), need(end, "end", op)
             if attendees and not notify_attendees:
                 _refus_participants("event creation", list(attendees))
-            agenda = absent_if_blank(calendar_id)
             c = _client()
-            return vue(run_write(
-                lambda: c.create_event(
-                    subject=titre, start=debut, end=fin, timezone=timezone,
-                    attendees=attendees or (),
-                    body_html=markdown_html(body) if body is not None else None,
-                    location=location, online_meeting=bool(online_meeting),
-                    calendar_id=agenda),
-                _LABEL, doubt="The event MAY have been created" + (
-                    " and its attendees invited" if attendees else ""),
-                check="list the same period (op='list', same calendar). If it is there, do "
-                      "not create it again."))
+            return vue(_run(lambda: c.create_event(
+                subject=titre, start=debut, end=fin, timezone=timezone,
+                attendees=attendees or (),
+                body_html=markdown_html(body) if body is not None else None,
+                location=location, online_meeting=bool(online_meeting),
+                calendar_id=calendar_id)))
 
         if op == "update":
             refuse_ignored(op, calendar_id=calendar_id)
@@ -234,10 +226,7 @@ def register(mcp: FastMCP) -> None:
                                   for a in _invites(avant)} | set(attendees or ()))
                 if touches:
                     _refus_participants("event change", touches)
-            return vue(run_write(
-                lambda: c.update_event(eid, patch), _LABEL,
-                doubt="The change MAY have been made, and any attendees told",
-                check="read the event (op='get')."))
+            return vue(_run(lambda: c.update_event(eid, patch)))
 
         if op == "rm":
             refuse_ignored(op, calendar_id=calendar_id, start=start, end=end,
@@ -251,9 +240,7 @@ def register(mcp: FastMCP) -> None:
             # Only the ORGANIZER's deletion is a cancellation sent to everyone.
             if invites and avant.get("isOrganizer") and not notify_attendees:
                 _refus_participants("deletion", invites)
-            run_write(lambda: c.delete_event(eid), _LABEL,
-                      doubt="The event MAY have been deleted, and any attendees told",
-                      check="read it (op='get'): not found means it was deleted.")
+            _run(lambda: c.delete_event(eid))
             return {"deleted": eid, "subject": avant.get("subject"),
                     "start": avant.get("start")}
 

@@ -15,7 +15,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from _pdf_texte import pdf_sans_texte, pdf_texte
-from oto_mcp.fichier_borne import PAYFIT_DOCUMENT_MAX
 from oto_mcp.mcp_errors import McpError
 from oto_mcp.tools import payfit_bulletin as pb
 from oto_mcp.tools import payfit_garde
@@ -97,8 +96,7 @@ def _payslip():
 
 def test_overtime_reads_one_month_and_returns_ids_not_the_payslip(client):
     out = _payslip()(op="overtime", collaborator_id=K, date="202602")
-    client.get_payslip.assert_called_once_with(
-        K, "c1", "p2", max_bytes=PAYFIT_DOCUMENT_MAX)
+    client.get_payslip.assert_called_once_with(K, "c1", "p2")
     assert out["count"] == 1
     slip = out["payslips"][0]
     assert (slip["year"], slip["month"], slip["payslipId"]) == (2026, 2, "p2")

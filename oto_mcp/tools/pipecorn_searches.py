@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import session_org, travaux_lances
+from .. import session_org
 from ..mcp_errors import McpError
 
 #: The ops, and the arguments each takes (beyond `op`).
@@ -174,7 +174,6 @@ def run(op: str, client, rc, given: dict, call, own_key: bool) -> dict:
             message="Refusal `pipecorn_search_not_created`: Pipecorn answered without a search id — "
                     f"{str(answer)[:300]}. Do not create it again blindly: it may be queued.",
             data={"code": "pipecorn_search_not_created", "retryable": False}))
-    travaux_lances.noter("pipecorn_search", search_id)
     return {"found": True, "search_id": search_id, "status": "ongoing", "pipecorn_credits": 0,
             "expected_count": message.get("expected_profiles_count"),
             "next_step": f"Call pipecorn(op='people_result', search_id='{search_id}') in a few seconds; "
@@ -230,7 +229,6 @@ def _companies(op: str, client, rc, given: dict, call, own_key: bool) -> dict:
             message="Refusal `pipecorn_import_not_created`: Pipecorn answered without an import id — "
                     f"{str(answer)[:300]}. Do not start it again blindly.",
             data={"code": "pipecorn_import_not_created", "retryable": False}))
-    travaux_lances.noter("pipecorn_list", list_id)
     return {"found": True, "list_id": list_id, "status": "ONGOING", "total": answer.get("total"),
             "preview": [_company(c) for c in (answer.get("preview") or []) if isinstance(c, dict)][:5],
             "pipecorn_credits": 0,

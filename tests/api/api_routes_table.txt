@@ -63,7 +63,6 @@ GET,HEAD /api/meta_ads/oauth/callback -> callback
 GET,HEAD /api/microsoft/oauth/callback -> callback
 GET,HEAD /api/salesforce/oauth/callback -> callback
 GET,HEAD /api/slack/oauth/callback -> callback
-GET,HEAD /api/stripe/oauth/callback -> callback
 GET,HEAD /api/ubersuggest/oauth/callback -> callback
 GET,HEAD /api/wordpress/connect/callback -> callback
 GET,HEAD /api/zoho/oauth/callback -> callback
@@ -170,10 +169,6 @@ GET,HEAD /api/orgs/{id}/model-regions -> _handler
 OPTIONS /api/orgs/{id}/model-regions -> options_handler
 PUT /api/orgs/{id}/model-regions -> _handler
 OPTIONS /api/orgs/{id}/model-regions -> options_handler
-GET,HEAD /api/orgs/{id}/slack-settings -> _handler
-OPTIONS /api/orgs/{id}/slack-settings -> options_handler
-PUT /api/orgs/{id}/slack-settings -> _handler
-OPTIONS /api/orgs/{id}/slack-settings -> options_handler
 GET,HEAD /api/orgs/{id}/apps-act-as -> _handler
 OPTIONS /api/orgs/{id}/apps-act-as -> options_handler
 PUT /api/orgs/{id}/apps-act-as -> _handler
@@ -604,12 +599,6 @@ GET,HEAD /api/me/connectors/{name}/oauth-status -> _handler
 OPTIONS /api/me/connectors/{name}/oauth-status -> options_handler
 DELETE /api/me/connectors/{name}/oauth -> _handler
 OPTIONS /api/me/connectors/{name}/oauth -> options_handler
-GET,HEAD /api/orgs/{id}/transfer-scope -> _handler
-OPTIONS /api/orgs/{id}/transfer-scope -> options_handler
-GET,HEAD /api/orgs/{id}/read-tokens -> _handler
-OPTIONS /api/orgs/{id}/read-tokens -> options_handler
-DELETE /api/orgs/{id}/read-tokens/{token_id} -> _handler
-OPTIONS /api/orgs/{id}/read-tokens/{token_id} -> options_handler
 GET,HEAD /api/me/tokens -> _handler
 OPTIONS /api/me/tokens -> options_handler
 POST /api/me/tokens -> _handler
@@ -742,8 +731,6 @@ DELETE /api/me/docs/{doc_id}/comments/{comment_id} -> _handler
 OPTIONS /api/me/docs/{doc_id}/comments/{comment_id} -> options_handler
 POST /api/me/docs/{doc_id}/comments/{comment_id}/resolve -> _handler
 OPTIONS /api/me/docs/{doc_id}/comments/{comment_id}/resolve -> options_handler
-GET,HEAD /api/orgs/{id}/file-deletions -> _handler
-OPTIONS /api/orgs/{id}/file-deletions -> options_handler
 GET,HEAD /api/orgs/{id}/audit-log/export -> _handler
 OPTIONS /api/orgs/{id}/audit-log/export -> options_handler
 GET,HEAD /api/orgs/{id}/monitoring/summary -> _handler

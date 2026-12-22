@@ -37,12 +37,9 @@ from urllib.parse import urlsplit
 from fastmcp import FastMCP
 
 from .. import access, file_source
-from ..fichier_borne import SHAREPOINT_FICHIER_MAX, SHAREPOINT_PDF_MAX, sous_plafond
-from ..lost_answer import retry_is_safe
-from ..path_ids import absent_if_blank
 from ._microsoft_graph import bad as _bad, need as _need, raw as _brut
 from ._microsoft_graph import refuse_ignored as _refuse_ignored
-from ._microsoft_graph import client_for, raise_refusal, run, run_replayable, run_write
+from ._microsoft_graph import client_for, raise_refusal, run
 from .lecture import ACTE, LECTURE
 
 # Read as PDF by default: Graph converts them, and it is the PDF's text that the agent
@@ -55,6 +52,7 @@ _SERVICE = "sharepoint"
 _LABEL = "SharePoint & OneDrive"
 _CONFLIT = ("an item already has this name — `conflict=\"rename\"` or "
             "`\"replace\"` to override")
+_DOWNLOAD_MAX = 50 * 1024 * 1024
 _UPLOAD_MAX = 25 * 1024 * 1024
 #: Rows of a range returned inline by default — a sheet of a few thousand rows would
 #: fill the agent's context.
@@ -149,18 +147,6 @@ def register(mcp: FastMCP) -> None:
 
     def _run(fn):
         return run(fn, _LABEL, _CONFLIT)
-
-    def _deposer(fn, conflict: str, quoi: str) -> dict:
-        """`fn()`, which creates an item (`quoi`). One whose answer was lost may exist
-        (`run_write`): with "rename" a second call leaves a copy, with "fail" it is
-        refused for the name the first one took, and that refusal suggests renaming.
-        "replace" made twice leaves the same item: nothing to say."""
-        if conflict == "replace":
-            return run_replayable(fn, _LABEL, _CONFLIT)
-        return run_write(
-            fn, _LABEL, conflict=_CONFLIT, doubt=f"The {quoi}",
-            check="list the destination folder (sharepoint_file op='list'). If it is "
-                  "there, do not create it again under another name.")
 
     def _run_excel(fn, ecrire: bool):
         """`_run` for the workbook API, which opens the file in Excel for the web (WAC):
@@ -363,24 +349,15 @@ def register(mcp: FastMCP) -> None:
             if "folder" in meta:
                 raise _bad(f"« {meta.get('name')} » is a folder: use op='list' to "
                            "see its content.")
-            if (meta.get("size") or 0) > SHAREPOINT_FICHIER_MAX:
+            if (meta.get("size") or 0) > _DOWNLOAD_MAX:
                 raise _bad(f"« {meta.get('name')} » weighs {meta['size'] // (1024 * 1024)} "
-                           f"MB: this tool reads up to {SHAREPOINT_FICHIER_MAX // (1024 * 1024)} MB "
+                           f"MB: this tool reads up to {_DOWNLOAD_MAX // (1024 * 1024)} MB "
                            f"(open it through its webUrl: {meta.get('webUrl')}).")
             nom = meta.get("name") or meta["id"]
             ext = nom.rsplit(".", 1)[-1].lower() if "." in nom else ""
             pdf = as_pdf if as_pdf is not None else ext in _CONVERTIS
-            if pdf:
-                # The source is judged above; the converted document can weigh more.
-                data = _run(lambda: sous_plafond(
-                    lambda: c.download(drive, item_id=meta["id"], format="pdf",
-                                       max_bytes=SHAREPOINT_PDF_MAX),
-                    nom=f"{nom} (as PDF)", lien=meta.get("webUrl")))
-            else:
-                data = _run(lambda: sous_plafond(
-                    lambda: c.download(drive, item_id=meta["id"], format=None,
-                                       max_bytes=SHAREPOINT_FICHIER_MAX),
-                    nom=nom, lien=meta.get("webUrl")))
+            data = _run(lambda: c.download(drive, item_id=meta["id"],
+                                           format="pdf" if pdf else None))
             if pdf:
                 nom, mime = f"{nom.rsplit('.', 1)[0]}.pdf", "application/pdf"
             else:
@@ -404,19 +381,15 @@ def register(mcp: FastMCP) -> None:
             mime = mimetypes.guess_type(fichier)[0] or mime_source or (
                 "text/plain; charset=utf-8" if content_text is not None
                 else "application/octet-stream")
-            dossier = absent_if_blank(item_id)
-            return vue(_deposer(
-                lambda: c.upload(drive, fichier, data, parent_id=dossier, parent_path=path,
-                                 conflict=conflict, content_type=mime),
-                conflict, "file MAY have been uploaded"))
+            return vue(_run(lambda: c.upload(drive, fichier, data, parent_id=item_id,
+                                               parent_path=path, conflict=conflict,
+                                               content_type=mime)))
 
         if op == "create_folder":
             _refuse_ignored(op, query=query)
-            dossier = absent_if_blank(item_id)
-            return vue(_deposer(
-                lambda: c.create_folder(drive, _need(name, "name", op), parent_id=dossier,
-                                        parent_path=path, conflict=conflict),
-                conflict, "folder MAY have been created"))
+            return vue(_run(lambda: c.create_folder(drive, _need(name, "name", op),
+                                                      parent_id=item_id, parent_path=path,
+                                                      conflict=conflict)))
 
         raise _bad("op must be 'list', 'get', 'search', 'download', 'upload' or "
                    "'create_folder'.")
@@ -532,8 +505,7 @@ def register(mcp: FastMCP) -> None:
         if op != "update_range":
             raise _bad("op must be 'update_range'.")
         w, drive = _classeur(drive_id, user, item_id, path)
-        with retry_is_safe():  # the same values in the same cells
-            r = _run_excel(lambda: w.update_range(drive, _need(sheet, "sheet", op),
-                                                  _need(address, "address", op), values,
-                                                  item_id=item_id, path=path), ecrire=True)
+        r = _run_excel(lambda: w.update_range(drive, _need(sheet, "sheet", op),
+                                              _need(address, "address", op), values,
+                                              item_id=item_id, path=path), ecrire=True)
         return _plage(r, len(values), False)

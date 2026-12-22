@@ -71,7 +71,6 @@ import time
 from fastmcp.server.middleware import Middleware
 
 from ..auth.hooks import identity_scope, prime_identity
-from ..inscriptions import InscriptionsFermees
 
 logger = logging.getLogger(__name__)
 
@@ -98,9 +97,6 @@ class IdentityScopeMiddleware(Middleware):
             if getattr(context, "type", "request") == "request":
                 try:
                     await asyncio.to_thread(prime_identity)
-                # noqa: SILENT — un refus rendu, pas une panne : déjà journalisé par `hooks`, gardé dans la portée, servi par `AccountSuspendedMiddleware`
-                except InscriptionsFermees:
-                    pass
                 except Exception:
                     # Le `logger.error` est écrit ICI, dans la branche, et non derrière
                     # l'aide qui compte : `scripts/lint_silences` lit l'AST du handler

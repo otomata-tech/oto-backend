@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from oto_mcp import calllog, db, error_taxonomy, fin_d_appel, session_org
+from oto_mcp import calllog, session_org
 from oto_mcp.tools import meta
 
 ORG_MAISON = 999
@@ -48,7 +48,7 @@ class _Axe:
 @pytest.fixture
 def banc(monkeypatch):
     lignes: list[dict] = []
-    monkeypatch.setattr(db, "insert_tool_call", lambda row: lignes.append(row))
+    monkeypatch.setattr(meta.db, "insert_tool_call", lambda row: lignes.append(row))
     monkeypatch.setattr(meta, "current_user_sub_from_token", lambda: "u-1")
     # L'org lue par le seam : celle posée par l'axe tant qu'il tient, la maison après.
     monkeypatch.setattr(meta.access, "current_org",
@@ -78,15 +78,8 @@ def _cible(monkeypatch, run):
 def _appeler(outer: dict, **kwargs):
     """L'appel tel que le middleware le vit : un relevé ENVELOPPE posé autour."""
     tok = session_org.set_call_trace(outer)
-    async def jouer():
-        try:
-            return await outil.fn(ctx=SimpleNamespace(), **kwargs)
-        finally:
-            await fin_d_appel.vider()
-
-    outil = _oto_call()
     try:
-        return asyncio.run(jouer())
+        return asyncio.run(_oto_call().fn(ctx=SimpleNamespace(), **kwargs))
     finally:
         session_org.reset_call_trace(tok)
 
@@ -434,7 +427,7 @@ def test_une_cible_annulee_porte_la_categorie_cancelled(monkeypatch, banc):
 
     (ligne,) = banc
     assert (ligne["ok"], ligne["error"], ligne["error_kind"]) == (
-        False, error_taxonomy.CANCELLED_TEXT, "cancelled")
+        False, "cancelled", "cancelled")
 
 
 def test_une_erreur_amont_de_la_cible_porte_sa_categorie(monkeypatch, banc):

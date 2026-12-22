@@ -30,9 +30,3 @@ DESCRIPTION = (
     "messages needs your Microsoft 365 administrator's approval, once for the whole "
     "organization."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "teams_act": "body",
-}

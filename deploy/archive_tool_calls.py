@@ -31,20 +31,6 @@ suppression, AVANT la suppression elle-même : la page qui lit ce registre dit a
 absente : backend pas encore déployé), le script s'arrête AVANT de supprimer — un
 corps effacé sans registre, c'est exactement la page vide qu'on ferme.
 
-**Ce que porte une archive, et combien de temps** : deux réglages, sans défaut. Aucun
-n'est posé : l'archive porte tout, et rien n'en est jamais retiré.
-- `OTO_JOURNAL_ARCHIVES_SANS_CONTENU=1` : les PROCHAINES archives partent sans les
-  arguments ni les textes d'erreur (`COLONNES_GARDEES` dit ce qui reste : qui, quel outil,
-  quand, réussite, durée). Les colonnes restent dans l'en-tête, vides : ce qui relit une
-  archive (effacement d'une org, purge d'un tenant) la lit pareil. ⚠️ Les lignes quittant
-  ensuite la base, ce contenu n'est alors plus nulle part ; le journal EN LIGNE, lui, ne
-  change pas. Les archives déjà déposées ne sont pas réécrites.
-- `OTO_JOURNAL_ARCHIVES_JOURS=N` : une archive est échue quand son dernier appel a plus de
-  N jours, le temps en ligne compris. Posé seul, chaque passage COMPTE les échues ; il ne
-  les retire qu'avec `OTO_JOURNAL_ARCHIVES_RETIRER=1`. L'inscription au registre reste,
-  sans objet (`cle` et `lignes` vides) : la page d'un run dit toujours « contenu archivé
-  le … ».
-
 **Où il tourne, et pourquoi pas dans le backend.** Sur la box, en travail planifié — pas
 dans le processus MCP. Celui-ci est mono-boucle : y loger un export de plusieurs
 centaines de Mo et une suppression par lots reviendrait à réinstaller la panne que ce
@@ -95,10 +81,6 @@ temps de suivre (`docs/monitoring.md` §Rétention, mesures).
 
 Usage :
     archive_tool_calls.py [--dry-run] [--export-only] [--retention-days N] [--pause S]
-                          [--archives-jours N]
-
-`--dry-run --archives-jours N` compte les archives qu'une durée de N jours retirerait,
-sans rien poser.
 
 L'environnement est celui du backend (`/opt/oto-mcp/.env`) : `DATABASE_URL` et
 `OTO_MCP_S3_{ENDPOINT,REGION,BUCKET,ACCESS_KEY,SECRET_KEY}`. Dès que la box est passée au
@@ -131,23 +113,11 @@ from psycopg.rows import dict_row
 _RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _RACINE not in sys.path:
     sys.path.insert(0, _RACINE)
-from oto_mcp import retrait_seau  # noqa: E402
-from oto_mcp.effacement.archives import origines  # noqa: E402
 from oto_mcp.maintenance import journal_retention_days  # noqa: E402
 
 # Les faits qui RECONSTRUISENT un run : jamais archivés, jamais supprimés. Toucher à
 # cette liste, c'est décider d'oublier des exécutions — pas d'alléger un log.
 RUN_FACTS = ("run_start", "run_finish")
-
-# Ce qui reste d'un appel dans une archive sans contenu : qui, quel outil, quand, l'issue,
-# la durée, les comptes, et de quoi relier les appels entre eux. Une colonne absente d'ici
-# (`args`, `error`, et toute colonne à venir) part VIDE : un contenu neuf ne s'archive pas
-# faute d'avoir été classé.
-COLONNES_GARDEES = frozenset({
-    "id", "created_at", "server", "kind", "sub", "email", "tool", "ok", "duration_ms",
-    "result_size", "result_shape", "session_id", "run_id", "org_id", "client_id",
-    "sentry_event_id", "request_id", "call_uid", "effective_sub", "view_as_sub",
-    "error_kind", "token_id", "token_kind", "quantity", "key_mode", "provider_credits"})
 
 # Préfixe S3. Déposé SANS ACL publique (le bucket porte les deux régimes : `upload_image`
 # pose `public-read`, les blobs durables non — cf. `media_store.py`). Un journal porte des
@@ -173,22 +143,6 @@ def _env(name: str, default: str | None = None) -> str:
     if not val:
         raise SystemExit(f"variable d'environnement requise absente : {name}")
     return val
-
-
-def _reglage_oui(name: str) -> bool:
-    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
-
-
-def archives_jours() -> int | None:
-    """La durée d'une archive, en jours depuis l'appel, ou None (aucune durée posée)."""
-    brut = os.environ.get("OTO_JOURNAL_ARCHIVES_JOURS", "").strip()
-    if not brut:
-        return None
-    try:
-        return int(brut)
-    except ValueError:
-        raise SystemExit(f"OTO_JOURNAL_ARCHIVES_JOURS={brut!r} : un nombre de jours est "
-                         "attendu") from None
 
 
 def _s3_client():
@@ -359,17 +313,6 @@ def _objet_present(s3, bucket: str, key: str) -> int | None:
         raise
 
 
-def _colonnes(conn: psycopg.Connection) -> str:
-    """Ce que l'export lit : tout, ou les seules `COLONNES_GARDEES`, les autres vides à
-    leur place."""
-    if not _reglage_oui("OTO_JOURNAL_ARCHIVES_SANS_CONTENU"):
-        return "*"
-    noms = [r[0] for r in conn.execute(
-        "SELECT attname FROM pg_attribute WHERE attrelid = 'tool_calls'::regclass "
-        "AND attnum > 0 AND NOT attisdropped ORDER BY attnum").fetchall()]
-    return ", ".join(f'"{n}"' if n in COLONNES_GARDEES else f'NULL AS "{n}"' for n in noms)
-
-
 def _export_jour(conn: psycopg.Connection, s3, bucket: str, jour: str) -> str:
     """Exporte un jour en CSV gzip et le dépose sur l'Object Storage.
 
@@ -402,7 +345,7 @@ def _export_jour(conn: psycopg.Connection, s3, bucket: str, jour: str) -> str:
         # d'archivage est pire qu'absent, c'est lui qu'on interrogera pour vérifier.
         with gzip.open(path, "wb") as gz:
             with conn.cursor().copy(
-                f"COPY (SELECT {_colonnes(conn)} FROM tool_calls WHERE {_DU_JOUR}) "
+                f"COPY (SELECT * FROM tool_calls WHERE {_DU_JOUR}) "
                 "TO STDOUT WITH (FORMAT csv, HEADER true)",
                 {"facts": list(RUN_FACTS), "debut": debut, "fin": fin},
             ) as copy:
@@ -604,66 +547,6 @@ def _delete_jour(conn: psycopg.Connection, jour: str, pause_s: float = DELETE_PA
     return total
 
 
-def _archives_echues(conn: psycopg.Connection, jours: int) -> list[dict]:
-    """Les inscriptions dont le dernier appel possible a plus de `jours` jours et qui ont
-    encore leur objet, aux deux grains (`AAAA-MM-JJ`, `AAAA-MM`)."""
-    return conn.cursor(row_factory=dict_row).execute(
-        """
-        SELECT mois, cle, lignes FROM journal_archives
-         WHERE cle <> ''
-           AND CASE length(mois)
-               WHEN 10 THEN mois::date::timestamptz + interval '1 day'
-               ELSE (mois || '-01')::date::timestamptz + interval '1 month' END
-               <= now() - %s * interval '1 day'
-         ORDER BY mois
-        """, (jours,)).fetchall()
-
-
-def _retirer_archive(conn: psycopg.Connection, s3, bucket: str, statut: str | None,
-                     archive: dict) -> None:
-    """Retire l'objet d'une archive échue pour de bon (toutes ses versions, et celles des
-    objets qu'une réécriture aurait laissés), le vérifie, PUIS vide l'inscription. Coupé
-    entre les deux, le passage suivant recommence : retirer une clé absente ne coûte rien."""
-    for cle in (archive["cle"], *(c for _, c in origines(archive["cle"]))):
-        retrait_seau.retirer(s3, bucket, statut, cle)
-        if retrait_seau.reste(s3, bucket, statut, cle):
-            raise ArchiveIncoherente(
-                f"{archive['mois']} : il reste une version de s3://{bucket}/{cle} après son "
-                "retrait — l'inscription est gardée telle quelle.")
-    n = conn.execute(
-        "UPDATE journal_archives SET cle = '', lignes = 0 WHERE mois = %s AND cle = %s",
-        (archive["mois"], archive["cle"])).rowcount
-    if n != 1:
-        raise ArchiveIncoherente(f"{archive['mois']} : l'inscription a changé pendant le "
-                                 "retrait de son objet : à examiner.")
-
-
-def _conserver_archives(conn: psycopg.Connection, bucket: str,
-                        args: argparse.Namespace) -> str:
-    """Applique la durée des archives, sous le verrou du passage. Rend ce qu'en dit la
-    trace (vide sans durée posée)."""
-    jours = args.archives_jours
-    if jours is None:
-        return ""
-    if jours <= args.retention_days:
-        raise SystemExit(f"durée des archives ({jours} j) : elle compte depuis l'appel, "
-                         f"elle doit dépasser la rétention en ligne ({args.retention_days} j)")
-    echues = _archives_echues(conn, jours)
-    bilan = (f"archives de plus de {jours} j : {len(echues)} "
-             f"({sum(a['lignes'] for a in echues)} appels)")
-    if args.dry_run or args.export_only or not _reglage_oui("OTO_JOURNAL_ARCHIVES_RETIRER"):
-        log.info("%s — comptées, aucune retirée", bilan)
-        return f"{bilan}, comptées"
-    if echues:
-        s3 = _s3_client()
-        statut = retrait_seau.statut_versionnement(s3, bucket)
-        for archive in echues:
-            _retirer_archive(conn, s3, bucket, statut, archive)
-            log.info("archive %s retirée (%s appels)", archive["mois"], archive["lignes"])
-    log.info("%s — retirées", bilan)
-    return f"{bilan}, retirées"
-
-
 # La cause d'un échec, telle que la trace la garde : assez pour savoir quoi lire dans le
 # journal de l'unité, pas un second journal.
 DETAIL_MAX = 2000
@@ -734,9 +617,6 @@ def main() -> int:
     parser.add_argument("--pause", type=float, default=DELETE_PAUSE_S,
                         help=f"secondes entre deux lots de suppression (défaut {DELETE_PAUSE_S}) : "
                              "étale le WAL et laisse suivre l'autovacuum")
-    parser.add_argument("--archives-jours", type=int, default=archives_jours(),
-                        help="durée d'une archive, en jours depuis l'appel "
-                             "(OTO_JOURNAL_ARCHIVES_JOURS ; sans elle, aucune n'est échue)")
     args = parser.parse_args()
 
     from oto_mcp import journal_erreurs
@@ -765,7 +645,6 @@ def main() -> int:
             faits: list[str] = []
             try:
                 _passage(conn, bucket, args, faits)
-                conservees = _conserver_archives(conn, bucket, args)
             except (Exception, SystemExit) as exc:
                 if trace:
                     cause = f"{type(exc).__name__}: {exc}"
@@ -779,7 +658,7 @@ def main() -> int:
             if trace:
                 _noter_passage(conn, debut, ok=True, jours=faits, detail=(
                     "jours archivés : " + ", ".join(faits) if faits
-                    else "aucun jour éligible") + (f" ; {conservees}" if conservees else ""))
+                    else "aucun jour éligible"))
         finally:
             conn.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
 

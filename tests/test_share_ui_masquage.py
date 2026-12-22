@@ -29,7 +29,7 @@ _LINKS = [{"target_type": "tableau", "target_ref": "22", "label": "Prospects",
 _SCHEMA = {"fields": [{"key": "nom", "type": "text"},
                       {"key": "telephone", "type": "text"},
                       {"key": "ville", "type": "text"}]}
-_TEL = "0639983344"
+_TEL = "0611223344"
 _POLITIQUE = {"data": {"rules": [{"fields": ["telephone"], "action": "drop"}]}}
 
 

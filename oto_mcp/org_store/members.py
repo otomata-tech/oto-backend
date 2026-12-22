@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from ..db import _connect, apres_commit, upsert_user
+from ..db import _connect, upsert_user
 from ..db.lecture_d_appel import lecture_d_appel
 from ..db.org_d_inscription import seule_d_inscription
 
@@ -117,10 +117,9 @@ def assurer_compte_de_service(org_id: int, by: str) -> str:
 def _sync_mfa_mirror(org_id: int) -> None:
     """Reflète l'appartenance de l'org vers son org Logto miroir si elle impose le
     MFA (no-op sinon). Best-effort. Import PARESSEUX : `mfa_mirror` importe
-    `org_store` → éviter le cycle en important au point d'appel. Après le commit quand
-    l'adhésion se fait dans la naissance du compte (`db.apres_commit`)."""
+    `org_store` → éviter le cycle en important au point d'appel."""
     from .. import mfa_mirror
-    apres_commit(lambda: mfa_mirror.on_membership_changed(org_id))
+    mfa_mirror.on_membership_changed(org_id)
 
 
 # Le JOURNAL des entrées et sorties (`org_member_events`, otomata-tech/oto#145) :

@@ -43,9 +43,8 @@ from mcp.types import ErrorData, INVALID_PARAMS
 from oto.tools.http import (HttpConnectorClient, SessionHopRefused, SessionRejected,
                             VisitorRefused)
 
-from .. import access, egress, egress_transport, error_taxonomy
-from ..connectors import api_appelant, api_bornes, api_operations, api_session
-from ..lost_answer import unknown_status
+from .. import access, egress, egress_transport
+from ..connectors import api_operations, api_session
 from ..texte_tiers import cloture
 from .lecture import LECTURE
 from ..auth.hooks import current_user_sub_from_token
@@ -125,7 +124,7 @@ def register(mcp: FastMCP) -> None:
         except ValueError as e:
             raise _value_error(e)
         except requests.HTTPError as e:
-            raise _upstream_error(e, reads=False)
+            raise _upstream_error(e)
 
     @mcp.tool(
         name="api_doc",
@@ -146,8 +145,7 @@ def register(mcp: FastMCP) -> None:
         except requests.JSONDecodeError as e:
             return non_json_success(e)
         except ValueError as e:
-            raise _value_error(e, route="This Custom API's doc route (`doc_path`, set on "
-                                        "its card): ")
+            raise _value_error(e)
         except requests.HTTPError as e:
             raise _upstream_error(e)
 
@@ -245,11 +243,9 @@ def client_for(fields: dict, headers: dict | None = None, *,
     In `session` mode, every hop of the login is also checked as it goes
     (`api_session.guard`), and `row` — the vault row of these fields, required in that
     mode and in `visitor` mode — keeps the cookie jar (`api_session`). `headers` = the saved
-    definition's constant headers. `X-Oto-Sub` is set or dropped by the session of the
-    called base, last (`api_appelant`). Every call goes out on behalf of the row's HOLDER
+    definition's constant headers. Every call goes out on behalf of the row's HOLDER
     (`egress.titulaire_de(row)`): only the operator's named exceptions that name it
-    apply — none for a member's card, nor without a row. Each exchange of the client is
-    bounded, in number per card and in time (`api_bornes`). Raises `egress.EgressRefused` or `ValueError` (incomplete or
+    apply — none for a member's card, nor without a row. Raises `egress.EgressRefused` or `ValueError` (incomplete or
     invalid config): each caller translates them for its face."""
     titulaire = egress.titulaire_de(*(row or (None, None))[:2])
     base_url = (fields.get("base_url") or "").strip()
@@ -257,17 +253,12 @@ def client_for(fields: dict, headers: dict | None = None, *,
     if not base_url or not mode:
         raise ValueError("`api` connector not configured: `base_url` and `auth_mode` "
                          "are required on the Custom API card")
-    # Identifiers leave the address before anything reads its host; the session sends
-    # them, to that origin only.
-    base_url, auth = api_session.without_identifiers(fields, "base_url")
-    egress.check_url(base_url, connector="api", field="base_url", titulaire=titulaire)
-    appelant = api_appelant.pour(fields, base_url)
-    token_url, token_auth = api_session.without_identifiers(fields, "token_url")
-    sent = fields        # what the client reads; `fields` stays the card's own
+    egress.check_url(base_url, connector="api", field="base_url",
+                     titulaire=titulaire)
+    token_url = (fields.get("token_url") or "").strip()
     if mode.lower() in ("oauth2", "oauth2_user") and token_url:
         egress.check_url(token_url, connector="api", field="token_url",
                          titulaire=titulaire)
-        sent = {**fields, "token_url": token_url}
     if mode.lower() == "oauth2_user":
         # Per-member sign-in (`auth/api_oauth.py`): the HOST turns the person's refresh
         # token into an access token, and oto-core calls as a plain `bearer`.
@@ -279,11 +270,10 @@ def client_for(fields: dict, headers: dict | None = None, *,
             token = api_oauth.access_token_for(row, fields)
         except api_oauth.ApiOAuthRefused as e:
             raise ValueError(e.message) from None
-        return api_bornes.borner(api_operations.with_constant_headers(
+        return api_operations.with_constant_headers(
             HttpConnectorClient(base_url, "bearer", {**fields, "token": token},
                                 timeout=TIMEOUT,
-                                session=_session("base_url", titulaire, appelant)),
-            headers), row)
+                                session=_session("base_url", titulaire)), headers)
     session = {}
     if api_session.keeps_jar(fields):
         if row is None:
@@ -292,23 +282,19 @@ def client_for(fields: dict, headers: dict | None = None, *,
         session = {"guard": api_session.guard(base_url, titulaire=titulaire),
                    "jar": api_session.read_jar(row, fields),
                    "on_jar": api_session.jar_writer(row, fields)}
-    calls = _session("base_url", titulaire, appelant)
-    tokens = _session("token_url", titulaire)
-    calls.auth, tokens.auth = auth, token_auth
-    client = HttpConnectorClient(base_url, mode, sent, timeout=TIMEOUT, session=calls,
-                                 token_session=tokens, **session)
-    return api_bornes.borner(api_operations.with_constant_headers(client, headers), row)
+    client = HttpConnectorClient(base_url, mode, fields, timeout=TIMEOUT,
+                                 session=_session("base_url", titulaire),
+                                 token_session=_session("token_url", titulaire), **session)
+    return api_operations.with_constant_headers(client, headers)
 
 
-def _session(field: str, titulaire: tuple,
-             avant_envoi: "egress_transport.AvantEnvoi | None" = None) -> requests.Session:
+def _session(field: str, titulaire: tuple) -> requests.Session:
     """A session pinned by the egress guard (`egress_transport`): the guard holds at
     CONNECTION time, on the addresses actually joined — a resolution that changes
     after `check_url` (DNS rebinding) is refused there, and so is every redirect hop.
     `field` = the card's field this session goes to (`base_url`, `token_url`), named
     in the refusal; `titulaire` = on whose behalf (the card's row holder)."""
-    return egress_transport.session(connector="api", field=field, titulaire=titulaire,
-                                    avant_envoi=avant_envoi)
+    return egress_transport.session(connector="api", field=field, titulaire=titulaire)
 
 
 def client_from_fields(f: dict, headers: dict | None = None, *,
@@ -374,7 +360,7 @@ def _excerpt(response) -> str:
     return text
 
 
-def _value_error(e: ValueError, route: str = "") -> McpError:
+def _value_error(e: ValueError) -> McpError:
     """A refusal raised by the client before or instead of a response. A redirect
     (`RedirectRefused`, which carries `location`) is never followed — the injected
     auth would leave with it — so say where the API pointed and how to go there.
@@ -386,12 +372,7 @@ def _value_error(e: ValueError, route: str = "") -> McpError:
 
     Visitor mode: `VisitorRefused` (the visit set no cookie, was refused, or the session
     was refused again right after a fresh visit) is NOT a credential mark — there is no
-    account to set again; it is refused by name, `api_visitor_refused`.
-
-    `route` = where the path comes from, when the caller of the tool did not write it."""
-    if isinstance(e, api_bornes.BorneAtteinte):
-        return McpError(ErrorData(code=INVALID_PARAMS, message=f"Refusal `{e.code}`: {e}.",
-                                  data={"code": e.code, "retryable": e.retryable}))
+    account to set again; it is refused by name, `api_visitor_refused`."""
     if isinstance(e, VisitorRefused):
         return McpError(ErrorData(code=INVALID_PARAMS, message=(
             f"Refusal `api_visitor_refused`: the site gave this Custom API's visitor no "
@@ -421,7 +402,7 @@ def _value_error(e: ValueError, route: str = "") -> McpError:
             f"{_cible_sure(location) or 'an unnamed target'} — redirects are never "
             "followed, the connector's auth would go with them. If that target is "
             "intended, call its path directly.")))
-    return McpError(ErrorData(code=INVALID_PARAMS, message=f"{route}{e}"))
+    return McpError(ErrorData(code=INVALID_PARAMS, message=str(e)))
 
 
 def _cible_sure(location: str) -> str:
@@ -435,7 +416,7 @@ def _cible_sure(location: str) -> str:
     return urlunsplit((p.scheme, host, p.path, "", ""))
 
 
-def _upstream_error(e: requests.HTTPError, *, reads: bool = True) -> McpError:
+def _upstream_error(e: requests.HTTPError) -> McpError:
     """Translate a target-API failure into a DIAGNOSTIC McpError: status, body
     excerpt, and structured `retryable`.
 
@@ -450,17 +431,12 @@ def _upstream_error(e: requests.HTTPError, *, reads: bool = True) -> McpError:
     payload (`routine_fire`). The risk "this body may carry an identifier or
     personal data" is ACCEPTED: this body is the org's data, which chose
     the API; an agent durably unable to tell "retry" from
-    "it's dead" costs more. The status is never lost in favour of the body.
-
-    `reads=False`: a call that may write. Its 5xx does not say that nothing was done: it
-    says to check instead of inviting to retry; its 429 still does."""
+    "it's dead" costs more. The status is never lost in favour of the body."""
     status = e.response.status_code if e.response is not None else 502
-    retryable = status in RETRYABLE_STATUSES and (reads or status == 429)
+    retryable = status in RETRYABLE_STATUSES
     message = f"Target API: HTTP {status}"
     if retryable:
         message += " — temporary status, retrying is legitimate"
-    elif not reads and unknown_status(status):
-        message += f". {error_taxonomy.MAY_BE_DONE}"
     body = _excerpt(e.response)
     if body:
         message += cloture("upstream-error-body", body,

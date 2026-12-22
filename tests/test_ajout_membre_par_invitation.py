@@ -44,9 +44,8 @@ def _ajouter(m, target: str, role: str = "org_member", *, par: str | None = None
                           om.AddMemberInput(org_id=m.org, target=target, role=role))
 
 
-def test_ajouter_un_non_membre_cree_une_invitation_qu_il_accepte(monde, monkeypatch):
+def test_ajouter_un_non_membre_cree_une_invitation_qu_il_accepte(monde):
     from oto_mcp import org_store
-    from oto_mcp.auth import annuaire
     from oto_mcp.capabilities.orgs import invites
     m = monde
     out = _ajouter(m, m.email, "org_admin")
@@ -58,9 +57,6 @@ def test_ajouter_un_non_membre_cree_une_invitation_qu_il_accepte(monde, monkeypa
     assert org_store.get_active_org(m.cible) == m.maison
     assert org_store.find_pending_invitation(m.org, m.email)
 
-    # Un rang d'admin s'accepte avec l'adresse invitée, que l'annuaire garantit.
-    monkeypatch.setattr(annuaire, "logto_user_primary_email",
-                        lambda sub, strict=False: m.email)
     token = out["invite_url"].rsplit("/invitation/", 1)[1]
     acceptee = invites._invite_accept(SimpleNamespace(sub=m.cible),
                                       invites.InviteAcceptInput(token=token))

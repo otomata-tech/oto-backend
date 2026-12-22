@@ -363,48 +363,6 @@ def test_move_exige_sa_destination_et_un_echec_partiel_se_nomme(client):
     assert client.move.call_count == 2
 
 
-_TEXTE_DU_FOURNISSEUR = "Objet-prive, claire@prive.example : bulletin-prive.pdf"
-
-
-def _pannes_bavardes():
-    import requests
-    from oto.tools.common.errors import UpstreamHTTPError
-
-    def http(statut):
-        return UpstreamHTTPError(statut, {"error": {
-            "code": "ErrorDeTest", "message": _TEXTE_DU_FOURNISSEUR}}, service="microsoft")
-    return [(http(404), "Microsoft answered HTTP 404, ErrorDeTest"),
-            (http(403), "Microsoft answered HTTP 403, ErrorDeTest"),
-            (http(503), "Microsoft answered HTTP 503, ErrorDeTest"),
-            (requests.ReadTimeout(_TEXTE_DU_FOURNISSEUR), "timed out before its answer"),
-            (KeyError(_TEXTE_DU_FOURNISSEUR), "KeyError")]
-
-
-@pytest.mark.parametrize("panne, dite", _pannes_bavardes(),
-                         ids=["404", "403", "503", "delai", "autre"])
-def test_un_echec_cite_le_statut_jamais_le_texte_du_fournisseur(client, panne, dite):
-    client.move.side_effect = [{"id": "n1"}, panne]
-    with pytest.raises(McpError) as e:
-        _tool("outlook_act")(op="move", message_ids=["m1", "m2", "m3"], destination="f1")
-    message = str(e.value)
-    assert dite in message and "'n1'" in message and "FAILED on `m2`" in message
-    assert "NOT ATTEMPTED (1): ['m3']. Only replay the not-attempted ones." in message
-    client.create_draft.return_value = {"id": "d1"}
-    client.send_draft.return_value = "d1"
-    client.sent_message.side_effect = panne
-    note = _tool("outlook_act")(op="send", body="x", to=["m@f.example"])["note"]
-    assert note.startswith("The mail LEFT") and f"{dite}" in note
-    assert note.endswith("no link to give.")
-    for prive in ("Objet-prive", "claire@prive.example", "bulletin-prive.pdf"):
-        assert prive not in message + note
-
-
-def test_un_refus_fait_ici_garde_son_texte(client):
-    client.move.side_effect = [{"id": "n1"}, ValueError("`message_id` is not an id")]
-    with pytest.raises(McpError, match="FAILED on `m2`: `message_id` is not an id"):
-        _tool("outlook_act")(op="move", message_ids=["m1", "m2"], destination="f1")
-
-
 def test_un_403_se_dit_en_droits_un_429_reste_reessayable(client):
     from oto.tools.common.errors import UpstreamHTTPError
 

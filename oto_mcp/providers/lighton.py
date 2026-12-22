@@ -27,7 +27,6 @@ CONNECTOR = _c(
         CredentialField("api_key", "API key", secret=True,
                         help="created on console.lighton.ai"),
         CredentialField("base_url", "Instance URL", secret=False, required=False,
-                        destination="url",
                         help="private instance only (default: SaaS "
                              "https://api.lighton.ai)"),
         CredentialField("workspace_id", "Default workspace", secret=False,

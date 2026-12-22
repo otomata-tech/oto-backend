@@ -134,9 +134,8 @@ def _org_au_plafond(nom):
 
 
 def _travail(oid, dem, *, a_la_main=False, **charge):
-    """`a_la_main` : la personne qui l'a lancé (`_lance_par`), posée par le serveur."""
     from oto_mcp import db
-    return db.enqueue_job(oid, "start", sub=dem, lance_par=dem if a_la_main else None,
+    return db.enqueue_job(oid, "start", sub=dem, a_la_main=a_la_main,
                           payload={"procedure": "p", "model": "sub:sonnet",
                                    "model_family": _F, **charge})["id"]
 
@@ -265,15 +264,14 @@ def test_un_lancement_a_la_main_refuse_conclut_une_fois_en_le_disant(live):
 @pytest.mark.parametrize("charge", [
     {"trigger_id": 1},                                     # programmé (horloge)
     {"trigger_id": 1, "hook": {"delivery_id": 1}},         # webhook
-    {"trigger_id": 1, "_lance_par": "sub-forge"},          # marqueur glissé dans la charge
+    {"trigger_id": 1, "_lance_a_la_main": True},          # marqueur glissé dans la charge
 ])
 def test_programme_webhook_ou_charge_forgee_respectent_la_porte(live, charge):
     from oto_mcp import db
     oid, dem = _org_au_plafond(f"cr8-{len(charge)}-{'hook' in charge}")
     _fini(oid, "failed", RAISON_CREDIT_EPUISE + _BILLING_CLI)
     jid = _travail(oid, dem, **charge)
-    assert db.CHAMP_LANCE_PAR not in db.charge_du_travail(jid), \
+    assert db.CHAMP_A_LA_MAIN not in db.charge_du_travail(jid), \
         "seul le serveur pose le marqueur"
     assert _repli(oid) is None
     assert _statut(jid) == "pending"
-

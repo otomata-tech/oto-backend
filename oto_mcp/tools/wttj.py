@@ -282,7 +282,7 @@ def register(mcp: FastMCP) -> None:
           `cover_letter_length`, empty values are left out; `fields=["*"]` returns
           full rows.
         - **"get"**: one candidate (`candidate_reference`), with its stage and tags.
-          Give a human `resume_link` (opens for 7 days); `resume_url` expires in 30 min.
+          Give a human `resume_link` (durable); `resume_url` expires in 30 min.
         - **"resume"**: the TEXT of a candidate's resume (`candidate_reference`),
           read by the server — to read or score a CV, rather than downloading
           `resume_url`. A scanned resume has no text (`text_unavailable`): open

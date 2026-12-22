@@ -181,7 +181,7 @@ def test_candidate_get_ajoute_le_lien_durable_du_cv(client, appelant):
     assert (payload["sub"], payload["org"]) == ("u-recruteur", 7)
     assert payload["target"] == {"kind": "wttj_resume", "group": 31,
                                  "candidate_reference": "C1"}
-    assert 6 * 24 * 3600 < payload["exp"] - time.time() <= 7 * 24 * 3600, "le lien vit 7 jours"
+    assert payload["exp"] - time.time() > 29 * 24 * 3600, "le lien vit 30 jours"
     _no_write(client)
 
 
@@ -204,7 +204,7 @@ def test_candidate_list_ajoute_le_lien_aux_seules_lignes_qui_ont_un_cv(client, a
 
 def test_la_description_dit_quel_lien_donner_a_un_humain():
     doc = _tool("wttj_candidate").__doc__
-    assert "resume_link" in doc and "30 min" in doc and "7 days" in doc
+    assert "resume_link" in doc and "30 min" in doc
 
 
 # --- CV : son texte, lu par le serveur sans rien garder ------------------------------

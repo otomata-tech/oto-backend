@@ -108,7 +108,6 @@ from ..connectors import flow as connector_flow
 from ..connectors import health as connector_health
 from ..connectors import link as connector_link
 from . import flow as oauth_flow
-from .app_instance import commande
 
 logger = logging.getLogger("oto_mcp.auth.microsoft")
 
@@ -185,6 +184,8 @@ _ANNUAIRE_PAR_DEFAUT = "organizations"
 #: `client_id` is a public setting, `client_secret` lives in the vault (`auth/app_instance`).
 _REGLAGES = ("client_id", "client_secret")
 
+_COMMANDE = ('oto_admin_connector_setting(op="set", connector="microsoft", '
+             'key="<key>", value="<value>")')
 
 # {opaque key: (access_token, epoch expiry)} — never in the database.
 _JETONS: dict[str, tuple[str, float]] = {}
@@ -398,7 +399,7 @@ def app() -> dict:
         raise RuntimeError(
             f"The Microsoft 365 connectors are not configured on this instance: missing "
             f"{', '.join(manquantes)}. Nothing to do on your account — the instance "
-            f"operator sets them with {commande('microsoft')}.")
+            f"operator sets them with {_COMMANDE}.")
     poses = _reglages()
     return {"client_id": poses["client_id"], "client_secret": poses["client_secret"]}
 
@@ -836,6 +837,21 @@ def persist_grant(sub: str, org_id: int, grant, tenant: Optional[str] = None,
     return {"account": account, "email": adresse, "name": meta["name"]}
 
 
+def _ranger_rotation(ligne: tuple, lu: str, nouveau: str) -> None:
+    """The refresh token has rotated: the new one replaces the old one on THIS
+    account's row, its `meta` passed back as is (the upsert would overwrite it otherwise). Conditional
+    write: a concurrent call that has already rotated holds the most
+    recent value, we do not replace it with ours."""
+    entity_type, entity_id, account = ligne
+    row = credentials_store.get_credential_with_meta(entity_type, entity_id, CONNECTOR,
+                                                     account=account)
+    if not row or row.get("secret") != lu:
+        return
+    credentials_store.set_credential(entity_type, entity_id, CONNECTOR, nouveau,
+                                     set_by=row.get("set_by"), meta=row.get("meta") or {},
+                                     account=account)
+
+
 def lent_accounts(sub: str) -> list[dict]:
     """The Microsoft accounts a PEER lent to `sub` (`oto_instance op=lend`, ADR 0044):
     the common reach of a loan (`access.prets_de`) — lent to the person (`user:<sub>`,
@@ -964,25 +980,8 @@ def access_token_for(sub: str, service: str, account: Optional[str] = None, *,
     if cached and cached[1] > time.time() + 60 and not renew:
         return cached[0]
 
-    return _renouveler(ligne, ligne_jeton, service, refresh_token, meta)
-
-
-def _renouveler(ligne: tuple, ligne_jeton: tuple, service: str, refresh_token: str,
-                meta: dict, *, reprise: bool = False) -> str:
-    """Renews and applies the answer to the row only if it still carries the token that was
-    sent. Replaced meanwhile by the SAME Microsoft account (`meta.microsoft_id`: a
-    concurrent call rotated it, or the person reconnected): a renewed token serves this
-    call and is not stored; a refusal is tried again once, with the row's token. Removed,
-    another account, or unknown: refused."""
-    from . import ligne_relue
-    from ..db import _connect
-
-    entity_type, entity_id, account = ligne
-    cle = (entity_type, entity_id, CONNECTOR, account)
-    label = SERVICE_LABELS[service]
     coeur = _coeur()
     coordonnees = app()
-    refus = message = None
     try:
         grant = coeur.auth.refresh(coordonnees["client_id"], coordonnees["client_secret"],
                                    refresh_token, scopes=_jeton_scopes(service),
@@ -992,46 +991,30 @@ def _renouveler(ligne: tuple, ligne_jeton: tuple, service: str, refresh_token: s
         # revoked, AADSTS700082 inactivity…): without them, nobody can say afterwards
         # why an account was cut. First line only (the lib drops Trace ID and timestamp).
         cause = _cause_entra(e)
-        logger.warning("microsoft: refresh refused for %s (%s)", account, cause)
-        refus = e
-        message = (f"Microsoft no longer accepts the sign-in of `{account}` "
+        logger.warning("microsoft: refresh refused for %s (%s)", rc.account, cause)
+        message = (f"Microsoft no longer accepts the sign-in of `{rc.account}` "
                    f"(Entra: {cause}). Reconnect it with the « Reconnect » "
                    f"button on its line, card « {label} » of the connectors page: its "
                    "default setting and its loans are kept.")
-    with _connect() as conn:
-        relue = credentials_store.get_credential_for_update(conn, *cle)
-        meme = relue is not None and relue["secret"] == refresh_token
-        if meme and refus is not None:
-            connector_health.mark_rejected(*cle, message, conn=conn)
-        elif meme:
-            credentials_store.remplacer_secret(conn, *cle, attendu=refresh_token,
-                                               nouveau=grant.refresh_token)
-            # `.default` returns everything consented TODAY: an administrator's approval
-            # given since the connection appears here, with no reconnection.
-            if grant.scope:
-                connus = _par_ressource(relue["meta"].get("scopes"), grant.scope)
-                if entity_type != credentials_store.MEMBER:
-                    connus &= _borne_partagee(relue["meta"].get("scopes"))
-                connus = " ".join(sorted(connus))
-                if connus != relue["meta"].get("scopes"):
-                    credentials_store.update_meta(*cle, {"scopes": connus}, conn=conn)
-    if meme:
-        if refus is not None:  # raised once the transaction is committed: the mark stays
-            raise MicrosoftReauthRequired(message) from refus
-        # A successful renewal clears THIS account's "needs reconnecting" mark.
-        connector_health.record_health(CONNECTOR, ligne, True, None)
-        _garder(ligne_jeton, grant)
-        return grant.access_token
-    # An authorization the reconnection no longer carries is not served either.
-    if (relue is None
-            or not ligne_relue.meme_compte(meta, relue["meta"], "microsoft_id", inconnu=False)
-            or service not in services_granted(relue["meta"].get("scopes"))
-            or (refus is not None and reprise)):
-        raise RuntimeError(ligne_relue.changee("Microsoft")) from refus
-    if refus is None:
-        return grant.access_token
-    return _renouveler(ligne, ligne_jeton, service, relue["secret"], relue["meta"],
-                       reprise=True)
+        connector_health.mark_rejected(rc.entity_type, rc.entity_id, CONNECTOR,
+                                       rc.account, message)
+        raise MicrosoftReauthRequired(message) from e
+    if grant.refresh_token != refresh_token:
+        _ranger_rotation(ligne, refresh_token, grant.refresh_token)
+    # `.default` returns everything consented TODAY: an administrator's approval given
+    # since the connection appears here, with no reconnection.
+    if grant.scope:
+        connus = _par_ressource(meta.get("scopes"), grant.scope)
+        if rc.entity_type != credentials_store.MEMBER:
+            connus &= _borne_partagee(meta.get("scopes"))
+        connus = " ".join(sorted(connus))
+        if connus != meta.get("scopes"):
+            credentials_store.update_meta(rc.entity_type, rc.entity_id, CONNECTOR,
+                                          rc.account, {"scopes": connus})
+    # A successful renewal clears THIS account's "needs reconnecting" mark.
+    connector_health.record_health(CONNECTOR, ligne, True, None)
+    _garder(ligne_jeton, grant)
+    return grant.access_token
 
 
 # --- what the cards display --------------------------------------------------
@@ -1213,7 +1196,7 @@ def avertir_au_demarrage() -> None:
         logger.warning(
             "microsoft: connectors mounted but NOT configured — %s missing. "
             "The \"Sign in\" button will refuse and say so. Set with: %s",
-            ", ".join(manquantes), commande("microsoft"))
+            ", ".join(manquantes), _COMMANDE)
 
 
 # --- the return: the callback hands over, the front completes (`auth/flow.py`) ------

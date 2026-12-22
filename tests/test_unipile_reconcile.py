@@ -5,8 +5,6 @@ pending du sub (le floor évite de rebinder un siège pré-existant) — et, dep
 oto#247, identifié SANS ambiguïté : l'`account_id` du retour, une ligne morte du sub,
 ou un candidat vivant unique que personne d'autre n'attend. Sinon, refus nommé."""
 import types
-
-import pytest
 from datetime import datetime, timezone
 
 from oto_mcp import unipile_connect as uc
@@ -199,106 +197,6 @@ def test_candidats_tous_morts_dit_quoi_refaire(monkeypatch):
     out = uc.reconcile_pending("u1")
     assert out["reason"] == "candidates_dead"
     assert "final redirect" in out["detail"]
-
-
-def _sonde(reponses):
-    """`account_alive` par compte : un booléen, ou l'exception d'une sonde sans réponse."""
-    def alive(aid):
-        r = reponses[aid]
-        if isinstance(r, Exception):
-            raise r
-        return r
-    return alive
-
-
-def _setup_sonde(monkeypatch, accounts, reponses, **kw):
-    calls = _setup(monkeypatch, [_pend()], accounts, **kw)
-    import oto.tools.unipile as core
-    monkeypatch.setattr(core, "make_unipile_client",
-                        lambda **k: types.SimpleNamespace(
-                            list_accounts=lambda: accounts, account_alive=_sonde(reponses)))
-    return calls
-
-
-def _inconnus():
-    from oto.tools.http.client import RedirectRefused
-    from oto.tools.unipile.errors import UnipileError, UnipileRateLimited
-    return [UnipileRateLimited("Unipile 429"), UnipileError("Unipile 503", status_code=503),
-            UnipileError("Unipile: network error (ReadTimeout)."), RedirectRefused(302, "https://ailleurs.example.test")]
-
-
-@pytest.mark.parametrize("erreur", _inconnus(), ids=lambda e: str(e))
-def test_sonde_sans_reponse_ne_lie_rien_et_ne_dit_pas_MORT(monkeypatch, erreur):
-    """Un compte sain mais bridé (429) n'est pas une session morte : rien ne se lie, la
-    demande reste, et la raison dit de réessayer — pas de refaire le parcours."""
-    calls = _setup_sonde(monkeypatch, [_acc("acc_new", "Me")], {"acc_new": erreur})
-    out = uc.reconcile_pending("sub1", account_id="acc_new")
-    assert out["bound"] is False
-    assert out["reason"] == out["pendings"][0]["reason"] == "provider_unreachable"
-    assert "Try again" in out["detail"]
-    assert calls == {"set": [], "resolved": []}
-
-
-@pytest.mark.parametrize("inconnu_d_abord", [True, False])
-def test_rien_ne_se_lie_tant_qu_un_candidat_est_inconnu(monkeypatch, inconnu_d_abord):
-    """Un vivant à moi et un inconnu : on ne sait pas s'il y a un choix à faire. L'appel
-    suivant, quand la sonde répond, lie."""
-    accounts = [_acc("acc_mine", "Moi", created="2026-07-16 11:00:00+00"),
-                _acc("acc_new", "Autre")]
-    reponses = {"acc_mine": True, "acc_new": _inconnus()[1]}
-    calls = _setup_sonde(monkeypatch, accounts[::-1] if inconnu_d_abord else accounts,
-                         reponses, bound={"acc_mine"}, dead={"acc_mine"})
-    out = uc.reconcile_pending("sub1")
-    assert (out["bound"], out["reason"]) == (False, "provider_unreachable")
-    assert calls == {"set": [], "resolved": []}
-    reponses["acc_new"] = False
-    assert uc.reconcile_pending("sub1")["accounts"][0]["account_id"] == "acc_mine"
-    assert calls["resolved"] == ["N"]
-
-
-def test_un_canal_inconnu_n_empeche_pas_l_autre_de_se_lier(monkeypatch):
-    accounts = [_acc("acc_li", "Moi"), dict(_acc("acc_wa", "Moi"), provider="WHATSAPP")]
-    calls = _setup(monkeypatch, [_pend(), dict(_pend(), nonce="W", provider="WHATSAPP")],
-                   accounts, bound={"acc_wa"}, dead={"acc_wa"})
-    import oto.tools.unipile as core
-    monkeypatch.setattr(core, "make_unipile_client", lambda **k: types.SimpleNamespace(
-        list_accounts=lambda: accounts,
-        account_alive=_sonde({"acc_li": _inconnus()[0], "acc_wa": True})))
-    out = uc.reconcile_pending("sub1")
-    assert [a["account_id"] for a in out["accounts"]] == ["acc_wa"]
-    assert calls["resolved"] == ["W"]
-
-
-def test_une_erreur_imprevue_de_la_sonde_sort(monkeypatch):
-    calls = _setup_sonde(monkeypatch, [_acc("acc_new", "Me")], {"acc_new": KeyError("defaut")})
-    with pytest.raises(KeyError):
-        uc.reconcile_pending("sub1", account_id="acc_new")
-    assert calls == {"set": [], "resolved": []}
-
-
-@pytest.mark.parametrize("statut", [429, 503, 403])
-def test_avec_le_vrai_client_un_etat_inconnu_ne_lie_rien(monkeypatch, statut):
-    """Le client de la bibliothèque installée, réseau simulé : selon sa version, il répond
-    « pas vivant » ou lève. Rien n'est lié dans les deux cas, et rien ne sort."""
-    import requests
-
-    import oto.tools.unipile as core
-    fabrique = core.make_unipile_client
-    calls = _setup(monkeypatch, [_pend()], [_acc("acc_new", "Me")])
-    client = fabrique(api_key="K")
-    reponse = requests.Response()
-    reponse.status_code, reponse._content = statut, b"{}"
-    monkeypatch.setattr(client.session, "request", lambda *a, **k: reponse)
-    monkeypatch.setattr(client, "list_accounts", lambda: [_acc("acc_new", "Me")])
-    monkeypatch.setattr(core, "make_unipile_client", lambda **k: client)
-    try:
-        client.account_alive("acc_new")
-        attendu = "candidates_dead"
-    except core.UnipileError:
-        attendu = "provider_unreachable"
-    out = uc.reconcile_pending("sub1", account_id="acc_new")
-    assert (out["bound"], out["reason"]) == (False, attendu)
-    assert calls == {"set": [], "resolved": []}
 
 
 def test_une_liaison_REUSSIE_ne_porte_aucune_raison(monkeypatch):

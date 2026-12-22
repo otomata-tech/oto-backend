@@ -17,10 +17,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
 
-import requests
 from fastmcp import FastMCP
 
-from .. import interrupted_write, refused_identifier
 from .resend_socle import (_bad, _client, bad_op, key_refused, need, page_out,
                            props, run, slim, slim_contact, upstream_message)
 
@@ -69,8 +67,7 @@ def _read(c, contact: str, full: bool) -> dict:
 def _upsert_many(c, items: Any, segment_ids: Optional[List[str]], dry_run: bool) -> dict:
     """Up to `_BULK_MAX` upserts one after the other (the client paces its calls
     under Resend's rate limit) and a receipt, never N full bodies. A refusal of
-    the KEY, or no answer, stops the batch: every remaining item would fail the same
-    way. Raised while nothing is written; the receipt says it afterwards."""
+    the KEY stops the batch: every remaining item would fail the same way."""
     from oto.tools.common.errors import UpstreamHTTPError
 
     if not isinstance(items, list) or not items:
@@ -88,9 +85,7 @@ def _upsert_many(c, items: Any, segment_ids: Optional[List[str]], dry_run: bool)
     names = (("would_create", "would_update") if dry_run else ("created", "updated"))
     buckets: Dict[str, list] = {n: [] for n in (*names, "unchanged", "unsubscribed",
                                                 "kept_unsubscribed")}
-    failed: list = []
-    cut: dict = {}
-    attempted = len(items)
+    failed = []
     for i, item in enumerate(items):
         try:
             r = c.upsert_contact(
@@ -98,25 +93,14 @@ def _upsert_many(c, items: Any, segment_ids: Optional[List[str]], dry_run: bool)
                 last_name=item.get("last_name"), unsubscribed=item.get("unsubscribed"),
                 properties=item.get("properties"), segment_ids=segment_ids,
                 dry_run=dry_run)
-        except (UpstreamHTTPError, requests.RequestException) as e:
-            refused = isinstance(e, UpstreamHTTPError)
-            if not refused or key_refused(e):
-                said = upstream_message(e) if refused else None
-                if dry_run or not (buckets["created"] or buckets["updated"]):
-                    if refused:
-                        raise _bad(said)
-                    raise
-                read = interrupted_write.read(e, said=said)
-                failed.append(read.failure(index=i, email=item["email"]))
-                attempted = i + 1
-                cut = {**read.receipt(), "not_attempted": list(range(attempted, len(items)))}
-                break
+        except UpstreamHTTPError as e:
+            if key_refused(e):
+                raise _bad(upstream_message(e))
             failed.append({"index": i, "email": item["email"],
                            "error": upstream_message(e)})
             continue
         except ValueError as e:
-            failed.append({"index": i, "email": item["email"],
-                           "error": refused_identifier.said(e)})
+            failed.append({"index": i, "email": item["email"], "error": str(e)})
             continue
         if r["action"] == "would_update":
             buckets["would_update"].append({k: r[k] for k in (
@@ -127,12 +111,11 @@ def _upsert_many(c, items: Any, segment_ids: Optional[List[str]], dry_run: bool)
             buckets["unsubscribed"].append(r["email"])
         if r.get("kept_unsubscribed"):
             buckets["kept_unsubscribed"].append(r["email"])
-    out: dict = {"total": len(items), "succeeded": attempted - len(failed)}
+    out: dict = {"total": len(items), "succeeded": len(items) - len(failed)}
     if dry_run:
         out["dry_run"] = True
     out.update({k: v for k, v in buckets.items() if v})
     out["failed"] = failed
-    out.update(cut)
     return out
 
 
@@ -198,9 +181,7 @@ def register(mcp: FastMCP) -> None:
         already_in_segments?, kept_unsubscribed?}`; upsert (many): `{total,
         succeeded, created, updated, unchanged, unsubscribed, kept_unsubscribed,
         failed: [{index, email, error}]}`; with `dry_run=true`, the same after reads
-        only (`would_create` / `would_update`, `segments_to_add`). Cut short after a
-        write (key refused, connection lost): plus `stopped` and `not_attempted`, the
-        indexes left; a `failed` entry marked `unconfirmed` may have been written.
+        only (`would_create` / `would_update`, `segments_to_add`).
 
         Args:
             op: list (default) | get | upsert | update | delete | add_to_segment |

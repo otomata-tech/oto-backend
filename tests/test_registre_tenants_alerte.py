@@ -89,7 +89,7 @@ def test_un_emetteur_deja_tenu_alerte_au_boot(env, registre_installe, alertes,
     assert event["tags"]["oto.registre_tenants"] == "refus"
     # Le texte nomme le tenant et l'émetteur : sans eux, l'alerte ne dit pas QUI est
     # resté à quai, et il faut retourner au journal système — le détour qu'on ferme.
-    assert "acme" in event["message"] and "https://auth.oto.ninja" in event["message"]
+    assert "acme" in event["message"] and _PRIMAIRE in event["message"]
     # Le journal garde sa ligne : on ajoute un destinataire, on ne déplace rien.
     assert any("acme" in r.getMessage() for r in caplog.records)
 

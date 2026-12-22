@@ -104,30 +104,6 @@ def test_le_gabarit_declare_par_l_outil_est_servi():
     assert texte == redaction.EMPTY_MESSAGES["fr_accords_search"]
 
 
-def test_une_liste_de_prospects_vide_dit_que_l_editeur_en_compte_zero(monkeypatch):
-    """The real `nextmotion_lead`, the vendor answering 0: the sentence names what was
-    counted; without that 0, nothing is claimed and the structure is served."""
-    from types import SimpleNamespace
-
-    from oto_mcp.tools import nextmotion_crm
-
-    vide = {"count": 0, "next": None, "previous": None, "data": []}
-    monkeypatch.setattr(nextmotion_crm, "_client",
-                        lambda: SimpleNamespace(list_leads=lambda *a, **k: vide))
-    mcp = _banc(_outil_vide({}))
-    nextmotion_crm.register(mcp)
-    appel = {"clinic_id": "00000000-0000-4000-8000-00000000000c"}
-
-    texte, structure = _servir_avec(mcp, "nextmotion_lead", appel)
-    assert texte == redaction.EMPTY_MESSAGES["nextmotion_lead"]
-    assert "0 prospect" in texte
-    assert structure["count"] == 0 and structure["leads"] == []
-
-    vide["count"] = None
-    texte, _ = _servir_avec(mcp, "nextmotion_lead", appel)
-    assert "leads" in texte
-
-
 def test_l_echo_de_compte_ne_retablit_pas_la_structure():
     """L'écho de compte réémet le payload en JSON dans le canal texte. Il est plus
     interne que le rendu du vide — s'il tournait après, il rétablirait très

@@ -854,7 +854,7 @@ def test_le_courriel_dit_compte_changement_et_quand_sans_facteur(monkeypatch, ti
 # l'événement tel que le SDK l'a construit, intégrations Starlette et journal comprises.
 
 ADRESSE = "personne@exemple.test"
-TELEPHONE = "+33639985678"
+TELEPHONE = "+33612345678"
 
 
 class _Collecteur:
@@ -958,6 +958,11 @@ def test_une_panne_du_webhook_ne_porte_pas_le_corps(monde, sentry_reel, monkeypa
     assert evenements, "la panne doit partir au suivi d'erreurs"
     for ev in evenements:
         _sans_identite(ev)
+
+
+def test_la_route_du_webhook_est_celle_que_sentry_epure():
+    from oto_mcp import sentry_setup
+    assert sentry_setup.WEBHOOK_LOGTO == logto_webhook.PATH
 
 
 # --- La lecture des facteurs chez Logto (Management API simulée) -----------------

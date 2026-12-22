@@ -4,9 +4,7 @@ Une clé du stockage est `<famille>/<propriétaire>/…` (`media_store`) ; les o
 tenant sont donc ceux des PRÉFIXES de ses propriétaires (`purge.objets`) :
 `avatars/<sub>/`, `images/<sub>/`, `copilot-attachments/<sub>/`, `org-logos/<org>/`,
 `project-files/<projet>/`, `transcription-jobs/<projet>/`, `app-files/<app>/`. Le `/`
-final est exigé : `project-files/12/` ne touche pas `project-files/123/`. Un fichier joint à une ligne de
-tableau est à son TABLEAU, pas à l'app sous laquelle il est rangé : les clés `sauf`
-(`purge.cles_d_autrui`) restent. Les préfixes se
+final est exigé : `project-files/12/` ne touche pas `project-files/123/`. Les préfixes se
 relèvent AVANT la purge de la base et se gardent : après, plus rien ne les désigne.
 
 Le seau peut être versionné (`Enabled` ou `Suspended`) : supprimer sans versionId ne
@@ -18,11 +16,7 @@ versionId est refusée avant toute suppression.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
-from itertools import chain
-
-from .. import retrait_seau
 
 
 @dataclass(frozen=True)
@@ -38,13 +32,9 @@ def _exiger_prefixes(prefixes: set[str]) -> None:
         raise ValueError(f"préfixes sans propriétaire ou sans `/` final : {mauvais}")
 
 
-def inventaire(s3, bucket: str, prefixes: set[str],
-               cles: Iterable[str] = (), sauf: Iterable[str] = ()) -> list[Version]:
-    """Toutes les versions des objets sous les préfixes de propriétaire, et celles des
-    `cles` exactes données en plus (`purge.cles_de_fichiers_de_ligne`) ; jamais celles des
-    clés `sauf`, à autrui."""
+def inventaire(s3, bucket: str, prefixes: set[str]) -> list[Version]:
+    """Toutes les versions des objets sous les préfixes de propriétaire."""
     _exiger_prefixes(prefixes)
-    sauf = set(sauf)
     out: dict[tuple[str, str | None], Version] = {}
     for prefixe in sorted(prefixes):
         for page in s3.get_paginator("list_object_versions").paginate(Bucket=bucket,
@@ -52,11 +42,7 @@ def inventaire(s3, bucket: str, prefixes: set[str],
             for v in [*page.get("Versions", ()), *page.get("DeleteMarkers", ())]:
                 vid = v.get("VersionId")
                 out[(v["Key"], vid)] = Version(v["Key"], vid, int(v.get("Size") or 0))
-    for cle in sorted(c for c in set(cles) if not any(c.startswith(p) for p in prefixes)):
-        for v in chain(*retrait_seau.versions(s3, bucket, cle)):
-            vid = v.get("VersionId")
-            out[(cle, vid)] = Version(cle, vid, int(v.get("Size") or 0))
-    return sorted((v for v in out.values() if v.cle not in sauf), key=lambda v: (v.cle, v.version or ""))
+    return sorted(out.values(), key=lambda v: (v.cle, v.version or ""))
 
 
 def resume(versions: list[Version]) -> dict:

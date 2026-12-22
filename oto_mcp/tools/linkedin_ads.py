@@ -31,7 +31,6 @@ import datetime as _dt
 import threading
 import time
 from collections import deque
-from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Literal, Optional
 
 from fastmcp import FastMCP
@@ -66,9 +65,6 @@ _ARGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
                                         "fields")),
 }
 _OPS = tuple(_ARGS)
-
-#: The account the current call started on (`li_auth.jeton_du_compte`).
-_COMPTE: ContextVar[Optional[dict]] = ContextVar("linkedin_ads_compte", default=None)
 
 #: Campaign fields the default view keeps — what an audit reads; `full=True` returns
 #: the campaign as LinkedIn sends it.
@@ -258,9 +254,7 @@ def _client() -> LinkedInAdsClient:
     are a contract of the version-skew probe."""
     from ..auth import linkedin_ads as li_auth
 
-    compte = _COMPTE.get()
-    jeton = li_auth.jeton_du_compte(access.current_user_sub_or_raise(),
-                                    {} if compte is None else compte)
+    jeton = li_auth.access_token_for(access.current_user_sub_or_raise())
     return li_auth._paquet().LinkedInAdsClient(jeton)
 
 
@@ -271,7 +265,6 @@ def _run(fn, *, analytics: bool = False):
 
     sub = access.current_user_sub_or_raise()
     _GARDE.entrer(sub, analytics)
-    _COMPTE.set({})    # filled by the first attempt, held by the replay
     for tentative in (1, 2):
         try:
             return fn()

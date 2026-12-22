@@ -4,7 +4,7 @@ Le tool n'acceptait que la géo : « les permis de cette société » imposait d
 paginer une commune entière puis de trier côté client (295 permis logements +
 260 locaux pour la seule Amiens, réponse rendue incomplète). SIREN_DEM étant
 filtrable côté serveur DiDo, une recherche par société est nationale et tient en
-une requête — vérifié en live : 142 permis pour le SIREN 000001917.
+une requête — vérifié en live : 142 permis pour le SIREN 585980022.
 """
 from __future__ import annotations
 
@@ -46,22 +46,22 @@ def permis_search(monkeypatch):
 def test_siren_alone_is_a_valid_scope(permis_search):
     """Le cœur du correctif : plus besoin de commune ni de département."""
     fn, calls = permis_search
-    out = fn(siren="000001917")
-    assert calls[0]["siren"] == "000001917"
+    out = fn(siren="585980022")
+    assert calls[0]["siren"] == "585980022"
     assert calls[0]["communes"] is None and calls[0]["dept"] is None
     assert out["total"] == 142
 
 
 def test_siret_alone_is_a_valid_scope(permis_search):
     fn, calls = permis_search
-    fn(siret="00000191700012")
-    assert calls[0]["siret"] == "00000191700012"
+    fn(siret="58598002200012")
+    assert calls[0]["siret"] == "58598002200012"
 
 
 def test_siren_combines_with_geography(permis_search):
     fn, calls = permis_search
-    fn(code_commune="80021", siren="000001917", kind="locaux")
-    assert calls[0]["communes"] == "80021" and calls[0]["siren"] == "000001917"
+    fn(code_commune="80021", siren="585980022", kind="locaux")
+    assert calls[0]["communes"] == "80021" and calls[0]["siren"] == "585980022"
     assert calls[0]["kind"] == "locaux"
 
 

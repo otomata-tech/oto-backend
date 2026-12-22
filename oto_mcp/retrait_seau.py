@@ -40,68 +40,11 @@ def versions(s3, seau: str, cle: str) -> tuple[list[dict], list[dict]]:
 
 def supprimer_toutes_versions(s3, seau: str, cle: str) -> int:
     """Supprime chaque version et chaque marqueur de `cle` par son versionId ; rend leur
-    nombre. Une version déjà partie n'est pas un refus ; un refus du stockage remonte tel
-    quel."""
+    nombre. Le refus du stockage remonte tel quel."""
     vs, marqueurs = versions(s3, seau, cle)
     for v in vs + marqueurs:
-        try:
-            s3.delete_object(Bucket=seau, Key=cle, VersionId=v["VersionId"])
-        except Exception as e:  # noqa: BLE001 — seul « introuvable » passe
-            if not introuvable(e):
-                raise
+        s3.delete_object(Bucket=seau, Key=cle, VersionId=v["VersionId"])
     return len(vs) + len(marqueurs)
-
-
-def code_d_erreur(e: Exception) -> str:
-    """Le code S3 d'une erreur de boto, vide si elle n'en porte pas."""
-    return str((getattr(e, "response", None) or {}).get("Error", {}).get("Code") or "")
-
-
-def introuvable(e: Exception) -> bool:
-    """L'objet, ou la version, n'existe pas. Un SEAU introuvable n'en est pas un cas."""
-    return code_d_erreur(e) in ("404", "NoSuchKey", "NotFound", "NoSuchVersion")
-
-
-_LISIBLE_SANS_COMPTE_DU_SEAU = (
-    "http://acs.amazonaws.com/groups/global/AllUsers",
-    "http://acs.amazonaws.com/groups/global/AuthenticatedUsers")
-
-
-def _publique(s3, seau: str, cle: str, version: dict) -> bool:
-    try:
-        acl = s3.get_object_acl(Bucket=seau, Key=cle, **version)
-    except Exception as e:  # noqa: BLE001 — partie entre-temps : plus rien de lisible
-        if introuvable(e):
-            return False
-        raise
-    return any((g.get("Grantee") or {}).get("URI") in _LISIBLE_SANS_COMPTE_DU_SEAU
-               for g in acl.get("Grants") or ())
-
-
-def refermer(s3, seau: str, cle: str) -> int:
-    """Remet en privé CHAQUE version de `cle` qui se lit sans connexion, puis relit son accès ;
-    rend combien. L'accès appartient à la version, pas à la clé. Lève l'erreur du stockage, ou `ResteePublique` si une
-    version l'est encore après coup. La version courante se désigne sans numéro : un seau
-    jamais versionné n'en a pas."""
-    n = 0
-    for v in versions(s3, seau, cle)[0]:
-        version = {} if v.get("IsLatest") else {"VersionId": v["VersionId"]}
-        if not _publique(s3, seau, cle, version):
-            continue
-        try:
-            s3.put_object_acl(Bucket=seau, Key=cle, ACL="private", **version)
-        except Exception as e:  # noqa: BLE001 — on SAIT que cette version est publique
-            if introuvable(e):
-                continue
-            raise ResteePublique(code_d_erreur(e) or type(e).__name__) from None
-        if _publique(s3, seau, cle, version):
-            raise ResteePublique("StillPublic")
-        n += 1
-    return n
-
-
-class ResteePublique(Exception):
-    """Une version se lit encore sans connexion ; porte le code du refus."""
 
 
 def present(s3, seau: str, cle: str) -> bool:
@@ -111,7 +54,8 @@ def present(s3, seau: str, cle: str) -> bool:
         s3.head_object(Bucket=seau, Key=cle)
         return True
     except Exception as e:  # noqa: BLE001 — 404 attendu ; le reste remonte
-        if introuvable(e):
+        code = str(getattr(e, "response", {}).get("Error", {}).get("Code", ""))
+        if code in ("404", "NoSuchKey", "NotFound"):
             return False
         raise
 

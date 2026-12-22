@@ -485,8 +485,6 @@ CAPABILITIES += [
 # reloading preprod does not reload prod.
 
 _SETTINGS = "/api/admin/connectors/settings"
-#: The refusal of a secret-shaped key set through the MCP tool.
-SECRET_PAR_REST = "secret_by_rest_only"
 
 
 class ConnectorSettingInput(BaseModel):
@@ -547,39 +545,19 @@ def _secret(ctx: ResolvedCtx, inp: "ConnectorSettingInput", actives) -> dict:
     """`set` / `clear` of a secret-shaped key: the vault, platform-wide only."""
     if inp.org_id is not None:
         raise AuthzDenied(400, "invalid_setting",
-                          "This key is a secret of the instance's application: set "
+                          f"`{inp.key}` is a secret of the instance's application: set "
                           "platform-wide only (omit `org_id`).")
     if inp.op == "clear":
         ok = credentials_store.clear_app_secret(inp.connector, inp.key)
         return {"op": "clear", "changed": ok, "active": actives()}
-    if ctx.channel == "mcp":
-        # An agent's call goes through a conversation, which keeps what it is given.
-        raise AuthzDenied(400, SECRET_PAR_REST,
-                          "This key is a secret: it is not set by an agent's tool. A "
-                          f"platform admin sets it with `POST {_SETTINGS}` "
-                          "(`op`, `connector`, `key`, `value` in the JSON body, never in "
-                          "the address or in a command's arguments).")
     if not (inp.value or "").strip():
-        raise AuthzDenied(400, "invalid_setting", "`value` is empty.")
+        raise AuthzDenied(400, "invalid_setting", f"`{inp.key}`: empty value.")
     credentials_store.set_app_secret(inp.connector, inp.key, str(inp.value), set_by=ctx.sub)
     return {"op": "set", "changed": True, "active": actives()}
 
 
-def _retirer_une_cle_sans_lecteur(scope_type: str, scope_id: str, connector: str,
-                                  key: str) -> bool:
-    """Clears a key nothing reads any more, from the table and, platform-wide, from the
-    vault. True if there was one."""
-    from ..db import connector_settings as store
-    retiree = store.clear_connector_setting(scope_type, scope_id, connector, key)
-    if scope_type == "platform" and store.a_la_forme_d_un_secret(connector, key):
-        retiree = credentials_store.clear_app_secret(connector, key) or retiree
-    return retiree
-
-
 def _connector_setting(ctx: ResolvedCtx, inp: ConnectorSettingInput) -> dict:
-    """A refusal states what is accepted and never repeats what was sent: a value may have
-    been given in the place of another field."""
-    from ..connectors import cardinality, cles_de_reglage
+    from ..connectors import cardinality
     from ..db import connector_settings as store
 
     def _actives() -> dict:
@@ -601,26 +579,17 @@ def _connector_setting(ctx: ResolvedCtx, inp: ConnectorSettingInput) -> dict:
         raise AuthzDenied(400, "missing_connector", "`connector` required for set/clear.")
     if providers.REGISTRY.get(inp.connector) is None:
         raise AuthzDenied(404, "unknown_connector",
-                          "Unknown `connector`: a connector of the catalogue is expected."
+                          f"Unknown connector: {inp.connector!r}."
                           + providers.refus_renomme(inp.connector))
     scope_type, scope_id = (("org", str(inp.org_id)) if inp.org_id is not None
                             else ("platform", "platform"))
-    if inp.op in ("set", "clear") and not cles_de_reglage.est_lue(inp.connector, inp.key):
-        # A key nothing reads: never stored; one already there can still be removed.
-        if inp.op == "clear" and _retirer_une_cle_sans_lecteur(
-                scope_type, scope_id, inp.connector, inp.key):
-            return {"op": "clear", "changed": True, "active": _actives()}
-        raise AuthzDenied(400, "unknown_setting_key",
-                          f"Unknown `key`: `{inp.connector}` reads "
-                          f"{cles_de_reglage.nommees(inp.connector)}.")
     if inp.op in ("set", "clear") and store.a_la_forme_d_un_secret(inp.connector, inp.key):
         return _secret(ctx, inp, _actives)
     if inp.op == "clear":
         ok = store.clear_connector_setting(scope_type, scope_id, inp.connector, inp.key)
         return {"op": "clear", "changed": ok, "active": _actives()}
     if inp.op != "set":
-        raise AuthzDenied(400, "unsupported_op",
-                          "`op` must be one of: list, set, clear, reload.")
+        raise AuthzDenied(400, "unsupported_op", f"Unknown op: {inp.op!r}.")
     if inp.key == cardinality.KEY and inp.value not in (cardinality.MONO,
                                                         cardinality.MULTI):
         # NAMED refusal rather than a row that loading will silently ignore: an
@@ -628,7 +597,7 @@ def _connector_setting(ctx: ResolvedCtx, inp: ConnectorSettingInput) -> dict:
         # exists to close.
         raise AuthzDenied(400, "invalid_cardinality",
                           f"`value` must be {cardinality.MONO!r} or "
-                          f"{cardinality.MULTI!r}.")
+                          f"{cardinality.MULTI!r} (got {inp.value!r}).")
     from ._cle_exigee import CLE_REGLAGE, FAUX, VRAI
     if inp.key == CLE_REGLAGE:
         # Same NAMED refusal as cardinality, for the same reason, and more serious
@@ -636,7 +605,8 @@ def _connector_setting(ctx: ResolvedCtx, inp: ConnectorSettingInput) -> dict:
         # to be constrained would keep running on the platform's key.
         if inp.value not in (VRAI, FAUX):
             raise AuthzDenied(400, "invalid_setting",
-                              f"`{CLE_REGLAGE}` is {VRAI!r} or {FAUX!r}.")
+                              f"`{CLE_REGLAGE}` is {VRAI!r} or {FAUX!r} "
+                              f"(got {inp.value!r}).")
         from .. import providers as _p
         if getattr(_p.REGISTRY.get(inp.connector), "kind", None) != "credential":
             raise AuthzDenied(400, "invalid_setting",
@@ -654,12 +624,9 @@ def _connector_setting(ctx: ResolvedCtx, inp: ConnectorSettingInput) -> dict:
                               "(omit `org_id`).")
         try:
             _ops.parse_platform_ops(str(inp.value))
-        except ValueError:
-            servies = ", ".join(f"{t}:{o}" for t in sorted(_ops.OPS)
-                                for o in sorted(_ops.OPS[t]))
+        except ValueError as e:
             raise AuthzDenied(400, "invalid_setting",
-                              f"`{_ops.PLATFORM_OPS_KEY}` is a comma-separated list of "
-                              f"`tool:op` among: {servies}.") from None
+                              f"`{_ops.PLATFORM_OPS_KEY}`: {e}.")
     store.set_connector_setting(scope_type, scope_id, inp.connector, inp.key,
                                 str(inp.value), set_by=ctx.sub)
     return {"op": "set", "changed": True, "active": _actives()}
@@ -680,12 +647,9 @@ CAPABILITIES += [
             "call); the same key on `elevenlabs` (default `elevenlabs_act:create_speech`); on "
             "`pipecorn`, what it serves beyond the contact lookup (`pipecorn:company`, "
             "`pipecorn:people`, `pipecorn:companies`; default nothing more). "
-            "A key the connector does not read is refused, with the keys it reads. "
             "A secret of the instance's OAuth application (`client_secret`, "
             "`app_secret`, `signing_secret`…) is stored in the vault, encrypted, "
-            "platform-wide only, and listed as set without its value; this tool refuses to "
-            f"set one (`{SECRET_PAR_REST}`): a platform admin sets it with "
-            f"`POST {_SETTINGS}`. "
+            "platform-wide only, and listed as set without its value. "
             "⚠️ Overrides are held in "
             "MEMORY, so a row takes effect only after `reload` — and reload is "
             "PER-PROCESS: reloading preprod does not reload prod."),

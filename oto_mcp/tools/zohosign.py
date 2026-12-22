@@ -24,9 +24,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access, file_content, status_hints
 from ..connectors import verify as connector_verify
-from ..fichier_borne import ZOHOSIGN_DOCUMENT_MAX, sous_plafond
 from ..mcp_errors import ErreurAmont, McpError
-from . import zoho_session
 from .lecture import ACTE, LECTURE
 
 if TYPE_CHECKING:  # the client is imported lazily, at call time
@@ -82,12 +80,11 @@ def _build(fields: dict) -> ZohoSignClient:
 
 def _client() -> ZohoSignClient:
     from .zoho import _credential_state_for
-    rc = access.resolve_credential(CONNECTOR, want="byo")
-    fields = rc.fields
+    fields = access.resolve_credential_fields(CONNECTOR)
     state = _credential_state_for(CONNECTOR)(fields)
     if not state.complete:
         raise _bad(state.next_action)
-    return zoho_session.brancher(_build(fields), rc, CONNECTOR, jeton="_token")
+    return _build(fields)
 
 
 def _run(call):
@@ -269,16 +266,11 @@ def register(mcp: FastMCP) -> None:
             return {"request": req if full else _slim_request(req)}
         _hors_op(op, full=full)
         if op == "download_pdf":
-            return _render_file(_run(lambda: sous_plafond(
-                lambda: _client().download_pdf(
-                    request_id, with_coc=bool(with_certificate), merge=bool(merge),
-                    max_bytes=ZOHOSIGN_DOCUMENT_MAX),
-                sinon="Download it in Zoho Sign.")))
+            return _render_file(_run(lambda: _client().download_pdf(
+                request_id, with_coc=bool(with_certificate), merge=bool(merge))))
         if op == "download_certificate":
-            return _render_file(_run(lambda: sous_plafond(
-                lambda: _client().download_completion_certificate(
-                    request_id, max_bytes=ZOHOSIGN_DOCUMENT_MAX),
-                sinon="Download it in Zoho Sign.")))
+            return _render_file(_run(
+                lambda: _client().download_completion_certificate(request_id)))
         raise _bad(f"unknown op: {op!r}")
 
     @mcp.tool(annotations=ACTE)

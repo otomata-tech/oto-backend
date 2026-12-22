@@ -115,7 +115,7 @@ def test_une_peremption_qui_echoue_n_empeche_pas_le_reste(monkeypatch):
 # ── la perte se DIT, sur le déclencheur, là où on la cherche ──────────────────
 
 def _ctx(org_id=2):
-    return ResolvedCtx(sub="jane-example", org_id=org_id)
+    return ResolvedCtx(sub="alexis", org_id=org_id)
 
 
 def test_le_declencheur_servi_porte_ce_qu_il_a_perdu(monkeypatch):

@@ -7,7 +7,7 @@ redirects (302) to the fresh `resume_url`. Nothing is stored, no resume content 
 through oto: the browser downloads from WTTJ's CDN.
 
 **No JWT**: the token of the address is the authority (`typ="wttj_resume"`, sealed
-account / org / team / candidate, 7 days, NOT single use). Checks, cheapest first:
+account / org / team / candidate, 30 days, NOT single use). Checks, cheapest first:
 
 1. signature, `typ`, expiry (`wttj_resume.verify`);
 2. identity guard of the sealed account (`garde_identite.refus`);
@@ -102,7 +102,7 @@ resume_open.contrat = ContratDeRoute(
         "Opens a candidate's resume from Welcome to the Jungle through the durable link "
         "the agent tool `wttj_candidate` returns as `resume_link`. No `Authorization` "
         "header: the link's token seals the account, the organization, the team and "
-        "the candidate, lives 7 days and can be opened again. On each opening the "
+        "the candidate, lives 30 days and can be opened again. On each opening the "
         "server replays the account's membership and the connector's key, asks WTTJ "
         "for the candidate, and answers **302** to the resume URL WTTJ has just signed "
         "(valid 30 minutes). Nothing is stored and no resume content goes through the "

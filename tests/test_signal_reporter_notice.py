@@ -166,14 +166,14 @@ def test_ré_arbitrer_efface_l_annonce():
         "les DEUX branches (retour à open, et tout autre état) doivent effacer l'annonce"
 
 
-def test_le_mail_parle_des_AGENTS_pas_de_la_personne(monkeypatch):
+def test_le_mail_parle_des_AGENTS_pas_de_la_personne():
     """Ces retours sont écrits par des agents en session, sous le compte de quelqu'un
     qui n'a le plus souvent jamais su qu'ils existaient. Lui écrire « votre
     signalement » lui attribuerait des mots qu'elle n'a pas écrits."""
     from oto_mcp import email as mailer
     envoyes = {}
-    monkeypatch.setattr(mailer, "_send", lambda to, subject, html, *a, **k: envoyes.update(
-        {"subject": subject, "html": html}) or True)
+    mailer._send = lambda to, subject, html, *a, **k: envoyes.update(
+        {"subject": subject, "html": html}) or True
     mailer.send_signal_digest_email("a@b.c", items=[_signal(1, "sub-a")], brand="oto")
 
     assert "vos agents" in envoyes["html"]
@@ -181,14 +181,13 @@ def test_le_mail_parle_des_AGENTS_pas_de_la_personne(monkeypatch):
     assert "vos agents" in envoyes["subject"] or "de vos agents" in envoyes["subject"]
 
 
-def test_un_refus_ne_se_dit_pas_refuse_a_celui_qui_a_signale(monkeypatch):
+def test_un_refus_ne_se_dit_pas_refuse_a_celui_qui_a_signale():
     """Le mot interne est `declined` ; le mot qu'on écrit est « non retenu ». Le
     rapporteur a rendu service en signalant — le mot qui blesse est celui qu'on
     retient, et on veut qu'il signale encore."""
     from oto_mcp import email as mailer
     envoyes = {}
-    monkeypatch.setattr(mailer, "_send",
-                        lambda to, subject, html, *a, **k: envoyes.update({"html": html}) or True)
+    mailer._send = lambda to, subject, html, *a, **k: envoyes.update({"html": html}) or True
     mailer.send_signal_digest_email(
         "a@b.c", items=[_signal(1, "sub-a", status="declined")], brand="oto")
 

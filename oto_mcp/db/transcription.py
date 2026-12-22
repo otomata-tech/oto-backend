@@ -15,8 +15,6 @@ from datetime import datetime
 from typing import Optional
 
 from ._conn import _connect
-from .. import contenus_reduits
-from .conservation_transcriptions import CONSERVATION, ENTIERE, resultat_d_un_echec
 
 # Posée par la révision `0026_transcription_tours` et par le démarrage (même DDL).
 COLONNE_TRANSCRIPT = "transcript"
@@ -98,32 +96,25 @@ def claim_next_transcription_job() -> Optional[dict]:
 
 def mark_transcription_job_done(job_id: int, *, page_id: int, result: dict,
                                 transcript: list[dict]) -> None:
-    """Le travail aboutit : son résultat, sa clé et son vocabulaire vidés dans la même
-    écriture (le vocabulaire reste sur un travail qui garde tout, `ENTIERE`). `result` dit où est le texte (`conservation_transcriptions.CONSERVATION`)."""
-    if CONSERVATION not in result:
-        raise ValueError(f"travail de transcription #{job_id} : `{CONSERVATION}` absent du "
-                         "résultat")
+    """Le travail aboutit : son résultat, et sa clé vidée dans la même écriture."""
     with _connect() as conn:
         conn.execute(
             "UPDATE transcription_jobs SET status = 'done', page_id = %s, "
             "  result = %s::jsonb, transcript = %s::jsonb, api_key_enc = NULL, "
-            "  vocabulary = CASE WHEN %s THEN vocabulary END, updated_at = NOW() "
+            "  updated_at = NOW() "
             "WHERE id = %s",
-            (page_id, json.dumps(result), json.dumps(transcript),
-             result[CONSERVATION] == ENTIERE, job_id),
+            (page_id, json.dumps(result), json.dumps(transcript), job_id),
         )
 
 
 def mark_transcription_job_failed(job_id: int, *, error: str) -> None:
-    """Le travail échoue, définitivement (aucune reprise) : sa clé et son vocabulaire sont
-    vidés dans la même écriture que le statut (le vocabulaire, si l'installation réduit les
-    contenus gardés)."""
+    """Le travail échoue, définitivement (aucune reprise) : sa clé est vidée dans la
+    même écriture que le statut."""
     with _connect() as conn:
         conn.execute(
             "UPDATE transcription_jobs SET status = 'failed', error = %s, "
-            "  api_key_enc = NULL, vocabulary = CASE WHEN %s THEN vocabulary END, "
-            "  result = %s::jsonb, updated_at = NOW() WHERE id = %s",
-            (error, not contenus_reduits.actif(), resultat_d_un_echec(), job_id),
+            "  api_key_enc = NULL, updated_at = NOW() WHERE id = %s",
+            (error, job_id),
         )
 
 
@@ -133,23 +124,21 @@ def mark_transcription_job_failed(job_id: int, *, error: str) -> None:
 RUNNING_ORPHELIN_S = 420
 
 
-def fail_orphaned_transcription_jobs() -> list[dict]:
+def fail_orphaned_transcription_jobs() -> int:
     """Clôt `failed` les travaux restés `running` sans tour vivant (processus arrêté
     en plein appel). Sans ça, l'agent qui relit le statut attend un travail que plus
     personne ne porte, sans fin. Pas de reprise automatique — l'appel est payant
-    (#674) : le refus dit de redemander. Rend `{id, audio_key}` des travaux clos : leur
-    audio n'a plus de tour pour le purger, c'est à l'appelant de le faire."""
+    (#674) : le refus dit de redemander. Rend le nombre de travaux clos."""
     with _connect() as conn:
         rows = conn.execute(
             "UPDATE transcription_jobs SET status = 'failed', api_key_enc = NULL, "
-            "  vocabulary = CASE WHEN %s THEN vocabulary END, result = %s::jsonb, "
             "  error = 'Interrompu : le serveur a redémarré pendant l''appel à Mistral. "
             "Rien n''a été écrit — relance transcription_create.', updated_at = NOW() "
             "WHERE status = 'running' "
-            "  AND updated_at < NOW() - make_interval(secs => %s) RETURNING id, audio_key",
-            (not contenus_reduits.actif(), resultat_d_un_echec(), RUNNING_ORPHELIN_S),
+            "  AND updated_at < NOW() - make_interval(secs => %s) RETURNING id",
+            (RUNNING_ORPHELIN_S,),
         ).fetchall()
-        return [dict(r) for r in rows]
+        return len(rows)
 
 
 #: Lignes vidées par écriture de la purge du stock : des transactions courtes, qui ne

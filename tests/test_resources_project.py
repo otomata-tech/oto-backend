@@ -81,7 +81,6 @@ def test_transfer_loss_of_control_requires_confirmation(monkeypatch):
     _wire(monkeypatch)
     monkeypatch.setattr(R.db, "get_users_by_email", lambda e: [{"sub": "u2", "email": e}])
     called = {"n": 0}
-    monkeypatch.setattr(R.db, "get_project_by_id", lambda i: PROW)
     monkeypatch.setattr(R.ownership, "transfer", lambda *a: called.update(n=called["n"] + 1))
     with pytest.raises(AuthzDenied) as e:
         R._resources(CTX, R.ResourceInput(op="transfer", resource_type="project",
@@ -96,7 +95,6 @@ def test_transfer_to_unadmined_org_requires_confirmation(monkeypatch):
     _wire(monkeypatch)
     monkeypatch.setattr(R.roles, "is_org_member", lambda sub, oid: oid == 35)  # membre, pas admin
     monkeypatch.setattr(R.org_store, "get_org", lambda oid: {"name": "acme"})
-    monkeypatch.setattr(R.db, "get_project_by_id", lambda i: PROW)
     monkeypatch.setattr(R.ownership, "transfer", lambda *a: None)
     with pytest.raises(AuthzDenied) as e:
         R._resources(CTX, R.ResourceInput(op="transfer", resource_type="project",
@@ -199,8 +197,7 @@ def test_share_role_manager_grants_manager(monkeypatch):
     monkeypatch.setattr(R.email, "send_resource_shared_email", lambda *a, **k: True)
     seen = {}
     monkeypatch.setattr(R.ownership, "grant",
-                        lambda rt, rid, pt, pid, perm=None, granted_by=None, role=None, ttl_days=None,
-                        clear_expiry=False:
+                        lambda rt, rid, pt, pid, perm=None, granted_by=None, role=None, ttl_days=None:
                         seen.update(rt=rt, pid=pid, role=role, perm=perm))
     out = R._resources(CTX, R.ResourceInput(op="share", resource_type="project",
                                             resource_id="7", email="u2@x.co", role="manager"))
@@ -215,15 +212,14 @@ def test_share_legacy_permission_maps_to_role(monkeypatch):
     monkeypatch.setattr(R.email, "send_resource_shared_email", lambda *a, **k: True)
     seen = {}
     monkeypatch.setattr(R.ownership, "grant",
-                        lambda rt, rid, pt, pid, perm=None, granted_by=None, role=None, ttl_days=None,
-                        clear_expiry=False:
+                        lambda rt, rid, pt, pid, perm=None, granted_by=None, role=None, ttl_days=None:
                         seen.update(role=role))
     R._resources(CTX, R.ResourceInput(op="share", resource_type="project",
                                       resource_id="7", email="u2@x.co", permission="read"))
     assert seen["role"] == "viewer"   # read → viewer (rétro-compat)
 
 
-def test_share_audience_public_publishes(monkeypatch, session_de_personne):
+def test_share_audience_public_publishes(monkeypatch):
     _wire(monkeypatch)
     row = {"id": 7, "name": "Proj", "owner_type": "org", "owner_id": "42",
            "mcp_tools": ["fr_search"], "mcp_access": "off"}
@@ -234,11 +230,9 @@ def test_share_audience_public_publishes(monkeypatch, session_de_personne):
     from oto_mcp.capabilities import projects as P
     seen = {}
     monkeypatch.setattr(P, "publish_project_mcp",
-                        lambda ctx, r, **kw: seen.update(ctx=ctx, **kw) or {"ok": True})
-    personne = ResolvedCtx(sub="u1", org_id=None, channel="rest")
-    out = R._resources(personne, R.ResourceInput(op="share", resource_type="project",
+                        lambda sub, r, **kw: seen.update(sub=sub, **kw) or {"ok": True})
+    out = R._resources(CTX, R.ResourceInput(op="share", resource_type="project",
                                             resource_id="7", audience="public"))
-    assert seen["ctx"] is personne
     assert seen["access_mode"] == "anonymous" and seen["mcp_tools"] == ["fr_search"]
     assert out["ok"]
 

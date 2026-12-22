@@ -39,7 +39,7 @@ from oto_mcp.capabilities import monitoring as mon
 from oto_mcp.capabilities import org_monitoring as om
 from oto_mcp.capabilities._types import ResolvedCtx
 
-SIREN = "000001040"
+SIREN = "106974637"
 # oto-backend#560 (15/09/2026) : le code court d'invitation a été retiré, seul le
 # token subsiste comme paramètre sensible d'`oto_org op=accept_invite`.
 TOKEN = "inv_tok_abcdef0123456789"

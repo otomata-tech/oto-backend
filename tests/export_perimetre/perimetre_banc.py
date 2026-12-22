@@ -186,57 +186,6 @@ def _credential(c, cle: bytes, entity_type: str, entity_id: str, connector: str,
                encrypt_with_key(cle, SECRET.format(m, connector), aad)))
 
 
-def semer_cas_du_role(c, s: dict, m: str) -> dict:
-    """Les lignes qui se purgent autrement sous le rôle applicatif, ou qui échappaient à
-    une purge, chez le propriétaire `s` rendu par `semer` ; chacune porte `m`."""
-    o, alice, bob = s["org"], s["alice"], s["bob"]
-    # Une règle d'accès sur un compte PERSONNEL d'alice : sa pose et sa suppression
-    # écrivent chacune une ligne au journal des partages (déclencheur).
-    instance = c.execute("INSERT INTO connector_instances (connector, owner_type, owner_id, "
-                         "account) VALUES ('fictif', 'user', %s, %s) RETURNING id",
-                         (alice, f"compte {m}")).fetchone()["id"]
-    c.execute("INSERT INTO connector_account_rules (org_id, instance_id, subject_org, level, "
-              "created_by) VALUES (%s, %s, true, 'read', %s)", (o, instance, alice))
-    # Une case de tableau attribuée à un outil : supprimer sa ligne retire l'attribution.
-    c.execute("INSERT INTO datastore_cell_sources (ns_id, row_id, champ, outil) SELECT ns_id, "
-              "row_id, 'nom', 'fictif' FROM datastore_rows WHERE row_id = %s", (f"{m}-1",))
-    # Une lecture sensible et sa durée de conservation : en ajout seul.
-    c.execute("INSERT INTO lectures_sensibles (org_id, utilisateur_id, outil, connecteur, "
-              "nature, patient, call_uid) VALUES (%s, %s, 'fictif_dossier', 'fictif', "
-              "'visits', %s, 'c')", (o, bob, f"p-{m}"))
-    c.execute("INSERT INTO lectures_sensibles_conservation (org_id, jours, pose_par) "
-              "VALUES (%s, 365, %s)", (o, f"plateforme {m}"))
-    # Des lignes de bob SANS org : elles sont à son compte.
-    c.execute("INSERT INTO copilot_threads (id, sub, org_id, system, model) "
-              "VALUES (%s, %s, NULL, %s, 'fictif')", (f"fil-{m}", bob, f"consigne {m}"))
-    c.execute("INSERT INTO copilot_attachments (id, sub, org_id, s3_key, name, media_type, "
-              "size) VALUES (%s, %s, NULL, %s, %s, 'text/plain', 1)",
-              (f"piece-{m}", bob, f"copilot-attachments/{quote(bob, safe='')}/{m}.txt",
-               f"piece {m}.txt"))
-    c.execute("INSERT INTO apify_runs (apify_run_id, org_id, sub, outil, actor_id, plafond_usd) "
-              "VALUES (%s, NULL, %s, 'fictif', 'acteur', 1)", (f"apify-{m}", bob))
-    c.execute("INSERT INTO travaux_lances (genre, travail_id, org_id, sub) "
-              "VALUES ('fictif', %s, NULL, %s)", (f"travail-{m}", bob))
-    c.execute("INSERT INTO higgsfield_jobs (request_id, org_id, sub, model, "
-              "prix_microdollars, approximatif) VALUES (%s, NULL, %s, 'fictif', 1, false)",
-              (f"higgs-{m}", bob))
-    return {"instance": instance}
-
-
-def fichiers_de_ligne(c, s: dict, m: str) -> set[str]:
-    """Des fichiers joints aux lignes du tableau de `m`, arrivés par une app supprimée
-    depuis — et un dont le tableau l'est aussi. Rend leurs clés."""
-    tableau = c.execute("SELECT ns_id FROM datastore_rows WHERE row_id = %s",
-                        (f"{m}-1",)).fetchone()["ns_id"]
-    cles = {f"app-files/9999/{m}-{quoi}/f.pdf": ns
-            for quoi, ns in (("ligne", tableau), ("sans-tableau", None))}
-    for cle, ns in cles.items():
-        c.execute("INSERT INTO app_row_files (ns_id, row_id, org_id, uploaded_by, s3_key, name, "
-                  "media_type, size) VALUES (%s, %s, %s, %s, %s, 'f.pdf', 'application/pdf', 3)",
-                  (ns, f"{m}-1", s["org"], s["bob"], cle))
-    return set(cles)
-
-
 def semer(c, m: str, *, cle: bytes | None = None) -> dict:
     """Sème le propriétaire `m` ; avec `cle`, ses trois sortes de secrets en plus."""
     slug = slug_de(m)

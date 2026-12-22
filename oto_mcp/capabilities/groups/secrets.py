@@ -10,10 +10,10 @@ from typing import Optional
 
 from pydantic import BaseModel
 
-from ...connectors import adresse_de_carte, api_apps
+from ...connectors import api_apps
 from ... import providers, credentials_store, group_store
 from .._authz import GROUP_ADMIN_OF
-from .._refus_de_pose import REFUS_DE_POSE, refus_de_pose
+from .._refus_de_pose import REFUS_DE_VERIFICATION, refus_de_pose
 from .._retrait_hubspot import REFUS_DE_DESINSTALLATION, desinstaller_avant_retrait
 from .._types import (AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding)
 from ..registry import CAPABILITIES
@@ -74,8 +74,6 @@ class GroupSecretSet(BaseModel):
     ok: bool
     group_id: int
     provider: str
-    # Une partie de la saisie enregistrée ne servira pas (jamais un refus). Absent = rien.
-    notice: Optional[str] = None
 
 
 class GroupSecretDeleted(BaseModel):
@@ -103,8 +101,7 @@ def _set_secret(ctx: ResolvedCtx, inp: SetGroupSecretInput) -> dict:
     account = (inp.account or "").strip()
     # Écriture PARTIELLE (#448) : les champs absents du corps sont complétés par le
     # coffre, côté serveur — le secret ne repasse jamais par le client. C'est ce qui
-    # permet à un admin d'équipe de corriger un chemin sans détenir le bearer ; changer
-    # d'hôte le redemande (`connectors/destination_de_carte`).
+    # permet à un admin d'équipe de repointer une `base_url` sans détenir le bearer.
     # Mono-champ (api_key) ou multi-champs (fields packés), et les champs rangés dans
     # `meta` (`in_meta`) — source unique, `credentials_store.preparer_pose`.
     # La clé d'une APPLICATION de Custom API : la connexion est celle de l'application,
@@ -131,9 +128,7 @@ def _set_secret(ctx: ResolvedCtx, inp: SetGroupSecretInput) -> dict:
         raise AuthzDenied(400, "single_account_connector", str(e))
     group_store.set_group_secret(inp.group_id, inp.provider, secret, set_by=ctx.sub,
                                  meta={**(meta or {}), **meta_champs, **lien_app} or None, account=account)
-    return {"ok": True, "group_id": inp.group_id, "provider": inp.provider,
-            **adresse_de_carte.avis_de_pose(
-                inp.provider, credentials_store.unpack_secret(inp.provider, secret))}
+    return {"ok": True, "group_id": inp.group_id, "provider": inp.provider}
 
 
 def _delete_secret(ctx: ResolvedCtx, inp: DeleteGroupSecretInput) -> dict:
@@ -165,7 +160,7 @@ CAPABILITIES += [
                 DeclaredError(409, "account_required",
                               "connecteur multi-compte sans `account` : il faut "
                               "nommer le compte, sans quoi la pose est ambiguë"),
-                ) + REFUS_DE_POSE,
+                ) + REFUS_DE_VERIFICATION,
         rest=RestBinding("PUT", "/api/groups/{id}/secrets/{provider}", _GID),
     ),
     Capability(

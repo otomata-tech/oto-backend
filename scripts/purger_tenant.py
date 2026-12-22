@@ -47,13 +47,7 @@ ETAPES = ("base", "journal", "archives", "objets")    # l'ordre du passage
 HORS_SCRIPT = {"annuaire": "la base d'annuaire (comptes de connexion) du tenant : autres "
                            "identifiants, jouée par l'infrastructure dans le même passage",
                "sauvegardes": "les sauvegardes de la base antérieures au passage : vérifier "
-                              "leur expiration (infrastructure)",
-               "sieges_unipile": "les sièges de messagerie du tenant sur la clé plateforme "
-                                 "(Unipile), que ce passage ne rend pas",
-               "bacs_a_sable": "les bacs à sable de ses abonnements de modèle, que ce "
-                               "passage ne détruit pas",
-               "dossier": "le dossier du passage (identifiants et contenu du tenant) : à "
-                          "détruire une fois le constat remis"}
+                              "leur expiration (infrastructure)"}
 
 
 class EtapeEchouee(RuntimeError):
@@ -136,20 +130,12 @@ def releve(conn, slug: str) -> dict:
         if lu is None:
             raise EtapeEchouee(f"tenant {slug!r} absent : rien à relever")
         prefixes, hors = purge.objets(conn, lu, _public_base())
-        cles = purge.cles_de_fichiers_de_ligne(conn, lu)
-        autrui = purge.cles_d_autrui(conn, lu, prefixes)
-        ailleurs = purge.hors_base(conn, lu)
     return {"tenant": slug, "perimetre": purge.en_dict(lu.perimetre),
-            "prefixes": sorted(prefixes), "cles": sorted(cles),
-            "cles_d_autrui": sorted(autrui),
-            "cles_hors_prefixe": len(hors - cles),
-            "hors_base": ailleurs}
+            "prefixes": sorted(prefixes), "cles_hors_prefixe": len(hors)}
 
 
 def compte_objets(s3, bucket: str, r: dict) -> dict:
-    return {**purge_objets.resume(purge_objets.inventaire(
-                s3, bucket, set(r["prefixes"]), r["cles"], r["cles_d_autrui"])),
-            "fichiers_d_autrui_gardes": len(r["cles_d_autrui"]),
+    return {**purge_objets.resume(purge_objets.inventaire(s3, bucket, set(r["prefixes"]))),
             "cles_hors_prefixe_non_touchees": r["cles_hors_prefixe"]}
 
 
@@ -195,7 +181,6 @@ def _a_blanc(args, conn, _mod, bucket, s3) -> int:
         _ecrire_json(args.dossier, "etat.json", {**r, "fait": {}})
         fige = purge.de_dict(r["perimetre"])
     avant = {"base": compte_base(conn, args.tenant), "objets": compte_objets(s3, bucket, r),
-             "hors_base": r["hors_base"],
              "archives": compte_archives(conn, s3, bucket, fige),
              "seau_versionnement": purge_archives.statut_versionnement(s3, bucket)}
     print(json.dumps({"a_blanc": avant, "hors_script": HORS_SCRIPT}, indent=2,
@@ -212,21 +197,10 @@ def _passage(args, conn, mod, bucket, s3) -> int:
     if etat is None or etat.get("tenant") != args.tenant:
         raise EtapeEchouee(f"aucun périmètre figé pour {args.tenant!r} dans {args.dossier} : "
                            "faire d'abord le compte à blanc sur ce dossier")
-    etat.setdefault("cles", [])
-    etat.setdefault("cles_d_autrui", [])
     fige = purge.de_dict(etat["perimetre"])
     if "base" not in etat["fait"]:
-        if "hors_base" not in etat:
-            raise EtapeEchouee("le relevé ne dit pas ce que le tenant tient hors de la base "
-                               "(sièges, bacs à sable), que la purge ne saurait plus "
-                               "retrouver : refaire le compte à blanc sur un nouveau dossier")
         with purge.en_lecture_seule(conn):
-            tenant_present = purge.verifier_fige(conn, fige)
-        if tenant_present:
-            # Un tableau a pu changer de mains depuis le compte à blanc, sans que le
-            # périmètre bouge : les objets se relèvent à nouveau, juste avant.
-            etat.update({k: v for k, v in releve(conn, args.tenant).items()
-                         if k in ("prefixes", "cles", "cles_d_autrui", "cles_hors_prefixe")})
+            purge.verifier_fige(conn, fige)
         etat.setdefault("avant", {"base": compte_base(conn, args.tenant)})
         _ecrire_json(args.dossier, "etat.json", etat)
     extrait = args.extraction_faite or os.path.join(args.dossier, "journal-archive")
@@ -251,13 +225,7 @@ def _passage(args, conn, mod, bucket, s3) -> int:
                     fait = {"extrait": extrait, "mois": purge_archives.reecrire(
                         conn, s3, bucket, tenant, mois, extrait)}
             else:
-                # La base purgée, ce qu'une ligne désigne encore est à autrui.
-                with purge.en_lecture_seule(conn):
-                    encore = purge.encore_designees(conn, set(etat["prefixes"]),
-                                                    set(etat["cles"]))
-                etat["cles_d_autrui"] = sorted({*etat["cles_d_autrui"], *encore})
-                versions = purge_objets.inventaire(s3, bucket, set(etat["prefixes"]),
-                                                   etat["cles"], etat["cles_d_autrui"])
+                versions = purge_objets.inventaire(s3, bucket, set(etat["prefixes"]))
                 etat.setdefault("objets_avant", purge_objets.resume(versions))
                 fait = {"supprime": purge_objets.supprimer(s3, bucket, versions)}
             etat["fait"][etape] = fait
@@ -298,7 +266,6 @@ def _constat(etat: dict, apres: dict) -> dict:
                  "pourquoi_conserve": purge.CONSERVEES},
         "objets": {"avant": etat.get("objets_avant"), "supprime": fait["objets"]["supprime"],
                    "reste": apres["objets"]["versions"],
-                   "fichiers_d_autrui_gardes": apres["objets"]["fichiers_d_autrui_gardes"],
                    "cles_hors_prefixe_non_touchees":
                        apres["objets"]["cles_hors_prefixe_non_touchees"]},
         "archives": {"avant": etat.get("archives_avant"), "fait": fait["archives"]["mois"],
@@ -310,8 +277,6 @@ def _constat(etat: dict, apres: dict) -> dict:
     }
     for nom, hors in HORS_SCRIPT.items():
         elements[nom] = {"hors_script": hors}
-        if nom in etat.get("hors_base", {}):
-            elements[nom]["identifiants"] = etat["hors_base"][nom]
     return {"tenant": etat["tenant"], "elements": elements,
             "complet": all(elements[e]["reste"] == 0 for e in ("base", "objets", "archives"))}
 
@@ -325,7 +290,6 @@ def _constat_texte(c: dict) -> str:
               f"conservé : {b['conserve']}",
               f"objets   : {(o['avant'] or {}).get('versions', 0)} version(s) avant, "
               f"{o['supprime']} supprimée(s), {o['reste']} restante(s) ; "
-              f"{o['fichiers_d_autrui_gardes']} fichier(s) d'un tableau d'autrui gardé(s) ; "
               f"{o['cles_hors_prefixe_non_touchees']} clé(s) hors préfixe non touchée(s)",
               f"archives : {sum((a['avant'] or {}).values())} ligne(s) du tenant avant, "
               f"{a['reste']} restante(s)"]
@@ -335,9 +299,8 @@ def _constat_texte(c: dict) -> str:
                       f"supprimée {supprimees or '—'} ; nouvelle version "
                       f"{f['version_nouvelle']}" + (f" (reprise : {f['reprise']})"
                                                     if "reprise" in f else ""))
-    lignes += [f"{n:<9}: À FAIRE HORS SCRIPT — {v['hors_script']}"
-               + (f" : {len(v['identifiants'])}" if "identifiants" in v else "")
-               for n, v in e.items() if "hors_script" in v]
+    lignes += [f"{n:<9}: À FAIRE HORS SCRIPT — {v['hors_script']}" for n, v in e.items()
+               if "hors_script" in v]
     lignes.append("COMPLET" if c["complet"] else "INCOMPLET : un reste n'est pas nul")
     return "\n".join(lignes)
 

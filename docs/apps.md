@@ -17,7 +17,7 @@ qui lance un agent. Capacité `me.app` : outil MCP `oto_apps`, REST `POST /api/m
 - **Du HTML**, exécuté par le front dans un cadre isolé (origine opaque, sans réseau,
   derrière un document-garde qui interdit toute navigation sortante), qui ne parle à
   la plateforme que par le pont exposé sur `window.oto` (`oto.rows()`, `oto.set()`,
-  `oto.upload()`, `oto.files()`, `oto.runAgent()`, `oto.runRecipe()`, `oto.open()`…). Le serveur ne
+  `oto.upload()`, `oto.files()`, `oto.runAgent()`, `oto.open()`…). Le serveur ne
   l'exécute jamais.
 - **Une vignette** (image publiée sur le stockage média, ou couleur + emoji, et les
   réglages du dessin qui l'a produite). ⚠️ L'image doit être sous la base publique
@@ -89,15 +89,14 @@ des rôles (`roles: {admin: {…}, user: {…}}`) et un `default_role`, OBLIGATO
 qu'un rôle existe. Chaque rôle **resserre** le manifeste, jamais plus :
 
 - `tables` absent = tous les tableaux déclarés ; présent = ceux-là seuls, chacun `true`
-  ou `{fields?, set?, add?, remove?, files?}` — une clé absente hérite du manifeste, une
-  clé présente en est un sous-ensemble (`set: {}`, `add: []`, `remove: false` : aucune
-  écriture ; `files` : voir « Des fichiers sur une ligne »). Jugé à l'écriture
+  ou `{fields?, set?, add?, remove?}` — une clé absente hérite du manifeste, une clé
+  présente en est un sous-ensemble (`set: {}`, `add: []`, `remove: false` : aucune
+  écriture). Jugé à l'écriture
   (`apps_manifeste.forme`) : un rôle qui nomme ce que le manifeste n'ouvre pas est
   refusé, 400 `invalid_manifest` ; ses champs sont jugés contre le schéma comme ceux
   du manifeste.
 - `agents` (liste de noms, ou `{nom: true | {run?, input?}}`), `files` (`false` = ni
-  dépôt ni liste des fichiers d'APP ; ceux joints aux lignes se ferment tableau par
-  tableau), `sections` (noms libres, retirés du HTML marqué — ci-dessous), `label`,
+  dépôt ni liste), `sections` (noms libres, retirés du HTML marqué — ci-dessous), `label`,
   `rows` (périmètre de lignes, plus bas).
 
 **Qui tient quel rôle.** Le rôle d'app d'un PARTAGE de l'app
@@ -105,26 +104,14 @@ qu'un rôle existe. Chaque rôle **resserre** le manifeste, jamais plus :
 GOUVERNE l'app (`oto_apps op=set_role`, `principal_type`, `principal_id`, `role` ;
 sans `role` = retour au défaut ; 404 `not_shared` sans partage, 400 `unknown_role` pour
 un rôle que ni l'app publiée ni son brouillon ne déclare), lu par `op=roles`. Il part
-avec le partage (retrait) et suit la fusion de comptes comme lui. Un partage ÉCHU ne
-donne plus rien ; `op=roles` le liste à part (`expired_grants`, de même forme que
-`grants`, qui ne porte que les vivants). Repris, il garde son rôle et son périmètre de
-lignes (`db.grant_resource`), et la réponse d'`op=share` le dit : `reopened: true`,
-`app_role`, `scope`, absents de tout autre partage. Une reprise se juge et se dit de la
-même façon quel que soit le chemin — `op=share`, ou l'acceptation d'un partage en
-attente par un compte dont le partage a échu (`capabilities/apps_reprise.py`). **Jugée** :
-en Utiliser, le standard de sécurité porte sur les périmètres vivants et celui que la
-reprise retrouve ; sous tout autre rôle de partage, un périmètre retrouvé se juge comme
-`op=set_scope` le poserait (sur une app exposée, refusé pour ce qu'il ajoute). **Dite** :
-qui gouverne l'app lit le rôle et le périmètre dans la réponse d'`op=share` et dans
-`op=roles` (`grants`, dès l'acceptation) ; la personne qui accepte reçoit
-`reopened: true`, `app_role` et `scoped_tables`, les tableaux que l'app lui montre et
-dont elle n'a qu'une partie des lignes — ni colonne ni valeur du périmètre. Changer
-le rôle de PARTAGE (Voir → Utiliser) ou l'échéance d'un partage vivant (la poser, la
-repousser, la retirer par `clear_expiry`) garde le rôle d'app. Un rôle ne se pose que
-sur un partage vivant. Nominatif d'abord, puis équipe, puis org ; à type égal, le
-premier dans l'ordre du manifeste. Sans rôle posé, ou un rôle que le manifeste ne
-déclare plus : `default_role` — jamais le manifeste entier.
-**Qui peut modifier l'app n'est borné par aucun rôle** (il
+avec le partage (retrait, échéance) et suit la fusion de comptes comme lui ; un partage
+échu puis repris est un partage NEUF et repart du `default_role` (`db.grant_resource`),
+comme après un retrait — ni plus étroit ni plus large par principe : ce que choisit qui
+repartage, pas un reste. Changer le rôle de PARTAGE (Voir → Utiliser) ou l'échéance
+d'un partage vivant le garde. Un rôle ne se pose que sur un partage vivant. Nominatif
+d'abord, puis équipe, puis org ; à type égal, le premier dans l'ordre du manifeste.
+Sans rôle posé, ou un rôle que le manifeste ne déclare plus : `default_role` — jamais
+le manifeste entier. **Qui peut modifier l'app n'est borné par aucun rôle** (il
 réécrirait le manifeste) ; il l'essaie sous un rôle par `as_role` sur l'appel
 (403 `as_role_editors_only` sinon). Une app possédée par une org est modifiable par
 tous ses membres : pour des rôles entre collègues, la garder possédée par une personne
@@ -218,8 +205,8 @@ par défaut tous ceux que l'app déclare), `op=revoke_through_app` pour le retir
   ensemble. Un membre d'une org qui tient l'app par un partage d'org (accès par l'app,
   périmètre) ET par un partage nominatif (sans l'un ni l'autre) ne lit rien par l'app :
   c'est le partage nominatif qui dit ce qu'il voit, et il n'ouvre aucun tableau.
-- **Droit** : `write` si l'app écrit dans ce tableau (`set`, `add`, `remove` ou `files`),
-  sinon `read` ; à l'appel, `write` retombe à `read` si le manifeste resserré au rôle n'y écrit plus.
+- **Droit** : `write` si l'app écrit dans ce tableau (`set`, `add` ou `remove`), sinon `read` ; à
+  l'appel, `write` retombe à `read` si le manifeste resserré au rôle n'y écrit plus.
 - **Ne vaut que dans l'appel de CETTE app** : `apps_appel._par_l_app` ouvre une portée
   (`ContextVar`) le temps de l'appel, pour les seuls tableaux du manifeste resserré ;
   `DatastorePg._trouver` la consulte quand le lecteur ne tient pas le tableau lui-même
@@ -330,9 +317,6 @@ partage d'org qui en porte un : c'est le partage le plus précis qui dit ce qu'i
 - `add_row` : les champs du périmètre sont IMPOSÉS — la valeur du lecteur remplace la
   sienne, qu'ils soient dans `add` ou non ; le résumé du consentement montre la valeur
   imposée ; périmètre non résolu → 403 `row_scope_unresolved`.
-- les fichiers joints à une ligne (`list_files`, `file_url`, `upload_file`, `delete_file`
-  avec `table` + `row_id`) : la ligne est cherchée par la même requête — hors du
-  périmètre ou périmètre non résolu, 404 `row_not_found`, même avec un `file_id` juste.
 - le consentement juge exactement comme l'appel (`_geste`), et l'appel rejuge.
 - **un run d'agent n'hérite JAMAIS d'un tableau à périmètre** (`_droit_du_run`) : l'agent
   lit par les outils de tableau, qui ne posent pas ce filtre.
@@ -382,13 +366,8 @@ qui contient le champ du périmètre, ou aucune.
 - **Le HTML se LIT à l'écriture, sans refuser** (`capabilities/apps_html.py`) —
   `create`, `update`, `patch`, `restore` et `validate` (qui prend aussi `html`) rendent
   `warnings` : chaque appel `oto.rows` / `oto.aggregate` écrit en clair (le pont
-  sous un autre nom compris, `const T = window.oto`, et le nom sous lequel le produit de
-  l'org sert la plateforme : le préfixe d'outils que son tenant déclare, `apps._ponts`) qui trie, filtre, regroupe,
-  mesure ou cherche hors de ce que le manifeste déclare, avec sa ligne ; et chaque
-  `oto.set` / `update` / `add` / `upsert` qui écrit un champ hors de `set` / `add`, ou une
-  valeur littérale que `set` n'admet pas (la règle même du geste, `_valeur_permise`). La
-  clé d'un `upsert`, lue sur le schéma vivant, n'est pas connue de cette lecture : un seul
-  champ d'`add` absent de `set` peut être elle, rien n'est dit ; à partir de deux, si. Ce sont
+  sous un autre nom compris, `const T = window.oto`) qui trie, filtre, regroupe,
+  mesure ou cherche hors de ce que le manifeste déclare, avec sa ligne. Ce sont
   exactement les appels que l'app ouverte se verrait refuser (« An app can only sort
   on a field it declares. ») devant son premier lecteur : l'agent qui écrit les
   corrige tout de suite. Seul le contenu des `<script>` est lu, commentaires blanchis ;
@@ -397,12 +376,6 @@ qui contient le champ du périmètre, ou aucune.
   une exécution. Les avertissements se calculent AVANT l'écriture (un défaut du lecteur
   refuse sans rien écrire, jamais après une création commitée), et la lecture est
   bornée (`MAX_APPELS` appels examinés, `MAX_ARGS` caractères d'arguments par appel).
-- **Une page hors de la marque de l'org, dite à l'écriture** (`capabilities/apps_marque.py`)
-  — sur les mêmes gestes, `publish` compris. Quand l'org de l'APP a un guide `brand`
-  (portée org) qui pose une marque (`accent`, `hero`, `font` ou un logo), un HTML sans la
-  couleur `accent` ni `var(--brand-` rend un avertissement, avant ceux que la borne
-  `MAX_WARNINGS` peut couper. Il ne va qu'à qui écrit : l'écran qui ouvre l'app n'en dit
-  rien. Jamais un refus ; un guide illisible ne dit rien.
 - **Le standard de sécurité REFUSE l'app exposée qui ne le respecte pas, sur une
   instance qui l'exige** (sinon il avertit) — § App security standard, juste en dessous.
 - **`op=patch` édite le HTML sans le réémettre** (`capabilities/remplacements.py`,
@@ -461,8 +434,7 @@ exposées hors standard (`oto-mcp maintenance apps-standard`, lecture seule,
 `docs/commands.md`) : celles-là cessent de s'écrire au premier geste.
 
 **Allumé, cinq gestes de plus** :
-- un partage EN ATTENTE que le standard refuserait à `op=share` (Utiliser d'une app hors
-  standard en ligne, ou reprise d'un périmètre qui l'en sort) n'est pas honoré
+- un partage Utiliser EN ATTENTE d'une app hors standard en ligne n'est pas honoré
   (`partage_en_attente.retenu`) : ni consommé ni accordé, il reste en attente
   (journalisé avec l'identifiant du partage et de l'app) et s'honore une fois l'app
   corrigée. L'invité qui l'accepte reçoit 409 `app_pending_security_fix`, sans détail
@@ -519,7 +491,7 @@ publique (seuls les projets le sont).
 
 | règle | quand |
 |---|---|
-| `writes_without_roles` | le manifeste écrit (`set`, `add`, `remove`, ou `files: true`, au manifeste ou sur un tableau) sans `roles` |
+| `writes_without_roles` | le manifeste écrit (`set`, `add`, `remove`, ou `files: true`) sans `roles` |
 | `default_role_writes` | le rôle par défaut écrit un tableau sans périmètre de lignes (`rows`, `$email` / `$share`) : lecture seule, ou les lignes du lecteur seules |
 | `access_table_write` | un tableau qui donne des droits écrit par le rôle par défaut ou un rôle non administrateur, **périmètre ou pas** (ajouter « moi, admin » dans sa propre ligne est une élévation). Nom : `permissions`, `privileges`, `acls`, droits, habilitations, `memberships`, `entitlements` avec n'importe quel préfixe ; `roles` seul ou préfixé par un porteur de droits (`user_roles`, `team_roles`…) ; `grants`, `admins`, `access`, `acces`, `capabilities` préfixés ainsi (`team_access`). Avec n'importe quel préfixe ou seuls, `roles`, `access`, `acces`, `admins`, `grants`, `capabilities`, ainsi que `acl_entries`, `user_groups` et `group_members`, comptent dès que le tableau RELIE UNE PERSONNE : une de ses colonnes connues du manifeste (`fields`, `set`, `add`, `rows`, réunis par numéro de tableau) désigne un compte (`email`, `sub`, `uid`, `login`, `owner`, `user`, `member` et leurs `*_id` / `*_email`, `account_id`, `person_id`, `principal_id`, `staff_id`…). Sans telle colonne, ce sont des données, et leur écriture par un rôle non administrateur reste un avertissement (`a_surveiller`). Les noms en camelCase se lisent en snake_case (`userRoles`) |
 | `access_field_write` | un champ qui décide d'un accès (`is_admin`, `permissions`, `access_level`, `user_role`…, camelCase compris : `isAdmin`) posable ou ajoutable par ces mêmes rôles ; un nom qui est aussi une donnée ordinaire (`role`, `roles`, `role_id`, `admin`, `access`, `scope`, `grants`) seulement sur un tableau de comptes, de profils ou de membres (`users`, `profiles`, `accounts`, `members`, `membres`, `staff`, `employees`, `equipe`, `participants`, `collaborateurs`, `team_members`, `workspace_members`, `tenant_members`…) ; sur ces tableaux comptent aussi `is_manager` et `permission_level` — le `role` d'un contact dans un CRM est son poste, et l'app ne tire aucun droit d'une ligne (ses rôles viennent des partages) |
@@ -633,8 +605,8 @@ Lecture des NOMS (alias, champs), pas du contenu. Aucune exception par org.
 Une app ouverte ne parle qu'à `POST /api/me/apps/{app_id}/call` (face REST seule, pas
 d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
 `read_rows`, `read_aggregate` (lire), `write_cell`, `update_row`, `add_row`, `upsert_row`,
-`remove_row`, `start_agent`, `start_recipe`, `upload_file` (gestes, avec consentement), `list_files`,
-`agent_runs`, `run_result`, `me` — et `batch`, un lot de lectures (plus bas).
+`remove_row`, `start_agent`, `upload_file` (gestes, avec consentement), `list_files`, `agent_runs`, `run_result`,
+`me` — et `batch`, un lot de lectures (plus bas).
 
 - **`me` : qui ouvre l'app** (`oto.me()`), pour une app qui le DÉCLARE (`me: true` au
   manifeste, rangé seulement quand il est vrai ; 403 `identity_not_declared` sinon) :
@@ -676,20 +648,6 @@ d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
   `{field, dir}` (`asc` par défaut) —, la première triant, les suivantes départageant
   (`page_rows(then_by=…)`, chacune triée par son type déclaré comme `order_by`, servie
   par le chemin historique de `datastore_list_rows`).
-- **Les colonnes d'UNE lecture** (`read_rows`, `options.fields`, seule ou dans un `batch`) :
-  une liste non vide de noms de colonnes ; les lignes ne portent alors qu'elles, plus
-  `_id`, `_revision`, `_created_at`, `_updated_at`. Absent (ou `null`) : rien ne change,
-  la lecture rend tout ce que le manifeste ouvre. Elle ne fait que RESSERRER : un champ
-  que le manifeste (et le rôle du lecteur) n'ouvre pas est refusé comme au filtre et au
-  tri (403 `undeclared_field`), une forme invalide — pas une liste, vide, un élément qui
-  n'est pas une chaîne non vide, un nom qui contient `.` ou `[` (couche, chemin de liste) — est
-  un 400 `invalid_fields`. Filtre, tri et périmètre
-  de lignes portent sur la ligne entière : un champ déclaré absent de `fields` y sert
-  toujours, et la règle de `q` (tableau déclaré sans liste de champs) ne bouge pas. La
-  projection descend jusqu'à PostgreSQL (`page_rows(fields=…)`, `cles_data`) : une
-  colonne lourde qu'un écran n'affiche pas ne quitte pas la base. Tableau déclaré sans
-  liste de champs : un nom qui n'est celui d'aucune colonne n'est pas refusé, il est
-  absent des lignes.
 - **`read_rows` : un total BORNÉ** (`page_rows(total_max=…)`) — une app pagine en boucle,
   et chaque page recomptait tout le jeu (avec `q`, le compte coûte autant que de lignes
   trouvées). Borne : `max(TOTAL_MAX_APP, offset + limit + 1)` (5 000 ;
@@ -741,21 +699,6 @@ d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
   connexion le temps de toutes ses lectures, l'une après l'autre : dix lectures lentes
   la tiennent dix fois plus longtemps qu'une. Gardé par
   `tests/test_apps_appel_lot.py`.
-- **Des comptes réunis dans un lot** (`capabilities/apps_fusion.py`) : un écran qui compte
-  six colonnes d'un tableau (« par état », « par pays »…) relisait le tableau six fois. Les
-  `read_aggregate` d'un lot qui lisent les MÊMES lignes partagent une requête : même
-  tableau (son numéro, quel que soit l'alias), même identité de lecture (lecteur ou
-  prêteur, org, accès par l'app), mêmes filtres tels que PostgreSQL les reçoit — le
-  périmètre de lignes en est —, regroupement par une colonne simple, et seulement `count`
-  ou `count_rows` sans champ. Tout le reste (une somme, une liste, une couche, un compte
-  sans `group_by`, un filtre écrit autrement) se lit seul. Chaque lecture est jugée AVANT,
-  par `_lire`, comme un appel seul : rien n'est partagé que la lecture des lignes, et la
-  réponse, l'ordre, la limite de 1 000 groupes, le débit et le journal sont les mêmes.
-  ⚠️ Coupée par `statement_timeout`, la requête réunie rend `read_timeout` à TOUTES ses
-  lectures, sans rien relancer ; une panne du serveur remonte ; un défaut de la requête
-  réunie est journalisé en erreur et chaque lecture est refaite seule. Interrupteur :
-  `OTO_APPS_LOT_SANS_FUSION` (`1`, `true`, `yes`, `on` = chaque compte relit son tableau, comme avant ;
-  absente = réunis ; illisible = refus au démarrage). Gardé par `tests/test_apps_fusion.py`.
 - **Journal** : l'appel est tracé comme toute requête REST (`tool_calls`, `kind=rest`),
   mais la route y est réduite (`/api/me/apps/:id/call`) : le numéro de l'app et le
   tableau lu n'y sont pas. Qui a lu quel tableau par quelle app se lit dans le **journal
@@ -924,7 +867,7 @@ ne rien dire de son existence. View reçoit 403 `app_view_only`.
 celle du 29/10). Le serveur ne distingue pas un clic du lecteur d'un appel que l'app fait
 seule : c'est l'écran hôte qui en juge, sur l'activation navigateur. Un geste qui écrit ou
 lance (`write_cell`, `update_row`, `add_row`, `upsert_row`, `remove_row`, `start_agent`,
-`start_recipe`, `upload_file`, `delete_file`) exige toujours un **jeton de
+`upload_file`) exige toujours un **jeton de
 consentement**, que seul l'écran hôte obtient :
 
 1. l'app DEMANDE le geste à l'écran hôte (`postMessage`) ;
@@ -969,8 +912,7 @@ qu'une app demande :
    depuis le chrome de l'hôte (son origine déclarée, sa session). Un refus (403, 400,
    413…) se montre au lecteur et se rend à l'app ; aucun jeton n'existe.
 3. **Juger le clic** : si la réponse porte `confirm: true` (la version servie a été écrite
-   par une autre personne que son auteur, § Modifier une app sans ses tableaux ; ou une
-   recette qui touche autre chose que le tableau de l'app, § Lancer une recette), le clic
+   par une autre personne que son auteur, § Modifier une app sans ses tableaux), le clic
    ne vaut jamais accord : passer à 4. Sinon, le geste vaut accord si le navigateur montre une activation
    (`navigator.userActivation.isActive`), si le chrome de l'hôte n'a pas été touché
    depuis 5 secondes, et sous 20 gestes en 5 secondes. Sans activation (minuteur,
@@ -981,7 +923,7 @@ qu'une app demande :
 5. **Exécuter** l'appel (ou le dépôt) avec `consent`. Le jeton ne quitte pas l'hôte.
    Après une confirmation dans son chrome (4), l'hôte ajoute `confirmed: true` (champ
    `confirmed=true` du multipart pour un dépôt) — jamais recopié du message de l'app.
-   Le serveur l'exige dans les cas du `confirm: true` (3),
+   Le serveur l'exige quand la version servie a été écrite par un autre que son auteur,
    jugé au moment de l'appel (une app réécrite entre le jeton et son usage compte) :
    sans lui, 403 `confirmation_required`, AVANT de brûler le jeton — l'hôte peut alors
    afficher le résumé et renvoyer le même jeton après l'accord.
@@ -1040,22 +982,11 @@ s'engage à avoir montré le résumé.
   définitive, l'hôte demande donc toujours la confirmation du lecteur dans son chrome,
   même sur un clic.
 - `start_agent` : un agent déclaré `run: true`, dans l'org du PROJET de l'app, au nom
-  du LECTEUR (`runner_triggers.lancer_pour_une_app`) : c'est lui qui y consent, qui lit
-  le résultat et dont les fichiers sont joints — alors qu'un `run_now` à la main tourne
-  sous le propriétaire de l'agent. Mêmes gardes que `run_now` (accès en écriture du lecteur, abonnement, modèle, clé) ;
+  du lecteur par `run_now` (accès en écriture du lecteur, abonnement, modèle, clé) ;
   l'auteur doit pouvoir écrire l'agent. L'entrée (`input: true`, ≤ 300 caractères)
   arrive au run comme donnée venue de l'app, après sa consigne. **Dédupliqué même
-  avec une entrée** (409 `run_already_queued`), comme un `run_now` à la main.
-- `start_recipe` : une recette déclarée (§ Lancer une recette), à sa version épinglée,
-  avec les seuls `params` que le manifeste liste ; le résumé les montre entiers, ainsi
-  que le tableau écrit (`target.table`, `target.table_id`), le tableau parcouru d'un
-  `for_each` (`target.parent_table_id`), qui a publié la version (`target.published_by` :
-  « adresse (nom) », le nom borné à 80 caractères sur une ligne), les outils que
-  le run pourra appeler avec les comptes du lecteur (`content.tools`), les écritures que
-  la recette-code déclare (`content.writes`), ses envois (`content.sending_tools`) et qu'elle
-  consomme les crédits de l'org. Le jeton est lié à CES paramètres, à la version épinglée,
-  au tableau et aux outils montrés : une app réécrite entre-temps le rend caduc (403
-  `consent_invalid`).
+  avec une entrée** (409 `run_already_queued`), ce que `run_now` ne fait pas pour un
+  `handoff`.
 - **Journal** : la ligne de `app_consents` reste une fois brûlée — qui, quelle app,
   quelle action, quand, le `geste_id` des révisions écrites
   (`datastore_row_revisions.geste_id`), le travail lancé (`job_id`). C'est là, pas
@@ -1119,97 +1050,6 @@ Une équipe dépose un PDF, un tableur, un document Word dans une app, et un age
   `20261030_1300_app_files`, `20261030_1400_app_files_origin`) — la ligne reste, sans
   app, invisible, et la purge suivante retire son objet puis la ligne sans attendre les
   30 jours. Même famille que `copilot/pieces.py` : à converger.
-
-### Des fichiers sur une ligne (`tables.<t>.files: true`)
-
-La GED d'un dossier : un mandat, une lettre de mission, une pièce justificative JOINTS à
-la ligne d'un tableau, gardés tant que la ligne existe, ouverts à quiconque voit cette
-ligne. À côté des fichiers d'app ci-dessus (au lecteur, 30 jours), jamais à leur place.
-
-- **Le manifeste les déclare par tableau** : `tables: {dossiers: {table, fields, files:
-  true}}` (absent ou `false` : rien). Un rôle qui écrit dans le tableau (`set`, `add` ou
-  `remove`) joint et retire ; un rôle qui n'y écrit rien les LIT seulement. Le rôle peut
-  dire le contraire : `roles.<r>.tables.<t>.files: true` lui ouvre l'écriture des fichiers
-  à elle seule, `files: false` les lui ferme, lecture comprise. Jamais il ne les ajoute à
-  un tableau qui n'en garde pas. Sans rôles, ou pour un éditeur de l'app : `files: true`
-  du manifeste ouvre tout. Le `files` d'un rôle (sans tableau) ne vaut que pour les fichiers d'app.
-- **Une écriture pour le standard de sécurité** (`apps_garde_fous.gestes`) : sur une app
-  exposée, un tableau `files: true` demande des `roles`, et le rôle par défaut les lit
-  sans en joindre (il n'écrit rien dans le tableau), ou borne ses lignes (`rows`).
-- **Ce que la page en sait** : le manifeste servi à un lecteur porte `attach: false` sur un
-  tableau dont son rôle lit les fichiers sans les changer ; `list_files` d'une ligne rend
-  `can_attach` et `can_delete`, jugés pour ce lecteur (rôle, partage Utiliser, droit
-  d'écrire le tableau). Un geste tenté quand même : 403 `files_read_only`, dès la demande
-  de consentement.
-- **Ils appartiennent à la ligne** (`app_row_files` : tableau, ligne, app de provenance,
-  déposant, clé, nom, type, taille ; octets sous `app-files/<app_id>/…`). Toute app qui
-  déclare le tableau avec `files: true` montre les mêmes fichiers ; supprimer l'app de
-  provenance ne les retire pas (`app_id ON DELETE SET NULL`). Le tableau ou l'app changent
-  d'org et n'y sont plus ensemble : `app_id` se vide aussi, sans retour ; la clé garde son
-  dossier d'origine. Aucun droit, aucun plafond, aucune purge ne lit `app_id`.
-  L'org de rangement (`context_org_id`) d'un tableau ou d'une app passés à une autre org
-  s'oublie de même : l'org qui reçoit s'exporte, sans rien qui désigne l'ancienne.
-- **Lire = voir la ligne** : `list_files` et `file_url` avec `table` + `row_id`. Jugé
-  comme une lecture de l'app (`_table` : auteur, lecteur, accès par l'app, prêt) puis la
-  ligne cherchée par la MÊME requête qu'une lecture (périmètre de lignes du lecteur +
-  `_id`), toujours — une ligne absente et une ligne hors du périmètre rendent le même 404
-  `row_not_found`. View suffit, aucun consentement. La liste dit `mine` (déposé par ce
-  lecteur), jamais qui l'a déposé. Le lien : 5 minutes, `attachment`.
-- **Écrire = pouvoir écrire la ligne** : `upload_file` avec `table` + `row_id` (le
-  consentement les porte ; la route `POST …/files` reçoit `table` et `row_id` en
-  parties du multipart) et `delete_file` (`table`, `row_id`, `file_id` — un geste, son
-  jeton ne vaut que pour CE fichier). Use + consentement, comme `write_cell` ; le tableau
-  en écriture pour le lecteur (ou l'accès par l'app, qui ouvre l'écriture dès que le
-  tableau déclare `set`, `add` ou `files`, ou le prêt) ; et un rôle qui y joint (ci-dessus). Qui peut écrire la ligne retire
-  n'importe lequel de ses fichiers, pas seulement les siens.
-- **Mêmes types et même taille** que les fichiers d'app (20 Mo, jugés sur les octets).
-  **Plafonds à l'org, pas au lecteur** : 200 fichiers par ligne (413 `row_files_full`),
-  10 Go par tableau (413 `table_storage_full`), tenus à l'insertion sous un verrou
-  consultatif du tableau (`db.apps.row_file_reserve`), AVANT d'écrire l'objet : un refus
-  là n'écrit aucun octet. Les
-  fichiers d'une ligne supprimée comptent dans les 10 Go jusqu'à leur purge.
-- **Retirer, c'est retirer du stockage.** `delete_file` retire l'objet, toutes ses
-  versions, puis la ligne ; un stockage qui refuse rend 503 `file_not_deleted` et le
-  fichier reste joint, lisible, sa clé en base. Un dépôt réserve sa ligne avant d'écrire
-  l'objet et la confirme après (`erase_after`) : coupé en route, il n'est servi à personne
-  et la purge le retire après une heure. La clé d'un objet encore là n'est jamais perdue.
-- **Il faut le droit de retirer** : la clé de stockage de l'instance doit pouvoir lister et
-  supprimer les versions sous `app-files/`. Sans lui, joindre et lire marchent ; chaque
-  `delete_file` échoue comme ci-dessus, et la purge compte ses refus (`refused`), une
-  ligne d'erreur au journal du serveur par passage. `OTO_APPS_ROW_FILES_DELETE=0` ferme
-  alors le geste d'avance : 403 `file_delete_unavailable` dès la demande de consentement,
-  `can_delete: false` dans `list_files`.
-- **La trace des retraits.** Chaque `delete_file` abouti laisse une ligne
-  (`app_row_file_deletions`) : numéro du fichier, tableau, ligne, qui l'avait joint, qui l'a
-  retiré, quand ; ni nom de fichier ni contenu, mais le nom de ces deux personnes. Lue par les seuls administrateurs de l'org
-  (`GET /api/orgs/{id}/file-deletions`), sans compteur ni filtre par personne. Gardée
-  **12 mois** depuis le retrait (`db.apps.SUPPRESSIONS_MOIS`), purgée par `app-row-files`. Un
-  compte effacé y devient « compte supprimé », sans identifiant ; quitter l'org laisse le nom.
-  Elle part avec l'org effacée et ne s'exporte pas. Un tableau **personnel** laisse la sienne
-  à l'org où il est rangé : ses administrateurs la lisent. À une personne sans aucune org,
-  aucune trace n'est écrite. Le consentement l'annonce (`summary.text`), sauf dans ce
-  dernier cas : « This deletion is recorded under your name for 12 months. The
-  organization's administrators can view it. » **L'écran hôte doit montrer cette phrase**
-  avant l'accord. La trace **n'est pas complète** : supprimer une ligne ou un tableau entier
-  fait partir ses fichiers sans trace.
-- **Aucune rétention.** La purge des fichiers d'app (`app-files`, 30 jours) ne lit pas
-  cette table. `oto-mcp maintenance app-row-files` (timer quotidien) marque `orphaned_at`
-  sur un fichier dont la ligne — ou le tableau — n'existe plus, le démarque si la ligne
-  revient (restauration), et ne retire l'objet puis la ligne qu'après **30 jours de
-  grâce** (`APP_ROW_FILES_GRACE_JOURS`). Supprimer une ligne ne retire donc rien sur le
-  coup ; une fusion de doublons rattache à la ligne gardée les fichiers des autres.
-  Un `_id` de ligne est un uuid7 tiré par le serveur (`datastore/outils._new_id`) :
-  aucune ligne neuve n'hérite des fichiers d'une ligne supprimée.
-- **Hors phase 1** : un agent ne lit ni ne joint encore ces fichiers (`read_file`,
-  `put_file`, `start_agent.files` restent ceux du lecteur).
-- **Export, effacement, départ.** L'export d'un périmètre, l'effacement d'une org et la
-  purge d'un tenant les prennent avec leur tableau, clé par clé, que l'app par laquelle ils
-  sont arrivés existe encore ou non ; ceux d'un tableau supprimé restent à l'org où il
-  vivait à sa suppression (`app_row_files.org_id`, qui suit un changement de propriétaire)
-  jusqu'à la purge. Cédé hors d'un tenant, un tableau garde ses fichiers quand ce tenant est
-  purgé (`docs/purge-de-tenant.md`). Le départ de qui a joint un fichier ne le retire pas : il
-  est à la ligne. Son compte effacé, `uploaded_by` se vide : le fichier n'est plus « le sien »
-  (`mine`) pour personne ; une fusion de comptes, elle, le suit.
 
 ### Ce que le cadre isolé laisse sortir
 
@@ -1339,109 +1179,8 @@ stockage média ; l'image y est une COPIE.
   tous deux — statut, dates. L'erreur (`error`, le `last_error` du travail) et ce que
   l'agent a conclu (`outcome`, `note`) seulement pour les runs que le LECTEUR a lancés
   (`mine`) : l'erreur du run d'un autre peut citer ses données.
-- `run_result` : un run que le lecteur a lancé, d'un agent ou d'une recette déclarés ;
-  sinon 404 `unknown_run`. Pour un run de recette, une fois fini, `result` : le reçu
-  BORNÉ (`_recu_servi`) — `outcome`, `ok`, `done`, `stopped`, `error` (1 000 caractères),
-  ce que la recette a rendu (`result`, ≤ 4 000 caractères ; `result_truncated` s'il en manque une part) et
-  ses comptes (`calls`, `units`, `pages`, `rows_built`, `writes` en NOMBRE…) ; jamais
-  son journal. Dans la file des travaux de l'org (`runner.jobs`), les paramètres, le reçu
-  et l'erreur d'un tel run ne se lisent que par qui l'a lancé et les admins de l'org.
-
-### Lancer une recette (`recipes`, `start_recipe`)
-
-Un bouton « générer les brouillons », « recalculer », « exporter » joue une recette
-PUBLIÉE de l'org (`docs/recettes.md`) — sans modèle, donc sans le coût d'un agent.
-
-**Un réglage d'instance, FERMÉ par défaut** : `OTO_APPS_RECIPES`
-(`capabilities/apps_recettes_ouvertes.py`). À n'ouvrir que si l'écran hôte affiche ce que
-l'accord montre (outils, publieur, envois, tableau parcouru : `start_recipe` plus bas).
-
-| valeur | ouvert à |
-| --- | --- |
-| absente, vide, `0` (`off`, `no`, `false`) | personne |
-| `all` | toute l'instance |
-| `42,57` | les apps qui vivent dans ces organisations, et elles seules |
-| illisible, même en partie ; `1` seul (un oui, ou l'organisation n° 1 ?) | personne, avec une erreur au journal du serveur |
-
-Fermé : `start_recipe` répond 403 `app_recipes_closed` au consentement ET à l'appel, avant
-de brûler le jeton — un accord obtenu avant la fermeture ne sert plus ; `recipes` manque
-au manifeste servi à un lecteur (`op=get`, `oto.manifest()`), l'app cache donc son bouton ;
-un éditeur, lui, le reçoit entier, pour ne pas perdre sa déclaration en le réécrivant.
-L'app s'écrit, et son auteur en est averti (`warnings`). La description d'`oto_apps` tait
-`runRecipe` sur une instance fermée à tous ; elle est lue au démarrage, le reste à chaque
-appel. ⚠️ **Un travail déjà en file à la fermeture se termine** : fermer n'annule rien, et
-son lanceur lit toujours son reçu (`run_result`).
-
-Le manifeste déclare la recette :
-
-```json
-"recipes": {"brouillons": {"slug": "brouillons-factures", "version": 3,
-                           "params": ["mois"], "table": "factures"}}
-```
-
-- **Jugé à l'écriture de l'app** (`apps_manifeste._recettes_de_l_auteur`) : une recette
-  de l'org de l'app, publiée ; la version est **ÉPINGLÉE** (celle passée, sinon la
-  publiée du moment) — tout membre peut publier une nouvelle version d'une recette-code,
-  et elle ne tourne pas tant que l'app n'est pas réécrite. `params` : des paramètres que
-  la recette déclare, dont chaque requis sans défaut ; les autres gardent leur défaut.
-  `table` : le nom d'un tableau DU MANIFESTE, celui où le run écrit — exigé d'une recette
-  déclarative, écrivable par l'auteur. L'auteur est membre de l'org.
-- **Les rôles** la resserrent : `roles.<r>.recipes: [noms]` (absent = celles qui
-  n'écrivent rien que le rôle n'écrive, `[]` = aucune) ; `recipes` compte dans ce qui OUVRE (`apps._CE_QUI_OUVRE`). Une recette dont
-  le `table` n'est pas ouvert au rôle ne lui est jamais servie ; la nommer dans
-  `roles.<r>.recipes` est refusé à l'écriture. **Par défaut, une recette ne s'ouvre qu'au
-  rôle qui écrit son `table`** (`set`, `add` ou `remove`, sous n'importe quel alias) sans
-  périmètre de lignes (`rows`) dessus : elle écrit le tableau entier, hors de ce que
-  l'app borne. Pour un rôle en lecture seule, la NOMMER dans `roles.<r>.recipes` l'ouvre
-  — un tableau que seule la recette remplit se lit alors dans l'app et ne s'y modifie
-  pas. Le partage du tableau reste jugé en plus : l'ouvrir au rôle ne donne aucun droit
-  dessus. Non ouverte, la recette n'est pas dans le manifeste servi (`op=get`,
-  `oto.manifest()`) : l'app cache son bouton en lisant `recipes`, et l'appel répond 400
-  `undeclared_recipe`. Ce que le manifeste ne dit pas se juge à l'appel, 403
-  `recipe_not_open_to_role` : le tableau parent d'un `for_each`, un périmètre posé sur un
-  partage (`op=set_scope`). L'écriture de l'app avertit d'une recette qu'aucun rôle
-  n'ouvre (`warnings`). **Une recette-code qui écrit chez un tiers (`writes`), même sans
-  `table`, ne s'ouvre qu'au rôle qui la NOMME** : sinon elle n'est pas servie dans son
-  manifeste (`op=get`), l'appel répond 403 `recipe_not_open_to_role`, et l'écriture de
-  l'app avertit des rôles qui ne la reçoivent pas.
-- **Le run est le LECTEUR** — le modèle d'identité de `start_agent` : un travail hébergé
-  de la famille `recette` (la charge EXACTE de `_declencheur_recette.charge`, que la
-  garde REST du jeton délégué compare), sans `trigger_id`, marqué `app_id` /
-  `app_recipe` par le serveur. Ses droits sur le tableau, ses connexions ; rien de ce
-  que l'app prête ou ouvre (`_par_l_app`, `act_as`) ne le suit, et le run n'hérite pas
-  des lectures par l'app d'un run d'agent (`_droit_du_run` ne vaut que pour
-  `start_agent`). D'où : lecteur et auteur **membres de l'org** (403
-  `recipe_members_only` / `app_author_lost_access`) — un invité extérieur ne lance pas de
-  recette —, le tableau écrivable par l'un ET l'autre **hors de l'app** (qui ne le tient
-  que par elle, `grant_through_app`, est refusé avant de brûler son jeton), de même pour
-  le tableau PARENT d'une recette à `for_each`, dont le run marque les lignes (jugé à
-  l'écriture de l'app et à l'appel, nommé dans le résumé), un worker `recette` vivant (409
-  `recipe_worker_unavailable`, jugé AVANT de brûler le jeton), un seul lancement de
-  cette recette en vol par lecteur dans l'app (409 `run_already_queued`).
-- **Ce que la recette touche** : ce que son exécutant peut toucher — ses lectures ne
-  suivent ni la liste de champs ni le périmètre de lignes de l'app. ⚠️ Son rendu
-  (`run_result`, `result`) peut donc montrer au lecteur des champs ou des lignes que
-  l'app lui cache : n'y rendre que ce que chaque lecteur peut voir. Une recette-code
-  n'écrit chez un tiers que ce qu'elle DÉCLARE (`writes`, `recipes/ecritures.py`), que le
-  résumé montre. Une app ne déclare donc une recette que si tous ses lecteurs peuvent
-  la jouer avec leurs propres droits.
-- **Qui a publié la version** : celle qu'un administrateur ACTUEL de l'org a publiée se
-  lance par tous ; celle d'un simple membre, par lui seul. Jugé pour le lecteur, au
-  consentement et à l'appel : sinon 403 `recipe_version_not_approved`, qui nomme le
-  publieur, et jamais une autre version à la place. L'écriture de l'app en avertit
-  l'auteur (`warnings`). Pour ouvrir à tous la version d'un membre, un administrateur la
-  publie lui-même (`oto_recipe op=publish slug=… version=…`) : le numéro ne change pas,
-  l'app n'est pas à réécrire.
-- **L'accord explicite** : `confirm: true` dès que la recette touche autre chose que le
-  tableau de l'app (`content.reaches_beyond_app`) — un outil de connecteur, lecture
-  comprise ; `data_rows`, dont le tableau ne se connaît qu'à l'exécution ; une écriture
-  déclarée ; toute recette déclarative. Le run n'appelle que les outils montrés
-  (`outils_du_travail`). Sans `confirmed: true`, 403 `confirmation_required`, le jeton
-  reste bon. Qui a publié la version n'y change rien, le lecteur compris : l'app choisit
-  les paramètres. Seule une recette-code qui ne fait qu'écrire le tableau de l'app part
-  sur un clic, sauf app écrite par un autre que son auteur.
-- **Crédits** : ceux de l'org, comme tout run de recette (les appels d'outils qu'elle
-  fait).
+- `run_result` : un run que le lecteur a lancé, d'un agent déclaré ; sinon 404
+  `unknown_run`.
 
 ## Révisions et conflits
 
@@ -1467,34 +1206,6 @@ au brouillon à la place, pour l'essayer avant de la publier (app à brouillon s
 version ENTIÈRE (manifeste, HTML), aux éditeurs seuls — un HTML d'hier peut porter ce
 qu'on en a retiré — pour la lire ou la comparer avant de la restaurer. Une révision dit
 quand son état a été REMPLACÉ (`created_at`), pas quand il a été écrit.
-
-## Rouvrir une app sans reprendre son HTML (`html_version`)
-
-Le HTML d'une grosse app (plus d'un million de caractères) voyage dans le JSON d'`op=get`,
-un POST que le navigateur ne met pas en cache : sans rien d'autre, il repart entier à
-chaque ouverture. `op=get` rend donc `html_version`, l'empreinte (sha256) du HTML servi.
-Un client qui garde ce HTML la renvoie à l'ouverture suivante (`html_version`, facultatif) :
-si c'est encore ce qu'il recevrait, la réponse porte `html_unchanged: true` et **pas de
-`html`**. Tout le reste (manifeste, `access`, `can_edit`, `can_use`, `acts_as`, titre,
-`rev`, brouillon) est relu et servi comme d'habitude. Sans le champ, la réponse porte le
-HTML, comme avant ; une empreinte inconnue ou périmée aussi.
-
-- **L'accès se juge à chaque ouverture, AVANT de comparer** : la comparaison est le
-  dernier geste d'`op=get` (`apps_versions.sans_html_deja_tenu`), après l'accès à l'app,
-  la suspension de l'org, le rôle, le refus du mode strict et le droit au brouillon. Un
-  accès retiré rend le même 404 avec ou sans empreinte, jamais « inchangé ».
-- **L'empreinte est celle du HTML SERVI, pas de la révision** : après le retrait des
-  sections, et du brouillon quand c'est lui qu'on ouvre. Un changement de rôle qui change
-  le HTML la change ; modifier une section qu'un lecteur ne voit pas ne la change PAS pour
-  lui — n'y ajouter ni `rev`, ni rôle, ni rien qui vienne du HTML stocké : elle dirait
-  alors qu'une section cachée existe. Découper une app en fichiers change son `rev`, pas
-  son HTML : l'empreinte reste. Restaurer une version rend l'empreinte qu'elle avait.
-- **Ce que ça n'épargne pas** : le HTML est encore lu en base, le `rev` se calcule dessus
-  (`db.apps.app_rev`) et les sections s'y retirent. Mesuré en local, 1,2 million de
-  caractères : lire et calculer le `rev`, 3,8 ms. S'en passer demande des empreintes
-  stockées, donc une migration.
-- **C'est au client de garder sa copie sûrement** : par compte, vidée à la déconnexion,
-  montrée seulement une fois la réponse reçue.
 
 ## Brouillon et publication
 

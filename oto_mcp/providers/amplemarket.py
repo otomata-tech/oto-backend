@@ -42,9 +42,3 @@ DESCRIPTION = (
     "in sequences, work tasks and calls, manage exclusion lists. Consumes the "
     "credits of the connected account. Workspace API key, created by an admin."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "amplemarket_act": "leads emails contact call",
-}

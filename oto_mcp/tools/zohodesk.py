@@ -3,7 +3,7 @@
 Credential = OAuth2 (self-client) with 5 fields: client_id + client_secret +
 refresh_token + org_id (`orgId` header required) + data_center (region, non-secret)
 → generic multi-field model (ADR 0011), resolved per call via
-`access.resolve_credential("zohodesk")`. byo_user. Access token derived/cached
+`access.resolve_credential_fields("zohodesk")`. byo_user. Access token derived/cached
 in memory on the client side.
 """
 from __future__ import annotations
@@ -17,7 +17,6 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access, status_hints
 from ..connectors import verify as connector_verify
-from . import zoho_session
 
 # Zoho hosts per regional data center: the Desk API AND the OAuth refresh are tied to
 # their issuing region (a `.eu` self-client hitting `desk.zoho.com`/`accounts.zoho.com`
@@ -149,10 +148,9 @@ def register(mcp: FastMCP) -> None:
     from oto.tools.zohodesk.client import ZohoDeskClient
 
     def _client() -> ZohoDeskClient:
-        rc = access.resolve_credential("zohodesk", want="byo")
-        creds = rc.fields
+        creds = access.resolve_credential_fields("zohodesk")
         api_domain, accounts_url = _resolve_dc_domains(creds.get("data_center"))
-        client = ZohoDeskClient(
+        return ZohoDeskClient(
             client_id=creds.get("client_id"),
             client_secret=creds.get("client_secret"),
             refresh_token=creds.get("refresh_token"),
@@ -160,7 +158,6 @@ def register(mcp: FastMCP) -> None:
             api_domain=api_domain,
             accounts_url=accounts_url,
         )
-        return zoho_session.brancher(client, rc, "zohodesk")
 
     @mcp.tool()
     def zohodesk_tickets(

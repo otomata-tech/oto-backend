@@ -19,9 +19,6 @@ import pytest
 from oto_mcp.mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
-#: An identifier of the shape Apollo gives.
-_ID = "5e66b6381e05b4008c8331b8"
-
 
 def _mount(monkeypatch, client=None, *, byo_key="byo-key"):
     """Monte apollo.py sur un FastMCP nu, client mocké, résolution byo tracée.
@@ -179,7 +176,7 @@ def test_sequence_create_dry_run_does_not_call_the_client(monkeypatch):
 def test_sequence_archive_dry_run_skips_the_call(monkeypatch):
     client = MagicMock()
     get_tool, calls, _ = _mount(monkeypatch, client)
-    result = get_tool("apollo_sequence")(op="archive", sequence_id=_ID, dry_run=True)
+    result = get_tool("apollo_sequence")(op="archive", sequence_id="seq1", dry_run=True)
     assert result["dry_run"] is True
     assert not client.archive_sequence.called
 
@@ -188,7 +185,7 @@ def test_sequence_unknown_op_is_refused_before_any_key_resolution(monkeypatch):
     client = MagicMock()
     get_tool, calls, _ = _mount(monkeypatch, client)
     with pytest.raises(McpError):
-        get_tool("apollo_sequence")(op="delete", sequence_id=_ID)
+        get_tool("apollo_sequence")(op="delete", sequence_id="seq1")
     assert not calls
 
 
@@ -201,10 +198,10 @@ def test_sequence_contacts_add_resolves_byo_only(monkeypatch):
     client.add_contacts_to_sequence.return_value = {"contacts": []}
     get_tool, calls, _ = _mount(monkeypatch, client)
     get_tool("apollo_sequence_contacts")(
-        op="add", sequence_id=_ID, send_email_from_email_account_id="acc1",
+        op="add", sequence_id="seq1", send_email_from_email_account_id="acc1",
         contact_ids=["c1"])
     assert calls == ["byo"]
-    assert client.add_contacts_to_sequence.call_args.args[0] == _ID
+    assert client.add_contacts_to_sequence.call_args.args[0] == "seq1"
     assert client.add_contacts_to_sequence.call_args.args[1] == "acc1"
 
 
@@ -215,7 +212,7 @@ def test_sequence_contacts_add_dry_run_refuses_without_mailbox(monkeypatch):
     get_tool, calls, _ = _mount(monkeypatch, client)
     with pytest.raises(McpError):
         get_tool("apollo_sequence_contacts")(
-            op="add", sequence_id=_ID, contact_ids=["c1"], dry_run=True)
+            op="add", sequence_id="seq1", contact_ids=["c1"], dry_run=True)
     assert not client.add_contacts_to_sequence.called
 
 
@@ -223,7 +220,7 @@ def test_sequence_contacts_add_dry_run_skips_the_call(monkeypatch):
     client = MagicMock()
     get_tool, calls, _ = _mount(monkeypatch, client)
     result = get_tool("apollo_sequence_contacts")(
-        op="add", sequence_id=_ID, send_email_from_email_account_id="acc1",
+        op="add", sequence_id="seq1", send_email_from_email_account_id="acc1",
         contact_ids=["c1"], dry_run=True)
     assert result["dry_run"] is True
     assert not client.add_contacts_to_sequence.called
@@ -272,15 +269,15 @@ def test_email_send_resolves_byo_only(monkeypatch):
     client = MagicMock()
     client.send_email_now.return_value = {"emailer_message": {}}
     get_tool, calls, _ = _mount(monkeypatch, client)
-    get_tool("apollo_act")(op="send_email", message_id=_ID)
+    get_tool("apollo_act")(op="send_email", message_id="msg1")
     assert calls == ["byo"]
-    assert client.send_email_now.call_args.args[0] == _ID
+    assert client.send_email_now.call_args.args[0] == "msg1"
 
 
 def test_email_send_dry_run_skips_the_call(monkeypatch):
     client = MagicMock()
     get_tool, calls, _ = _mount(monkeypatch, client)
-    result = get_tool("apollo_act")(op="send_email", message_id=_ID, dry_run=True)
+    result = get_tool("apollo_act")(op="send_email", message_id="msg1", dry_run=True)
     assert result["dry_run"] is True
     assert not client.send_email_now.called
 
@@ -307,7 +304,7 @@ def test_email_search_status_content_stats_resolve_byo_only(monkeypatch):
     get_tool("apollo_email")(op="search")
     get_tool("apollo_email")(op="status", message_id="m1")
     get_tool("apollo_email")(op="content", ids=["m1"])
-    get_tool("apollo_email")(op="stats", message_id=_ID)
+    get_tool("apollo_email")(op="stats", message_id="m1")
     assert calls == ["byo"] * 4
 
 
@@ -324,10 +321,10 @@ def test_email_unknown_op(monkeypatch):
 
 @pytest.mark.parametrize("op, kwargs", [
     ("search", {}),
-    ("get", {"conversation_id": _ID}),
+    ("get", {"conversation_id": "c1"}),
     ("export", {"start_time": "2024-01-01T00:00:00Z", "end_time": "2024-02-01T00:00:00Z",
                 "email": "a@b.co"}),
-    ("export_status", {"export_id": _ID}),
+    ("export_status", {"export_id": "exp1"}),
 ])
 def test_conversation_every_op_resolves_byo_only(monkeypatch, op, kwargs):
     client = MagicMock()

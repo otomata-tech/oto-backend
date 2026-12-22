@@ -15,11 +15,8 @@ from ._model import _decrit
 # `tools/metricool.py`, the library's engine runs the description (auth `api_key`,
 # header `X-Mc-Auth`). Label, namespace, modes and the credential field are read in
 # the description: `byo_user` and `byo_org`, no platform key (the token opens the
-# customer's own brands). The account is the token and its `user_id`, a
-# setting the engine sends as `userId` on every call but the probe (metricool 2.0.0).
-# It lives in `meta` (`settings_in_meta`): the tokens set before 2.0.0 stay raw and read
-# back identically. `get_account`, the probe, gives it from the token alone: an account
-# set before keeps working, its user id read and kept at its first call.
+# customer's own brands). The token is kept under `key`, resolved by
+# `access.resolve_api_key`.
 #
 # The pair splits on the description's classes: `metricool` reads, plus `prepare_media`
 # (a write that copies a media into Metricool's storage, kept on the read side by its
@@ -34,10 +31,6 @@ CONNECTOR = _decrit(
     key_help="Metricool → Account settings → API: copy the user token (Advanced or "
              "Custom plan only). It opens every brand of the account, read and "
              "write, and cannot be narrowed; regenerating it there revokes the old one.",
-    settings_help={"user_id": "Open Metricool in your browser: the number after `userId=` in the "
-                              "page address. Digits only. Left empty, oto reads it with your token."},
-    settings_in_meta=True,
-    settings_from_probe={"user_id": "userId"},
 )
 
 CATEGORY = "Marketing & SEO"
@@ -52,11 +45,3 @@ DESCRIPTION = (
     "Instagram, Facebook, LinkedIn, X, TikTok, YouTube, Pinterest, Threads, Bluesky "
     "and Google Business Profile. Your own account's user token."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "metricool_act": (
-        "text first_comment_text media media_alt_text instagram_data facebook_data "
-        "linkedin_data tiktok_data youtube_data pinterest_data twitter_data gmb_data"),
-}

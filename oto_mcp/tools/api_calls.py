@@ -90,8 +90,7 @@ def _send(rc, headers: dict, plan: dict, action: Optional[dict] = None):
     except ValueError as e:
         raise api_tool._value_error(e)
     except requests.HTTPError as e:
-        raise api_tool._upstream_error(e, reads=plan["method"] in ("GET", "HEAD") or (
-            action is not None and custom_ops.reads(action)))
+        raise api_tool._upstream_error(e)
     if action is None:
         return answer
     try:
@@ -210,8 +209,7 @@ def _set_app_definition(sub: str, rc, given: dict) -> dict:
     """The definition of a Custom API app: saved on the APP, for all its keys (the
     caller is an org admin — `_require_admin`)."""
     try:
-        clean = api_apps.valider_definition(given, rc.app["connection"] or {},
-                                            saved=rc.app["definition"])
+        clean = api_apps.valider_definition(given, rc.app["connection"] or {})
     except api_apps.AppRefused as e:
         raise _bad("definition refused: " + e.message)
     app = api_apps_store.modifier(int(rc.app["id"]), definition=clean, by=sub)
@@ -234,7 +232,7 @@ def _mcp_card(rc):
 def _mcp_refus(e) -> McpError:
     return McpError(ErrorData(code=INVALID_PARAMS, message=f"Refusal `{e.code}`: {e.message}",
                               data={"code": e.code, "retryable": e.code in (
-                                  "mcp_unreachable", "mcp_no_answer", "api_busy")}))
+                                  "mcp_unreachable", "mcp_no_answer")}))
 
 
 def mcp_tools() -> dict:

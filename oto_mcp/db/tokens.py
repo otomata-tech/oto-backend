@@ -23,10 +23,6 @@ from .users import upsert_user
 
 
 _TOKEN_PREFIX = "oto_"
-#: Le début d'un jeton de lecture d'org (`auth/lecture_d_org`). Il se reconnaît avant toute
-#: lecture en base : une route réservée à une session refuse les autres sans les chercher.
-#: Il n'ouvre rien par lui-même : seule la portée écrite en base compte.
-PREFIXE_LECTURE_D_ORG = _TOKEN_PREFIX + "lecture_"
 
 #: La durée de vie MAXIMALE d'un jeton `oto_` neuf, en jours — et celle que reçoit un
 #: jeton demandé sans échéance. Un jeton sans échéance survivait à tout : un mot de
@@ -136,8 +132,7 @@ def create_api_token(sub: str, label: str = "cli", ttl_days: Optional[int] = Non
     # vérifie donc AVANT d'appeler ici — sinon on ressusciterait silencieusement
     # un compte supprimé, et on lui délivrerait un accès dans la foulée.
     upsert_user(sub)
-    prefixe = PREFIXE_LECTURE_D_ORG if (scopes or {}).get("orgs") else _TOKEN_PREFIX
-    token = prefixe + secrets.token_urlsafe(32)
+    token = _TOKEN_PREFIX + secrets.token_urlsafe(32)
     with _connect() as conn:
         conn.execute(
             f"INSERT INTO user_api_tokens (sub, label, token_hash, expires_at, "
@@ -182,8 +177,7 @@ def verify_api_token(token: str) -> Optional[dict]:
             "  AND p.revoked_at IS NULL "
             "  AND (p.expires_at IS NULL OR p.expires_at > NOW()))) "
             "RETURNING t.id, t.sub, t.scopes, t.kind, t.job_id, t.verrou_org, "
-            "t.verrou_org_id, EXTRACT(EPOCH FROM t.created_at)::float8 AS cree_le, "
-            "EXTRACT(EPOCH FROM t.expires_at)::float8 AS expire_le",
+            "t.verrou_org_id, EXTRACT(EPOCH FROM t.created_at)::float8 AS cree_le",
             (h,),
         ).fetchone()
         if not row:
@@ -199,9 +193,7 @@ def verify_api_token(token: str) -> Optional[dict]:
                 "verrou_org_id": row.get("verrou_org_id"),
                 # La date de création, jugée par la garde d'identité contre l'instant
                 # « révoqué avant » du compte (`session_revoquee.py`).
-                "cree_le": row.get("cree_le"),
-                # L'échéance : ce que le jeton émet ne lui survit pas au-delà d'elle.
-                "expire_le": row.get("expire_le")}
+                "cree_le": row.get("cree_le")}
 
 
 def _as_scopes(raw: object) -> Optional[dict]:
@@ -229,36 +221,6 @@ def nature_api_token(token_id: int) -> Optional[dict]:
         row = conn.execute("SELECT kind, created_by FROM user_api_tokens WHERE id = %s",
                            (token_id,)).fetchone()
         return dict(row) if row else None
-
-
-# Un jeton qui ne fait que lire une org (`auth/lecture_d_org`) : sa portée le dit, et le
-# verrou porte la même org.
-_LIT_UNE_ORG = "kind = 'user' AND verrou_org AND jsonb_exists(scopes, 'orgs')"
-_COLS_LECTURE_D_ORG = ("id, sub, label, verrou_org_id AS org_id, created_at, last_used_at, "
-                       "expires_at, revoked_at, revoked_by")
-
-
-def jetons_de_lecture_de_l_org(org_id: int, include_revoked: bool = False) -> list[dict]:
-    """Les jetons qui lisent cette org entière, tous porteurs confondus."""
-    revoques = "" if include_revoked else "AND revoked_at IS NULL "
-    with _connect() as conn:
-        rows = conn.execute(
-            f"SELECT {_COLS_LECTURE_D_ORG} FROM user_api_tokens "
-            f"WHERE {_LIT_UNE_ORG} AND verrou_org_id = %s {revoques}"
-            "ORDER BY created_at DESC, id DESC", (org_id,)).fetchall()
-    return [dict(r) for r in rows]
-
-
-def jeton_de_lecture_d_org(*, token_id: Optional[int] = None,
-                           token: Optional[str] = None) -> Optional[dict]:
-    """Un tel jeton, par son identifiant ou par le jeton lui-même ; None pour tout autre."""
-    cle, valeur = (("token_hash", _hash_token(token)) if token is not None
-                   else ("id", token_id))
-    with _connect() as conn:
-        row = conn.execute(
-            f"SELECT {_COLS_LECTURE_D_ORG} FROM user_api_tokens "
-            f"WHERE {_LIT_UNE_ORG} AND {cle} = %s", (valeur,)).fetchone()
-    return dict(row) if row else None
 
 
 def list_api_tokens(sub: str, include_revoked: bool = False,

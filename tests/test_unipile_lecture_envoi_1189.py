@@ -44,7 +44,7 @@ DECOUPAGE = {
 #: Ce qui reste au lecteur.
 OPS_LUES = {
     **{c: ["list", "read"] for c in CANAUX},
-    "linkedin_unipile": ["list", "read", "attendees"],
+    "linkedin_unipile": ["list", "read", "attendees", "contacts"],
     "linkedin_unipile_network": ["relations", "invitations"],
     "linkedin_unipile_post": ["feed", "get", "engagement"],
     "linkedin_unipile_profile": ["person", "company", "me", "posts", "comments",

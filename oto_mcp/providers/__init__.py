@@ -459,16 +459,6 @@ _ACCESS_LEVELS_BY_CONNECTOR: dict = _curee("ACCESS_LEVELS")
 # letting an oversight pass for a choice — the 20 connectors without a logo on
 # 31/07 were all oversights, except these five. Ratchet: test_connector_logos.py.
 _SANS_LOGO_DE_MARQUE: frozenset = frozenset(_curee("SANS_LOGO_DE_MARQUE"))
-# The arguments that carry a message or its recipients, per tool: the call log keeps
-# their fingerprint and size (`journal_messages.py`).
-MESSAGES_PAR_OUTIL: dict[str, frozenset] = {
-    outil: frozenset(champs.split())
-    for declares in _curee("MESSAGES").values() for outil, champs in declares.items()}
-# The arguments whose shape the caller or the remote service decides (the body of a raw API
-# call): the call log keeps their field names and sizes (`journal_valeurs.py`).
-VALEURS_LIBRES_PAR_OUTIL: dict[str, tuple[str, ...]] = {
-    outil: tuple(champs.split())
-    for declares in _curee("VALEURS_LIBRES").values() for outil, champs in declares.items()}
 
 
 REGISTRY: dict[str, Connector] = {c.name: c for c in _REGISTRY_LIST}
@@ -739,8 +729,6 @@ def org_secret_meta(provider: str, base_url: str | None) -> tuple[dict | None, s
     if is_remote:
         if not base_url:
             return None, "base_url_required"
-        if "@" in base_url.partition("://")[2].partition("/")[0]:
-            return None, "base_url_not_allowed"     # an address, never identifiers
         return {"base_url": base_url.rstrip("/")}, None
     # NB: a connector that DELEGATES its credential is excluded by construction
     # (`Connector.org_shareable`) — its key is set on the carrier, not on it.

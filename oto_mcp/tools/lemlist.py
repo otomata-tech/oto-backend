@@ -72,7 +72,6 @@ from mcp.types import ErrorData, INTERNAL_ERROR, INVALID_PARAMS
 from .. import access
 from ..connectors import verify as connector_verify
 from ..output_projection import project
-from ..path_ids import refuse_blank
 from .lecture import LECTURE
 from .lemlist_crm import raised_by_view
 
@@ -1820,9 +1819,6 @@ def register(mcp: FastMCP) -> None:
         elif op in ("interested", "not_interested"):
             if not target:
                 raise _bad("`lead_id` or `email` required")
-            refuse_blank("campaign_id", campaign_id,
-                         given="the campaign's id (from lemlist_list_campaigns)",
-                         left_out="mark the lead in ALL its campaigns")
             mark = (client.mark_lead_interested if op == "interested"
                     else client.mark_lead_not_interested)
             result = mark(target, campaign_id=campaign_id)

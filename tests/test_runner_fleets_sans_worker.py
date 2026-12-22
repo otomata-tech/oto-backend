@@ -27,7 +27,7 @@ def _cle_de_modele_non_exigee(monkeypatch):
                         lambda org_id: False)
 
 
-def _ctx(sub="jane-example", org_id=2):
+def _ctx(sub="alexis", org_id=2):
     return ResolvedCtx(sub=sub, org_id=org_id)
 
 
@@ -118,7 +118,7 @@ def test_stop_reste_ouvert_sans_worker(monkeypatch):
 
     monkeypatch.setattr(RF.db, "demander_arret", _demander_arret)
     # Le droit par objet lit la ligne, pas la présence d'un runner : c'est la sienne.
-    monkeypatch.setattr(RF.db, "get_fleet", lambda fid, org: {"id": fid, "sub": "jane-example"})
+    monkeypatch.setattr(RF.db, "get_fleet", lambda fid, org: {"id": fid, "sub": "alexis"})
 
     out = _appel(_ctx(), op="stop", fleet_id=1, reason="plus aucun runner")
     assert out["fleet"]["status"] == "stopping"

@@ -60,7 +60,6 @@ from starlette.requests import Request
 from starlette.concurrency import run_in_threadpool
 
 from .. import db, journal_secrets, session_org, tenancy
-from ..auth import lecture_d_org
 from . import (accords as api_routes_accords,
                hooks as api_routes_hooks,
                slack as api_routes_slack,
@@ -85,7 +84,7 @@ from .base import _file_stream
 from . import alias_routes, public
 from . import datastore_export
 from . import media
-from . import apps_files, projects, routes_a_op
+from . import apps_files, projects
 from . import transcription as api_transcription
 from . import copilot as api_copilot
 from . import uploads
@@ -148,9 +147,8 @@ def _parse_view_write(request: Request) -> bool:
 # Ops de LECTURE des endpoints op-aware (POST `{op:…}`). Le dashboard LIT en POST
 # (`{op:'list'}`, `{op:'get'}`, …) — une garde par méthode HTTP bloquerait donc les
 # lectures. En consultation LECTURE SEULE (view-as user / inspection org opérateur),
-# seules ces ops passent, et seulement sur une route qui déclare `op` dans son entrée
-# (`routes_a_op.ops_de`) ; toute autre requête non-GET est une écriture, rejetée.
-# Deny-by-default.
+# seules ces ops passent sur une requête non-GET ; toute autre op — ou un POST/PUT/
+# DELETE sans op (= action/upload) — est une écriture, rejetée. Deny-by-default.
 # ⚠️ La liste est par NOM d'op, commune à toutes les routes : chaque op de chaque
 # capacité op-aware est classée lecture OU écriture dans
 # `tests/test_readonly_op_guard.py`, qui rougit sur une op neuve non classée, sur un
@@ -179,8 +177,7 @@ async def _peek_op(receive):
     """Bufferise le corps de la requête, en extrait le champ `op` (JSON), et rend un
     `receive` qui REJOUE le corps intact au handler aval. Les routes `/api/*` sont de
     petites requêtes JSON → bufferiser est sûr (`/mcp` streaming est exclu en amont).
-    Retourne `(op | None, receive_rejoué)`. Le corps rejoué, `receive_rejoué` rend la main
-    au vrai `receive` : le seul à savoir quand le client part."""
+    Retourne `(op | None, receive_rejoué)`."""
     messages: list = []
     while True:
         msg = await receive()
@@ -193,7 +190,6 @@ async def _peek_op(receive):
         try:
             data = json.loads(body)
             op = data.get("op") if isinstance(data, dict) else None
-            op = op if isinstance(op, str) else None
         # noqa: SILENT — corps non-JSON légitime sur /mcp : la sonde d'op n'a rien à dire
         except Exception:
             op = None
@@ -205,9 +201,7 @@ async def _peek_op(receive):
             m = messages[i]
             i += 1
             return m
-        if messages[-1].get("type") == "http.disconnect":
-            return messages[-1]    # parti pendant la lecture : il n'y a plus rien à attendre
-        return await receive()
+        return {"type": "http.request", "body": b"", "more_body": False}
 
     return op, replay
 
@@ -549,19 +543,14 @@ class ViewAsMiddleware:
                     str(verrou_org.HorsVerrou(view_org or None, verrou_org.courant())))(
                         scope, receive, send)
         # Garde LECTURE SEULE : le dashboard LIT en POST op-aware (`{op:'list'|'get'}`),
-        # donc on ne peut pas gater par méthode. C'est la ROUTE qui décide : si elle
-        # déclare `op` dans son entrée (`routes_a_op`), on lit celle du corps et seules
-        # les OPS DE LECTURE passent ; toute autre route non-GET est une écriture. Une
-        # écriture → 403, SAUF en view-as ACCEPTÉE (super_admin + `X-Oto-View-As-Write:
-        # 1`). Le corps lu est rejoué intact au handler.
+        # donc on ne peut pas gater par méthode. Sur une requête non-GET, on lit l'`op`
+        # du corps : seules les OPS DE LECTURE passent ; toute mutation (op d'écriture,
+        # ou write sans op) → 403, SAUF écriture en view-as ACCEPTÉE (super_admin +
+        # `X-Oto-View-As-Write: 1`). Le corps est rejoué intact au handler.
         ecriture = False
         op = None
         if read_only and request.method != "GET":
-            ops = routes_a_op.ops_de(request.method, scope.get("path", ""))
-            if ops is not None:
-                op, receive = await _peek_op(receive)
-                if ops and op not in ops:
-                    op = None
+            op, receive = await _peek_op(receive)
             if op not in _READ_OPS:
                 if not ecriture_demandee:
                     return await _json_error(request, 403, "view_as_read_only")(scope, receive, send)
@@ -651,8 +640,6 @@ NON_JOURNALISES = frozenset({
     # `run_messages`. La lecture du fil (`op=read`), elle, reste écrite : un admin
     # d'org peut y lire le fil d'un autre.
     ("POST", "/api/me/runs/thread", "append"),
-    # Un worker qui attend du travail : ne réserve rien, la réclamation qui suit s'écrit.
-    ("POST", "/api/me/runner/jobs", "wait"),
 })
 # - Gestes écrits seulement s'ils rendent quelque chose : une réclamation de travail
 #   qui n'attribue rien (`{"job": null}`) ne s'écrit pas ; celle qui attribue un
@@ -666,10 +653,6 @@ def _a_journaliser(method: str, route: str, code: int, scope) -> bool:
     """Faux pour une boucle de machine qui a réussi (cf. `NON_JOURNALISES`)."""
     if not 200 <= code < 400:
         return True
-    if scope.get(CLE_VIEW_AS_ECRITURE):
-        return True    # un geste fait au nom d'un autre s'écrit toujours, avec son auteur
-    if scope.get(lecture_d_org.CLE_JETON):
-        return True    # la lecture d'une org entière s'écrit toujours, requête par requête
     cle = (method, route, scope.get(_cap_rest_adapter.CLE_OP))
     if cle in NON_JOURNALISES:
         return False
@@ -782,10 +765,6 @@ class RestCallLogger:
                     masques = {**(masques or {}), "view_as_write": True}
                     if org is None:
                         org = scope.get(CLE_VIEW_AS_ORG)
-                op = scope.get(_cap_rest_adapter.CLE_OP)
-                if op and scope.get(lecture_d_org.CLE_JETON):
-                    # Lister et lire partagent la même route : l'`op` les distingue.
-                    masques = {**(masques or {}), "op": op}
                 if forme_ref.get("ref_kind"):
                     # La forme, jamais le nom : la route réduite peut porter le nom (un
                     # segment non numérique reste tel quel), `args` n'en reçoit aucun.
@@ -952,7 +931,7 @@ def make_routes(verifier: JWTVerifier, mcp_instance=None) -> Iterable:
         # Le manifeste d'un lot de liens de relais (TSV), jeton `typ="relay_batch"`.
         # Aucune collision avec la ligne au-dessus : `{token}` n'avale pas de `/`.
         Route("/api/relay/batch/{token}", api_pennylane_firm.relay_manifest, methods=["GET"]),
-        # Lien DURABLE vers le CV d'un candidat WTTJ, jeton `typ="wttj_resume"` (7 jours,
+        # Lien DURABLE vers le CV d'un candidat WTTJ, jeton `typ="wttj_resume"` (30 jours,
         # réutilisable) : rejoue compte / org / équipe scellés, redemande le candidat à
         # WTTJ et redirige (302) vers son `resume_url` signé à l'instant (`api/wttj.py`).
         Route("/api/wttj/resume/{token}", api_wttj.resume_open, methods=["GET"]),

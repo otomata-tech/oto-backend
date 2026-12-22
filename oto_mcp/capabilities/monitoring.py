@@ -97,15 +97,13 @@ class RateLimitTopRow(BaseModel):
     """Une clé HACHÉE que `enforce` refuse ou refuserait, un jour donné (#1232)."""
     jour: date                    # jour UTC
     env: str                      # `production` | `canari` | `inconnu`
-    limiteur: str                 # debit | platform_rate | corps | outil | sql | session | credits | spend_blocks | journal
+    limiteur: str                 # debit | platform_rate | corps | outil | sql | session | credits | spend_blocks
     # debit : la classe du seau ; platform_rate : le connecteur ; bornes du processus
     # (`bornes_processus`) : corps → defaut|upload, outil → l'outil, sql → la fonction
     # appelante, session → mcp ; credits (budget d'unités, des SIGNAUX : `refus` y
     # compte les signaux) → unpriced:<connector>.<function> | unreported:<outil>
     # spend_blocks (lectures manquées de la liste des blocages de dépense) →
-    # relecture_illisible | jamais_lue ; journal (lignes du journal d'appels et
-    # règlements qui n'ont pas pu s'écrire) → l'outil | settlement:<outil> ; cancelled
-    # (appels annulés en vol sous une clé partagée, `cle` = l'org) → le connecteur
+    # relecture_illisible | jamais_lue
     classe: str
     cle: str                      # empreinte (sha256 tronqué) ; `*` = clés au-delà de la borne
     rang: int                     # 1 = la clé la plus refusée du (jour, env, limiteur)

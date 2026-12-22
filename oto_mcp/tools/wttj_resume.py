@@ -10,7 +10,7 @@ therefore adds `resume_link`, an oto address that does not expire with it:
 - **Token**: the signed upload token (`upload_tokens.sign/verify`, HMAC) under a
   DISTINCT `typ` (`wttj_resume`) — it opens no other route, no other token opens
   this one. It seals `sub`, `org`, the team (`group`) under which the key was
-  resolved, and the `candidate_reference`. Lives `TTL_S` (7 days) and is NOT
+  resolved, and the `candidate_reference`. Lives `TTL_S` (30 days) and is NOT
   single use: the link opens again. Signed, NOT encrypted — whoever holds the link
   reads those four values; none of them is a secret (an opaque reference and
   internal ids), and none opens anything without the replay below.
@@ -34,10 +34,9 @@ from .. import config, upload_tokens
 TYP = "wttj_resume"
 KIND = "wttj_resume"
 CONNECTOR = "wttj"
-#: 7 days: long enough for a link pasted in a ticket or an email to still open within the
-#: week; the same bound as the other file links (`liens_fichiers.DUREE_MAX_S`). The
-#: account's rights are replayed at each click anyway.
-TTL_S = 7 * 24 * 3600
+#: 30 days: long enough for a link pasted in a ticket or an email to still open when
+#: someone gets to it; bounded, since the account's rights are replayed anyway.
+TTL_S = 30 * 24 * 3600
 
 #: The stable name of an opening in the call journal.
 JOURNAL_TOOL = "wttj_resume_link"

@@ -30,7 +30,7 @@ from __future__ import annotations
 from typing import Optional
 
 from . import _hors_boucle
-from ._conn import _borner_la_transaction, _connect, _get_pool
+from ._conn import _connect, _get_pool
 
 # ── l'ajout seul, tenu par la base ────────────────────────────────────────────
 #
@@ -344,7 +344,6 @@ def ecrire(lignes: list[dict]) -> int:
     _hors_boucle.verifier()
     with _get_pool().connection() as conn:
         with conn.transaction():
-            _borner_la_transaction(conn)
             # La borne d'abord : elle couvre aussi l'attente du verrou consultatif.
             conn.execute(f"SET LOCAL statement_timeout = {_DELAI_ECRITURE_MS}")
             annoncer_ecriture(conn)
@@ -390,7 +389,6 @@ def page(org_id: int, *, apres: Optional[tuple[str, int]], limite: int,
     _hors_boucle.verifier()
     with _get_pool().connection() as conn:
         with conn.transaction():
-            _borner_la_transaction(conn)
             conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             borne = horizon(conn)
             return conn.execute(

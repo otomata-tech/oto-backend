@@ -31,17 +31,3 @@ DESCRIPTION = (
     "unsubscribes, signals including the companies visiting your website, "
     "settings) in a separate module."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "lemlist_act": "message subject cc",
-    "lemlist_add_lead_variables": "variables",
-    "lemlist_campaign": "email",
-    "lemlist_create_lead": (
-        "email first_name last_name phone linkedin_url icebreaker custom_variables"),
-    "lemlist_inbox": "content subject cc attachments source_metadata draft",
-    "lemlist_lead": "email fields variables audio",
-    "lemlist_sequence": "step",
-    "lemlist_task": "title message images videos",
-}

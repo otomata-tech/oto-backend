@@ -45,7 +45,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
-from .. import access, providers, db, inscriptions, openapi, org_store, version as oto_version
+from .. import access, providers, db, openapi, org_store, version as oto_version
 from ..capabilities._types import ContratDeRoute
 from ..connectors import activation as connector_activation
 from ..connectors import cardinality as connector_cardinality
@@ -86,11 +86,7 @@ async def version(request: Request) -> JSONResponse:
     ⚠️ Ce que ce processus EXÉCUTE, pas ce que le dernier workflow a déployé — la
     différence, et pourquoi elle mord, sont dans `oto_mcp/version.py`.
     """
-    corps = oto_version.instantane()
-    if inscriptions.sur_invitation():
-        # La page de connexion le lit pour ne pas annoncer un accès libre.
-        corps = {**corps, "signups": "invite_only"}
-    return _json(request, corps)
+    return _json(request, oto_version.instantane())
 
 
 version.contrat = ContratDeRoute(

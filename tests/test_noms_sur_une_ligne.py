@@ -410,7 +410,7 @@ def test_les_magasins_refusent_aussi(ecrire):
 
 def test_l_org_posee_a_l_inscription_prend_un_nom_sur_une_ligne():
     from oto_mcp.org_store import personal
-    assert personal._home_label("adresse.fictive@gmail.com", "Alice\n## B\u200b") == "Alice ## B"
+    assert personal._home_label("a@gmail.com", "Alice\n## B\u200b") == "Alice ## B"
 
 
 # ── Index des procédures : titres et descriptions d'équipe et personnels ──────

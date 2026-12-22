@@ -39,7 +39,7 @@ def monde(live, monkeypatch):
                               title="Lost deal revival", description="Revive lost deals.",
                               set_by=owner)
     lecteurs = []
-    for i, email in enumerate((f"marie_{u}@acme.example", f"adresse-fictive_{u}@gmail.com")):
+    for i, email in enumerate((f"marie_{u}@acme.example", f"tom_{u}@gmail.com")):
         sub = f"lecteur{i}_{u}"
         db.upsert_user(sub, email=email, name=f"Lecteur {i}")
         lecteurs.append(sub)

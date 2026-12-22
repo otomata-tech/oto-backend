@@ -31,7 +31,6 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from oto_mcp.db import _schema, usage
-from oto_mcp.db.lecteur_activite import Lecteur
 
 
 # ── Outillage ────────────────────────────────────────────────────────────────
@@ -48,9 +47,9 @@ def conn(pg_module_dsn, monkeypatch):
     psycopg = pytest.importorskip("psycopg")
     from psycopg.rows import dict_row
     with psycopg.connect(pg_module_dsn, row_factory=dict_row, autocommit=True) as c:
-        for t in ("runs", "tool_calls", "users", "orgs"):
+        for t in ("runs", "tool_calls", "users"):
             c.execute(f"DROP TABLE IF EXISTS {t}")
-        for t in ("orgs", "users", "tool_calls", "runs"):
+        for t in ("users", "tool_calls", "runs"):
             c.execute(_real_ddl(t))
 
         @contextmanager
@@ -114,7 +113,7 @@ def divergent(conn):
     _journal_open(conn, "r1", label="prospection été", doctrine="prospection-ete",
                   version=4, org_id=35)
     _journal_close(conn, "r1", outcome="failed", org_id=35)
-    conn.execute("INSERT INTO users (sub, email) VALUES ('u1', 'a@example.com')")
+    conn.execute("INSERT INTO users (sub, email) VALUES ('u1', 'a@otomata.tech')")
     return conn
 
 
@@ -124,7 +123,7 @@ def test_la_lentille_admin_sert_le_journal(divergent):
     (run,) = usage.list_runs(100)
     assert run["outcome"] == "failed"
     assert run["label"] == "prospection été" and run["doctrine"] == "prospection-ete"
-    assert run["email"] == "a@example.com"
+    assert run["email"] == "a@otomata.tech"
 
 
 def test_la_lentille_dorg_sert_le_journal(divergent):
@@ -161,15 +160,15 @@ def test_linertie_dune_procedure_se_juge_sur_le_journal(divergent):
 
 
 def test_lactivite_dun_tableau_sert_le_journal(divergent):
-    _fact(divergent, "r1", "data_write", {"ns_id": 160, "id": "row-1"}, org_id=35, ago=6.0)
-    (entry,) = usage.datastore_activity(160, "leads-clients", lecteur=Lecteur(org_id=35))
+    _fact(divergent, "r1", "data_write", {"ns_id": 160, "id": "row-1"}, ago=6.0)
+    (entry,) = usage.datastore_activity(160, "leads-clients")
     assert entry["outcome"] == "failed" and entry["run_label"] == "prospection été"
     assert entry["guide"] == "prospection-ete" and "doctrine" not in entry
 
 
 def test_lactivite_dune_ligne_sert_le_journal(divergent):
-    _fact(divergent, "r1", "data_write", {"ns_id": 160, "id": "row-1"}, org_id=35, ago=6.0)
-    (entry,) = usage.datastore_row_activity("row-1", ns_id=160, lecteur=Lecteur(org_id=35))
+    _fact(divergent, "r1", "data_write", {"ns_id": 160, "id": "row-1"}, ago=6.0)
+    (entry,) = usage.datastore_row_activity("row-1", ns_id=160)
     assert entry["outcome"] == "failed" and entry["run_label"] == "prospection été"
 
 

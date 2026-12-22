@@ -52,7 +52,7 @@ def table(live):
     ns = str(ns_id)
     st = _store()
     st.set_schema(ns, SCHEMA)
-    row = st.append_row(ns, {"siren": "000001677", "raison_sociale": "TEMOIN"})
+    row = st.append_row(ns, {"siren": "552032534", "raison_sociale": "TEMOIN"})
     return st, ns, ns_id, row["_id"]
 
 
@@ -104,7 +104,7 @@ def test_le_lot_refuse_la_colonne(table):
     """Le lot fusionne sur la clé métier : c'est le chemin `write_rows`."""
     st, ns, ns_id, _ = table
     with pytest.raises(ColonneNonDeclaree, match=f"`{HORS}`"):
-        st.write_rows(ns, [{"siren": "000001677", HORS: "x"}], key="siren")
+        st.write_rows(ns, [{"siren": "552032534", HORS: "x"}], key="siren")
     assert HORS not in _colonnes_du_tableau(ns_id)
 
 

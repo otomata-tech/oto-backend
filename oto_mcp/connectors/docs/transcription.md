@@ -2,7 +2,7 @@
 
 create an API key on the [Mistral console](https://console.mistral.ai/api-keys), then paste it into oto at the organization level.
 - **before a customer's first recording**, disable the use of your data for training in the Mistral account settings: these are the voices of private individuals, often at home
-- by default each organization pays for its own audio minute, processed by Mistral AI, a company based in France; an org without its own key may be granted a platform instance (that instance's key, language and vocabulary), and its own instance always takes precedence
+- by default each organization pays for its own audio minute at Mistral (EU hosting); an org without its own key may be granted a platform instance (that instance's key, language and vocabulary), and its own instance always takes precedence
 
 ## setup — language and vocabulary
 

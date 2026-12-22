@@ -108,7 +108,7 @@ def seams(monkeypatch):
     monkeypatch.setattr(S.project_nodes, "lignes_pour_proprietaires", lambda o, createur=None: [])
     monkeypatch.setattr(S.db_shell, "direct_grants", lambda sub: etat["grants"])
     monkeypatch.setattr(S.db_shell, "nodes_by_public_id", lambda ids: etat["partages"])
-    monkeypatch.setattr(S.db_shell, "names_of", lambda subs: {"u1": "Jane", "u2": "Théo"})
+    monkeypatch.setattr(S.db_shell, "names_of", lambda subs: {"u1": "Alexis", "u2": "Théo"})
     monkeypatch.setattr(S, "_connecteurs", lambda sub, oid: [])
     monkeypatch.setattr(S, "_compteurs", lambda ctx: {"home": 2})
     return etat

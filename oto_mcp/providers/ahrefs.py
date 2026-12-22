@@ -30,9 +30,3 @@ DESCRIPTION = (
     "only — an Ahrefs seat is an expensive, named subscription, no "
     "platform key."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "ahrefs_act": "text_content auto_comment",
-}

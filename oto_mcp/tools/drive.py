@@ -46,12 +46,10 @@ from typing import Literal, Optional, Union
 
 from fastmcp import FastMCP
 from ..mcp_errors import McpError
-from ..path_ids import absent_if_blank
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import access, file_content, interrupted_write
+from .. import access, file_content
 from ..auth import google as google_oauth
-from ..fichier_borne import DRIVE_FICHIER_MAX, sous_plafond
 from .lecture import ACTE
 
 
@@ -378,10 +376,7 @@ def register(mcp: FastMCP) -> None:
         if op == "download":
             fid = _need(file_id, "file_id", op)
             try:
-                f = await asyncio.to_thread(
-                    sous_plafond,
-                    lambda: client.get_file_bytes(fid, max_bytes=DRIVE_FICHIER_MAX),
-                    sinon="Open it in Google Drive.")
+                f = await asyncio.to_thread(client.get_file_bytes, fid)
             except Exception as e:
                 raise _bad(str(e))
             data, filename, mime = f["data"], f["filename"], f["mimeType"]
@@ -432,14 +427,14 @@ def register(mcp: FastMCP) -> None:
             try:
                 return await asyncio.to_thread(
                     client.upload_bytes, rf.data, name or rf.filename, rf.mime,
-                    absent_if_blank(parent_folder_id), convert)
+                    parent_folder_id, convert)
             except DriveClientError as e:
                 raise _bad(str(e)) from None
 
         if op == "create_folder":
             return await asyncio.to_thread(client.create_folder,
                                            _need(name, "name", op),
-                                           absent_if_blank(parent_folder_id))
+                                           parent_folder_id)
 
         if op == "update":
             fid = _need(file_id, "file_id", op)
@@ -451,17 +446,8 @@ def register(mcp: FastMCP) -> None:
                 out["renamed"] = await asyncio.to_thread(client.rename_file, fid,
                                                          new_name)
             if move_to_folder:
-                try:
-                    out["moved"] = await asyncio.to_thread(client.move_file, fid,
-                                                           move_to_folder)
-                except Exception as e:  # noqa: BLE001 — named in the answer
-                    if not out:
-                        raise
-                    # The new name is written, the move is not: the answer says both.
-                    lu = interrupted_write.read(
-                        e, said=_google_refusal("the move", e).error.message)
-                    out["failed"] = [lu.failure(part="move")]
-                    out.update(lu.receipt())
+                out["moved"] = await asyncio.to_thread(client.move_file, fid,
+                                                       move_to_folder)
             return out
 
         if op == "delete":

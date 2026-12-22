@@ -210,7 +210,7 @@ _PAGE = {
         "submittedAt": "2026-08-31T10:00:00.000Z",
         "previewUrl": "https://tally.so/p/S1", "pdfUrl": "https://tally.so/pdf/S1",
         "responses": [
-            {"questionId": "Q1", "answer": "000001768", "formattedAnswer": "000001768"},
+            {"questionId": "Q1", "answer": "552100554", "formattedAnswer": "552100554"},
             {"questionId": "Q2", "answer": [{"url": "https://f/x.csv"}]},
         ],
     }],
@@ -225,11 +225,11 @@ def test_submissions_are_joined_to_their_questions():
     assert sub["pdf_url"] == "https://tally.so/pdf/S1"
     assert sub["respondent_id"] == "R1"
     titles = {a["title"]: a for a in sub["answers"]}
-    assert titles["SIREN"]["answer"] == "000001768"
+    assert titles["SIREN"]["answer"] == "552100554"
     # une question FILE_UPLOAD répond par l'URL du fichier : c'est par `answers`
     # qu'on atteint les pièces jointes, il n'y a pas d'endpoint de fichiers.
     assert titles["Export PayFit"]["answer"] == [{"url": "https://f/x.csv"}]
-    assert sub["answers_by_title"]["SIREN"] == "000001768"
+    assert sub["answers_by_title"]["SIREN"] == "552100554"
     assert out["counts"] == {"all": 1, "completed": 1, "partial": 0}
 
 
@@ -360,7 +360,7 @@ def test_single_submission_envelope_is_singular_not_plural():
         out = _fn(m, "tally_submission")(
             op="get", form_id="F", submission_id="S1")
     assert len(out["submissions"]) == 1
-    assert out["submissions"][0]["answers_by_title"]["SIREN"] == "000001768"
+    assert out["submissions"][0]["answers_by_title"]["SIREN"] == "552100554"
 
 
 # --- un 401 de Tally ne veut PAS dire « clé invalide » (vécu en live) -------------

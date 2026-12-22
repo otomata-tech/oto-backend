@@ -76,7 +76,7 @@ class _Resp:
 
 _NOTICE = {
     "id": "A1", "dateparution": "2026-10-09", "familleavis": "collective",
-    "typeavis": "annonce", "registre": ["000002154"], "commercant": "ACME",
+    "typeavis": "annonce", "registre": ["811038504"], "commercant": "ACME",
     "numerodepartement": "69",
     "jugement": json.dumps({"nature": "Jugement d'ouverture", "date": "2026-10-01",
                             "complementJugement": "Redressement judiciaire."}),
@@ -108,7 +108,7 @@ def test_search_par_defaut_compose_les_filtres(upstream):
         'AND dateparution>="2026-10-05"')
     assert out["source"].startswith("BODACC")
     line = out["notices"][0]
-    assert line["siren"] == "000002154" and line["resume"] == "Redressement judiciaire."
+    assert line["siren"] == "811038504" and line["resume"] == "Redressement judiciaire."
     assert out["next_offset"] is None
 
 

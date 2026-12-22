@@ -17,8 +17,6 @@ from oto.tools.common.errors import UpstreamHTTPError
 
 from oto_mcp.tools.fullenrich import _solde as _SOLDE_REEL
 
-ID = "2db5ea61-1752-42cf-8ea1-ab1da060cd0a"
-
 
 def _tool(name):
     from fastmcp import FastMCP
@@ -84,10 +82,10 @@ def test_un_solde_DECIMAL_laisse_soumettre(monkeypatch, solde):
     with patch("oto_mcp.access.resolve_api_key", return_value=("k", False)), \
          patch("oto_mcp.tools.fullenrich.session_org.note_call_trace"), \
          patch("oto.tools.fullenrich.client.FullenrichClient") as client_cls:
-        client_cls.return_value.submit.return_value = ID
+        client_cls.return_value.submit.return_value = "enr_789"
         out = _tool("fullenrich_enrich_linkedin").fn(contacts=_contacts(1))
     client_cls.return_value.submit.assert_called_once()
-    assert out["enrichment_id"] == ID
+    assert out["enrichment_id"] == "enr_789"
 
 
 @pytest.mark.parametrize("is_platform", [True, False])
@@ -145,7 +143,7 @@ def _result(fetched: dict, *, is_platform: bool = True, rang: tuple = (), **kw):
          patch("oto_mcp.tools.fullenrich.session_org.note_call_trace") as trace, \
          patch("oto.tools.fullenrich.client.FullenrichClient") as client_cls:
         client_cls.return_value.fetch.return_value = fetched
-        out = _tool("fullenrich_result").fn(enrichment_id=ID, **kw)
+        out = _tool("fullenrich_result").fn(enrichment_id="enr_789", **kw)
     return out, trace
 
 
@@ -181,10 +179,10 @@ def test_result_finished_counts_CONTACTS_per_kind_not_values():
     """Deux e-mails pro sur un contact comptent UNE fois ; un contact sans rien ne
     compte nulle part ; chaque sorte se compte à part."""
     profiles = [
-        _profile(work_emails=["a@x.fr", "a.b@x.fr"], phones=["+33639980001"]),
-        _profile(work_emails=["c@y.fr"], personal_emails=["fictif@example.org", "fictif2@example.org"]),
+        _profile(work_emails=["a@x.fr", "a.b@x.fr"], phones=["+33600000001"]),
+        _profile(work_emails=["c@y.fr"], personal_emails=["c@gmail.com", "c2@gmail.com"]),
         _profile(),
-        _profile(phones=["+33639980002", "+33639980003"]),
+        _profile(phones=["+33600000002", "+33600000003"]),
     ]
     _, trace = _result({"status": "FINISHED", "profiles": profiles, "cost_credits": 25})
     trace.assert_called_once_with(quantity=25, found_work_emails=2,
@@ -224,11 +222,11 @@ def test_the_found_counts_reach_the_journal_and_bill_only_on_the_target_row():
     noms = set(dbu.BILLABLE_FOUND_ARGS.values())
     assert noms <= set(server._TRACED_ARGS)
     assert noms <= set(meta._BILLING_TRACE_KEYS)
-    row = apply_call_trace({"args": {"enrichment_id": ID}},
+    row = apply_call_trace({"args": {"enrichment_id": "enr_789"}},
                            {"quantity": 25, "found_work_emails": 2,
                             "found_personal_emails": 1, "found_phones": 2},
                            server._TRACED_ARGS)
-    assert row["args"] == {"enrichment_id": ID, "found_work_emails": 2,
+    assert row["args"] == {"enrichment_id": "enr_789", "found_work_emails": 2,
                            "found_personal_emails": 1, "found_phones": 2}
     assert row["quantity"] == 25
 
@@ -247,7 +245,7 @@ def test_le_releve_ne_verifie_pas_le_quota_plateforme():
          patch("oto_mcp.tools.fullenrich.session_org.note_call_trace"), \
          patch("oto.tools.fullenrich.client.FullenrichClient") as client_cls:
         client_cls.return_value.fetch.return_value = _en_cours()
-        _tool("fullenrich_result").fn(enrichment_id=ID)
+        _tool("fullenrich_result").fn(enrichment_id="enr_789")
     resolve.assert_called_once_with("fullenrich", check_usage=False)
 
 
@@ -279,7 +277,7 @@ def test_un_statut_terminal_est_un_refus_nomme_pas_un_en_cours(status, code):
 @pytest.mark.parametrize("erreur, attendu", [
     # Toute réponse non 2xx que le client ne lit pas comme un statut.
     (UpstreamHTTPError(502, "bad gateway", service="fullenrich", method="GET",
-                       url=f"https://app.fullenrich.com/api/v2/contact/enrich/bulk/{ID}"),
+                       url="https://app.fullenrich.com/api/v2/contact/enrich/bulk/enr_789"),
      "502"),
     # Un 200 dont le corps dit `CREDITS_INSUFFICIENT` : le client lève un RuntimeError.
     (RuntimeError("FullEnrich: insufficient credits. Top up at app.fullenrich.com."),
@@ -293,7 +291,7 @@ def test_une_erreur_de_l_amont_est_nommee_pas_interne(erreur, attendu):
          patch("oto.tools.fullenrich.client.FullenrichClient") as client_cls:
         client_cls.return_value.fetch.side_effect = erreur
         with pytest.raises(McpError) as e:
-            _tool("fullenrich_result").fn(enrichment_id=ID)
+            _tool("fullenrich_result").fn(enrichment_id="enr_789")
     assert e.value.error.data["code"] == "fullenrich_upstream_error"
     assert attendu in e.value.error.message
 
@@ -398,7 +396,7 @@ def test_la_releve_finie_regle_par_nature_ce_qui_est_trouve(releves, monkeypatch
                _profile(personal_emails=["c@y"]), _profile()]
     monkeypatch.setenv("OTO_TENANT_PRIMAIRE_SLUG", "oto")
     _result({"status": "FINISHED", "profiles": profils, "cost_credits": 14}, rang=rang)
-    attendu = [("fullenrich.fetch", {"enrichment_id": ID},
+    attendu = [("fullenrich.fetch", {"enrichment_id": "enr_789"},
                 {"work_emails": 1, "personal_emails": 1, "phones": 1})]
     assert releves["regler"] == (attendu if refacturee else []), \
         "la plateforme et le tenant primaire ; jamais un tenant non primaire ni l'org"
@@ -406,7 +404,7 @@ def test_la_releve_finie_regle_par_nature_ce_qui_est_trouve(releves, monkeypatch
 
 def test_une_releve_sans_rien_trouve_regle_zero_par_nature(releves):
     _result({"status": "FINISHED", "profiles": [], "cost_credits": None})
-    assert releves["regler"] == [("fullenrich.fetch", {"enrichment_id": ID},
+    assert releves["regler"] == [("fullenrich.fetch", {"enrichment_id": "enr_789"},
                                   {"work_emails": 0, "personal_emails": 0, "phones": 0})]
 
 
@@ -416,7 +414,7 @@ def test_un_travail_annule_libere_sa_reservation_les_autres_attendent(releves):
     with pytest.raises(Exception):
         _result({"status": "NOT_FOUND", "profiles": None, "cost_credits": None})
     _result({"status": "IN_PROGRESS", "profiles": None, "cost_credits": None})
-    assert releves["liberer"] == [("fullenrich.fetch", {"enrichment_id": ID})]
+    assert releves["liberer"] == [("fullenrich.fetch", {"enrichment_id": "enr_789"})]
     assert releves["regler"] == []
 
 

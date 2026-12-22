@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from ... import db, runner_models
+from ... import db
 from .._authz import ORG_ADMIN_OF, ORG_MEMBER_OF
 from .._types import AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding
 from ..registry import CAPABILITIES
@@ -62,16 +62,14 @@ CAPABILITIES += [
         key="org.model_regions.get", handler=_get, Input=GetRegionsInput,
         authz=ORG_MEMBER_OF("org_id"), Output=RegionsDeModeles, errors=_ERREURS,
         description=("Read where the org lets its agents' models run: `allow_cn` = whether "
-                     "models with `runner.models[].hosting.region` = cn may be used. "
-                     f"Default true. {runner_models.FILTRE_CN} {runner_models.OU_LIRE_LE_LIEU}"),
+                     "models with any host in China (`runner.models[].hosting.region` = cn) "
+                     "may be used. Default true."),
         rest=RestBinding("GET", _PATH, _ID),
     ),
     Capability(
         key="org.model_regions.set", handler=_set, Input=SetRegionsInput,
         authz=ORG_ADMIN_OF("org_id"), Output=RegionsDeModeles, errors=_ERREURS,
-        description=("Allow or turn off, for this org, models with "
-                     f"`hosting.region` = cn. {runner_models.FILTRE_CN} "
-                     f"{runner_models.OU_LIRE_LE_LIEU} Off: they "
+        description=("Allow or turn off, for this org, models that run in China. Off: they "
                      "are no longer offered (`allowed: false`), an agent cannot be set on "
                      "one (`model_region_blocked`), and a job already queued on one is "
                      "stopped at the claim with the reason written. Org admin."),

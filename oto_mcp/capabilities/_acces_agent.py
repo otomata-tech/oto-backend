@@ -7,8 +7,8 @@ Désormais un agent est à son propriétaire ; il le PARTAGE nommément :
 - `owner`  — celui au nom de qui l'agent tourne (`runner_triggers.sub`) ;
 - `admin`  — un admin de l'org de l'agent : tout, comme le propriétaire ;
 - `editor` — un partage `write` (personne ou équipe de l'org, ou l'org entière) : le modifie,
-  l'allume, l'éteint, le lance (`lancable`), vide sa file. Il ne le supprime pas, ne
-  change pas sa porte de webhook et ne le partage pas : ce sont des gestes de propriétaire ;
+  l'allume, l'éteint, vide sa file. Il ne le supprime pas, ne change pas sa porte de
+  webhook et ne le partage pas : ce sont des gestes de propriétaire ;
 - `viewer` — un partage `read` : le lit, sans les corps de livraison (des données
   de tiers reçues par le webhook).
 
@@ -20,9 +20,8 @@ quelqu'un du dehors lui ouvrirait les deux. D'où ses propres verbes (`share`,
 partager hors de l'org et à une adresse sans compte.
 
 ⚠️ **Le partage ne change pas l'identité d'exécution** : l'agent tourne toujours
-sous son propriétaire, quel que soit celui qui l'a modifié — ou lancé à la main
-(`lancable`, 22/12/2026). Partager en écriture, c'est confier son identité — le front le
-dit au moment de partager.
+sous son propriétaire, quel que soit celui qui l'a modifié. Partager en écriture,
+c'est confier son identité — le front le dit au moment de partager.
 
 ⚠️ **Un agent posé sur l'ABONNEMENT personnel de son propriétaire** ne se modifie que
 par lui (`_abonnement.peut_agir_pour`), et par ceux à qui IL prête son forfait pour cet
@@ -52,10 +51,8 @@ collectif (`collectif` dans `exiger_le_droit_de_modifier`). Le mode non réglé,
 ne fait que COMPLÉTER, garde la règle du prêt. Quitter le pool éteint et liste les
 agents qu'un autre que leur propriétaire a changés en dernier
 (`db.eteindre_les_retouches_d_autrui`).
-⚠️ **`give`** rend l'agent ÉTEINT (22/12/2026) : il agira avec les comptes du destinataire,
-c'est à lui de l'allumer (`db.reprendre_trigger(eteindre=True)`). Il ne prête
-JAMAIS le forfait du destinataire ni ne partage l'agent à l'org : il le partage et le
-prête lui-même (`op=share`, `op=lend`). `keep_previous_owner` (défaut true) garde l'ancien
+⚠️ **`give`** ne prête JAMAIS le forfait du destinataire ni ne partage l'agent à l'org :
+il le partage et le prête lui-même (`op=share`, `op=lend`). `keep_previous_owner` (défaut true) garde l'ancien
 propriétaire en éditeur nommé, partage MARQUÉ (`db.MARQUE_GARDE_AU_DON`) : il ne prête
 rien, et n'ouvre l'écriture qu'en pool exclusif. Un geste de personne (`give_human_only`).
 ⚠️ Le prêt ne change PAS l'identité d'exécution : l'agent tourne toujours sous son
@@ -66,7 +63,7 @@ from __future__ import annotations
 
 from typing import Callable, Literal, Optional
 
-from .. import db, group_store, ownership, roles, runner_hook, runner_models
+from .. import db, group_store, ownership, roles, runner_models
 from ._types import AuthzDenied, ResolvedCtx
 
 KIND = "runner_trigger"
@@ -105,13 +102,12 @@ def _proprietaire(rid: str) -> Optional[tuple[str, str]]:
 
 def _reparenter(rid: str, new_owner_type: str, new_owner_id: str) -> None:
     """Un agent appartient à une PERSONNE (c'est elle qu'il incarne) : il ne passe
-    ni à une équipe ni à une org. Il change de main ÉTEINT, comme par `op=give`."""
+    ni à une équipe ni à une org."""
     if new_owner_type != "user":
         raise ValueError("un agent appartient à une personne de son org, jamais à "
                          "une équipe ou à une org : il tourne sous son identité.")
     t = db.trigger_sans_org(int(rid))
-    if t is None or db.reprendre_trigger(int(rid), int(t["org_id"]), new_owner_id,
-                                         eteindre=True) is None:
+    if t is None or db.reprendre_trigger(int(rid), int(t["org_id"]), new_owner_id) is None:
         raise ValueError(f"agent #{rid} introuvable")
 
 
@@ -208,37 +204,15 @@ def forfait_ferme(sub: str, agent: dict, pretes: Optional[set[int]] = None) -> b
     return int(agent["id"]) not in pretes
 
 
-def lancable(agent: dict, acces: Optional[str], *, enchaine: bool = False) -> bool:
-    """Qui tient `acces` sur `agent` peut-il le LANCER à la main (`run_now`, `rerun`) ?
-    Tout niveau qui le modifie (`ECRIRE`) : son propriétaire, les admins de l'org, et ceux
-    avec qui il est partagé en écriture, quel que soit celui qui a posé le partage (le
-    propriétaire, un admin, la révision 0035, l'ancien réglage d'org, le don).
-
-    L'agent qui répond dans le Slack de l'org ne se lance que par son propriétaire : il
-    tourne d'ordinaire sous chaque membre qui lui écrit.
-
-    Un agent DONNÉ que son nouveau propriétaire n'a pas encore allumé (`awaiting_owner`) ne
-    se lance que par lui : le run agirait avec ses comptes avant qu'il l'ait voulu. Pas un
-    maillon de chaîne (`enchaine`), qui part sous l'identité du run appelant.
-
-    Le SEUL endroit qui décide : le geste le lit (`runner_triggers._porteur_du_run`),
-    `can_run` en est la projection (`avec_acces`)."""
-    if agent.get("hook_auth") == runner_hook.SLACK or (
-            agent.get("awaiting_owner") and not enchaine):
-        return acces == "owner"
-    return acces in ECRIRE
-
-
 def avec_acces(t: dict, acces: Optional[str], *, ferme: bool = False) -> dict:
     """Le déclencheur servi, augmenté de ce que l'APPELANT peut en faire — le front
     grise ses boutons sur ces champs plutôt que de re-déduire la règle.
 
-    `ferme` (`forfait_ferme`) : `can_edit` et `can_run` disent alors non, même à un
-    éditeur ou à un admin — la retouche ou le lancement serait refusé
-    (`subscription_personal_only`). L'éteindre reste ouvert à tout niveau qui écrit, et
-    `my_access` le dit."""
+    `ferme` (`forfait_ferme`) : `can_edit` dit alors non, même à un éditeur ou à un
+    admin — la retouche serait refusée (`subscription_personal_only`). L'éteindre
+    reste ouvert à tout niveau qui écrit, et `my_access` le dit."""
     return {**t, "my_access": acces, "can_edit": acces in ECRIRE and not ferme,
-            "can_run": lancable(t, acces) and not ferme, "can_share": acces in GOUVERNER}
+            "can_share": acces in GOUVERNER}
 
 
 def avec_visibilites(org_id: int, agents: list[dict]) -> list[dict]:
@@ -247,16 +221,6 @@ def avec_visibilites(org_id: int, agents: list[dict]) -> list[dict]:
     l'affiche sur chaque ligne (« Privé » / « Toute l'org »), comme les tableaux."""
     vis = db.visibilites_d_agents([int(t["id"]) for t in agents], org_id)
     return [{**t, "visibility": vis[int(t["id"])]} for t in agents]
-
-
-def avec_allumage(t: dict) -> dict:
-    """`can_enable` : l'appelant peut-il ALLUMER cet agent maintenant ? Qui peut le
-    modifier — sauf un agent donné que son propriétaire n'a pas encore allumé
-    (`awaiting_owner`), que lui seul allume. Lu sur un agent déjà servi (`avec_acces`)."""
-    if "my_access" not in t:
-        return t
-    return {**t, "can_enable": bool(t["can_edit"] and (
-        t["my_access"] == "owner" or not t.get("awaiting_owner")))}
 
 
 def _inconnu() -> AuthzDenied:
@@ -360,26 +324,6 @@ def principal(ctx: ResolvedCtx, *, everyone: bool, sub: Optional[str],
 #: rien de ce qu'il exécute — ni la consigne, ni les outils, ni le corps reçu par un
 #: webhook (une donnée de tiers).
 _CHARGE_LISIBLE = ("trigger_id", "procedure", "label", "model", "model_family")
-#: Ce qu'un travail dit de son DÉROULÉ et qui peut citer des données : le reçu, l'erreur.
-_RENDU = ("result", "last_error", "attempt_errors", "run_note")
-
-
-def _masquer_recettes_d_app(ctx: ResolvedCtx, jobs: list[dict]) -> list[dict]:
-    """Un travail lancé par le bouton d'une app (`start_recipe` : `app_recipe` dans la
-    charge, aucun agent) porte les paramètres et le reçu de SON lecteur : à lui et aux
-    admins de l'org seuls, comme les travaux d'un agent supprimé. Pour les autres, la
-    ligne reste, sans ce qu'elle exécute ni ce qu'elle a rendu."""
-    def d_un_autre(j: dict) -> bool:
-        p = j.get("payload")
-        return isinstance(p, dict) and bool(p.get("app_recipe")) and j.get("sub") != ctx.sub
-
-    if not any(d_un_autre(j) for j in jobs) or roles.is_org_admin(ctx.sub, ctx.org_id):
-        return jobs
-    return [j if not d_un_autre(j) else
-            {**j, **{k: None for k in _RENDU if k in j},
-             "payload": {**{k: j["payload"][k] for k in _CHARGE_LISIBLE if k in j["payload"]},
-                         "payload_redacted": True}}
-            for j in jobs]
 
 
 def masquer_charges(ctx: ResolvedCtx, jobs: list[dict]) -> list[dict]:
@@ -388,9 +332,7 @@ def masquer_charges(ctx: ResolvedCtx, jobs: list[dict]) -> list[dict]:
     enfilé par un agent que l'appelant ne peut pas modifier est réduite à
     `_CHARGE_LISIBLE` — la ligne reste (le compte de la file ne ment pas), son
     contenu non. Un travail sans agent (lancé à la main) n'est pas touché : il
-    porte l'identité de qui l'a lancé, et sa lecture a ses propres règles — celui d'une
-    recette d'app : `_masquer_recettes_d_app`."""
-    jobs = _masquer_recettes_d_app(ctx, jobs)
+    porte l'identité de qui l'a lancé, et sa lecture a ses propres règles."""
     ids = {int(p["trigger_id"]) for j in jobs
            if isinstance(p := j.get("payload"), dict)
            and str(p.get("trigger_id") or "").isdigit()}

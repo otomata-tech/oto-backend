@@ -24,8 +24,7 @@ from pydantic import BaseModel, Field
 from .. import credentials_store, db, providers, tenancy, tenant_vault
 from ._authz import PLATFORM_ADMIN, SERVICE_OU, SUPER_ADMIN, TENANT_ADMIN_OF
 from ..auth.service_identity import COMMERCE
-from ..connectors import adresse_de_carte
-from ._refus_de_pose import REFUS_DE_POSE, refus_de_pose
+from ._refus_de_pose import REFUS_DE_VERIFICATION, refus_de_pose
 from ._session_exigee import exiger_session
 from ._types import AuthzDenied, Capability, ResolvedCtx, RestBinding
 from .registry import CAPABILITIES
@@ -70,8 +69,6 @@ class TenantKeySet(BaseModel):
     ok: bool
     slug: str
     provider: str
-    # Une partie de la saisie enregistrée ne servira pas (jamais un refus). Absent = rien.
-    notice: Optional[str] = None
 
 
 class TenantKeyCleared(BaseModel):
@@ -131,9 +128,7 @@ def _set_key(ctx: ResolvedCtx, inp: TenantKeySetInput) -> dict:
                                        account=account)
     except tenant_vault.PrimaryTenantKeyRefused as e:
         raise AuthzDenied(400, "primary_tenant_key", str(e))
-    return {"ok": True, "slug": slug, "provider": inp.provider,
-            **adresse_de_carte.avis_de_pose(
-                inp.provider, credentials_store.unpack_secret(inp.provider, secret))}
+    return {"ok": True, "slug": slug, "provider": inp.provider}
 
 
 def _clear_key(ctx: ResolvedCtx, inp: TenantKeyClearInput) -> dict:
@@ -161,7 +156,7 @@ CAPABILITIES += [
                      "connectors only; serves every org of the tenant that has no "
                      "closer key). Single-key connectors: `api_key`; multi-field: "
                      "`fields`; remote bridges: `base_url`."),
-        errors=REFUS_DE_POSE,
+        errors=REFUS_DE_VERIFICATION,
         # Poser ou retirer une clé : session seule (`_session_exigee`).
         rest=RestBinding("PUT", "/api/admin/tenants/{slug}/keys/{provider}",
                          allow_api_token=False),

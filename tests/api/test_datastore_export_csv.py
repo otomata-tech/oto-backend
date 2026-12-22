@@ -184,7 +184,7 @@ def test_aucune_cellule_texte_ne_s_ouvre_en_formule(monkeypatch):
     schema = {"fields": [{"key": "nom", "label": "=Nom"}, {"key": "tel"}, {"key": "solde"},
                          {"key": "note"}, {"key": "tags"}]}
     store = _Store(schema, [
-        {"rows": [{"_id": "r1", "nom": '=HYPERLINK("x";"y")', "tel": "+33199006789",
+        {"rows": [{"_id": "r1", "nom": '=HYPERLINK("x";"y")', "tel": "+33123456789",
                    "solde": -5, "note": "client fidèle", "tags": ["@a", "b"],
                    "_created_at": "2026-09-01 10:00:00", "_updated_at": "2026-09-01 10:00:00"}],
          "next_cursor": None},
@@ -194,5 +194,5 @@ def test_aucune_cellule_texte_ne_s_ouvre_en_formule(monkeypatch):
     lignes = _rows(client.get("/api/datastores/174/rows/export.csv").text)
 
     assert lignes[0][:5] == ["'=Nom", "tel", "solde", "note", "tags"]
-    assert lignes[1][:5] == ["'=HYPERLINK(\"x\";\"y\")", "'+33199006789", "-5",
+    assert lignes[1][:5] == ["'=HYPERLINK(\"x\";\"y\")", "'+33123456789", "-5",
                              "client fidèle", "'@a; b"]

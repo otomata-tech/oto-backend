@@ -23,7 +23,6 @@ import pytest
 
 from oto_mcp import access, providers, session_org
 from oto_mcp.access import reglement
-from oto_mcp.bornes_processus import DelaiOutilDepasse
 from oto_mcp.tool_visibility import namespace_of
 
 RACINE = pathlib.Path(access.__file__).parent.parent
@@ -193,29 +192,6 @@ def test_un_outil_declare_sans_debit_se_tait(debits, caplog):
     assert debits["plateforme"] == [] and not caplog.records
 
 
-@pytest.mark.parametrize("coupure", [asyncio.CancelledError(), DelaiOutilDepasse(120)],
-                         ids=["annulé", "délai"])
-@pytest.mark.parametrize("outil,releve,debit", [
-    ("serper_search", {"platform_carrier": "serper", "units": 3}, [("u", "serper", 3)]),
-    ("serper_search", {"platform_carrier": "serper"}, [("u", "serper", 1)]),
-    ("serper_search", {"platform_carrier": "serper", "units": 0}, []),
-    ("tavily_search", {"platform_carrier": "tavily"}, []),        # déclaré sans débit
-    ("serper_search", {"units": 3}, []),                          # clé pas résolue
-])
-def test_un_appel_coupe_debite_des_que_la_cle_est_resolue(debits, coupure, outil, releve,
-                                                          debit):
-    access.regler_echec("u", outil, releve, coupure)
-    assert debits["plateforme"] == debit
-
-
-def test_un_appel_coupe_debite_ses_aretes_de_tenant_et_un_echec_non(debits):
-    releve = {"tenant_grant_ids": [7, 7]}
-    access.regler_echec("u", "serper_search", releve, RuntimeError("refus"))
-    assert debits["tenant"] == []
-    access.regler_echec("u", "serper_search", releve, asyncio.CancelledError())
-    assert debits["tenant"] == [[7, 7]]
-
-
 def test_les_aretes_de_tenant_se_debitent_au_reglement(debits):
     access.regler_appel(None, "serper_search", {"tenant_grant_ids": [7, 7]})
     assert debits["tenant"] == [[7, 7]]
@@ -228,25 +204,6 @@ def test_un_debit_en_panne_ne_defait_pas_l_appel(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="oto_mcp.access.reglement"):
         access.regler_appel("u", "serper_search", {"platform_carrier": "serper", "units": 2})
     assert "règlement ÉCHOUÉ" in caplog.text and "serper_search" in caplog.text
-    assert _reglements_perdus() == {"settlement:serper_search": 1}
-
-
-@pytest.mark.parametrize("regler", [
-    lambda r: access.regler_appel("u", "serper_search", r),
-    lambda r: access.regler_echec("u", "serper_search", r, RuntimeError("refus"))],
-    ids=["réussi", "échoué"])
-def test_un_budget_en_panne_ne_defait_pas_l_appel_et_se_compte(monkeypatch, regler):
-    def _panne(*a):
-        raise RuntimeError("base indisponible")
-    monkeypatch.setattr(reglement.credits, "solder_reussite", _panne)
-    monkeypatch.setattr(reglement.credits, "solder_echec", _panne)
-    regler({"budget_call": {"uid": "x"}, "units": 0})
-    assert _reglements_perdus() == {"settlement:serper_search": 1}
-
-
-def _reglements_perdus() -> dict:
-    from oto_mcp import limite_refus_top as top
-    return {classe: n for (classe, _), (n, *_) in top.PALMARES_JOURNAL.compteurs.items()}
 
 
 def test_le_budget_tenant_se_note_au_releve_et_se_debite_au_reglement(monkeypatch):
@@ -313,70 +270,3 @@ def test_la_cible_d_oto_call_garde_les_cles_du_reglement():
     assert "k not in access.CLES_REGLEMENT" in src
     assert set(reglement.CLES_REGLEMENT) == {"units", "platform_carrier", "tenant_grant_ids",
                                              "credits_appel"}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("issue", [None, RuntimeError("refus")], ids=["réussi", "échoué"])
-async def test_une_annulation_pendant_le_reglement_n_en_fait_pas_un_second(monkeypatch, issue):
-    """Le règlement est parti : l'annulation repart, lui va à son terme, une fois."""
-    import threading
-
-    from oto_mcp import fin_d_appel
-    from oto_mcp.middleware import call_context as mwmod
-    monkeypatch.setattr(mwmod, "current_user_sub_from_token", lambda: "u")
-    regles, parti, lacher = [], threading.Event(), threading.Event()
-
-    def _regler(sub, outil, releve, *exc):
-        parti.set()
-        assert lacher.wait(5)
-        regles.append(outil)
-
-    monkeypatch.setattr(access, "regler_appel", _regler)
-    monkeypatch.setattr(access, "regler_echec", _regler)
-
-    async def _outil(ctx):
-        if issue:
-            raise issue
-        return "ok"
-
-    tache = asyncio.create_task(mwmod.CallContextMiddleware().on_call_tool(
-        _Ctx(_Msg("serper_search", {"q": "x"})), _outil))
-    while not parti.is_set():
-        await asyncio.sleep(0.01)
-    tache.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await tache
-    assert regles == [], "l'annulation n'attend pas le règlement"
-    lacher.set()
-    await fin_d_appel.vider()
-    assert regles == ["serper_search"]
-
-
-@pytest.mark.asyncio
-async def test_un_outil_annule_rend_la_main_sans_attendre_son_reglement(monkeypatch):
-    import threading
-
-    from oto_mcp import fin_d_appel
-    from oto_mcp.middleware import call_context as mwmod
-    monkeypatch.setattr(mwmod, "current_user_sub_from_token", lambda: "u")
-    regles, en_vol, lacher = [], asyncio.Event(), threading.Event()
-
-    def _regler(sub, outil, releve, exc):
-        assert lacher.wait(5)
-        regles.append((outil, type(exc)))
-
-    monkeypatch.setattr(access, "regler_echec", _regler)
-
-    async def _outil(ctx):
-        en_vol.set()
-        await asyncio.sleep(30)
-
-    tache = asyncio.create_task(mwmod.CallContextMiddleware().on_call_tool(
-        _Ctx(_Msg("serper_search", {"q": "x"})), _outil))
-    await en_vol.wait()
-    tache.cancel()
-    await asyncio.wait([tache], timeout=1)
-    assert tache.cancelled() and regles == []
-    lacher.set()
-    await fin_d_appel.vider()
-    assert regles == [("serper_search", asyncio.CancelledError)]

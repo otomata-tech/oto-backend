@@ -16,13 +16,13 @@ from oto_mcp.tools import browser
 
 def test_site_is_the_normalized_host():
     # `www.` retiré : deux formes d'un même site = un seul login à maintenir.
-    assert browser._site_of("https://www.exemple-ticket.test/a/b?x=1") == "exemple-ticket.test"
-    assert browser._site_of("https://exemple-ticket.test/") == "exemple-ticket.test"
+    assert browser._site_of("https://www.le-ticket.fr/a/b?x=1") == "le-ticket.fr"
+    assert browser._site_of("https://le-ticket.fr/") == "le-ticket.fr"
     # casse + port normalisés
     assert browser._site_of("https://Intranet.ACME.io:8443/x") == "intranet.acme.io"
 
 
-@pytest.mark.parametrize("bad", ["", "exemple-ticket.test", "file:///etc/passwd", "ftp://x.fr/"])
+@pytest.mark.parametrize("bad", ["", "le-ticket.fr", "file:///etc/passwd", "ftp://x.fr/"])
 def test_non_absolute_http_url_is_refused(bad):
     with pytest.raises(McpError):
         browser._site_of(bad)
@@ -51,7 +51,7 @@ def test_missing_site_credential_points_to_connect(monkeypatch):
         raise McpError.__new__(McpError)  # forme indifférente : c'est le message qui compte
     monkeypatch.setattr(browser.access, "resolve_credential", _raise)
     with pytest.raises(McpError) as e:
-        browser._context_id("exemple-ticket.test")
+        browser._context_id("le-ticket.fr")
     assert "browser_connect_start" in str(e.value)
 
 

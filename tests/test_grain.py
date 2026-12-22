@@ -89,11 +89,8 @@ def test_grain_tools_all_have_descriptions(all_tools):
 
 
 def test_verify_probe_registered():
-    _, _, patcher = _fn_with_mock_client()
-    try:
-        assert connector_verify.supports("grain")
-    finally:
-        patcher.stop()
+    _fn_with_mock_client()
+    assert connector_verify.supports("grain")
 
 
 # --- jointure tool ↔ client oto-core (garde version-skew) -------------------------

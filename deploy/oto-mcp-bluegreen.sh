@@ -390,60 +390,6 @@ bg_garde_python() {
   return 1
 }
 
-# --- le texte d'une unité, compléments compris. Celle qui n'est pas encore posée (la
-# --- maintenance d'un rôle qui naît) n'a que ses compléments.
-bg_unite() {
-  systemctl cat "$1" 2>/dev/null || cat "/etc/systemd/system/$1.d/"*.conf 2>/dev/null || true
-}
-
-# --- `bg_trousseau_declare_ailleurs <unité> <fichier du lanceur>` : vrai, motif sur la
-# --- sortie d'erreur, si `OTO_MCP_TROUSSEAU` est nommé hors de la ligne
-# --- `OTO_SECRETS_OPTIONNELS=` de ce fichier, la seule que lisent les contrôles d'avant
-# --- montée : dans l'unité, ses compléments, ou un de ses fichiers d'environnement. Aucune
-# --- ligne trouvée n'est affichée, elle peut porter une valeur.
-bg_trousseau_declare_ailleurs() {
-  local unite=$1 lanceur=$2 ou="" f
-  # Lu en entier par awk : un `grep` qui s'arrête au premier trouvé ferait échouer le tube.
-  local nomme='/^[ \t]*[#;]/ { next } admis && /^OTO_SECRETS_OPTIONNELS=/ { next }
-               /OTO_MCP_TROUSSEAU/ { vu = 1 } END { exit !vu }'
-  ! bg_unite "$unite" | awk "$nomme" || ou="l'unité $unite ou un de ses compléments"
-  while IFS= read -r f; do
-    ! awk -v admis="$([ "$f" != "$lanceur" ] || echo 1)" "$nomme" "$f" || ou="${ou:+$ou, }$f"
-  done < <(systemctl show -p EnvironmentFiles --value "$unite" 2>/dev/null \
-             | while IFS= read -r f; do compgen -G "${f% (ignore_errors=*}"; done)
-  [ -n "$ou" ] || return 1
-  echo "Key Manager : REFUS — OTO_MCP_TROUSSEAU est déclaré ailleurs que dans OTO_SECRETS_OPTIONNELS de $lanceur : $ou. Le retirer de là : c'est un secret, il se déclare par son nom parmi les secrets facultatifs, et le lanceur le tire." >&2
-}
-
-# --- `bg_acces_key_manager <unité> <fichier>` : pour un rôle qui déclare un trousseau
-# --- (`OTO_MCP_TROUSSEAU`), l'unité qu'on va démarrer reçoit-elle la clé d'API de Key
-# --- Manager ? Sans elle, la couleur neuve refuse de démarrer : à savoir AVANT de migrer la
-# --- base. Le fichier : 0600, la clé seule sur une seule ligne (même règle que
-# --- `oto_mcp/crypto.py`), jamais affiché. La ligne : lue par `systemctl cat`, compléments
-# --- compris (`systemctl show` ne sait pas l'imprimer) ; la dernière déclaration l'emporte.
-bg_acces_key_manager() {
-  local unite=$1 fichier=$2 ligne="LoadCredential=scw-kms:$2" complement="$1.d"
-  [[ $unite != *@* ]] || complement="${unite%%@*}@.service.d"
-  if [ "$(stat -c %a "$fichier" 2>/dev/null)" != 600 ] || [ "$(grep -c '' "$fichier" 2>/dev/null)" != 1 ] \
-     || ! LC_ALL=C grep -qxE '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}' "$fichier"; then
-    echo "Key Manager : REFUS — OTO_MCP_TROUSSEAU est déclaré, mais $fichier manque ou n'est pas valide : le poser en 0600 (root), la clé secrète seule, sur une seule ligne, sans espace" >&2
-    return 1
-  fi
-  if ! bg_unite "$unite" | awk -v ligne="$ligne" '
-      { sub(/^[ \t]*LoadCredential[ \t]*=[ \t]*/, "LoadCredential="); sub(/[ \t]+$/, "") }
-      /^LoadCredential=(scw-kms:.*)?$/ { posee = ($0 == ligne) }
-      END { exit !posee }'; then
-    echo "Key Manager : REFUS — OTO_MCP_TROUSSEAU est déclaré, mais l'unité $unite ne porte pas la ligne « $ligne ». Poser, en root, dans /etc/systemd/system/$complement/scw-kms.conf :" >&2
-    printf '  [Service]\n  %s\n' "$ligne" >&2
-    echo "  puis « systemctl daemon-reload », et relancer. Le service et la maintenance du rôle demandent chacun ce complément." >&2
-    return 1
-  fi
-  if [ "$(systemctl show -p NeedDaemonReload --value "$unite" 2>/dev/null)" = yes ]; then
-    echo "Key Manager : REFUS — l'unité $unite a changé sur le disque sans être rechargée : « systemctl daemon-reload », puis relancer" >&2
-    return 1
-  fi
-}
-
 # --- mode HISTORIQUE `BG_LANCEUR=propage` (retiré au lot 5b, #967) : le lanceur
 # --- (résolution des secrets Secret Manager) est PROPAGÉ depuis la couleur en
 # --- service, jamais réécrit depuis une copie externe : il s'éditait à la main sur

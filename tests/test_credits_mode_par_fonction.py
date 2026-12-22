@@ -282,7 +282,7 @@ def test_le_plancher_suit_le_mode_du_runner(monkeypatch):
     monkeypatch.setenv("OTO_CREDITS_MODE_FUNCTIONS", "copilot/anthropic.messages:*=enforce")
     monkeypatch.setenv("OTO_CREDITS_JOB_FLOOR", "500")
     monkeypatch.setattr(db_credits, "solde", lambda payer: 1 / 0)
-    assert tours.sous_le_plancher("jane-example", 42, "claude-sonnet-5") is None, \
+    assert tours.sous_le_plancher("alexis", 42, "claude-sonnet-5") is None, \
         "le copilot en enforce ne touche pas le plancher d'un travail du runner"
 
 
@@ -303,14 +303,14 @@ def solde(monkeypatch):
 
 def test_sans_plancher_rien_n_est_lu(monkeypatch, solde):
     monkeypatch.setenv("OTO_CREDITS_MODE", "enforce")
-    assert tours.sous_le_plancher("jane-example", 42, "claude-sonnet-5") is None
+    assert tours.sous_le_plancher("alexis", 42, "claude-sonnet-5") is None
     assert solde["lu"] == []
 
 
 def test_au_dessus_du_plancher_le_travail_part(monkeypatch, solde):
     monkeypatch.setenv("OTO_CREDITS_MODE", "enforce")
     monkeypatch.setenv("OTO_CREDITS_JOB_FLOOR", "500")
-    assert tours.sous_le_plancher("jane-example", 42, "claude-sonnet-5") is None
+    assert tours.sous_le_plancher("alexis", 42, "claude-sonnet-5") is None
     assert solde["lu"] == ["org:42"], "le payeur du travail : son org"
 
 
@@ -318,7 +318,7 @@ def test_les_reservations_ouvertes_ne_comptent_pas_au_disponible(monkeypatch, so
     monkeypatch.setenv("OTO_CREDITS_MODE", "enforce")
     monkeypatch.setenv("OTO_CREDITS_JOB_FLOOR", "500")
     solde["solde"] = {"balance": 1000, "holds_open": 600}
-    assert tours.sous_le_plancher("jane-example", 42, "claude-sonnet-5") == \
+    assert tours.sous_le_plancher("alexis", 42, "claude-sonnet-5") == \
         {"code": "insufficient_credits", "needed": 500, "available": 400}
 
 
@@ -326,7 +326,7 @@ def test_en_report_le_plancher_journalise_sans_refuser(monkeypatch, solde):
     monkeypatch.setenv("OTO_CREDITS_MODE", "report")
     monkeypatch.setenv("OTO_CREDITS_JOB_FLOOR", "500")
     solde["solde"] = {"balance": 0, "holds_open": 0}
-    assert tours.sous_le_plancher("jane-example", 42, "claude-sonnet-5") is None
+    assert tours.sous_le_plancher("alexis", 42, "claude-sonnet-5") is None
     assert solde["lu"] == ["org:42"]
 
 
@@ -335,14 +335,14 @@ def test_le_plancher_suit_le_mode_de_la_fonction_du_modele(monkeypatch, solde):
     monkeypatch.setenv("OTO_CREDITS_MODE_FUNCTIONS", "anthropic.messages:*=enforce")
     monkeypatch.setenv("OTO_CREDITS_JOB_FLOOR", "500")
     solde["solde"] = {"balance": 10, "holds_open": 0}
-    assert tours.sous_le_plancher("jane-example", 42, "claude-sonnet-5") == \
+    assert tours.sous_le_plancher("alexis", 42, "claude-sonnet-5") == \
         {"code": "insufficient_credits", "needed": 500, "available": 10}
 
 
 def test_en_off_le_plancher_ne_lit_rien(monkeypatch, solde):
     monkeypatch.setenv("OTO_CREDITS_MODE", "off")
     monkeypatch.setenv("OTO_CREDITS_JOB_FLOOR", "500")
-    assert tours.sous_le_plancher("jane-example", 42, "claude-sonnet-5") is None
+    assert tours.sous_le_plancher("alexis", 42, "claude-sonnet-5") is None
     assert solde["lu"] == []
 
 
@@ -350,8 +350,8 @@ def test_un_solde_illisible_est_un_refus_REJOUABLE_en_enforce_seulement(monkeypa
     monkeypatch.setattr(db_credits, "solde", lambda payer: 1 / 0)
     monkeypatch.setenv("OTO_CREDITS_JOB_FLOOR", "500")
     monkeypatch.setenv("OTO_CREDITS_MODE", "enforce")
-    assert tours.sous_le_plancher("jane-example", 42, "claude-sonnet-5") == \
+    assert tours.sous_le_plancher("alexis", 42, "claude-sonnet-5") == \
         {"code": "spend_ledger_unavailable", "needed": 500, "available": None}, \
         "illisible n'est pas insuffisant : rejouable"
     monkeypatch.setenv("OTO_CREDITS_MODE", "report")
-    assert tours.sous_le_plancher("jane-example", 42, "claude-sonnet-5") is None
+    assert tours.sous_le_plancher("alexis", 42, "claude-sonnet-5") is None

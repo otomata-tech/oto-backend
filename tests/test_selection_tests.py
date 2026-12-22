@@ -164,64 +164,6 @@ def test_au_dela_du_seuil_la_suite_est_complete(index):
     assert s.complete and "seuil_part" in s.raisons[0]
 
 
-# ── La PR en brouillon ─────────────────────────────────────────────────────────
-
-def _lancer(monkeypatch, tmp_path, modifies, *options):
-    sortie, resume = tmp_path / "sortie", tmp_path / "resume"
-    monkeypatch.setenv("GITHUB_OUTPUT", str(sortie))
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(resume))
-    monkeypatch.setattr(sel, "fichiers_modifies", lambda base, tete: modifies)
-    assert sel.main(["--base", "a", "--tete", "b", *options]) == 0
-    return sortie.read_text().removeprefix("cible=").strip().split(), resume.read_text()
-
-
-def test_un_brouillon_transverse_joue_le_socle_et_ce_qui_est_touche(monkeypatch, tmp_path, table):
-    modifies = ["oto_mcp/server.py", "oto_mcp/module_que_la_table_ignore.py", "oto_mcp/tools/wttj.py"]
-    cible, resume = _lancer(monkeypatch, tmp_path, modifies, "--brouillon")
-    assert set(table.socle) | {"tests/test_wttj_tools.py"} <= set(cible)
-    assert len(cible) < len(sel.fichiers_de_tests(_RACINE))
-    # Le résumé ne laisse pas croire que la PR est jugée.
-    assert "contrôle court" in resume and "oto_mcp/server.py" in resume
-
-
-def test_sans_l_option_le_meme_diff_joue_la_suite_complete(monkeypatch, tmp_path):
-    cible, resume = _lancer(monkeypatch, tmp_path, ["oto_mcp/server.py"])
-    assert cible == [] and "Suite complète" in resume
-
-
-def test_un_brouillon_sans_base_lisible_garde_la_suite_complete(monkeypatch, tmp_path):
-    cible, _ = _lancer(monkeypatch, tmp_path, "base inconnue", "--brouillon")
-    assert cible == []
-
-
-@pytest.mark.parametrize("evenement, brouillon, mode, nom", [
-    ("pull_request", True, "--brouillon", "Contrôle court (brouillon)"),
-    ("pull_request", False, "", "test"),
-    ("push", None, "", "test"),
-    ("workflow_dispatch", None, "", "test"),
-])
-def test_seul_un_brouillon_a_le_controle_court_et_il_ne_s_appelle_pas_test(evenement, brouillon, mode, nom):
-    """La protection de `main` lit `test` par nom et par commit : un vert de brouillon sous ce nom
-    laisserait fusionner la PR à l'instant où elle est marquée prête."""
-    yaml = pytest.importorskip("yaml")
-    wf = yaml.safe_load((_RACINE / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
-
-    def lire(expression):
-        texte = expression.strip().removeprefix("${{").removesuffix("}}").strip()
-        texte = texte.replace("github.event.pull_request.draft", repr(brouillon)).replace("github.event_name", repr(evenement))
-        return eval(texte.replace("&&", " and ").replace("||", " or "), {"__builtins__": {}})  # noqa: S307 - littéraux du dépôt
-
-    etape = next(s for s in wf["jobs"]["selection"]["steps"] if s.get("id") == "selection")
-    assert lire(etape["env"]["MODE"]) == mode
-    assert etape["run"].endswith('--tete "$TETE" $MODE')
-    assert lire(wf["jobs"]["test"]["name"]) == nom
-    assert wf["jobs"]["test"]["if"] == "always()"
-    declencheurs = wf.get("on", wf.get(True))
-    assert set(declencheurs["pull_request"]["types"]) == {"opened", "synchronize", "reopened", "ready_for_review"}
-    # Le code d'une PR externe n'approche aucun secret.
-    assert "pull_request_target" not in declencheurs
-
-
 # ── Le diff ────────────────────────────────────────────────────────────────────
 
 def test_une_base_nulle_joue_la_suite_complete():

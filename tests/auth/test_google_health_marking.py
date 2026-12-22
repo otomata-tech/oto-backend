@@ -73,10 +73,10 @@ def wiring(monkeypatch):
                             (et, eid, prov, email, patch["access_token"])))
     from oto_mcp.connectors import health as connector_health
     monkeypatch.setattr(connector_health, "mark_rejected",
-                        lambda et, eid, prov, acct, err, verdict=None, conn=None: calls["mark"].append(
+                        lambda et, eid, prov, acct, err: calls["mark"].append(
                             (et, eid, prov, acct, err)))
     monkeypatch.setattr(connector_health, "record_health",
-                        lambda prov, scope, ok, err, conn=None: calls["record"].append(
+                        lambda prov, scope, ok, err: calls["record"].append(
                             (prov, scope, ok, err)))
     return row, calls
 

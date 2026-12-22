@@ -15,11 +15,10 @@ from __future__ import annotations
 
 from fastmcp.server.auth.providers.jwt import JWTVerifier
 from pydantic import BaseModel
-from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .. import media_store, objets_a_retirer, org_store
+from .. import db, media_store, org_store
 from ..capabilities._types import ContratDeRoute, DeclaredError
 from .base import _authenticate, _json, _json_error
 from .uploads import CorpsRefuse, lire_multipart_borne
@@ -49,8 +48,10 @@ async def avatar_save(request: Request, *, verifier: JWTVerifier) -> JSONRespons
         url = media_store.upload_image("avatars", sub, data, "")
     except media_store.MediaError as e:
         return _json_error(request, e.status, e.code)
-    if (anciennes := objets_a_retirer.poser_avatar(sub, url)):
-        await run_in_threadpool(objets_a_retirer.reprendre, anciennes)
+    old = (db.get_user(sub) or {}).get("avatar_url")
+    db.set_avatar_url(sub, url)
+    if old and old != url:
+        media_store.delete_by_url(old)
     return _json(request, {"ok": True, "avatar_url": url})
 
 
@@ -82,8 +83,10 @@ async def org_logo_save(request: Request, *, verifier: JWTVerifier) -> JSONRespo
         url = media_store.upload_image("org-logos", str(org_id), data, "")
     except media_store.MediaError as e:
         return _json_error(request, e.status, e.code)
-    if (anciennes := objets_a_retirer.poser_logo(org_id, url, par=sub)):
-        await run_in_threadpool(objets_a_retirer.reprendre, anciennes)
+    old = (org_store.get_org(org_id) or {}).get("logo_url")
+    org_store.set_org_logo(org_id, url)
+    if old and old != url:
+        media_store.delete_by_url(old)
     return _json(request, {"ok": True, "logo_url": url})
 
 
@@ -123,8 +126,7 @@ _REFUS_IMAGE = (
 avatar_save.contrat = ContratDeRoute(
     description=(
         "Pose mon avatar. Corps multipart, une seule partie `file` : l'image (png, jpeg, "
-        "gif ou webp, reconnue à ses octets). L'ancienne image est remise en "
-        "privé puis supprimée ; si le stockage refuse, le geste est réessayé tout seul. "
+        "gif ou webp, reconnue à ses octets). L'ancienne image stockée est supprimée. "
         "Rend l'adresse publique de la nouvelle. Pour l'effacer : `DELETE` sur le même "
         "chemin."),
     Output=AvatarSaved,

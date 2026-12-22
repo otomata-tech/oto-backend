@@ -62,7 +62,6 @@ from ..connectors import health as connector_health
 from ..connectors import link as connector_link
 from . import flow as oauth_flow
 from . import pkce
-from .app_instance import commande
 
 logger = logging.getLogger("oto_mcp.auth.mento")
 
@@ -82,6 +81,8 @@ _TIMEOUT = 20
 #: `client_id` is a public setting, `client_secret` lives in the vault (`auth/app_instance`).
 _REGLAGES = ("client_id", "client_secret")
 
+_COMMANDE = ('oto_admin_connector_setting(op="set", connector="mento", '
+             'key="<key>", value="<value>")')
 
 _RECONNECTER = "reconnect from your connectors page, connector « mento »"
 
@@ -124,7 +125,7 @@ def app() -> tuple[str, str]:
         raise RuntimeError(
             f"The `mento` connector is not configured on this instance: missing "
             f"{', '.join(manquantes)}. Nothing to do on your account — the instance "
-            f"operator sets them with {commande('mento')}.")
+            f"operator sets them with {_COMMANDE}.")
     return poses["client_id"], poses["client_secret"]
 
 
@@ -325,9 +326,8 @@ def _verrou_ligne(ligne: tuple) -> Iterator[object]:
     the shared base, so it holds across processes and across instances. Yields the
     connection, for the rotation to be written under the lock."""
     from ..db import _connect
-    from . import ligne_relue
 
-    with ligne_relue.un_a_la_fois("mento.cc", ligne), _connect() as conn:
+    with _connect() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
                      ("mento-refresh|" + "|".join(ligne),))
         yield conn
@@ -380,25 +380,13 @@ def _lire(ligne: tuple) -> dict:
     return row
 
 
-def _renouveler(ligne: tuple, resolu: str, *, depart: Optional[dict] = None,
-                reprise: bool = False) -> str:
+def _renouveler(ligne: tuple, refresh_token: str, *, reprise: bool = False) -> str:
     """Under the row's lock: re-read, reuse a token a concurrent caller just got,
     otherwise renew and write the rotation in the same transaction. An answer without
     the token's lifetime is refused AFTER the rotation is written: the new refresh
-    token is kept, the old one is already spent. The answer is kept, or the row marked,
-    only if the row still holds the token that was sent; reconnected meanwhile to the same
-    account, the call is taken up once."""
-    from . import ligne_relue
-
-    message = f"mento.cc no longer accepts this sign-in (expired or revoked): {_RECONNECTER}."
-    if depart is None:  # the call's account, read before any wait
-        depart = ligne_relue.meta_au_depart(_lire(ligne), resolu)
+    token is kept, the old one is already spent."""
     with _verrou_ligne(ligne) as conn:
         row = _lire(ligne)
-        if (deja := _en_cache(ligne, resolu)):
-            return deja  # renewed by the call we waited for
-        if not ligne_relue.est_le_compte(depart, resolu, row, "owner_id", "email"):
-            raise MentoRenewalRefused(ligne_relue.changee("mento.cc"))
         refresh_token = row["secret"]
         if (deja := _en_cache(ligne, refresh_token)):
             return deja  # renewed while we waited for the lock
@@ -408,8 +396,6 @@ def _renouveler(ligne: tuple, resolu: str, *, depart: Optional[dict] = None,
                              titulaire=_titulaire(ligne))
         except MentoReauthRequired as e:
             refus = e
-            meme = connector_health.mark_rejected_if_unchanged(
-                conn, ligne[0], ligne[1], CONNECTOR, ligne[2], message, sent=refresh_token)
         except MentoRenewalRefused as e:
             # The application is refused, or the server failed: the person's grant is
             # not at fault — nothing is marked.
@@ -418,15 +404,15 @@ def _renouveler(ligne: tuple, resolu: str, *, depart: Optional[dict] = None,
                 "instance operator (application coordinates).") from e
         else:
             jetons = {**jetons, "refresh_token": jetons.get("refresh_token") or refresh_token}
-            meme = credentials_store.remplacer_secret(
-                conn, ligne[0], ligne[1], CONNECTOR, ligne[2], attendu=refresh_token,
-                nouveau=jetons["refresh_token"])
-            if meme and _duree(jetons) is not None:
+            if jetons["refresh_token"] != refresh_token:
+                credentials_store.set_credential(
+                    ligne[0], ligne[1], CONNECTOR, jetons["refresh_token"],
+                    set_by=row.get("set_by"), meta=row.get("meta") or {},
+                    account=ligne[2], conn=conn)
+            if _duree(jetons) is not None:
                 _garder(ligne, jetons)
-                ligne_relue.suivre_la_rotation(_JETONS, _VERROU, _cle(ligne, resolu),
-                                               _cle(ligne, jetons["refresh_token"]))
             refus = None
-    if meme and refus is None:
+    if refus is None:
         if _duree(jetons) is None:
             raise MentoRenewalRefused(
                 "mento.cc renewed the access without stating its lifetime (`expires_in`): "
@@ -434,13 +420,13 @@ def _renouveler(ligne: tuple, resolu: str, *, depart: Optional[dict] = None,
                 "operator.")
         connector_health.record_health(CONNECTOR, ligne, True, None)
         return jetons["access_token"]
-    if meme:  # raised once the transaction is committed: the mark stays
-        raise MentoReauthRequired(message) from refus
-    relue = _lire(ligne)
-    if reprise or not ligne_relue.meme_compte(row.get("meta"), relue.get("meta"), "owner_id",
-                                              "email", inconnu=True):
-        raise MentoRenewalRefused(ligne_relue.changee("mento.cc")) from refus
-    return _renouveler(ligne, resolu, depart=row.get("meta") or {}, reprise=True)
+    # A refusal is checked against the row before it marks anything: a secret that
+    # changed meanwhile is a reconnection, not a dead grant.
+    if not reprise and _lire(ligne)["secret"] != refresh_token:
+        return _renouveler(ligne, refresh_token, reprise=True)
+    message = f"mento.cc no longer accepts this sign-in (expired or revoked): {_RECONNECTER}."
+    connector_health.mark_rejected(ligne[0], ligne[1], CONNECTOR, ligne[2], message)
+    raise MentoReauthRequired(message) from refus
 
 
 def _ligne_de(sub: str):
@@ -448,21 +434,6 @@ def _ligne_de(sub: str):
 
     rc = access.resolve_credential(CONNECTOR, want="byo", sub=sub)
     return (rc.entity_type, rc.entity_id, rc.account or ""), rc.key
-
-
-def compte(sub: str) -> dict:
-    """The `meta` of the row a call starts on (`exiger_le_compte`)."""
-    return _lire(_ligne_de(sub)[0]).get("meta") or {}
-
-
-def exiger_le_compte(sub: str, depart: dict) -> None:
-    """Refuses when the row is now of another account than `depart`, the call's. Read
-    AFTER the token it is about to use."""
-    from . import ligne_relue
-
-    if not ligne_relue.meme_compte(depart, compte(sub), "owner_id",
-                                   "email", inconnu=True):
-        raise MentoRenewalRefused(ligne_relue.changee("mento.cc"))
 
 
 def access_for(sub: str) -> tuple[str, tuple]:

@@ -25,7 +25,6 @@ CONNECTOR = _c(
                  "that creates it: invitations go out under that name."),
         CredentialField(
             "environment", "Environment", secret=False, required=False,
-            destination="setting",
             choices=("production", "sandbox"),
             help="\"sandbox\" for a Yousign sandbox key; empty or "
                  "\"production\" otherwise. A key from one environment is rejected "
@@ -44,9 +43,3 @@ DESCRIPTION = (
     "Yousign key, in production or in the sandbox (to be specified at setup) — no "
     "shared platform key."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "yousign_creer": "nom nom_fichier pdf_base64 signataires",
-}

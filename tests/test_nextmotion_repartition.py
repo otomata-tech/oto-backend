@@ -176,12 +176,3 @@ def test_audit_d_un_type_de_soin(client):
     assert p2["distributions"] == [
         {"user": AUTRE, "accounting_distribution": R2, "name": "nom-e2"},
         {"user": DOC, "accounting_distribution": R2, "name": "nom-e2"}]
-
-
-@pytest.mark.parametrize("op", ["assign_distribution", "unassign_distribution"])
-def test_fields_refused_on_a_write_says_what_it_is_for(client, op):
-    """The refusal says what to change: an agent told only « not used » retried as is."""
-    with pytest.raises(McpError, match="only trims the rows of a list. Call again without it"):
-        _tool()(kind="treatment_pricing", op=op, clinic_id=C, fields=["counts", "failed"],
-                data={"user": DOC, "items": [P1]})
-    assert not client.mock_calls

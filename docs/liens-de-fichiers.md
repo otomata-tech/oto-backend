@@ -114,11 +114,6 @@ Le **journal d'accès du proxy inverse** n'est pas couvert par le processus : un
 écrit l'URI entière écrit le jeton, valable jusqu'à son échéance. Son masquage fait partie
 de la mise en service (étape 3).
 
-## Sous un jeton qui ne fait que lire une org
-
-`media_store._duree_admise` borne le lien là où il se signe : une heure au plus, et jamais
-au-delà de l'échéance du jeton (`docs/jeton-lecture-organisation.md`).
-
 ## Ce qui ne change pas
 
 - **Variable absente ou vide** : rien, octet pour octet — `media_store` présigne au même

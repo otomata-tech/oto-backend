@@ -94,17 +94,6 @@ etat="$BANC_RACINE/unites-actives"; mkdir -p "$etat"
 case "$1" in
   start) touch "$etat/$2" ;;
   stop) rm -f "$etat/$2" ;;
-  # Comme le vrai : le gabarit de l'unité puis ses compléments, 1 si elle n'existe pas ;
-  # `EnvironmentFiles`, ceux des deux, `%i` remplacé, un par ligne.
-  cat|show) unite="${!#}"; couleur="${unite##*@}"; couleur="${couleur%.service}"
-    case "$unite" in *@*) unite="${unite%%@*}@.service" ;; esac
-    unites="$BANC_RACINE/etc/systemd/system"
-    [ "${3:-}" = NeedDaemonReload ] && { echo "${BANC_A_RECHARGER:-no}"; exit 0; }
-    [ -f "$unites/$unite" ] || { [ "$1" = show ]; exit; }
-    if [ "$1" = cat ]; then cat "$unites/$unite" "$unites/$unite.d/"*.conf 2>/dev/null
-    else cat "$unites/$unite" "$unites/$unite.d/"*.conf 2>/dev/null \
-      | sed -n "s/%i/$couleur/g; s/^EnvironmentFile=\(.*\)/\1 (ignore_errors=no)/p"
-    fi ;;
   is-active)
     [ -n "${BANC_DEMARRAGE_KO:-}" ] && exit 3
     [ "$3" = "${BANC_UNITE_ACTIVE:-}" ] && exit 0
@@ -195,8 +184,8 @@ class Banc:
         # redirigé vers le /var/lock/ de la racine jetable (le /run/ du banc doit rester
         # vide après la porte), pour que le banc ne crée rien sur la machine qui le joue.
         lib = self.tag / "deploy" / "oto-mcp-bluegreen.sh"
-        lib.write_text(lib.read_text(encoding="utf-8").replace("/run/lock/", f"{racine}/var/lock/")
-                       .replace("/etc/systemd/", f"{racine}/etc/systemd/"), encoding="utf-8")
+        lib.write_text(lib.read_text(encoding="utf-8").replace("/run/lock/", f"{racine}/var/lock/"),
+                       encoding="utf-8")
         self.bin = racine / "banc-bin"
         self.bin.mkdir()
         for nom, corps in DOUBLURES.items():

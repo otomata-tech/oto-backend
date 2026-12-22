@@ -205,7 +205,7 @@ def test_the_business_key_may_now_carry_layers():
     servait à empêcher."""
     keyed = {"unknown_columns": "report", "key": "siren", "fields": [{"key": "siren", "type": "text"}]}
     assert dsv2.validate_row(
-        keyed, {"siren": {"valeur": "000001735", "comment": "registre"}}) == []
+        keyed, {"siren": {"valeur": "552081317", "comment": "registre"}}) == []
 
 
 # --- l'origine survit sur TOUS les chemins d'écriture ----------------------------

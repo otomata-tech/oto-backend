@@ -14,7 +14,6 @@ from __future__ import annotations
 from typing import Any, Iterable, Optional
 
 from .http import get as _get, post as _post
-from .segment import siren as _siren, siret as _siret
 
 
 # --- Surface identique à france_opendata.sirene_stock ----------------------
@@ -49,7 +48,7 @@ def search(
 
 
 def lookup_siege(siren: str) -> Optional[dict[str, Any]]:
-    return _get(f"/api/sirene/siege/{_siren(siren)}")
+    return _get(f"/api/sirene/siege/{siren}")
 
 
 def lookup_sieges(sirens: Iterable[str]) -> dict[str, dict[str, Any]]:
@@ -76,11 +75,11 @@ def lookup_unites_legales(sirens: Iterable[str]) -> dict[str, dict[str, Any]]:
 
 
 def list_establishments(siren: str, active_only: bool = True) -> list[dict[str, Any]]:
-    return _get(f"/api/sirene/etablissements/{_siren(siren)}", {"active_only": active_only})
+    return _get(f"/api/sirene/etablissements/{siren}", {"active_only": active_only})
 
 
 def lookup_siret(siret: str) -> Optional[dict[str, Any]]:
-    return _get(f"/api/sirene/siret/{_siret(siret)}")
+    return _get(f"/api/sirene/siret/{siret}")
 
 
 def parquet_info() -> dict[str, Any]:

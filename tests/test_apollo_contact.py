@@ -31,9 +31,6 @@ from unittest.mock import MagicMock
 
 import pytest
 from oto_mcp.mcp_errors import McpError
-
-#: An identifier of the shape Apollo gives.
-_ID = "5e66b6381e05b4008c8331b8"
 # Catalogue réaliste : deux champs de contact (dont une picklist) + un champ de
 # compte, pour que « mauvaise modalité » soit un vrai cas et pas une hypothèse.
 _CATALOG = {
@@ -180,8 +177,8 @@ def test_client_exposes_the_three_methods_this_tool_calls():
 
 @pytest.mark.parametrize("kwargs", [
     {"op": "fields"},
-    {"op": "get", "contact_id": _ID},
-    {"op": "update", "contact_id": _ID, "title": "CTO"},
+    {"op": "get", "contact_id": "c1"},
+    {"op": "update", "contact_id": "c1", "title": "CTO"},
 ])
 def test_every_op_resolves_byo_only_never_the_platform_key(monkeypatch, kwargs):
     fn, calls, _c, _u = _mount(monkeypatch, _ok_client())
@@ -194,15 +191,15 @@ def test_every_op_resolves_byo_only_never_the_platform_key(monkeypatch, kwargs):
 def test_no_platform_usage_is_metered_because_nothing_here_costs_a_credit(monkeypatch):
     fn, _calls, _c, usage = _mount(monkeypatch, _ok_client())
     fn(op="fields")
-    fn(op="get", contact_id=_ID)
-    fn(op="update", contact_id=_ID, title="CTO")
+    fn(op="get", contact_id="c1")
+    fn(op="update", contact_id="c1", title="CTO")
     assert usage == []
 
 
 def test_unknown_op_is_refused_before_any_credential_is_resolved(monkeypatch):
     fn, calls, _c, _u = _mount(monkeypatch)
     with pytest.raises(McpError) as e:
-        fn(op="delete", contact_id=_ID)
+        fn(op="delete", contact_id="c1")
     assert "unknown op" in str(e.value)
     assert not calls, "une op inconnue ne doit pas atteindre la résolution de clé"
 
@@ -272,8 +269,8 @@ def test_get_reads_the_contact_and_never_touches_match_person(monkeypatch):
     la fiche PARTAGÉE — ni le stage, ni le propriétaire, ni les champs perso."""
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    assert fn(op="get", contact_id=_ID) == {"contact": {"id": "c1", "first_name": "Ada"}}
-    c.get_contact.assert_called_once_with(_ID)
+    assert fn(op="get", contact_id="c1") == {"contact": {"id": "c1", "first_name": "Ada"}}
+    c.get_contact.assert_called_once_with("c1")
     assert not c.match_person.called
 
 
@@ -294,15 +291,15 @@ def test_update_sends_only_the_fields_that_were_given(monkeypatch):
     à None les écraserait — un `title` posé effacerait l'email."""
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    fn(op="update", contact_id=_ID, title="CTO", label_names=["Q3"])
-    assert c.update_contact.call_args == ((_ID,), {"title": "CTO",
+    fn(op="update", contact_id="c1", title="CTO", label_names=["Q3"])
+    assert c.update_contact.call_args == (("c1",), {"title": "CTO",
                                                     "label_names": ["Q3"]})
 
 
 def test_update_without_any_field_is_refused(monkeypatch):
     fn, _calls, c, _u = _mount(monkeypatch, _ok_client())
     with pytest.raises(McpError) as e:
-        fn(op="update", contact_id=_ID)
+        fn(op="update", contact_id="c1")
     assert "no field to modify" in str(e.value)
     assert not c.update_contact.called
 
@@ -310,7 +307,7 @@ def test_update_without_any_field_is_refused(monkeypatch):
 def test_update_accepts_a_known_contact_custom_field_id(monkeypatch):
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    out = fn(op="update", contact_id=_ID,
+    out = fn(op="update", contact_id="c1",
              typed_custom_fields={"60c39ed82bd02f01154c470a": "2026-08-07"})
     assert c.update_contact.call_args.kwargs["typed_custom_fields"] == {
         "60c39ed82bd02f01154c470a": "2026-08-07"}
@@ -323,7 +320,7 @@ def test_unknown_custom_field_id_is_refused_and_the_valid_ones_are_named(monkeyp
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
     with pytest.raises(McpError) as e:
-        fn(op="update", contact_id=_ID,
+        fn(op="update", contact_id="c1",
            typed_custom_fields={"Date de renouvellement": "2026-08-07"})
     msg = str(e.value)
     assert "Date de renouvellement" in msg
@@ -338,7 +335,7 @@ def test_an_account_field_id_on_a_contact_is_refused_by_modality(monkeypatch):
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
     with pytest.raises(McpError) as e:
-        fn(op="update", contact_id=_ID,
+        fn(op="update", contact_id="c1",
            typed_custom_fields={"694095a80f1b6000110fc556": 42})
     msg = str(e.value)
     assert "do not belong to the contact object" in msg
@@ -350,7 +347,7 @@ def test_typed_custom_fields_must_be_a_mapping(monkeypatch):
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
     with pytest.raises(McpError) as e:
-        fn(op="update", contact_id=_ID, typed_custom_fields=["60c39ed82bd02f01154c470a"])
+        fn(op="update", contact_id="c1", typed_custom_fields=["60c39ed82bd02f01154c470a"])
     assert "{field_id: value}" in str(e.value)
     assert not c.update_contact.called
 
@@ -368,7 +365,7 @@ def test_an_unreadable_catalogue_does_not_block_the_write_but_is_reported(monkey
     c = _ok_client()
     c.list_typed_custom_fields.side_effect = ApolloError("Apollo 403", status_code=403)
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    out = fn(op="update", contact_id=_ID,
+    out = fn(op="update", contact_id="c1",
              typed_custom_fields={"60c39ed82bd02f01154c470a": "2026-08-07"})
     assert c.update_contact.called
     assert "ids not verified" in out["field_validation"]
@@ -380,7 +377,7 @@ def test_a_write_without_custom_fields_never_reads_the_catalogue(monkeypatch):
     doubler le coût de chaque écriture sans rien valider."""
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    fn(op="update", contact_id=_ID, title="CTO")
+    fn(op="update", contact_id="c1", title="CTO")
     assert not c.list_typed_custom_fields.called
 
 
@@ -391,11 +388,11 @@ def test_a_write_without_custom_fields_never_reads_the_catalogue(monkeypatch):
 def test_dry_run_echoes_the_payload_without_writing(monkeypatch):
     c = _ok_client()
     fn, calls, _c, _u = _mount(monkeypatch, c)
-    out = fn(op="update", contact_id=_ID, title="CTO",
+    out = fn(op="update", contact_id="c1", title="CTO",
              typed_custom_fields={"60c39ed82bd02f01154c470a": "2026-08-07"},
              dry_run=True)
     assert out["dry_run"] is True and out["action"] == "update"
-    assert out["contact_id"] == _ID
+    assert out["contact_id"] == "c1"
     assert out["payload"] == {"title": "CTO", "typed_custom_fields": {
         "60c39ed82bd02f01154c470a": "2026-08-07"}}
     assert not c.update_contact.called
@@ -408,7 +405,7 @@ def test_dry_run_still_refuses_an_unknown_field_id(monkeypatch):
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
     with pytest.raises(McpError):
-        fn(op="update", contact_id=_ID,
+        fn(op="update", contact_id="c1",
            typed_custom_fields={"inconnu": 1}, dry_run=True)
     assert not c.update_contact.called
 
@@ -418,7 +415,7 @@ def test_dry_run_carries_the_fail_open_note_too(monkeypatch):
     c = _ok_client()
     c.list_typed_custom_fields.side_effect = ApolloError("Apollo 403", status_code=403)
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    out = fn(op="update", contact_id=_ID,
+    out = fn(op="update", contact_id="c1",
              typed_custom_fields={"x": 1}, dry_run=True)
     assert "ids not verified" in out["field_validation"]
 
@@ -433,7 +430,7 @@ def test_403_names_the_master_key_prerequisite(monkeypatch):
     c.get_contact.side_effect = ApolloError("Apollo 403 sur contacts/c1", status_code=403)
     fn, _calls, _c, _u = _mount(monkeypatch, c)
     with pytest.raises(McpError) as e:
-        fn(op="get", contact_id=_ID)
+        fn(op="get", contact_id="c1")
     assert "Master" in str(e.value)
 
 
@@ -445,7 +442,7 @@ def test_422_explains_that_a_person_id_is_not_a_contact_id(monkeypatch):
     c.get_contact.side_effect = ApolloError("Apollo 422", status_code=422)
     fn, _calls, _c, _u = _mount(monkeypatch, c)
     with pytest.raises(McpError) as e:
-        fn(op="get", contact_id=_ID)
+        fn(op="get", contact_id="5f3a")
     assert "PERSON id" in str(e.value)
 
 
@@ -458,7 +455,7 @@ def test_other_upstream_errors_are_not_swallowed(monkeypatch):
     c.update_contact.side_effect = ApolloError("Apollo 400 : bad stage", status_code=400)
     fn, _calls, _c, _u = _mount(monkeypatch, c)
     with pytest.raises(ApolloError):
-        fn(op="update", contact_id=_ID, contact_stage_id="nope")
+        fn(op="update", contact_id="c1", contact_stage_id="nope")
 
 
 # ----------------------------------------------------------------------
@@ -474,9 +471,9 @@ _PATCHABLE = {
     "title": "CTO", "account_id": "a1", "email": "ada@acme.com",
     "website_url": "https://acme.com", "label_names": ["Q3"],
     "contact_stage_id": "s1", "present_raw_address": "Paris, France",
-    "direct_phone": "+33199000001", "corporate_phone": "+33199000002",
-    "mobile_phone": "+33639980000", "home_phone": "+33199000003",
-    "other_phone": "+33199000004",
+    "direct_phone": "+33100000001", "corporate_phone": "+33100000002",
+    "mobile_phone": "+33600000000", "home_phone": "+33100000003",
+    "other_phone": "+33100000004",
     "typed_custom_fields": {"60c39ed82bd02f01154c470a": "2026-08-07"},
 }
 
@@ -488,7 +485,7 @@ def test_each_documented_field_actually_reaches_the_patch(monkeypatch, field):
     l'échec nomme lequel."""
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    fn(op="update", contact_id=_ID, **{field: _PATCHABLE[field]})
+    fn(op="update", contact_id="c1", **{field: _PATCHABLE[field]})
     assert c.update_contact.call_args.kwargs == {field: _PATCHABLE[field]}, (
         f"`{field}` n'atteint pas le PATCH")
 
@@ -496,14 +493,14 @@ def test_each_documented_field_actually_reaches_the_patch(monkeypatch, field):
 def test_all_sixteen_fields_travel_together(monkeypatch):
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    fn(op="update", contact_id=_ID, **_PATCHABLE)
+    fn(op="update", contact_id="c1", **_PATCHABLE)
     assert c.update_contact.call_args.kwargs == _PATCHABLE
 
 
 @pytest.mark.parametrize("op,kwargs", [
     ("fields", {}),
-    ("get", {"contact_id": _ID}),
-    ("update", {"contact_id": _ID, "title": "CTO"}),
+    ("get", {"contact_id": "c1"}),
+    ("update", {"contact_id": "c1", "title": "CTO"}),
 ])
 def test_the_master_key_403_is_translated_on_all_three_ops(monkeypatch, op, kwargs):
     """La traduction ne valait que pour `get` : la retirer des deux autres ops
@@ -527,7 +524,7 @@ def test_a_422_on_a_write_does_not_lecture_about_person_ids(monkeypatch):
         "Apollo 422 : contact_stage_id invalide", status_code=422)
     fn, _calls, _c, _u = _mount(monkeypatch, c)
     with pytest.raises(McpError) as e:
-        fn(op="update", contact_id=_ID, contact_stage_id="nope")
+        fn(op="update", contact_id="c1", contact_stage_id="nope")
     msg = str(e.value)
     assert "a VALUE is invalid" in msg
     assert "contact_stage_id invalide" in msg, "le message amont doit survivre"
@@ -543,7 +540,7 @@ def test_a_picklist_written_with_its_label_is_refused_and_the_options_are_named(
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
     with pytest.raises(McpError) as e:
-        fn(op="update", contact_id=_ID,
+        fn(op="update", contact_id="c1",
            typed_custom_fields={"617ff4041e711500a401c25e": "New Customer"})
     msg = str(e.value)
     assert "invalid picklist values" in msg
@@ -554,7 +551,7 @@ def test_a_picklist_written_with_its_label_is_refused_and_the_options_are_named(
 def test_a_picklist_written_with_its_option_id_passes(monkeypatch):
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    fn(op="update", contact_id=_ID,
+    fn(op="update", contact_id="c1",
        typed_custom_fields={"617ff4041e711500a401c25e": "617ff4041e711500a401c25f"})
     assert c.update_contact.called
 
@@ -566,14 +563,14 @@ def test_a_picklist_without_readable_options_is_not_policed(monkeypatch):
     c.list_typed_custom_fields.return_value = {"typed_custom_fields": [
         {"id": "p1", "name": "Segment", "modality": "contact", "type": "picklist"}]}
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    fn(op="update", contact_id=_ID, typed_custom_fields={"p1": "n'importe quoi"})
+    fn(op="update", contact_id="c1", typed_custom_fields={"p1": "n'importe quoi"})
     assert c.update_contact.called
 
 
 def test_a_non_picklist_value_is_never_policed_against_options(monkeypatch):
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    fn(op="update", contact_id=_ID,
+    fn(op="update", contact_id="c1",
        typed_custom_fields={"60c39ed82bd02f01154c470a": "2026-08-07"})
     assert c.update_contact.called
 
@@ -588,7 +585,7 @@ def test_a_readable_but_empty_catalogue_REFUSES_instead_of_failing_open(monkeypa
     c.list_typed_custom_fields.return_value = {"typed_custom_fields": []}
     fn, _calls, _c, _u = _mount(monkeypatch, c)
     with pytest.raises(McpError) as e:
-        fn(op="update", contact_id=_ID, typed_custom_fields={"whatever": 1})
+        fn(op="update", contact_id="c1", typed_custom_fields={"whatever": 1})
     assert "unknown to this Apollo team" in str(e.value)
     assert not c.update_contact.called
 
@@ -597,7 +594,7 @@ def test_an_unexpected_catalogue_shape_still_fails_open_with_a_note(monkeypatch)
     c = _ok_client()
     c.list_typed_custom_fields.return_value = {"unexpected": "shape"}
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    out = fn(op="update", contact_id=_ID, typed_custom_fields={"x": 1})
+    out = fn(op="update", contact_id="c1", typed_custom_fields={"x": 1})
     assert c.update_contact.called
     assert "ids not verified" in out["field_validation"]
 
@@ -611,7 +608,7 @@ def test_the_fail_open_note_survives_a_non_dict_reply(monkeypatch):
     c.list_typed_custom_fields.side_effect = ApolloError("403", status_code=403)
     c.update_contact.return_value = ["surprise"]
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    out = fn(op="update", contact_id=_ID, typed_custom_fields={"x": 1})
+    out = fn(op="update", contact_id="c1", typed_custom_fields={"x": 1})
     assert out["result"] == ["surprise"]
     assert "ids not verified" in out["field_validation"]
 
@@ -624,7 +621,7 @@ def test_an_empty_typed_custom_fields_is_not_a_modification(monkeypatch):
     c = _ok_client()
     fn, _calls, _c, _u = _mount(monkeypatch, c)
     with pytest.raises(McpError) as e:
-        fn(op="update", contact_id=_ID, typed_custom_fields={})
+        fn(op="update", contact_id="c1", typed_custom_fields={})
     assert "no field to modify" in str(e.value)
     assert not c.update_contact.called
 
@@ -654,10 +651,10 @@ def test_a_field_without_a_declared_modality_counts_as_a_contact_field(monkeypat
     c.list_typed_custom_fields.return_value = {"typed_custom_fields": [
         {"id": "nomodality", "name": "Champ sans modalité", "type": "text"}]}
     fn, _calls, _c, _u = _mount(monkeypatch, c)
-    fn(op="update", contact_id=_ID, typed_custom_fields={"nomodality": "ok"})
+    fn(op="update", contact_id="c1", typed_custom_fields={"nomodality": "ok"})
     assert c.update_contact.called
     with pytest.raises(McpError) as e:
-        fn(op="update", contact_id=_ID, typed_custom_fields={"absent": "x"})
+        fn(op="update", contact_id="c1", typed_custom_fields={"absent": "x"})
     assert "nomodality" in str(e.value), (
         "un champ écrivable doit figurer parmi les ids nommés comme valides")
 

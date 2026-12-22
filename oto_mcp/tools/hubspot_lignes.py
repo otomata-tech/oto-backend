@@ -19,13 +19,6 @@ rewritten with the values of a table without being asked (`update`), and the
 answer says how many existing records were left intact and how to update them. Two
 rows of the same batch with the same matching value designate ONE record: the
 second finds the one the first just created.
-
-**Every HubSpot id is judged before the first write**: `list_id` refuses the call, a row
-whose own id or association id is not one is failed (`hubspot_id_malformed`,
-`hubspot_association_id_malformed`) and the others go on. **A batch cut short still
-answers its receipt**: `stopped` says why, `remaining` counts the rows not attempted, and
-the row whose write got no answer is failed as `hubspot_unconfirmed`, to be checked in
-HubSpot before it is retried.
 """
 from __future__ import annotations
 
@@ -33,12 +26,11 @@ from typing import Literal, Optional, Union
 
 from fastmcp import FastMCP
 
-from .. import error_taxonomy, interrupted_write, path_ids, session_org
+from .. import error_taxonomy, session_org
 from ..connectors import health as connector_health
 from ..datastore import par_reference as pr
 from ..datastore.identite import AdresseJson as Adresse
 from ..auth import hubspot as hubspot_auth
-from . import hubspot_associate
 from .hubspot import _scope_refusal
 from .hubspot_scopes import unknown_properties
 
@@ -101,37 +93,6 @@ def _proprietes(ligne: dict, mapping: dict[str, str]) -> tuple[dict, Optional[st
     return props, None
 
 
-def _id_mal_forme(connu, vers_id) -> Optional[str]:
-    """The code of a row whose ids, read from the table, are not HubSpot ids."""
-    for valeur, code in ((connu, "hubspot_id_malformed"),
-                         (vers_id, "hubspot_association_id_malformed")):
-        if valeur is not None and not path_ids.WORD.fullmatch(valeur):
-            return code
-    return None
-
-
-def _echec_d_ecriture(e: Exception, object_type: str) -> tuple[str, Optional[str], list[str]]:
-    """`(the row's code, what stops the batch or None, properties HubSpot lacks)` of an
-    error raised by a record's write or its association."""
-    from oto.tools.common.errors import UpstreamHTTPError
-    if error_taxonomy._refused_identifier(e) is not None:
-        return "hubspot_id_malformed", None, []
-    if not isinstance(e, UpstreamHTTPError):
-        lu = interrupted_write.read(e)
-        return ("hubspot_unconfirmed" if lu.unconfirmed else lu.code), lu.code, []
-    if _scope_refusal(e, object_type) is not None:
-        return "hubspot_missing_scopes", "hubspot_missing_scopes", []
-    inconnues = unknown_properties(e)
-    if inconnues:
-        # A mapped column HubSpot does not have: every row carries it, every row would
-        # fail the same way — one stop, named.
-        return "hubspot_property_doesnt_exist", "hubspot_property_doesnt_exist", inconnues
-    code = "hubspot_conflict" if e.status_code == 409 else f"hubspot_http_{e.status_code}"
-    if e.status_code in (401, 429):
-        return code, "rate_limited" if e.status_code == 429 else code, []
-    return code, None, []
-
-
 def _avis_existants(n: int, on_existing: str) -> dict:
     """What the answer says about existing records left intact: how many, and how to
     update them. Nothing when none were."""
@@ -142,14 +103,6 @@ def _avis_existants(n: int, on_existing: str) -> dict:
         f"'{on_existing}'): their rows got status `exists` and their HubSpot id. "
         "To overwrite them with the row values, call again on those rows with "
         "on_existing='update'.")}
-
-
-def _avis_mal_formes(n: int) -> dict:
-    """What to write in the table instead of the ids refused. Nothing when none were."""
-    if not n:
-        return {}
-    return {"malformed_ids": (f"{n} row(s) hold a HubSpot id that is not one: nothing was sent "
-                              f"for them. {hubspot_associate.NOT_AN_ADDRESS}")}
 
 
 def register(mcp: FastMCP) -> None:
@@ -214,9 +167,7 @@ def register(mcp: FastMCP) -> None:
         missing ones, optionally associates each record and adds it to a list, and
         writes back `id_column` (the HubSpot id) and `status_column` (created |
         updated | exists | failed) on each row. The answer is counts plus
-        `errors: [{row_id, code}]` — never a value read from a row. `stopped` = the batch
-        was cut short; code `hubspot_unconfirmed` = HubSpot did not answer that row's
-        write, check the record before retrying it.
+        `errors: [{row_id, code}]` — never a value read from a row.
 
         A record that ALREADY exists is left untouched by default: pass
         `on_existing="update"` to overwrite its properties with the row values.
@@ -267,9 +218,6 @@ def register(mcp: FastMCP) -> None:
             raise pr.refus("hubspot_association_incomplete",
                            "`associate_with` and `associate_id_column` go together. "
                            "Nothing was sent.")
-        if list_id is not None:
-            list_id = path_ids.segment("list_id", list_id.strip(), form=path_ids.WORD,
-                                       source="the list's id, as hubspot_list returns it")
         lot = pr.ouvrir(datastore, row_ids=row_ids, filter=filter,
                         colonne_etat=status_column, limite=batch_size)
         inconnues = pr.colonnes_inconnues(
@@ -284,7 +232,6 @@ def register(mcp: FastMCP) -> None:
         recu = pr.Recu()
         # First pass, no call: what goes out, what is set aside, and why.
         a_pousser: list[tuple[str, dict, Optional[str], Optional[str]]] = []
-        mal_formees: list[tuple[str, str]] = []
         traitees = 0
         for ligne in lot.lignes:
             traitees += 1
@@ -302,14 +249,8 @@ def register(mcp: FastMCP) -> None:
                 recu.ecarter(rid, "missing_match_value")
                 continue
             vers_id = pr.valeur(ligne, associate_id_column) if associate_id_column else None
-            connu = str(connu).strip() if connu is not None else None
-            vers_id = str(vers_id).strip() if vers_id is not None else None
-            code = _id_mal_forme(connu, vers_id)
-            if code:
-                recu.echec(rid, code)
-                mal_formees.append((rid, code))
-                continue
-            a_pousser.append((rid, props, connu, vers_id))
+            a_pousser.append((rid, props, str(connu) if connu is not None else None,
+                              str(vers_id) if vers_id is not None else None))
 
         if dry_run:
             recu.compter("would_push", len(a_pousser))
@@ -318,8 +259,7 @@ def register(mcp: FastMCP) -> None:
                                match_property=prop_cle,
                                written_back={"id_column": id_column,
                                              "status_column": status_column},
-                               **pr.colonnes_annoncees(declarees, dry_run=True),
-                               **_avis_mal_formes(len(mal_formees)))
+                               **pr.colonnes_annoncees(declarees, dry_run=True))
 
         # The list's client FIRST: a personal connection is refused before anything is
         # written, and `bearer()` (records) sets the call's default owner last. The two
@@ -338,7 +278,6 @@ def register(mcp: FastMCP) -> None:
         pousses: list[str] = []
         ecrits = 0
         proprietes_inconnues: list[str] = []
-        sans_reponse = False
         try:
             if c is not None and list_id:
                 hubspot_auth.serve_row(ligne_liste)
@@ -356,12 +295,6 @@ def register(mcp: FastMCP) -> None:
             if scope is not None:
                 raise scope from None
             raise
-
-        for rid, code in mal_formees:
-            ecrit = pr.ecrire(lot, rid, {status_column: ECHEC,
-                                         f"{status_column}.comment": code})
-            if ecrit:
-                recu.echec(rid, pr.code_de_retour(ecrit))
 
         # A row not sent (budget, stop) is not "processed": it stays.
         traitees -= len(a_pousser)
@@ -391,12 +324,11 @@ def register(mcp: FastMCP) -> None:
                 if ecrit:
                     recu.echec(rid, pr.code_de_retour(ecrit))
                 continue
-            etat = None
             try:
                 if cible is None:
                     rec = c.create_object(object_type, hubspot_auth.default_owner(
                         object_type, {**fixes, **props})) or {}
-                    cible = str(rec.get("id") or "")
+                    cible, etat = str(rec.get("id") or ""), CREE
                     if not cible:
                         recu.echec(rid, "hubspot_not_created")
                         pr.ecrire(lot, rid, {status_column: ECHEC,
@@ -407,7 +339,6 @@ def register(mcp: FastMCP) -> None:
                     cle = _cle(props.get(prop_cle))
                     if cle is not None:
                         existants[cle] = [cible]
-                    etat = CREE
                 else:
                     c.update_object(object_type, cible, {**fixes, **props})
                     etat = MAJ
@@ -415,25 +346,28 @@ def register(mcp: FastMCP) -> None:
                 if associate_with and vers_id:
                     _associer(c, object_type, cible, associate_with, vers_id)
                     recu.compter("associated")
-            except Exception as e:  # noqa: BLE001, SILENT — the row carries its code, interrupted_write.read logs a fault
-                code, arret, proprietes_inconnues = _echec_d_ecriture(e, object_type)
-                if arret and etat is None and code != "hubspot_unconfirmed":
-                    # Refused for a reason every row shares: this one stays to do.
-                    recu.arret, traitees = arret, traitees - 1
+            except UpstreamHTTPError as e:
+                statut = getattr(e, "status_code", None)
+                if _scope_refusal(e, object_type) is not None:
+                    recu.arret, traitees = "hubspot_missing_scopes", traitees - 1
                     break
-                retour = {status_column: ECHEC, f"{status_column}.comment": code}
-                if etat is not None:
-                    # The record is written, its association is not: the row knows its id.
-                    recu.compter(etat)
-                    retour |= {id_column: cible,
-                               f"{id_column}.comment": f"hubspot {object_type}"}
+                inconnues = unknown_properties(e)
+                if inconnues:
+                    # A mapped column HubSpot does not have: every row carries it,
+                    # every row would fail the same way — one stop, named.
+                    recu.arret, traitees = "hubspot_property_doesnt_exist", traitees - 1
+                    proprietes_inconnues = inconnues
+                    break
+                if statut in (401, 429):
+                    recu.arret = "rate_limited" if statut == 429 else "hubspot_http_401"
+                    traitees -= 1
+                    break
+                code = "hubspot_conflict" if statut == 409 else f"hubspot_http_{statut}"
                 recu.echec(rid, code)
-                ecrit = pr.ecrire(lot, rid, retour)
+                ecrit = pr.ecrire(lot, rid, {status_column: ECHEC,
+                                             f"{status_column}.comment": code})
                 if ecrit:
                     recu.echec(rid, pr.code_de_retour(ecrit))
-                if arret:
-                    recu.arret, sans_reponse = arret, code == "hubspot_unconfirmed"
-                    break
                 continue
             recu.compter(etat)
             pousses.append(cible)
@@ -444,20 +378,14 @@ def register(mcp: FastMCP) -> None:
                 # The record EXISTS in HubSpot: this code says the row does not know it.
                 recu.echec(rid, pr.code_de_retour(ecrit))
 
-        if list_id and pousses and sans_reponse:
-            # HubSpot no longer answers: one more wait could lose the receipt.
-            recu.compter("not_added_to_list", len(pousses))
-        elif list_id and pousses:
+        if list_id and pousses:
             hubspot_auth.serve_row(ligne_liste)
             try:
                 for i in range(0, len(pousses), _PAGE):
                     lc.add_list_memberships(list_id, pousses[i:i + _PAGE])
                 recu.compter("added_to_list", len(pousses))
-            except Exception as e:  # noqa: BLE001, SILENT — `stopped` names it, interrupted_write.read logs a fault
-                recu.compter("not_added_to_list", len(pousses))
-                recu.arret = recu.arret or (
-                    f"hubspot_list_http_{e.status_code}" if isinstance(e, UpstreamHTTPError)
-                    else f"hubspot_list_{interrupted_write.read(e).code}")
+            except UpstreamHTTPError as e:
+                recu.arret = recu.arret or f"hubspot_list_http_{getattr(e, 'status_code', None)}"
                 # The call still answers (records were written): the list's row is
                 # marked if HubSpot refused its key, and never gets the success that
                 # would lift a mark — the trace goes back to the records' row.
@@ -475,7 +403,6 @@ def register(mcp: FastMCP) -> None:
                            written_back={"id_column": id_column,
                                          "status_column": status_column},
                            **pr.colonnes_annoncees(declarees, dry_run=dry_run),
-                           **_avis_mal_formes(len(mal_formees)),
                            **_avis_existants(recu.comptes.get(EXISTE, 0), on_existing),
                            **({"unknown_properties": proprietes_inconnues}
                               if proprietes_inconnues else {}))

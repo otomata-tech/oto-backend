@@ -53,9 +53,3 @@ DESCRIPTION = (
     "keywords. Reserved for administrators: everyone sets their own "
     "API token, and what is done is done in their name."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "hellostock_demande_send": "message",
-}

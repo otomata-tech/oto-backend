@@ -97,24 +97,6 @@ def bilan_de_ligne(ns_id: int, row_id: str) -> dict:
     return bilan
 
 
-def revisions_d_une_org(revisions: list[dict], org_id: Optional[int]) -> set[int]:
-    """Les `id` de celles de `revisions` dont le geste a été fait sous `org_id`. Le journal
-    des révisions ne porte pas l'organisation : elle se lit sur le RUN du geste, sinon sur
-    son appel (`call_uid`), cherché dans l'heure qui suit l'écriture. Un geste sans run
-    dont l'appel a passé la rétention n'est d'aucune organisation."""
-    if org_id is None or not revisions:
-        return set()
-    with _connect() as conn:
-        return {int(r["id"]) for r in conn.execute(
-            f"SELECT v.id FROM {TABLE} v WHERE v.id = ANY(%s) AND ("
-            "EXISTS (SELECT 1 FROM runs r WHERE r.run_id = v.run_id AND r.org_id = %s) "
-            "OR (NOT EXISTS (SELECT 1 FROM runs r WHERE r.run_id = v.run_id) AND "
-            "EXISTS (SELECT 1 FROM tool_calls l WHERE l.org_id = %s "
-            "AND l.call_uid = v.geste_id AND l.created_at BETWEEN "
-            "v.at - interval '1 minute' AND v.at + interval '1 hour')))",
-            ([int(r["id"]) for r in revisions], int(org_id), int(org_id))).fetchall()}
-
-
 def dernier_id() -> int:
     """L'`id` de la révision la plus récente (0 sur un journal vide) : un repère posé
     AVANT un geste, pour relire ensuite ses seules révisions par la clé primaire."""

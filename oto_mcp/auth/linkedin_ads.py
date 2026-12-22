@@ -49,7 +49,6 @@ from ..connectors import flow as connector_flow
 from ..connectors import health as connector_health
 from ..connectors import link as connector_link
 from . import flow as oauth_flow
-from .app_instance import commande
 
 logger = logging.getLogger("oto_mcp.auth.linkedin_ads")
 
@@ -61,6 +60,8 @@ CALLBACK_PATH = "/api/linkedin_ads/oauth/callback"
 #: `client_id` is a public setting, `client_secret` lives in the vault (`auth/app_instance`).
 _REGLAGES = ("client_id", "client_secret")
 
+_COMMANDE = ('oto_admin_connector_setting(op="set", connector="linkedin_ads", '
+             'key="<key>", value="<value>")')
 
 _RECONNECTER = "reconnect from your connectors page, connector « LinkedIn Ads »"
 
@@ -130,7 +131,7 @@ def app() -> tuple[str, str]:
         raise RuntimeError(
             f"The `linkedin_ads` connector is not configured on this instance: missing "
             f"{', '.join(manquantes)}. Nothing to do on your account — the instance "
-            f"operator sets them with {commande('linkedin_ads')}.")
+            f"operator sets them with {_COMMANDE}.")
     return poses["client_id"], poses["client_secret"]
 
 
@@ -261,9 +262,8 @@ def _verrou_ligne(ligne: tuple) -> Iterator[object]:
     the shared base, so it holds across processes and across instances. Yields the
     connection, for a rotation to be written under the lock."""
     from ..db import _connect
-    from . import ligne_relue
 
-    with ligne_relue.un_a_la_fois("LinkedIn Ads", ligne), _connect() as conn:
+    with _connect() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
                      ("linkedin_ads-refresh|" + "|".join(ligne),))
         yield conn
@@ -327,24 +327,17 @@ def _lire(ligne: tuple) -> dict:
     return row
 
 
-def _renouveler(ligne: tuple, resolu: str, *, depart: Optional[dict] = None,
-                reprise: bool = False) -> str:
-    """Under the row's lock: re-read, reuse a token a concurrent caller just got,
-    otherwise renew (shape `refresh`) or check the expiry (shape `access`). The answer is
-    kept, or the row marked, only if the row still holds the secret that was read;
-    reconnected meanwhile to the same account, the call is taken up once."""
-    from . import ligne_relue
+def _mort(ligne: tuple, message: str, cause: Optional[BaseException] = None):
+    connector_health.mark_rejected(ligne[0], ligne[1], CONNECTOR, ligne[2], message)
+    raise LinkedInAdsReauthRequired(message) from cause
 
+
+def _renouveler(ligne: tuple, secret: str, *, reprise: bool = False) -> str:
+    """Under the row's lock: re-read, reuse a token a concurrent caller just got,
+    otherwise renew (shape `refresh`) or check the expiry (shape `access`)."""
     coeur = _coeur()
-    grant = refus = message = None
-    if depart is None:  # the call's account, read before any wait
-        depart = ligne_relue.meta_au_depart(_lire(ligne), resolu)
     with _verrou_ligne(ligne) as conn:
         row = _lire(ligne)
-        if (deja := _en_cache(ligne, resolu)):
-            return deja  # renewed by the call we waited for
-        if not ligne_relue.est_le_compte(depart, resolu, row, "member_urn"):
-            raise LinkedInAdsRenewalRefused(ligne_relue.changee("LinkedIn Ads"))
         secret = row["secret"]
         meta = row.get("meta") or {}
         if (deja := _en_cache(ligne, secret)):
@@ -354,45 +347,46 @@ def _renouveler(ligne: tuple, resolu: str, *, depart: Optional[dict] = None,
             if fin > time.time() + 60:
                 _garder(ligne, secret, secret, fin)
                 return secret
-            message = ("The LinkedIn sign-in has expired (LinkedIn issues 60-day access "
-                       f"tokens and this application gets no refresh token): {_RECONNECTER}.")
+            refus: Optional[BaseException] = None
+            expire = True
         else:
+            expire = False
             client_id, client_secret = app()
             try:
                 grant = coeur.refresh(client_id, client_secret, secret)
             except coeur.LinkedInAdsGrantExpired as e:
                 refus = e
-                message = ("LinkedIn no longer accepts this sign-in (expired or revoked): "
-                           f"{_RECONNECTER}.")
             except coeur.LinkedInAdsAuthError as e:
                 # The application is refused, or the server failed: the person's grant
                 # is not at fault — nothing is marked.
                 raise LinkedInAdsRenewalRefused(
                     f"{e} — the access could not be renewed; if it persists, tell the "
                     "instance operator (application coordinates).") from e
-        if message is None:
-            nouveau = grant.refresh_token or secret
-            meme = credentials_store.remplacer_secret(
-                conn, ligne[0], ligne[1], CONNECTOR, ligne[2], attendu=secret,
-                nouveau=nouveau)
-            if meme:
-                _garder(ligne, nouveau, grant.access_token,
+            else:
+                if grant.refresh_token and grant.refresh_token != secret:
+                    credentials_store.set_credential(
+                        ligne[0], ligne[1], CONNECTOR, grant.refresh_token,
+                        set_by=row.get("set_by"), meta=meta, account=ligne[2],
+                        conn=conn)
+                    secret = grant.refresh_token
+                _garder(ligne, secret, grant.access_token,
                         time.time() + int(grant.expires_in))
-                ligne_relue.suivre_la_rotation(_JETONS, _VERROU, _cle(ligne, resolu),
-                                               _cle(ligne, nouveau))
-        else:
-            meme = connector_health.mark_rejected_if_unchanged(
-                conn, ligne[0], ligne[1], CONNECTOR, ligne[2], message, sent=secret)
-    if meme and message is None:
+                refus = None
+    if expire:
+        # A reconnection between our read and the lock replaced the secret: retry once.
+        if not reprise and _lire(ligne)["secret"] != secret:
+            return _renouveler(ligne, secret, reprise=True)
+        _mort(ligne, "The LinkedIn sign-in has expired (LinkedIn issues 60-day access "
+                     f"tokens and this application gets no refresh token): {_RECONNECTER}.")
+    if refus is None:
         connector_health.record_health(CONNECTOR, ligne, True, None)
         return grant.access_token
-    if meme:  # raised once the transaction is committed: the mark stays
-        raise LinkedInAdsReauthRequired(message) from refus
-    relue = _lire(ligne)
-    if reprise or not ligne_relue.meme_compte(meta, relue.get("meta"), "member_urn",
-                                              inconnu=True):
-        raise LinkedInAdsRenewalRefused(ligne_relue.changee("LinkedIn Ads")) from refus
-    return _renouveler(ligne, resolu, depart=meta, reprise=True)
+    # A refusal is checked against the row before it marks anything: a secret that
+    # changed meanwhile is a reconnection, not a dead grant.
+    if not reprise and _lire(ligne)["secret"] != secret:
+        return _renouveler(ligne, secret, reprise=True)
+    _mort(ligne, "LinkedIn no longer accepts this sign-in (expired or revoked): "
+                 f"{_RECONNECTER}.", refus)
 
 
 def _ligne_de(sub: str):
@@ -400,30 +394,6 @@ def _ligne_de(sub: str):
 
     rc = access.resolve_credential(CONNECTOR, want="byo", sub=sub)
     return (rc.entity_type, rc.entity_id, rc.account or ""), rc.key
-
-
-def compte(sub: str) -> dict:
-    """The `meta` of the row a call starts on (`exiger_le_compte`)."""
-    return _lire(_ligne_de(sub)[0]).get("meta") or {}
-
-
-def exiger_le_compte(sub: str, depart: dict) -> None:
-    """Refuses when the row is now of another account than `depart`, the call's. Read
-    AFTER the token it is about to use."""
-    from . import ligne_relue
-
-    if not ligne_relue.meme_compte(depart, compte(sub), "member_urn", inconnu=True):
-        raise LinkedInAdsRenewalRefused(ligne_relue.changee("LinkedIn Ads"))
-
-
-def jeton_du_compte(sub: str, depart: dict) -> str:
-    """The token of ONE attempt of a call, checked: it is the one to send. `depart` (empty
-    at first) keeps the account the call started on."""
-    if not depart:
-        depart.update(compte(sub))
-    jeton = access_token_for(sub)
-    exiger_le_compte(sub, depart)
-    return jeton
 
 
 def access_token_for(sub: str) -> str:
@@ -510,7 +480,7 @@ def avertir_au_demarrage() -> None:
         logger.warning(
             "linkedin_ads: connector mounted but NOT configured — %s missing. "
             "The \"Connect\" button will refuse, saying so. Set with: %s",
-            ", ".join(manquantes), commande("linkedin_ads"))
+            ", ".join(manquantes), _COMMANDE)
 
 
 # --- the return: the callback hands over, the front completes (`auth/flow.py`) ------

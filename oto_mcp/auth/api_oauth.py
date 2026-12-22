@@ -42,12 +42,12 @@ token the request was made with — a token changed meanwhile (a reconnection, a
 process's renewal) is kept, never overwritten. A dead grant (`invalid_grant`) or a
 refused client (`invalid_client`: the refresh token was issued to a client the server no
 longer accepts for it) is re-checked against the row before it marks anything — a
-refresh token another renewal changed meanwhile is retried once; a new sign-in, or a row
-that is gone, refuses the call. Either MARKS the row (`health_ko`) and asks the member to
-connect again, never purges it — a client refused because an admin mistyped the app's
-secret clears on the next successful renewal, once corrected. Any other refusal (malformed
-request, server error) marks nothing. The access token never goes to the database: a
-process cache keyed by the hash of the row and its refresh token.
+refresh token that changed meanwhile is a reconnection, retried once. Either MARKS the
+row (`health_ko`) and asks the member to connect again, never purges it — a client
+refused because an admin mistyped the app's secret clears on the next successful
+renewal, once corrected. Any other refusal (malformed request, server error) marks
+nothing. The access token never goes to the database: a process cache keyed by the hash
+of the row and its refresh token.
 
 Every request goes out on a session pinned by the egress guard (`egress_transport`).
 """
@@ -67,11 +67,11 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import requests
 
-from .. import credentials_store, duree_totale, egress, egress_transport
+from .. import credentials_store, egress, egress_transport
 from ..connectors import health as connector_health
 from ..texte_tiers import cloture
 from . import flow as oauth_flow
-from . import ligne_relue, pkce
+from . import pkce
 
 logger = logging.getLogger("oto_mcp.auth.api_oauth")
 
@@ -88,9 +88,8 @@ _MAX_ERREUR = 300
 # {opaque key: (access_token, epoch expiry)} — never in the database.
 _JETONS: dict[str, tuple[str, float]] = {}
 _VERROU = threading.Lock()
-#: Refresh tokens OUR renewals rotated → the one that followed (keys of `_cle`): a call
-#: resolved just before a rotation is still of the same sign-in.
-_SUITES: dict[str, str] = {}
+# {row hash: lock} — one renewal at a time per row in this process.
+_RENOUVELLEMENTS: dict[str, threading.Lock] = {}
 
 
 class ApiOAuthRefused(RuntimeError):
@@ -244,22 +243,6 @@ def _en_cache(ligne: tuple, refresh_token: str) -> Optional[str]:
     return cached[0] if cached and cached[1] > time.time() + 60 else None
 
 
-def _noter_la_rotation(ligne: tuple, ancien: str, nouveau: str) -> None:
-    avant, apres = _cle(ligne, ancien), _cle(ligne, nouveau)
-    with _VERROU:
-        _SUITES.pop(apres, None)        # a token handed out again starts over: no loop
-        _SUITES[avant] = apres
-
-
-def _suit(ligne: tuple, resolu: str, rt: str) -> bool:
-    """Is `rt` the refresh token `resolu`, or what our own renewals made of it?"""
-    cle, vise = _cle(ligne, resolu), _cle(ligne, rt)
-    with _VERROU:
-        while cle != vise and cle in _SUITES:
-            cle = _SUITES[cle]
-    return cle == vise
-
-
 def oublier(ligne: tuple) -> None:
     """Drops every cached access token of this row — after the API refused one (401)."""
     p = _prefixe(ligne) + ":"
@@ -403,34 +386,22 @@ def _token_request(token_url: str, data: dict, *, annoncee: bool,
     data = dict(data)
     envoyes = _envoyes(data, client_secret)
     headers = _authentifier(data, client_secret)
-    trop_lent = oauth_flow.OAuthExchangeRefused(
-        f"The sign-in server ({host}) did not finish answering within {_TIMEOUT} s: "
-        "nothing was read.")
-    with duree_totale.au_plus(_TIMEOUT) as coupure:
-        try:
-            r = _session(titulaire).post(token_url, data=data, timeout=_TIMEOUT,
-                                        allow_redirects=False, stream=True,
-                                        headers=headers)
-            redirige = 300 <= r.status_code < 400
-            if redirige:
-                r.close()
-            else:
-                lu = _corps_borne(r, host)
-        except egress.EgressRefused as e:
-            raise oauth_flow.OAuthExchangeRefused(str(e)) from None
-        except requests.RequestException as e:
-            if coupure.echue:
-                raise trop_lent from None
-            raise oauth_flow.OAuthExchangeRefused(
-                f"The sign-in server ({host}) could not be reached ({type(e).__name__}).")
-        if coupure.echue:   # what was read may be cut short
-            raise trop_lent
-    if redirige:
+    try:
+        r = _session(titulaire).post(token_url, data=data, timeout=_TIMEOUT,
+                                    allow_redirects=False, stream=True,
+                                    headers=headers)
+    except egress.EgressRefused as e:
+        raise oauth_flow.OAuthExchangeRefused(str(e)) from None
+    except requests.RequestException as e:
+        raise oauth_flow.OAuthExchangeRefused(
+            f"The sign-in server ({host}) could not be reached ({type(e).__name__}).")
+    if 300 <= r.status_code < 400:
+        r.close()
         raise oauth_flow.OAuthExchangeRefused(
             f"The sign-in server ({host}) answered the token request with a redirect "
             f"(HTTP {r.status_code}): the app's token URL must be the endpoint's final "
             "address.")
-    texte = lu.decode("utf-8", errors="replace")
+    texte = _corps_borne(r, host).decode("utf-8", errors="replace")
     try:
         body = json.loads(texte)
     except ValueError:
@@ -570,50 +541,23 @@ def _lire(ligne: tuple) -> dict:
     return row
 
 
-def _changee() -> "ApiOAuthRefused":
-    return ApiOAuthRefused("api_oauth_renewal_refused", ligne_relue.changee("Custom API"))
+def _verrou_memoire(ligne: tuple) -> threading.Lock:
+    with _VERROU:
+        return _RENOUVELLEMENTS.setdefault(_prefixe(ligne), threading.Lock())
 
 
-def _refresh_token(ligne: tuple, row: dict) -> str:
-    rt = credentials_store.unpack_secret(CONNECTOR, row["secret"]).get("refresh_token")
+def _renouveler(ligne: tuple, fields: dict, *, reprise: bool = False) -> str:
+    with _verrou_memoire(ligne):
+        return _renouveler_seul(ligne, fields, reprise=reprise)
+
+
+def _renouveler_seul(ligne: tuple, fields: dict, *, reprise: bool) -> str:
+    row = _lire(ligne)
+    stored = credentials_store.unpack_secret(CONNECTOR, row["secret"])
+    rt = stored.get("refresh_token") or ""
     if not rt:
         raise ApiOAuthRefused("api_oauth_reconnect",
                               f"This key holds no sign-in: {_reconnecter(ligne[2])}.")
-    return rt
-
-
-def _meme_connexion(avant: dict, apres: dict, *, suivie: bool = False) -> None:
-    """Refuses when the row, replaced during the call, is another sign-in. A renewal keeps
-    `meta` whole; a new sign-in dates its own (`connected_at`), and nothing says it is the
-    same account. The same secret proves it: a key set by hand carries no date. So does
-    `suivie`: our own renewals led from one to the other (`_suit`). Nothing does when the two
-    rows name different apps."""
-    if not ligne_relue.meme_compte(avant.get("meta"), apres.get("meta"), "api_app",
-                                   inconnu=True):
-        raise _changee()
-    if suivie or (avant.get("secret") and avant["secret"] == apres.get("secret")):
-        return
-    if not all(ligne_relue.meme_compte(avant.get("meta"), apres.get("meta"), cle,
-                                       inconnu=False) for cle in ("api_app", "connected_at")):
-        raise _changee()
-
-
-def _renouveler(ligne: tuple, fields: dict) -> str:
-    """The call belongs to the sign-in it was RESOLVED on (`fields`): the row read here,
-    before any wait, must still hold its refresh token, or nothing says whose it is."""
-    depart = _lire(ligne)
-    if not _suit(ligne, (fields.get("refresh_token") or "").strip(),
-                 _refresh_token(ligne, depart)):
-        raise _changee()
-    # One renewal at a time per row in this process, with a bounded wait.
-    with ligne_relue.un_a_la_fois("Custom API", ligne):
-        return _renouveler_seul(ligne, fields, depart)
-
-
-def _renouveler_seul(ligne: tuple, fields: dict, depart: dict, *, reprise: bool = False) -> str:
-    row = _lire(ligne)
-    rt = _refresh_token(ligne, row)
-    _meme_connexion(depart, row, suivie=_suit(ligne, _refresh_token(ligne, depart), rt))
     if (deja := _en_cache(ligne, rt)):
         return deja   # renewed by the call we waited for
     app = _app_de_la_ligne(row)
@@ -645,25 +589,29 @@ def _renouveler_seul(ligne: tuple, fields: dict, depart: dict, *, reprise: bool 
         refus = e
     if refus is None:
         nouveau = tokens.get("refresh_token") or rt
-        with _verrou_ligne(ligne) as conn:
-            now = credentials_store.get_credential_for_update(conn, ligne[0], ligne[1],
-                                                              CONNECTOR, ligne[2])
-            courant = credentials_store.unpack_secret(CONNECTOR, now["secret"]) if now else {}
-            garde = courant.get("refresh_token") == rt
-            if garde and nouveau != rt:
-                credentials_store.remplacer_secret(
-                    conn, ligne[0], ligne[1], CONNECTOR, ligne[2], attendu=now["secret"],
-                    nouveau=_pack({**courant, "refresh_token": nouveau}))
-                # Before the commit: whoever reads the new row finds its origin.
-                _noter_la_rotation(ligne, rt, nouveau)
+        garde = True
+        if nouveau != rt:
+            with _verrou_ligne(ligne) as conn:
+                row = _lire(ligne)
+                courant = credentials_store.unpack_secret(CONNECTOR, row["secret"])
+                if (courant.get("refresh_token") or "") == rt:
+                    credentials_store.set_credential(
+                        ligne[0], ligne[1], CONNECTOR,
+                        _pack({**courant, "refresh_token": nouveau}),
+                        set_by=row.get("set_by"), meta=row.get("meta") or {},
+                        account=ligne[2], conn=conn)
+                else:
+                    # Changed while we asked (a reconnection, another renewal): the
+                    # row's token stays; ours serves this call only, never cached.
+                    garde = False
         if garde:
             _garder(ligne, nouveau, tokens["access_token"], tokens.get("expires_in"))
-            connector_health.record_health(CONNECTOR, ligne, True, None)
-        else:
-            # Another renewal of the SAME connection: the row's token stays; ours serves
-            # this call only, never cached.
-            _meme_connexion(row, _lire(ligne))
+        connector_health.record_health(CONNECTOR, ligne, True, None)
         return tokens["access_token"]
+    if not reprise:
+        now = credentials_store.unpack_secret(CONNECTOR, _lire(ligne)["secret"])
+        if now.get("refresh_token") != rt:
+            return _renouveler_seul(ligne, fields, reprise=True)
     if not isinstance(refus, ClientRefuse):
         message = (f"The sign-in server no longer accepts this connection (expired or "
                    f"revoked): {_reconnecter(ligne[2])}.")
@@ -672,17 +620,10 @@ def _renouveler_seul(ligne: tuple, fields: dict, depart: dict, *, reprise: bool 
                    f"(`invalid_client`): {_reconnecter(ligne[2])}. If it persists after "
                    "connecting again, an org admin checks the app's client ID and client "
                    "secret.")
-    with _verrou_ligne(ligne) as conn:
-        meme = connector_health.mark_rejected_if_unchanged(
-            conn, ligne[0], ligne[1], CONNECTOR, ligne[2], message, sent=row["secret"])
-    if meme:  # raised once the transaction is committed: the mark stays
-        logger.info("custom api: connexion refusée au renouvellement, marquée (app #%s, "
-                    "titulaire=%s)", (app or {}).get("id"), ligne[1])
-        raise ApiOAuthRefused("api_oauth_reconnect", message) from refus
-    _meme_connexion(row, _lire(ligne))
-    if reprise:
-        raise _changee() from refus
-    return _renouveler_seul(ligne, fields, row, reprise=True)
+    logger.info("custom api: connexion refusée au renouvellement, marquée (app #%s, "
+                "titulaire=%s)", (app or {}).get("id"), ligne[1])
+    connector_health.mark_rejected(ligne[0], ligne[1], CONNECTOR, ligne[2], message)
+    raise ApiOAuthRefused("api_oauth_reconnect", message) from refus
 
 
 class ClientRefuse(oauth_flow.OAuthExchangeRefused):

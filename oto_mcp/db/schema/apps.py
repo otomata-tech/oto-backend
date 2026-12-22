@@ -186,8 +186,8 @@ ROLES = """
 -- (`oto_apps op=set_role`). Il RESSERRE ce que le manifeste ouvre à ce lecteur
 -- (tableaux, champs, valeurs, ajouts, agents, fichiers) — jamais plus. NULL = le rôle
 -- par défaut du manifeste (`default_role`). Sur le partage même : il part avec lui
--- (retrait ; un partage échu le garde, et le retrouve s'il est repris), suit la fusion
--- de comptes et l'export comme lui. Colonne AJOUTÉE
+-- (retrait, échéance — un partage échu puis repartagé repart du rôle par défaut, comme
+-- un partage neuf), suit la fusion de comptes et l'export comme lui. Colonne AJOUTÉE
 -- (révision `20261209_0852_app_roles`) : le fragment `grants.GRANTS` a déjà été joué.
 ALTER TABLE resource_grants ADD COLUMN IF NOT EXISTS app_role TEXT;
 -- L'IDENTITÉ d'un partage (`docs/apps.md` § Accès par l'app) : un numéro jamais repris,
@@ -357,65 +357,4 @@ CREATE TABLE IF NOT EXISTS app_trees (
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS tree_id BIGINT;
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS draft_tree_id BIGINT;
 ALTER TABLE app_revisions ADD COLUMN IF NOT EXISTS tree_id BIGINT;
-"""
-
-FICHIERS_DE_LIGNE = """
--- Les fichiers JOINTS à une ligne d'un tableau (`docs/apps.md` § Des fichiers sur une
--- ligne) : la GED d'un dossier, ses pièces, ses documents produits. Ils appartiennent à la
--- LIGNE (`ns_id`, `row_id`), pas à qui les a déposés ni à l'app par laquelle ils sont
--- arrivés : toute app qui déclare ce tableau avec `files: true` les montre à qui voit
--- la ligne (mêmes droits, même rôle, même périmètre de lignes qu'une lecture). Aucune
--- rétention : ils restent tant que la ligne existe.
-CREATE TABLE IF NOT EXISTS app_row_files (
-    id BIGSERIAL PRIMARY KEY,
-    -- `SET NULL`, pas `CASCADE` : un tableau supprimé laisse ses lignes de fichiers, que
-    -- la purge de maintenance retire (l'objet du stockage d'abord) — jamais un objet
-    -- orphelin. Une ligne sans tableau n'est lue par personne.
-    ns_id BIGINT REFERENCES user_datastores(id) ON DELETE SET NULL,
-    row_id TEXT NOT NULL,
-    -- L'org où vit le tableau : à qui est la ligne une fois le tableau supprimé. Elle suit
-    -- un changement de propriétaire et se fige à la suppression
-    -- (`db/datastore_ns._les_fichiers_suivent`). NULL : une personne sans aucune org.
-    org_id BIGINT,
-    -- L'app par laquelle il est arrivé : une provenance, pas un propriétaire — l'app
-    -- supprimée, le fichier reste à sa ligne.
-    app_id BIGINT REFERENCES apps(id) ON DELETE SET NULL,
-    -- Qui l'a déposé. Son compte effacé, la colonne se vide : le fichier reste à sa ligne,
-    -- sans rien qui désigne la personne.
-    uploaded_by TEXT REFERENCES users(sub) ON DELETE SET NULL,
-    s3_key TEXT NOT NULL,
-    name TEXT NOT NULL,
-    media_type TEXT NOT NULL,
-    size BIGINT NOT NULL,
-    origin TEXT NOT NULL DEFAULT 'upload',
-    -- Posé par la purge quand la ligne (ou son tableau) n'existe plus, retiré si elle
-    -- revient (restauration) : l'objet ne part qu'après un délai de grâce.
-    orphaned_at TIMESTAMPTZ,
-    -- Posée à la réservation d'un dépôt (la ligne naît AVANT l'objet), vidée quand l'objet
-    -- est écrit : tant qu'elle est là, le fichier n'est servi à personne, et la purge le
-    -- retire une fois l'heure passée (dépôt coupé en route).
-    erase_after TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS app_row_files_row_idx ON app_row_files (ns_id, row_id, id DESC);
-CREATE INDEX IF NOT EXISTS app_row_files_app_idx ON app_row_files (app_id);
-CREATE INDEX IF NOT EXISTS app_row_files_uploaded_by_idx ON app_row_files (uploaded_by);
--- Qui a retiré un fichier joint (`delete_file`), lu par les seuls administrateurs de l'org :
--- ni son nom ni son contenu. Gardée `db.apps.SUPPRESSIONS_MOIS` mois. Un compte effacé
--- laisse la ligne sans rien qui le désigne ; quitter l'org n'y change rien.
-CREATE TABLE IF NOT EXISTS app_row_file_deletions (
-    id BIGSERIAL PRIMARY KEY,
-    -- L'org où vivait le tableau au retrait : la trace ne suit pas un tableau cédé.
-    org_id BIGINT NOT NULL,
-    file_id BIGINT NOT NULL,
-    ns_id BIGINT NOT NULL,
-    row_id TEXT NOT NULL,
-    uploaded_by TEXT REFERENCES users(sub) ON DELETE SET NULL,
-    deleted_by TEXT REFERENCES users(sub) ON DELETE SET NULL,
-    deleted_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
-);
-CREATE INDEX IF NOT EXISTS app_row_file_deletions_org_idx ON app_row_file_deletions (org_id, id DESC);
-CREATE INDEX IF NOT EXISTS app_row_file_deletions_at_idx ON app_row_file_deletions (deleted_at);
-CREATE INDEX IF NOT EXISTS app_row_file_deletions_up_idx ON app_row_file_deletions (uploaded_by);
-CREATE INDEX IF NOT EXISTS app_row_file_deletions_by_idx ON app_row_file_deletions (deleted_by);
 """

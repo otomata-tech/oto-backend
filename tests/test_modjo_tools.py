@@ -267,7 +267,7 @@ def test_un_objet_seul_est_servi_entier_et_refuse_full(banc):
 def test_les_membres_sans_telephone_ni_fuseau(banc):
     banc.prepare = _rendre("list_users", {"data": [{
         "id": 2, "email": "jane@company.example", "firstName": "Jane", "lastName": "Doe",
-        "phoneNumber": "+33199000000", "jobTitle": "AE", "role": "user",
+        "phoneNumber": "+33100000000", "jobTitle": "AE", "role": "user",
         "timezone": "Europe/Paris", "createdOn": "x", "modifiedOn": "y"}],
         "pagination": _PAGE})
     (u,) = _appeler(banc, "modjo_workspace", op="users")["data"]

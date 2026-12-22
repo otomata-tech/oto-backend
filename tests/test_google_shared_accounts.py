@@ -252,7 +252,7 @@ def test_le_refresh_et_la_sante_secrivent_sur_lentite_partagee(monkeypatch):
     coffre = _coffre(monkeypatch, org="hello@x.test", token=None)
     sante = []
     from oto_mcp.connectors import health
-    monkeypatch.setattr(health, "record_health", lambda prov, scope, ok, err, conn=None: sante.append(scope))
+    monkeypatch.setattr(health, "record_health", lambda prov, scope, ok, err: sante.append(scope))
 
     class _OK:
         status_code, text = 200, ""

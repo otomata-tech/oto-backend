@@ -21,10 +21,10 @@ description: >-
 # crée un env éphémère SANS les deps projet (piège, ModuleNotFoundError). Recette :
 uv pip install --python .venv/bin/python "pytest>=8.0" "pytest-asyncio>=0.24"
 .venv/bin/python -m pytest -q
-# La CI lance la MÊME commande : au tag, si elle n'est pas déjà verte sur ce commit, sans chemin (suite complète) ;
+# La CI lance la MÊME commande : au tag, sans chemin (`pytest -q -n 4`, suite complète) ;
 # au push sur `main`, suivie des fichiers que retient `scripts/selection_tests.py` (volets
 # touchés + socle, `tests/volets.toml`, #1185) — le même script se lance à la main :
-# `python3 scripts/selection_tests.py --base origin/main --tete HEAD` (`--brouillon` : ce que joue une PR en brouillon). Globber (`tests/*.py tests/*/`)
+# `python3 scripts/selection_tests.py --base origin/main --tete HEAD`. Globber (`tests/*.py tests/*/`)
 # reste permis (#508) : `tests/conftest.py` passé en argument est remplacé par un nœud vide
 # (`pytest_collect_file`, tests/conftest.py) — sans lui, `import file mismatch` (trois
 # `conftest.py` partagent le basename) interrompait toute la collecte.
@@ -194,9 +194,8 @@ uv pip install --python .venv/bin/python "pytest>=8.0" "pytest-asyncio>=0.24"
 #   tag  `v*`    → PROD    (« Deploy prod », deploy.yml : suite complète en parts
 #                  parallèles (`suite-tests.yml`, agrégée par `test`), puis script
 #                  serveur oto-backend.sh <tag> : git reset --hard <tag> → prod. La
-#                  suite complète ne se rejoue pas si elle est déjà verte sur ce commit
-#                  exact, `scripts/suite_verte.py` ; le push joue volets touchés + socle,
-#                  ou la suite complète si le diff est transverse)
+#                  suite complète ne tourne QU'ICI depuis #1185 ; le push ne joue que
+#                  volets touchés + socle, répartis de la même façon)
 # Le deploy = SSH box dédiée via runner self-hosted : reset au ref +
 # **`uv sync --frozen`** (le jeu exact de `uv.lock` ; un ref sans verrou est refusé,
 # docs/verrou-dependances.md) + restart + **smoke HTTP**
@@ -212,12 +211,12 @@ git push origin main            # → CI (aucun déploiement)
 git tag v1.2.3 && git push origin v1.2.3   # → PROD (tags v* immuables, ruleset)
 # ⚠️ La prod EXIGE que le sha du tag soit sur main (pointe ou ancêtre) ET que le run
 # « CI » poussé sur main à ce sha exact soit vert, job `test` compris
-# (`scripts/garde_tronc_vert.py`) ; puis la suite complète verte sur ce sha, jouée si elle manque. Donc :
+# (`scripts/garde_tronc_vert.py`) ; puis elle joue la suite complète au tag. Donc :
 # taguer la pointe d'une poussée sur main dont le run « CI » est vert. Un refus nomme ce
 # qu'il a lu — l'identifiant du run et sa conclusion exacte —, il n'y a rien à deviner.
 # Porte de secours (run CI purgé, incident GitHub) : lancer « Deploy prod » en
 # workflow_dispatch avec `sans_garde_tronc: true` — délibéré, tracé, et hors d'atteinte
-# d'une simple poussée de tag. La suite complète du tag se rejoue toujours.
+# d'une simple poussée de tag. La suite complète du tag tourne quand même.
 
 # Logs
 ssh -i ~/.ssh/<clé> root@<box> "journalctl -u oto-mcp -f"
@@ -271,8 +270,6 @@ un rattrapage de données qui déchiffre en a besoin dès que la base porte des 
 sous Key Manager seul, c'est sa seule clé. Le rechiffrement de fond lui-même :
 `lanceur maintenance rechiffrer-coffre [--apply | --verifier] [--lot N]`, avec la même ligne
 `LoadCredential=scw-kms` (docs/connector-vault.md §Le rechiffrement de fond).
-`maintenance all` sort en `2`, sans jouer aucun travail, si le trousseau déclaré ne s'ouvre
-pas ; `systemctl status` de l'unité le montre en échec.
 
 ```bash
 # Sur la box (prod).
@@ -360,63 +357,6 @@ sudo -E env $(cat /opt/oto-mcp/.env | xargs) \
 main, jamais en crontab) : deux exécutants sur la même base se disputeraient les mêmes
 lignes.
 
-### Durée et contenu des copies gardées — `OTO_CONTENUS_REDUITS`
-
-Réglage d'installation (`oto_mcp/contenus_reduits.py`), lu par le serveur ET par
-`oto-mcp maintenance` : le poser dans l'environnement des deux. Le serveur écrit l'état retenu à
-chaque démarrage (`contenus gardés : …`) ; une valeur mal formée refuse de démarrer.
-
-| | absent ou `0` | `1` |
-| --- | --- | --- |
-| Messages envoyés ou préparés, au journal | gardés tels quels, erreurs comprises | empreinte et taille, nature de l'erreur |
-| Emails planifiés finis | gardés sans durée | contenu retiré après 7 ou 30 jours |
-| Travaux de transcription | texte, vocabulaire et nom de fichier gardés | repères seuls si la page porte le texte, nom retiré après 7 jours, tout retiré avec la page |
-
-N'en dépendent pas : le masquage des secrets et des réglages de connecteurs, les rapports
-techniques, l'effacement de l'audio, la file des objets à retirer.
-
-Posé plus tard, il vaut pour ce qui finit ensuite. Ce qui a fini avant est compté (`anciens`)
-et attend `OTO_EMAILS_PLANIFIES_ANCIENS` ou `OTO_TRANSCRIPTIONS_ANCIENNES`, qui ne réduisent
-rien sans lui (le second vaut aussi, seul, pour l'audio des anciens travaux). Une exception :
-supprimer une page vide ses travaux de transcription, anciens compris. Retiré plus tard, il
-arrête toute réduction ; ce qui est déjà réduit ne revient pas.
-
-### Durée de conservation des emails planifiés — `oto-mcp maintenance emails-planifies`
-
-Avec `OTO_CONTENUS_REDUITS=1`, le timer quotidien réduit les emails planifiés finis : 7 jours
-après l'envoi, 30 après un échec définitif ou une annulation (`db/conservation_emails.py`).
-Partent le destinataire, les copies, l'objet, le corps, l'adresse de réponse et le détail de l'erreur ; restent le
-résultat, les dates, l'expéditeur et le transport. Un email en attente n'est jamais touché.
-Les emails finis AVANT cette règle sont comptés (`anciens`), et réduits seulement si
-`OTO_EMAILS_PLANIFIES_ANCIENS` est posé dans l'environnement de l'instance. Ce qui est réduit
-ne revient que d'une sauvegarde de la base.
-
-```bash
-lanceur maintenance emails-planifies --dry-run
-```
-
-### Durée de conservation des travaux de transcription — `oto-mcp maintenance transcriptions`
-
-Le timer quotidien joue `transcriptions` (texte, nom de fichier, détail d'échec) et
-`transcriptions-audio` (audio de travail resté après la fin de son travail) ; la règle est
-dans `db/conservation_transcriptions.py`. Le premier ne vide rien sans
-`OTO_CONTENUS_REDUITS=1` ; le second n'en dépend pas. Les travaux finis AVANT elle sont
-comptés à chaque passage, jamais touchés, tant que `OTO_TRANSCRIPTIONS_ANCIENNES` n'est pas posé
-dans l'environnement de l'instance.
-
-```bash
-lanceur maintenance transcriptions --dry-run         # compte, dont `detail_anciens`
-lanceur maintenance transcriptions-audio --dry-run
-```
-
-`detail_anciens` dit ce que le réglage ferait des anciens : `texte_dans_la_page` (la copie
-part), `page_supprimee` (tout part), `copie_gardee` (page retouchée ou incomplète : la copie
-reste), `sans_texte`, `echecs`. Le réglage posé, le passage suivant du timer les traite, par
-lots ; ce qu'il vide ne revient que d'une sauvegarde de la base. L'audio dit `sans_travail`
-n'est jamais retiré. Les autres sont effacés, et leurs anciennes versions suivent la durée de
-vie du stockage, sauf quand la transcription a réussi : elles partent avec l'audio. Celle d'un
-échec part sept jours après (`echecs_a_terme`) ; un échec d'avant cette règle n'est pas compté.
-
 ### Copier le coffre des connecteurs renommés — `oto-mcp maintenance copies-du-coffre`
 
 La copie re-chiffrée du coffre d'un connecteur renommé (`sharepoint` → `microsoft`,
@@ -491,32 +431,6 @@ qui ferme au premier passage (elle ne lit que `users` et `empreintes_2fa`, qui e
 déjà) ou juste après, et en tout cas AVANT d'abonner le webhook à `PostSignIn` : sans
 empreinte, chaque première connexion fermerait les sessions de son compte une fois.
 Les comptes nés ensuite reçoivent la leur à `PostRegister`.
-
-### Créer l'application Logto d'un assistant — `oto-mcp maintenance assistant-logto`
-
-Un assistant sans CIMD se connecte par une application Logto tierce, créée une fois par
-instance (`docs/auth-logto.md` §Les clients sans CIMD). La commande la crée, déclare ses
-droits (`email`, `profile`), relit le tout et affiche la variable à poser.
-
-```bash
-assistant-logto le-chat                    # à blanc : dit ce qui serait créé
-assistant-logto le-chat --appliquer        # crée, relit, affiche OTO_MCP_DCR_LE_CHAT_CLIENT_ID=…
-assistant-logto grok --appliquer           # de même pour Grok
-assistant-logto gemini --retour <adresse affichée par Gemini> \
-  --secret-vers <fichier neuf> --appliquer # une application par personne
-```
-
-`--type SPA` crée une application à renouvellement systématique au lieu de `Native`, le
-défaut ; le type ne se change plus après la création. Pour Gemini, l'application a un
-secret : il s'écrit dans le fichier donné, neuf et en 600, et n'est jamais affiché ; le
-remettre à la personne avec l'identifiant, puis détruire le fichier.
-
-Rejouée, la commande retrouve l'application en place et ne crée rien ; elle ne modifie ni
-ne supprime jamais une application. Une application non tierce à la même adresse de retour,
-ou « DCR · » d'une version antérieure, est signalée en avertissement, sans bloquer. « INCOMPLÈTE » : ne pas poser l'identifiant, retirer
-l'application à la main dans la console Logto, puis rejouer. Codes de sortie : 0 en place
-et complète, 2 erreur, 3 à blanc et à créer. Exige `LOGTO_ENDPOINT` et le credential de
-management Logto de l'instance ; n'ouvre pas la base.
 
 ### Retirer les jetons rangés dans `meta` — `oto-mcp maintenance jetons-en-meta`
 

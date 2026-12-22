@@ -367,8 +367,6 @@ def register(mcp: FastMCP) -> None:
         for key, fn in blocks.items():
             try:
                 out[key] = fn()
-            except McpError:  # the commune code itself is refused: no block can run
-                raise
             # noqa: SILENT — the per-layer failure is rendered in the result row
             except Exception as e:  # noqa: BLE001 — degrade per block
                 out[key] = {"error": f"{type(e).__name__}: {e}"}

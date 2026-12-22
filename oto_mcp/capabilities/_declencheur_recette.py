@@ -22,7 +22,6 @@ sautent l'occurrence (`refused_no_model`) — jamais un run de modèle. La lectu
 from __future__ import annotations
 
 import logging
-import unicodedata
 from typing import Any, Optional
 
 from pydantic import BaseModel, Field
@@ -35,22 +34,13 @@ from ._types import AuthzDenied
 
 logger = logging.getLogger(__name__)
 
-#: Le nom d'un compte affiché à côté de son adresse : sa longueur, « … » compris.
-NOM_MAX = 80
-#: Contrôle, format (dont le sens d'écriture), saut de ligne ou de paragraphe, demi-codet.
-_HORS_LIGNE = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs"})
-
 #: Le genre de travail que joue un agent-recette.
 FAMILLE = runner_models.FAMILLE_RECETTE
 
 #: Les champs d'un agent à modèle, refusés sur un agent-recette (nommés dans le refus).
 CHAMPS_D_AGENT = ("procedure", "model", "input", "tools", "max_steps", "max_tokens",
-                  "max_run_seconds", "platform_tools", "effort", "temperature")
-
-#: Le paramètre sous lequel un agent-recette WEBHOOK passe le corps reçu à sa recette
-#: (`payload_mode` inline | fields). Un seul nom, jamais étalé dans les params : un
-#: expéditeur ne peut pas réécrire un paramètre épinglé par le propriétaire.
-PARAM_EVENEMENT = "event"
+                  "max_run_seconds", "platform_tools", "payload_mode", "payload_fields",
+                  "effort", "temperature")
 
 
 class RecipeSpec(BaseModel):
@@ -158,46 +148,6 @@ def _tableau_ecrivable(datastore: Any, sub: str, org_id: int) -> None:
         session_org.reset_call_org(jeton)
 
 
-def tourne_pour(org_id: int, version: dict, sub: str) -> bool:
-    """`sub` lance-t-il cette version depuis une app ? Celle qu'un administrateur ACTUEL de
-    l'org a publiée vaut pour tous ; celle d'un autre, pour lui seul. Le rôle est celui
-    d'`org_members`, jamais l'escalade d'un opérateur de la plateforme."""
-    from .. import org_store
-    publieur = version.get("decided_by")
-    return publieur is not None and (
-        publieur == sub or org_store.get_org_role(int(org_id), publieur) == "org_admin")
-
-
-def ecritures_dehors(corps: dict) -> list[str]:
-    """Les écritures chez un tiers que cette version déclare (`writes`)."""
-    return [w for w in (corps.get("writes") or []) if isinstance(w, str)]
-
-
-def _nom_affichable(nom: Optional[str]) -> str:
-    """Le nom sur une ligne, borné : ni contrôle, ni sens d'écriture, ni saut de ligne."""
-    propre = "".join(" " if unicodedata.category(c) in _HORS_LIGNE else c for c in nom or "")
-    propre = " ".join(propre.split())
-    return propre if len(propre) <= NOM_MAX else propre[:NOM_MAX - 1].rstrip() + "…"
-
-
-def nom_du_compte(sub: Optional[str]) -> Optional[str]:
-    """« adresse (nom) » : l'adresse d'abord, car un nom se choisit ; `None` : inconnu."""
-    from .. import db
-    compte = (db.get_user(sub) or {}) if sub else {}
-    nom, email = _nom_affichable(compte.get("name")), compte.get("email")
-    if not email:
-        return f"{nom} (address unknown)" if nom else None
-    return email if nom.casefold() in ("", email.casefold()) else f"{email} ({nom})"
-
-
-def tableau_parent(corps: dict) -> Optional[str]:
-    """Le numéro du tableau PARENT d'une recette déclarative à `for_each`, ou None. Le run
-    y écrit aussi : l'état de chaque ligne traitée (`status_column`, créée si elle
-    manque)."""
-    fe = None if code_recette.est_code(corps) else corps.get("for_each")
-    return str(int(fe["datastore"])) if isinstance(fe, dict) else None
-
-
 def valider(org_id: int, spec: dict, actuel: Optional[dict] = None, *,
             sub: str, verifier_tableau: bool = True) -> dict:
     """La recette à stocker sur l'agent : `{slug, version, params, datastore}`, la
@@ -230,34 +180,6 @@ def valider(org_id: int, spec: dict, actuel: Optional[dict] = None, *,
         _tableau_ecrivable(datastore, sub, org_id)
     return {"slug": slug, "version": int(v["version"]),
             "params": params or None, "datastore": int(datastore) if datastore else None}
-
-
-def exiger_le_parametre_evenement(org_id: int, recette: dict, mode: Optional[str]) -> None:
-    """Un agent-recette webhook qui transmet le corps reçu (`payload_mode` inline |
-    fields) le passe sous `params.event` : la recette épinglée doit pouvoir le
-    recevoir. Refus nommés, à la pose et à chaque retouche :
-
-    - `recipe_event_param_missing` : la recette déclare des params, mais pas `event`
-      (`contrat.params_resolus` refuserait chaque livraison en `unknown param`) ;
-    - `recipe_event_param_pinned` : `event` épinglé dans `recipe.params` — la
-      livraison le remplacerait, l'épingle mentirait.
-
-    Un `event` REQUIS est déjà refusé à la pose (`recipe_missing_params` : ni la pose
-    ni `run_now` n'ont de corps). `ignore` (le défaut) ne transmet rien et n'exige rien."""
-    if (mode or "ignore") == "ignore":
-        return
-    if PARAM_EVENEMENT in (recette.get("params") or {}):
-        raise AuthzDenied(400, "recipe_event_param_pinned",
-                          f"`recipe.params.{PARAM_EVENEMENT}` is filled by each delivery "
-                          f"(payload_mode={mode}): do not pin it.")
-    _, v = _fiche_et_version(org_id, recette.get("slug") or "", recette.get("version"))
-    declares = (v.get("body") or {}).get("params") or {}
-    if declares and PARAM_EVENEMENT not in declares:
-        raise AuthzDenied(400, "recipe_event_param_missing",
-                          f"payload_mode={mode} passes the received body as "
-                          f"`params.{PARAM_EVENEMENT}`, and recipe `{recette.get('slug')}` "
-                          f"v{v.get('version')} does not declare `{PARAM_EVENEMENT}`. "
-                          "Declare it (not required) in a new version, then re-pin.")
 
 
 def motif_de_refus(t: dict) -> Optional[tuple[str, str]]:
@@ -293,21 +215,14 @@ def outils(org_id: int, r: dict) -> list[str]:
     return list(dict.fromkeys(["oto_recipe", *cites]))
 
 
-def charge(t: dict, origine: str, *, project_id: Optional[int],
-           evenement: Any = None) -> dict:
+def charge(t: dict, origine: str, *, project_id: Optional[int]) -> dict:
     """La charge du travail `start` d'un agent-recette — UNE définition pour l'horloge,
     le webhook et `run_now`. Aucune instruction, aucun modèle. `project_id` : celui que
-    l'appelant a résolu par `_projet_de_l_agent.de_l_agent`, la voie des trois.
-    `evenement` : ce que le webhook transmet du corps reçu (`runner_hook.
-    evenement_de_recette`), posé sous `params.event` — une DONNÉE d'un tiers, que le
-    jeton délégué rejoue telle quelle (`recipes._exiger_la_recette_du_travail`)."""
+    l'appelant a résolu par `_projet_de_l_agent.de_l_agent`, la voie des trois."""
     r = t["recipe"]
-    params = dict(r.get("params") or {})
-    if evenement is not None:
-        params[PARAM_EVENEMENT] = evenement
     return {
         "recipe": {"slug": r["slug"], "version": int(r["version"]), "scope": "org",
-                   "params": params,
+                   "params": r.get("params") or {},
                    **({"datastore": int(r["datastore"])} if r.get("datastore") else {})},
         "model_family": FAMILLE,
         "tools": outils(int(t["org_id"]), r),

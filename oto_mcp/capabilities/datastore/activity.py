@@ -20,11 +20,6 @@ lectures, réservations, refus. ⚠️ Les révisions écrites avant l'estampill
 `geste_id`) ne se rattachent à aucun appel : elles apparaissent en `kind='revision'` À
 CÔTÉ de l'appel qui les a faites.
 
-**Ce qu'un lecteur voit du geste d'une AUTRE organisation** est réglé par
-`db/lecteur_activite.py` : le message d'un échec reste à l'organisation qui a fait le
-geste, le run aussi, l'identité de l'auteur à son organisation et au propriétaire du
-tableau.
-
 Autz : `SUB_ONLY` au seuil, le vrai gate est la LECTURE du datastore — résolu par le
 store (scopé org active + ownership), jamais par l'id nu passé en path. Un datastore
 hors périmètre est un 404 (on ne divulgue pas son existence), comme partout ailleurs
@@ -32,19 +27,16 @@ dans le datastore.
 """
 from __future__ import annotations
 
-from functools import partial
 from typing import Optional
 
 from pydantic import BaseModel, Field
 
-from ... import db, group_store
+from ... import db
 from ...datastore.identite import Adresse
 from ...datastore import journal as datastore_journal
-from ...datastore import acces_agent, regle_attendue
 from ...datastore import schema as dsv2
 from ...datastore.core import DatastoreNotFound, RowNotFound, make_store
 from ...db import historique
-from ...db.lecteur_activite import ECHEC, Lecteur
 from .._authz import SUB_ONLY
 from .._lecture_bornee import bornee
 from .._types import AuthzDenied, Capability, ResolvedCtx, RestBinding
@@ -85,36 +77,6 @@ def _store(sub: Optional[str]):
     return make_store(sub)
 
 
-def _lecteur(ctx: ResolvedCtx, nsctx) -> Lecteur:
-    """Qui lit ce tableau, sous quelle organisation, et s'il lit comme propriétaire. Un
-    tableau d'équipe appartient à l'organisation de l'équipe ; un propriétaire inconnu ne
-    fait de personne un propriétaire. Un agent ne lit pas le nom d'une colonne que le
-    tableau lui masque ; à l'écran, une personne le lit."""
-    possede = False
-    if nsctx.owner_id is not None:
-        if nsctx.owner_type == "user":
-            possede = nsctx.owner_id == ctx.sub
-        elif ctx.org_id is not None:
-            org = (int(nsctx.owner_id) if nsctx.owner_type == "org" else
-                   group_store.org_ids_of_groups([int(nsctx.owner_id)]).get(int(nsctx.owner_id))
-                   if nsctx.owner_type == "group" else None)
-            possede = org == int(ctx.org_id)
-    return Lecteur(sub=ctx.sub, org_id=ctx.org_id, proprietaire=possede,
-                   regle=partial(regle_attendue.phrase, acces_agent.schema_servi(nsctx.schema)))
-
-
-def _taire_les_lignes_inconnues(ns_id: int, entries: list[dict]) -> None:
-    """Un échec dont le message est tu cite la ligne telle que l'appel l'a tapée : elle
-    n'est servie que si elle est de ce tableau."""
-    tus = [e for e in entries if str(e.get("error") or "").startswith(ECHEC) and e.get("row_id")]
-    if not tus:
-        return
-    connues = db.datastore_rows_by_ids(int(ns_id), sorted({str(e["row_id"]) for e in tus}))
-    for e in tus:
-        if str(e["row_id"]) not in connues:
-            e["row_id"] = None
-
-
 def _attach_emails(entries: list[dict]) -> list[dict]:
     """Renseigne `email` sur les entrées — l'auteur du geste, en UN lot.
 
@@ -135,12 +97,10 @@ def _attach_emails(entries: list[dict]) -> list[dict]:
 
 
 def _entree_de_revision(row_id: str, revisions: list[dict],
-                        status_key: Optional[str], lecteur: Lecteur,
-                        org_id: Optional[int]) -> dict:
+                        status_key: Optional[str]) -> dict:
     """Une écriture que `tool_calls` ne connaît pas → entrée `kind='revision'`, par le
     MÊME producteur que les appels (`_ds_activity_entry`) : mêmes clés, toujours.
-    `revisions` est le geste entier, plus récente d'abord ; `org_id`, l'organisation du
-    geste quand c'est celle du lecteur."""
+    `revisions` est le geste entier, plus récente d'abord."""
     derniere = revisions[0]
     champs = sorted({k for r in revisions for k in (r["diff"] or {})})
     statut = [r["diff"][status_key] for r in reversed(revisions)
@@ -152,7 +112,6 @@ def _entree_de_revision(row_id: str, revisions: list[dict],
         "ok": True,
         # Un sub résout son email à la lecture ; `service:<nom>` n'en a pas.
         "sub": acteur if acteur and not acteur.startswith("service:") else None,
-        "org_id": org_id,
         "run_id": derniere["run_id"],
         "call_uid": derniere["geste_id"],
         # Déballé, comme le relevé d'une mutation (`journal.status_of`, #586) : une
@@ -160,27 +119,11 @@ def _entree_de_revision(row_id: str, revisions: list[dict],
         "args": {"id": row_id, "fields": champs,
                  "from_status": dsv2.unwrap(statut[0].get("avant")) if statut else None,
                  "to_status": dsv2.unwrap(statut[-1].get("apres")) if statut else None},
-    }, lecteur)
-
-
-def _poser_les_revisions(entree: dict, revisions: list[dict], lecteur: Lecteur) -> None:
-    """Les révisions d'un geste sur son entrée. L'acteur est l'auteur : tu quand l'entrée
-    ne le nomme pas (`service:<nom>` n'est pas une personne, il reste). Le run suit
-    l'entrée : tu quand elle n'en porte pas."""
-    def acteur(nom: Optional[str]) -> Optional[str]:
-        personne = nom is not None and not nom.startswith("service:")
-        cache = personne and not lecteur.proprietaire and nom != entree.get("sub")
-        return None if cache else nom
-
-    entree.update(revisions=[{**r, "acteur": acteur(r["acteur"]),
-                              "run_id": r["run_id"] if entree.get("run_id") else None}
-                             for r in revisions],
-                  source=revisions[0]["source"], acteur=acteur(revisions[0]["acteur"]))
+    })
 
 
 def _joindre_les_revisions(activity: list[dict], ns_id: Optional[int], row_id: str,
-                           status_key: Optional[str], limit: int,
-                           lecteur: Lecteur) -> list[dict]:
+                           status_key: Optional[str], limit: int) -> list[dict]:
     """Pose sur chaque appel les révisions de CETTE ligne qu'il a écrites (par le
     geste), et ajoute une entrée pour chaque écriture qu'aucun appel ne porte. Rend le
     parcours trié du plus récent au plus ancien, borné à `limit`."""
@@ -193,13 +136,12 @@ def _joindre_les_revisions(activity: list[dict], ns_id: Optional[int], row_id: s
     for entree in activity:
         revisions = par_geste.pop(entree.get("geste_id"), None) if entree.get("geste_id") else None
         if revisions:
-            _poser_les_revisions(entree, revisions, lecteur)
-    de_son_org = historique.revisions_d_une_org(
-        [revisions[0] for revisions in par_geste.values()], lecteur.org_id)
+            entree.update(revisions=revisions, source=revisions[0]["source"],
+                          acteur=revisions[0]["acteur"])
     for revisions in par_geste.values():
-        org_id = lecteur.org_id if revisions[0]["id"] in de_son_org else None
-        entree = _entree_de_revision(row_id, revisions, status_key, lecteur, org_id)
-        _poser_les_revisions(entree, revisions, lecteur)
+        entree = _entree_de_revision(row_id, revisions, status_key)
+        entree.update(revisions=revisions, source=revisions[0]["source"],
+                      acteur=revisions[0]["acteur"])
         activity.append(entree)
     activity.sort(key=lambda e: e.get("created_at") or "", reverse=True)
     return activity[:limit]
@@ -219,7 +161,6 @@ def _row_activity(ctx: ResolvedCtx, inp: RowActivityInput) -> dict:
     key = store.declared_key(inp.datastore)
     key_value = row.get(key) if key else None
     nsctx = datastore_journal.context(store, inp.datastore, ns_id=ns_id)
-    lecteur = _lecteur(ctx, nsctx)
     # Le PROPRIÉTAIRE part avec la requête : l'axe « clé métier » est une recherche de
     # sous-chaîne dans les args, il doit être borné au tenant (sinon une clé banale
     # remonterait les gestes d'une autre org).
@@ -227,9 +168,9 @@ def _row_activity(ctx: ResolvedCtx, inp: RowActivityInput) -> dict:
         inp.row_id, str(key_value) if key_value is not None else None,
         ns_id=ns_id, created_at=row.get("_created_at"),
         owner_type=nsctx.owner_type, owner_id=nsctx.owner_id,
-        lecteur=lecteur, limit=LIMITE_PARCOURS)
+        limit=LIMITE_PARCOURS)
     activity = _joindre_les_revisions(activity, nsctx.ns_id, inp.row_id,
-                                      nsctx.status_key, LIMITE_PARCOURS, lecteur)
+                                      nsctx.status_key, LIMITE_PARCOURS)
     # Toutes ces entrées parlent de CETTE ligne (c'est le critère de la requête) → son
     # libellé les qualifie toutes, y compris celles matchées par clé métier dont les
     # args ne portent pas d'`id`. Pas de relecture : la ligne est déjà là.
@@ -254,8 +195,7 @@ def _activity(ctx: ResolvedCtx, inp: DatastoreActivityInput) -> dict:
     # sinon, cf. `db.datastore_activity`).
     activity = db.datastore_activity(
         ns_id, nsctx.name, owner_type=nsctx.owner_type, owner_id=nsctx.owner_id,
-        lecteur=_lecteur(ctx, nsctx), limit=inp.limit)
-    _taire_les_lignes_inconnues(ns_id, activity)
+        limit=inp.limit)
     datastore_journal.attach_titles(ns_id, nsctx.title_key, activity)
     _attach_emails(activity)
     return {"activity": activity, "retention_days": RETENTION_DAYS}
@@ -287,29 +227,14 @@ class ActivityEntry(BaseModel):
     # appel journalisé ne porte : `tool` y est `null`.
     kind: Optional[str] = None
     tool: Optional[str] = None
-    org_name: Optional[str] = Field(default=None, description=(
-        "L'organisation sous laquelle le geste a été fait. `null` pour un geste sans "
-        "organisation, et pour une écriture qu'aucun appel ne porte."))
-    sub: Optional[str] = Field(default=None, description=(
-        "L'auteur du geste. Servi à son organisation et au propriétaire du tableau ; "
-        "`null` pour une autre organisation, qui lit `org_name`."))
+    sub: Optional[str] = None
     # Résolu à la LECTURE (`tool_calls.email` est NULL en base) — la colonne « qui »
     # afficherait un uuid sinon.
-    email: Optional[str] = Field(default=None, description=(
-        "L'adresse de l'auteur, servie aux mêmes lecteurs que `sub`."))
+    email: Optional[str] = None
     ok: Optional[bool] = None
-    error: Optional[str] = Field(default=None, description=(
-        "Le message d'un geste en échec, servi à l'organisation qui l'a fait. Une autre "
-        f"organisation, propriétaire du tableau comprise, lit « {ECHEC} », suivi des "
-        "colonnes qui ont bloqué et de la règle attendue, telles que le schéma du tableau "
-        "les déclare : `fields` et les états sont alors vides."))
-    error_code: Optional[str] = Field(default=None, description=(
-        "La catégorie de l'erreur (`invalid_input`, `not_found`…), servie à tout lecteur "
-        "du tableau. `null` sur un geste réussi."))
+    error: Optional[str] = None
 
     # ── Le run qui portait le geste (ADR 0017), quand il y en avait un ────────
-    # Les quatre champs vont à l'organisation du geste ; `null` pour toute autre, le
-    # propriétaire du tableau compris (`db/lecteur_activite.py`).
     run_id: Optional[int] = None
     run_label: Optional[str] = None
     # Le guide sous lequel le run s'est déclaré.

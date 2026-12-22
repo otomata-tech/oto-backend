@@ -40,7 +40,7 @@ def _cle_de_modele_non_exigee(monkeypatch):
 
 
 def _ctx():
-    return ResolvedCtx(sub="jane-example", org_id=2)
+    return ResolvedCtx(sub="alexis", org_id=2)
 
 
 # ── la fourchette ─────────────────────────────────────────────────────────────
@@ -178,7 +178,7 @@ def live(pg_dsn):
 
 def test_le_declencheur_ecrit_et_relit_ses_limites(live):
     from oto_mcp import db
-    t = db.create_trigger(2, "jane-example", procedure="p", tz="UTC", tools=["data_rows"],
+    t = db.create_trigger(2, "alexis", procedure="p", tz="UTC", tools=["data_rows"],
                           cron="5 6 * * *", max_tokens=40_000, max_run_seconds=600)
     assert (t["max_tokens"], t["max_run_seconds"]) == (40_000, 600)
     lu = db.get_trigger(t["id"], 2)
@@ -190,14 +190,14 @@ def test_le_declencheur_ecrit_et_relit_ses_limites(live):
 
 def test_un_declencheur_sans_limite_les_relit_null(live):
     from oto_mcp import db
-    t = db.create_trigger(2, "jane-example", procedure="q", tz="UTC", tools=["data_rows"],
+    t = db.create_trigger(2, "alexis", procedure="q", tz="UTC", tools=["data_rows"],
                           cron="5 6 * * *")
     assert (t["max_tokens"], t["max_run_seconds"]) == (None, None)
 
 
 def test_la_flotte_ecrit_et_relit_sa_duree(live):
     from oto_mcp import db
-    f = db.create_fleet(2, "jane-example", label="banc", procedure="p", tools=["data_rows"],
+    f = db.create_fleet(2, "alexis", label="banc", procedure="p", tools=["data_rows"],
                         max_tokens_per_row=30_000, max_run_seconds=900)
     assert (f["max_tokens_per_row"], f["max_run_seconds"]) == (30_000, 900)
     f = db.update_fleet(f["id"], 2, {"max_run_seconds": None})

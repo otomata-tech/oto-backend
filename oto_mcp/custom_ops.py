@@ -36,14 +36,15 @@ PUT, PATCH or DELETE that reads is not an API anyone describes.
 answer, and a refusal the service writes in the body of a success — `custom_ops_output`.
 
 ⚠️ A path parameter is the one place where an argument value reaches the URL PATH.
-It is percent-encoded whole (`quote(safe="")`) and judged by `path_fault`, as the fixed
-segments of the template are, then the path once filled.
+It is percent-encoded whole (`quote(safe="")`) and a value that is `.`/`..` or carries
+a `/` — raw or once decoded — is refused: without that, `{id}` = `../admin` walks out
+of the template the org wrote, to any route its key opens.
 """
 from __future__ import annotations
 
 import json
 import re
-from typing import Any, Collection, Iterable, Optional
+from typing import Any, Optional
 from urllib.parse import quote, unquote
 
 from . import custom_ops_output as output
@@ -53,16 +54,10 @@ MAX_OPERATIONS = 100
 # The whole list, serialized: it rides in a JSONB column read on every `api_act(op="call")`.
 MAX_BYTES = 256 * 1024
 MAX_DESCRIPTION = 1000
-# How many times a path is decoded before it is refused as is (`path_fault`).
-MAX_DECODINGS = 10
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 # An argument name: what an API calls its parameter (`organizationId`, `page[size]`).
 ARG_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.\-\[\]]{0,63}$")
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
-_SEGMENT_END = re.compile(r"[;?#]")
-# What an argument may not be, or hold (oto-core's `path_segment` reads both alike).
-_BLANK = re.compile(r"[\s\ufeff]*")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 JSON_TYPES = ("string", "integer", "number", "boolean", "array", "object", "null")
 LOCATIONS = ("path", "query", "body")
 _OP_KEYS = {"name", "description", "method", "path", "input", "in", "class", "output",
@@ -88,33 +83,7 @@ def placeholders(path: str) -> list[str]:
     return _PLACEHOLDER.findall(path or "")
 
 
-def path_fault(text: str, *, single: bool = False) -> Optional[str]:
-    """What in `text`, a path or a part of one, is not accepted; None if nothing. THE
-    rule of this module: a template, an argument, a filled path are all judged here.
-
-    `text` is judged as written, then after each decoding until nothing changes; `\\`
-    counts as `/`, and a segment ends at its first `;`, `?` or `#`. One of these in a
-    name (`C#`) is no fault. `single`: `text` is one argument, which fills exactly one
-    segment, is not blank and holds no control character. Spaces around a value are
-    left as they are."""
-    for _ in range(MAX_DECODINGS):
-        segments = text.replace("\\", "/").split("/")
-        if any(_SEGMENT_END.split(s, maxsplit=1)[0] in (".", "..") for s in segments):
-            return "holds `.` or `..` as a segment"
-        if single and len(segments) > 1:
-            return "holds a `/` or a `\\`"
-        if single and _CONTROL.search(text):
-            return "holds a control character"
-        if single and (_BLANK.fullmatch(text) or text.startswith(";")):
-            return "is empty or blank"
-        decoded = unquote(text)
-        if decoded == text:
-            return None
-        text = decoded
-    return "is percent-encoded too many times"
-
-
-def _path_errors(where: str, path: Any, saved: Collection[str] = ()) -> list[str]:
+def _path_errors(where: str, path: Any) -> list[str]:
     if not isinstance(path, str) or not path.startswith("/"):
         return [f"{where}: `path` must be a string starting with `/` (relative to base_url)"]
     errs = []
@@ -123,10 +92,8 @@ def _path_errors(where: str, path: Any, saved: Collection[str] = ()) -> list[str
     if any(c in path for c in "?#") or any(c.isspace() for c in path):
         errs.append(f"{where}: `path` carries no `?`, `#` or whitespace — query "
                     "parameters are declared in `input`")
-    fault = path_fault(path)
-    if fault and path not in saved:
-        errs.append(f"{where}: `path` {fault} — write it in its plain form, "
-                    "relative to base_url")
+    if any(seg in (".", "..") for seg in path.split("/")) or ".." in unquote(path):
+        errs.append(f"{where}: `path` must not contain `..`")
     if any(not ARG_RE.match(p) for p in placeholders(path)):
         errs.append(f"{where}: every `{{param}}` of `path` must be an argument name")
     return errs
@@ -185,7 +152,7 @@ def reads(op: dict) -> bool:
     return op.get("class") == READ
 
 
-def _validate_one(i: int, op: Any, saved: Collection[str]) -> list[str]:
+def _validate_one(i: int, op: Any) -> list[str]:
     if not isinstance(op, dict):
         return [f"operation #{i}: must be an object"]
     name = op.get("name")
@@ -204,7 +171,7 @@ def _validate_one(i: int, op: Any, saved: Collection[str]) -> list[str]:
     method = op.get("method")
     if not isinstance(method, str) or method.upper() not in METHODS:
         errs.append(f"{where}: `method` must be one of {', '.join(METHODS)}")
-    errs += _path_errors(where, op.get("path"), saved)
+    errs += _path_errors(where, op.get("path"))
     errs += _input_errors(where, op.get("input"))
     errs += _class_errors(where, op, method)
     errs += output.output_errors(where, op.get("output"))
@@ -237,21 +204,17 @@ def _validate_one(i: int, op: Any, saved: Collection[str]) -> list[str]:
     return errs
 
 
-def validate_operations(ops: Any, *, saved: Iterable[dict] = ()) -> list[dict]:
+def validate_operations(ops: Any) -> list[dict]:
     """The list, normalized (method upper-cased, empty `in` dropped), or
-    `OperationsInvalid` naming every problem. Replaces, never merges.
-
-    `saved` = the list this one replaces. A path it already holds is not judged again by
-    `path_fault`: the rest of the list stays editable, and the CALL refuses that path."""
+    `OperationsInvalid` naming every problem. Replaces, never merges."""
     if not isinstance(ops, list):
         raise OperationsInvalid(["`operations` must be a list"])
     errors: list[str] = []
     if len(ops) > MAX_OPERATIONS:
         errors.append(f"{len(ops)} operations, {MAX_OPERATIONS} max")
     seen: set[str] = set()
-    paths = {op.get("path") for op in saved}
     for i, op in enumerate(ops):
-        errors += _validate_one(i, op, paths)
+        errors += _validate_one(i, op)
         name = op.get("name") if isinstance(op, dict) else None
         if isinstance(name, str):
             if name in seen:
@@ -307,15 +270,9 @@ def _fits(value: Any, t: str) -> bool:
     return value is None
 
 
-def _cut(text: str) -> str:
-    """`text` as a refusal quotes it: short, its control characters replaced."""
-    shown = _CONTROL.sub("\ufffd", text[:80])
-    return shown if len(text) <= 80 else shown + "…"
-
-
 def _path_value(arg: str, value: Any) -> str:
     """A path argument, percent-encoded whole — or refused if it would leave its
-    segment (`path_fault`)."""
+    segment (`/`, `.`, `..`, raw or once decoded)."""
     if isinstance(value, bool):
         raw = "true" if value else "false"
     elif isinstance(value, (str, int, float)):
@@ -323,35 +280,11 @@ def _path_value(arg: str, value: Any) -> str:
     else:
         raise CallRefused(f"argument `{arg}` goes in the path: it must be a string "
                           "or a number")
-    fault = path_fault(raw, single=True)
-    if fault:
-        raise CallRefused(f"argument `{arg}` goes in the path and must be a single "
-                          f"segment: `{_cut(raw)}` {fault} — pass the id or name alone, as the "
-                          "API gives it")
+    for v in (raw, unquote(raw)):
+        if v in ("", ".", "..") or "/" in v or "\\" in v:
+            raise CallRefused(f"argument `{arg}` goes in the path and must be a single "
+                              f"segment: `{raw}` is empty, `.`/`..` or carries a `/`")
     return quote(raw, safe="")
-
-
-def _filled_path(op: dict, values: dict[str, str]) -> str:
-    """The template of `op` with its arguments (`values`, encoded), judged again once
-    filled."""
-    fault = path_fault(op["path"])
-    if fault:
-        raise CallRefused(f"the saved `path` of `{op['name']}` (`{_cut(op['path'])}`) {fault} — "
-                          "it is not called; an org admin corrects the action "
-                          "(api_act(op=\"set_definition\"))")
-    segments = []
-    for segment in op["path"].split("/"):
-        filled = segment
-        for arg in placeholders(segment):
-            filled = filled.replace("{" + arg + "}", values[arg])
-        fault = path_fault(filled)
-        if fault:
-            names = ", ".join(f"`{a}`" for a in placeholders(segment))
-            raise CallRefused(f"argument(s) {names} fill `{segment}` in the path, which "
-                              f"then {fault} — pass the id or name alone, as the API "
-                              "gives it")
-        segments.append(filled)
-    return "/".join(segments)
 
 
 def _variable_value(value: str, schema: dict) -> Any:
@@ -396,13 +329,13 @@ def plan_call(op: dict, args: Optional[dict],
         types = t if isinstance(t, list) else ([t] if t else [])
         if types and not any(_fits(value, x) for x in types):
             raise CallRefused(f"argument `{arg}` must be of type {'|'.join(types)}")
-    in_path: dict[str, str] = {}
+    path = op["path"]
     query: dict = {}
     body: dict = {}
     for arg, value in args.items():
         loc = location(op, arg)
         if loc == "path":
-            in_path[arg] = _path_value(arg, value)
+            path = path.replace("{" + arg + "}", _path_value(arg, value))
         elif loc == "query":
             if isinstance(value, dict):
                 raise CallRefused(f"argument `{arg}` goes in the query string: an "
@@ -410,7 +343,7 @@ def plan_call(op: dict, args: Optional[dict],
             query[arg] = value
         else:
             body[arg] = value
-    return {"method": op["method"], "path": _filled_path(op, in_path), "query": query,
+    return {"method": op["method"], "path": path, "query": query,
             "body": body if body or op["method"] not in ("GET", "DELETE") else None}
 
 

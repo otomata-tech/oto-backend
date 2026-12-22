@@ -27,8 +27,6 @@ from .journal_erreurs import type_de
 logger = logging.getLogger(__name__)
 
 _URL = "https://api.mistral.ai/v1/embeddings"
-# Le nom officiel du modèle en service général : le seul id Mistral admis sans version datée
-# (`tests/test_modeles_mistral_stables.py`).
 MODEL = "mistral-embed"
 DIM = 1024
 # **La borne d'un morceau est en OCTETS UTF-8, pas en caractères.** `mistral-embed`

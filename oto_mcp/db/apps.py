@@ -1,5 +1,5 @@
 """Apps : lecture et écriture des tables `apps`, `app_revisions`, `app_projects`,
-`app_consents`, `app_files`, `app_row_files`, `app_row_file_deletions`, `app_table_access` et `app_reads` (le journal des
+`app_consents`, `app_files`, `app_table_access` et `app_reads` (le journal des
 lectures, en compteurs par jour).
 
 NON aplati dans `db.*` : `create`/`get`/`update` sont trop communs pour la surface
@@ -32,12 +32,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
 from typing import Any, Iterable, Optional
 
 from psycopg.types.json import Jsonb
 
-from . import objets_a_retirer
 from ._conn import _connect
 
 # Ce qu'une LISTE rend : de quoi dessiner une carte, jamais le HTML (une app pèse
@@ -313,17 +311,11 @@ def owner(app_id: int) -> Optional[dict]:
 def reparent(app_id: int, owner_type: str, owner_id: str,
              context_org_id: Optional[int] = None) -> None:
     """Change le propriétaire ; `context_org_id` (donné pour un propriétaire personne)
-    dit dans quelle org l'app vit désormais. Les fichiers joints par elle aux lignes d'un
-    tableau d'une autre org restent à ce tableau, et ne la désignent plus."""
-    from .datastore_ns import org_ou_vit_sql, oublier_le_rangement_d_ailleurs
-    with _connect() as conn, conn.transaction():
+    dit dans quelle org l'app vit désormais."""
+    with _connect() as conn:
         conn.execute("UPDATE apps SET owner_type = %s, owner_id = %s, "
                      "context_org_id = COALESCE(%s, context_org_id) WHERE id = %s",
                      (owner_type, str(owner_id), context_org_id, app_id))
-        oublier_le_rangement_d_ailleurs(conn, "apps", app_id)
-        conn.execute("UPDATE app_row_files f SET app_id = NULL FROM apps a WHERE a.id = %s "
-                     f"AND f.app_id = a.id AND f.org_id IS DISTINCT FROM {org_ou_vit_sql('a')}",
-                     (app_id,))
 
 
 def projects_of(app_ids: Iterable[int]) -> dict[int, list[int]]:
@@ -711,71 +703,15 @@ def job_of_org(org_id: int, job_id: int) -> Optional[dict]:
         ).fetchone()
 
 
-_RECETTES_EN_VOL = (
-    "SELECT COUNT(*)::int AS n FROM runner_jobs WHERE org_id = %s "
-    "AND status IN ('pending', 'held', 'claimed') AND sub = %s "
-    "AND payload->>'app_id' = %s AND payload->>'app_recipe' = %s")
-
-
-def recipe_jobs_in_flight(org_id: int, app_id: int, alias: str, sub: str) -> int:
-    """Les lancements d'une recette d'app par CE lecteur qui attendent ou tournent encore
-    (`pending`, `held`, `claimed`) — un second clic ne double pas le run. Un AVIS, lu avant
-    l'accord : ce qui fait foi est `enqueue_recipe_job`."""
-    with _connect() as conn:
-        row = conn.execute(_RECETTES_EN_VOL,
-                           (org_id, sub, str(int(app_id)), alias)).fetchone()
-    return int(row["n"]) if row else 0
-
-
-def enqueue_recipe_job(org_id: int, app_id: int, alias: str, sub: str, payload: dict,
-                       consent_id: int) -> Optional[int]:
-    """Enfile le travail d'une recette d'app et le note sur son consentement, SI aucun
-    autre lancement de cette recette par ce lecteur n'attend ni ne tourne — compte et
-    insertion dans la même transaction, sous un verrou consultatif propre au (lecteur,
-    app, recette) : deux accords brûlés au même instant n'enfilent qu'un travail. Rend son
-    id, ou None sans rien enfiler."""
-    from .runner_jobs import enqueue_job
-
-    with _connect() as conn:
-        with conn.transaction():
-            # Le verrou dans une instruction À PART : le compte doit voir ce que la
-            # transaction qui le tenait vient de valider.
-            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                         (f"app_recipe:{int(app_id)}:{alias}:{sub}",))
-            if conn.execute(_RECETTES_EN_VOL,
-                            (org_id, sub, str(int(app_id)), alias)).fetchone()["n"]:
-                return None
-            job_id = int(enqueue_job(org_id, "start", payload=payload, sub=sub, conn=conn)["id"])
-            conn.execute("UPDATE app_consents SET job_id = %s WHERE id = %s",
-                         (job_id, consent_id))
-    return job_id
-
-
-def app_recipe_job(org_id: int, job_id: int) -> Optional[dict]:
-    """Un travail de l'org lancé par une recette d'app : son app et son nom dans le
-    manifeste (posés par le serveur à l'enfilage, `start_recipe`), qui l'a lancé, et
-    ce que le worker a déclaré en le concluant (`result`, le reçu de la recette)."""
-    with _connect() as conn:
-        return conn.execute(
-            "SELECT id, status, run_id, sub, created_at, finished_at, last_error, result, "
-            "payload->>'app_id' AS app_id, payload->>'app_recipe' AS app_recipe "
-            "FROM runner_jobs WHERE id = %s AND org_id = %s "
-            "AND payload->>'app_recipe' IS NOT NULL",
-            (job_id, org_id),
-        ).fetchone()
-
-
-def run_results(run_ids: Iterable[str], sub: str, org_id: int) -> dict[str, dict]:
+def run_results(run_ids: Iterable[str]) -> dict[str, dict]:
     """`{run_id: {outcome, note}}` — ce que l'agent a conclu (`run_finish`), en une
-    requête sur la clé primaire. Seulement les runs de `sub` dans `org_id` : un travail
-    qui nomme un run ne donne pas à le lire."""
+    requête sur la clé primaire."""
     ids = sorted({r for r in run_ids if r})
     if not ids:
         return {}
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT run_id, outcome, note FROM runs "
-            "WHERE run_id = ANY(%s) AND sub = %s AND org_id = %s", (ids, sub, int(org_id))
+            "SELECT run_id, outcome, note FROM runs WHERE run_id = ANY(%s)", (ids,)
         ).fetchall()
     return {r["run_id"]: {"outcome": r["outcome"], "note": r["note"]} for r in rows}
 
@@ -862,32 +798,30 @@ def files_of(app_id: int, sub: str, limit: int) -> list[dict]:
 _PURGEABLE = "(app_id IS NULL OR created_at < now() - make_interval(days => %s))"
 
 
-def files_older_than(days: int, limit: int, pas_avant: datetime) -> list[dict]:
+def files_older_than(days: int, limit: int) -> list[dict]:
     """Les fichiers à purger — déposés il y a plus de `days` jours, ou dont l'app a été
     supprimée —, les plus anciens d'abord, `limit` au plus : de quoi purger par tranches
-    sans charger la table. Ceux échus avant `pas_avant` (`objets_a_retirer.pas_avant`)
-    restent."""
+    sans charger la table."""
     with _connect() as conn:
         return conn.execute(
-            f"SELECT id, s3_key FROM app_files WHERE {_PURGEABLE} "
-            "AND created_at + make_interval(days => %s) >= %s ORDER BY id LIMIT %s",
-            (days, days, pas_avant, limit),
+            f"SELECT id, s3_key FROM app_files WHERE {_PURGEABLE} ORDER BY id LIMIT %s",
+            (days, limit),
         ).fetchall()
 
 
-def count_files_older_than(days: int, pas_avant: datetime) -> dict[str, int]:
-    """`purgeables`, et `anciens` : ceux que `pas_avant` écarte."""
+def count_files_older_than(days: int) -> int:
     with _connect() as conn:
-        return dict(conn.execute(
-            "SELECT count(*) FILTER (WHERE NOT ancien) AS purgeables, "
-            "  count(*) FILTER (WHERE ancien) AS anciens FROM ("
-            "  SELECT created_at + make_interval(days => %s) < %s AS ancien "
-            f"  FROM app_files WHERE {_PURGEABLE}) f", (days, pas_avant, days)).fetchone())
+        return int(conn.execute(
+            f"SELECT count(*) AS n FROM app_files WHERE {_PURGEABLE}", (days,),
+        ).fetchone()["n"])
 
 
-def delete_files(file_ids: Iterable[int]) -> list[str]:
-    """Supprime des fichiers et met leur objet dans la file de retrait ; rend les clés."""
-    return objets_a_retirer.deplacer("app_files", sorted({int(i) for i in file_ids}), sub="sub")
+def delete_files(file_ids: Iterable[int]) -> int:
+    ids = sorted({int(i) for i in file_ids})
+    if not ids:
+        return 0
+    with _connect() as conn:
+        return conn.execute("DELETE FROM app_files WHERE id = ANY(%s)", (ids,)).rowcount
 
 
 def file_of(app_id: int, sub: str, file_id: int) -> Optional[dict]:
@@ -898,206 +832,6 @@ def file_of(app_id: int, sub: str, file_id: int) -> Optional[dict]:
             f"SELECT {_FICHIER} FROM app_files WHERE id = %s AND app_id = %s AND sub = %s",
             (file_id, app_id, sub),
         ).fetchone()
-
-
-# ── Fichiers joints à une ligne de tableau ───────────────────────────────────
-
-_FICHIER_DE_LIGNE = ("id, ns_id, row_id, app_id, uploaded_by, s3_key, name, media_type, "
-                     "size, origin, created_at")
-
-
-# Ce qu'un dépôt a pour écrire son objet, une fois sa ligne réservée.
-RESERVATION = "1 hour"
-
-
-# Le compte, s'il existe encore : tenu jusqu'à la fin de la transaction, pour que son
-# effacement ne passe pas entre la lecture et l'écriture.
-_COMPTE_VIVANT = "(SELECT sub FROM users WHERE sub = %s FOR KEY SHARE)"
-
-
-def row_file_reserve(ns_id: int, row_id: str, org_id: int, app_id: int, by: str, s3_key: str,
-                     name: str, media_type: str, size: int, origin: str = "upload", *,
-                     max_row_files: int, max_table_bytes: int) -> dict:
-    """Réserve la place d'un fichier sur une ligne AVANT d'écrire son objet : sa clé est
-    en base quoi qu'il arrive ensuite, et il n'est servi à personne tant que
-    `row_file_ready` n'a pas confirmé. SOUS les plafonds du tableau — compte et insertion
-    dans la même transaction, sous un verrou consultatif propre au TABLEAU : deux dépôts
-    concurrents ne passent pas tous deux sous la borne. Lève `StorageFull` (`row` : la
-    ligne a déjà son nombre maximal de fichiers ; `table` : le tableau, ses octets) sans
-    rien insérer. Le compte de `by` effacé entre-temps : le fichier est gardé, sans déposant."""
-    with _connect() as conn:
-        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                     (f"app_row_files:{ns_id}",))
-        tot = conn.execute(
-            "SELECT count(*) FILTER (WHERE row_id = %s) AS n, "
-            "COALESCE(sum(size), 0) AS octets FROM app_row_files WHERE ns_id = %s",
-            (row_id, ns_id)).fetchone()
-        if int(tot["n"]) + 1 > max_row_files:
-            raise StorageFull("row")
-        if int(tot["octets"]) + size > max_table_bytes:
-            raise StorageFull("table")
-        return conn.execute(
-            f"INSERT INTO app_row_files (ns_id, row_id, org_id, app_id, uploaded_by, s3_key, name, "
-            f"media_type, size, origin, erase_after) "
-            f"VALUES (%s, %s, %s, %s, {_COMPTE_VIVANT}, %s, %s, %s, %s, %s, "
-            f"now() + interval '{RESERVATION}') "
-            f"RETURNING {_FICHIER_DE_LIGNE}",
-            (ns_id, row_id, org_id, app_id, by, s3_key, name, media_type, size, origin),
-        ).fetchone()
-
-
-def row_file_ready(file_id: int) -> Optional[dict]:
-    """L'objet est écrit : le fichier réservé est servi. None si la réservation n'est plus
-    là (retirée par la purge après son heure)."""
-    with _connect() as conn:
-        return conn.execute(
-            f"UPDATE app_row_files SET erase_after = NULL WHERE id = %s "
-            f"RETURNING {_FICHIER_DE_LIGNE}", (file_id,)).fetchone()
-
-
-def row_files_bytes(ns_id: int) -> int:
-    """Ce que le tableau garde en fichiers joints, en octets (avis avant tout octet)."""
-    with _connect() as conn:
-        return int(conn.execute(
-            "SELECT COALESCE(sum(size), 0) AS n FROM app_row_files WHERE ns_id = %s",
-            (ns_id,)).fetchone()["n"])
-
-
-def row_files_count(ns_id: int, row_id: str) -> int:
-    with _connect() as conn:
-        return int(conn.execute(
-            "SELECT count(*) AS n FROM app_row_files WHERE ns_id = %s AND row_id = %s",
-            (ns_id, row_id)).fetchone()["n"])
-
-
-def row_files_of(ns_id: int, row_id: str, limit: int) -> list[dict]:
-    """Les fichiers joints à la ligne, du plus récent au plus ancien."""
-    with _connect() as conn:
-        return conn.execute(
-            f"SELECT {_FICHIER_DE_LIGNE} FROM app_row_files WHERE ns_id = %s AND row_id = %s "
-            "AND erase_after IS NULL ORDER BY id DESC LIMIT %s",
-            (ns_id, row_id, limit),
-        ).fetchall()
-
-
-def row_file_of(ns_id: int, row_id: str, file_id: int) -> Optional[dict]:
-    """UN fichier joint à CETTE ligne — None sinon (inconnu, ou d'une autre ligne : la
-    même réponse)."""
-    with _connect() as conn:
-        return conn.execute(
-            f"SELECT {_FICHIER_DE_LIGNE} FROM app_row_files "
-            "WHERE id = %s AND ns_id = %s AND row_id = %s AND erase_after IS NULL",
-            (file_id, ns_id, row_id),
-        ).fetchone()
-
-
-# Une ligne de fichier dont la ligne de tableau (ou le tableau) n'existe plus.
-_SANS_LIGNE = ("(f.ns_id IS NULL OR NOT EXISTS (SELECT 1 FROM datastore_rows r "
-               "WHERE r.ns_id = f.ns_id AND r.row_id = f.row_id))")
-
-
-def mark_orphan_row_files() -> tuple[int, int]:
-    """Pose `orphaned_at` sur les fichiers dont la ligne n'existe plus, le retire de ceux
-    dont la ligne est revenue (restaurée) : `(posés, levés)`."""
-    with _connect() as conn:
-        poses = conn.execute(
-            f"UPDATE app_row_files f SET orphaned_at = now() "
-            f"WHERE f.orphaned_at IS NULL AND {_SANS_LIGNE}").rowcount
-        leves = conn.execute(
-            f"UPDATE app_row_files f SET orphaned_at = NULL "
-            f"WHERE f.orphaned_at IS NOT NULL AND NOT {_SANS_LIGNE}").rowcount
-    return poses, leves
-
-
-# Ce que la purge retire : l'orphelin au-delà du délai, le dépôt jamais confirmé.
-_LIGNE_PURGEABLE = (f"((f.orphaned_at < now() - make_interval(days => %s) AND {_SANS_LIGNE}) "
-                    "OR f.erase_after < now())")
-
-
-def purgeable_row_files(days: int, limit: int) -> list[dict]:
-    """Les fichiers orphelins depuis plus de `days` jours, toujours sans ligne, et les
-    dépôts réservés que rien n'a confirmés."""
-    with _connect() as conn:
-        return conn.execute(
-            f"SELECT f.id, f.s3_key FROM app_row_files f WHERE {_LIGNE_PURGEABLE} "
-            "ORDER BY f.id LIMIT %s", (days, limit),
-        ).fetchall()
-
-
-def count_purgeable_row_files(days: int) -> int:
-    with _connect() as conn:
-        return int(conn.execute(
-            f"SELECT count(*) AS n FROM app_row_files f WHERE {_LIGNE_PURGEABLE}", (days,),
-        ).fetchone()["n"])
-
-
-def delete_row_files(file_ids: Iterable[int]) -> int:
-    """Oublie ces fichiers. À n'appeler qu'une fois leur objet retiré du stockage : la
-    ligne porte la seule trace de sa clé."""
-    ids = sorted({int(i) for i in file_ids})
-    if not ids:
-        return 0
-    with _connect() as conn:
-        return conn.execute("DELETE FROM app_row_files WHERE id = ANY(%s)", (ids,)).rowcount
-
-
-# ── La trace des retraits de fichiers joints ─────────────────────────────────
-
-#: Combien de mois se garde la trace d'un retrait, comptés depuis le retrait. La phrase que
-#: lit la personne avant de retirer un fichier le dit (`apps_appel`, `delete_file`).
-SUPPRESSIONS_MOIS = 12
-_ECHUE = f"deleted_at < now() - interval '{SUPPRESSIONS_MOIS} months'"
-
-
-def row_file_forget(file_id: int, by: str) -> None:
-    """Oublie un fichier joint, son objet déjà retiré du stockage, et garde la trace de qui
-    l'a fait — d'une seule transaction. Un déposant dont le compte n'existe plus n'est pas
-    nommé. Le tableau d'une personne sans org ne laisse pas de trace : nul ne la lirait."""
-    from .datastore_ns import org_du_tableau
-    with _connect() as conn, conn.transaction():
-        f = conn.execute("DELETE FROM app_row_files WHERE id = %s "
-                         "RETURNING id, ns_id, row_id, uploaded_by", (int(file_id),)).fetchone()
-        org = org_du_tableau(conn, f["ns_id"]) if f and f["ns_id"] is not None else None
-        if org is None:
-            return
-        conn.execute(
-            "INSERT INTO app_row_file_deletions (org_id, file_id, ns_id, row_id, uploaded_by, "
-            "deleted_by) VALUES (%s, %s, %s, %s, "
-            f"{_COMPTE_VIVANT}, {_COMPTE_VIVANT})",
-            (org, f["id"], f["ns_id"], f["row_id"], f["uploaded_by"], by))
-
-
-def row_file_traced(ns_id: int) -> bool:
-    """Le retrait d'un fichier de ce tableau laissera-t-il une trace ? Non s'il est à une
-    personne sans aucune org (`row_file_forget`)."""
-    from .datastore_ns import org_du_tableau
-    with _connect() as conn:
-        return org_du_tableau(conn, ns_id) is not None
-
-
-def row_file_deletions(org_id: int, before: Optional[int], limit: int) -> list[dict]:
-    """La trace d'une org, la plus récente d'abord ; `before` : le numéro de la dernière
-    ligne lue."""
-    with _connect() as conn:
-        return conn.execute(
-            "SELECT d.id, d.file_id, d.ns_id, d.row_id, d.deleted_at, "
-            "  d.uploaded_by IS NOT NULL AS up_connu, u.name AS up_name, u.email AS up_email, "
-            "  d.deleted_by IS NOT NULL AS by_connu, b.name AS by_name, b.email AS by_email "
-            "FROM app_row_file_deletions d LEFT JOIN users u ON u.sub = d.uploaded_by "
-            "LEFT JOIN users b ON b.sub = d.deleted_by "
-            f"WHERE d.org_id = %s AND NOT (d.{_ECHUE}) AND (%s::bigint IS NULL OR d.id < %s) "
-            "ORDER BY d.id DESC LIMIT %s", (int(org_id), before, before, int(limit))).fetchall()
-
-
-def count_expired_row_file_deletions() -> int:
-    with _connect() as conn:
-        return int(conn.execute(f"SELECT count(*) AS n FROM app_row_file_deletions "
-                                f"WHERE {_ECHUE}").fetchone()["n"])
-
-
-def purge_row_file_deletions() -> int:
-    with _connect() as conn:
-        return conn.execute(f"DELETE FROM app_row_file_deletions WHERE {_ECHUE}").rowcount
 
 
 def app_shares_of(app_id: str, principals: list[tuple[str, str]]) -> list[dict]:
@@ -1137,8 +871,8 @@ def set_app_scope(app_id: str, principal_type: str, principal_id: str,
 def set_app_role(app_id: str, principal_type: str, principal_id: str,
                  role: Optional[str]) -> bool:
     """Pose (ou retire, `role` None) le rôle d'app du partage VIVANT de ce principal.
-    Faux = ce principal n'en a aucun : un rôle ne se pose que sur un partage vivant (celui
-    d'un partage échu reste, et vaut de nouveau s'il est repris, `db.grant_resource`)."""
+    Faux = ce principal n'en a aucun : un rôle ne se pose que sur un partage vivant (un
+    partage échu repris repart du rôle par défaut, `db.grant_resource`)."""
     from ._partage_vivant import PARTAGE_VIVANT
 
     with _connect() as conn:
@@ -1160,20 +894,6 @@ def app_role_grants(app_id: str) -> list[dict]:
             "SELECT principal_type, principal_id, role, app_role, app_scope, expires_at "
             "FROM resource_grants WHERE resource_type = 'app' AND resource_id = %s "
             f"AND {PARTAGE_VIVANT} ORDER BY principal_type, principal_id", (str(app_id),),
-        ).fetchall()
-
-
-def expired_app_grants(app_id: str) -> list[dict]:
-    """Les partages ÉCHUS de l'app, avec leur rôle d'app et leur périmètre : la liste
-    d'administration `expired_grants` d'`op=roles`, et rien d'autre. Un partage échu ne
-    donne aucun droit : tout ce qui juge un partage lit `app_role_grants` (les vivants)."""
-    from ._partage_vivant import PARTAGE_VIVANT
-
-    with _connect() as conn:
-        return conn.execute(
-            "SELECT principal_type, principal_id, role, app_role, app_scope, expires_at "
-            "FROM resource_grants WHERE resource_type = 'app' AND resource_id = %s "
-            f"AND NOT {PARTAGE_VIVANT} ORDER BY principal_type, principal_id", (str(app_id),),
         ).fetchall()
 
 

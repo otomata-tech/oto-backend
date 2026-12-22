@@ -20,7 +20,6 @@ import types
 from unittest.mock import MagicMock
 
 import pytest
-from oto_mcp.fichier_borne import SHAREPOINT_PDF_MAX
 from oto_mcp.mcp_errors import McpError
 
 
@@ -207,8 +206,7 @@ def test_word_lu_en_pdf(construits, monkeypatch):
     vus = _render_capture(monkeypatch)
     out = _tool("sharepoint_file")(op="download", drive_id="d1", path="Contrats/NDA v2.docx")
     inst.get_item.assert_called_once_with("d1", item_id=None, path="Contrats/NDA v2.docx")
-    inst.download.assert_called_once_with("d1", item_id="i1", format="pdf",
-                                          max_bytes=SHAREPOINT_PDF_MAX)
+    inst.download.assert_called_once_with("d1", item_id="i1", format="pdf")
     assert vus[0]["filename"] == "NDA v2.pdf" and vus[0]["mime"] == "application/pdf"
     assert vus[0]["prefix"] == "sharepoint-files" and vus[0]["sub"] == "sub-1"
     assert out["converted_from"] == "docx"
@@ -222,8 +220,7 @@ def test_tableur_lu_tel_quel_avec_sa_feuille(construits, monkeypatch):
     inst.download.return_value = b"PK"
     vus = _render_capture(monkeypatch)
     out = _tool("sharepoint_file")(op="download", drive_id="d1", item_id="i1", sheet=0)
-    inst.download.assert_called_once_with("d1", item_id="i1", format=None,
-                                          max_bytes=50 * 1024 ** 2)
+    inst.download.assert_called_once_with("d1", item_id="i1", format=None)
     assert vus[0]["mime"] == mime and vus[0]["sheet"] == 0
     assert "converted_from" not in out
 
@@ -234,8 +231,7 @@ def test_as_pdf_false_garde_l_original(construits, monkeypatch):
     inst.download.return_value = b"PK"
     _render_capture(monkeypatch)
     _tool("sharepoint_file")(op="download", drive_id="d1", item_id="i1", as_pdf=False)
-    inst.download.assert_called_once_with("d1", item_id="i1", format=None,
-                                          max_bytes=50 * 1024 ** 2)
+    inst.download.assert_called_once_with("d1", item_id="i1", format=None)
 
 
 def test_dossier_et_gros_fichier_refuses(construits, monkeypatch):

@@ -195,10 +195,8 @@ def _anciennes(s3, bucket: str, cle: str) -> list[str]:
 
 
 def registre(conn) -> list[Mois]:
-    """Les archives qui ont encore leur objet : une archive échue garde son inscription,
-    sans clé."""
     return [Mois(r["mois"], r["cle"], r["lignes"]) for r in conn.execute(
-        "SELECT mois, cle, lignes FROM journal_archives WHERE cle <> '' ORDER BY mois")]
+        "SELECT mois, cle, lignes FROM journal_archives ORDER BY mois")]
 
 
 def compter(conn, s3, bucket: str, tenant: Tenant, extrait: str | None = None) -> list[Mois]:

@@ -234,10 +234,8 @@ toujours (le drapeau n'ouvre qu'un DELETE) ; posé de même par la révision et 
 démarrage. Testé contre PostgreSQL : UPDATE refusé, DELETE hors purge refusé (drapeau
 posé hors transaction compris), TRUNCATE refusé (drapeau compris), purge passée.
 
-**Les droits du service** : sous le rôle applicatif (`docs/role-applicatif.md`), SELECT et
-INSERT sur le journal (`db/droits_du_role.AJOUT_SEUL`) et EXECUTE sur la fonction de
-purge, rien d'autre. Testé sous le vrai rôle (`tests/test_role_applicatif_droits.py`) :
-DELETE et UPDATE refusés, drapeau de purge posé compris.
+**Les droits du service** sur le journal et sur la fonction de purge sont ceux de la
+table des droits du rôle applicatif (`db/droits_du_role.py`, `docs/role-applicatif.md`).
 
 **Conservation, posée par la plateforme.** L'org ne règle pas seule la durée de sa
 propre trace. `PUT /api/admin/orgs/{id}/connector-reads/retention` (super admin : une
@@ -256,7 +254,7 @@ applicatif (`maintenance role-applicatif`, quotidienne) liste les baisses en att
 information (`baisses_conservation`).
 Durée par défaut d'un an, décision d'Alexis du 10/12/2026.
 La purge est le travail de maintenance
-`lectures-sensibles` (timer quotidien).
+`lectures-sensibles` (timer quotidien, prod seulement : la préprod partage la base).
 
 **Effacement d'une org : le journal reste.** `org_id` n'a ni clé étrangère ni cascade ;
 l'archivage d'une org ne touche pas la table. L'effacement (RGPD art. 17, `effacement/`)
@@ -264,7 +262,6 @@ la CONSERVE (`disposition.EXCEPTIONS`) : c'est la preuve de qui a lu quel dossie
 suit sa purge datée — et le déclencheur refuserait de toute façon son DELETE. La table de
 conservation est conservée aussi : sans sa durée, les lignes gardées ne seraient plus
 jamais purgées.
-La purge d'un tenant parti (`docs/purge-de-tenant.md`) garde les deux tables de même.
 
 **Export de périmètre.** Les deux tables sont `possedee(ParOrg())` : le journal part avec
 l'org. `xact_id` part VIDE (`transformation.DERIVEES`) : un xid n'a de sens que dans son

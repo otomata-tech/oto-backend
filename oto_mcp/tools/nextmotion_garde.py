@@ -71,19 +71,12 @@ def _need(op: str, **required: Any) -> None:
         raise _bad(f"op={op!r} requires {', '.join('`' + m + '`' for m in missing)}.")
 
 
-#: What an argument of the lists does, said in its refusal: without it, an agent told that
-#: `fields` is not used retried the same call instead of dropping it.
-_OF_A_LIST = {"fields": "it only trims the rows of a list",
-              "limit": "it only pages a list", "offset": "it only pages a list"}
-
-
 def _refuse_ignored(op: str, **provided: Any) -> None:
     """An argument provided that THIS op does not use is an error of intent.
     `is not None`, never truthiness: `False` and `0` are provided values."""
     for name, value in provided.items():
         if value is not None:
-            why = f": {_OF_A_LIST[name]}. Call again without it." if name in _OF_A_LIST else "."
-            raise _bad(f"op={op!r} does not use `{name}`{why}")
+            raise _bad(f"op={op!r} does not use `{name}`.")
 
 
 def _paging(limit: Optional[int], offset: Optional[int]) -> dict:

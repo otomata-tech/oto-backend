@@ -22,17 +22,12 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from . import http as fod_http
-from .segment import segment as _segment
 
 #: Les réponses de la route d'ingestion qui portent un ÉTAT, pas une panne : déjà prêt
 #: (200), lancé ou en cours (202), document que le GPU ne publie pas (404), service
 #: occupé par une autre ingestion (503 + `Retry-After`). Les autres codes lèvent par
 #: `fod.http.etat`.
 _ETATS_HTTP = (200, 202, 404, 503)
-
-
-def _document(idurba: str) -> str:
-    return _segment("idurba", idurba, source="the `zone.idurba` urba_zonage returns")
 
 
 def extraits(idurba: str, *, zone: Optional[str] = None, query: Optional[str] = None,
@@ -60,7 +55,9 @@ def ingestion(idurba: str, *, lancer: bool) -> tuple[int, dict[str, Any], Option
 
     Pas de reprise sur 503 ici, contrairement à `fod.http.get` : ce 503 dit « une autre
     ingestion occupe la box », un état que l'appelant doit nommer, pas absorber."""
-    chemin = f"/api/reglements/{_document(idurba)}/ingestion"
+    from urllib.parse import quote
+
+    chemin = f"/api/reglements/{quote(idurba, safe='')}/ingestion"
     r = fod_http.etat("POST" if lancer else "GET", chemin, _ETATS_HTTP)
     try:
         apres = int(r.headers.get("Retry-After") or 0) or None
@@ -84,9 +81,9 @@ def texte(idurba: str, *, max_chars: int) -> Optional[str]:
     JSON) : on passe par `fod.http.etat`, qui rend la réponse brute. Celui-ci ne prend
     pas de paramètres, d'où la requête écrite dans le chemin. 404 est un ÉTAT (pas
     ingéré), tout autre refus lève sans adresse interne."""
-    from urllib.parse import urlencode
+    from urllib.parse import quote, urlencode
 
-    chemin = (f"/api/reglements/{_document(idurba)}/raw?"
+    chemin = (f"/api/reglements/{quote(idurba, safe='')}/raw?"
               f"{urlencode({'max_chars': max_chars})}")
     r = fod_http.etat("GET", chemin, (200, 404))
     return None if r.status_code == 404 else r.text

@@ -113,12 +113,11 @@ def au_coffre(monkeypatch):
                         {"secret": credentials_store.pack_secret("api", PONT), "meta": {}})
 
 
-def test_changer_le_chemin_ne_touche_pas_a_la_cle(au_coffre):
-    """Le geste que l'issue réclame : un seul champ envoyé, le secret préservé. Changer
-    d'hôte redemande la clé : `connectors/test_destination_de_carte.py`."""
+def test_changer_lurl_ne_touche_pas_a_la_cle(au_coffre):
+    """Le geste que l'issue réclame : un seul champ envoyé, le secret préservé."""
     merged = credentials_store.merge_with_existing(
-        "group", str(GROUP), "api", "", {"base_url": "http://172.16.16.3:8097/v2"})
-    assert merged["base_url"] == "http://172.16.16.3:8097/v2"
+        "group", str(GROUP), "api", "", {"base_url": "http://127.0.0.1:8097"})
+    assert merged["base_url"] == "http://127.0.0.1:8097"
     assert merged["token"] == "TOK-SECRET"
     assert merged["auth_mode"] == "bearer"
 

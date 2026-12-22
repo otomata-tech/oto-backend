@@ -22,8 +22,6 @@ git -C /opt/oto-mcp-green rev-parse HEAD
   (dans /opt/oto-mcp-green)
 date -Is
 date +%H:%M:%S
-systemctl cat oto-mcp@green.service
-systemctl show -p EnvironmentFiles --value oto-mcp@green.service
 stat -c %U:%G %a /etc/oto-mcp/migration.env
 systemd-run --wait --quiet --collect -p WorkingDirectory=/opt/oto-mcp-green -p StandardOutput=journal -p StandardError=journal -p SyslogIdentifier=oto-mcp-preparer -p EnvironmentFile=/opt/oto-mcp/.env -p EnvironmentFile=/etc/oto-mcp/lanceur-prod.env -p EnvironmentFile=/etc/oto-mcp/migration.env -p LoadCredential=scw:/etc/oto-mcp/scw.key /opt/oto-mcp-green/.venv/bin/python /opt/oto-mcp-green/deploy/lanceur_secrets.py base preparer
 date +%H:%M:%S

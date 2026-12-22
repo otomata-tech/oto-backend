@@ -17,7 +17,7 @@ from fastmcp import FastMCP
 from ..mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import access, path_ids, travaux_lances
+from .. import access
 from ..connectors import verify as connector_verify
 
 
@@ -25,12 +25,8 @@ def _bad(msg: str) -> McpError:
     return McpError(ErrorData(code=INVALID_PARAMS, message=msg))
 
 
-#: What Dropcontact documents for a batch still running, and what stands for anything else.
-_PENDING = "Request not ready yet, try again in 30 seconds"
-_UNDOCUMENTED = "not an answer Dropcontact documents"
-
-
-def _known_refusal(status: int) -> Optional[str]:
+def _upstream_message(e) -> str:
+    status = e.status_code
     if status == 401:
         return "Dropcontact rejected the API key (401) — check the key configured on this connector."
     if status == 403:
@@ -39,18 +35,7 @@ def _known_refusal(status: int) -> Optional[str]:
         return "Dropcontact: too many requests (429, limit 60/s) — retry in a moment."
     if status in (500, 503, 504, 524):
         return f"Dropcontact is temporarily unavailable (HTTP {status}) — retry in a while."
-    return None
-
-
-def _upstream_message(e) -> str:
-    return (_known_refusal(e.status_code)
-            or f"Dropcontact refused the request (HTTP {e.status_code}): {e.body}")
-
-
-def _result_message(status: int) -> str:
-    """The refusal of a result's read: its status and a known reason, never the body."""
-    said = _known_refusal(status) or f"Dropcontact refused the request (HTTP {status})"
-    return f"{said} — double-check `request_id`." if status in (400, 404, 422) else said
+    return f"Dropcontact refused the request (HTTP {status}): {e.body}"
 
 
 def _verify(fields: dict, config: dict | None = None) -> None:  # noqa: ARG001
@@ -109,7 +94,6 @@ def register(mcp: FastMCP) -> None:
             raise _bad(str(e))
         except UpstreamHTTPError as e:
             raise _bad(_upstream_message(e))
-        travaux_lances.noter("dropcontact", result.get("request_id"))
         return {
             "request_id": result.get("request_id"),
             "submitted": len(contacts),
@@ -139,13 +123,11 @@ def register(mcp: FastMCP) -> None:
                 finished yet are returned unchanged) instead of waiting for the
                 whole batch to complete.
         """
-        request_id = path_ids.segment("request_id", request_id.strip(), form=path_ids.AS_GIVEN,
-                                      source="the `request_id` dropcontact_enrich returned")
         client = _client()
         try:
             res = client.fetch(request_id, force_results=force_results)
         except UpstreamHTTPError as e:
-            raise _bad(_result_message(e.status_code))
+            raise _bad(_upstream_message(e))
         if not res["done"]:
             next_step = (
                 "Still processing — call dropcontact_result again in ~20-30s."
@@ -155,7 +137,7 @@ def register(mcp: FastMCP) -> None:
             )
             return {
                 "done": False,
-                "reason": _PENDING if res.get("pending") else _UNDOCUMENTED,
+                "reason": res.get("reason", ""),
                 "next_step": next_step,
             }
         return {

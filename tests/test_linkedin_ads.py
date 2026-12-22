@@ -26,8 +26,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import _coffre_memoire
-
 from _app_instance_simule import coffre_depuis_les_reglages
 
 from oto_mcp import providers
@@ -39,7 +37,7 @@ SUB = "user-de-test"
 MEMBRE = f"{ORG}:{SUB}"
 _RETOUR = "https://mcp.exemple.test/api/linkedin_ads/oauth/callback"
 _APP = {"client_id": "id-de-l-application", "client_secret": "secret-de-l-application"}
-_COMPTE = "500000001"
+_COMPTE = "502840441"
 
 
 def _grant(access="AT1", refresh="RT1", expires_in=5184000, refresh_in=31536000):
@@ -138,7 +136,6 @@ def env(monkeypatch):
     monkeypatch.setattr(credentials_store, "get_credential_with_meta", coffre.get_with_meta)
     monkeypatch.setattr(credentials_store, "get_credential", coffre.get)
     monkeypatch.setattr(credentials_store, "set_credential", coffre.set)
-    _coffre_memoire.brancher(monkeypatch)
     monkeypatch.setattr(credentials_store, "list_accounts", coffre.list_accounts)
     monkeypatch.setattr(credentials_store, "list_credentials", coffre.list_credentials)
     monkeypatch.setattr(credentials_store, "update_meta", coffre.update_meta)
@@ -565,20 +562,6 @@ def test_un_401_oublie_le_jeton_et_reessaie_une_fois(env, outil):
     env.coeur.auth.refresh.side_effect = [_grant("AT2"), _grant("AT3")]
     assert outil.fn(op="account_roles") == {"elements": []}
     assert env.coeur.auth.refresh.call_count == 2
-
-
-def test_le_compte_au_second_envoi(env, outil):
-    from oto.tools.common.errors import UpstreamHTTPError
-
-    def premier_envoi():
-        env.coffre.poser("NEUF", {**_META, "member_urn": "urn:li:person:xyz"})
-        raise UpstreamHTTPError(401, "expired")
-
-    outil.client.list_account_roles.side_effect = premier_envoi
-    env.coeur.auth.refresh.side_effect = [_grant("AT2"), _grant("AT3")]
-    with pytest.raises(McpError, match="changed during the call"):
-        outil.fn(op="account_roles")
-    assert outil.client.list_account_roles.call_count == 1
 
 
 def test_deux_401_marquent_la_ligne(env, outil):

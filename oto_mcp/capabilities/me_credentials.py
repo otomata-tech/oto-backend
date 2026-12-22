@@ -33,10 +33,9 @@ from typing import Literal, NamedTuple, Optional
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
-from ..connectors import adresse_de_carte, api_apps, destination_de_carte
+from ..connectors import api_apps
 from .. import access, providers, credentials_store, db, journal_secrets, roles
 from ._authz import SUB_ONLY, _refus_chef_d_equipe, _refus_org_admin
-from ._refus_de_pose import REFUS_DE_DESTINATION
 from ._retrait_hubspot import REFUS_DE_DESINSTALLATION, desinstaller_avant_retrait
 from ._types import (AuthzDenied, Capability, DeclaredError, ResolvedCtx,
                      RestBinding)
@@ -131,8 +130,6 @@ class CredentialSaved(BaseModel):
     account: str
     verified: bool
     pending_action: Optional[str] = None
-    # Une partie de la saisie enregistrée ne servira pas (jamais un refus). Absent = rien.
-    notice: Optional[str] = None
 
 
 class CredentialCleared(BaseModel):
@@ -348,8 +345,6 @@ def _get(ctx: ResolvedCtx, inp: CredentialGetInput) -> dict:
     fields = credentials_store.unpack_secret(inp.provider, row["secret"])
     # Un champ `in_meta` ne vit pas dans le chiffré : sa valeur se lit dans `meta`.
     fields.update(credentials_store.meta_fields(inp.provider, row.get("meta") or {}))
-    # Les identifiants qu'une adresse porte sont un secret dans un champ qui ne l'est pas.
-    fields = adresse_de_carte.masquer_champs(inp.provider, fields)
     out: dict = {"provider": inp.provider, "configured": True}
     empreintes: dict = {}
     for f in c.secret_fields:
@@ -419,14 +414,14 @@ def _set_preparer(ctx: ResolvedCtx, inp: CredentialSetInput) -> _PoseCredentiell
     # coffre, côté serveur. Un champ envoyé vide reste vide — c'est un effacement
     # explicite, et le formulaire du dashboard, qui poste tous ses champs, ne change
     # pas de comportement.
+    merged = credentials_store.merge_with_existing(
+        credentials_store.MEMBER, eid, inp.provider, account, body)
     # Validation de saisie — SOURCE UNIQUE des trois paliers (membre ici, équipe et
     # org via `secret_from_input`) : jeu fermé des valeurs, champs que le
     # discriminant rend pertinents, `required` non vides parmi eux. Un champ
     # facultatif (connecteur « ET/OU » type slack) reste omissible, mais il faut au
     # moins un champ au total.
     try:
-        merged = credentials_store.merge_with_existing(
-            credentials_store.MEMBER, eid, inp.provider, account, body)
         fields = credentials_store.validate_fields(inp.provider, merged)
     except ValueError as e:
         raise AuthzDenied(400, getattr(e, "code", str(e)),
@@ -450,12 +445,10 @@ def _set_preparer(ctx: ResolvedCtx, inp: CredentialSetInput) -> _PoseCredentiell
         prior = credentials_store.get_credential_with_meta(
             credentials_store.MEMBER, eid, inp.provider, account=account) or {}
         if prior.get("secret"):
-            avant = credentials_store.unpack_secret(inp.provider, prior["secret"])
-            # Le consentement vaut pour la destination où il a été donné : à une autre, il
-            # se redonne (l'état de la carte le demande).
-            if not destination_de_carte.champs_changes(inp.provider, avant, fields):
-                fields = {**{k: v for k, v in avant.items() if k not in declared and v},
-                          **fields}
+            fields = {**{k: v for k, v in
+                         credentials_store.unpack_secret(inp.provider, prior["secret"]).items()
+                         if k not in declared and v},
+                      **fields}
 
     # Verify-avant-persist (#106) : un credential qui n'authentifie pas n'est jamais
     # persisté — l'erreur remonte à la SAISIE, pas au premier appel d'outil.
@@ -513,8 +506,7 @@ def _set_ecrire(ctx: ResolvedCtx, inp: CredentialSetInput, pose: _PoseCredentiel
         account=account, meta=meta)
     return {"ok": True, "provider": inp.provider, "org_id": org_id, "account": account,
             "verified": verified,
-            "pending_action": st.next_action if pending else None,
-            **adresse_de_carte.avis_de_pose(inp.provider, fields)}
+            "pending_action": st.next_action if pending else None}
 
 
 def _clear(ctx: ResolvedCtx, inp: CredentialClearInput) -> dict:
@@ -583,10 +575,8 @@ def _clear(ctx: ResolvedCtx, inp: CredentialClearInput) -> dict:
 _DOC_SET = (
     "Pose (ou met à jour) TON credential pour un connecteur, dans l'org de contexte. "
     "Les champs ABSENTS du corps sont complétés par ce qui est déjà au coffre, côté "
-    "serveur — corriger un chemin ou un libellé sans repasser la clé est un geste d'un "
-    "champ. Un champ envoyé VIDE est un effacement explicite, pas une omission. Quand "
-    "l'hôte, la région, le mode de connexion ou les étapes de session changent, la clé se "
-    "saisit à nouveau (400 `secret_to_reenter`, rien n'est écrit). "
+    "serveur — changer une URL sans repasser la clé est un geste d'un champ. Un champ "
+    "envoyé VIDE est un effacement explicite, pas une omission. "
     "Le corps est un objet plat dont les clés sont les `credential_fields` du "
     "connecteur — publiés par `GET /api/connectors` — plus, optionnellement, "
     "`account` : le NOM du compte visé quand le connecteur en porte plusieurs (un "
@@ -700,7 +690,6 @@ CAPABILITIES += [
                 DeclaredError(400, "invalid_field_value",
                               "un champ à jeu fermé reçoit une valeur hors liste — "
                               "refusé à la pose plutôt qu'au premier appel réel"),
-                REFUS_DE_DESTINATION,
                 DeclaredError(400, "missing_credentials",
                               "aucun champ renseigné : il n'y a rien à poser")),
         rest=RestBinding("POST", _PATH, body_field="fields"),

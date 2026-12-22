@@ -24,7 +24,7 @@ def _schema(**kw) -> dict:
 
 
 def _contacts(n: int) -> dict:
-    return {"siren": "000001735",
+    return {"siren": "552081317",
             "contacts": [{"nom": f"C{i}"} for i in range(n)]}
 
 

@@ -50,7 +50,6 @@ This module is PURE (no I/O, no `oto_mcp` import at module level): from a served
 """
 from __future__ import annotations
 
-import re
 from functools import lru_cache
 from typing import Optional
 
@@ -335,32 +334,6 @@ def compte_de_service(description: dict) -> bool:
 def reglages(description: dict) -> tuple:
     """The settings of an account the description declares (`connector.settings`), in its order; `()` without."""
     return tuple(description["connector"].get("settings") or ())
-
-
-def destination_du_reglage(description: dict, reglage: dict) -> str:
-    """How the setting chooses the host the account's secret is sent to (`CredentialField.destination`), read from
-    the addresses the description declares (its base and its sign-in): `setting` when it picks one of several, `url`
-    or `host` when a template carries it before the path; `""` when it only fills a path, or no address."""
-    nom, trouve = reglage["name"], ""
-    en_hote = re.compile(r"^(?:[a-z]+://)?[^/]*\{" + re.escape(nom) + r"\}")
-
-    def lire(spec, adresse: bool) -> None:
-        nonlocal trouve
-        if isinstance(spec, dict):
-            if adresse and spec.get("setting") == nom:
-                trouve = "setting"
-            for cle, v in spec.items():
-                lire(v, adresse or "url" in str(cle))
-        elif isinstance(spec, (list, tuple)):
-            for v in spec:
-                lire(v, adresse)
-        elif adresse and not trouve and isinstance(spec, str) and en_hote.search(spec):
-            trouve = "host"
-
-    if reglage.get("type") == "url":
-        return "url"
-    lire(description["connector"], False)
-    return trouve
 
 
 def refus_de_reglage(description: dict, nom: str, valeur: str) -> Optional[str]:

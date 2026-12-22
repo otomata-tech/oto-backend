@@ -41,10 +41,3 @@ DESCRIPTION = (
     "roadmap is backed by Linear — the same projects and issues are found "
     "on both sides."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "productlane_act": "content fields subject message",
-    "productlane_threads": "content fields",
-}

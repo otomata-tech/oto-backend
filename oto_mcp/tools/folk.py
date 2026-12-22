@@ -88,8 +88,7 @@ whether reminders already set show up in `list_tasks` or not.
 from __future__ import annotations
 
 import re
-import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
@@ -101,7 +100,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from oto.tools.common.errors import UpstreamHTTPError
 
-from .. import access, interrupted_write, quota_dns, refused_identifier
+from .. import access, quota_dns
 
 
 def _bad(msg: str) -> McpError:
@@ -680,17 +679,7 @@ def _bulk_fatal(exc: Exception) -> bool:
     return isinstance(exc, (requests.exceptions.ConnectionError, requests.exceptions.Timeout))
 
 
-_NOT_ATTEMPTED = object()
-
-
-class _Bulk(list):
-    """The `(index, ok, value_or_error_message)` of the items attempted. `cut` = the keys a
-    receipt adds when the batch was cut short after a write, else empty."""
-
-    cut: dict = {}
-
-
-def _bulk_run(items: list, fn, *, writes: bool = False) -> _Bulk:
+def _bulk_run(items: list, fn) -> list[tuple[int, bool, object]]:
     """Runs `fn(item)` for each item IN PARALLEL (up to
     `_BULK_CONCURRENCY` in-flight HTTP calls; the client paces the requests)
     rather than sequentially with a fixed pause after each call — it is the
@@ -700,53 +689,30 @@ def _bulk_run(items: list, fn, *, writes: bool = False) -> _Bulk:
     Returns a list of `(index, ok, value_or_error_message)` — NOT necessarily in
     submission order: each caller relies only on the `index` carried by the
     tuple, never on the position in the list. A FATAL error (auth/connection)
-    stops the items not yet started; it is re-raised, unless `fn` WRITES and an
-    item was written: the receipt then says which ones failed, which got no answer
-    (`unconfirmed`) and which were `not_attempted`."""
+    cancels the calls not yet started and re-raises the exception (the whole
+    batch is lost, no partial receipt)."""
     if len(items) > _BULK_MAX_ITEMS:
         raise _bad(f"too many items ({len(items)}) — max {_BULK_MAX_ITEMS} per call, "
                    f"split into several calls.")
     if not items:
-        return _Bulk()
-    stop = threading.Event()
-
-    def _un(item):
-        if stop.is_set():
-            return _NOT_ATTEMPTED
-        try:
-            return fn(item)
-        except Exception as e:
-            if _bulk_fatal(e):
-                stop.set()  # before this worker takes another item
-            raise
-
-    lance = quota_dns.dans_le_contexte(_un)
-    with ThreadPoolExecutor(max_workers=min(_BULK_CONCURRENCY, len(items))) as pool:
-        futures = [pool.submit(lance, item) for item in items]
-    results = _Bulk()
-    not_attempted: list[int] = []
-    fatal: list[tuple[int, Exception]] = []
-    for i, future in enumerate(futures):
-        e = future.exception()
-        if e is not None:
-            if _bulk_fatal(e):
-                fatal.append((i, e))
-            else:
-                results.append((i, False, str(e)))
-        elif future.result() is _NOT_ATTEMPTED:
-            not_attempted.append(i)
-        else:
-            results.append((i, True, future.result()))
-    if not fatal:
-        return results
-    if not (writes and any(ok for _, ok, _ in results)):
-        raise fatal[0][1]
-    read = [(i, interrupted_write.read(e)) for i, e in fatal]
-    results.extend((i, False, lu.message) for i, lu in read)
-    results.sort(key=lambda r: r[0])
-    results.cut = {**read[0][1].receipt(), "not_attempted": not_attempted,
-                   "unconfirmed": [i for i, lu in read if lu.unconfirmed]}
-    return results
+        return []
+    results: list[Optional[tuple[int, bool, object]]] = [None] * len(items)
+    pool = ThreadPoolExecutor(max_workers=min(_BULK_CONCURRENCY, len(items)))
+    lance = quota_dns.dans_le_contexte(fn)
+    futures = {pool.submit(lance, item): i for i, item in enumerate(items)}
+    try:
+        for future in as_completed(futures):
+            i = futures[future]
+            try:
+                results[i] = (i, True, future.result())
+            except Exception as e:
+                if _bulk_fatal(e):
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
+                results[i] = (i, False, str(e))
+    finally:
+        pool.shutdown(wait=True)
+    return [r for r in results if r is not None]
 
 
 # --- Folk's native batch endpoints (person, company, deal) ----------------------
@@ -780,8 +746,7 @@ def _envoyer_lot(appel, prets: list[tuple[int, dict]], failed: list,
     except Exception as e:
         if _bulk_fatal(e):
             raise
-        failed.extend({"index": i, **erreur_extra(i), "error": refused_identifier.said(e)}
-                      for i, _ in prets)
+        failed.extend({"index": i, **erreur_extra(i), "error": str(e)} for i, _ in prets)
         return []
     reussis = []
     for k, (i, _) in enumerate(prets):
@@ -1106,9 +1071,6 @@ def register(mcp: FastMCP) -> None:
                 "upcoming_count" when when="all").
             get: the record.
             create solo: the created record, or {"dry_run": true, "would_create": {...}}.
-            any bulk write cut short (key refused, connection lost) after some
-                records were written: the receipt adds `stopped`, `not_attempted`
-                and `unconfirmed` (indexes: no answer, check before retrying).
             create bulk: {"total", "succeeded", "created": [{"index","id"}],
                 "failed": [...]}, or dry_run: {"dry_run": true, "total",
                 "would_create": [...], "failed": [...]}.
@@ -1451,7 +1413,7 @@ def register(mcp: FastMCP) -> None:
             results = _bulk_run(
                 items, lambda it: _create_one(c, entity, it, group_id=group_id,
                                               object_type=object_type,
-                                              dry_run=dry_run), writes=not dry_run)
+                                              dry_run=dry_run))
             failed = [{"index": i, "error": val} for i, ok, val in results if not ok]
             if dry_run:
                 would_create = [{"index": i, **val} for i, ok, val in results if ok]
@@ -1459,7 +1421,7 @@ def register(mcp: FastMCP) -> None:
                         "would_create": would_create, "failed": failed}
             created = [{"index": i, "id": val.get("id")} for i, ok, val in results if ok]
             return {"total": len(items), "succeeded": len(created),
-                    "created": created, "failed": failed, **results.cut}
+                    "created": created, "failed": failed}
 
         if op == "update":
             if (id is None) == (items is None):
@@ -1498,15 +1460,15 @@ def register(mcp: FastMCP) -> None:
                     remove_from_groups=it.get("remove_from_groups"),
                     dry_run=dry_run, entity_id=it.get("entity_id", entity_id))
 
-            results = _bulk_run(items, _one, writes=not dry_run)
+            results = _bulk_run(items, _one)
             failed = [{"index": i, "id": items[i].get("id"), "error": val}
                       for i, ok, val in results if not ok]
             if dry_run:
                 would_update = [{"index": i, **val} for i, ok, val in results if ok]
                 return {"dry_run": True, "total": len(items),
                         "would_update": would_update, "failed": failed}
-            return {"total": len(items), "succeeded": len(results) - len(failed),
-                    "failed": failed, **results.cut}
+            return {"total": len(items), "succeeded": len(items) - len(failed),
+                    "failed": failed}
 
         if op == "delete":
             if (id is None) == (ids is None):
@@ -1531,15 +1493,15 @@ def register(mcp: FastMCP) -> None:
                 ids, lambda rid: _delete_one(c, entity, rid, group_id=group_id,
                                              object_type=object_type,
                                              dry_run=dry_run,
-                                             entity_id=entity_id), writes=not dry_run)
+                                             entity_id=entity_id))
             failed = [{"index": i, "id": ids[i], "error": val}
                       for i, ok, val in results if not ok]
             if dry_run:
                 would_delete = [{"index": i, **val} for i, ok, val in results if ok]
                 return {"dry_run": True, "total": len(ids),
                         "would_delete": would_delete, "failed": failed}
-            return {"total": len(ids), "succeeded": len(results) - len(failed),
-                    "failed": failed, **results.cut}
+            return {"total": len(ids), "succeeded": len(ids) - len(failed),
+                    "failed": failed}
 
         if op in ("mark_done", "mark_todo"):
             if entity not in _MARK_ENTITIES:
@@ -1574,15 +1536,15 @@ def register(mcp: FastMCP) -> None:
             results = _bulk_run(
                 ids, lambda tid: _mark_one(c, tid, done,
                                            completed_at=completed_at,
-                                           dry_run=dry_run), writes=not dry_run)
+                                           dry_run=dry_run))
             failed = [{"index": i, "id": ids[i], "error": val}
                       for i, ok, val in results if not ok]
             if dry_run:
                 would_mark = [{"index": i, **val} for i, ok, val in results if ok]
                 return {"dry_run": True, "total": len(ids),
                         "would_mark": would_mark, "failed": failed}
-            return {"total": len(ids), "succeeded": len(results) - len(failed),
-                    "failed": failed, **results.cut}
+            return {"total": len(ids), "succeeded": len(ids) - len(failed),
+                    "failed": failed}
 
         if op == "add_to_group":
             # Written by `_update_one(add_to_groups=[group_id])`: it is the one that
@@ -1609,15 +1571,15 @@ def register(mcp: FastMCP) -> None:
                                      for rid in ids], None, object_type, None)
             results = _bulk_run(
                 ids, lambda rid: _update_one(c, entity, rid, add_to_groups=[group_id],
-                                             dry_run=dry_run), writes=not dry_run)
+                                             dry_run=dry_run))
             failed = [{"index": i, "id": ids[i], "error": val}
                       for i, ok, val in results if not ok]
             if dry_run:
                 would_add = [{"index": i, **val} for i, ok, val in results if ok]
                 return {"dry_run": True, "total": len(ids), "would_add": would_add,
                         "failed": failed}
-            return {"total": len(ids), "succeeded": len(results) - len(failed),
-                    "failed": failed, **results.cut}
+            return {"total": len(ids), "succeeded": len(ids) - len(failed),
+                    "failed": failed}
 
         raise _bad("op must be 'search', 'get', 'create', 'update', 'delete', "
                    "'add_to_group', 'mark_done' or 'mark_todo'")

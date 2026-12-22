@@ -24,8 +24,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import _coffre_memoire
-
 from _app_instance_simule import coffre_depuis_les_reglages
 
 from oto_mcp import providers
@@ -239,7 +237,6 @@ def env(monkeypatch):
     monkeypatch.setattr(credentials_store, "get_credential_with_meta", coffre.get_with_meta)
     monkeypatch.setattr(credentials_store, "get_credential", coffre.get)
     monkeypatch.setattr(credentials_store, "set_credential", coffre.set)
-    _coffre_memoire.brancher(monkeypatch, connexion=True)
     monkeypatch.setattr(credentials_store, "list_accounts", coffre.list_accounts)
     monkeypatch.setattr(credentials_store, "comptes_du_palier", coffre.list_accounts)
     monkeypatch.setattr(credentials_store, "update_meta", coffre.update_meta)
@@ -365,7 +362,7 @@ def test_sans_reglages_le_refus_nomme_la_cle(env, monkeypatch):
     assert env.auth.app_disponible(SUB) is False
     with pytest.raises(RuntimeError) as e:
         env.auth.app()
-    assert "client_secret" in str(e.value) and '"connector": "microsoft"' in str(e.value)
+    assert "client_secret" in str(e.value) and 'connector="microsoft"' in str(e.value)
 
 
 def test_le_dialogue_d_un_service_demande_ses_scopes(env):

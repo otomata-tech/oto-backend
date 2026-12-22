@@ -72,7 +72,7 @@ _PROFILE = {
     "first_name": "Jane",
     "last_name": "Doe",
     "email": "jane.doe@example.com",
-    "phone": "+33 6 39 98 56 78",
+    "phone": "+33 6 12 34 56 78",
     "photo_url": "https://media.licdn.com/jane.jpg",
     "headline": "Head of Talent",
 }
@@ -183,36 +183,15 @@ def test_dispatch_error_matches_the_middleware_s_classification(oto_call_fn, mon
     pas en recalculant le même texte dans le test (ce qui passerait même si `oto_call`
     n'appelait pas `classify` du tout)."""
     from oto_mcp import error_taxonomy
-    from oto_mcp.tools import lecture
     monkeypatch.setattr(redaction, "_resolve_field_filter", lambda _s: FieldFilter())
     exc = _Upstream(503, "service indisponible")
     target = _FakeTool("fr_ccn_search", exc=exc)
-    target.annotations = lecture.LECTURE  # une écriture : test_ecriture_reponse_perdue.py
 
     out = _call(oto_call_fn, [target], name="fr_ccn_search", arguments={})
 
     attendu = error_taxonomy.classify(exc).message
     assert out["error"] == attendu
     assert "503" in attendu           # sanity : c'est bien le classifieur amont qui a joué
-
-
-def test_an_identifier_refused_is_named_as_the_target_names_it(oto_call_fn, monkeypatch):
-    """La bibliothèque dit `parent_id` ; l'outil dispatché, `item_id`. Le refus prend le
-    nom de la CIBLE, pas celui d'un argument d'`oto_call`, et rien n'en reste après."""
-    from oto.tools.common.path_segment import PathSegmentRefused, path_segment
-
-    from oto_mcp import refused_identifier
-    monkeypatch.setattr(redaction, "_resolve_field_filter", lambda _s: FieldFilter())
-    with pytest.raises(PathSegmentRefused) as refus:
-        path_segment("a/b", "parent_id")
-    target = _FakeTool("sharepoint_file", exc=refus.value)
-
-    out = _call(oto_call_fn, [target], name="sharepoint_file",
-                arguments={"item_id": "a/b"})
-
-    assert out["error"].startswith("`item_id` must not hold a slash")
-    assert out["error"].endswith("This request was not sent.")
-    assert refused_identifier.sentence(refus.value) == str(refus.value)
 
 
 def test_unknown_tool_raises(oto_call_fn, monkeypatch):

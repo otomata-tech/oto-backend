@@ -19,14 +19,12 @@ the token renewed at most ONCE to learn an approval given since.
 """
 from __future__ import annotations
 
-import re
 import unicodedata
 from typing import Callable, NoReturn, Optional, TypeVar
 
 from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access
-from ..lost_answer import may_be_done, never_sent, retry_is_safe
 from ..mcp_errors import McpError
 
 T = TypeVar("T")
@@ -325,51 +323,6 @@ def run(fn: Callable[[], T], label: str, conflict: Optional[str] = None) -> T:
         raise_refusal(e, label, conflict)
     except ValueError as e:
         raise bad(str(e))
-
-
-def cause(e: BaseException) -> Optional[str]:
-    """What stopped a request to Graph, without the provider's own words (they may name a
-    file, a subject or a recipient): its status and error code, or the state of the
-    connection. None for an error that is neither."""
-    import requests
-    from oto.tools.common.errors import UpstreamHTTPError
-
-    if isinstance(e, UpstreamHTTPError):
-        error = e.body.get("error") if isinstance(e.body, dict) else None
-        code = str(error.get("code") or "") if isinstance(error, dict) else ""
-        return f"Microsoft answered HTTP {e.status_code}" + (
-            f", {code}" if re.fullmatch(r"[A-Za-z]{1,60}", code) else "")
-    if not isinstance(e, requests.RequestException):
-        return None
-    if never_sent(e):
-        return "the connection to Microsoft could not be opened"
-    if isinstance(e, requests.Timeout):
-        return "the connection to Microsoft timed out before its answer was read"
-    return "the connection to Microsoft failed before its answer was read"
-
-
-def run_replayable(fn: Callable[[], T], label: str, conflict: Optional[str] = None) -> T:
-    """`run` for a write that leaves the same thing when made twice: no doubt to raise."""
-    with retry_is_safe():
-        return run(fn, label, conflict)
-
-
-def run_write(fn: Callable[[], T], label: str, *, doubt: str, check: str,
-              conflict: Optional[str] = None) -> T:
-    """`run` for a write that must not be repeated blindly: when it may have been carried
-    out (`may_be_done`), the agent reads `doubt` (what may exist now) and `check` (where to
-    look before calling again) — never "retry later" nor a bare internal error."""
-    def _write() -> T:
-        try:
-            return fn()
-        except Exception as e:  # noqa: BLE001 — re-raised, named when its outcome is unknown
-            if not may_be_done(e):
-                with retry_is_safe():
-                    raise
-            raise bad(f"{doubt} ({cause(e)}). Do not call again before checking: "
-                      f"{check}") from e
-
-    return run(_write, label, conflict)
 
 
 def markdown_html(text: str, *, cid: bool = False) -> str:

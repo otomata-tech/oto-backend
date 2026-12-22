@@ -24,8 +24,6 @@ l'appel (`apps_appel.py`), la règle « droits = auteur ∩ lecteur » juge ce n
 `"text"` : un texte libre borné (`MAX_TEXTE_LIBRE`), ou un TYPE (`"number"`,
 `"boolean"`, `"date"`) : toute valeur de ce type, posée par `update_row` / `upsert_row`. `remove: true` laisse l'app supprimer une ligne qu'elle a montrée ;
 rangé seulement quand il est vrai — un manifeste sans suppression garde sa forme.
-Un tableau déclaré `files: true` garde des fichiers JOINTS à ses lignes (`upload_file`,
-`list_files`, `file_url`, `delete_file` avec `table` et `row_id`).
 """
 from __future__ import annotations
 
@@ -44,7 +42,6 @@ DEFAULT_HEIGHT = 480
 # 100 : rien ne le demande.
 MAX_TABLES = 300
 MAX_AGENTS = 100
-MAX_RECIPES = 50
 # Le manifeste sérialisé, en caractères : il est relu à CHAQUE appel d'une app ouverte
 # (`db.apps.get_for_call`, une ligne, sans le HTML). 300 tableaux × 25 champs avec `set`
 # et `add` font ≈ 210 000 caractères ; la marge tient des rôles qui resserrent les
@@ -69,53 +66,6 @@ def _liste_de_noms(v: Any) -> Optional[list[str]]:
     if not isinstance(v, list) or any(not isinstance(x, str) or not x for x in v):
         return None
     return v
-
-
-def _recettes(brut: Any, tables: dict, problems: list[str]) -> dict[str, dict]:
-    """`recipes: {nom: "slug" | {slug, version?, params?: [noms], table?: tableau}}` —
-    les recettes publiées de l'org que l'app LANCE (`start_recipe`). `params` : les
-    seuls paramètres que l'app passe à chaque lancement (les autres prennent leur
-    défaut) ; `table` : le nom d'un tableau du manifeste, celui où le run écrit (exigé
-    d'une recette déclarative, jugé à l'écriture par `auteur`). La version est ÉPINGLÉE
-    à l'écriture (`auteur`) : celle passée, sinon la publiée du moment."""
-    out: dict[str, dict] = {}
-    if brut is None:
-        return out
-    if not isinstance(brut, dict):
-        problems.append("`recipes` must map a name to a recipe.")
-        return out
-    if len(brut) > MAX_RECIPES:
-        problems.append(f"At most {MAX_RECIPES} recipes.")
-    for alias, r in brut.items():
-        where = f"recipes.{alias}"
-        if not ALIAS.match(alias):
-            problems.append(f"`{alias}` isn't a usable recipe name.")
-            continue
-        entry = r if isinstance(r, dict) else {"slug": r}
-        slug = entry.get("slug")
-        if not isinstance(slug, str) or not slug.strip():
-            problems.append(f"{where}.slug is missing (the org recipe's slug).")
-            continue
-        inconnues = sorted(set(entry) - {"slug", "version", "params", "table"})
-        if inconnues:
-            problems.append(f"{where}: unknown keys: {', '.join(inconnues)}.")
-        version = entry.get("version")
-        if version is not None and (isinstance(version, bool) or not isinstance(version, int)
-                                    or version <= 0):
-            problems.append(f"{where}.version must be a published version number.")
-            version = None
-        params: list[str] = []
-        if entry.get("params") is not None:
-            params = _liste_de_noms(entry["params"]) or []
-            if not params and entry["params"]:
-                problems.append(f"{where}.params must be a list of param names.")
-        table = entry.get("table")
-        if table is not None and (not isinstance(table, str) or table not in tables):
-            problems.append(f"{where}.table must name a table of this manifest.")
-            table = None
-        out[alias] = {"slug": slug.strip(), "version": version,
-                      "params": list(dict.fromkeys(params)), "table": table}
-    return out
 
 
 def forme(raw: Any) -> tuple[dict, list[str]]:
@@ -177,14 +127,6 @@ def forme(raw: Any) -> tuple[dict, list[str]]:
                 problems.append(f"{where}.remove must be true or false.")
             elif t["remove"]:
                 tables[alias]["remove"] = True
-        # `files: true` : des fichiers JOINTS aux lignes de ce tableau (`apps_appel`,
-        # « Des fichiers sur une ligne »). Posé seulement quand il l'est : le manifeste
-        # normalisé d'une app qui n'en déclare pas ne change pas.
-        if t.get("files") is not None:
-            if not isinstance(t["files"], bool):
-                problems.append(f"{where}.files must be true or false.")
-            elif t["files"]:
-                tables[alias]["files"] = True
     agents: dict[str, dict] = {}
     raw_agents = raw.get("agents") or {}
     if not isinstance(raw_agents, dict):
@@ -215,10 +157,6 @@ def forme(raw: Any) -> tuple[dict, list[str]]:
         "agents": agents,
         "files": raw.get("files") is True,
     }
-    recettes = _recettes(raw.get("recipes"), tables, problems)
-    if recettes:
-        # Rangé seulement quand l'app en déclare : un manifeste sans recette garde sa forme.
-        clean["recipes"] = recettes
     # `me: true` : l'app lit QUI l'ouvre (`oto.me()` — l'identifiant, l'adresse vérifiée,
     # le nom et le rôle d'app du lecteur, lui seul). Rangé seulement quand il est vrai :
     # un manifeste sans lui garde sa forme.
@@ -389,132 +327,4 @@ def auteur(sub: str, project_org: Optional[int], clean: dict) -> list[str]:
         if project_org is None or not agents_vus[a["id"]]:
             problems.append(f"agents.{alias}: agent {a['id']} isn't one of this app's "
                             "organization.")
-    problems += _recettes_de_l_auteur(sub, project_org, clean)
-    return problems
-
-
-def recettes_du_role(org: Optional[int], manifest: dict, nommees: list[str]) -> dict:
-    """Le manifeste servi à un rôle (`apps_roles.resserrer`), sans les recettes qui
-    écrivent chez un tiers et que le rôle ne nomme pas : l'appel les lui refuserait
-    (`recipe_not_open_to_role`)."""
-    gardees = {a: r for a, r in (manifest.get("recipes") or {}).items()
-               if a in nommees or not _ecrit_dehors(org, r)}
-    sans = {k: v for k, v in manifest.items() if k != "recipes"}
-    return {**sans, "recipes": gardees} if gardees else sans
-
-
-def _ecrit_dehors(org: Optional[int], r: dict) -> bool:
-    """La version épinglée déclare-t-elle des écritures ? Introuvable : non, l'appel dit
-    alors ce qui manque."""
-    from . import _declencheur_recette as R
-    from ._types import AuthzDenied
-    if org is None:
-        return False
-    try:
-        _, v = R._fiche_et_version(int(org), r["slug"], r.get("version"))
-    except AuthzDenied:  # noqa: SILENT — la recette n'est plus là : dit au lancement
-        return False
-    return bool(R.ecritures_dehors(v.get("body") or {}))
-
-
-def recettes_a_signaler(org: Optional[int], manifest: Optional[dict]) -> list[str]:
-    """Les avertissements d'une écriture sur ses recettes, lus dans la version ÉPINGLÉE :
-    celle qui ne tourne que pour qui l'a publiée, celle qui écrit chez un tiers et qu'un
-    rôle ne reçoit pas faute de la nommer. Un refus de l'écriture se dit ailleurs
-    (`_recettes_de_l_auteur`). En tête, l'instance qui ne les ouvre pas à cette org."""
-    from . import _declencheur_recette as R
-    from . import apps_recettes_ouvertes, apps_roles
-    from ._types import AuthzDenied
-
-    out: list[str] = []
-    m = manifest or {}
-    recettes = m.get("recipes") or {}
-    if org is None:
-        return out
-    if recettes and not apps_recettes_ouvertes.ouvertes(org):
-        out.append("Recipes are saved but closed: this instance doesn't let this "
-                   "organization's apps start recipes yet (`start_recipe` is refused, and "
-                   "viewers get a manifest without `recipes`). The instance's operator opens "
-                   f"it ({apps_recettes_ouvertes.ENV}).")
-    for alias, r in recettes.items():
-        try:
-            _, v = R._fiche_et_version(int(org), r["slug"], r.get("version"))
-        except AuthzDenied:  # noqa: SILENT — la recette n'est plus là : dit au lancement
-            continue
-        sans = [n for n, role in (m.get("roles") or {}).items() if "recipes" not in role
-                and alias in (apps_roles.resserrer(m, n).get("recipes") or {})]
-        if sans and R.ecritures_dehors(v.get("body") or {}):
-            out.append(f"Recipe “{alias}” writes outside the app: role(s) "
-                       f"{', '.join(f'`{n}`' for n in sans)} don't get it. Name it in "
-                       "their `recipes` to open it.")
-        publieur = v.get("decided_by")
-        # Un compte vide ne publie rien : seule reste la règle « pour tous ».
-        if not R.tourne_pour(int(org), v, ""):
-            out.append(f"Recipe “{alias}”: version {v['version']} of `{r['slug']}` was "
-                       f"published by {R.nom_du_compte(publieur) or 'an unknown account'}, "
-                       "who isn't an org admin: this app runs it for them only. To open it "
-                       "to every viewer, an org admin publishes it (`oto_recipe op=publish "
-                       f"slug={r['slug']} version={v['version']}`).")
-    return out
-
-
-def _recettes_de_l_auteur(sub: str, org: Optional[int], clean: dict) -> list[str]:
-    """Chaque recette déclarée : une recette de l'org de l'app, à une version PUBLIÉE —
-    épinglée ici dans `clean` (celle passée, sinon la publiée du moment) —, des `params`
-    que la recette déclare, aucun paramètre requis sans défaut que l'app ne passerait
-    pas, et un tableau d'écriture que l'AUTEUR peut écrire (exigé d'une recette
-    déclarative). L'auteur doit être membre de l'org : un lancement est un run hébergé,
-    il n'existe qu'au nom d'un membre."""
-    from .. import org_store
-    from ..recipes import code as code_recette
-    from . import _declencheur_recette as R
-    from ._types import AuthzDenied
-
-    problems: list[str] = []
-    recettes = clean.get("recipes") or {}
-    if not recettes:
-        return problems
-    if org is None or org_store.get_org_role(int(org), sub) is None:
-        return ["recipes: only a member of this app's organization declares its recipes."]
-    for alias, r in recettes.items():
-        where = f"recipes.{alias}"
-        try:
-            _, v = R._fiche_et_version(int(org), r["slug"], r.get("version"))
-        except AuthzDenied as e:
-            problems.append(f"{where}: {e.message}")
-            continue
-        r["version"] = int(v["version"])
-        corps = v.get("body") or {}
-        declares = corps.get("params") or {}
-        inconnus = [p for p in r["params"] if p not in declares]
-        if inconnus:
-            problems.append(f"{where}.params: the recipe declares no param "
-                            f"{', '.join(f'`{p}`' for p in inconnus)}.")
-        requis = [n for n, spec in declares.items()
-                  if isinstance(spec, dict) and spec.get("required") and "default" not in spec
-                  and n not in r["params"]]
-        if requis:
-            problems.append(f"{where}.params must list the required param(s) "
-                            f"{', '.join(f'`{p}`' for p in requis)}: the app passes them.")
-        t = (clean.get("tables") or {}).get(r.get("table") or "")
-        if t is None:
-            if not code_recette.est_code(corps):
-                problems.append(f"{where}.table is required: a declarative recipe writes "
-                                "its rows into a table.")
-            continue
-        if not str(t.get("table")).isdigit():
-            continue  # le tableau lui-même est déjà refusé plus haut
-        try:
-            R._tableau_ecrivable(t["table"], sub, int(org))
-            parent = R.tableau_parent(corps)
-            if parent is not None:
-                if parent == str(t["table"]):
-                    problems.append(f"{where}.table: the recipe goes through the rows of that "
-                                    "table (`for_each`), it must write into another one.")
-                elif not tableau_de_l_org(parent, org):
-                    problems.append(f"{where}: table {parent}, whose rows the recipe goes "
-                                    "through and marks, isn't in this app's organization.")
-                R._tableau_ecrivable(parent, sub, int(org))
-        except AuthzDenied as e:
-            problems.append(f"{where}.table: {e.message}")
     return problems

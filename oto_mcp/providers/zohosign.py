@@ -65,9 +65,3 @@ ACCESS_LEVELS = {
                          "remind": (_DOCS_UPDATE,), "cancel": (_DOCS_UPDATE,)},
     },
 }
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "zohosign_act": "recipients request_name field_data notes",
-}

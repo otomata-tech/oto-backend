@@ -28,8 +28,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import (_abonnement, _acces_agent, _cle_exigee, _limites_du_run, _refus_de_depense,
                _lignes_reservables, _modele, _ordre_de_service, _temps_gagne_borne)
-from .. import (db, outils_du_travail, runner_consigne, runner_models, runner_veille,
-               time_saved, tool_alias, tours_au_cout, tours_en_jetons)
+from .. import (db, outils_du_travail, runner_consigne, runner_models, time_saved, tool_alias,
+               tours_au_cout, tours_en_jetons)
 from ..db import org_subscription_pool, user_subscriptions
 from ..access import credits as budget
 from ..access import credits_tours as tours
@@ -57,10 +57,7 @@ class JobsInput(BaseModel):
                 # Un travail de RECETTE refusé AVANT d'avoir démarré (bac à sable plein,
                 # route lourde au plafond) retourne à la file sans tentative comptée —
                 # voir `_reporter_la_recette` (28/11/2026).
-                "defer",
-                # Attendre qu'un travail devienne dû, au lieu de dormir entre deux
-                # réservations vides : voir `_attendre_du_travail`.
-                "wait"]
+                "defer"]
     # enqueue —
     kind: Optional[Literal["start", "continue"]] = None
     payload: Optional[dict[str, Any]] = None
@@ -125,9 +122,6 @@ class JobsInput(BaseModel):
         "with `provider=anthropic`. Unset = the regular loop."))
     # claim / extend —
     lease_seconds: int = 600
-    # wait — combien de temps tenir la requête ouverte.
-    wait_seconds: int = Field(15, ge=0, le=runner_veille.ATTENTE_MAX_S, description=(
-        "wait: how long to hold the request when nothing becomes due, in seconds."))
     # bind_run / complete / extend / get —
     job_id: Optional[int] = None
     ok: Optional[bool] = None
@@ -158,7 +152,6 @@ class JobsInput(BaseModel):
     # list — la page suivante, telle que la réponse précédente l'a rendue. Opaque :
     # sa composition nous appartient (même parti que `data_rows` et les lignes d'un
     # nœud), le worker la renvoie telle quelle.
-    # wait — le `next_cursor` de l'attente précédente (absent à la première).
     cursor: Optional[str] = None
 
     @field_validator("limit")
@@ -247,11 +240,6 @@ class Job(BaseModel):
             "trigger. Null on jobs enqueued before 2026-09-02: their requester is "
             "unknown, and no default was invented for them — a null that says 'we "
             "do not know' beats a name that would be read as a fact."))
-    launched_by: Optional[str] = Field(
-        None, description=(
-            "WHO started this run by hand (`run_now` or `rerun`): that person's account. "
-            "The run itself acts as `sub`, the agent's owner. Null: started by the "
-            "schedule, a webhook, another agent or an app, or queued before this field existed."))
     org_id: Optional[int] = None
     delegated_token: Optional[str] = Field(
         None, description=(
@@ -448,12 +436,6 @@ class JobsOut(BaseModel):
             "complete: datastore rows the run still held, now back in the queue — "
             "0 is written explicitly (the run held nothing). null: no release was "
             "done, `release` says why."))
-    # wait — un travail est devenu dû depuis `cursor` : à réclamer (`claim`), sans
-    # promesse qu'il soit servi à ce worker.
-    woken: Optional[bool] = Field(None, description=(
-        "wait: true = a job became due since `cursor`, claim now (it may still go to "
-        "another worker); false = nothing new within `wait_seconds`. Either way, pass "
-        "`next_cursor` back as `cursor` on the next wait."))
     release: Optional[Literal["ok", "no_run", "failed"]] = Field(
         None, description=(
             "complete: outcome of the release step — ok (count in rows_released), "
@@ -478,26 +460,6 @@ def _curseur(dernier_id: int) -> str:
     return base64.urlsafe_b64encode(f"job:{dernier_id}".encode()).decode()
 
 
-def _curseur_d_attente(marque: int) -> str:
-    """Le curseur de `op=wait`, opaque comme celui de `list`, et d'un autre préfixe : l'un
-    passé à la place de l'autre est refusé."""
-    return base64.urlsafe_b64encode(f"wait:{marque}".encode()).decode()
-
-
-def _depuis_curseur_d_attente(cursor: Optional[str]) -> int:
-    if not cursor:
-        return 0
-    try:
-        prefixe, _, valeur = base64.urlsafe_b64decode(cursor.encode()).decode().partition(":")
-        if prefixe != "wait":
-            raise ValueError(prefixe)
-        return int(valeur)
-    except ValueError:
-        raise AuthzDenied(400, "invalid_cursor",
-                          "`cursor` illisible — `wait` attend le `next_cursor` de "
-                          "l'attente précédente, ou rien")
-
-
 def _depuis_curseur(cursor: str) -> int:
     """L'inverse — et un REFUS NOMMÉ si le curseur est abîmé. Repartir du début en
     silence reservirait la première page en boucle : une marche qui ne progresse pas
@@ -514,29 +476,6 @@ def _depuis_curseur(cursor: str) -> int:
             "`cursor` illisible — reprends celui que la réponse précédente a rendu "
             "dans `next_cursor`, ou omets-le pour repartir du début de la file."
         ) from None
-
-
-def _run_du_travail(job_id: int, run_id: Optional[str], travail: Optional[dict]) -> bool:
-    """`run_id` est-il le run de CE travail : même compte ET même organisation
-    (`db.run_thread.est_le_sien`) ? Un run absent de l'index, ou dont le propriétaire ne
-    se lit pas, ne l'est pas : rien ne s'enregistre ni ne se libère sous lui, ses lignes
-    reviennent à l'échéance de leur bail. Ne lève jamais ; le refus s'écrit au journal
-    du service, sans l'identifiant reçu."""
-    if not run_id or travail is None:
-        return False
-    try:
-        head = db.get_run_head(run_id)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("travail %s : propriétaire du run illisible (%s), run écarté",
-                       job_id, type(e).__name__)
-        return False
-    if head is None:
-        logger.warning("travail %s : run absent de l'index, écarté", job_id)
-        return False
-    if not db.run_thread.est_le_sien(head, travail.get("sub"), travail.get("org_id")):
-        logger.warning("travail %s : le run nommé n'est pas le sien, écarté", job_id)
-        return False
-    return True
 
 
 def _release_run_rows(run_id: Optional[str], erreur: Optional[str] = None) -> dict:
@@ -696,11 +635,6 @@ def _charge_servie(job: dict) -> dict:
     vécu du 04 au 06/09/2026, puis masqué par l'injection du texte dans le cadre
     (`system`, v1.244.0), retirée le 13/09/2026.
 
-    **Les hôtes épinglés du modèle** (`payload.providers`) : ceux du catalogue du JOUR
-    (`runner_models.hotes`), jamais ceux que la charge a gardés. `_avec_cle` juge la
-    région du modèle sur ce même catalogue : le contrôle et l'appel lisent une seule
-    liste, pour un travail resté en file comme pour la suite d'un run.
-
     ⚠️ Rien de tout cela n'est un droit : l'org servie est celle où le porteur a
     été vérifié, et un appel hors de ses droits reste un refus nommé, jamais un
     repli sur son org active. Une liste d'outils qui n'est pas une liste n'est pas
@@ -714,9 +648,6 @@ def _charge_servie(job: dict) -> dict:
     # La MÊME liste que celle que le serveur tient à chaque appel (`outils_du_travail`).
     if "tools" in p or p.get("procedure"):
         p["tools"] = outils_du_travail.outils_servis(p)
-    p.pop("providers", None)
-    if hotes := runner_models.hotes(p.get("model")):
-        p["providers"] = hotes
     return {**job, "payload": p}
 
 
@@ -773,13 +704,6 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
         # déclarée. La pose le refuse désormais (`_modele.exige_un_modele`) ; ceci
         # arrête ce qui a été posé avant, ou enfilé à la main, raison écrite.
         return _refuser_sans_cle(job, appelant, _SANS_MODELE)
-    modele = (job.get("payload") or {}).get("model")
-    if (modele or famille in runner_models.ROUTEURS) and (
-            motif := runner_models.motif_sans_famille(modele)):
-        # Un modèle sorti du catalogue depuis la pose (ou depuis le départ du run qu'on
-        # continue) : la plateforme ne le sert plus. Arrêté, raison écrite, jamais remplacé.
-        # Un modèle ROUTÉ est exigé en plus : sans lui, ni hôtes épinglés ni région à juger.
-        return _refuser_sans_cle(job, appelant, motif)
     if _modele.region_bloquee(job["org_id"], (job.get("payload") or {}).get("model")):
         # L'org a ÉCARTÉ la région où tourne ce modèle (`orgs.allow_cn_models`) depuis
         # que le travail a été posé : il n'est servi sur AUCUNE clé, la sienne comme la
@@ -1762,14 +1686,6 @@ def _produire_pour_une_campagne(org_id: Optional[int], bail_s: int) -> Optional[
         f = db.campagne_a_servir(org_id, _ordre_de_service.ordonner)
         if not f or not f.get("sub"):
             return None
-        if f.get("model") and (motif := runner_models.motif_sans_famille(f["model"])):
-            # Le modèle de la campagne est sorti du catalogue : elle s'ARRÊTE, le motif
-            # écrit là où son propriétaire lit ses autres arrêts. Aucun repli.
-            db.demander_arret(f["id"], f["org_id"],
-                              f"{runner_models.CODE_MODELE_INCONNU} : {motif}")
-            logger.warning("campagne %s arrêtée : modèle %s inconnu du catalogue (org %s)",
-                           f["id"], f["model"], f["org_id"])
-            return None
         if _modele.modele_eteint(f["org_id"], f.get("model")):
             # Un admin a ÉTEINT le modèle de la campagne (`orgs.disabled_models`) : elle
             # s'ARRÊTE, motif nommé dans `stop_reason`, là où son propriétaire lit ses
@@ -1807,8 +1723,8 @@ def _produire_pour_une_campagne(org_id: Optional[int], bail_s: int) -> Optional[
                      # c'est le comportement d'avant, et il reste possible.
                      "temperature": f.get("temperature"),
                      # Le modèle déclaré par le passage, et la famille qui route le
-                     # travail. Une flotte sans modèle n'envoie rien : la réservation
-                     # arrête ses travaux (`_SANS_MODELE`).
+                     # travail. Une flotte sans modèle — ou d'un modèle hors
+                     # catalogue — n'envoie rien : n'importe quel worker la sert.
                      **runner_models.charge(f.get("model"), f.get("effort")),
                      "input": message,
                      "label": f"flotte {f.get('namespace')} — {f['procedure']}"},
@@ -1897,8 +1813,7 @@ def charge_et_modele(ctx: ResolvedCtx, inp: JobsInput) -> Optional[dict]:
     travail (`claim_next_job`) : une famille posée par l'appelant enverrait un
     modèle Mistral à un worker Anthropic, qui le recevrait comme une commande
     valide. Celle qui arrive dans la charge est donc retirée, et recalculée depuis
-    `model` — refusé s'il est hors catalogue. De même les hôtes épinglés (`providers`),
-    que le catalogue seul déclare.
+    `model` — refusé s'il est hors catalogue.
 
     ⚠️ **Un `continue` reprend le modèle de son run**, quel que soit celui qu'on lui
     passe : un fil ouvert sur une voie ne se poursuit pas sur une autre. Un run
@@ -1906,7 +1821,7 @@ def charge_et_modele(ctx: ResolvedCtx, inp: JobsInput) -> Optional[dict]:
     if inp.payload is None and inp.kind != "continue":
         return None
     charge = {k: v for k, v in (inp.payload or {}).items()
-              if k not in ("model", "model_family", "providers")}
+              if k not in ("model", "model_family")}
     # L'allowlist au canonique : c'est elle que le worker confronte, EXACTEMENT, au
     # `tools/list` qu'on lui sert en canonique (`tool_alias.prefix_for`).
     if "tools" in charge:
@@ -1932,31 +1847,7 @@ def charge_et_modele(ctx: ResolvedCtx, inp: JobsInput) -> Optional[dict]:
 #: travail sont des gestes d'organisation : ils exigent une org, et un worker
 #: n'en a pas.
 _VERBES_DU_WORKER = frozenset({"claim", "bind_run", "extend", "complete", "reserve", "defer",
-                               "meter", "forfait", "wait"})
-
-
-async def _attendre_du_travail(inp: JobsInput, depuis: int) -> dict:
-    reveille, marque = await runner_veille.attendre(
-        inp.provider, famille_seule=_famille_seule(inp), org_ids=inp.org_ids,
-        depuis=depuis, duree_s=inp.wait_seconds)
-    return {"woken": reveille, "next_cursor": _curseur_d_attente(marque)}
-
-
-def _famille_seule(inp: JobsInput) -> bool:
-    """Ce worker ne prend-il QUE les travaux de sa famille ? La règle de `op=claim`, lue
-    aussi par `op=wait` : attendre ce qu'on ne peut pas réclamer réveillerait pour rien.
-
-    ⚠️ Un worker d'ABONNEMENT ne prend QUE sa famille, qu'il l'ait demandé ou
-    non (revue du 21/09/2026). Il n'exécute rien lui-même : tout part dans le
-    sandbox du demandeur. Un travail SANS famille — l'agent historique
-    posé sans modèle — n'a aucun sandbox : servi à ce worker, il échoue à
-    coup sûr, tentative après tentative. Le drapeau `org_key_only` le
-    garantissait déjà… à condition que l'unité systemd le pose. Une garde qui
-    dépend d'une variable d'environnement bien écrite n'en est pas une.
-    Le worker `recette` ne prend QUE les travaux d'agents-recettes : un travail
-    sans famille (agent historique) lui partirait sans modèle à appeler."""
-    return (inp.org_key_only or _abonnement.est_abonnement(inp.provider)
-            or inp.provider == runner_models.FAMILLE_RECETTE)
+                               "meter", "forfait"})
 
 
 def _exige_flotte_servie(statut: Optional[str]) -> None:
@@ -2076,13 +1967,6 @@ def _resume(ctx: ResolvedCtx, jours: int) -> dict:
 
 #: Le côté d'un épisode (`agent_episodes.cote`) dit au tableau de bord (`problem.side`).
 _COTE_SERVI = {"proprietaire": "client", "plateforme": "platform", "inconnu": "operator"}
-
-
-def _avec_son_lanceur(job: dict) -> dict:
-    """`launched_by` : la personne qui a lancé ce travail à la main, lue dans la charge
-    (`db.CHAMP_LANCE_PAR`). Au niveau du travail, comme `sub` : la charge d'un agent
-    qu'on ne peut pas modifier est réduite (`_acces_agent.masquer_charges`)."""
-    return {**job, "launched_by": (job.get("payload") or {}).get(db.CHAMP_LANCE_PAR)}
 
 
 def _avec_le_probleme(ctx: ResolvedCtx, jobs: list[dict]) -> list[dict]:
@@ -2213,7 +2097,17 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
                               "`provider=recette` est réservé aux workers de plateforme : "
                               "il sert les agents-recettes de toutes les orgs.")
         bail = max(30, min(inp.lease_seconds, 3600))
-        famille_seule = _famille_seule(inp)
+        # ⚠️ Un worker d'ABONNEMENT ne prend QUE sa famille, qu'il l'ait demandé ou
+        # non (revue du 21/09/2026). Il n'exécute rien lui-même : tout part dans le
+        # sandbox du demandeur. Un travail SANS famille — l'agent historique
+        # posé sans modèle — n'a aucun sandbox : servi à ce worker, il échoue à
+        # coup sûr, tentative après tentative. Le drapeau `org_key_only` le
+        # garantissait déjà… à condition que l'unité systemd le pose. Une garde qui
+        # dépend d'une variable d'environnement bien écrite n'en est pas une.
+        # Le worker `recette` ne prend QUE les travaux d'agents-recettes : un travail
+        # sans famille (agent historique) lui partirait sans modèle à appeler.
+        famille_seule = (inp.org_key_only or _abonnement.est_abonnement(inp.provider)
+                         or recettes)
         # ⚠️ Un MEMBRE ne réserve que SES travaux (10/10/2026). Le travail réservé
         # revient avec un jeton de délégation au nom de SON porteur (`_delegue`) :
         # un membre qui réservait le travail d'un collègue en recevait un qui agit au
@@ -2278,14 +2172,6 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
             ctx.sub, worker=ctx.platform_worker, org_key_only=inp.org_key_only,
             metre=inp.meters_usage, ferme=ferme)}
 
-    if inp.op == "wait":
-        if not ctx.platform_worker:
-            # Une requête tenue ouverte par appelant : réservée aux services de l'instance.
-            raise AuthzDenied(403, "platform_worker_only",
-                              "`wait` est réservé aux workers de plateforme.")
-        # Une COROUTINE : `_execution.execute` l'attend sur la boucle, le fil est rendu.
-        return _attendre_du_travail(inp, _depuis_curseur_d_attente(inp.cursor))
-
     if inp.op == "summary":
         return _resume(ctx, inp.days)
 
@@ -2307,7 +2193,6 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
         # autres surfaces paginées du dépôt, et la seule qui ne coûte pas une
         # requête de plus par page.
         suite = _curseur(jobs[-1]["id"]) if jobs and len(jobs) >= inp.limit else None
-        jobs = [_avec_son_lanceur(j) for j in jobs]
         if not ctx.platform_worker:
             jobs = _acces_agent.masquer_charges(ctx, jobs)
             jobs = _avec_le_probleme(ctx, jobs)
@@ -2326,13 +2211,6 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
     if inp.op == "bind_run":
         if not inp.run_id:
             raise AuthzDenied(400, "missing_fields", "bind_run exige `run_id`")
-        # Un travail que l'appelant ne tient pas répond comme un travail inconnu, AVANT
-        # tout jugement sur le run.
-        if not db.tenu_par(inp.job_id, ctx.sub):
-            raise AuthzDenied(404, "job_not_found", "job inconnu")
-        # Refusé avant le premier tour : rien n'est encore dépensé.
-        if not _run_du_travail(inp.job_id, inp.run_id, db.porteur_et_famille(inp.job_id)):
-            raise AuthzDenied(404, "run_not_found", "run inconnu")
         if not db.bind_job_run(inp.job_id, ctx.sub, inp.run_id):
             raise AuthzDenied(404, "job_not_found", "job inconnu")
         return {"ok": True}
@@ -2367,12 +2245,8 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
         if inp.result is not None and len(json.dumps(inp.result)) > 4096:
             raise AuthzDenied(400, "result_too_large",
                               "result > 4 Ko — un résumé, pas un contenu")
-        # Un run qui n'est pas celui du travail est écarté, mais la conclusion est prise :
-        # la refuser ferait rejouer, donc payer deux fois, un travail terminé.
-        accepte = (inp.run_id if inp.run_id and _run_du_travail(
-            inp.job_id, inp.run_id, db.porteur_et_famille(inp.job_id)) else None)
         res = db.complete_job(inp.job_id, ctx.sub, inp.ok,
-                              error=inp.error, run_id=accepte, result=inp.result)
+                              error=inp.error, run_id=inp.run_id, result=inp.result)
         if res is None:
             # Déjà re-claimé après bail mort, ou jamais à lui : on ne conclut pas
             # ce qui ne nous appartient plus.
@@ -2385,20 +2259,15 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
         if ctx.platform_worker:
             _abonnement.noter_rapport_du_travail(inp.job_id, inp.ok, inp.result)
         # Le run de l'appel d'abord (c'est celui que le worker vient d'exécuter),
-        # sinon celui que le job connaît (`bind_run`, ou un `continue`) — jugé lui aussi :
-        # il a pu être lié avant cette règle. Un run nommé et écarté ne libère rien.
-        a_liberer = accepte
-        if not inp.run_id and _run_du_travail(inp.job_id, res.get("run_id"), res):
-            a_liberer = res["run_id"]
+        # sinon celui que le job connaît (`bind_run`, ou un `continue`).
         return {"ok": True, "status": res["status"],
-                **_release_run_rows(a_liberer,
+                **_release_run_rows(inp.run_id or res.get("run_id"),
                                     None if inp.ok else inp.error)}
 
     # get — lecture org-scopée (diagnostic, dashboard R4)
     job = db.get_job(inp.job_id, ctx.org_id)
     if not job:
         raise AuthzDenied(404, "job_not_found", "job inconnu")
-    job = _avec_son_lanceur(job)
     if not ctx.platform_worker:
         job = _acces_agent.masquer_charges(ctx, [job])[0]
     return {"job": job}
@@ -2480,8 +2349,7 @@ CAPABILITIES += [
             "The runner's execution queue (worker-facing, REST only). op=enqueue "
             "(kind start|continue — a job carries REFERENCES, never a secret) / "
             "claim (atomic, org-scoped, lease — also reclaims expired leases: that "
-            "IS the resume) / wait (platform workers only: holds the request until a job "
-            "becomes due, then claim) / bind_run / extend (heartbeat) / complete (ok=false "
+            "IS the resume) / bind_run / extend (heartbeat) / complete (ok=false "
             "backs off, then marks `failed` VISIBLY at the attempts cap — never "
             "loops) / get / summary (per visible agent: jobs per hour and status over "
             "`days`, the total, the latest failure and the time it saved — minutes per "

@@ -45,9 +45,3 @@ DESCRIPTION = (
     "numbers to call, team and outbound analytics, and sending texts. An API key "
     "created by an Allo admin."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "allo_act": "to message content contact_number entries number",
-}

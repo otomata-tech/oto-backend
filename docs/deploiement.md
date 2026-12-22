@@ -31,31 +31,21 @@ Code (web) ciblaient la branche de prod par défaut et se faisaient refuser par 
   déclarée des capacités, façade d'erreur MCP, contrat servi, concordance carte/client,
   portée, inventaire d'env, silences, SQL hors boucle, surfaces figées) : table
   `tests/volets.toml`, script `scripts/selection_tests.py`, le résumé du run dit ce qui a été
-  retenu et pourquoi. Base inconnue, fichier transverse ou hors volet : suite complète. **Une PR en
-  brouillon** n'a qu'un contrôle court : socle et tests que le diff touche, jamais la suite complète
-  (`--brouillon`) ; son agrégateur s'appelle « Contrôle court (brouillon) », pas `test`, qui paraît
-  quand la PR est marquée prête : un vert de brouillon n'autorise aucune fusion. On ne
+  retenu et pourquoi. Base inconnue, fichier transverse ou hors volet : suite complète. On ne
   commite sur `main` que du livrable : le prochain tag le prendra. Une PR fusionnée dans
   `main` ne sert rien tant qu'aucun tag ne la porte.
 - **tag `vX.Y.Z` = PROD, et c'est le SEUL déploiement.** La mise en prod est un **acte
   explicite** : poser le tag sur un commit de `main` et le pousser déclenche « Deploy prod »
-  (garde du tronc → suite complète → déploiement → healthcheck → rollback). Rollback = redéployer le tag précédent (sa suite est déjà verte : elle ne se rejoue pas). Les tags `v*` sont **immuables**
+  (garde du tronc → suite complète → déploiement → healthcheck → rollback). Rollback = redéployer le tag précédent. Les tags `v*` sont **immuables**
   (ruleset GitHub : un tag de release ne se re-pointe pas). Côté backend, le tag est passé
   au script serveur (`oto-backend.sh <tag>` : `git reset --hard <tag>`). Côté dashboard :
   artefact seul, build au tag.
-- **Rien ne part sans la suite complète verte sur le commit exact du tag** (#1185). « Deploy prod »
-  valide le tag (job `tag`), puis cherche un run qui l'a déjà jouée sur ce commit (job `passage`,
-  `scripts/suite_verte.py`) : une poussée sur `main` qui a joué la suite complète, une « CI » lancée à
-  la main sur n'importe quelle branche (`gh workflow run ci.yml --ref <branche>` joue toujours la
-  suite complète), ou un déploiement précédent du même tag. Trouvé : elle ne se rejoue pas. Ne comptent
-  pas : un run annulé, rouge ou en cours, une sélection de volets, une PR, un autre commit. GitHub ne
-  répond pas lisiblement : rien ne se déploie. Pour un tag sans attente, lancer la « CI » à la main sur
-  la pointe de `main` avant de le poser.
-- **Absente, elle se joue au tag, répartie en parts parallèles** (#1111) : « Deploy prod » appelle
+- **La suite complète tourne au tag, une seule fois** (#1185, 08/10/2026), **répartie en
+  parts parallèles** (#1111) : « Deploy prod » valide le tag (job `tag`), appelle
   `.github/workflows/suite-tests.yml` sur l'arbre du tag (job `suite`, cible vide), puis le
   job simple `test` — l'agrégateur, qui rougit sauf si la suite a conclu `success` — et
-  `deploy` attend `test`. La prod est alors servie après 10 à 15 min de suite (7 parts,
-  mesuré du 14 au 28/12/2026), plus 1 à 2 min de déploiement. Une relance « Re-run
+  `deploy` attend `test`. La prod est donc servie après ~3 min 30 à 4 min de suite (7 parts,
+  contre ~9-14 min sur un seul runner), plus ~1 min 30 de déploiement. Une relance « Re-run
   failed jobs » ne rejoue pas une part déjà verte. Sur un rouge, le résumé du run dit si
   chaque fichier rouge aurait été joué au push (constat demandé par #1185, lu dans
   l'artefact `junit-suite` ; sélection recalculée parent → sha, donc approchée).
@@ -79,14 +69,14 @@ Code (web) ciblaient la branche de prod par défaut et se faisaient refuser par 
   est vert (un commit arrivé au milieu d'une poussée de plusieurs commits n'a pas de run à
   lui). Porte de secours (run purgé, incident GitHub) : « Deploy prod » en
   `workflow_dispatch` avec `sans_garde_tronc: true` — délibéré, tracé, hors d'atteinte d'une
-  simple poussée de tag. Il ne contourne que la garde : la suite complète se rejoue
-  toujours, sans rien chercher.
+  simple poussée de tag. Il ne contourne que la garde : la suite complète du tag tourne
+  toujours.
 - ⚠️ **La fenêtre du healthcheck serveur est finie** (120 s à ce jour, ~60 s constatés à
   l'origine) : un lot qui ajoute un travail one-shot au boot (re-projection, migration au
   démarrage) la vérifie — et l'élargit — **avant** le tag, sinon rollback automatique sur un
   déploiement sain. Ce qui n'a rien à faire au boot va en maintenance (`oto-mcp maintenance …`).
 - **Aucun serveur ne sert le tronc avant la prod.** Ce qui se vérifiait en préproduction se
-  vérifie désormais dans la CI (sélection, contrats) et avant tout déploiement (suite complète). Une
+  vérifie désormais dans la CI (sélection, contrats) et au tag (suite complète). Une
   instance dont la déclaration a une préprod (`instance-cible.md`) garde la sienne ; elle y
   monte un tag, jamais le tronc. `OTO_ENV` et `config.est_la_production()` restent la garde
   des boucles de fond qui agissent sur un tiers (`live-migrations.md`).

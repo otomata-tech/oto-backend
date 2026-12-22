@@ -18,9 +18,6 @@ def monde(live, monkeypatch):
     monkeypatch.setenv(links.ENV_INSTANCE_PATHS, CHEMINS)
     monkeypatch.setenv("OTO_INVITE_BASE_URL", "https://front.example.test")
     monkeypatch.setattr(annuaire, "magic_url", lambda url, email, **_: url)
-    # L'annuaire garantit l'adresse de chaque compte : l'accepter la lit.
-    monkeypatch.setattr(annuaire, "logto_user_primary_email",
-                        lambda sub, strict=False: (db.get_user(sub) or {}).get("email"))
     envois: list[dict] = []
     monkeypatch.setattr(R.email, "send_resource_shared_email",
                         lambda to, **kw: envois.append({"to": to, **kw}) or True)

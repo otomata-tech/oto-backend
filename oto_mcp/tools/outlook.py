@@ -46,21 +46,15 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 from typing import Literal, Optional, Union
 
 from fastmcp import FastMCP
 from fastmcp.tools import ToolResult
-from oto.tools.common.partial_write import PartialWriteError
-from oto.tools.common.path_segment import PathSegmentRefused
 
 from .. import access, file_content, file_source, output_projection
-from ..lost_answer import retry_is_safe
-from ._microsoft_graph import (EXCHANGE_ATTACHMENT_MAX, attachment, bad, cause, client_for,
-                               markdown_html, may_be_done, need, raw, read_mailbox,
-                               refuse_ignored, run, run_write)
+from ._microsoft_graph import (EXCHANGE_ATTACHMENT_MAX, attachment, bad, client_for,
+                               markdown_html, need, raw, read_mailbox, refuse_ignored, run)
 from .lecture import ACTE, SIMULATION, documente
-from ..mcp_errors import McpError
 
 logger = logging.getLogger(__name__)
 
@@ -197,43 +191,6 @@ def _body_html(body: Optional[str], html: Optional[str],
     if not texte.strip():
         raise bad(f"`html_source` ({rf.filename}) is empty. Nothing was written.")
     return texte
-
-
-#: How the library opens its refusal of the id Graph gave the draft it just created.
-_DRAFT_LEFT = re.compile(r"A draft was created, not sent, (?P<lacks>with(?:out)? [a-z ]+)[.:]")
-#: Where the draft is: the library names it by its id, which these tools do not complete.
-_DRAFT_PLACE = ("It is in the Drafts folder of the person's Outlook mailbox (outlook "
-                "op='drafts' lists it, most recent first), and is completed there: no tool "
-                "here adds to a draft.")
-
-
-def _cause_dite(e: BaseException) -> str:
-    """What to quote of an error inside a sentence of ours: Microsoft's status and code, found
-    along its chain (`run` wraps it in a refusal that quotes Microsoft's own words, which may
-    name a file, a subject or a recipient). A refusal made here, before any request, keeps
-    its text."""
-    vue: Optional[BaseException] = e
-    while vue is not None:
-        dite = cause(vue)
-        if dite:
-            return dite
-        vue = vue.__cause__ or vue.__context__
-    return str(e) if isinstance(e, McpError) else type(e).__name__
-
-
-def _draft_left(e: Exception) -> Optional[str]:
-    """What the agent reads when a composition stopped AFTER its draft was created, else
-    None. Whatever stopped it (a refusal, an outage, a lost connection), calling again
-    would write a second draft: the usual reading of the error ("retry later") is wrong
-    here. The library says what the draft lacks (`PartialWriteError`), never in the
-    provider's own words, which may name a file or a recipient."""
-    if isinstance(e, PartialWriteError):
-        return f"{e} {_DRAFT_PLACE}"
-    said = _DRAFT_LEFT.match(str(e)) if isinstance(e, PathSegmentRefused) else None
-    if said is None:
-        return None
-    return (f"A draft was created, not sent, {said['lacks']}: Microsoft did not give it back "
-            f"by its id. Do not create it again. {_DRAFT_PLACE}")
 
 
 # The composition arguments, shared by `outlook(op="draft")` and `outlook_act(op="send")`:
@@ -391,24 +348,6 @@ def register(mcp: FastMCP) -> None:
     def _run(fn):
         return run(fn, _LABEL)
 
-    def _rediger(fn) -> dict:
-        """`fn()`, which writes a draft in several requests: an error met once the draft
-        exists says so (`_draft_left`), a creation whose answer was lost says that the
-        draft may exist (`run_write`)."""
-        def _ecrire():
-            try:
-                return fn()
-            except Exception as e:  # noqa: BLE001 — re-raised, named when a draft is left
-                laisse = _draft_left(e)
-                if laisse is None:
-                    raise
-                raise bad(laisse) from e
-
-        return run_write(
-            _ecrire, _LABEL, doubt="A draft MAY have been created, not sent",
-            check="look in the Drafts folder (outlook op='drafts', most recent first). If "
-                  "it is there, complete it in Outlook or delete it before starting over.")
-
     def _deplacer(c: MailClient, ids: list[str], destination: str) -> list[dict]:
         """One `move` per message: a PARTIAL move is possible, and is named — what
         went through, where it failed, what was not attempted (the `gmail_act`
@@ -424,7 +363,7 @@ def register(mcp: FastMCP) -> None:
                 raise bad(
                     f"PARTIAL move to `{destination}` — it stops at the first failure, "
                     f"but what precedes did happen. ALREADY moved ({len(faits)}): "
-                    f"{faits}. FAILED on `{mid}`: {_cause_dite(e)}. NOT ATTEMPTED "
+                    f"{faits}. FAILED on `{mid}`: {e}. NOT ATTEMPTED "
                     f"({len(restants)}): {restants}. Only replay the not-attempted "
                     "ones.") from e
             faits.append({"id": mid, "new_id": (moved or {}).get("id")})
@@ -444,7 +383,7 @@ def register(mcp: FastMCP) -> None:
             contenu = _body_html(body, html, html_source)
             pieces = _attachments(attachments, MAX_INLINE_ATTACHMENT)
             c = _client()
-            brouillon = _rediger(lambda: c.create_reply_draft(
+            brouillon = _run(lambda: c.create_reply_draft(
                 reply_to, body_html=contenu, reply_all=reply_all, attachments=pieces))
         else:
             if reply_all:
@@ -455,7 +394,7 @@ def register(mcp: FastMCP) -> None:
             contenu = _body_html(body, html, html_source)
             pieces = _attachments(attachments, MAX_INLINE_ATTACHMENT)
             c = _client()
-            brouillon = _rediger(lambda: c.create_draft(
+            brouillon = _run(lambda: c.create_draft(
                 to=to, subject=subject or "", body_html=contenu, cc=cc or (),
                 bcc=bcc or (), attachments=pieces))
         out = {"id": brouillon.get("id"), "subject": brouillon.get("subject"),
@@ -468,26 +407,14 @@ def register(mcp: FastMCP) -> None:
 
     def _envoyer(c: MailClient, draft_id: str, out: dict, *, ecrit_a_l_instant: bool) -> dict:
         """Send the draft `draft_id`, then read its copy in Sent Items for its link."""
-        def _partir():
-            try:
-                return c.send_draft(draft_id)
-            except Exception as e:  # noqa: BLE001 — re-raised named, with the real state
-                if may_be_done(e):
-                    raise bad(
-                        f"Sending the draft {draft_id} was cut off ({cause(e)}): the mail MAY "
-                        "have left. Do not send anything again before checking Sent Items "
-                        "(outlook op='search', folder='sentitems') AND Drafts (outlook "
-                        "op='drafts'). In Sent Items: it left. Still in Drafts and not in "
-                        "Sent Items after a few minutes: it did not, and that draft is sent "
-                        "by its `draft_id`, never by writing the message again.") from e
-                if not ecrit_a_l_instant and not isinstance(e, OSError):
-                    with retry_is_safe():
-                        raise
-                raise bad(f"The draft {draft_id} was SAVED but sending it failed "
-                          f"({cause(e) or e}). Nothing left the mailbox; send that draft by "
-                          "its `draft_id`, or leave it for the person.") from e
-
-        envoye = _run(_partir)
+        try:
+            envoye = _run(lambda: c.send_draft(draft_id))
+        except Exception as e:  # noqa: BLE001 — re-raised named, with the real state
+            if not ecrit_a_l_instant:
+                raise
+            raise bad(f"The draft {draft_id} was SAVED but sending it "
+                      f"failed: {e}. Nothing left the mailbox; retry the send, or "
+                      "leave the draft for the person.") from e
         envoi = {"kind": "sent", "id": envoye, "subject": out.get("subject"),
                  "to": out.get("to"), "cc": out.get("cc")}
         # The draft's immutable id designates its copy in Sent Items, once it is there.
@@ -498,7 +425,7 @@ def register(mcp: FastMCP) -> None:
                            envoye, type(e).__name__)
             return {**envoi, "webLink": None,
                     "note": f"The mail LEFT, but reading its copy in Sent Items failed "
-                            f"({_cause_dite(e)}): no link to give."}
+                            f"({e}): no link to give."}
         if copie is None:
             return {**envoi, "webLink": None,
                     "note": "The mail LEFT; its copy in Sent Items was not visible yet "

@@ -1,6 +1,5 @@
 """Env-var helper. Keep secrets out of the repo."""
 import os
-import re
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -99,38 +98,6 @@ def project_domain() -> str:
     verrait quand même attribuer NOTRE domaine sans le dire. Chaque instance déclare le
     sien, prod comprise."""
     return require_env("OTO_PROJECT_DOMAIN").strip().lower().lstrip(".")
-
-
-#: Les domaines de projets publiés que cette instance a servis avant `OTO_PROJECT_DOMAIN`,
-#: séparés par des virgules. Facultatif.
-ENV_ANCIENS_DOMAINES = "OTO_FORMER_PROJECT_DOMAINS"
-_DOMAINE = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
-
-
-class AnciensDomainesInvalides(RuntimeError):
-    """`OTO_FORMER_PROJECT_DOMAINS` porte autre chose que des noms de domaine."""
-
-
-def anciens_domaines_de_projet() -> tuple[str, ...]:
-    """Les anciens domaines des projets publiés, vide par défaut. Ne sert QU'À réduire une
-    adresse dans les rapports techniques (`adresses.sans_partage`) : jamais à servir,
-    router ou autoriser. Lève `AnciensDomainesInvalides` sur une valeur mal formée."""
-    brut = os.environ.get(ENV_ANCIENS_DOMAINES, "")
-    if not brut.strip():
-        return ()
-    domaines = tuple(d.strip().lower().lstrip(".") for d in brut.split(","))
-    for rang, domaine in enumerate(domaines, 1):
-        if not _DOMAINE.fullmatch(domaine):
-            raise AnciensDomainesInvalides(
-                f"{ENV_ANCIENS_DOMAINES} : l'élément {rang} n'est pas un nom de domaine. "
-                "Attendu : des domaines séparés par des virgules, sans schéma, port ni "
-                "caractère générique (ex. exemple.tld,projets.exemple.org).")
-    return domaines
-
-
-def verifier_anciens_domaines() -> None:
-    """Au démarrage (`server.main`) : une valeur mal formée refuse de démarrer ICI."""
-    anciens_domaines_de_projet()
 
 
 def project_domain_is_production() -> bool:

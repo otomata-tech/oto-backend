@@ -31,7 +31,6 @@ from typing import Literal, Optional
 from fastmcp import FastMCP
 
 from .. import file_extract
-from ..fichier_borne import PAYFIT_DOCUMENT_MAX, sous_plafond
 from . import payfit_brut as B
 from . import payfit_bulletin
 from . import payfit_socle as S
@@ -66,10 +65,8 @@ def _overtime(c, collaborator_id: str, date: Optional[str]) -> dict:
     truncated = len(slips) > OVERTIME_MAX_PAYSLIPS
     rows = []
     for p in slips[:OVERTIME_MAX_PAYSLIPS]:
-        blob = run(lambda p=p: sous_plafond(
-            lambda: c.get_payslip(collaborator_id, p.get("contractId"), p.get("payslipId"),
-                                  max_bytes=PAYFIT_DOCUMENT_MAX),
-            sinon="Open it in PayFit, and read the other months one by one (`date`)."))
+        blob = run(lambda p=p: c.get_payslip(
+            collaborator_id, p.get("contractId"), p.get("payslipId")))
         ex = file_extract.extract((blob or {}).get("data") or b"",
                                   (blob or {}).get("filename") or "bulletin.pdf",
                                   (blob or {}).get("mimetype") or "application/pdf")
@@ -207,10 +204,8 @@ def register(mcp: FastMCP) -> None:
         need(op, contract_id=contract_id, payslip_id=payslip_id)
         refuse_ignored(op, fields=fields, date=date)
         c = _client()
-        return serve_document(lambda: sous_plafond(
-            lambda: c.get_payslip(collaborator_id, contract_id, payslip_id,
-                                  max_bytes=PAYFIT_DOCUMENT_MAX),
-            sinon="Open it in PayFit."))
+        return serve_document(lambda: c.get_payslip(
+            collaborator_id, contract_id, payslip_id))
 
     @mcp.tool(annotations=LECTURE)
     def payfit_payroll(
@@ -294,13 +289,9 @@ def register(mcp: FastMCP) -> None:
                           "entries", "accountId", fields=fields)
         if op == "accounting_export":
             refuse_ignored(op, fields=fields)
-            return serve_document(lambda: sous_plafond(
-                lambda: c.get_accounting_export(date, max_bytes=PAYFIT_DOCUMENT_MAX),
-                sinon="Read the same entries with op='accounting', or export them in PayFit."))
+            return serve_document(lambda: c.get_accounting_export(date))
         refuse_ignored(op, fields=fields)
-        return serve_document(lambda: sous_plafond(
-            lambda: c.get_payment_file(date, max_bytes=PAYFIT_DOCUMENT_MAX),
-            sinon="Download it in PayFit."))
+        return serve_document(lambda: c.get_payment_file(date))
 
     @mcp.tool()
     def payfit_worked_time(

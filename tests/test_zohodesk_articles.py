@@ -6,7 +6,6 @@ compteurs. La recherche existe chez Zoho (`/articles/search`) ; le défaut d'une
 ou d'une recherche est une vue légère, et le corps complet reste à `zohodesk_article`.
 """
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -34,10 +33,9 @@ def client(monkeypatch):
 
     inst = MagicMock()
     monkeypatch.setattr(desk_client_mod, "ZohoDeskClient", lambda **kw: inst)
-    monkeypatch.setattr(access, "resolve_credential", lambda *a, **k: SimpleNamespace(
-        entity_type="member", entity_id="2:sub-x", account="", secret="s",
-        fields={"client_id": "c", "client_secret": "s", "refresh_token": "r",
-                "data_center": "eu"}))
+    monkeypatch.setattr(access, "resolve_credential_fields", lambda *a, **k: {
+        "client_id": "c", "client_secret": "s", "refresh_token": "r",
+        "data_center": "eu"})
     return inst
 
 

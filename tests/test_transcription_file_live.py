@@ -114,13 +114,13 @@ def test_un_travail_running_orphelin_est_clos_et_le_dit(projet):
     from oto_mcp import db
     orphelin = _travail(projet, status="running", age_s=900)
     vivant = _travail(projet, status="running", age_s=60)
-    assert db.fail_orphaned_transcription_jobs() == [{"id": orphelin, "audio_key": "k"}]
+    assert db.fail_orphaned_transcription_jobs() == 1
     o = db.get_transcription_job(orphelin)
     assert o["status"] == "failed" and "relance transcription_create" in o["error"]
     assert _cle(orphelin) is None, "l'orphelin clos ne garde pas sa clé"
     assert db.get_transcription_job(vivant)["status"] == "running"
     assert _cle(vivant) == "x", "un travail en cours garde sa clé"
-    assert db.fail_orphaned_transcription_jobs() == []
+    assert db.fail_orphaned_transcription_jobs() == 0
 
 
 # ── La clé ne survit pas au travail ──────────────────────────────────────────────
@@ -132,10 +132,10 @@ def test_la_fin_en_succes_vide_la_cle_dans_la_meme_ecriture(projet):
     pris = db.claim_next_transcription_job()
     assert pris["api_key_enc"] == "x", "le worker reçoit la clé du travail réclamé"
     assert _cle(pris["id"]) == "x", "en cours : la clé reste"
-    db.mark_transcription_job_done(pris["id"], page_id=1, result={"words": 3, "conservation": "page"},
+    db.mark_transcription_job_done(pris["id"], page_id=1, result={"words": 3},
                                    transcript=[{"text": "a"}])
     job = db.get_transcription_job(pris["id"])
-    assert job["status"] == "done" and job["result"]["words"] == 3
+    assert job["status"] == "done" and job["result"] == {"words": 3}
     assert _cle(pris["id"]) is None
 
 
@@ -155,9 +155,8 @@ def test_un_travail_en_file_ou_en_cours_garde_sa_cle(projet):
     en_cours = _travail(projet, status="running", age_s=60)
     _travail(projet, age_s=20)
     pris = db.claim_next_transcription_job()          # le plus ancien en file
-    db.mark_transcription_job_done(pris["id"], page_id=1, result={"conservation": "page"},
-                                   transcript=[])
-    assert db.fail_orphaned_transcription_jobs() == []
+    db.mark_transcription_job_done(pris["id"], page_id=1, result={}, transcript=[])
+    assert db.fail_orphaned_transcription_jobs() == 0
     assert _cle(en_file) == "x" and _cle(en_cours) == "x"
 
 

@@ -33,8 +33,7 @@ from fastmcp import Context, FastMCP
 from ..mcp_errors import McpError
 from mcp.types import ErrorData, INTERNAL_ERROR, INVALID_PARAMS
 
-from .. import (access, config, contenus_reduits, db, email as mailer, org_store, providers, roles,
-                scheduler, session_org)
+from .. import access, config, db, email as mailer, org_store, providers, roles, scheduler, session_org
 from ..auth.hooks import current_user_sub_from_token
 
 logger = logging.getLogger(__name__)
@@ -190,31 +189,6 @@ def _cle_de_l_org(connector: Optional[str]) -> bool:
     rendering the footer AFTER the key is resolved."""
     c = providers.connector_for_provider(connector) if connector else None
     return c is not None and bool(c.auth_modes) and "platform" not in c.auth_modes
-
-
-#: Per transport: where a send whose answer was lost can be looked up, and what a 401 or a
-#: 403 asks to check.
-_OU_VERIFIER = {
-    "resend": "in the org's Resend account (Emails), or with the recipient",
-    "scaleway": "in the org's Scaleway TEM project (Emails), or with the recipient",
-    "mailer": "with the recipient, or with a super_admin (the instance's sending log)",
-}
-_CLE_OU_DOMAINE = {
-    "resend": "Check the org's Resend key, and that the `from` domain is verified in Resend",
-    "scaleway": "Check the org's Scaleway key and project, and that the `from` domain is "
-                "verified there",
-    "mailer": "Ask a super_admin to check the instance's sending key, and that it accepts "
-              "the `from` domain (`MAILER_FROM_DOMAINS` on a mailer relay)",
-}
-
-
-def _envoi_echoue(transport: str, e: "mailer.EnvoiEchoue") -> str:
-    """What the agent reads of a failed send: its real cause, and whether it may start over."""
-    if e.inconnu:
-        return (f"The email MAY have been sent: {e.cause}. Do not send it again before "
-                f"checking {_OU_VERIFIER[transport]}.")
-    conseil = f" {_CLE_OU_DOMAINE[transport]}." if e.statut in (401, 403) else ""
-    return f"Send failed: {e.cause}.{conseil} Nothing was sent."
 
 
 def register(mcp: FastMCP) -> None:
@@ -387,42 +361,44 @@ def register(mcp: FastMCP) -> None:
                 reply_to=rt, transport=transport, scheduled_at=when, cc=copies)
             if transport == "mailer":
                 _metrer_commun(destinataires)   # counted on the day it is scheduled
-            logger.info("email_send scheduled #%d%s at %s (%stransport=%s)", sched_id,
-                        contenus_reduits.en_clair(f" → {to}"), when.isoformat(),
-                        contenus_reduits.en_clair("", f"cc={len(copies)}, "), transport)
+            logger.info("email_send scheduled #%d → %s at %s (transport=%s)",
+                        sched_id, to, when.isoformat(), transport)
             return {"sent": False, "scheduled": True, "id": sched_id,
                     "scheduled_at": when.isoformat(), "to": to, "cc": copies, "subject": subject,
                     "from": from_hdr, "transport": transport, "footer": pied}
 
-        # Immediate send. A failure RAISES (`lever`), saying whether the mail may have left.
-        try:
-            if transport == "resend":
-                api_key, _key_is_platform = access.resolve_api_key("resend")  # cascade user > org; raises if absent
-                mailer.send_via_resend(to, subject, html, api_key=api_key,
-                                       from_email=from_hdr, reply_to=rt, cc=copies,
-                                       lever=True)
-            elif transport == "scaleway":
-                f = access.resolve_credential_fields("scaleway")  # cascade → the org's key
-                if not f.get("secret_key") or not f.get("project_id"):
-                    raise _err("Scaleway TEM connector not configured for your org: set "
-                               "`secret_key` + `project_id` (key of YOUR Scaleway TEM account).")
-                mailer.send_via_scaleway_tem(
-                    to, subject, html, secret_key=f["secret_key"], project_id=f["project_id"],
-                    region=f.get("region") or "fr-par",
-                    from_email=route["from_email"], from_name=route["from_name"], reply_to=rt,
-                    cc=copies, lever=True)
-            else:
-                mailer.send_composed_email(
-                    to, subject, body, cta_text=cta_text, cta_url=cta_url, reply_to=rt,
-                    from_email=route["from_email"], from_name=route["from_name"],
-                    image_url=image_url, image_alt=image_alt, brand=marque_expediteur, cc=copies,
-                    markdown=markdown, lever=True)
-        except mailer.EnvoiEchoue as e:
-            raise _err(_envoi_echoue(transport, e), code=INTERNAL_ERROR) from e
+        # Immediate send.
+        if transport == "resend":
+            api_key, _key_is_platform = access.resolve_api_key("resend")  # cascade user > org; raises if absent
+            ok = mailer.send_via_resend(to, subject, html, api_key=api_key,
+                                        from_email=from_hdr, reply_to=rt, cc=copies)
+        elif transport == "scaleway":
+            f = access.resolve_credential_fields("scaleway")  # cascade → the org's key
+            if not f.get("secret_key") or not f.get("project_id"):
+                raise _err("Scaleway TEM connector not configured for your org: set "
+                           "`secret_key` + `project_id` (key of YOUR Scaleway TEM account).")
+            ok = mailer.send_via_scaleway_tem(
+                to, subject, html, secret_key=f["secret_key"], project_id=f["project_id"],
+                region=f.get("region") or "fr-par",
+                from_email=route["from_email"], from_name=route["from_name"], reply_to=rt,
+                cc=copies)
+        else:
+            ok = mailer.send_composed_email(
+                to, subject, body, cta_text=cta_text, cta_url=cta_url, reply_to=rt,
+                from_email=route["from_email"], from_name=route["from_name"],
+                image_url=image_url, image_alt=image_alt, brand=marque_expediteur, cc=copies,
+                markdown=markdown)
+
+        if not ok:
+            hint = ("Resend key invalid/missing" if transport == "resend"
+                    else "Scaleway TEM key/project missing, or `from` domain not verified "
+                         "in your Scaleway account" if transport == "scaleway"
+                    else "mailer unavailable, or `from` domain outside the allowlist "
+                         "`MAILER_FROM_DOMAINS` (ask a super_admin to add it)")
+            raise _err(f"Send failed ({hint}). Nothing was sent.", code=INTERNAL_ERROR)
         if transport == "mailer":
             _metrer_commun(destinataires)
-        logger.info("email_send%s (cc=%d, from=%r, transport=%s)",
-                    contenus_reduits.en_clair(f" → {to}", " sent"), len(copies), from_hdr,
-                    transport)
+        logger.info("email_send → %s (cc=%d, from=%r, transport=%s)", to, len(copies),
+                    from_hdr, transport)
         return {"sent": True, "dry_run": False, "to": to, "cc": copies, "subject": subject,
                 "from": from_hdr, "transport": transport, "footer": pied}

@@ -87,24 +87,13 @@ Ce qui reste, à dessein :
   le seul identifiant du compte, **sans IP ni navigateur** (prescription, 5 ans) ;
 - **écritures du budget d'unités** (`credit_balances`, `credit_movements`) : sous un
   identifiant de payeur opaque ;
-- **journal des lectures sensibles** (`lectures_sensibles`, et sa durée
-  `lectures_sensibles_conservation`) : la preuve de qui a lu quel dossier, en ajout seul ;
-  sa purge datée la retire à l'échéance (`docs/lectures-sensibles.md`) ;
 - **la demande elle-même** (`org_erasures`) : la preuve (RGPD art. 5 §2), qui ne garde à
-  la fin que des comptes, des dates et l'empreinte des noms publics de projet.
+  la fin que des comptes et des dates.
 
 Un PARTAGE (`destinataire` du classement) part si sa ressource **ou** son destinataire est
 de l'org — l'export exige les deux.
 
-Une ligne dont `org_id` est vide est à son compte (`ParSubSansOrg`) : elle part avec un
-partant, et reste à un restant.
-
 ## La purge (`effacement/purge.py`, `effacement/travail.py`)
-
-**Sous le rôle applicatif** (`docs/role-applicatif.md`), comme le plan servi par
-`op=plan` : le schéma se lit dans `pg_catalog`, jamais dans `information_schema`, qui cache
-au rôle les tables où il n'a aucun droit (`alembic_version`) et ferait refuser le
-classement. Les bancs `tests/effacement/` se jouent sous ce rôle.
 
 Hors du processus MCP : le timer quotidien de maintenance (**prod seulement** — la préprod
 partage la base et ne doit jamais purger), **fermé par `OTO_EFFACEMENTS`** : absente, le
@@ -133,15 +122,10 @@ travail liste ce qu'il ferait et n'écrit rien. Dans l'ordre, chaque étape not�
    (`a_faire_par_le_tenant`). ⚠️ Puis **attente d'une heure** (`ATTENTE_APRES_COMPTES`) :
    un JWT déjà émis vit encore, et son premier appel recréerait la ligne `users` — la
    purge se termine donc au tir du lendemain ;
-5. **noms publics** : l'empreinte (SHA-256) de chaque nom public (`<nom>.mcp.<domaine>`)
-   qu'un projet effacé portait ou avait porté est notée au reçu (`noms_publics`), jamais le
-   nom : l'adresse est connue de tiers, elle reste réservée et personne ne la reprend
-   (`db/noms_de_projet.py`) ;
-   **base** : un restant dont l'org active était l'org effacée bascule sur sa plus
+5. **base** : un restant dont l'org active était l'org effacée bascule sur sa plus
    ancienne org non archivée (le geste d'`archive_org`) ; la pierre tombale EN PREMIER
    (elle vide des colonnes qui désignent des lignes effacées, `kb_project_id`) ; puis les
-   ENFANTS avant leurs parents (FK et `Via`), un journal qu'un déclencheur nourrit après
-   sa source (`classement.NOURRIES_PAR_DECLENCHEUR`), par lots de 5 000 (`ctid`), chaque lot sa
+   ENFANTS avant leurs parents (FK et `Via`), par lots de 5 000 (`ctid`), chaque lot sa
    transaction ; enfin le recomptage — un résidu relance une passe, un résidu après deux
    passes est un échec nommé. Une table qui se désigne ELLE-MÊME est tranchée dans
    `AUTO_REFERENCES` (refus sinon) : un partage dérivé d'un partage effacé part aussi

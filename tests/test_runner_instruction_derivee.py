@@ -60,7 +60,7 @@ def _cle_de_modele_non_exigee(monkeypatch):
 
 
 def _ctx():
-    return ResolvedCtx(sub="jane-example", org_id=2)
+    return ResolvedCtx(sub="alexis", org_id=2)
 
 
 # ── déclarer suffit ───────────────────────────────────────────────────────────

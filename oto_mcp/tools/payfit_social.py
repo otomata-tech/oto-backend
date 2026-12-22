@@ -25,7 +25,6 @@ from typing import Literal, Optional
 
 from fastmcp import FastMCP
 
-from ..fichier_borne import PAYFIT_DOCUMENT_MAX, sous_plafond
 from . import payfit_socle as S
 from .payfit_garde import (_client, moved, need, refuse_ignored, refuse_unknown_op, run,
                            serve_document)
@@ -128,7 +127,5 @@ def register(mcp: FastMCP) -> None:
         if op == "download":
             need(op, document_id=document_id)
             refuse_ignored(op, fields=fields)
-            return serve_document(lambda: sous_plafond(
-                lambda: c.get_document(document_id, max_bytes=PAYFIT_DOCUMENT_MAX),
-                sinon="Open it in PayFit."))
+            return serve_document(lambda: c.get_document(document_id))
         raise refuse_unknown_op(op, "income_tax", "auto_enrolment", "download")

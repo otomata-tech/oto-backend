@@ -23,7 +23,6 @@ def data_center_field(*extra_regions: tuple[str, str]) -> CredentialField:
     regions = REGIONS + extra_regions
     return CredentialField(
         "data_center", "Data center (region of your Zoho account)", secret=False,
-        destination="setting",
         choices=tuple(value for value, _ in regions), choice_labels=regions,
         help="look at your Zoho address: zoho.eu is Europe, zoho.com is International",
         text_key="zoho.data_center")

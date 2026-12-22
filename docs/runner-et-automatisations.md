@@ -111,13 +111,9 @@ jusqu'au 01/09/2026 : c'est faux et constaté sur la machine), gaté par le cran
   sans crédit (`cle_sans_credit` : un tel refus depuis moins de 6 h, aucun succès de la
   même famille depuis) **ne paie plus le repli d'abonnement** — le travail attend son
   forfait, comme dans une org sans clé — **sauf un travail lancé À LA MAIN** par une
-  personne (`run_now` hors chaîne, `rerun` ; marqueur serveur `_lance_par`) : il
+  personne (`run_now` hors chaîne, `rerun` ; marqueur serveur `CHAMP_A_LA_MAIN`) : il
   tente la clé quand même, pour débloquer sans attendre après un rechargement ; réussi,
   il rouvre la porte pour tous, refusé, il conclut une fois,
-  `claimed_at` = l'instant de la DERNIÈRE réservation (réservation ordinaire et prise
-  d'un repli, réécrit à chaque fois, 22/12/2026) : l'attente d'un travail pris du
-  premier coup se lit `claimed_at − created_at`, sans le pré-run du worker que compte
-  `runs.started_at`,
   `result` JSONB déclaré à la conclusion (usage_tokens, `tool_counts` — le
   « tour perdu », un agent qui analyse sans écrire, se lit au grain job),
   op=list org-scopé (surveillance dashboard `/automations`), **paginé et
@@ -1033,14 +1029,8 @@ posé, sinon le modèle stocké) et le changement de modèle d'un déclencheur A
 et côté flottes `launch` — un passage armé sur une famille absente passerait
 `running` au premier travail et n'avancerait plus jamais. Éteint, un agent se
 corrige librement. Un modèle hors catalogue est refusé à l'écriture
-(`invalid_model`), jamais à la lecture : ce qui est déjà en base se lit.
-
-⚠️ **Un modèle sorti du catalogue arrête l'agent, sans repli sur un autre modèle.**
-L'horloge et le webhook refusent la livraison (`refused_no_model`), une campagne s'arrête
-(`stop_reason = unknown_model : …`), et un travail déjà en file, ou la suite d'un run parti
-sur ce modèle, est arrêté à la réservation. Le motif nomme le modèle
-(`runner_models.motif_sans_famille`). `runner_models.charge` lève `ModeleInconnu` si un
-chemin oubliait ce contrôle.
+(`invalid_model`), jamais à la lecture : ce qui est déjà en base se lit, et ne
+voyage simplement pas.
 
 ⚠️ **La présence se lit PAR FAMILLE, dans une table à part**
 (`runner_platform_depots`) : plusieurs processus partagent un secret de worker, donc
@@ -1240,51 +1230,25 @@ OpenRouter AUTORISÉS (`Modele.providers`, slugs d'endpoint : `deepinfra/fp8`). 
 les emporte (`charge` → `payload.providers`) et le worker les envoie en `provider.order` +
 `provider.only`, avec `data_collection: deny` : un même id est servi par des dizaines
 d'hôtes, à des prix qui vont du simple au décuple et en quantifications différentes —
-l'épingle rend le tour prévisible et borne son prix. Un hôte peut cesser de servir un
-modèle : `python -m scripts.hotes_openrouter` (réseau, sans clé, hors CI) compare la liste
-épinglée à ce qu'OpenRouter sert, donne les prix, et sort en erreur si un hôte a disparu.
-Plus aucun hôte épinglé disponible : le tour échoue et le run est clos en `failed` avec la
-réponse d'OpenRouter, sans passer à un hôte hors de la liste.
-
-La liste servie vient toujours du catalogue À LA RÉSERVATION
-(`capabilities/runner_jobs._charge_servie`) : un travail resté en file ou la suite d'un run
-(`continue`) partent avec les hôtes du jour, ceux sur lesquels la région du modèle est
-jugée. Un modèle OpenRouter sorti du catalogue est arrêté à la réservation, raison écrite.
-
-Les modèles
+l'épingle rend le tour prévisible et borne son prix. Les modèles
 ouverts sont placés APRÈS les familles d'avant : le défaut proposé ne bouge pas tant qu'une
 famille antérieure est servie.
 
 ### Où tourne un modèle, et l'org qui écarte la Chine (12/11/2026)
 
-Deux champs de `runner.models[]` disent où tourne un modèle.
+Chaque modèle du catalogue dit OÙ il tourne (`runner_models.hebergement`, servi par
+`runner.models[].hosting`) : ses hôtes dans l'ordre où ils sont essayés, chacun avec sa
+région (`us`, `eu`, `cn`), qui l'a construit, et le routeur entre les deux quand il y en a
+un (OpenRouter). La région du modèle est la PIRE de ses hôtes : `cn` dès qu'un seul, un
+secours compris, est en Chine. Les régions des hôtes viennent de
+`GET https://openrouter.ai/api/v1/providers` (`headquarters`, `datacenters`) et des
+conditions des hôtes, lus le 12/11/2026 (`runner_models.HOTES`) ; un hôte épinglé sans
+région fait échouer un banc. Le worker rapporte l'hôte qui a servi chaque tour
+(`usage_host`), écrit au journal du tour au coût (`args.host`).
 
-`processing_location` (`runner_models.lieu_de_traitement`), servi pour TOUS les modèles :
-`status`, `note` (la phrase à montrer telle quelle) et `maker` (qui a construit le modèle).
-
-| `status` | sens | qui |
-|---|---|---|
-| `declared` | chaque hôte déclare son lieu, relevé du 12/11/2026 | les autres modèles d'OpenRouter |
-| `not_guaranteed` | au moins un hôte ne garantit aucun lieu | Anthropic (clé et abonnement), Mistral, un modèle d'OpenRouter dont un hôte est StepFun |
-| `installation_dependent` | le serveur que l'instance fait tourner | `self_hosted` |
-
-`hosting` (`runner_models.hebergement`) : les hôtes dans l'ordre où ils sont essayés, chacun
-avec sa région (`us`, `eu`, `cn`), qui a construit le modèle, et le routeur (OpenRouter).
-La région du modèle est la PIRE de ses hôtes : `cn` dès qu'un seul, un secours compris, est
-en Chine. **`hosting` vaut `null` quand aucune région n'est prouvée** (Anthropic, Mistral,
-`self_hosted`) : le schéma ne porte que des régions, jamais « inconnu ». StepFun garde la
-région `cn` (ses conditions relèvent du droit de Hong Kong) et son lieu est dit non garanti.
-
-Les régions des hôtes viennent de `GET https://openrouter.ai/api/v1/providers`
-(`headquarters`, `datacenters`) et des conditions des hôtes, lus le 12/11/2026
-(`runner_models.HOTES`) ; un hôte épinglé absent de la table fait échouer un banc. Le
-worker rapporte l'hôte qui a servi chaque tour (`usage_host`), écrit au journal du tour au
-coût (`args.host`).
-
-Une org peut écarter les modèles dont l'hébergeur déclare traiter les données en Chine (`orgs.allow_cn_models`, TRUE par
+Une org peut écarter les modèles qui tournent en Chine (`orgs.allow_cn_models`, TRUE par
 défaut ; `oto_org_settings domain=model_regions`, REST `/api/orgs/{id}/model-regions`,
-admin de l'org). Le filtre juge la région `cn` seule (`runner_models.en_chine`) : pour un
-modèle `not_guaranteed` ou `installation_dependent`, oto ne certifie pas le lieu. Écartés : `allowed: false` au catalogue (l'écran ne les propose pas),
+admin de l'org). Écartés : `allowed: false` au catalogue (l'écran ne les propose pas),
 refusés à la pose (`model_region_blocked`, 403), et un travail déjà en file sur l'un d'eux
 est arrêté à la réservation, sur la clé de l'org comme sur la nôtre, raison écrite.
 
@@ -1500,7 +1464,7 @@ procédure, elle, peut être rangée dans plusieurs projets de l'org.
   l'est là où l'agent travaille, APRÈS l'écriture de l'agent.
 - **Au run** (horloge, webhook, `run_now`) : un agent sans projet à lui reçoit le
   premier projet de sa procédure que **l'identité du run** lit (le propriétaire ; le
-  membre qui parle pour l'agent Slack ; le lecteur d'une app). Déduit à chaque
+  membre qui parle pour l'agent Slack ; l'appelant pour `run_now`). Déduit à chaque
   run, jamais recopié sur l'agent. S'il n'en lit aucun, le run part sans projet ET son
   instruction le dit (`_instruction.sans_projet_lisible`), journal à l'appui — jamais en
   silence. Une lecture des projets qui échoue LÈVE (pas de départ sans projet masqué).
@@ -2090,51 +2054,17 @@ journal de la porte, et l'état du travail n'a qu'une source.
 le bouton « Exécuter maintenant » de l'écran, servi aussi au MCP (`oto_trigger
 op=run_now trigger_id=…`). La charge est celle de l'horloge — une seule définition,
 `runner_tick.charge_du_declencheur` — datée de maintenant, puis elle passe par
-l'enfilage à la main (`runner_jobs.charge_et_modele`). Le run se range sous l'agent
-(`trigger_id`), et marche agent en pause.
-
-⚠️ **Il tourne sous le PROPRIÉTAIRE de l'agent, avec ses comptes, comme à l'heure prévue**
-(22/12/2026 ; avant, sous l'appelant) : le même agent donne le même résultat, quel que
-soit celui qui clique. Une seule définition, `runner_triggers._porteur_du_run`, pour
-`run_now` (agent-recette compris) et `rerun`. Quatre conséquences :
-- **Qui lance** (`_acces_agent.lancable`, servi `can_run`) : ceux qui modifient l'agent —
-  le propriétaire, les admins de l'org, et ceux avec qui il est partagé en écriture (par
-  leur nom, une équipe ou toute l'org), quel que soit celui qui a posé le partage :
-  propriétaire, admin, révision 0035, ancien réglage d'org, don. Un lecteur ne lance pas :
-  403 `trigger_run_forbidden`. **L'agent Slack de l'org** (`hook_auth=slack`) ne se lance
-  et ne se relance que par son propriétaire, avec ou sans `handoff`, enchaînement
-  compris : les membres, eux, lui écrivent dans Slack. **Un agent donné que son nouveau
-  propriétaire n'a pas encore allumé** (`awaiting_owner`) ne se lance et ne se relance que
-  par lui, sinon 403 `trigger_awaiting_owner` : le run agirait avec ses comptes.
-- **L'abonnement** consommé est celui du propriétaire : la règle de prêt d'une retouche
-  s'applique (`_abonnement.exiger_le_droit_de_modifier`, 400
-  `subscription_personal_only`), jugée sur le modèle de l'agent — pour `rerun`, sur celui
-  du run rejoué aussi, puisque c'est lui qui part.
-- **Relancer demande les mêmes droits que lancer** : `rerun` et `run_now` passent par
-  `_porteur_du_run`, qui juge l'agent tel qu'il est aujourd'hui (niveau d'accès et prêt
-  d'abonnement, soit `can_run`), avec les mêmes refus.
-- **Qui a cliqué** reste sur le travail (`_lance_par` dans la charge, écrit par
-  `enqueue_job(lance_par=)` seul) et se lit dans l'historique : `launched_by` de
-  `runner.jobs` (`list`, `get`), nul pour l'horloge, un webhook, un maillon de chaîne, une
-  app et les runs d'avant. Celui qui a lancé suit l'ÉTAT du run par `runner.jobs`, comme
-  tout membre de l'org ; le fil reste à celui sous qui le run tourne et aux admins.
-
-Ce droit se juge dans `runner_triggers`, jamais dans `enqueue_job` : la réparation des
-agents (`medecin_agents.relancer`, `oto_admin_agent_repair op=rerun`) remet en file avec
-l'identité du travail mort, sans passer par lui. Un maillon de chaîne et l'action
-`start_agent` d'une app ne sont pas des lancements à la main : ils gardent l'identité de
-leur appelant et le droit de modifier l'agent.
-
-`run_now` est refusé
+l'enfilage à la main (`runner_jobs.charge_et_modele`). Le run tourne au nom de
+l'APPELANT, se range sous l'agent (`trigger_id`), et marche agent en pause. Refusé
 comme `create` quand rien ne sert le modèle de l'agent (`no_runner_armed`,
 `model_not_served`, `model_key_required`), et quand la procédure est archivée. Un
 agent sans modèle, ou au modèle sorti du catalogue, est refusé comme au tick, sur le
 même motif (`runner_models.motif_sans_famille`) : 409 `trigger_no_model`, pas
 `model_required`, qui enverrait déclarer un modèle à qui en a déjà un. Et un travail
 de cet agent qui attend déjà un worker (`pending`) refuse le second : 409
-`run_already_queued` — il ne partirait pas plus tôt, il doublerait le run. Seul un
-ENCHAÎNEMENT qui passe un `handoff` y échappe : il n'en double aucun autre, et la chaîne
-le borne (ci-dessous). Une personne qui lance avec un `handoff` est refusée comme sans.
+`run_already_queued` — il ne partirait pas plus tôt, il doublerait le run. Ce refus ne
+vaut que pour un `run_now` SANS `handoff` : un run qui reçoit un contexte n'en double
+aucun autre, et les enchaînements sont bornés par la chaîne (ci-dessous).
 
 **Une org archivée éteint ses agents** (`org_store.archive_org`, même transaction que
 `archived_at`) : n'étant plus joignable par `_org=`, chacune de leurs occurrences
@@ -2149,11 +2079,8 @@ charge SANS son `trigger_id` (l'enfilage à la main le refuse, `trigger_id_serve
 run partait hors de l'agent, absent de sa file et de son historique. Désormais le serveur
 rejoue la **charge d'origine** — même procédure, même instruction (datée de l'occurrence
 d'origine : c'est CE run qu'on rejoue, pas la configuration d'aujourd'hui), mêmes outils —
-par `runner_jobs.charge_et_modele`, rangée sous l'agent, sous l'identité et avec le droit
-de lancer de `run_now` (ci-dessus). Seul un run qui a tourné sous le propriétaire ACTUEL se
-relance, pour tout agent et tout appelant : sinon 409 `rerun_other_identity` (un run
-d'avant un don, d'un membre dans Slack, d'un enchaînement ou d'une app au nom d'un autre) —
-`run_now` lance l'agent d'aujourd'hui. La charge porte `rerun_of` = le travail d'origine dans la charge (`CHAMP_RELANCE` ; le worker l'ignore).
+par `runner_jobs.charge_et_modele`, rangée sous l'agent, au nom de l'APPELANT, avec
+`rerun_of` = le travail d'origine dans la charge (`CHAMP_RELANCE` ; le worker l'ignore).
 Mêmes gardes que `run_now` (`_exiger_lancable`), jugées sur la procédure et le modèle de
 la charge d'origine. Seulement un `start` de CET agent (sinon 404 `job_not_found`, sans
 oracle ; un `continue` → `job_not_rerunnable`), fini (`done`/`failed`/`expired`, sinon 409
@@ -2229,7 +2156,7 @@ genres :
   existent. Un travail sans agent lanceur (flotte, enfilage à la main) aussi. Toutes
   les bornes de l'enchaînement restent : `chain_self`, `chain_already_started`,
   `chain_too_wide`, `chain_too_deep`, `chain_budget_exhausted` (budget par `root_job`),
-  et `run_already_queued` sans `handoff`. ⚠️ Le lien ne DONNE PAS `oto_trigger` : l'outil
+  et `run_already_queued` hors `handoff`. ⚠️ Le lien ne DONNE PAS `oto_trigger` : l'outil
   ne sert pas que `run_now` (il modifie, partage, supprime des agents), il se met dans
   la liste d'outils de A par une personne — et `op=link` le DIT quand il manque :
   le lien est posé, la réponse porte `link_warnings` (`oto_trigger`, `not_granted`,
@@ -2453,9 +2380,6 @@ Un agent hébergé qui poste **en tant que l'app** (`slack_post_message(author="
   l'adresse `<@app>` ôtée du texte que le run lit (`slack_events.sans_la_mention`) — et
   l'événement `message` est jeté (`ignored: mention_only`). Les deux décisions se
   prennent avant tout credential.
-- **Le même réglage en REST**, pour un écran : `GET|PUT /api/orgs/{id}/slack-settings`
-  → `{org_id, mention_only}` (`capabilities/orgs/slack.py`), lire = membre, régler = admin
-  de l'org.
 
 - **Noter** : `slack_post_message` (`tools/slack.py`), juste après l'envoi, note **tout**
   message d'un run hébergé — son auteur (`app`/`me`), son fil, chaque partie d'un texte
@@ -2476,11 +2400,8 @@ Un agent hébergé qui poste **en tant que l'app** (`slack_post_message(author="
   donc `est_note` juste avant d'enfiler (après `users.info`, qui a laissé le temps à la
   note), et un message plus jeune que `ATTENTE_DE_LA_NOTE_S` (3 s, comptées depuis son
   `ts`) attend le reste avant cette relecture — après l'accusé, hors de la boucle
-  (`slack_events._a_nous`). Une réponse plus ancienne ne patiente pas, ni un message
-  **tapé par une personne** : son événement porte un `client_msg_id`, que le client Slack
-  pose et que `chat.postMessage` ne pose pas (`Demande.tape`). Slack ne documente pas ce
-  champ : son absence ne prouve rien, et l'attente s'applique alors. Vaut aussi pour un
-  DM à l'agent Slack de l'org.
+  (`slack_events._a_nous`). Une réponse plus ancienne ne patiente pas. Vaut aussi pour
+  un DM à l'agent Slack de l'org.
 - **Retrouver** : l'événement ne nomme que `channel` et `thread_ts`. `demande_de` ne garde,
   hors DM, qu'une **réponse dans un fil** (`thread_ts` ≠ `ts`, sans `bot_id`, sous-type
   absent ou `thread_broadcast`/`file_share`). Après l'accusé, `traiter` écarte d'abord
@@ -2582,27 +2503,15 @@ ne compte pas comme en vol.
   sous-requête corrélée dans l'`ORDER BY` la recompterait pour chaque ligne éligible —
   quadratique en rafale. Garde : `tests/test_runner_jobs_index_vivant.py`, qui mesure le
   plan de la requête **émise** par `claim_next_job` (espion), pas une copie.
-
-### Attendre du travail sans sonder : `op=wait` (30/12/2026)
-
-Un worker dont la réservation revenait vide dormait 15 s : un travail déclenché par une
-personne (réponse dans Slack, webhook) attendait ce sommeil. `op=wait` tient la requête
-ouverte (`wait_seconds`, 25 s au plus) et la rend (`woken: true`) dès qu'un travail de la
-famille du worker devient dû ; le worker réclame ensuite, comme avant (`runner_veille.py`).
-
-- ⚠️ **`wait` ne réserve rien** : `claim` garde toutes ses gardes, la présence du worker et
-  la production des campagnes. Un worker qui prend une place de la box avant de réclamer
-  n'en tient aucune pendant l'attente.
-- **Le curseur** : `next_cursor` se rend en `cursor`. Un travail arrivé entre la réservation
-  vide et l'attente reste au-dessus de lui, donc réveille ; un travail que personne ne peut
-  prendre ne réveille qu'une fois.
-- **Ce qui ne réveille pas** : un forfait qui se libère, un bail expiré, une ligne de plus
-  pour une campagne. La réclamation de fin d'attente les prend.
-- **Coût** : aucun fil ni connexion tenus ; une lecture par demi-seconde et par processus,
-  partagée, sur les échéances de la dernière minute (`idx_runner_jobs_live`), et aucune
-  quand personne n'attend.
-- Workers de plateforme seulement (`403 platform_worker_only`). ⚠️ Backend d'abord : un
-  worker récent face à un backend qui ne connaît pas `wait` dort comme avant.
+- **La main d'abord, dans son rang de part (22/12/2026)** : à charge égale, un travail
+  **lancé à la main** par une personne (`run_now` hors chaîne, `rerun` — marqueur
+  `_lance_a_la_main`, posé par le serveur seul et retiré de toute charge reçue) passe
+  devant l'arriéré programmé, puis le plus ancien dû. Ordre :
+  `COALESCE(charge, 0), (marqueur) DESC, due_at`. La part reste la **première** clé : une
+  personne d'une org chargée ne double pas une org qui n'a rien en vol. Rien ne change
+  pour un abonnement déjà occupé (exclu par la clause d'abonnement avant le tri) ni pour
+  le verrou d'un travail par abonnement (`_deja_en_vol`). Coût mesuré : même coût de plan,
+  ~0,3 ms de plus sur 5 600 lignes vivantes, aucun index.
 
 ### Un worker peut ne servir que certaines orgs : `org_ids` (25/09/2026)
 
@@ -2656,18 +2565,14 @@ ses connexions. Seuls les agents d'abonnement et la porte du webhook étaient ga
 les admins de l'org, et ceux avec qui il est partagé ; les autres membres ne le voient
 pas (absent de `list`, 404 sur `get`, même 404 qu'un agent inconnu).
 
-| niveau | `get`/`list`/`shares` | corps de livraison (`with_input`) | `update`, allumer/éteindre, `clear_queue` | `run_now`, `rerun` | `delete`, `share`/`unshare`, porte du webhook |
-|---|---|---|---|---|---|
-| `owner`, `admin` | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `editor` | ✓ | ✓ | ✓ | ✓ | — |
-| `viewer` | ✓ | — | — | — | — |
+| niveau | `get`/`list`/`shares` | corps de livraison (`with_input`) | `update`, allumer/éteindre, `clear_queue`, `run_now`, `rerun` | `delete`, `share`/`unshare`, porte du webhook |
+|---|---|---|---|---|
+| `owner`, `admin` | ✓ | ✓ | ✓ | ✓ |
+| `editor` | ✓ | ✓ | ✓ | — |
+| `viewer` | ✓ | — | — | — |
 
-L'agent Slack de l'org fait exception pour `run_now` et `rerun` : son `owner` seul. De
-même un agent donné que son nouveau propriétaire n'a pas encore allumé.
-
-- Chaque déclencheur servi porte `my_access`, `can_edit`, `can_run`, `can_share` : le front grise
-  sur eux, il ne re-déduit pas la règle. Refus : `trigger_edit_forbidden`,
-  `trigger_run_forbidden` (403).
+- Chaque déclencheur servi porte `my_access`, `can_edit`, `can_share` : le front grise
+  sur eux, il ne re-déduit pas la règle. Refus : `trigger_edit_forbidden` (403).
 - Les partages vivent dans `resource_grants`, kind **`runner_trigger`** (enregistré
   dans `ownership` par `_acces_agent`). Verbes : `op=shares|share|unshare` sur
   `oto_trigger` — pas `oto_resource`, qui partage hors de l'org et à une adresse sans
@@ -2750,7 +2655,7 @@ même un agent donné que son nouveau propriétaire n'a pas encore allumé.
     `give`), et les partages de l'ancien ne prêtent plus (`granted_by`) : le repreneur
     prête le sien par son propre geste, ou pas.
   - **L'identité d'exécution ne change pas** : l'agent tourne toujours sous son
-    propriétaire (horloge, webhook, jeton de délégation, `run_now`, `rerun`).
+    propriétaire (horloge, webhook, jeton de délégation) ; `run_now` sous qui le lance.
     Quand un éditeur rallume (ou change le modèle d'un agent allumé), la garde de pose
     se juge sur le PROPRIÉTAIRE — c'est sa connexion qui servira. La garde d'écriture
     (`update_trigger`, `hors_abonnement_d_autrui`) lit le même prêt : retiré entre la
@@ -2880,8 +2785,7 @@ pool. La reprise ne RELÂCHE pas la règle, elle change le propriétaire — l'a
   (`db.reprendre_trigger`). C'est ce `sub` qui fixe le jeton du run (`_delegue`) et
   l'abonnement qui paie (`porteur_du_forfait`) : laissés à l'ancien, ils agiraient encore
   en son nom après la reprise. Repris, jamais périmés — une livraison retenue ne se perd
-  pas. Un travail déjà pris finit sous l'identité qui l'a pris, et un travail en attente
-  qui porte une autre identité que celle de l'ancien propriétaire la garde.
+  pas. Un travail déjà pris finit sous l'identité qui l'a pris.
 - **Un agent ALLUMÉ sur un abonnement** passe la garde de pose jugée sur le repreneur
   (`exiger_a_la_pose`) : il partirait dès l'occurrence suivante sur son forfait, ou sur le
   pool. Éteint, il se reprend librement ; le rallumage rejuge le propriétaire stocké.
@@ -2894,48 +2798,8 @@ pool. La reprise ne RELÂCHE pas la règle, elle change le propriétaire — l'a
 **Le propriétaire DONNE son agent : `oto_trigger op=give` (04/10/2026).** Le pendant de la
 reprise pour un propriétaire présent — y compris vers un autre compte de la même
 personne. Même transfert (`_transferer`, `db.reprendre_trigger`) : le destinataire devient
-`runner_triggers.sub`, rendu `{trigger, previous_owner, jobs_moved}`.
-
-- **L'agent arrive ÉTEINT (22/12/2026)**, quel que soit son coup d'envoi (horloge,
-  webhook, événement) : il agit désormais avec les comptes du destinataire, c'est donc à
-  lui de l'allumer (`op=update enabled=true`). Pas d'étape d'acceptation. L'extinction est
-  dans la transaction du transfert (`eteindre=True`), et la file suit la règle d'une mise
-  en pause (`db._regler_la_file_a_l_extinction`, la même pour les deux gestes) :
-  - agent programmé : les occurrences en attente PÉRIMENT (`expired`, raison « agent
-    donné à un autre membre… »), sous l'identité qui les attendait ; `jobs_moved: 0` ;
-  - webhook : les événements en attente sont RETENUS (`held`) et passent au destinataire
-    (`jobs_moved` = leur nombre) ; ils partent quand il allume, ou il vide la file avant
-    (`op=clear_queue`). Un travail retenu qui portait une autre identité que celle du
-    donneur (un membre reconnu dans Slack) la garde. Une livraison reçue entre-temps
-    reçoit `409 trigger_paused`, comme pour tout agent en pause ;
-  - un travail déjà pris finit sous l'identité qui l'a pris.
-- **Le premier allumage est au destinataire SEUL (22/12/2026)** : un agent donné qu'il n'a
-  pas encore allumé ne s'allume que par lui, quels que soient l'agent (horloge, webhook,
-  Slack, recette, déjà éteint avant le don ou non) et l'accès de celui qui demande —
-  sinon `403 trigger_awaiting_owner`. Allumé une fois, les droits ordinaires reprennent :
-  qui peut le modifier l'allume et l'éteint. Éteindre reste ouvert tout du long. Le
-  LANCER à la main d'ici là (`run_now`, `rerun`) suit la même règle et le même refus
-  (`can_run`) ; un maillon de chaîne part, lui, sous l'identité du run appelant.
-  - Mémoire : `runner_triggers.don_a_allumer_at` (révision `20261230_0900_don_a_allumer`),
-    la date du don, posée par `reprendre_trigger(eteindre=True)`, effacée par l'allumage ou
-    par `take_over` (qui reprend a fait le geste) ; un second don la repose pour le
-    suivant. Jugée par la capacité ET dans l'écriture (`db.update_trigger`, sur `par`).
-    Les agents donnés avant la colonne n'attendent personne.
-  - Servi sur chaque agent : `awaiting_owner` (il attend son propriétaire) et `can_enable`
-    (l'appelant peut l'allumer maintenant), ce que l'interrupteur d'un écran lit.
-  - Un agent qui n'a pas été donné se rallume comme avant.
-- **Aucune garde d'abonnement au don** : l'agent étant éteint, rien ne part sur le forfait
-  du destinataire. Elle se juge quand il l'allume (`exiger_a_la_pose`). La reprise
-  (`take_over`) garde la sienne : celui qui reprend agit, et son agent reste allumé.
-- **Le destinataire est prévenu par e-mail** (`runner_don_prevenu`, gabarit
-  `send_resource_transferred_email`) : qui lui donne quoi, que l'agent est éteint, que
-  l'ancien propriétaire peut encore le modifier et le lancer s'il en reste éditeur, de
-  relire la consigne avant de l'allumer, combien
-  d'événements partiront à l'allumage — avec les réglages qu'avait l'agent à leur
-  réception, leur charge étant composée à ce moment-là — et comment vider la file avant
-  (`clear_queue`), le conseil de renouveler le secret d'un webhook qui en a un
-  (`rotate_secret`), et le lien de la page de l'agent (la racine du
-  produit quand il ne déclare pas cette page). Best-effort : `notified` dans la réponse.
+`runner_triggers.sub`, les travaux en attente le suivent, rendu `{trigger,
+previous_owner, jobs_moved}`.
 
 - **Le propriétaire seul**, sinon `403 trigger_owner_required` — un éditeur modifie
   l'agent, un admin le gouverne, ni l'un ni l'autre ne dispose de sa propriété (l'admin
@@ -2966,10 +2830,13 @@ personne. Même transfert (`_transferer`, `db.reprendre_trigger`) : le destinata
   (une transaction avec ses travaux), puis le partage gardé à l'ancien — un échec entre
   les deux laisse l'agent plus fermé que voulu, jamais plus ouvert.
 - **Rendu** : `{trigger, previous_owner, jobs_moved, kept_previous_owner,
-  lend_ended, handover_note, notified}` — `lend_ended` = le prêt collectif de l'ancien, en
+  lend_ended, handover_note}` — `lend_ended` = le prêt collectif de l'ancien, en
   vigueur, éteint par le don ; `trigger` est servi du point de vue du donneur (`can_edit`
-  dit s'il garde la main) ; `handover_note` dit que l'agent est éteint, et qui peut encore
-  le modifier.
+  dit s'il garde la main) ; `handover_note` dit en une phrase qui peut encore le modifier.
+- **Un agent ALLUMÉ sur un abonnement** : comme la reprise, la garde de pose se juge sur
+  le DESTINATAIRE. Refusée, rien n'est écrit — l'agent reste au donneur, sur son
+  forfait ; il l'éteint, le donne, et le destinataire le rallume sur le sien (ou sur le
+  pool). Éteint, il se donne librement. Il ne sort jamais du forfait en silence.
 
 **Un forfait est PERSONNEL.** Trois refus, tous avant l'écriture :
 `subscription_not_connected` (poser sans connexion = un agent programmé qui ne tourne
@@ -4247,7 +4114,7 @@ Module : `capabilities/_declencheur_recette.py`.
 
 - **Version épinglée.** La pose épingle la version en service ; une version publiée
   ensuite ne tourne pas tant qu'on ne ré-épingle pas (`op=update recipe={slug, version}`).
-  Le run tourne sous l'identité du propriétaire (`run_now` compris), et tout
+  Le run tourne sous l'identité du propriétaire (ou de l'appelant de `run_now`), et tout
   membre peut publier une recette-code : suivre « la dernière » exécuterait le code d'un
   autre avec ses droits. La lecture sert `recipe_title` et `recipe_latest_version`.
 - **Retouche (revue #2018, 02/12/2026).** `op=update recipe={…}` est PARTIEL : une clé
@@ -4261,7 +4128,7 @@ Module : `capabilities/_declencheur_recette.py`.
   `tools_human_only` (outils de la nouvelle recette hors du travail appelant ou de la liste
   déjà posée), tableau jugé écrivable pour le PROPRIÉTAIRE.
 - **Refus nommés.** `recipe_trigger_field` (un champ d'agent passé : `procedure`, `model`,
-  `input`, `tools`, `max_*`), `recipe_immutable` (un agent
+  `input`, `tools`, `max_*`, `payload_mode`/`payload_fields`), `recipe_immutable` (un agent
   ne devient pas, ni ne cesse d'être, un agent-recette), `unknown_recipe`,
   `recipe_not_published`, `recipe_version_unknown`, `recipe_missing_params`, refus du
   tableau (`datastore_*`), `recipe_worker_unavailable` (aucun worker `recette` vivant — jugé seulement quand le geste
@@ -4274,19 +4141,7 @@ Module : `capabilities/_declencheur_recette.py`.
   `details.reason`. Toute erreur imprévue de la vérification devient le refus
   `recipe_check_failed` : jamais une exception qui sortirait de `_tick` après la
   consommation de l'échéance. Le
-  tableau se juge à l'exécution.
-- **Corps d'un webhook → `params.event` (19/12/2026).** Un agent-recette webhook prend
-  `payload_mode` comme un agent : `ignore` (défaut) ne passe rien ; `inline` passe le corps
-  reçu, `fields` les seuls chemins de `payload_fields` (`runner_hook.evenement_de_recette`).
-  La valeur va sous UN paramètre, `event`, jamais étalée sur les params épinglés (un
-  expéditeur ne réécrit pas `q`). C'est une DONNÉE d'un tiers : amputée de son secret
-  (`corps_sans_secret`), bornée à `CORPS_MAX` (64 Ko) à la réception, que le code de la
-  recette valide. Elle voyage dans la charge (`recipe.params.event`), donc le jeton délégué
-  ne peut rejouer QUE ce corps-là (`delegation_recipe_mismatch`). Refus à la pose et à
-  chaque retouche, jugés sur l'état effectif (`exiger_le_parametre_evenement`) :
-  `recipe_event_param_missing` (la recette déclare des params sans `event`),
-  `recipe_event_param_pinned` (`event` épinglé), et un `event` REQUIS tombe sur
-  `recipe_missing_params` (ni la pose ni `run_now` n'ont de corps).
+  tableau se juge à l'exécution. Le corps d'un webhook n'entre pas dans les params (v1).
 - **Charge** (une définition, `_declencheur_recette.charge`) :
   `{recipe: {slug, version, scope: "org", params, datastore?}, model_family: "recette",
   tools: ["oto_recipe", …outils cités par la version], label, trigger_id, project_id}`.

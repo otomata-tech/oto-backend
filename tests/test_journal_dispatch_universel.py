@@ -34,7 +34,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from oto_mcp import calllog, db
+from oto_mcp import calllog
 from oto_mcp.tools import meta
 
 SECRET = "mot-de-passe-smtp-en-clair"
@@ -46,7 +46,7 @@ CHARGE = {"op": "connect",
 def _ligne_tracee(monkeypatch, tool: str, args: dict) -> dict:
     """La ligne que `_trace_target_call` pose réellement dans `tool_calls`."""
     lignes: list[dict] = []
-    monkeypatch.setattr(db, "insert_tool_call", lambda row: lignes.append(row))
+    monkeypatch.setattr(meta.db, "insert_tool_call", lambda row: lignes.append(row))
     monkeypatch.setattr(meta.access, "current_org", lambda sub: 7)
     asyncio.run(meta._trace_target_call("u-1", tool, dict(args), True, None, 12))
     assert len(lignes) == 1, lignes

@@ -30,7 +30,6 @@ from .. import credentials_store, status_hints
 from ..connectors import flow as connector_flow
 from ..connectors import link as connector_link
 from . import flow as oauth_flow
-from .app_instance import commande
 
 logger = logging.getLogger("oto_mcp.auth.meta_ads")
 
@@ -42,6 +41,9 @@ _CALLBACK_PATH = "/api/meta_ads/oauth/callback"
 #: `config_id` = the Facebook Login for Business configuration (permissions + token
 #: type). Only `app_secret` is secret — it lives in the vault (`auth/app_instance`).
 _REGLAGES = ("app_id", "app_secret", "config_id")
+
+_COMMANDE = ('oto_admin_connector_setting(op="set", connector="meta_ads", '
+             'key="<key>", value="<value>")')
 
 
 def _coeur():
@@ -83,7 +85,7 @@ def app():
         raise RuntimeError(
             f"The `meta_ads` connector is not configured on this instance: missing "
             f"{', '.join(manquantes)}. Nothing to do on your account — the instance "
-            f"operator sets them with {commande('meta_ads')}.")
+            f"operator sets them with {_COMMANDE}.")
     poses = _reglages()
     return _coeur().MetaAdsApp(app_id=poses["app_id"],
                                app_secret=poses["app_secret"],
@@ -282,7 +284,7 @@ def avertir_au_demarrage() -> None:
         logger.warning(
             "meta_ads: connector mounted but NOT configured — %s missing. "
             "The \"Connect\" button will refuse, saying so. Set with: %s",
-            ", ".join(manquantes), commande("meta_ads"))
+            ", ".join(manquantes), _COMMANDE)
 
 
 # --- the return: the callback hands over, the front completes (`auth/flow.py`) ------

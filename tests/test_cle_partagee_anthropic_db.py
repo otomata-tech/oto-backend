@@ -37,14 +37,14 @@ def travail(live, monkeypatch):
     run_id = f"r-{uuid.uuid4().hex[:8]}"
     with _connect() as c:
         c.execute("INSERT INTO runs (run_id, sub, org_id, label) VALUES (%s, %s, %s, %s)",
-                  (run_id, "jane-example", org, "banc"))
+                  (run_id, "alexis", org, "banc"))
         jid = c.execute(
             """INSERT INTO runner_jobs (org_id, kind, payload, status, claimed_by, attempts,
                                         sub, run_id)
                VALUES (%s, 'start',
                        '{"model": "claude-sonnet-5", "model_family": "anthropic"}',
                        'claimed', %s, 1,
-                       'jane-example', %s) RETURNING id""", (org, PORTEUR, run_id)).fetchone()["id"]
+                       'alexis', %s) RETURNING id""", (org, PORTEUR, run_id)).fetchone()["id"]
     db_credits.verser(f"org:{org}", 1000, "banc", f"banc-{jid}")
     yield jid
     credits.oublier()
@@ -134,7 +134,7 @@ def test_chaque_tour_s_ecrit_une_fois_au_journal_quel_que_soit_le_mode(travail, 
     [t0, t1] = _lignes_du_journal(jid)
     assert {k: t0[k] for k in ("kind", "tool", "sub", "org_id", "ok", "quantity",
                                "key_mode")} == {
-        "kind": "settlement", "tool": "anthropic", "sub": "jane-example", "org_id": 42,
+        "kind": "settlement", "tool": "anthropic", "sub": "alexis", "org_id": 42,
         "ok": True, "quantity": None, "key_mode": "platform"}
     assert t0["run_id"] is not None
     assert t0["args"] == {"runner_job_id": jid, "attempt": 1, "turn": 0,
@@ -179,7 +179,7 @@ def test_le_tour_rejoue_en_meme_temps_ne_s_ecrit_qu_une_fois(live):
     def fil():
         depart.wait()
         sorties.append(tours_en_jetons.journaliser_tour(
-            uid, model="claude-sonnet-5", sub="jane-example", org=42, run_id=None,
+            uid, model="claude-sonnet-5", sub="alexis", org=42, run_id=None,
             tokens={"input_tokens": 1, "output_tokens": 2}, key_mode="platform",
             meta={"turn": 0}))
     fils = [threading.Thread(target=fil) for _ in range(8)]
@@ -272,7 +272,7 @@ def test_la_conclusion_journalise_le_tour_jamais_rapporte(travail):
     [t0, t1] = _lignes_du_journal(jid)
     assert t0["args"]["output_tokens"] == 50 and "unreported" not in t0["args"]
     assert {k: t1[k] for k in ("kind", "tool", "sub", "org_id", "ok", "key_mode")} == {
-        "kind": "settlement", "tool": "anthropic", "sub": "jane-example", "org_id": 42,
+        "kind": "settlement", "tool": "anthropic", "sub": "alexis", "org_id": 42,
         "ok": True, "key_mode": "platform"}
     assert t1["run_id"] == t0["run_id"] is not None
     assert t1["args"] == {"runner_job_id": jid, "attempt": 1, "turn": 1,
@@ -317,7 +317,7 @@ def test_un_tour_rapporte_dont_le_reglement_a_echoue_n_est_pas_rejournalise(trav
     db.estampiller_cle_partagee(jid, PORTEUR, "anthropic", "platform")
     _jobs("reserve", jid, turn=0, max_tokens=100)
     assert tours_en_jetons.journaliser_tour(
-        uid, model="claude-sonnet-5", sub="jane-example", org=42, run_id=None,
+        uid, model="claude-sonnet-5", sub="alexis", org=42, run_id=None,
         tokens={"input_tokens": 100, "output_tokens": 50}, key_mode="platform",
         meta={"runner_job_id": jid, "attempt": 1, "turn": 0}) is True
     _expirer(uid)

@@ -219,7 +219,7 @@ def test_the_collected_reveal_traces_what_apollo_declares_under_its_id(monkeypat
     sous l'id de la commande — chaque relève le retrace, le facturant le compte
     une fois par id."""
     corps = {"credits_consumed": 8, "webhook_result": {"people": [
-        {"id": "p1", "phone_numbers": [{"sanitized_number": "+33639980000",
+        {"id": "p1", "phone_numbers": [{"sanitized_number": "+33600000000",
                                         "type_cd": "mobile"}]}]}}
     m, client, _ = _mount(monkeypatch, byo=byo, recu=corps)
     _tool(m, "apollo_reveal_phone_result")(request_id="718432950164203900")
@@ -241,7 +241,7 @@ def test_on_the_platform_key_an_undeclared_cost_is_a_named_refusal(monkeypatch):
     from oto_mcp.mcp_errors import McpError
 
     corps = {"webhook_result": {"people": [
-        {"id": "p1", "phone_numbers": [{"sanitized_number": "+33639980000"}]}]}}
+        {"id": "p1", "phone_numbers": [{"sanitized_number": "+33600000000"}]}]}}
     m, client, _ = _mount(monkeypatch, byo=False, recu=corps)
     with pytest.raises(McpError) as e:
         _tool(m, "apollo_reveal_phone_result")(request_id="42")
@@ -252,7 +252,7 @@ def test_on_the_platform_key_an_undeclared_cost_is_a_named_refusal(monkeypatch):
 
 def test_on_your_own_key_an_undeclared_cost_is_served_unbilled(monkeypatch):
     corps = {"webhook_result": {"people": [
-        {"id": "p1", "phone_numbers": [{"sanitized_number": "+33639980000"}]}]}}
+        {"id": "p1", "phone_numbers": [{"sanitized_number": "+33600000000"}]}]}}
     m, client, _ = _mount(monkeypatch, byo=True, recu=corps)
     out = _tool(m, "apollo_reveal_phone_result")(request_id="42")
     assert out["done"] is True
@@ -262,7 +262,7 @@ def test_on_your_own_key_an_undeclared_cost_is_served_unbilled(monkeypatch):
 
 def test_a_platform_read_with_its_cost_marks_the_order_settled(monkeypatch):
     corps = {"credits_consumed": 8, "webhook_result": {"people": [
-        {"id": "p1", "phone_numbers": [{"sanitized_number": "+33639980000"}]}]}}
+        {"id": "p1", "phone_numbers": [{"sanitized_number": "+33600000000"}]}]}}
     m, client, _ = _mount(monkeypatch, byo=False, recu=corps)
     _tool(m, "apollo_reveal_phone_result")(request_id="718432950164203900")
     assert client.releves == ["718432950164203900"]
@@ -425,7 +425,7 @@ def test_a_finished_poll_hands_back_the_numbers(monkeypatch):
         "webhook_status": "delivered",
         "failure_reason": None,
         "webhook_result": {"people": [
-            {"id": "p1", "phone_numbers": [{"sanitized_number": "+33639980000",
+            {"id": "p1", "phone_numbers": [{"sanitized_number": "+33600000000",
                                             "type_cd": "mobile"}]}]},
     }
     m, _, usage = _mount(monkeypatch, poll_return={"done": True, "result": payload})
@@ -447,7 +447,7 @@ def test_the_poll_description_names_the_path_the_numbers_ACTUALLY_take(monkeypat
     `result.webhook_result.people[]` fait lire « aucun numéro » à chaque sondage
     réussi — et une description est relue comme une instruction."""
     corps = {"webhook_result": {"people": [
-        {"phone_numbers": [{"sanitized_number": "+33639980000"}]}]}}
+        {"phone_numbers": [{"sanitized_number": "+33600000000"}]}]}}
     m, _, _ = _mount(monkeypatch, poll_return={"done": True, "result": corps})
     out = _tool(m, "apollo_reveal_phone_result")(request_id="1")
     doc = asyncio.run(m.get_tool("apollo_reveal_phone_result")).description or ""

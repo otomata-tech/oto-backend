@@ -113,10 +113,10 @@ def _accounts(monkeypatch, emails):
 
 def test_un_alias_pris_pour_un_email_est_corrige_par_le_message(monkeypatch):
     # `otomata` est un alias de la convention CLI (`oto -a otomata`), pas un email.
-    _accounts(monkeypatch, ["jane-example@example.com", "jane.doe@acme.test"])
+    _accounts(monkeypatch, ["alexis@otomata.tech", "jane.doe@acme.test"])
     msg = G._no_account_message("u1", 2, "otomata")
     assert "otomata" in msg
-    assert "jane-example@example.com" in msg and "jane.doe@acme.test" in msg
+    assert "alexis@otomata.tech" in msg and "jane.doe@acme.test" in msg
     assert "EMAIL" in msg and "alias" in msg
     assert "google_accounts()" in msg and "_account" in msg
 
@@ -130,9 +130,9 @@ def test_sans_aucun_compte_connecte_le_message_renvoie_au_dashboard(monkeypatch)
 
 
 def test_sans_compte_demande_mais_des_comptes_connectes_on_les_nomme(monkeypatch):
-    _accounts(monkeypatch, ["jane-example@example.com"])
+    _accounts(monkeypatch, ["alexis@otomata.tech"])
     msg = G._no_account_message("u1", 2, None)
-    assert "jane-example@example.com" in msg
+    assert "alexis@otomata.tech" in msg
 
 
 def test_une_lecture_de_comptes_en_echec_ne_transforme_pas_l_erreur_en_panne(monkeypatch):

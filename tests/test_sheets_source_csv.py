@@ -28,8 +28,6 @@ def _sans_application(monkeypatch):
     from oto_mcp.db import api_apps
     monkeypatch.setattr(api_apps, "lien", lambda *a, **k: None)
     monkeypatch.setattr(api_apps, "lister", lambda *a, **k: [])
-    # La borne par organisation lit l'équipe de la carte (`connectors/api_bornes`).
-    monkeypatch.setattr("oto_mcp.group_store.get_group", lambda *a, **k: None)
 
 CLE = "CLE-SECRETE-DU-GROUPE-123"
 CSV = ('id,"Solde\nrestant",Date,Note\n'

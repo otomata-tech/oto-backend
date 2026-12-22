@@ -18,8 +18,6 @@ from typing import Any, Optional
 
 import httpx
 
-from .segment import segment as _segment
-
 _BASE = os.environ.get("FOD_BASE_URL")
 _TOKEN = os.environ.get("FOD_API_TOKEN")
 # Recherche = FTS indexé GIN : timeout court.
@@ -59,8 +57,7 @@ def search(query: str, *, idcc: Optional[str] = None, en_vigueur: bool = True,
 
 def article(kali_id: str) -> dict[str, Any]:
     """Texte intégral d'un article (KALIARTI…) + contexte convention/avenant."""
-    ident = _segment("kali_id", kali_id, source="the article id a search returns (KALIARTI…)")
-    r = _c().get(f"/api/ccn/article/{ident}")
+    r = _c().get(f"/api/ccn/article/{kali_id}")
     r.raise_for_status()
     return r.json()
 
@@ -70,9 +67,8 @@ def accords_text(acco_id: str, *, offset: int = 0) -> dict[str, Any]:
 
     Rendu par tranches : `offset` reprend là où la précédente s'est arrêtée
     (`next_offset` dans la réponse, absent = fin du texte)."""
-    ident = _segment("acco_id", acco_id, source="the agreement id a search returns (ACCOTEXT…)")
     params = {"offset": int(offset)} if offset else None
-    r = _c().get(f"/api/accords/text/{ident}", params=params)
+    r = _c().get(f"/api/accords/text/{acco_id}", params=params)
     r.raise_for_status()
     return r.json()
 

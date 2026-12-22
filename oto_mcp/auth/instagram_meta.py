@@ -45,16 +45,14 @@ read from the other.
 from __future__ import annotations
 
 import logging
-from contextlib import contextmanager
 from datetime import timedelta
-from typing import Iterator, Optional
+from typing import Optional
 
 from .. import credentials_store, status_hints
 from ..connectors import flow as connector_flow
 from ..connectors import health as connector_health
 from ..connectors import link as connector_link
 from . import flow as oauth_flow
-from .app_instance import commande
 
 logger = logging.getLogger("oto_mcp.auth.instagram_meta")
 
@@ -71,6 +69,12 @@ _CALLBACK_PATH = "/api/instagram_meta/oauth/callback"
 #: returned by an API: the admin console says set / not set, and nothing in this module
 #: writes it into a message or a log.
 _REGLAGES = ("app_id", "app_secret")
+
+#: The command that sets them. It lives IN the refusal message: a diagnostic that
+#: does not state the gesture sends people searching, and that is how a valid
+#: configuration gets relaunched six times.
+_COMMANDE = ('oto_admin_connector_setting(op="set", connector="instagram_meta", '
+             'key="<key>", value="<value>")')
 
 
 def _coeur():
@@ -132,7 +136,7 @@ def app():
             f"The `instagram_meta` connector is not configured on this "
             f"instance: {', '.join(manquantes)} missing. It is not your "
             f"account — there is nothing for you to do: notify the instance "
-            f"operator, who sets them with {commande('instagram_meta')}.")
+            f"operator, who sets them with {_COMMANDE}.")
     poses = _reglages()
     return _coeur().InstagramApp(app_id=poses["app_id"],
                                  app_secret=poses["app_secret"])
@@ -230,20 +234,6 @@ def _scope(org_id: int, sub: str) -> tuple[str, str]:
     return credentials_store.MEMBER, credentials_store.member_id(org_id, sub)
 
 
-@contextmanager
-def verrou_ligne(ligne: tuple) -> Iterator[object]:
-    """A transaction holding the renewal lock of ONE vault row — an advisory lock in the
-    shared base, so it holds across processes and across instances (a call and the daily
-    pass). Yields the connection, for the row to be written under the lock."""
-    from ..db import _connect
-    from . import ligne_relue
-
-    with ligne_relue.un_a_la_fois("Instagram", ligne), _connect() as conn:
-        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
-                     ("instagram_meta-refresh|" + "|".join(ligne),))
-        yield conn
-
-
 def persist_grant(sub: str, org_id: int, grant) -> dict:
     """Stores the token and its satellites, and returns what can be displayed.
 
@@ -258,12 +248,10 @@ def persist_grant(sub: str, org_id: int, grant) -> dict:
     maintenant = coeur.utcnow()
     expires_at = coeur.iso(maintenant + timedelta(seconds=grant.expires_in))
     entity_type, entity_id = _scope(org_id, sub)
-    with verrou_ligne((entity_type, entity_id, "")) as conn:
-        credentials_store.set_credential(
-            entity_type, entity_id, CONNECTOR, grant.access_token, set_by=sub,
-            meta={"user_id": grant.user_id, "username": grant.username,
-                  "connected_at": coeur.iso(maintenant), "expires_at": expires_at},
-            conn=conn)
+    credentials_store.set_credential(
+        entity_type, entity_id, CONNECTOR, grant.access_token, set_by=sub,
+        meta={"user_id": grant.user_id, "username": grant.username,
+              "connected_at": coeur.iso(maintenant), "expires_at": expires_at})
     logger.info("instagram_meta: account connected (org=%s, expires %s)",
                 org_id, expires_at)
     return {"username": grant.username, "expires_at": expires_at}
@@ -357,7 +345,7 @@ def avertir_au_demarrage() -> None:
         logger.warning(
             "instagram_meta: connector mounted but NOT configured — %s "
             "missing. The \"Connect\" button will refuse and say so. "
-            "Set with: %s", ", ".join(manquantes), commande("instagram_meta"))
+            "Set with: %s", ", ".join(manquantes), _COMMANDE)
 
 
 # --- the return: the callback hands over, the front completes (`auth/flow.py`) ------

@@ -133,7 +133,7 @@ def test_un_worker_qui_ne_nomme_AUCUN_depot_ne_prend_aucune_famille(live):
 
 def test_un_declencheur_garde_son_modele_et_le_rend(live):
     from oto_mcp import db
-    t = db.create_trigger(9103, "jane-example", procedure="p", cron="5 6 * * *", tz="UTC",
+    t = db.create_trigger(9103, "alexis", procedure="p", cron="5 6 * * *", tz="UTC",
                           next_due=datetime.datetime.now(datetime.timezone.utc),
                           tools=["a"], model="claude-opus-5")
     assert db.get_trigger(t["id"], 9103)["model"] == "claude-opus-5"
@@ -150,7 +150,7 @@ def test_un_continue_relit_le_modele_du_START_de_son_run(live):
     with _connect() as c:
         for run_id in ("run-banc", "run-sans-modele"):
             c.execute("INSERT INTO runs (run_id, sub, org_id, label) VALUES (%s, %s, %s, %s)",
-                      (run_id, "jane-example", 9104, "banc du modèle"))
+                      (run_id, "alexis", 9104, "banc du modèle"))
         c.commit()
     db.enqueue_job(9104, "start", run_id="run-banc",
                    payload={"procedure": "p", "model": "claude-opus-5",

@@ -28,8 +28,6 @@ ici — les couvrir donnerait de la couleur à du code que personne n'atteint.
 from __future__ import annotations
 
 import pytest
-
-from _file_de_retrait import sans_base
 from starlette.applications import Starlette
 from starlette.routing import Route
 from starlette.testclient import TestClient
@@ -88,7 +86,8 @@ def client(monkeypatch, journal):
         return f"https://media.invalid/{prefix}/{owner_id}.png"
 
     monkeypatch.setattr(media_store, "upload_image", _upload_image)
-    journal["suppressions"] = sans_base(monkeypatch)
+    monkeypatch.setattr(media_store, "delete_by_url",
+                        lambda url: journal["suppressions"].append(url))
 
     verifier = _Verifier()
     return TestClient(Starlette(routes=[
@@ -176,7 +175,7 @@ def test_l_admin_pose_le_logo_et_l_url_publique_est_persistee(client, journal):
 
 def test_le_logo_remplace_efface_l_ancien_objet_pas_le_nouveau(client, monkeypatch,
                                                                journal):
-    """Une URL réécrite à l'identique : effacer « l'ancien »
+    """Un ré-upload du MÊME contenu rend la même URL (clé par hash) : effacer « l'ancien »
     sans comparer supprimerait l'objet qu'on vient d'écrire."""
     monkeypatch.setattr(org_store, "get_org",
                         lambda oid: {"id": oid,
@@ -197,7 +196,7 @@ def test_un_logo_remplace_efface_l_ancien_objet(client, monkeypatch, journal):
                                      "logo_url": "https://media.invalid/org-logos/vieux.png"})
     r = client.post("/api/orgs/7/logo", files=_fichier(), headers=_en_tant_que("admin"))
     assert r.status_code == 200
-    assert journal["suppressions"] == ["org-logos/vieux.png"]
+    assert journal["suppressions"] == ["https://media.invalid/org-logos/vieux.png"]
 
 
 def test_un_multipart_illisible_est_refuse_AUSSI_sur_la_route_du_logo(client, journal):
@@ -302,10 +301,10 @@ def test_l_avatar_est_range_sous_le_sub_du_porteur_pas_sous_un_parametre(client,
 
 def test_un_avatar_remplace_efface_l_ancien_objet(client, monkeypatch, journal):
     monkeypatch.setattr(db, "get_user",
-                        lambda sub: {"sub": sub, "avatar_url": "https://media.invalid/avatars/vieux.png"})
+                        lambda sub: {"sub": sub, "avatar_url": "https://media.invalid/vieux.png"})
     r = client.post("/api/me/avatar", files=_fichier(), headers=_en_tant_que("u1"))
     assert r.status_code == 200
-    assert journal["suppressions"] == ["avatars/vieux.png"], (
+    assert journal["suppressions"] == ["https://media.invalid/vieux.png"], (
         "sans cette suppression, chaque changement d'avatar laisse un orphelin payant "
         "dans le stockage")
 

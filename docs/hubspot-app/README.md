@@ -39,11 +39,9 @@ levels — a new app is needed and every connection reconnects.
 1. In a HubSpot developer account owned by the instance's organisation (not a
    person's): `hs project upload` from `org/`, then from `personal/` (HubSpot CLI ≥ 8.15).
 2. Auth tab of each app → copy its client id and secret into the instance:
-   `POST /api/admin/connectors/settings` (platform admin), one call per value, with the
-   JSON body `{"op": "set", "connector": "hubspot", "key": "client_id", "value": "…"}`, then
-   `"key": "client_secret"` for the org app; `"user_client_id"` and `"user_client_secret"`
-   for the personal app. The value goes in the body only: never in the address, nor in a
-   command's arguments, nor through an agent's tool.
+   `oto_admin_connector_setting(op="set", connector="hubspot", key="client_id", value=…)`
+   and `key="client_secret"` for the org app; `key="user_client_id"` and
+   `key="user_client_secret"` for the personal app.
 3. The connector card shows **Connect HubSpot** on the tabs whose app is set
    (`connect.app_ready_scopes`: `member` for the personal app, `org`/`group` for the org
    app). A tab without its app keeps the pasted-key form alone.

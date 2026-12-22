@@ -29,11 +29,3 @@ DESCRIPTION = (
     "account — not to be confused with `brevoauto`, which drives automations "
     "through a separate browser session."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "brevo_campaign": "subject html_content preview_text recipients fields reply_to email_to",
-    "brevo_send_email": "to subject html_content params cc bcc reply_to",
-    "brevo_template": "subject html_content reply_to",
-}

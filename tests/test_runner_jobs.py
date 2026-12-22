@@ -356,22 +356,6 @@ def test_une_campagne_SANS_modele_produit_le_travail_d_avant(campagne):
     assert "model_family" not in campagne["payload"]
 
 
-def test_une_campagne_au_modele_SORTI_du_catalogue_s_arrete_et_le_nomme(monkeypatch, campagne):
-    """Rien n'est enfilé, aucun autre modèle ne la reprend : elle s'arrête, et son motif
-    dit quel modèle manque."""
-    arrets = []
-    monkeypatch.setattr(RJ.db, "campagne_a_servir",
-                        lambda org_id, _ordonner: {**CAMPAGNE, "model": "un-modele-retire"})
-    monkeypatch.setattr(RJ.db, "demander_arret",
-                        lambda fid, org, raison: arrets.append((fid, org, raison)))
-    rendu = _appel(_ctx(), op="claim")
-    assert "campaign_error" not in rendu, rendu.get("campaign_error")
-    assert "payload" not in campagne, "aucun travail n'est enfilé"
-    [(fid, org, raison)] = arrets
-    assert (fid, org) == (CAMPAGNE["id"], CAMPAGNE["org_id"])
-    assert raison.startswith("unknown_model : ") and "`un-modele-retire`" in raison
-
-
 def test_ce_que_l_agent_lit_des_outils_part_avec_le_travail(monkeypatch, campagne):
     """oto#241 : le réglage déclaré sur la campagne voyage ; sans lui, rien ne part."""
     reglage = {"defaut": 1024, "entieres": ["data_write", "data_claim_next"]}
@@ -748,9 +732,6 @@ def test_un_membre_sans_org_est_TOUJOURS_refuse(espion):
 def test_les_verbes_du_bail_d_un_worker_passent_par_son_sub(espion, monkeypatch):
     """`bind_run`/`extend`/`complete` filtrent par `claimed_by` : le worker
     conclut ce qu'il a réservé, sans org — c'est tout ce que ces verbes exigent."""
-    monkeypatch.setattr(RJ.db, "tenu_par", lambda j, s: s == "worker:ab12cd34")
-    monkeypatch.setattr(RJ.db, "porteur_et_famille", lambda j: {"sub": "u", "org_id": 226})
-    monkeypatch.setattr(RJ.db, "get_run_head", lambda r: {"sub": "u", "org_id": 226})
     monkeypatch.setattr(RJ.db, "bind_job_run", lambda j, s, r: s == "worker:ab12cd34")
     assert _appel(_worker(), op="bind_run", job_id=3, run_id="r1") == {"ok": True}
 

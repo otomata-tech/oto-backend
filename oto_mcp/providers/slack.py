@@ -37,9 +37,3 @@ DESCRIPTION = (
     "at least one of the two; each connected workspace becomes a distinct "
     "account in the vault."
 )
-
-# The arguments that carry a message or its recipients: the call log keeps their
-# fingerprint and size, never the value (`journal_messages.py`).
-MESSAGES = {
-    "slack_post_message": "text",
-}

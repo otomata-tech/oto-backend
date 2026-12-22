@@ -100,10 +100,10 @@ def test_garde_et_echec_passent_la_main(calls):
         code=INVALID_PARAMS, message="connector off", data={"code": "connector_disabled"}))
     calls["answers"]["forager_person"] = IssueCible(ok=False, code="quota_exhausted", message="no credits")
     calls["answers"]["lusha_search_and_enrich"] = IssueCible(ok=True, result={
-        "results": [{"phones": [{"number": "+33 6 39 98 56 78", "phoneType": "mobile"}]}]})
+        "results": [{"phones": [{"number": "+33 6 12 34 56 78", "phoneType": "mobile"}]}]})
     out = _run("waterfall_phone", linkedin_url="https://www.linkedin.com/in/Jane-Doe/?trk=x",
                providers=["kaspr", "forager", "lusha"])
-    assert out["provider"] == "lusha" and out["phone"]["phone"] == "+33 6 39 98 56 78"
+    assert out["provider"] == "lusha" and out["phone"]["phone"] == "+33 6 12 34 56 78"
     by = {a["provider"]: a for a in out["attempts"]}
     assert by["kaspr"]["status"] == "skipped" and by["kaspr"]["code"] == "connector_disabled"
     assert by["forager"]["status"] == "failed" and by["forager"]["code"] == "quota_exhausted"
@@ -171,7 +171,7 @@ def test_lemlist_pas_fini_a_temps_reste_pending_et_arrete_la_cascade(calls, monk
     calls["answers"]["lemlist_enrich_result"] = IssueCible(
         ok=True, result={"results": [{"status": "in-progress", "done": False}]})
     calls["answers"]["lusha_search_and_enrich"] = IssueCible(ok=True, result={
-        "results": [{"phones": ["+33639985678"]}]})
+        "results": [{"phones": ["+33612345678"]}]})
     out = _run("waterfall_phone", linkedin_url="https://linkedin.com/in/jane",
                providers=["lemlist", "lusha"])
     assert out["found"] is False and out["provider"] is None

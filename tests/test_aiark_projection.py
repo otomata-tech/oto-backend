@@ -18,9 +18,9 @@ _LONG = "Description de la société, son marché, ses offres. " * 40
 
 # Forme réelle d'un `content[]` de `op=people` (clés de premier niveau exhaustives).
 PERSON = {
-    "id": "00000001", "identifier": "jane-example",
-    "profile": {"first_name": "Jane", "middle_name": None, "last_name": "Example",
-                "full_name": "Jane Example",
+    "id": "03a4cc1e", "identifier": "laportealexis",
+    "profile": {"first_name": "Alexis", "middle_name": None, "last_name": "Laporte",
+                "full_name": "Alexis Laporte",
                 "headline": "AI Engineer & Entrepreneur", "title": "AI Founding Engineer",
                 "birth_date": None,
                 "picture": {"source": "https://images.ai-ark.com/" + "x" * 120},
@@ -29,25 +29,25 @@ PERSON = {
     # Les clés à `None` et les sous-blocs sont ceux d'une capture du 10/09/2026 : la
     # capture du 14/08 avait été élaguée à ce que le sourcing lit, et un banc qui ne
     # porte pas une clé ne peut pas mesurer ce qu'elle coûte.
-    "link": {"linkedin": "https://www.linkedin.com/in/jane-example",
+    "link": {"linkedin": "https://www.linkedin.com/in/laportealexis",
              "twitter": None, "github": None, "facebook": None},
     "location": {"default": "Greater Marseille Metropolitan Area, France",
                  "short": "Greater Marseille Metropolitan Area", "country": "France",
                  "state": "Provence-Alpes-Côte d'Azur", "city": "Marseille", "position": None},
     "languages": {"profile_languages": [{"name": "English"}, {"name": "French"}]},
     "industry": "Computer Software",
-    "educations": [{"school": {"name": "Ecole Exemple"}, "degree_name": "Master"}] * 3,
+    "educations": [{"school": {"name": "ENSEEIHT"}, "degree_name": "Master"}] * 3,
     "awards": [{"title": "Prix INP Innov'"}],
-    "position_groups": [{"company": {"name": "Exemple"},
+    "position_groups": [{"company": {"name": "Otomata"},
                          "profile_positions": [{"description": _LONG}]}] * 10,
     "volunteer_experiences": [{"role": "Coach", "company": {"name": "French Tech"}}] * 5,
     "skills": ["Anthropic Claude", "Intelligence artificielle"] * 11,
     "member_badges": {"premium": True, "creator": True},
     "statistics": {"network": {"followers_count": 4191}},
-    "company": {"id": "00000002",
-                "summary": {"name": "Exemple", "description": "Exemple builds AI",
+    "company": {"id": "7e62bf93",
+                "summary": {"name": "Otomata", "description": "Otomata builds AI",
                             "industry": "software development", "staff": {"total": 1}},
-                "link": {"linkedin": "https://www.linkedin.com/company/exemple-societe"},
+                "link": {"linkedin": "https://www.linkedin.com/company/otomata-tech"},
                 "location": {"headquarter": {"city": "Marseille", "country": "France"},
                              "locations": [{"city": "Marseille"}] * 4},
                 "industries": ["software development"], "languages": ["english", "french"],
@@ -80,12 +80,12 @@ def test_ce_que_le_sourcing_LIT_survit_a_la_projection():
     out = aiark._shape(PAGE, "people", full=False, fields=None)
     p = out["content"][0]
     assert p["id"] and p["identifier"]
-    assert p["profile"]["full_name"] == "Jane Example"
+    assert p["profile"]["full_name"] == "Alexis Laporte"
     assert p["profile"]["title"] and p["profile"]["headline"]
     assert p["link"]["linkedin"] and p["location"]["country"] == "France"
     assert p["department"]["seniority"] == "senior"
     # L'identité de la société reste — c'est elle qu'on qualifie.
-    assert p["company"]["summary"]["name"] == "Exemple"
+    assert p["company"]["summary"]["name"] == "Otomata"
     assert p["company"]["location"]["headquarter"]["city"] == "Marseille"
 
 
@@ -142,7 +142,7 @@ def test_une_forme_inattendue_passe_sans_lever():
 def test_une_societe_est_delestee_de_ses_blocs_repetes():
     page = {"content": [PERSON["company"]], "totalElements": 1}
     c = aiark._shape(page, "companies", full=False, fields=None)["content"][0]
-    assert c["summary"]["name"] == "Exemple"          # l'identité reste
+    assert c["summary"]["name"] == "Otomata"          # l'identité reste
     assert "technologies" not in c and "keywords" not in c and "naics" not in c
 
 

@@ -41,7 +41,7 @@ start with `nextmotion_clinic()`: every other tool asks for a `clinic_id`.
 
 ## note — invoices by period: a complete, bounded walk
 
-- the period bears on `invoiced_time`, which the Nextmotion API does not filter (its public schema only filters on `issued_time` and `modified_time`, filters not tried here) and the order of the list is not documented: the tool reads **all** the pages (100 invoices per call) and keeps those whose `invoiced_time` falls within the period, bounds included
+- the Nextmotion API does not filter invoices by date and does not document their order: the tool reads **all** the pages (100 invoices per call) and keeps those whose `invoiced_time` falls within the period, bounds included
 - the walk is capped by `max_pages` (20 by default, 100 at most); the response gives `pages_lues`, `factures_parcourues` and `complet`
 - `complet: false` = **partial** result: rerun with `offset=<offset_suivant>` and the same period to read the rest
 - with a period, `limit` is refused and `offset` is the starting point of the walk

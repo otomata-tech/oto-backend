@@ -159,11 +159,11 @@ CHAMP_CHAINE = "_chaine"
 #: (`relances_en_vol`) et à relier les deux dans l'historique de l'agent.
 CHAMP_RELANCE = "rerun_of"
 
-#: QUI a lancé ce travail à la main (`runner.triggers op=run_now|rerun`) : le compte de
-#: la personne, quand le travail, lui, porte l'identité du propriétaire de l'agent
-#: (`runner_jobs.sub`). Écrit par le serveur seul, comme `_chaine`. Absent = lancé par
-#: l'horloge, un webhook, un autre agent. Servi en `launched_by` (`runner.jobs`).
-CHAMP_LANCE_PAR = "_lance_par"
+#: Un travail LANCÉ À LA MAIN par une personne (`runner.triggers op=run_now` hors
+#: chaîne, `op=rerun`) : posé par le serveur seul (`enqueue_job(a_la_main=True)`),
+#: retiré de toute charge reçue. Lu par le repli : une personne qui relance après avoir
+#: rechargé le crédit de son org passe la porte `cle_sans_credit` (22/12/2026).
+CHAMP_A_LA_MAIN = "_lance_a_la_main"
 
 # L'entrée ajoutée à la trace — SQL évalué dans l'UPDATE de la réservation, donc sur
 # les valeurs d'AVANT (`j.run_id`, `j.attempts`). Un run déjà tracé ne l'est pas deux fois.
@@ -337,7 +337,7 @@ def enqueue_job(org_id: int, kind: str, payload: Optional[dict] = None,
                 conn=None,
                 seulement_si_servable: bool = False,
                 chaine: Optional[dict] = None,
-                lance_par: Optional[str] = None) -> Optional[dict]:
+                a_la_main: bool = False) -> Optional[dict]:
     """Enfile un travail, éventuellement rattaché à une FLOTTE.
 
     ⚠️ `sub` = **l'identité que l'agent portera en exécutant ce travail**, pas
@@ -404,16 +404,13 @@ def enqueue_job(org_id: int, kind: str, payload: Optional[dict] = None,
     paramètre l'écrit — retirée de la charge reçue pour la même raison que les deux
     autres champs du serveur.
 
-    `lance_par` : la personne qui l'a lancé à la main (`CHAMP_LANCE_PAR`), même règle. Une
-    TRACE, jamais un droit : le droit de lancer un agent se juge dans
-    `runner.triggers`, avant d'arriver ici. Le repli la lit aussi : un travail lancé à la
-    main passe la porte `cle_sans_credit`. La réparation des agents
-    (`medecin_agents.relancer`) remet en file sans passer par lui.
+    `a_la_main` : une PERSONNE lance ce travail (`CHAMP_A_LA_MAIN`). Même règle :
+    seul ce paramètre l'écrit, jamais la charge reçue.
     """
     if payload is not None:
         payload = {k: v for k, v in payload.items()
                   if k not in (_CHAMP_PLATEFORME, "_perime_apres_s", CHAMP_CHAINE,
-                               CHAMP_LANCE_PAR)}
+                               CHAMP_A_LA_MAIN)}
     charge = dict(payload) if payload is not None else None
     # Un travail de RECETTE ne se rejoue jamais (ses écritures ont pu être faites) :
     # UNE tentative. Sans ça, un échec repartait en file avec backoff, le worker le
@@ -428,9 +425,9 @@ def enqueue_job(org_id: int, kind: str, payload: Optional[dict] = None,
     if chaine:
         charge = charge or {}
         charge[CHAMP_CHAINE] = dict(chaine)
-    if lance_par:
+    if a_la_main:
         charge = charge or {}
-        charge[CHAMP_LANCE_PAR] = lance_par
+        charge[CHAMP_A_LA_MAIN] = True
 
     def _poser(c):
         return c.execute(
@@ -915,32 +912,6 @@ def _du_travail_en_vue(conn, org_id: Optional[int], orgs: Optional[list]) -> boo
     return bool(row["en_vue"])
 
 
-#: L'âge au-delà duquel une échéance n'est plus une nouvelle (`marques_des_travaux_dus`).
-#: Large devant l'aller-retour entre une réservation vide et l'attente qui la suit.
-_MARQUE_RECENTE_S = 60
-
-
-def marques_des_travaux_dus() -> list[dict]:
-    """Par (org, famille), l'échéance la plus récente des travaux en attente et DUS, en
-    microsecondes : `[{org_id, famille, marque}]`. Ce que surveille un worker en attente
-    (`runner_veille`) ; ne dit pas qui peut prendre le travail.
-
-    ⚠️ Seulement les échéances de la dernière minute : la lecture se répète tant qu'un
-    worker attend, et un arriéré ne doit pas être relu à chaque fois — il n'apprend rien,
-    la réservation qui a précédé l'attente l'a déjà jugé."""
-    with _connect() as conn:
-        rows = conn.execute(
-            """
-            SELECT rj.org_id, rj.payload->>'model_family' AS famille,
-                   (EXTRACT(EPOCH FROM MAX(rj.due_at)) * 1000000)::bigint AS marque
-              FROM runner_jobs rj
-             WHERE rj.status = 'pending' AND rj.attempts < rj.max_attempts
-               AND rj.due_at <= NOW() AND rj.due_at > NOW() - make_interval(secs => %s)
-             GROUP BY 1, 2
-            """, (_MARQUE_RECENTE_S,)).fetchall()
-    return [dict(r) for r in rows]
-
-
 def claim_next_job(org_id: Optional[int], worker_sub: str,
                    lease_seconds: int = _LEASE_DEFAULT_S,
                    depot: Optional[str] = None,
@@ -1170,14 +1141,18 @@ def claim_next_job(org_id: Optional[int], worker_sub: str,
                    AND {_servi_par_ce_worker("rj", de_la_famille_ferme)}
                    {frag['clause_abonnement']}
                  -- ⚠️ PART ÉQUITABLE : d'abord l'org la moins chargée DANS CETTE
-                 -- famille (aucune ligne dans `charge` = rien en vol), puis le plus
-                 -- ancien dû.
+                 -- famille (aucune ligne dans `charge` = rien en vol), puis un travail
+                 -- LANCÉ À LA MAIN par une personne (22/12/2026, marqueur posé par le
+                 -- serveur seul), puis le plus ancien dû. La main passe devant
+                 -- l'arriéré programmé de SON rang de part, jamais devant une org moins
+                 -- chargée : la part équitable reste la première clé.
                  -- ⚠️ `OF rj`, dans les DEUX modes : seul le travail se verrouille.
                  -- Sans lui, en abonnement, `FOR UPDATE` viserait aussi le prêteur,
                  -- côté nullable d'une jointure externe : refusé par PostgreSQL
                  -- (le prêteur se tranche à `_deja_en_vol`). La CTE `charge` n'est
                  -- jamais verrouillée.
-                 ORDER BY COALESCE(c.n, 0), rj.due_at
+                 ORDER BY COALESCE(c.n, 0), (rj.payload ? '{CHAMP_A_LA_MAIN}') DESC,
+                          rj.due_at
                    FOR UPDATE OF rj SKIP LOCKED
                  LIMIT 1
             ), clos AS (
@@ -1193,7 +1168,6 @@ def claim_next_job(org_id: Optional[int], worker_sub: str,
             )
             UPDATE runner_jobs j
                SET status = 'claimed', claimed_by = %s, attempts = j.attempts + 1,
-                   claimed_at = NOW(),
                    lease_until = NOW() + make_interval(secs => %s),
                    run_id  = CASE WHEN clos.a IS NULL THEN j.run_id END,
                    payload = {frag['charge_prise']}
@@ -1792,7 +1766,7 @@ def candidats_repli_abonnement(org_id: Optional[int], org_ids: Optional[list],
             SELECT rj.id, rj.org_id, rj.sub, rj.due_at,
                    rj.payload->>'model' AS model,
                    rj.payload->>'model_family' AS model_family,
-                   (rj.payload ? '{CHAMP_LANCE_PAR}') AS a_la_main,
+                   (rj.payload ? '{CHAMP_A_LA_MAIN}') AS a_la_main,
                    reg.deposee, {_CAUSE} AS cause,
                    {_forfait_de_repli("rj", "voiep")} AS forfait
               FROM runner_jobs rj
@@ -1913,7 +1887,6 @@ def claim_fallback_job(job_id: int, worker_sub: str, to_model: str, to_family: s
             )
             UPDATE runner_jobs j
                SET status = 'claimed', claimed_by = %s, attempts = j.attempts + 1,
-                   claimed_at = NOW(),
                    lease_until = NOW() + make_interval(secs => %s),
                    payload = jsonb_set(
                        (cible.payload - %s::text[]) || %s::jsonb
@@ -2027,7 +2000,7 @@ def repli_disponible(org_id: Optional[int], org_ids: Optional[list], worker_sub:
             # Une clé d'org SANS CRÉDIT (refus `credit_epuise` récent) ne paie pas le
             # repli : le travail reste en file pour son abonnement, comme une org sans
             # clé (`_cle_ok_pour_repli`). Lu une fois par org et par sondage.
-            # ⚠️ Sauf un travail LANCÉ À LA MAIN (`CHAMP_LANCE_PAR`) : la personne a
+            # ⚠️ Sauf un travail LANCÉ À LA MAIN (`CHAMP_A_LA_MAIN`) : la personne a
             # peut-être rechargé entre-temps, et doit pouvoir débloquer sans attendre la
             # fin de la fenêtre. Réussi, il rouvre la porte pour tous ; refusé, il
             # conclut une fois (`complete_job`), sans rejeu.

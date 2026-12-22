@@ -198,17 +198,6 @@ reçue (`CredentialFieldsDialog.vue`, garde `!f.secret`).
   **vide est un effacement explicite**. Le formulaire du dashboard, qui poste tous
   ses champs, garde donc son comportement de remplacement. **C'est le seul chemin de
   changement d'une clé** : on repose, on ne relit pas.
-- **Un secret vaut pour sa destination** (`connectors/destination_de_carte`, 31/12/2026).
-  Un champ qui choisit l'hôte le déclare (`CredentialField.destination`) : `url`, comparée
-  par son origine (schéma, hôte, port), `host` (un sous-domaine) ou `setting` (région, mode
-  de connexion, étapes de session). Destination inchangée, le merge complète ; un chemin, un
-  libellé, un nom d'en-tête se corrigent donc sans la clé. Destination changée, aucun secret
-  n'est repris : la pose qui n'apporte pas un secret requis est refusée (`400
-  secret_to_reenter`, le champ nommé, rien d'écrit), et un jeton posé par une connexion au
-  service (`refresh_token`) est laissé, la carte demandant de se reconnecter. Même règle à
-  tous les paliers (membre, équipe, org, tenant, plateforme), et que celle d'une application
-  de Custom API envers ses clés (`api_apps.destination`). Un champ non secret ajouté sans
-  être classé fait échouer `tests/connectors/test_destination_de_carte.py`.
 - **La lecture existe à TOUS les paliers** (oto-backend#448, 2026-08-27).
   `me.credential.get` prend un `scope` (`member` défaut / `group` / `org`, les deux
   derniers gardés admin du palier, l'org_admin subsumant l'admin d'équipe).
@@ -251,38 +240,6 @@ sur la forme du texte : un nom de domaine public qui pointe vers l'intérieur es
 comme une adresse écrite en clair, et un hôte qui résout à la fois public et interne est
 refusé tout court. Le refus nomme la raison, l'adresse jointe, la carte à corriger, et
 l'entrée exacte à déclarer.
-
-**L'adresse se lit en un seul endroit** (`egress.destination`, partagée par `check_url`, le
-mode session d'`api` et la source `url` d'un fichier). Une adresse illisible est refusée ; le
-refus ne cite pas l'URL.
-Des identifiants devant l'hôte sont toujours refusés par la garde. Une CARTE peut en porter
-là où ils servent à côté de la clé : l'instance `n8n`, la `base_url` d'`api` dans les modes
-dont la clé n'est pas un jeton porteur, le `token_url` du mode `oauth2`. Ils sont alors
-retirés de l'adresse AVANT la garde et tout envoi, et portés par la session vers l'origine de
-cette adresse seulement (`egress_transport.sans_identifiants`) ; en mode `basic`, le compte de
-la carte prime, ils ne partent pas et la pose le dit (`notice`). Jamais pour une adresse donnée
-par un agent ou rendue par un service.
-**Aucune lecture ne les rend** (`connectors/adresse_de_carte`) : la carte et l'application
-montrent `***@hôte`. Reposer cette adresse garde ceux du même champ, tant que schéma, hôte et
-port sont inchangés ; sinon elle est refusée, et rien n'est enregistré. Le masque ne
-s'enregistre ni ne part jamais. Seule une personne en session au tableau de bord en pose de
-nouveaux : un jeton d'API, un agent hébergé ou une machine est refusé.
-**Ce qui sort de l'org ne les porte pas** : la définition exportée, l'export d'un périmètre
-(la connexion d'une application y est en clair : ses identifiants sont à ressaisir sur la
-cible). La clé posée sur une application ne les recopie pas : elle est servie avec la
-connexion de l'application.
-Bancs : `tests/test_egress_lecture_adresse.py`, `tests/test_identifiants_adresse_de_carte.py`,
-`tests/test_adresse_de_carte_lecture_et_pose.py`,
-`tests/connectors/test_adresse_de_carte_live.py`.
-
-**Un secret n'a pas sa place dans l'adresse quand la carte sait le garder**
-(`connectors/secret_dans_adresse`). Est refusé à la pose : un paramètre au nom de secret (ou une
-valeur au format de clé reconnu) dans une adresse à laquelle le chemin de l'appel s'ajoute ; le
-même, seul, sur un serveur MCP ou une route de documentation que le mode `query` sait porter ;
-des identifiants devant l'hôte là où l'appel les refuse. Reste admis : un jeton dans le chemin,
-plusieurs secrets sur une adresse appelée telle quelle, les identifiants là où ils servent. Une
-adresse déjà enregistrée se repose sans ce refus tant qu'elle ne porte rien de nouveau. Banc :
-`tests/connectors/test_secret_dans_adresse.py`.
 
 **L'instance elle-même est refusée (#1499)**, quelle que soit la politique et sans
 exception possible : l'hôte de `OTO_MCP_PUBLIC_URL` (`config.public_host()`), ses
@@ -415,14 +372,6 @@ puis `CURL_CA_BUNDLE`) pour la seule vérification TLS — une autorité privée
 client ; les proxies d'environnement restent ignorés.
 Banc : `tests/test_egress_transport.py`.
 
-**Une adresse rendue par un fournisseur se lit par `egress_transport.telecharger`** :
-titulaire `egress.AGENT`, https seul, chaque saut de redirection rejugé avant sa requête,
-corps compté pendant la lecture. Un jeton n'y part que vers une liste EXACTE d'hôtes
-(`hotes`, obligatoire avec `jeton`). S'en servent les fichiers de Slack
-(`files.slack.com` ; un fichier que Slack n'héberge pas, `is_external`, est refusé sans
-requête, et le refus dit les appels qui le lisent : `tools/slack_fichiers.py`) et les résultats et journaux de Phantombuster (`resultUrl`, `outputUrl`).
-Banc : `tests/test_lecture_gardee.py`.
-
 ⚠️ **Ce qui reste sous le seul contrôle précoce** : un appel `requests.<verbe>` au niveau
 module dans la lib, qui ne passe pas par `.session` — `egress_transport.pinned` ne couvre
 que `client.session`. Le fermer demande un paramètre `session=` côté lib.
@@ -451,7 +400,6 @@ Store = `credentials_store.py` (calqué sur le palier org, réutilise `db._conne
 `get_credential` / `get_credential_with_meta` (secret+meta+set_at, déchiffre) / `credential_status` (présence+meta SANS déchiffrer, pour /api/me) / `has_credential` / `set_credential` (chiffre) / `clear_credential` / `update_meta` (merge JSONB sans re-chiffrer) / `list_accounts`.
 - **Packing multi-champs** : `pack_secret(connector, fields)` / `unpack_secret(connector, secret)` encodent les `secret_fields` dans l'unique `secret_enc` — 3 formats selon la forme : 1 champ (`api_key`) = valeur brute (back-compat) ; `basic_auth` = `base64("email:password")` (format qui servait aussi de fil vers un serveur MCP **fédéré** distant qui le décodait — la fédération MCP est retirée depuis le **2026-09-09**, **ADR 0069** ; le format reste, sans consommateur distant, et des credentials restent stockés ainsi — dont ceux de `planity`, devenu natif le même jour sans qu'un octet du coffre bouge) ; ≥2 champs = `json`. L'endpoint de saisie et `resolve_credential_fields` passent par là.
 - **Un champ rangé dans `meta`** (`CredentialField(in_meta=True)`, 14/09/2026) : sa valeur vit EN CLAIR dans `meta`, hors du chiffré, et **la forme du chiffré ne se lit que sur les champs qui y vivent** (`Connector.vault_fields`). C'est ce qui permet d'ajouter un champ NON secret à un connecteur dont des credentials sont déjà posés sans reconditionner une seule ligne : une clé brute reste brute, et l'ancien code comme le nouveau relisent la même ligne de la base partagée. ⚠️ Refusé à l'import sur un champ `secret=True` — `meta` sort vers les écrans de statut. La pose partagée (org, équipe, tenant) passe par `preparer_pose`, qui rend le secret ET le patch de `meta` (que la capacité fusionne : `_upsert` remplace `meta`) ; la repose conserve un champ `in_meta` absent du corps et efface un champ envoyé vide (#448), y compris quand seule la clé arrive par `api_key`. Cas fondateur : le `workspace_id` d'une clé d'organisation `anthropic`.
-- **Les réglages d'un connecteur décrit** (`connector.settings`) vont dans le chiffré avec la clé, sauf `_decrit(settings_in_meta=True)` : pour un connecteur dont des clés sont déjà posées brutes, ses réglages `choice` et `text` (jamais une adresse) vont dans `meta`, et aucune ligne n'est réécrite. Premier cas : `metricool` 2.0.0, dont le `user_id` se lit avec le jeton déjà posé (`settings_from_probe`, `connectors/reglages_appris.py`) : au premier appel ou au test de connexion, une fois, sous verrou et seulement si la ligne porte encore ce jeton ; à défaut, un refus nommé le demande. Un `user_id` saisi qui n'est pas celui du jeton fait échouer le test.
 - **La clé plateforme se pose par la même porte** (`POST /api/admin/platform-keys` → `preparer_pose`) : sur un connecteur dont le chiffré porte plusieurs champs (`forager`, `transcription`), une clé envoyée seule par `api_key` devient son premier champ SECRET **à la pose**, les autres passent par `fields`. Avant, la valeur collée était stockée brute et la lecture la rattrapait ; les lignes de cette époque se réécrivent une fois par `oto-mcp maintenance cles-plateforme-au-format` (à blanc par défaut, `--apply` pour écrire, rien de réécrit si une ligne est illisible, aucune valeur au rapport).
 - **Un champ `in_meta` sorti du chiffré laisse des lignes d'avant** : `qonto` (#1906) range le `login` dans `meta.login` et la seule clé secrète dans le chiffré. Le passage à blanc en prod (27/11/2026) n'a compté aucune ligne `qonto` : l'ancien format (paire `login:clé` dans le chiffré) n'a eu aucun porteur et n'est plus lu — une clé qui contient `:` est refusée (`tools/qonto.py:_authorization`).
 
@@ -502,16 +450,13 @@ plate.
   `POST https://api.scaleway.com/key-manager/v1alpha1/regions/{region}/keys/{id}/decrypt`,
   corps `{"ciphertext": …}`, réponse `{"plaintext": <base64>}`, en-tête `X-Auth-Token`
   (`urllib`, comme `deploy/lanceur_secrets.py`). Délai de 15 s par essai, 3 essais sur une
-  panne réseau, une réponse coupée, un 429 ou un 5xx ; un autre refus (403, 404, 400) ne se
-  rejoue pas. La clé
+  panne réseau, un 429 ou un 5xx ; un autre refus (403, 404, 400) ne se rejoue pas. La clé
   de données ne vit qu'en RAM : ni disque, ni environnement, ni journal. Le lanceur ne
   déchiffre rien : la clé en clair ne passe jamais par `/proc/<pid>/environ`.
 - **La clé d'API** de `Decrypt` (une application IAM dont la seule permission est
   `KeyManagerKeyDecrypt`, dans le projet Scaleway dédié à la clé) arrive par
   `LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key` : un fichier 0600, root, lu dans
-  `$CREDENTIALS_DIRECTORY/scw-kms`. Le fichier porte la clé secrète (un UUID) seule, sur
-  **une seule ligne** : vide, plusieurs lignes, un espace, un retour chariot ou une autre
-  forme refusent le démarrage, sans que le contenu soit cité. **Aucune unité du dépôt ne porte cette ligne** : elle se
+  `$CREDENTIALS_DIRECTORY/scw-kms`. **Aucune unité du dépôt ne porte cette ligne** : elle se
   pose À LA MAIN, au passage à Key Manager, et seulement une fois le fichier en place, car
   un chemin absent fait échouer l'unité. On garde la forme avec chemin, portable : la forme
   sans chemin (recherche dans `/etc/credstore/`) n'existe qu'à partir de systemd 250. La
@@ -524,27 +469,13 @@ plate.
   [Service]
   LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key
   ```
-  Sur une instance cible, chaque rôle a son propre fichier, `/etc/<i>/<r>/scw-kms.key`
-  (docs/instance-cible.md § 3 bis) : un rôle ne reçoit pas l'accès de l'autre.
-  `/etc/oto-mcp/scw-kms.key` est celui de notre box, qui n'a qu'un rôle.
   Unités concernées : le service bleu/vert de chaque rôle (`oto-mcp@.service`,
-  `oto-mcp-canari@.service`) et `oto-mcp-maintenance.service`. L'archive du journal n'ouvre
-  pas le coffre.
-  **Une ligne oubliée se dit avant la base** : dès que `OTO_MCP_TROUSSEAU` est déclaré parmi
-  les secrets facultatifs, une montée (`deploy/oto-backend.sh`, `deploy/cible/deployer.sh`,
-  par `bg_acces_key_manager`) lit l'unité qu'elle va démarrer, compléments compris, et
-  refuse AVANT l'étape des migrations si la ligne ou un fichier valide manque, en donnant
-  le geste (sur une instance cible, l'unité de la maintenance aussi). Le trousseau déclaré
-  ailleurs que dans `OTO_SECRETS_OPTIONNELS` (unité, complément, autre fichier
-  d'environnement) est refusé au même moment (`bg_trousseau_declare_ailleurs`). Sur notre box, `oto-backend.sh` et `oto-mcp-bluegreen.sh` se recopient ENSEMBLE
-  dans `/opt/deploy`. La maintenance quotidienne (`oto-mcp maintenance all`) ouvre le
-  trousseau d'abord : s'il ne s'ouvre pas, elle ne joue aucun travail et sort en `2`.
+  `oto-mcp-canari@.service`), `oto-mcp-maintenance.service`, `oto-journal-archive.service`.
   Un `systemd-run` qui lance le lanceur à la main ajoute
   `-p LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key` (docs/commands.md §mode Key Manager).
 - **Au démarrage**, le journal dit, pour chaque clé, son `key_ref`, son origine et une
   empreinte courte (`crypto.empreinte_cle`, 12 caractères), puis le mode et le `key_ref`
-  d'écriture. L'identifiant de la clé Key Manager est abrégé à ses 8 premiers caractères.
-  Jamais la clé, jamais le jeton.
+  d'écriture. Jamais la clé, jamais le jeton.
 - **Les autres processus** (maintenance, scripts par `lanceur_secrets.py --script`,
   `oto-mcp perimetre`) passent par le même `crypto.trousseau()`, qui ouvre les clés
   enveloppées à leur premier usage.
@@ -561,35 +492,11 @@ plate.
 - `OTO_MCP_TROUSSEAU` illisible ou vide, qui porte `01`, un `key_ref` mal écrit ou une
   valeur vide ; trousseau sans `OTO_MCP_KMS_CLE` ou sans `OTO_MCP_KMS_REGION` ;
   `OTO_MCP_KMS_CLE` ou `OTO_MCP_KMS_REGION` sans trousseau ;
-- « accès non fourni » : la clé d'API n'est pas arrivée au processus
-  (`LoadCredential=scw-kms`) ;
-- « fichier de la clé d'API invalide » : vide, plusieurs lignes, un espace, ou pas la forme
-  d'une clé secrète ;
-- « droit refusé » (HTTP 401, 403) : clé d'API inactive, ou sans `KeyManagerKeyDecrypt` sur
-  le projet de la clé ;
-- « clé désactivée ou introuvable » (HTTP 404, 409, 410, 412) : l'identifiant ou la région
-  déclarés, ou l'état de la clé (une clé désactivée ou en attente de suppression rend `412`) ;
-- « demande refusée » (autre 4xx) ; clé ouverte qui ne fait pas 32 octets ;
-- « Key Manager injoignable : clé <début de l'id>…, région <r> — démarrage refusé » après
-  3 essais.
+- clé d'API absente (`LoadCredential=scw-kms`), Key Manager qui refuse (HTTP 4xx), clé
+  ouverte qui ne fait pas 32 octets ;
+- « Key Manager injoignable : clé <id>, région <r> — démarrage refusé » après 3 essais.
   En bleu/vert, la couleur qui sert garde son trousseau en RAM : la bascule échoue
   proprement, rien ne s'arrête.
-
-Quand une clé enveloppée ne s'ouvre pas, la raison et le geste à faire sont au journal, sur
-la ligne « coffre : REFUS — … », pour le serveur comme pour une commande (la trace qui la
-suit, elle, s'écrit sans message).
-
-**La clé chez Key Manager**, constaté sur le service :
-
-- Deux clés d'un même projet ne portent pas le même nom : la création est refusée (`409`).
-  Une clé **de remplacement** prend donc un AUTRE nom que la première (`coffre-2`).
-- La clé est créée **protégée** contre la suppression, et le reste : supprimer une clé
-  protégée est refusé (`412`). Une clé dont la protection a été retirée, ne serait-ce qu'un
-  moment, **ne se réemploie jamais** pour un coffre : sa suppression passerait du premier
-  coup. En créer une neuve, sous un autre nom.
-- L'identité du serveur ne sait que déchiffrer : tout autre geste (lire, lister, créer,
-  chiffrer, désactiver, supprimer) est refusé en `403`. Déchiffrer avec une clé désactivée
-  ou en attente de suppression est refusé en `412`.
 
 **L'ordre de bascule** (chaque étape est réversible jusqu'au retrait de la clé plate) :
 
@@ -605,9 +512,7 @@ suit, elle, s'écrit sans message).
 2. Redémarrage (un déploiement) **en restant en écriture `01`** : le journal doit montrer
    `key_ref=0x01` et `key_ref=0x02` chargées, avec leurs empreintes. Rien n'est encore écrit
    sous `0x02`.
-3. Vérifier : `rechiffrer-coffre` à blanc (ci-dessous) sort en `0`, aucune erreur au journal.
-   `oto_admin_vault_health` donne aussi le compte, mais demande une session interactive avec
-   second facteur.
+3. Vérifier : `oto_admin_vault_health` sain, aucune erreur au journal.
 4. Passer `OTO_MCP_CLE_ECRITURE=02` dans le `.env`, redéployer : toute écriture neuve est
    sous `0x02` (`by_key_ref` de `oto_admin_vault_health` le montre). Avant ce pas, les
    conditions du §Le rechiffrement de fond (« Avant l'écriture en 02 ») sont remplies.
@@ -749,7 +654,7 @@ Tables `orgs`/`org_members`(index partiel `org_members_one_active`)/`org_entitle
 
 ## Connecteurs remote — bridges (ADR 0003, pilote : un bridge back-office client)
 
-`kind="remote"` au registre = **aucun code ni credential client dans oto** : un bridge (service HTTP distant, ex. un bridge back-office client (repo privé)) détient le credential du système client ; oto-mcp = middleware générique `tools/remote.py` (tools `<ns>_describe` + `<ns>_call`, forward bearer M2M ; ce middleware est retiré, un bridge se joint par le connecteur `api`, qui peut lui envoyer `X-Oto-Sub` : § L'en-tête `X-Oto-Sub`). Le credential d'org = `secret` = token M2M + `meta.base_url` = endpoint (posé via `oto_admin_set_org_secret(..., base_url=…)`). Gating inchangé : grant-only + `require_namespace` au call-time. Contrat bridge (`/healthz`, `/describe`, `/call`) : ADR 0003 du meta-repo. ⚠️ Le flavor complémentaire envisagé pour les remotes **déjà-MCP** (« mount MCP-to-MCP », `otomata#16`) est **sans objet depuis le 2026-09-09** : la fédération MCP est retirée (**ADR 0069**). `kind="remote"`, lui, ne bouge pas — un service distant déjà-MCP se joint désormais par le connecteur `api` générique, ou s'écrit en connecteur natif.
+`kind="remote"` au registre = **aucun code ni credential client dans oto** : un bridge (service HTTP distant, ex. un bridge back-office client (repo privé)) détient le credential du système client ; oto-mcp = middleware générique `tools/remote.py` (tools `<ns>_describe` + `<ns>_call`, forward bearer M2M + `X-Oto-Sub` pour l'audit côté bridge). Le credential d'org = `secret` = token M2M + `meta.base_url` = endpoint (posé via `oto_admin_set_org_secret(..., base_url=…)`). Gating inchangé : grant-only + `require_namespace` au call-time. Contrat bridge (`/healthz`, `/describe`, `/call`) : ADR 0003 du meta-repo. ⚠️ Le flavor complémentaire envisagé pour les remotes **déjà-MCP** (« mount MCP-to-MCP », `otomata#16`) est **sans objet depuis le 2026-09-09** : la fédération MCP est retirée (**ADR 0069**). `kind="remote"`, lui, ne bouge pas — un service distant déjà-MCP se joint désormais par le connecteur `api` générique, ou s'écrit en connecteur natif.
 
 ## Projection instances (ADR 0038 B4)
 
@@ -908,9 +813,7 @@ la sonde équipe de la résolution (`access.resolve._group_fetch` →
 compte de l'équipe elle-même sert, sinon le palier suivant (org, tenant) ; si seuls des
 prêts auraient servi, refus `account_required` qui les nomme avec leur prêteur — jamais la
 clé plateforme à leur place. Le prêt servi est la ligne du PRÊTEUR (trace du journal, écho
-`lent_by`/`lent_via_group`, rotation d'un jeton). Qui atteint l'équipe sans en être membre
-(admin de l'org, bénéficiaire d'un projet partagé) n'y trouve que les clés de l'équipe
-elle-même (`PretsDuParcours.au_palier_equipe`). Il reste au prêteur : même org que
+`lent_by`/`lent_via_group`, rotation d'un jeton). Il reste au prêteur : même org que
 l'équipe seulement (un prêt à une équipe ne traverse pas d'org), ignoré dès que le prêteur
 quitte l'org, se met en pause, suspend l'instance, ou que l'org interdit la clé perso pour
 ce connecteur (#1239, refusé aussi à la pose) ; un nom de compte que l'équipe détient déjà
@@ -1065,7 +968,7 @@ l'org ne veut pas).
 
 - l'**application** (`api_apps`, `db/schema/connectors.API_APPS`) : par org et par nom de
   compte, sa `connection` (`base_url`, `auth_mode`, `header_name`, `query_param`,
-  `doc_path`, `token_url`, `scope`, `session`, `caller_header`…) et sa `definition` (même format que celle
+  `doc_path`, `token_url`, `scope`, `session`) et sa `definition` (même format que celle
   d'une instance, `custom_ops_definition`). Jamais un secret. Créée, changée, retirée par
   un admin de l'org seul (`capabilities/connectors/api_apps.py`) ; archivée, jamais
   supprimée ; le nom se réutilise après retrait ;
@@ -1199,24 +1102,6 @@ secret ; l'application de Custom API aussi :
   le client sorti du corps ; PKCE reste envoyé. Une seule méthode, jamais de second
   essai avec une autre : un code ne sert qu'une fois. Sans secret posé, la requête est
   celle d'un client public, inchangée.
-
-### Un appel à une Custom API tient dans un nombre et dans une durée
-
-`connectors/api_bornes.py`, pour toutes les faces (outils `api_*`, source de fichier `api`,
-import d'une description, serveur MCP distant) :
-
-- **8 appels en cours par fiche** (sa ligne du coffre), **12 par organisation** (toutes ses
-  fiches, celles de ses équipes et de ses membres comprises), **16 pour le serveur** ; sans
-  place, un appel attend 3 s, puis est refusé sans rien envoyer (`api_busy`, à rejouer). Le
-  refus dit laquelle des trois est pleine ;
-- **4 appels en attente par fiche, 8 pour le serveur** : au-delà, le même refus, tout de suite ;
-- **110 s par appel**, connexion au service et téléchargement compris : au-delà, ses connexions
-  sont coupées, même gardées d'un appel précédent (`api_too_slow`). Le refus d'une écriture dit
-  de vérifier avant de rejouer : elle a pu passer.
-
-`tools/api.client_for` pose la borne sur le client de chaque appel ; `api_mcp` sur sa session.
-L'attente et l'appel tiennent ensemble dans le délai d'un outil (`OTO_BORNE_OUTIL_S`, 120 s) :
-c'est ce refus-ci, avec sa consigne, que l'appelant lit. Un appel qui met plus de 110 s se découpe (filtre, pages) ou se lance en tâche côté service.
 
 ### Un serveur MCP comme Custom API : `protocol: mcp` (23/11/2026)
 
@@ -1487,55 +1372,6 @@ envoie, `api_act` suit le verbe), sans exception par mode. Non traité ici : une
 erreur métier dans son corps (un drapeau d'erreur, un code) reste un succès jusqu'au lot qui projette la
 réponse (`output`). Banc : `tests/test_api_mode_visiteur.py`.
 
-### L'en-tête `X-Oto-Sub` : tracer l'appelant côté service distant (24/12/2026)
-
-Un service distant joint avec une seule clé d'org ne voit que cette clé. La carte (ou
-l'application) de Custom API peut lui dire quel compte oto fait l'appel : champ
-`caller_header`, `off` par défaut (une carte sans ce champ n'envoie rien). À `on`, chaque
-requête vers la base porte `X-Oto-Sub: <identifiant du compte>`. À n'allumer que pour un
-service à soi : l'API d'un tiers n'a pas à recevoir cet identifiant. Code : `connectors/api_appelant.py`.
-
-**Ce que l'en-tête dit, et ne dit pas** :
-
-- il nomme le **compte** de l'appel et **ne prouve pas qu'une personne était présente** :
-  une tâche planifiée, chez oto ou dans un assistant, et un agent hébergé portent
-  l'identifiant de leur propriétaire, le même que lorsqu'il appelle lui-même ;
-- il ne vaut **que si le service exige aussi la clé de la carte** : sans elle, n'importe
-  qui peut écrire cet en-tête. Ce n'est pas une authentification ;
-- oto ne signe pas la valeur : le service se fie à la clé, et à qui la détient.
-
-**Quel identifiant** : celui que donne l'annuaire qui signe le jeton. Nu pour le tenant
-`oto` (un ancien identifiant n'est ramené au compte actuel que si le drain d'alias est
-armé, comme partout), `<slug>:<identifiant>` pour un
-tenant tiers (`auth-logto.md` § Registre d'émetteurs), le compte de service d'une org pour
-sa clé d'API. **Garanti : jamais une adresse mail** — un identifiant qui contient `@`, même
-encodé (`%40`), fait refuser l'appel tant que le réglage est allumé, sans rien envoyer.
-**Non garanti** : qu'il soit opaque. Un annuaire tiers peut donner un nom d'utilisateur, et
-le préfixe dit le tenant. Une identité de service (`service:…`) n'atteint aucune route qui
-appelle la carte. En consultation « en tant que » (`session_org.current_view_user`), aucun
-identifiant ne part : ni celui du compte consulté, qui n'appelle pas, ni celui de qui
-consulte. Tant que le réglage est allumé, l'appel est refusé sans rien envoyer.
-
-**Quand il part** : tous les modes d'authentification, `api_get`, `api_post`, `api_doc`,
-les actions et l'appel brut d'`api_act`, un fichier lu par `{"kind": "api"}`, l'import d'un
-`doc_path`, le protocole `mcp` (chaque requête de la session) et le test d'une connexion.
-Les étapes de connexion des modes `session` et `visitor` le portent sur la base seulement.
-
-**Vers où** : l'origine de la base (schéma, hôte, port), et elle seule. Ni `token_url`, ni
-un document importé par URL, ni un saut de redirection vers une autre origine (les appels ne
-suivent d'ailleurs aucune redirection). La découverte de la connexion d'un serveur MCP, qui
-part sans clé, ne le porte pas.
-
-**La valeur** est celle du compte vérifié de l'appel (`current_user_sub_from_token` ; le
-compte de la requête sur la face REST), posée en dernier sur la requête préparée
-(`egress_transport`, `avant_envoi`). Le nom est réservé, casse ignorée et `_` lu comme `-` :
-refusé comme en-tête constant et comme `header_name`, réglage allumé ou non ; un en-tête
-constant déjà enregistré sous ce nom est retiré à l'envoi, et une carte dont la clé
-voyagerait sous ce nom est refusée à l'appel, en le nommant. Un appel sans compte ne
-l'envoie pas. Dans une requête authentifiée dont le compte ne se lit pas, ou pour un
-identifiant qu'un en-tête n'admet pas, l'appel est refusé sans rien envoyer ni citer la
-valeur. Banc : `tests/test_api_appelant.py`.
-
 ### `inst:{id}` — la forme de fil
 
 `instance_refs.make_instance_ref(id)` rend `inst:{id}`, et `parse_ref` accepte désormais
@@ -1742,7 +1578,7 @@ consentement.
 
 Les connecteurs dont l'application OAuth est celle de l'instance, enregistrée une fois par
 l'exploitant chez le fournisseur — `microsoft` (et ses services, dont `sharepoint`),
-`jefacture`, `mento`, `instagram_meta`, `hubspot`, `slack`, `linkedin_ads`, `meta_ads`, `stripe` — rangent les
+`jefacture`, `mento`, `instagram_meta`, `hubspot`, `slack`, `linkedin_ads`, `meta_ads` — rangent les
 secrets de cette application comme l'app d'éditeur : au coffre, chiffrés par la clé maître.
 Leurs réglages publics restent des réglages.
 
@@ -1767,21 +1603,12 @@ Leurs réglages publics restent des réglages.
 - **Un lecteur** : `auth/app_instance.{reglages, manquantes}`, appelé par chaque module
   `auth/*` concerné. Un secret ne se lit QU'au coffre : une ligne en clair de la même clé
   n'est jamais lue, un secret absent est dit manquant par le refus nommé du connecteur
-  (« not configured… missing client_secret… sets them with `POST
-  /api/admin/connectors/settings`… »).
+  (« not configured… missing client_secret… sets them with `oto_admin_connector_setting` »).
   Un déchiffrement en échec lève.
-- **Pose** : `POST /api/admin/connectors/settings` (super admin), la valeur dans le CORPS :
-  `{"op": "set", "connector": "<c>", "key": "<clé>", "value": "…"}`. Jamais dans l'adresse
-  (journal d'accès) ni en argument de commande (liste des process, historique du shell) :
-  le corps et l'en-tête d'authentification se lisent dans des fichiers en 600, par exemple
-  `curl --json @corps.json -H @entete.txt https://<instance>/api/admin/connectors/settings`.
-  L'outil `oto_admin_connector_setting` REFUSE de poser une telle clé
-  (`secret_by_rest_only`) ; il garde `list`, `clear` et les réglages qui ne sont pas des
-  secrets. Une clé que le connecteur ne lit pas est refusée des deux côtés
-  (`unknown_setting_key`, avec la liste des clés lues : `connectors/cles_de_reglage.py`) ;
-  posée autrefois, elle s'efface encore par `clear`. La route range une clé de forme secret au coffre, au palier plateforme seulement
-  (`org_id` refusé) ; `op=clear` la retire du coffre ; `op=list` la rend « posé », jamais sa
-  valeur.
+- **Pose** : la console admin, inchangée pour l'exploitant — `oto_admin_connector_setting
+  op=set connector=<c> key=<clé> value=…` (REST `POST /api/admin/connectors/settings`) —
+  route une clé de forme secret au coffre, au palier plateforme seulement (`org_id` refusé) ;
+  `op=clear` la retire du coffre ; `op=list` la rend « posé », jamais sa valeur.
 - **Garde** : `db/connector_settings.set_connector_setting`, écrivain unique de la table,
   REFUSE une clé de forme secret (`ReglageSecretRefuse`), et la copie entre cartes
   (`copy_platform_settings`) aussi. Une exception nommée : `planity` / `firebase_api_key`,
@@ -1873,15 +1700,14 @@ crierait au loup à tort sur un simple throttle passager :
      même mécanisme que le point 2 (`access_token_for` écrivait
      `meta={access_token, expires_at}` au chemin nominal, un remplacement qui efface
      `health_ko` de la même façon).
-   - `salesforce` : `on_refresh` n'est invoqué qu'APRÈS un refresh d'access token réussi
-     (`tools/salesforce_session.py` pour un appel, `_rotation_writer` pour la sonde) —
-     démarquage ajouté ici, **inconditionnel**
+   - `salesforce` : `on_refresh` (`_rotation_writer`) n'est invoqué qu'APRÈS un
+     refresh d'access token réussi — démarquage ajouté ici, **inconditionnel**
      (qu'il y ait ROTATION du refresh token ou non ; beaucoup de Connected Apps n'en
      imposent pas, et le démarquage ne doit pas attendre un événement qui n'arrivera
      peut-être jamais).
    - `zoho` : **couvert depuis oto-core v1.116.0.** Le client expose désormais un
-     `on_refresh` symétrique à celui de Salesforce. Le backend note depuis la réussite
-     autour du client (`tools/zoho_session.py`, cf. « Renouveler un jeton » plus bas). C'était un manque assumé tant que le refresh réussi restait
+     `on_refresh` symétrique à celui de Salesforce, et le backend le câble sur le
+     démarquage. C'était un manque assumé tant que le refresh réussi restait
      entièrement interne au client (cache process-wide), donc invisible du backend :
      le corriger demandait de toucher oto-core, ce qu'un lot backend-only ne pouvait
      pas faire.
@@ -1890,31 +1716,6 @@ crierait au loup à tort sur un simple throttle passager :
      sur un jeton qu'il a servi repeindrait une ligne en vert sur la foi d'un refresh
      vieux d'une heure. Il ne part pas non plus sur un refresh en échec — un
      credential refusé ne doit surtout pas se faire démarquer comme sain.
-
-### Renouveler un jeton : la ligne lue, et elle seule
-
-Entre la lecture d'une ligne et la réponse du fournisseur, la ligne a pu être retirée ou
-remplacée. Un renouvellement passe donc par deux gestes, et eux seuls :
-`credentials_store.remplacer_secret` (pose le jeton neuf si la ligne porte encore celui qui a
-été envoyé ; ne crée **jamais** de ligne, garde `meta` et `set_by`) et
-`connectors.health.mark_rejected_if_unchanged` (marque un refus à la même condition).
-
-Une ligne remplacée pendant l'appel n'est ni écrite ni marquée. Si elle est du même compte
-(`auth/ligne_relue.meme_compte`, sur ce que `meta` en dit), l'appel est servi, et un refus
-repris **une** fois avec le jeton neuf ; sinon il est refusé, en disant de réessayer. Quand
-rien ne désigne le compte, `microsoft`, `api`, `salesforce` et `instagram_meta` refusent. Une
-connexion d'API ne dit jamais de quel compte elle est : seule une ligne de même `connected_at`
-(un autre renouvellement) y est reprise. Chez **Google**, la ligne est le compte (son
-`account` est l'adresse) : une ligne remplacée est reprise une fois. Chez **Zoho** (CRM,
-Analytics, Desk, Sign), rien n'y désigne le compte : l'appel est refusé. Le jeton de ces deux
-fournisseurs ne tourne pas, le renouvellement n'écrit donc que l'état de santé, à la même
-condition : le refus par `mark_rejected_if_unchanged`, la réussite sur la connexion de
-`remplacer_secret`. Pour Zoho, `tools/zoho_session.brancher` pose les deux autour du client.
-
-Banc : `tests/test_renouvellement_ligne_relue.py`. Un module qui parle d'un jeton de
-renouvellement sans passer par ces gestes, un marquage direct de plus, ou un paquet de la
-bibliothèque qui renouvelle un jeton sans être rangé, fait rougir
-`tests/test_renouvellement_mecanisme_commun.py`.
 
 ## Validation
 

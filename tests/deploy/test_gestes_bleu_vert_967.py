@@ -41,23 +41,6 @@ def test_un_tag_sans_verrou_est_refuse_et_rien_n_est_installe():
     assert "--- /etc/oto-mcp/active-prod\nblue\n" in trace
 
 
-@pytest.mark.parametrize("scenario, motif", [
-    ("prod-key-manager-sans-ligne", "ne porte pas la ligne « LoadCredential=scw-kms:"
-                                    "/etc/oto-mcp/scw-kms.key »"),
-    ("prod-key-manager-cle-invalide", "la clé secrète seule, sur une seule ligne"),
-    ("prod-trousseau-ailleurs", "déclaré ailleurs que dans OTO_SECRETS_OPTIONNELS de "
-                                "/etc/oto-mcp/lanceur-prod.env : /opt/oto-mcp/.env."),
-])
-def test_un_trousseau_sans_son_acces_refuse_avant_les_migrations(scenario, motif):
-    trace = banc.rejouer(banc.DEPLOY_DU_DEPOT, scenario)
-    commandes, reste = trace.split("### commandes\n")[1].split("### sortie\n")
-    assert "### code de sortie : 1\n" in trace and motif in reste
-    assert "base preparer" not in commandes and "systemctl start" not in commandes
-    assert "--- /etc/oto-mcp/active-prod\nblue\n" in trace
-    for valeur in ("00000000-1111", "valeur-de-banc"):
-        assert valeur not in commandes + reste.split("### état final")[0]
-
-
 # --- ce que la bibliothèque refuse, et que l'ancienne supposait -------------------
 _DECLARATION = {
     "BG_ENV": "t", "BG_UNIT": "u", "BG_TREE": "/x", "BG_PORT_blue": "1",

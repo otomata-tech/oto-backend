@@ -111,28 +111,3 @@ def test_page_un_paragraphe_par_tour_locuteur_en_tete():
     assert transcript.title("visite.m4a", "2026-09-22") == \
         "Transcription — visite.m4a — 2026-09-22"
     assert transcript.word_count(tours) == 2
-
-
-# --- l'inverse de la page --------------------------------------------------------------
-
-def _aller_retour(tours):
-    page = transcript.render(tours, filename="a.mp3", duration_s=12)
-    return transcript.recomposer(page, transcript.reperes(tours))
-
-
-def test_la_page_rend_les_tours_mot_pour_mot():
-    deux = [{"speaker": "Locuteur 1", "start": 0.4, "end": 5.2, "text": "Un — deux."},
-            {"speaker": None, "start": 5.2, "end": 9.0, "text": ""},
-            {"speaker": "Locuteur 1", "start": 5.9, "end": 9.0, "text": "Trois."}]
-    sans_tete = [{"speaker": None, "start": None, "end": None, "text": t} for t in "ab"]
-    assert _aller_retour(deux) == deux and _aller_retour(sans_tete) == sans_tete
-    assert all(t["text"] == "" for t in transcript.reperes(deux))
-
-
-def test_un_tour_que_la_page_coupe_ou_perd_ne_se_recompose_pas():
-    coupe = [{"speaker": "Locuteur 1", "start": 0.0, "end": 5.0, "text": "Un.\n\nDeux."}]
-    assert _aller_retour(coupe) != coupe
-    tete = {"speaker": "Locuteur 1", "start": 0.0, "end": 5.0, "text": ""}
-    assert transcript.recomposer("Un texte sans tour.\n", [tete]) is None
-    nu = {"speaker": None, "start": None, "end": None, "text": ""}
-    assert transcript.recomposer("Provenance.\n\nUn.\n\nAjout.\n", [nu]) is None

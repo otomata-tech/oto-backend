@@ -25,7 +25,6 @@ CONNECTOR = _c(
                         help="PostHog → Settings → Personal API keys. NOT the "
                              "project key `phc_…` from the JS snippet, which is refused here."),
         CredentialField("host", "Region / instance", secret=False, required=False,
-                        destination="url",
                         help="https://us.posthog.com (default) or "
                              "https://eu.posthog.com, or your instance's URL"),
         CredentialField("project_id", "Default project", secret=False,

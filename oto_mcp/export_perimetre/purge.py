@@ -18,10 +18,8 @@ administrateurs dans une org du tenant partent avec elle (leurs arguments porten
 données du tenant) ; ils sont comptés à part (`appels_de_support`).
 
 **Ce qui est conservé** (`CONSERVEES`) : nos pièces — acceptations de nos documents
-légaux, commerce et facturation, journal des lectures sensibles, preuves d'effacement
-(`CONSERVEES_SI` : les lignes terminées seulement, le reste de la table part). Une pièce
-qu'un `ON DELETE CASCADE` depuis `orgs` emporterait fait refuser (`reference_entrante`) :
-la conserver demande une autre décision.
+légaux, commerce et facturation. Une pièce qu'un `ON DELETE CASCADE` depuis `orgs`
+emporterait fait refuser (`reference_entrante`) : la conserver demande une autre décision.
 
 **Ce qui n'est pas touché** : les tables `instance` sans propriétaire, et toute ligne hors
 périmètre — chaque `DELETE` porte le prédicat de la ligne, jamais un `TRUNCATE`.
@@ -50,7 +48,7 @@ from functools import lru_cache
 from typing import Callable, Iterator
 from urllib.parse import quote
 
-from .classement import CLASSEMENT, INSTANCE, NOURRIES_PAR_DECLENCHEUR, Table
+from .classement import CLASSEMENT, INSTANCE, Table
 from .decouverte import Schema, lire_schema, verifier_classement
 from .objets import COLONNES_D_URL, COLONNES_DE_CLES, cle_du_chemin
 from .perimetre import ComptesHorsTenant, Perimetre, prefixes_tiers, resoudre
@@ -66,20 +64,7 @@ CONSERVEES: dict[str, str] = {
     "billing_identities": "pièce comptable : l'identité figure sur les factures émises",
     "billing_contracts": "pièce comptable (commerce)",
     "credit_payer_modes": "qui paie dans l'org : versé par notre commerce",
-    # Le même sort qu'à l'effacement d'une org (`effacement/disposition.EXCEPTIONS`) : la
-    # base refuse leur DELETE au service, seule la purge datée du journal les retire.
-    "lectures_sensibles": "preuve des lectures de dossiers sensibles, en ajout seul : "
-                          "purgée à sa durée de conservation, jamais par ce geste",
-    "lectures_sensibles_conservation": "la durée de conservation de ce journal : sans elle, "
-                                       "ses lignes seraient purgées à la durée par défaut",
-    "org_erasures": "la preuve d'un effacement d'org terminé (RGPD art. 5 §2) : des comptes "
-                    "et des dates",
 }
-
-# Une table conservée EN PARTIE : seules les lignes sous cette condition restent. Une
-# demande d'effacement terminée ne porte plus rien de personnel (`demandes.terminer`) ;
-# une demande non terminée porte encore une adresse, un nom et des comptes : elle part.
-CONSERVEES_SI: dict[str, str] = {"org_erasures": "state = 'done'"}
 
 # Les tables `instance` qui portent pourtant des lignes d'une org : les totaux du journal,
 # DÉRIVÉS de lui. Le journal supprimé, leurs lignes ne décrivent plus rien.
@@ -100,14 +85,6 @@ PRETS_DE_COMPTE: dict[str, str] = {
     "connector_account_grants": "NOT (grantee_sub = ANY(%(subs)s))",
     "connector_account_group_grants": "NOT (grantee_group_id = ANY(%(groupes)s))",
 }
-
-
-# Les références qui ne retiennent rien : la base les VIDE (`ON DELETE SET NULL`) quand ce
-# qu'elles désignent part, et la ligne reste entière. Un fichier joint est à son tableau :
-# l'app par laquelle il est arrivé et qui l'a déposé ne sont que sa provenance.
-DETACHEES: frozenset[tuple[str, str]] = frozenset({
-    ("app_row_files", "app_id"), ("app_row_files", "uploaded_by"),
-    ("app_row_file_deletions", "uploaded_by"), ("app_row_file_deletions", "deleted_by")})
 
 
 class PurgeRefusee(RuntimeError):
@@ -236,23 +213,17 @@ def compilateur(classement: dict[str, Table]) -> Callable[[str], str]:
         p = regle.predicat(pred)
         if regle is entree.regle and entree.destinataire is not None:
             p = f"(({p}) OR ({entree.destinataire.predicat(pred)}))"
-        if table in CONSERVEES_SI:
-            p = f"(({p}) AND NOT ({CONSERVEES_SI[table]}))"
         return p
     return pred
 
 
 def ordre_enfants_d_abord(schema: Schema, classement: dict[str, Table],
                           tables: set[str]) -> list[str]:
-    """Les `tables`, chaque enfant (clé étrangère ou lien `Via`) avant son parent, et une
-    table qu'un déclencheur nourrit après sa source."""
+    """Les `tables`, chaque enfant (clé étrangère ou lien `Via`) avant son parent."""
     deps = {t: ({k.table for k in schema.cles if k.cible == t and k.table in tables}
                 | {e for e in tables if t in {v.parent for v in vias(
                     _regle(e, classement[e]) or Ou(()))}}) - {t}
             for t in tables}
-    for nourrie, source in NOURRIES_PAR_DECLENCHEUR.items():
-        if nourrie in tables and source in tables:
-            deps[nourrie].add(source)
     ordre: list[str] = []
     while deps:
         prets = sorted(t for t, d in deps.items() if not d - set(ordre))
@@ -278,8 +249,7 @@ def lecture(conn, perimetre: Perimetre) -> Lecture:
                            "archives appliquent (`JOURNAL_REGLE`) : les accorder d'abord")
     pred = compilateur(classement)
     ecrites = {t for t in classement
-               if (t not in CONSERVEES or t in CONSERVEES_SI)
-               and _regle(t, classement[t]) is not None}
+               if t not in CONSERVEES and _regle(t, classement[t]) is not None}
     return Lecture(schema, classement, perimetre, pred, perimetre.parametres(),
                    tuple(ordre_enfants_d_abord(schema, classement, ecrites)),
                    tuple(sorted(t for t in CONSERVEES if t in classement)))
@@ -345,12 +315,11 @@ def refus(conn, lu: Lecture) -> None:
 
 
 def references_entrantes(conn, lu: Lecture) -> dict[str, int]:
-    """Les lignes qui RESTENT et désignent par clé étrangère une ligne supprimée, hors
-    `DETACHEES`."""
+    """Les lignes qui RESTENT et désignent par clé étrangère une ligne supprimée."""
     ecrites = set(lu.ecrites)
     out: dict[str, int] = {}
     for k in lu.schema.cles:
-        if k.cible not in ecrites or (k.table, *k.colonnes) in DETACHEES:
+        if k.cible not in ecrites:
             continue
         reste = f"NOT ({lu.pred(k.table)})" if k.table in ecrites else "TRUE"
         sql = (f"SELECT count(*) AS n FROM {k.table} WHERE {reste} AND "
@@ -374,8 +343,7 @@ def compter(conn, lu: Lecture, sauf: tuple[str, ...] = ()) -> Plan:
     for t in lu.conservees:
         plan.conserver[t] = _compte(
             conn, f"SELECT count(*) AS n FROM {t} WHERE "
-                  f"({lu.classement[t].regle.predicat(lu.pred)}) AND "
-                  f"({CONSERVEES_SI.get(t, 'TRUE')})", lu.params)
+                  f"{lu.classement[t].regle.predicat(lu.pred)}", lu.params)
     if JOURNAL not in sauf:
         plan.appels_de_support = _compte(
             conn, f"SELECT count(*) AS n FROM {JOURNAL} WHERE org_id = ANY(%(orgs)s) "
@@ -440,8 +408,7 @@ def objets(conn, lu: Lecture, base_publique: str) -> tuple[set[str], set[str]]:
     """(préfixes de propriétaire, clés hors de ces préfixes) des objets du tenant.
 
     Une clé du stockage est `<famille>/<propriétaire>/…` (`media_store`) : sous le préfixe
-    d'un propriétaire du périmètre, tout est à lui, sauf les fichiers joints à une ligne
-    d'un tableau d'autrui (`cles_d_autrui`). Les clés que la base désigne et qui
+    d'un propriétaire du périmètre, tout est à lui. Les clés que la base désigne et qui
     tombent HORS de ces préfixes sont rendues à part, pour examen : jamais supprimées."""
     q = lambda v: quote(str(v), safe="")  # noqa: E731
     ids = lambda t: [r["id"] for r in conn.execute(  # noqa: E731
@@ -469,63 +436,12 @@ def objets(conn, lu: Lecture, base_publique: str) -> tuple[set[str], set[str]]:
     return prefixes, {c for c in cles if not any(c.startswith(p) for p in prefixes)}
 
 
-def cles_de_fichiers_de_ligne(conn, lu: Lecture) -> set[str]:
-    """Les clés des fichiers joints aux lignes de tableau du tenant. Elles se retirent une
-    à une : leur préfixe est celui de l'app par laquelle ils sont arrivés, et elle a pu
-    être supprimée depuis."""
-    return {r["v"] for r in conn.execute(
-        f"SELECT DISTINCT s3_key AS v FROM app_row_files WHERE {lu.pred('app_row_files')}",
-        lu.params)}
-
-
-# Un fichier qui a encore un propriétaire. Sans tableau ni org, il n'est à personne : il
-# attendait la purge de maintenance, et part avec l'app sous laquelle il est rangé.
-_A_QUELQU_UN = "(ns_id IS NOT NULL OR org_id IS NOT NULL)"
-
-
-def cles_d_autrui(conn, lu: Lecture, prefixes: set[str]) -> set[str]:
-    """Les clés sous les `prefixes` du tenant qui ne sont PAS à lui : un fichier joint suit
-    son tableau, pas l'app par laquelle il est arrivé. Tableau hors du périmètre, l'objet
-    reste."""
-    return {c for c in (r["v"] for r in conn.execute(
-        "SELECT DISTINCT s3_key AS v FROM app_row_files "
-        f"WHERE {_A_QUELQU_UN} AND ({lu.pred('app_row_files')}) IS NOT TRUE", lu.params))
-        if any(c.startswith(p) for p in prefixes)}
-
-
-def encore_designees(conn, prefixes: set[str], cles: set[str]) -> set[str]:
-    """Parmi les objets à retirer (sous les `prefixes`, ou dans `cles`), ceux qu'une ligne de
-    fichier désigne encore. À lire une fois la base purgée : ce qui y reste est à autrui."""
-    return {c for c in (r["v"] for r in conn.execute(
-        f"SELECT DISTINCT s3_key AS v FROM app_row_files WHERE {_A_QUELQU_UN}"))
-        if c in cles or any(c.startswith(p) for p in prefixes)}
-
-
-def hors_base(conn, lu: Lecture) -> dict[str, list[str]]:
-    """Ce que le tenant tient chez un tiers et que seule la base désigne : ses sièges de
-    messagerie sur la clé PLATEFORME, et les bacs à sable de ses abonnements de modèle.
-    Relevé avant la purge, qui efface ces désignations ; ce geste n'en rend aucun."""
-    valeurs = lambda sql: [r["v"] for r in conn.execute(sql, lu.params)]  # noqa: E731
-    return {
-        "sieges_unipile": valeurs(
-            "SELECT DISTINCT account_id AS v FROM unipile_accounts "
-            f"WHERE ({lu.pred('unipile_accounts')}) AND platform_seat ORDER BY 1"),
-        "bacs_a_sable": valeurs(
-            "SELECT DISTINCT sandbox_id AS v FROM user_model_subscriptions "
-            f"WHERE ({lu.pred('user_model_subscriptions')}) AND sandbox_id IS NOT NULL "
-            "ORDER BY 1")}
-
-
 # ── écrire ───────────────────────────────────────────────────────────────────────────
 
 def appliquer(conn, fige: Perimetre) -> Plan:
     """La base, en UNE transaction `REPEATABLE READ`, tout SAUF le journal : périmètre
     frais comparé au figé, refus, comptes, suppressions vérifiées, résidu nul, COMMIT.
-    Le moindre écart annule tout. Rend le plan exécuté (vide si déjà fait).
-
-    Une table qu'un déclencheur nourrit (`NOURRIES_PAR_DECLENCHEUR`) porte, à son tour,
-    les lignes que la suppression de sa source vient d'y écrire : elle se recompte juste
-    avant, et le plan rendu garde le compte de départ."""
+    Le moindre écart annule tout. Rend le plan exécuté (vide si déjà fait)."""
     conn.autocommit = True
     with conn.transaction():
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
@@ -537,14 +453,10 @@ def appliquer(conn, fige: Perimetre) -> Plan:
         for t in lu.ecrites:
             if t == JOURNAL:
                 continue
-            attendu = plan.supprimer[t]
-            if t in NOURRIES_PAR_DECLENCHEUR:
-                attendu = _compte(conn, f"SELECT count(*) AS n FROM {t} WHERE {lu.pred(t)}",
-                                  lu.params)
             n = conn.execute(f"DELETE FROM {t} WHERE {lu.pred(t)}", lu.params).rowcount
-            if n != attendu:
+            if n != plan.supprimer[t]:
                 raise PurgeIncoherente(f"{t} : {n} ligne(s) supprimée(s) pour "
-                                       f"{attendu} comptée(s) — tout est annulé")
+                                       f"{plan.supprimer[t]} comptée(s) — tout est annulé")
         reste = {t: n for t, n in compter(conn, lu, sauf=(JOURNAL,)).supprimer.items() if n}
         if reste:
             raise PurgeIncoherente(f"résidu après purge : {reste} — tout est annulé")

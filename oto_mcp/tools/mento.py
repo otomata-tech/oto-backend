@@ -192,17 +192,11 @@ def register(mcp: FastMCP) -> None:
 
     from ..auth import mento as mento_auth
 
-    def _lire(chemin: str, params: Optional[dict] = None,
-              depart: Optional[dict] = None) -> Any:
-        """`depart`: the account of the tool call, shared by its pages."""
-        depart = {} if depart is None else depart
+    def _lire(chemin: str, params: Optional[dict] = None) -> Any:
         sub = access.current_user_sub_or_raise()
         for tentative in (1, 2):
             try:
-                if not depart:
-                    depart.update(mento_auth.compte(sub))
                 jeton, titulaire = mento_auth.access_for(sub)
-                mento_auth.exiger_le_compte(sub, depart)
                 return appeler(jeton, chemin, params, titulaire=titulaire)
             except UpstreamHTTPError as e:
                 if e.status_code == 401:
@@ -233,9 +227,8 @@ def register(mcp: FastMCP) -> None:
         limite = (MAX_PAGES if max_pages is None else max_pages) if all_pages else 1
         items: list = []
         suivant, lues = params.get("cursor"), 0
-        depart: dict = {}
         while True:
-            page = _lire("/recordings", {**params, "cursor": suivant}, depart)
+            page = _lire("/recordings", {**params, "cursor": suivant})
             if not isinstance(page, dict) or not isinstance(page.get("items"), list):
                 raise UpstreamHTTPError(502, "mento.cc answered a page without `items`.",
                                         service=_NAME, method="GET",

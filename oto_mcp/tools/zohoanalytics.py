@@ -3,7 +3,7 @@
 Credential = OAuth2 (self-client) with 5 fields: client_id + client_secret +
 refresh_token + org_id (`ZANALYTICS-ORGID` header) + data_center → generic
 multi-field model (ADR 0011), resolved per call via
-`access.resolve_credential("zohoanalytics")`. byo_user OR byo_org (key
+`access.resolve_credential_fields("zohoanalytics")`. byo_user OR byo_org (key
 shareable by the data team). Access token derived/cached in memory client-side.
 """
 from __future__ import annotations
@@ -16,7 +16,6 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access, status_hints
 from ..connectors import verify as connector_verify
-from . import zoho_session
 
 
 # Zoho hosts per regional data center; the self-client AND the refresh token are
@@ -81,10 +80,9 @@ def register(mcp: FastMCP) -> None:
     connector_verify.register("zohoanalytics", _verify)
 
     def _client() -> ZohoAnalyticsClient:
-        rc = access.resolve_credential("zohoanalytics", want="byo")
-        creds = rc.fields
+        creds = access.resolve_credential_fields("zohoanalytics")
         api_domain, accounts_url = _resolve_dc_domains(creds.get("data_center"))
-        client = ZohoAnalyticsClient(
+        return ZohoAnalyticsClient(
             client_id=creds.get("client_id"),
             client_secret=creds.get("client_secret"),
             refresh_token=creds.get("refresh_token"),
@@ -92,7 +90,6 @@ def register(mcp: FastMCP) -> None:
             api_domain=api_domain,
             accounts_url=accounts_url,
         )
-        return zoho_session.brancher(client, rc, "zohoanalytics")
 
     @mcp.tool()
     def zohoanalytics_workspaces() -> dict:

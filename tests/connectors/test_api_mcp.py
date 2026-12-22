@@ -161,8 +161,6 @@ def test_oauth2_user_rejoue_une_fois_apres_un_jeton_refuse(monkeypatch, serveur)
     oublies = []
     monkeypatch.setattr(api_oauth, "access_token_for", lambda row, f: next(jetons))
     monkeypatch.setattr(api_oauth, "oublier", lambda row: oublies.append(row))
-    monkeypatch.setattr(api_oauth, "_lire", lambda row: {"meta": {
-        "api_app": 7, "connected_at": "2026-01-01"}})
     orig = serveur.post
     essais = {"n": 0}
 
@@ -175,26 +173,6 @@ def test_oauth2_user_rejoue_une_fois_apres_un_jeton_refuse(monkeypatch, serveur)
     row = ("member", "1:s", "crm")
     out = api_mcp.list_tools({**CARD, "auth_mode": "oauth2_user"}, row, {})
     assert out["count"] == 2 and oublies == [row]
-
-
-def test_oauth2_user_la_connexion_au_second_envoi(monkeypatch, serveur):
-    from oto_mcp.auth import api_oauth
-
-    pose = {"api_app": 7, "connected_at": "2026-01-01"}
-    monkeypatch.setattr(api_oauth, "access_token_for", lambda row, f: "AT")
-    monkeypatch.setattr(api_oauth, "oublier",
-                        lambda row: pose.update(connected_at="2026-01-02"))
-    monkeypatch.setattr(api_oauth, "_lire", lambda row: {"meta": dict(pose)})
-    appels: list = []
-
-    def fn(c):
-        appels.append(c)
-        raise api_mcp.McpRefused("mcp_unauthorized", "401")
-
-    with pytest.raises(api_mcp.McpRefused) as e:
-        api_mcp._une_fois({**CARD, "auth_mode": "oauth2_user"},
-                          ("member", "1:u", "appli"), fn)
-    assert e.value.code == "api_oauth_renewal_refused" and len(appels) == 1
 
 
 def test_un_outil_est_requis():

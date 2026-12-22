@@ -176,8 +176,7 @@ def test_materialize_project_file_ignores_curl_default_ct(monkeypatch):
     seen = {}
     import oto_mcp.db as db
     import oto_mcp.media_store as ms
-    def fake_upload(prefix, owner, data, ctype, filename, *, max_bytes=None, servi=None,
-                    propre_au_depot=False):
+    def fake_upload(prefix, owner, data, ctype, filename, *, max_bytes=None, servi=None):
         seen["ctype"] = ctype
         return f"project-files/{owner}/deadbeef/{filename}"
     monkeypatch.setattr(ms, "upload_object", fake_upload)

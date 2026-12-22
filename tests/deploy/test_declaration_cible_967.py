@@ -156,19 +156,6 @@ def test_un_choix_d_interpreteur_mal_forme_refuse(doc, python):
         decl.valider(doc)
 
 
-def test_la_cle_de_key_manager_est_celle_du_role(doc):
-    for role in ("prod", "preprod"):
-        assert decl.variables(doc, role)["CLE_KMS"] == ""
-        doc["roles"][role]["secrets_optionnels"].append("OTO_MCP_TROUSSEAU")
-        assert decl.variables(doc, role)["CLE_KMS"] == f"/etc/exemple/{role}/scw-kms.key"
-
-
-def test_le_fichier_de_key_manager_ne_se_declare_pas(doc):
-    doc["roles"]["prod"]["env"]["OTO_MCP_KMS_FICHIER"] = "/ailleurs/scw-kms.key"
-    with pytest.raises(decl.Refus, match="prod.env.OTO_MCP_KMS_FICHIER : dérivée du rôle"):
-        decl.valider(doc)
-
-
 def test_un_role_non_declare_refuse(doc):
     del doc["roles"]["preprod"]
     with pytest.raises(decl.Refus, match="ne déclare pas ce rôle"):

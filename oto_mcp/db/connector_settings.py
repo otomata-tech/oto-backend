@@ -48,8 +48,8 @@ PLATFORM_SCOPE_ID = "platform"
 # ── Aucun secret dans cette table ─────────────────────────────────────────────────
 # `value` est un TEXT en clair. Un secret (le `client_secret` d'une application OAuth de
 # l'instance, un secret de signature…) se range au coffre, chiffré par la clé maître :
-# `credentials_store.set_app_secret`, et la route d'administration y range d'elle-même les
-# clés de cette forme (`capabilities/platform_connectors`). Ici, la garde : une clé dont le NOM a
+# `credentials_store.set_app_secret`, et la console admin y route d'elle-même les clés de
+# cette forme (`capabilities/platform_connectors`). Ici, la garde : une clé dont le NOM a
 # la forme d'un secret est refusée, sur une liste FERMÉE de motifs — l'écrivain unique
 # de la table ne la pose pas, quel que soit l'appelant. Figé par
 # `tests/test_connector_settings_sans_secret.py`.
@@ -84,7 +84,7 @@ def refuser_un_secret(connector: str, key: str) -> None:
         raise ReglageSecretRefuse(
             f"connector_settings refuse la clé {connector}.{key} : son nom a la forme "
             f"d'un secret, qui se range au coffre (credentials_store.set_app_secret, ou "
-            f"POST /api/admin/connectors/settings, qui l'y route).")
+            f"oto_admin_connector_setting op=set, qui l'y route).")
 
 
 @lecture_d_appel

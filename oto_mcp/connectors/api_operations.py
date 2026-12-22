@@ -90,7 +90,7 @@ def _write(owner_type: str, owner_id: str, account: str, patch: dict) -> None:
 
 def save(owner_type: str, owner_id: str, account: str, ops: Any) -> list[dict]:
     """Validate (`custom_ops.OperationsInvalid` on refusal), then REPLACE the list."""
-    clean = custom_ops.validate_operations(ops, saved=load(owner_type, owner_id, account))
+    clean = custom_ops.validate_operations(ops)
     _write(owner_type, owner_id, account, {CONFIG_KEY: clean})
     return clean
 
@@ -115,8 +115,7 @@ def save_definition(owner_type: str, owner_id: str, account: str, definition: An
                     auth_header: Optional[str] = None) -> dict:
     """Validate the keys given (`custom_ops.OperationsInvalid`), write them — the
     keys NOT given stay as they are — and return the whole definition."""
-    patch = custom_ops_definition.validate_definition(
-        definition, auth_header=auth_header, saved=load(owner_type, owner_id, account))
+    patch = custom_ops_definition.validate_definition(definition, auth_header=auth_header)
     if patch:
         _write(owner_type, owner_id, account, patch)
     return load_definition(owner_type, owner_id, account)
@@ -249,8 +248,7 @@ def with_constant_headers(client, headers: Optional[dict]):
     parameter in oto-core, then drop this). Until then the headers go on the
     client's session when it is first prepared — AFTER the auth configured it, and
     a definition can never name an authenticating header (`custom_ops_definition`),
-    so the auth always wins. A saved `X-Oto-Sub` never reaches the wire: the session
-    drops it (`api_appelant`). Coupled to one private hook, `_ready`, wrapped rather
+    so the auth always wins. Coupled to one private hook, `_ready`, wrapped rather
     than replaced."""
     if not headers:
         return client

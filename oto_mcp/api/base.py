@@ -33,14 +33,13 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from .. import config, db
-from ..auth import lecture_d_org, platform_worker, service_identity, token_scopes
+from ..auth import platform_worker, service_identity, token_scopes
 from ..datastore.errors import (CODE_TABLEAU_PAR_NOM, est_un_nom_de_tableau,
                                refus_tableau_par_nom)
 from .. import verrou_org
 from ..tenant_migration import alias_drain_armed
 from .. import garde_identite
 from .. import garde_admin
-from .. import inscriptions
 
 # Signature de `_authenticate`, telle que la consomment les modules de routes.
 AuthFn = Callable[..., Awaitable["tuple[str | None, JSONResponse | None]"]]
@@ -78,7 +77,7 @@ def _cors_headers(origin: str | None) -> dict[str, str]:
             "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Credentials": "true",
             "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-            "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Oto-Org, X-Oto-Group, X-Oto-View-As, X-Oto-View-As-Write, X-Oto-Run, X-Oto-Invitation",
+            "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Oto-Org, X-Oto-Group, X-Oto-View-As, X-Oto-View-As-Write, X-Oto-Run",
             # Sans cette ligne, `X-Oto-Version` (oto#33) part sur le fil mais reste
             # ILLISIBLE au dashboard : un navigateur ne donne à `fetch` que les
             # en-têtes de réponse explicitement exposés. Un en-tête qu'aucun de nos
@@ -305,8 +304,7 @@ async def _authenticate(
 
     auth = request.headers.get("authorization", "")
     token: str | None = None
-    en_tete = auth.lower().startswith("bearer ")
-    if en_tete:
+    if auth.lower().startswith("bearer "):
         token = auth[7:].strip()
     elif allow_query_token:
         # Fallback pour SSE via EventSource (qui n'autorise pas les headers).
@@ -352,13 +350,7 @@ async def _authenticate(
             "La gestion des jetons demande une session interactive (JWT) ou un jeton "
             "émetteur (portée `issue`) — un autre jeton API ne peut ni lister, ni "
             "créer, ni révoquer de jeton.")
-        # La lecture d'org admise sur cette route (`lecture_d_org.LECTURES`), déposée par
-        # l'adaptateur des capacités ; None partout ailleurs.
-        lecture = request.scope.get(lecture_d_org.CLE)
-        # Une route de session refuse tout autre jeton AVANT de le chercher en base.
-        lecture_possible = (lecture is not None
-                            and token.startswith(db.PREFIXE_LECTURE_D_ORG))
-        if not allow_api_token and not allow_issuer_token and not lecture_possible:
+        if not allow_api_token and not allow_issuer_token:
             token_scopes.set_current(None)
             return None, _json_error(request, 403, "api_token_forbidden", interdit)
         # DB HORS de la loop (threadpool) : un blip DB ne doit jamais geler le
@@ -370,14 +362,7 @@ async def _authenticate(
         # Portée du jeton (`token_scopes`) : posée à CHAQUE requête (None comprise),
         # puis gate deny-by-default. Un jeton non porté (`scopes` NULL) est inchangé.
         scopes = row.get("scopes")
-        lit_une_org = token_scopes.org_lue(scopes) is not None
-        if lit_une_org:
-            # Chacune de ses requêtes s'écrit au journal, refus compris, avec son `op`.
-            request.scope[lecture_d_org.CLE_JETON] = True
-            _publier_principal(request, row["sub"], token_id=row.get("token_id"),
-                               token_kind=row.get("token_kind"))
-        if (not allow_api_token and not (scopes or {}).get(token_scopes.ISSUE)
-                and not lit_une_org):
+        if not allow_api_token and not (scopes or {}).get(token_scopes.ISSUE):
             token_scopes.set_current(None)
             return None, _json_error(request, 403, "api_token_forbidden", interdit)
         token_scopes.set_current(scopes, row.get("token_id"))
@@ -400,16 +385,6 @@ async def _authenticate(
             token_scopes.set_current(None)
             return None, _json_error(request, 400, CODE_TABLEAU_PAR_NOM,
                                      refus_tableau_par_nom(adresse))
-        if lit_une_org and not en_tete:
-            token_scopes.set_current(None)
-            return None, _refus_lecture_d_org(request, lecture_d_org.Ecart(
-                lecture_d_org.EN_TETE, "Ce jeton se présente dans l'en-tête "
-                "Authorization, jamais dans l'adresse."))
-        if lit_une_org and not token_scopes.authorize(scopes, request.method, chemin):
-            token_scopes.set_current(None)
-            return None, _refus_lecture_d_org(request, lecture_d_org.Ecart(
-                lecture_d_org.ROUTE,
-                "Cette route n'est pas ouverte à un jeton de lecture d'organisation."))
         if not token_scopes.authorize(scopes, request.method, chemin):
             granted = []
             if token_scopes.namespaces(scopes):
@@ -468,23 +443,15 @@ async def _authenticate(
                 request, 403, CODE_DELEGATION_REST,
                 "A hosted agent's token does not call the REST API: a hosted agent works "
                 "through MCP, where its tool list is enforced.")
-        if lit_une_org and (ecart := await run_in_threadpool(
-                lecture_d_org.ecart_a_l_entree, row, request.headers, request.path_params,
-                lecture, dans_la_route=apply_view_as)) is not None:
-            token_scopes.set_current(None)
-            return None, _refus_lecture_d_org(request, ecart)
         verrou_org.poser(verrou := verrou_org.depuis_ligne(row))
         porteur = garde_admin.Porteur(
             garde_admin.DELEGATION if row.get("token_kind") == "delegation"
             else garde_admin.JETON, row["sub"])
         garde_admin.poser(porteur)
-        if not lit_une_org:
-            # Une lecture d'org se juge en entier à chaque authentification : le
-            # middleware l'a faite avant le routage, sans connaître la route.
-            _memoriser_porteur(request, cle, row["sub"], scopes=scopes,
-                               token_id=row.get("token_id"),
-                               token_kind=row.get("token_kind"), verrou=verrou,
-                               porteur=porteur)
+        _memoriser_porteur(request, cle, row["sub"], scopes=scopes,
+                           token_id=row.get("token_id"),
+                           token_kind=row.get("token_kind"), verrou=verrou,
+                           porteur=porteur)
         servi = _maybe_view_as(row["sub"], apply_view_as)
         # Le verrou ne vise que le porteur : « voir en tant que » un autre compte
         # l'éteindrait. Sous un jeton verrouillé, la consultation est refusée.
@@ -566,31 +533,26 @@ async def _authenticate(
                 sub, email=access_token.claims.get("email"),
                 name=access_token.claims.get("name"),
                 locale=_locale_from_accept_language(request.headers.get("accept-language")),
-                email_verified=email_verifie is True,
-                mention_absente=access_token.claims.get("email_verified") is None, par_jeton=True,
-                invitation=request.headers.get(inscriptions.EN_TETE)))
-    except (db.CompteEnPause, db.TenantDesactive, inscriptions.InscriptionsFermees) as refus:
+                email_verified=email_verifie is True))
+    except (db.CompteEnPause, db.TenantDesactive) as refus:
         # L'ANCIEN identifiant d'un compte mis en pause. Il n'a pas de ligne à lui
         # (la fusion l'a supprimée), donc la garde ci-dessus ne l'a pas vu : c'est
         # `upsert_user` qui reconnaît, au moment de le RECRÉER, que son alias mène à
         # un compte neutralisé. Sans ce refus, le porteur repartirait avec un compte
         # neuf et un espace personnel neuf — la résurrection déjà vécue. Même levée pour
         # la NAISSANCE d'un compte d'un tenant désactivé (#1165) — la garde ci-dessus la
-        # précède déjà sur ce chemin ; celle-ci tient si un appelant l'omet. Et pour un compte
-        # sans invitation quand les inscriptions sont fermées (`inscriptions`).
+        # précède déjà sur ce chemin ; celle-ci tient si un appelant l'omet.
         return None, _json_error(request, 403, refus.code, str(refus))
     _EMAIL_VERIFIE.set((sub, email_verifie))
     # Les facteurs se lisent sous l'identité Logto VÉRIFIÉE (le `sub` du jeton, avant le
     # drain d'alias) : un ancien identifiant redirigé n'a plus de ligne sous le canonique.
+    porteur = garde_admin.Porteur(garde_admin.SESSION, sub,
+                                  sub_logto=access_token.claims.get("sub"))
+    garde_admin.poser(porteur)
     # L'application CLIENTE de la session, lue sur les claims VÉRIFIÉES seulement (jamais
     # un attribut posé par le vérificateur) : `azp`, à défaut `client_id`.
     client_id = (access_token.claims.get("azp") or access_token.claims.get("client_id")
                  or None)
-    porteur = garde_admin.Porteur(garde_admin.SESSION, sub,
-                                  sub_logto=access_token.claims.get("sub"),
-                                  client_id=client_id,
-                                  emetteur=access_token.claims.get("iss"))
-    garde_admin.poser(porteur)
     _memoriser_porteur(request, cle, sub, email_verified=email_verifie, porteur=porteur,
                        client_id=client_id)
     servi = _maybe_view_as(sub, apply_view_as)
@@ -618,12 +580,6 @@ def _json_error(request: Request, status: int, code: str,
         status_code=status,
         headers=_cors_headers(request.headers.get("origin")),
     )
-
-
-def _refus_lecture_d_org(request: Request, ecart: lecture_d_org.Ecart) -> JSONResponse:
-    """Le refus d'un jeton de lecture d'org : un code, et sa raison dans `details`."""
-    return _json_error(request, 403, lecture_d_org.CODE, ecart.detail,
-                       {"reason": ecart.raison})
 
 
 def _json(request: Request, payload: dict, status: int = 200,

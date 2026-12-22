@@ -313,8 +313,7 @@ ops d'envoi disparaissent avec les anciens noms, sans attendre le 10/12/2026.
 |---|---|
 | `{canal}_chat(op=list/read)` | `{canal}(op=list/read)` |
 | `{canal}_chat(op=send)`, `{canal}_send` | `{canal}_act(op="send")`, mêmes arguments |
-| `linkedin_unipile_chat(op=list/read/attendees)` | `linkedin_unipile(op=…)` |
-| `linkedin_unipile_chat(op=contacts)` | rien : LinkedIn n'a pas de carnet de contacts (Unipile répond 501) ; `linkedin_unipile(op="contacts")` refuse en nommant les relations, les participants et la recherche (`outils_retires.OPS_RETIREES`) |
+| `linkedin_unipile_chat(op=list/read/attendees/contacts)` | `linkedin_unipile(op=…)` |
 | `linkedin_unipile_chat(op=send/update/react)`, `linkedin_unipile_send(op=…)` | `linkedin_unipile_act(op=…)` |
 
 `{canal}` ∈ whatsapp, telegram, instagram. Les anciens noms refusent en nommant l'appel à
@@ -508,12 +507,6 @@ du lien — seul candidat, personne d'autre n'attendait. L'`account_id`, lui, n'
 le navigateur qui a parcouru l'assistant. Sans lui ni ligne morte : `reason: proof_required`,
 rien n'est écrit, le pending reste. Le front relit l'`account_id` au retour
 (`?unipile=connected&account_id=…`) et lie de lui-même ; un agent doit le faire repasser.
-
-Une sonde qui ne peut pas répondre (429 : `users/me` est décompté du quota journalier du
-compte ; panne amont) n'est pas une session morte : tant qu'un candidat du canal est dans ce
-cas, rien n'y est lié et `reason: provider_unreachable` dit de réessayer — jamais
-`candidates_dead`, qui ferait refaire le parcours pour rien. Le pending reste ; les autres
-canaux se lient normalement.
 
 Plusieurs vivants sans indice rendent `reason: ambiguous_candidates`, n'écrit rien, journalise les candidats et **laisse le
 pending** : l'appel suivant porteur de l'`account_id` liera. Deux connexions simultanées
@@ -735,12 +728,6 @@ exige une ligne du réclamant, ou une création postérieure à une demande enco
   `unipile_seats.liberer`, le geste de `release`. Chaque suppression est journalisée.
 - ⚠️ **Fermé par défaut** : sans `OTO_UNIPILE_ORPHELINS=1`, le passage journalise ce qu'il
   supprimerait et ne supprime rien.
-- ⚠️ **Clé partagée : rien n'est supprimé.** Une clé plateforme qui sert aussi un autre
-  produit liste SES comptes, et aucune ligne ne les nomme ici : ils ont l'air orphelins
-  alors qu'ils sont en service là-bas. La suppression exige donc aussi
-  `OTO_UNIPILE_CLE_EXCLUSIVE=1`, qui déclare que la clé ne sert que cette instance ; à ne
-  poser qu'une fois les clés séparées. Même raison à la console : `release` refuse un
-  `orphan` (409 `seat_unclaimed`) sans `confirm_unclaimed=true`.
 - ⚠️ **Borne de mise en service** : `OTO_UNIPILE_ORPHELINS_DEPUIS` (ISO 8601, UTC si sans
   fuseau). Un compte créé avant elle n'est jamais touché : les sièges plus anciens restent
   à la console. Sans défaut : absente ou illisible, le travail lève dès qu'une clé

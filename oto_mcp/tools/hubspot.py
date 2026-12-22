@@ -72,7 +72,6 @@ from fastmcp import FastMCP
 from ..mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import interrupted_write
 from ..connectors import verify as connector_verify
 from . import hubspot_associate, hubspot_merge
 from ..auth import hubspot as hubspot_auth
@@ -87,9 +86,6 @@ from .hubspot_scopes import (measure_scopes, missing_scopes_refusal, report_from
 #: None (oto-core contract). Written once, here: it is the only description
 #: of the client's shape in this repo, and the refusal below rests on it.
 _CLES_ENVELOPPE = ("results", "missing_ids")
-
-#: The ops that send `object_id` as it is given (`merge` judges its own).
-_RECORD_OPS = ("get", "update", "delete", "associations", "add_note")
 
 
 def _batch_read_envelope(lecture) -> tuple:
@@ -448,8 +444,7 @@ def register(mcp: FastMCP) -> None:
         - **"get"** : Fetch one CRM object by id. Requires `object_id`.
         - **"create"** : Create a CRM object. Requires `properties` (dict).
         - **"update"** : Update (PATCH) a CRM object's properties. Requires
-          `object_id` + `properties` (dict). With `associations`, an answer that
-          says `stopped` lists in `not_attempted` the targets left to link.
+          `object_id` + `properties` (dict).
         - **"delete"** : Archive a CRM object (moves it to HubSpot's recycle bin).
           Requires `object_id`.
         - **"associations"** : List objects of `to_object_type` associated with an
@@ -468,9 +463,7 @@ def register(mcp: FastMCP) -> None:
           associations move to it. At most 10 merge_ids per call. Each loser gets
           its own `status` — merged | already_merged (its id already resolves to
           another record, `resolves_to`; nothing done) | not_found | error
-          (`http_status` + `message`) — and HubSpot refusing one never stops the
-          others. A connection lost midway does (`stopped`): the loser in flight is
-          `unconfirmed` (op="get" it before retrying), the ones left `not_attempted`.
+          (`http_status` + `message`) — and one failure never stops the others.
           HubSpot can give the survivor a NEW id: read `survivor_id` in the
           answer, not the id you passed (`survivor_id_changed`).
 
@@ -533,22 +526,6 @@ def register(mcp: FastMCP) -> None:
             dry_run: op="merge" ONLY — read and report, write nothing. Do it
                 first.
         """
-        # Judged before the key is resolved: a merge is irreversible, and the v4
-        # association paths are built here.
-        if op in _RECORD_OPS and object_id is not None:
-            object_id = hubspot_associate.record_id("object_id", object_id)
-        fusion = (hubspot_merge.validate(object_type, object_id, merge_ids)
-                  if op == "merge" else None)
-        targets = None
-        if op == "update" and associations is not None:
-            try:
-                targets = hubspot_associate.parse(associations)
-            except ValueError as e:
-                raise _bad(str(e)) from None
-            hubspot_associate.judge(
-                _need(object_type, "object_type", op),
-                _need(to_object_type, "to_object_type", op), [i for i, _ in targets])
-            _need(object_id, "object_id", op)
         c = _client()
         ordre = _sorts(sorts, op)
         # Read on another op they would be dropped without a word — and a
@@ -595,16 +572,20 @@ def register(mcp: FastMCP) -> None:
             if op == "update":
                 otype = _need(object_type, "object_type", op)
                 oid = _need(object_id, "object_id", op)
-                if targets is None:
+                if associations is None:
                     return c.update_object(otype, oid,
                                            _payload(properties, "properties", op))
                 # The v3 PATCH ignores `associations` and still answers 200: they go
                 # to the v4 association endpoint instead (hubspot_associate).
+                try:
+                    targets = hubspot_associate.parse(associations)
+                except ValueError as e:
+                    raise _bad(str(e)) from None
+                to_type = _need(to_object_type, "to_object_type", op)
                 result = (c.update_object(otype, oid,
                                           _payload(properties, "properties", op))
                           if properties is not None else {"id": oid})
-                links = hubspot_associate.associate(c, otype, oid, to_object_type, targets,
-                                                    written=properties is not None)
+                links = hubspot_associate.associate(c, otype, oid, to_type, targets)
                 if properties is None and not links["applied"]:
                     raise _bad("no association was created, nothing changed: "
                                + "; ".join(f"{f['to_id']}: {f['error']}"
@@ -629,7 +610,8 @@ def register(mcp: FastMCP) -> None:
                     _need(object_id, "object_id", op))
 
             if op == "merge":
-                return hubspot_merge.merge(c, *fusion, dry_run=dry_run)
+                return hubspot_merge.merge(c, object_type, object_id, merge_ids,
+                                           dry_run=dry_run)
 
             raise _bad("op must be 'search', 'list', 'get', 'create', 'update', "
                        "'delete', 'associations', 'add_note' or 'merge'")
@@ -777,8 +759,7 @@ def register(mcp: FastMCP) -> None:
         - **"create"** : create a list. Requires `name` + `object_type`. For a
           DYNAMIC/SNAPSHOT list, pass `filter_branch`.
         - **"update"** : rename (`name`) and/or replace the criteria
-          (`filter_branch`). Requires `list_id`. Renamed but criteria refused:
-          `failed` says so.
+          (`filter_branch`). Requires `list_id`.
         - **"delete"** : delete a list — restorable for 90 days. Requires
           `list_id`. Supports `dry_run`.
         - **"restore"** : restore a deleted list (within those 90 days).
@@ -922,16 +903,7 @@ def register(mcp: FastMCP) -> None:
                 if name is not None:
                     out["renamed"] = c.update_list_name(lid, name)
                 if filter_branch is not None:
-                    try:
-                        out["filters"] = c.update_list_filters(lid, filter_branch)
-                    except Exception as e:  # noqa: BLE001 — named in the answer
-                        if not out:
-                            raise
-                        # The new name is written: the answer says so, and that the
-                        # criteria are not.
-                        lu = interrupted_write.read(e)
-                        out["failed"] = [lu.failure(part="filters")]
-                        out.update(lu.receipt())
+                    out["filters"] = c.update_list_filters(lid, filter_branch)
                 return out
 
             if op == "delete":

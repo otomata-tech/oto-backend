@@ -35,9 +35,9 @@ class _Reg:
 # Un échantillon par cas de bord, calqué sur le réel.
 _FICHES = {
     # SASU : le cas nominal — une personne physique, une qualité déclarée.
-    "000001040": {
-        "siren": "000001040", "nom_complet": "SOCIETE UNIPERSONNELLE EXEMPLE", "nature_juridique": "5710",
-        "dirigeants": [{"nom": "EXEMPLE", "prenoms": "JANE", "qualite": "Président de SAS",
+    "106974637": {
+        "siren": "106974637", "nom_complet": "OTOMATA", "nature_juridique": "5710",
+        "dirigeants": [{"nom": "LAPORTE", "prenoms": "ALEXIS", "qualite": "Président de SAS",
                         "type_dirigeant": "personne physique"}],
     },
     # Société immatriculée SANS dirigeant au registre : la vide qui EST un signal.
@@ -45,26 +45,26 @@ _FICHES = {
         "siren": "500000005", "nom_complet": "SOCIETE SANS DIRIGEANT",
         "nature_juridique": "5499", "dirigeants": [],
     },
-    # Association : la vide qui NE dit RIEN (mesuré sur ASSOCIATION EXEMPLE DU SOUVENIR).
-    "000002030": {
-        "siren": "000002030", "nom_complet": "ASSOCIATION EXEMPLE DU SOUVENIR",
+    # Association : la vide qui NE dit RIEN (mesuré sur LE SOUVENIR FRANCAIS).
+    "775676182": {
+        "siren": "775676182", "nom_complet": "LE SOUVENIR FRANCAIS",
         "nature_juridique": "9220", "dirigeants": [],
     },
-    # Commune : hors registre aussi (mesuré sur COMMUNE D'EXEMPLEVILLE).
+    # Commune : hors registre aussi (mesuré sur COMMUNE DE MARSEILLE).
     "211300553": {
-        "siren": "211300553", "nom_complet": "COMMUNE D'EXEMPLEVILLE",
+        "siren": "211300553", "nom_complet": "COMMUNE DE MARSEILLE",
         "nature_juridique": "7210", "dirigeants": [],
     },
     # Entrepreneur individuel : la personne EST là, sa qualité est nulle.
-    "000001529": {
-        "siren": "000001529", "nom_complet": "CLAUDE EXEMPLE", "nature_juridique": "1000",
-        "dirigeants": [{"nom": "EXEMPLE", "prenoms": "CLAUDE", "qualite": None,
+    "478464803": {
+        "siren": "478464803", "nom_complet": "LAURENT DAURE", "nature_juridique": "1000",
+        "dirigeants": [{"nom": "DAURE", "prenoms": "LAURENT", "qualite": None,
                         "type_dirigeant": "personne physique"}],
     },
     # Société dont le SEUL dirigeant est une société : aucune personne NOMMÉE.
-    "000001438": {
-        "siren": "000001438", "nom_complet": "HOLDING EXEMPLE", "nature_juridique": "5710",
-        "dirigeants": [{"denomination": "GROUPE EXEMPLE", "siren": "000001552",
+    "420751455": {
+        "siren": "420751455", "nom_complet": "HOLDEE", "nature_juridique": "5710",
+        "dirigeants": [{"denomination": "GROUPE OLYMPE", "siren": "479274789",
                         "qualite": "Autre", "type_dirigeant": "personne morale"}],
     },
     # Famille 4 (droit public à activité commerciale) : mixte, donc indéterminée.
@@ -129,7 +129,7 @@ def test_siren_inconnu_se_nomme_au_lieu_de_rendre_une_liste_vide(fr_directors):
 
 
 def test_le_lot_nomme_ses_introuvables_deux_fois(fr_directors):
-    out = fr_directors(sirens=["000001040", "000000000", "000002030"])
+    out = fr_directors(sirens=["106974637", "000000000", "775676182"])
     # `count` = les fiches OBTENUES, pas les lignes rendues (otomata-tech/oto#44) :
     # un introuvable n'est pas une fiche. Les trois lignes sont bien là.
     assert out["count"] == 2
@@ -141,7 +141,7 @@ def test_le_lot_nomme_ses_introuvables_deux_fois(fr_directors):
 # --- Le silence n°2 : la forme juridique qui ne déclare personne -------------
 
 def test_association_et_societe_sans_dirigeant_ne_se_lisent_plus_pareil(fr_directors):
-    asso = fr_directors(siren="000002030")
+    asso = fr_directors(siren="775676182")
     societe = fr_directors(siren="500000005")
     assert asso["dirigeants"] == societe["dirigeants"] == []
     # C'est TOUT l'objet du lot : même liste vide, deux verdicts opposés.
@@ -164,14 +164,14 @@ def test_une_famille_mixte_reste_indeterminee(fr_directors):
 
 
 def test_la_forme_est_nommee_en_clair(fr_directors):
-    assert fr_directors(siren="000002030")["forme"] == "Groupement de droit privé"
-    assert fr_directors(siren="000001040")["forme"] == "Société commerciale"
+    assert fr_directors(siren="775676182")["forme"] == "Groupement de droit privé"
+    assert fr_directors(siren="106974637")["forme"] == "Société commerciale"
 
 
 # --- Le silence n°3 : la qualité vide de l'entrepreneur individuel -----------
 
 def test_l_entrepreneur_individuel_recoit_une_qualite_dite_deduite(fr_directors):
-    d = fr_directors(siren="000001529")["dirigeants"][0]
+    d = fr_directors(siren="478464803")["dirigeants"][0]
     assert d["qualite"] == fr_registre.QUALITE_EI
     # Posée par nous, pas par le registre : la réponse le DIT.
     assert "déduite" in d["qualite_deduite"]
@@ -186,7 +186,7 @@ def test_une_qualite_nulle_hors_famille_1_reste_nulle(fr_directors):
 # --- « Aucune personne physique nommée » : la question du terrain ------------
 
 def test_un_dirigeant_personne_morale_ne_compte_pas_comme_personne_nommee(fr_directors):
-    out = fr_directors(siren="000001438")
+    out = fr_directors(siren="420751455")
     assert out["dirigeants"] != []
     assert out["personnes_physiques"] == 0
     # Et il n'y a pas de `note` : la liste n'est pas vide, elle ne nomme personne.
@@ -194,11 +194,11 @@ def test_un_dirigeant_personne_morale_ne_compte_pas_comme_personne_nommee(fr_dir
 
 
 def test_la_synthese_partitionne_le_lot(fr_directors):
-    sirens = ["000001040", "500000005", "000002030", "000001529",
-              "000001438", "400000004", "000000000", "999999999"]
+    sirens = ["106974637", "500000005", "775676182", "478464803",
+              "420751455", "400000004", "000000000", "999999999"]
     out = fr_directors(sirens=sirens)
     assert out["synthese"] == {
-        "avec_personne_physique": 2,            # 000001040 (SASU) + 000001529 (EI)
+        "avec_personne_physique": 2,            # 106974637 (SASU) + 478464803 (EI)
         "dirigeant_personne_morale_seulement": 1,
         "aucun_dirigeant_declare": 1,           # la société immatriculée, vide
         "forme_sans_dirigeant_au_registre": 1,  # l'association
@@ -216,7 +216,7 @@ def test_la_synthese_partitionne_le_lot(fr_directors):
 
 def test_toutes_les_categories_sont_rendues_meme_a_zero(fr_directors):
     # Une clé absente se lit « pas mesuré » ; un 0 se lit « mesuré, aucun ».
-    out = fr_directors(sirens=["000001040"])
+    out = fr_directors(sirens=["106974637"])
     assert out["synthese"]["not_found"] == 0
     assert out["synthese"]["forme_sans_dirigeant_au_registre"] == 0
 
@@ -224,13 +224,13 @@ def test_toutes_les_categories_sont_rendues_meme_a_zero(fr_directors):
 # --- Le lot : ordre, dégradation par SIREN, bornes d'entrée -----------------
 
 def test_l_ordre_d_entree_est_conserve(fr_directors):
-    ordre = ["000002030", "000001040", "000001529"]
+    ordre = ["775676182", "106974637", "478464803"]
     out = fr_directors(sirens=ordre)
     assert [e["siren"] for e in out["entreprises"]] == ordre
 
 
 def test_un_siren_en_echec_ne_fait_pas_tomber_le_lot_ni_disparaitre_de_la_reponse(fr_directors):
-    out = fr_directors(sirens=["000001040", "999999999"])
+    out = fr_directors(sirens=["106974637", "999999999"])
     # LE point d'oto#44 : `count` valait 2 alors qu'une seule fiche avait été
     # obtenue. Un agent qui lit `count` et `not_found` concluait « 2 fiches, aucune
     # introuvable » — l'entreprise en échec passait pour « sans dirigeant » ou

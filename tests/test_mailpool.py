@@ -76,7 +76,7 @@ def _reason(err):
 SECRET = re.compile(r"pass|secret|auth_?code|api_?key|token", re.I)
 
 OWNER = {"id": 9, "company": "Example Co", "email": "owner@example.com",
-         "firstName": "Ann", "phone": "+33199000000", "country": "FR",
+         "firstName": "Ann", "phone": "+33100000000", "country": "FR",
          "streetAddress1": "1 Example Street"}
 MAILBOX = {
     "id": 5301, "email": "anna@example-outreach.test", "firstName": "Anna",

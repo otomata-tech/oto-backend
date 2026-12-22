@@ -61,16 +61,12 @@ fi
 bash "$ICI/amorcer.sh" "$DECLARATION" "$ROLE" || { echo "déploiement : amorce en échec, rien n'a basculé" >&2; exit 1; }
 
 # --- les commandes du lanceur d'un arbre, hors service : mêmes fichiers d'environnement et
-# --- même clé d'API que l'unité du rôle, sans le fichier de port (rien n'est servi). Un rôle
-# --- qui déclare un trousseau (CLE_KMS non vide) reçoit aussi la clé d'API de Key Manager :
-# --- `maintenance copies-du-coffre`, joué avant une migration, ouvre le coffre. Le chemin
-# --- seul passe en argument ; systemd lit le fichier.
+# --- même clé d'API que l'unité du rôle, sans le fichier de port (rien n'est servi).
 lanceur_de() {
   local arbre=$1
   echo "systemd-run --pipe --wait --quiet --collect -p WorkingDirectory=$arbre" \
        "-p EnvironmentFile=$ETC_ROLE/app.env -p EnvironmentFile=$ETC_ROLE/lanceur.env" \
-       "-p LoadCredential=scw:$CLE_SCW${CLE_KMS:+ -p LoadCredential=scw-kms:$CLE_KMS}" \
-       "$arbre/.venv/bin/python $arbre/deploy/lanceur_secrets.py"
+       "-p LoadCredential=scw:$CLE_SCW $arbre/.venv/bin/python $arbre/deploy/lanceur_secrets.py"
 }
 
 # --- la garde des migrations (#1163, #1195), appelée par la bibliothèque bleu/vert dans
@@ -278,20 +274,6 @@ fi
 if [ "$ACTION" = deployer ] && ! bash "$ICI/amorcer.sh" "$DECLARATION" "$ROLE" runner-verifier; then
   echo "déploiement : REFUS — le runner du rôle ne se rend pas (motif ci-dessus) : rien n'a basculé, ${ROLE} reste servi par $(bg_active)" >&2
   exit 1
-fi
-# --- un rôle qui déclare un trousseau (CLE_KMS non vide) : l'unité à démarrer et celle de la
-# --- maintenance doivent recevoir la clé d'API de Key Manager DE CE RÔLE. Leur complément se
-# --- pose à la main (docs/instance-cible.md § 3 bis) ; oublié, la base serait migrée puis la
-# --- couleur neuve refuserait de démarrer. Un trousseau déclaré hors de la déclaration
-# --- échapperait à ce contrôle : refusé aussi.
-if [ "$ACTION" = deployer ]; then
-  for unite in "${BG_UNIT}@${CIBLE}.service" "${UNITE}-maintenance.service"; do
-    if bg_trousseau_declare_ailleurs "$unite" "$ETC_ROLE/lanceur.env" \
-       || { [ -n "$CLE_KMS" ] && ! bg_acces_key_manager "$unite" "$CLE_KMS"; }; then
-      echo "déploiement : REFUS — ${ROLE} ne pourrait pas ouvrir son coffre (motif ci-dessus) : aucune migration jouée, rien n'a basculé, ${ROLE} reste servi par $(bg_active)" >&2
-      exit 1
-    fi
-  done
 fi
 
 case "$ACTION" in

@@ -349,11 +349,6 @@ _REGLAGES: tuple[Variable, ...] = (
              "moins cette réserve (toutes orgs confondues), et au moins une. 0 = une personne peut prendre tout le "
              "processus. Pas un entier ≥ 0 : refus de démarrer.",
              ("oto_mcp/functions/places.py:146",)),
-    Variable("OTO_SIGNUPS_INVITE_ONLY", Classe.REGLAGE, "0",
-             "`1` : un compte ne naît qu'en acceptant une invitation en attente (adresse vérifiée, "
-             "ou lien reçu). Les comptes existants et ceux d'un annuaire tiers ne sont pas "
-             "concernés. Autre valeur que `0` ou `1` : refus de démarrer.",
-             ("oto_mcp/inscriptions.py:44",)),
     Variable("OTO_FUNCTIONS_ATTENTE_MAX_S", Classe.REGLAGE, "0",
              "Secondes qu'une demande d'exécution du bac à sable attend une place avant le "
              "refus 429 `sandbox_busy` (`functions/places.py`) ; la place libérée va au compte "
@@ -451,13 +446,6 @@ _REGLAGES: tuple[Variable, ...] = (
              "Absente, vide ou un non = l'hôte ne le gère pas. Toute autre valeur lève "
              "au démarrage.",
              ("oto_mcp/capabilities/apps.py:505",)),
-    Variable("OTO_APPS_LOT_SANS_FUSION", Classe.REGLAGE, "",
-             "Coupe la réunion des comptes d'un lot de lectures d'app (`docs/apps.md` "
-             "« Un lot de lectures ») : `1`, `true`, `yes`, `on` = chaque compte relit son "
-             "tableau, comme avant. Absente, vide ou un non = des comptes du même tableau "
-             "sous les mêmes filtres partagent une requête ; les réponses sont les "
-             "mêmes. Toute autre valeur lève au démarrage.",
-             ("oto_mcp/capabilities/apps_fusion.py:49",)),
     Variable("OTO_APPS_STANDARD_SECURITE_EXIGE", Classe.REGLAGE, "",
              "Le standard de sécurité des apps REFUSE sur CETTE instance (`docs/apps.md` "
              "§ App security standard) : une app exposée (partage Utiliser, prêt act_as, "
@@ -468,21 +456,6 @@ _REGLAGES: tuple[Variable, ...] = (
              "avertissements, rien n'est refusé. Toute autre valeur lève au démarrage. "
              "Aucun réglage par org.",
              ("oto_mcp/capabilities/apps.py:678",)),
-    Variable("OTO_APPS_RECIPES", Classe.REGLAGE, "",
-             "Les organisations dont les apps lancent des recettes (`start_recipe`, "
-             "`docs/apps.md` § Lancer une recette) : `all` = toute l'instance ; des numéros "
-             "d'organisations séparés par des virgules (`42,57`) = celles-là seules ; "
-             "absente, vide ou `0` = aucune. À n'ouvrir que si l'hôte des apps affiche ce "
-             "que l'accord montre (outils, publieur, envois). Illisible, même en partie, "
-             "ou `1` seul (un oui, ou l'organisation n° 1 ?) = aucune, avec une erreur au "
-             "journal. La description d'`oto_apps` se lit au démarrage, le reste à chaque "
-             "appel.",
-             ("oto_mcp/capabilities/apps_recettes_ouvertes.py:57",)),
-    Variable("OTO_APPS_ROW_FILES_DELETE", Classe.REGLAGE, "1",
-             "À 0 : les fichiers joints aux lignes d'un tableau (docs/apps.md) se joignent "
-             "et se lisent, mais ne se retirent pas (403 `file_delete_unavailable`, "
-             "`can_delete: false`). Pour une instance dont la clé de stockage n'a pas le "
-             "droit de supprimer.", ("oto_mcp/capabilities/apps_appel.py:1788",)),
     Variable("OTO_APPS_ACT_AS_DEFAULT", Classe.REGLAGE, "",
              "Le défaut de CETTE instance pour les orgs qui n'ont rien choisi : leurs apps "
              "peuvent-elles prêter l'accès d'une personne nommée à qui elles sont "
@@ -570,7 +543,7 @@ _REGLAGES: tuple[Variable, ...] = (
              "(défaut) refuse toute résolution du porteur hors de l'org de son travail, "
              "`report` la journalise et la laisse passer, `off` le coupe. Une valeur "
              "inconnue vaut `enforce`.",
-             ("oto_mcp/verrou_org.py:164",)),
+             ("oto_mcp/verrou_org.py:142",)),
     Variable("OTO_MCP_PROTOCOLE_2026", Classe.REGLAGE, "",
              "Ère MCP 2026-07-28 (`server/discover`, extensions Tasks et Skills), réglage "
              "d'instance : non posé ou `off` = fermée, `server/discover` et toute requête de "
@@ -594,7 +567,7 @@ _REGLAGES: tuple[Variable, ...] = (
              "(posé explicitement) journalise ce qui serait retiré et ne retire rien, "
              "`off` le coupe. Une valeur inconnue vaut `enforce`. Indépendant "
              "d'`OTO_VERROU_ORG_DELEGATION`.",
-             ("oto_mcp/verrou_org.py:270",)),
+             ("oto_mcp/verrou_org.py:227",)),
     Variable("OTO_SERVICE_READ_AUDIT_ORGS", Classe.REGLAGE, "",
              "Les orgs que chaque client de service `read_audit` peut lire (journal des "
              "lectures sensibles, `GET /api/service/orgs/{id}/connector-reads`, "
@@ -755,19 +728,6 @@ _REGLAGES: tuple[Variable, ...] = (
              "Rétention EN LIGNE (jours) du journal d'appels : au-delà, chaque jour clos "
              "est archivé sur S3 puis supprimé (`deploy/archive_tool_calls.py`).",
              ("oto_mcp/maintenance.py:98",)),
-    Variable("OTO_JOURNAL_ARCHIVES_SANS_CONTENU", Classe.REGLAGE, "",
-             "Les prochaines archives du journal partent sans les arguments ni les textes "
-             "d'erreur ; le journal en ligne ne change pas. Absente : elles portent tout.",
-             ("deploy/archive_tool_calls.py",)),
-    Variable("OTO_JOURNAL_ARCHIVES_JOURS", Classe.REGLAGE, None,
-             "Durée d'une archive du journal, en jours DEPUIS L'APPEL (temps en ligne "
-             "compris, donc plus que `OTO_JOURNAL_RETENTION_DAYS`). Absente : aucune "
-             "archive n'est échue. Posée seule, chaque passage compte les échues.",
-             ("deploy/archive_tool_calls.py",)),
-    Variable("OTO_JOURNAL_ARCHIVES_RETIRER", Classe.REGLAGE, "",
-             "Retire les archives que `OTO_JOURNAL_ARCHIVES_JOURS` dit échues, toutes "
-             "versions. Absente : elles sont comptées, jamais retirées.",
-             ("deploy/archive_tool_calls.py",)),
     Variable("OTO_JOURNAL_REVISIONS_RETENTION_DAYS", Classe.REGLAGE, "90",
              "Rétention (jours) du journal des révisions de ligne du datastore "
              "(oto#273) : `oto-mcp maintenance revisions` purge au-delà, sauf les "
@@ -883,16 +843,6 @@ _REGLAGES: tuple[Variable, ...] = (
              "lui seul. Vide = toute demande refusée (`403 client_forbidden`), la "
              "connexion par le navigateur est alors fermée.",
              ("oto_mcp/desktop_handoff.py:89",)),
-    Variable("OTO_DASHBOARD_CLIENT_IDS", Classe.REGLAGE, "",
-             "Ids d'application Logto (claim `azp`/`client_id` du JWT), séparés par des "
-             "virgules, du tableau de bord de l'instance — la même valeur que l'écran "
-             "reçoit à sa construction (`VITE_LOGTO_APP_ID`). Un id seul vaut chez "
-             "l'annuaire de l'instance (`LOGTO_ENDPOINT`) ; `<émetteur>#<id>` nomme l'écran "
-             "d'un tenant tiers qui a le sien. Publier un projet lisible sans compte n'est ouvert "
-             "qu'à une session de cette application. Vide = tout est refusé (`403 publication_reservee_a_l_humain`), "
-             "avec un avertissement au démarrage. Distinct de "
-             "`OTO_DESKTOP_HANDOFF_CLIENT_IDS`, qui ouvre un autre geste.",
-             ("oto_mcp/session_tableau_de_bord.py:42",)),
     Variable("OTO_ANON_RATE_PER_MIN", Classe.REGLAGE, "120",
              "Débit anonyme (req/min) par endpoint de projet publié.",
              ("oto_mcp/subdomain_project.py:132",)),
@@ -989,11 +939,6 @@ _REGLAGES: tuple[Variable, ...] = (
              "durée. Réglage d'instance, 7 jours par défaut. Pas un entier ≥ 1 : refus "
              "de démarrer.",
              ("oto_mcp/config.py:279",)),
-    Variable("OTO_FORMER_PROJECT_DOMAINS", Classe.REGLAGE, "",
-             "Anciens domaines des projets publiés de cette instance, séparés par des "
-             "virgules. Ne sert qu'à réduire une adresse dans les rapports techniques, "
-             "jamais à servir, router ou autoriser. Mal formé : refus de démarrer.",
-             ("oto_mcp/config.py:118",)),
     Variable("OTO_MCP_INVITE_TTL_DAYS", Classe.REGLAGE, "",
              "RETIRÉE le 22/11/2026, remplacée par `OTO_MCP_INVITATION_TTL_HOURS` (en "
              "heures). Encore définie : refus de démarrer, jamais ignorée en silence.",
@@ -1087,16 +1032,6 @@ _REGLAGES: tuple[Variable, ...] = (
              "Hôtes https de rappel supplémentaires tolérés par le shim OAuth "
              "anonyme des projets publiés, séparés par des virgules.",
              ("oto_mcp/auth/anon.py:59",)),
-    Variable("OTO_MCP_DCR_LE_CHAT_CLIENT_ID", Classe.REGLAGE, None,
-             "Identifiant de l'application Logto tierce de Le Chat, créée par `oto-mcp "
-             "maintenance assistant-logto le-chat` (21 minuscules et chiffres ; mal formé "
-             "= refus de démarrer). Pas un secret. Absent, l'inscription de Le Chat est "
-             "refusée ; sans aucun assistant, `registration_endpoint` n'est pas annoncé.",
-             ("oto_mcp/auth/inscription_dynamique.py:86",)),
-    Variable("OTO_MCP_DCR_GROK_CLIENT_ID", Classe.REGLAGE, None,
-             "Même réglage que `OTO_MCP_DCR_LE_CHAT_CLIENT_ID`, pour Grok (`oto-mcp "
-             "maintenance assistant-logto grok`).",
-             ("oto_mcp/auth/inscription_dynamique.py:87",)),
     # -- interrupteurs booléens (défaut neutre = comportement historique) -----
     Variable("OTO_HANG_WATCH_ENABLED", Classe.REGLAGE, "1",
              "Surveillance des callbacks lents de l'event loop.",
@@ -1136,29 +1071,6 @@ _REGLAGES: tuple[Variable, ...] = (
     Variable("OTO_FORMULA_BACKFILL_ENABLED", Classe.REGLAGE, "1",
              "Boucle de fond : recalcul des colonnes formule (oto-backend#1008 v2).",
              ("oto_mcp/boucles_de_fond.py:166",)),
-    Variable("OTO_CONTENUS_REDUITS", Classe.REGLAGE, "0",
-             "Durée et contenu des copies gardées (docs/commands.md). À `1` : le journal ne "
-             "garde ni texte, ni objet, ni destinataires des messages envoyés ou préparés ; "
-             "les emails planifiés finis perdent les leurs après 7 ou 30 jours ; un travail "
-             "de transcription n'a pas de seconde copie du texte et perd le nom du fichier "
-             "après 7 jours. Absente ou `0` : ces copies restent entières et sans durée. Les "
-             "secrets sont masqués et l'audio effacé dans les deux cas. À poser aussi pour "
-             "`oto-mcp maintenance`. Mal formée : refus de démarrer.",
-             ("oto_mcp/contenus_reduits.py:34",)),
-    Variable("OTO_EMAILS_PLANIFIES_ANCIENS", Classe.REGLAGE, "",
-             "Sans effet si `OTO_CONTENUS_REDUITS` n'est pas posé. "
-             "Étend la durée de conservation des emails planifiés (travail de maintenance "
-             "`emails-planifies`) aux emails finis AVANT cette règle. Absente : ils sont "
-             "comptés chaque jour, jamais touchés. À lire d'abord : `oto-mcp maintenance "
-             "emails-planifies --dry-run`.",
-             ("oto_mcp/maintenance.py",)),
-    Variable("OTO_TRANSCRIPTIONS_ANCIENNES", Classe.REGLAGE, "",
-             "Sans `OTO_CONTENUS_REDUITS`, ne vaut que pour l'audio. "
-             "Étend la durée de conservation des travaux de transcription (travaux de "
-             "maintenance `transcriptions` et `transcriptions-audio`) aux travaux finis "
-             "AVANT cette règle. Absente : ils sont comptés chaque jour, jamais touchés. "
-             "À lire d'abord : `oto-mcp maintenance transcriptions --dry-run`.",
-             ("oto_mcp/maintenance.py",)),
     Variable("OTO_TRANSCRIPTION_WORKER_ENABLED", Classe.REGLAGE, "1",
              "Boucle de fond : worker de transcription (ADR 0074, #674) — prod "
              "seule, donc lu aussi par `est_la_production()`.",
@@ -1172,13 +1084,6 @@ _REGLAGES: tuple[Variable, ...] = (
              "d'unités passées leur échéance (`credits_echeances.py`). N'écrit qu'en "
              "base, tous environnements.",
              ("oto_mcp/boucles_de_fond.py:185",)),
-    Variable("OTO_EFFACEMENTS_ANCIENS", Classe.REGLAGE, "0",
-             "`1` rouvre la purge des fichiers échus AVANT que la base ait la file des "
-             "objets à retirer (gros fichiers, fichiers d'app, pièces jointes de l'agent "
-             "intégré, copies d'images d'apps sans organisation) : effacement DÉFINITIF pour "
-             "les gros fichiers et les copies d'images. Éteinte par défaut : "
-             "ils sont comptés et laissés en place (docs/projects.md).",
-             ("oto_mcp/db/objets_a_retirer.py:75",)),
     Variable("OTO_ALERTE_AGENTS_ENABLED", Classe.REGLAGE, "0",
              "Boucle de fond : prévient l'admin d'une org quand un de ses agents "
              "programmés est bloqué (`alerte_agents_bloques.py`) — AGIT sur un tiers "
@@ -1288,20 +1193,14 @@ _REGLAGES: tuple[Variable, ...] = (
              "Ouvre le travail `unipile-orphelins` (#2211) : suppression chez unipile "
              "des comptes de la clé plateforme qu'aucune ligne `unipile_accounts` ne "
              "rattache, créés depuis plus d'1 h (plus la marge d'horloge) et après "
-             "`OTO_UNIPILE_ORPHELINS_DEPUIS`. Sans effet sans `OTO_UNIPILE_CLE_EXCLUSIVE`. "
-             "Absente : le travail journalise ce qu'il supprimerait, ne supprime rien.",
-             ("oto_mcp/maintenance.py:804",)),
-    Variable("OTO_UNIPILE_CLE_EXCLUSIVE", Classe.REGLAGE, "",
-             "Déclare que la clé plateforme unipile ne sert que cette instance. À ne "
-             "jamais poser si un autre produit y branche des comptes : le travail "
-             "`unipile-orphelins` les prendrait pour des orphelins et les supprimerait. "
-             "Absente : ce travail reste à blanc.", ("oto_mcp/maintenance.py:809",)),
+             "`OTO_UNIPILE_ORPHELINS_DEPUIS`. Absente : le travail journalise ce qu'il "
+             "supprimerait, ne supprime rien.", ("oto_mcp/maintenance.py:743",)),
     Variable("OTO_UNIPILE_ORPHELINS_DEPUIS", Classe.REGLAGE, None,
              "Borne de mise en service du travail `unipile-orphelins`, en ISO 8601 "
              "(`AAAA-MM-JJ` ou `AAAA-MM-JJThh:mm:ss`, UTC si sans fuseau) : un compte "
              "créé chez unipile avant elle n'est jamais touché. Sans défaut : absente "
              "ou illisible, le travail lève dès qu'une clé plateforme unipile existe, "
-             "à blanc compris.", ("oto_mcp/maintenance.py:817",)),
+             "à blanc compris.", ("oto_mcp/maintenance.py:751",)),
     # -- secrets / URLs optionnels (absence = dégradation propre) -------------
     Variable("OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS", Classe.REGLAGE, None,
              "Ancienne valeur de `OTO_MCP_OAUTH_STATE_SECRET`, posée le temps d'une rotation "
@@ -1438,12 +1337,6 @@ _REGLAGES: tuple[Variable, ...] = (
              "Région Scaleway de cette clé Key Manager (ex. fr-par ; non secret). Exigée "
              "avec le trousseau, refusée sans lui.",
              ("oto_mcp/crypto.py:203",)),
-    Variable("OTO_MCP_KMS_FICHIER", Classe.REGLAGE, "",
-             "Le chemin du fichier de la clé d'API de Key Manager du rôle, que les refus du "
-             "coffre citent ; rien ne l'ouvre par là. Écrite par `deploy/cible/declaration.py` "
-             "dans le `lanceur.env` d'un rôle qui déclare `OTO_MCP_TROUSSEAU`, jamais à la "
-             "main (docs/instance-cible.md § 3 bis).",
-             ("oto_mcp/crypto.py:350",)),
     Variable("OTO_MCP_CLE_ECRITURE", Classe.REGLAGE, "01",
              "Le key_ref sous lequel le coffre ÉCRIT (deux chiffres hexadécimaux) : `01` "
              "(clé plate) par défaut, `02` une fois le trousseau posé et vérifié. Un key_ref "
@@ -1452,7 +1345,7 @@ _REGLAGES: tuple[Variable, ...] = (
     Variable("CREDENTIALS_DIRECTORY", Classe.REGLAGE, "",
              "Posée par systemd, jamais à la main : le dossier des credentials de l'unité. "
              "Le coffre y lit `scw-kms`, la clé d'API de `Decrypt` de Key Manager "
-             "(`LoadCredential=scw-kms:<fichier>`, ligne ajoutée à l'unité au passage à Key "
+             "(`LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key`, ligne ajoutée à l'unité au passage à Key "
              "Manager), en mode Key Manager seulement.",
              ("oto_mcp/crypto.py:271",)),
     Variable("OTO_EXPORT_CLE_CIBLE", Classe.REGLAGE, None,
@@ -1492,6 +1385,9 @@ LUES_PAR_OTO_CORE_HORS_SERVEUR: dict[str, str] = {
     "OTO_API_URL": "base des clients oto-core qui appellent l'API oto elle-même "
                    "(`accords`, `datastore`, `ninja`, `sirene.stock`) — le serveur EST "
                    "cette API et n'instancie aucun de ces clients.",
+    "LINKEDIN_NO_RATE_LIMIT": "client LinkedIn par navigateur (`tools/browser`), outil "
+                              "du CLI local : l'extra `browser` n'est pas installé en "
+                              "serveur.",
     "GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON": "bibliothèque Slides d'oto-core "
                                          "(`tools/google/slides`), que le serveur "
                                          "n'importe pas.",

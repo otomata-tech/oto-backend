@@ -452,24 +452,6 @@ fournisseur qui le déclarerait (aucun à ce jour). Limite connue : AI Ark refus
 point d'accès, une clé peut donc être marquée « à sec » alors qu'un autre point d'accès
 répond encore.
 
-#### Écriture dont la réponse est perdue
-
-Un délai, une coupure ou un 5xx ne dit pas que rien n'a été fait. La règle est unique
-(`lost_answer.py`) ; la taxonomie en tire deux textes selon le geste
-(`error_taxonomy.for_a_write`, posé par `error_envelope.selon_le_geste`, appel direct et
-cible d'`oto_call`) :
-
-- **lecture** : « retry in a moment », réessayable ;
-- **écriture** : même `code`, `retryable: false`, « The action MAY have been done: check
-  before calling again. ». Le geste vient de `tools/effets.py` (`ecrit`) ; un outil ou une
-  `op` sans effet déclaré est une écriture ;
-- **refus sûrs** (4xx sauf 408, 429, connexion jamais ouverte) : inchangés ;
-- un outil qui sait que recommencer est sans dommage (une valeur posée, un fichier
-  remplacé, une lecture faite avant d'écrire) le déclare par
-  `with lost_answer.retry_is_safe():` et garde « retry » ;
-- un message que l'outil rédige lui-même (`McpError`) est servi tel quel : c'est à lui de
-  dire le doute (`email_send`, `_microsoft_graph.run_write`).
-
 #### Clé refusée, vue à l'APPEL (07/10/2026)
 
 Même chemin pour une clé que l'amont **refuse** : sans lui, seule la sonde la peignait
@@ -740,13 +722,3 @@ l'agent l'y mène en lui donnant l'adresse exacte.
 
 - **Partage de clé plateforme org-level** : aujourd'hui le grant de clé plateforme est per-user
   seulement ; pas de « partager la clé plateforme à toute une org ». (couche 2)
-
-## Un travail différé se note à son lancement
-
-Un run, un lot d'enrichissement ou un parcours de site a un identifiant chez son
-fournisseur. Au lancement, l'outil appelle `travaux_lances.noter(genre, id)` (table
-`travaux_lances` : org, personne, identifiant). Un échec ne fait pas échouer le lancement,
-il est journalisé en erreur. La relecture par identifiant ne consulte pas la table.
-
-Branchés : `apify` (runs et jeux de données), `monid`, `fullenrich`, `dropcontact`,
-`firecrawl` (parcours, extractions), `pipecorn` (enrichissements, recherches, listes).

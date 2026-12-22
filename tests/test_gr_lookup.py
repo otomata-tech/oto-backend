@@ -42,14 +42,14 @@ def test_an_empty_query_is_refused_before_any_call(monkeypatch, q):
 
 def test_a_vies_outage_is_named_never_read_as_invalid(monkeypatch):
     one = {"payload": {"autocomplete": [{"co_name": "ACME AE", "arGemi": 123,
-                                         "afm": "000000002", "companyStatusId": 3}]}}
+                                         "afm": "094014201", "companyStatusId": 3}]}}
 
     def _get(self, url, **k):
         return _Resp(one) if "autocomplete" in url else _Resp({}, status_code=503)
 
     monkeypatch.setattr(requests.Session, "get", _get)
-    out = _tool()(query="EL000000002")
+    out = _tool()(query="EL094014201")
     row = out["results"][0]
-    assert (out["count"], row["vat"], row["active"]) == (1, "EL000000002", True)
+    assert (out["count"], row["vat"], row["active"]) == (1, "EL094014201", True)
     assert "VIES unavailable" in row["vat_check_error"]
     assert "vat_valid" not in row

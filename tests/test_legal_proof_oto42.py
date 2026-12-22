@@ -13,17 +13,38 @@ import pytest
 
 from oto_mcp.capabilities import legal_proof as LP
 from oto_mcp.capabilities._types import ResolvedCtx
+from oto_mcp.db._conn import _str_dict_row
 
 CTX = ResolvedCtx(sub="u-operateur", org_id=1, role="super_admin")
 T = datetime(2026, 9, 1, 10, 0, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def _pool_reel(pg_module_dsn):
+    """Une connexion avec la VRAIE fabrique de lignes du pool (`_str_dict_row`), session
+    en UTC comme `_connect()`."""
+    import psycopg
+    global _CONN
+    with psycopg.connect(pg_module_dsn, row_factory=_str_dict_row,
+                         options="-c TimeZone=UTC", autocommit=True) as c:
+        _CONN = c
+        yield
+    _CONN = None
+
+
 def _ligne(**kw):
+    """Une ligne telle que le pool la rend : lue en base par la VRAIE fabrique
+    `_str_dict_row`, qui convertit les `datetime` en texte sans fuseau. Un dict à la
+    main avec un `datetime` masquait le 500 (#2344)."""
     base = {"id": 1, "doc_slug": "terms", "version": "3.0", "accepted_at": T,
             "context": "access", "ip": "203.0.113.7", "user_agent": "Mozilla/5.0",
             "org_id": 4}
     base.update(kw)
-    return base
+    cols = ", ".join(f"%s AS {k}" for k in base)
+    return _CONN.execute(f"SELECT {cols}", list(base.values())).fetchone()
+
+
+_CONN = None
 
 
 @pytest.fixture()
@@ -99,3 +120,17 @@ def test_la_preuve_porte_ce_qui_situe_l_acte(monkeypatch, catalogue):
     assert e["ip"] == "203.0.113.7" and e["user_agent"] == "Mozilla/5.0"
     assert e["context"] == "access" and e["org_id"] == 4
     assert e["accepted_at"].startswith("2026-09-01T10:00")
+
+
+def test_accepted_at_sort_en_utc_explicite_depuis_la_vraie_fabrique(monkeypatch, catalogue):
+    """#2344 : `accepted_at` arrive en TEXTE (`_str_dict_row`) ; `.isoformat()` dessus
+    levait. La date rendue porte le fuseau UTC, pour que la preuve soit sans ambiguïté."""
+    ligne = _ligne()
+    assert isinstance(ligne["accepted_at"], str)
+    out = _appel(monkeypatch, [ligne], 1)
+    assert out["events"][0]["accepted_at"] == "2026-09-01T10:00:00+00:00"
+
+
+def test_un_type_inattendu_leve_au_lieu_de_se_replier(monkeypatch, catalogue):
+    with pytest.raises(TypeError, match="accepted_at"):
+        _appel(monkeypatch, [{**_ligne(), "accepted_at": T}], 1)

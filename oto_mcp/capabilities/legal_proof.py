@@ -48,6 +48,7 @@ l'ajouter sans qu'on l'ait décidé.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Optional
 
 from pydantic import BaseModel, Field
@@ -99,6 +100,21 @@ class LegalProof(BaseModel):
     truncated: bool
 
 
+def _accepted_at_utc(valeur) -> str:
+    """L'horodatage tel que le pool le sert, rendu en ISO 8601 avec fuseau UTC explicite.
+
+    Les lignes passent par `db._conn._str_dict_row`, qui rend tout `datetime` en TEXTE
+    `AAAA-MM-JJ HH:MM:SS`, UTC mais SANS fuseau (session en `TimeZone=UTC`). Une preuve
+    ne doit pas laisser l'heure ambiguë : on pose le fuseau ici. Tout autre type lève —
+    pas de repli qui masquerait une dérive de la fabrique de lignes."""
+    if not isinstance(valeur, str):
+        raise TypeError(
+            f"accepted_at: texte `AAAA-MM-JJ HH:MM:SS` attendu (fabrique de lignes du "
+            f"pool), reçu {type(valeur).__name__}")
+    return datetime.strptime(valeur, "%Y-%m-%d %H:%M:%S").replace(
+        tzinfo=timezone.utc).isoformat()
+
+
 def _legal_proof(ctx: ResolvedCtx, inp: LegalProofInput) -> dict:
     rows, total = db.list_acceptance_events(
         inp.sub, doc_slug=(inp.doc_slug.strip() if inp.doc_slug else None),
@@ -113,7 +129,7 @@ def _legal_proof(ctx: ResolvedCtx, inp: LegalProofInput) -> dict:
         courante = bool(meta.get("version")) and meta["version"] == r["version"]
         events.append({
             "id": int(r["id"]), "doc_slug": r["doc_slug"], "version": r["version"],
-            "accepted_at": r["accepted_at"].isoformat() if r["accepted_at"] else "",
+            "accepted_at": _accepted_at_utc(r["accepted_at"]),
             "context": r["context"], "ip": r["ip"], "user_agent": r["user_agent"],
             "org_id": int(r["org_id"]) if r["org_id"] is not None else None,
             "version_courante": courante,

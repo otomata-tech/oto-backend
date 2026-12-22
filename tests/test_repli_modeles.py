@@ -1206,3 +1206,77 @@ def test_un_repli_vers_un_choix_se_reconnait_a_sa_famille(live):
     assert db.defaire_le_repli(jid, _WORKER, "banc")
     assert _run_du(jid) is None, "un run OpenRouter ne reste pas sur un travail de Claude"
     assert db.modele_du_run(run, oid)["model"] == _SONNET
+
+
+def _mourir_au_plafond(oid, dem, fil):
+    """Le travail heurte le plafond à sa TROISIÈME et dernière tentative : il échoue, avec
+    un run qui porte `fil`."""
+    from oto_mcp import db
+    from oto_mcp.db._conn import _connect
+    jid = _travail(oid, dem)
+    with _connect() as conn:
+        conn.execute("UPDATE runner_jobs SET status = 'claimed', claimed_by = 'w-abo', "
+                     "attempts = 3, lease_until = NOW() + interval '5 minutes' "
+                     "WHERE id = %s", (jid,))
+    _run_lie(jid, oid, dem, "w-abo", fil=fil)
+    assert db.complete_job(jid, "w-abo", False, error="HTTP 429")["status"] == "failed"
+    return jid
+
+
+def _relance_du_medecin(jid, oid, dem, monkeypatch):
+    """La relance automatique, par son vrai chemin d'enfilage. Rend la copie."""
+    from oto_mcp import db, medecin_agents
+    from oto_mcp.db import episodes_agents
+    from oto_mcp.db._conn import _connect
+    monkeypatch.setattr(db, "file_du_declencheur",
+                        lambda *a: {"pending": 0, "held": 0, "claimed": 0})
+    monkeypatch.setattr(episodes_agents, "noter_reparation", lambda *a, **k: 1)
+    monkeypatch.setattr(medecin_agents, "_deja_relance", lambda *a: False)
+    assert medecin_agents.relancer(
+        {"job_id": jid, "org_id": oid, "trigger_id": 1, "kind": "start", "sub": dem,
+         "payload": _etat(jid)["payload"]}, {"id": 1, "classe": "refus_passager"}) is None
+    with _connect() as conn:
+        copie = conn.execute("SELECT MAX(id) AS id FROM runner_jobs WHERE org_id = %s",
+                             (oid,)).fetchone()["id"]
+    assert copie != jid
+    return copie
+
+
+def test_la_relance_automatique_d_un_run_commence_attend_claude(live, monkeypatch):
+    """La copie n'a aucun run : sans le fait porté par le serveur, elle se replierait
+    aussitôt et referait l'ordre. Il suit aussi la relance de la relance."""
+    from oto_mcp.db._conn import _connect
+    oid, dem = _org(cles=[_OR])
+    jid = _mourir_au_plafond(oid, dem, (_ORDRE, _TEXTE, _REFUS))
+    copie = _relance_du_medecin(jid, oid, dem, monkeypatch)
+    assert _reserver([oid]) is None and _prendre(copie, _SONNET) is None
+    with _connect() as conn:
+        conn.execute("UPDATE runner_jobs SET status = 'failed' WHERE id = %s", (copie,))
+    seconde = _relance_du_medecin(copie, oid, dem, monkeypatch)
+    assert _reserver([oid]) is None and _prendre(seconde, _SONNET) is None
+    _claude_revient(dem)
+    assert _par_claude(oid)["id"] == seconde
+
+
+def test_la_relance_automatique_d_un_travail_jamais_commence_se_replie(live, monkeypatch):
+    oid, dem = _org(cles=[_OR])
+    copie = _relance_du_medecin(_mourir_au_plafond(oid, dem, (_ORDRE, _REFUS)),
+                                oid, dem, monkeypatch)
+    job = _reserver([oid])
+    assert (job["id"], job["payload"]["model"]) == (copie, _SONNET)
+
+
+def test_un_appelant_ne_pose_ni_ne_retire_le_fait_d_avoir_commence(live):
+    """Par l'enfilage, `_plateforme` d'un appelant est ignoré, et le travail d'origine n'est
+    pas un champ qu'il puisse nommer."""
+    from oto_mcp import db
+    from oto_mcp.capabilities import runner_jobs as RJ
+    oid, dem = _org(cles=[_OR])
+    pose = _travail(oid, dem, _plateforme={"deja_commence": 1})
+    assert "_plateforme" not in _etat(pose)["payload"]
+    assert _reserver([oid])["id"] == pose
+    commence = _mourir_au_plafond(oid, dem, (_ORDRE, _TEXTE))
+    copie = db.enqueue_job(oid, "start", sub=dem, relance_de=commence, payload={
+        "model": "sub:sonnet", "model_family": _F, "_plateforme": {"deja_commence": None}})
+    assert _etat(copie["id"])["payload"]["_plateforme"] == {"deja_commence": commence}
+    assert "relance_de" not in RJ.JobsInput.model_fields

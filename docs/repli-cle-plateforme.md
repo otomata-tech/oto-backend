@@ -391,7 +391,9 @@ plateforme si `repli_cle_plateforme` est ouvert. Sans l'une ni l'autre, il s'arr
 
 La relance d'un travail replié FINI (`medecin_agents.relancer`, `runner.triggers op=rerun`)
 repart, elle, du modèle demandé par l'agent (`db.charge_sans_repli`) : elle se repliera de nouveau si le forfait est
-encore épuisé, sous le choix courant.
+encore épuisé, sous le choix courant. La relance AUTOMATIQUE d'un travail qui avait commencé
+porte ce fait (`_plateforme.deja_commence`, écrit par le serveur seul) : elle attend Claude.
+Un `op=rerun`, demandé par une personne, se replie comme un travail neuf.
 
 ### Au coût, sur la clé de plateforme
 

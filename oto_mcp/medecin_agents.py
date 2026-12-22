@@ -283,7 +283,7 @@ def relancer(panne: dict, episode: dict, *, acteur: str = ACTEUR,
     db.enqueue_job(int(panne["org_id"]), panne.get("kind") or "start",
                    payload=dict(db.charge_sans_repli(panne.get("payload") or {})),
                    sub=panne.get("sub"),
-                   delai_s=delai_s or None)
+                   delai_s=delai_s or None, relance_de=int(job_id))
     return None
 
 

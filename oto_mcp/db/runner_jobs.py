@@ -311,7 +311,8 @@ def enqueue_job(org_id: int, kind: str, payload: Optional[dict] = None,
                 perime_apres_s: Optional[int] = None,
                 conn=None,
                 seulement_si_servable: bool = False,
-                chaine: Optional[dict] = None) -> Optional[dict]:
+                chaine: Optional[dict] = None,
+                relance_de: Optional[int] = None) -> Optional[dict]:
     """Enfile un travail, éventuellement rattaché à une FLOTTE.
 
     ⚠️ `sub` = **l'identité que l'agent portera en exécutant ce travail**, pas
@@ -377,6 +378,11 @@ def enqueue_job(org_id: int, kind: str, payload: Optional[dict] = None,
     `chaine` : la lignée d'un travail lancé par un autre (`CHAMP_CHAINE`). Seul ce
     paramètre l'écrit — retirée de la charge reçue pour la même raison que les deux
     autres champs du serveur.
+
+    `relance_de` : le travail fini dont celui-ci est la relance AUTOMATIQUE
+    (`medecin_agents.relancer`). S'il avait commencé, la copie, qui n'a aucun run, le porte
+    dans `_plateforme` (`_CLE_COMMENCE`) : elle attend Claude au lieu de se replier vers un
+    modèle choisi et de refaire l'ordre (`_rien_commence`). Seul ce paramètre l'écrit.
     """
     if payload is not None:
         payload = {k: v for k, v in payload.items()
@@ -395,6 +401,9 @@ def enqueue_job(org_id: int, kind: str, payload: Optional[dict] = None,
     if chaine:
         charge = charge or {}
         charge[CHAMP_CHAINE] = dict(chaine)
+    if relance_de is not None and _a_commence(relance_de, conn):
+        charge = charge or {}
+        charge[_CHAMP_PLATEFORME] = {_CLE_COMMENCE: int(relance_de)}
 
     def _poser(c):
         return c.execute(
@@ -1460,6 +1469,21 @@ def _modeles_allumes(vers: str) -> str:
 #: plafond, une session perdue : un texte, aucun jeton, aucun modèle n'a répondu.
 _MODELE_FABRIQUE = "<synthetic>"
 
+#: La clé de `_plateforme` d'une relance automatique dont le travail d'origine (sa valeur)
+#: avait COMMENCÉ (`enqueue_job(relance_de=…)`).
+_CLE_COMMENCE = "deja_commence"
+
+
+def _a_commence(job_id: int, conn=None) -> bool:
+    """Ce travail a-t-il commencé (`_rien_commence`) ? Introuvable : réputé commencé."""
+    sql = f"SELECT {_rien_commence()} AS rien FROM runner_jobs rj WHERE rj.id = %s"
+    if conn is not None:
+        row = conn.execute(sql, (int(job_id),)).fetchone()
+    else:
+        with _connect() as c:
+            row = c.execute(sql, (int(job_id),)).fetchone()
+    return not (row and row["rien"])
+
 
 def _rien_commence() -> str:
     """Le travail `rj` n'a encore RIEN FAIT (décision produit du 22/12/2026) : un run
@@ -1479,10 +1503,12 @@ def _rien_commence() -> str:
       qui agirait APRÈS la prise.
 
     Un travail sans aucun run n'a rien commencé : `bind_run` précède tout appel au modèle.
+    Sauf la relance automatique d'un travail commencé, qui le porte (`_CLE_COMMENCE`).
     Les preuves se cherchent par clé (`idx_tool_calls_run`, `run_messages (run_id, seq)`,
     la clôture par `idx_tool_calls_run_finish_ref`), la moins chère d'abord."""
     from .usage import _run_closure
-    return f"""NOT EXISTS (
+    return f"""NOT COALESCE(rj.payload->'{_CHAMP_PLATEFORME}' ? '{_CLE_COMMENCE}', FALSE)
+               AND NOT EXISTS (
                    SELECT 1 FROM (
                        SELECT rj.run_id AS id WHERE rj.run_id IS NOT NULL
                        UNION ALL

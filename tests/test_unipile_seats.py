@@ -120,15 +120,36 @@ def test_liberer_un_siege_deconnecte(monkeypatch):
 
 def test_liberer_un_orphelin(monkeypatch):
     deleted, _ = _setup(monkeypatch, accounts=[{"id": "acc_none"}], rows=[])
-    out = asyncio.run(us._release_seat(CTX, us.SeatReleaseInput(account_id="acc_none")))
+    out = asyncio.run(us._release_seat(CTX, us.SeatReleaseInput(
+        account_id="acc_none", confirm_unclaimed=True)))
     assert out["was"] == "orphan"
+    assert deleted == ["acc_none"]
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_liberer_un_orphelin_exige_sa_confirmation(monkeypatch, force):
+    """Aucune ligne ici ne prouve pas que personne ne s'en sert : la clé peut être partagée
+    avec un autre produit. `force` vise un siège en service, il ne vaut pas confirmation."""
+    deleted, _ = _setup(monkeypatch, accounts=[{"id": "acc_none"}], rows=[])
+    with pytest.raises(AuthzDenied) as e:
+        asyncio.run(us._release_seat(CTX, us.SeatReleaseInput(
+            account_id="acc_none", force=force)))
+    assert (e.value.status, e.value.code) == (409, "seat_unclaimed")
+    assert deleted == []
+
+
+def test_console_mcp_confirme_un_orphelin(monkeypatch):
+    deleted, _ = _setup(monkeypatch, accounts=[{"id": "acc_none"}], rows=[])
+    asyncio.run(admin_console._unipile_seat(CTX, admin_console.UnipileSeatAdminInput(
+        op="release", account_id="acc_none", confirm_unclaimed=True)))
     assert deleted == ["acc_none"]
 
 
 def test_liberer_sans_cle_plateforme(monkeypatch):
     deleted, _ = _setup(monkeypatch, accounts=[], rows=[], has_key=False)
     with pytest.raises(AuthzDenied) as e:
-        asyncio.run(us._release_seat(CTX, us.SeatReleaseInput(account_id="acc_none")))
+        asyncio.run(us._release_seat(CTX, us.SeatReleaseInput(
+            account_id="acc_none", confirm_unclaimed=True)))
     assert (e.value.status, e.value.code) == (400, "no_platform_key")
     assert deleted == []
 

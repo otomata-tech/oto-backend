@@ -252,6 +252,7 @@ def _invite(ctx: ResolvedCtx, inp: InviteAdminInput) -> dict:
 class UnipileSeatAdminInput(BaseModel):
     op: Literal["list", "release"]
     account_id: Optional[str] = None      # release
+    confirm_unclaimed: bool = False       # release d'un siège `orphan`
 
 
 class UnipileSeatConsoleOut(BaseModel):
@@ -275,7 +276,8 @@ async def _unipile_seat(ctx: ResolvedCtx, inp: UnipileSeatAdminInput) -> dict:
         return await unipile_seats._list_seats(ctx, unipile_seats.SeatsListInput())
     return await unipile_seats._release_seat(ctx, unipile_seats.SeatReleaseInput(
         account_id=_need(inp.account_id, "missing_account_id",
-                         "`account_id` requis pour release.")))
+                         "`account_id` requis pour release."),
+        confirm_unclaimed=inp.confirm_unclaimed))
 
 
 # ── oto_admin_signal : list / set_status (boucle d'usage, ADR 0017) ──────────
@@ -461,7 +463,8 @@ CAPABILITIES += [
         description=("Seats on the shared unipile platform key — what the platform PAYS "
                      "for (super admin). op=list (each seat + `state`: bound in service | "
                      "disconnected, owner unhooked it on oto but it still bills | orphan, "
-                     "nobody claims it; `entitled` = its org still has the `unipile` "
+                     "no binding here names it, another product sharing the key may use it; "
+                     "`entitled` = its org still has the `unipile` "
                      "right, `entitled_by` = what opens it (declared rows with scope, "
                      "source and deadline, or the instance default), else "
                      "`entitlement_lost_at` and `deletion_scheduled_at` say "
@@ -469,7 +472,8 @@ CAPABILITIES += [
                      "what you can stop paying) / release (`account_id` — deletes it on "
                      "unipile. IRREVERSIBLE; refuses a seat in service whose org still "
                      "has the right, that disconnection belongs to its owner; frees one "
-                     "whose org lost it)."),
+                     "whose org lost it; an orphan needs `confirm_unclaimed=true`, once "
+                     "checked that no other product uses it)."),
         mcp="oto_admin_unipile_seat",
     ),
     Capability(

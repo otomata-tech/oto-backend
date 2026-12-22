@@ -28,8 +28,9 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                           clé plateforme qu'aucune ligne ne rattache,
                                           créés depuis plus d'1 h et après la borne
                                           OTO_UNIPILE_ORPHELINS_DEPUIS (#2211) — À
-                                          BLANC tant que OTO_UNIPILE_ORPHELINS n'est
-                                          pas posé
+                                          BLANC tant que OTO_UNIPILE_ORPHELINS et
+                                          OTO_UNIPILE_CLE_EXCLUSIVE ne sont pas
+                                          posés tous les deux
     oto-mcp maintenance check-boot    rejoue l'ordre du boot en transaction ANNULÉE
     oto-mcp maintenance apollo-phones facture les reveals de téléphone de la clé
                                           plateforme que personne n'a relus, puis
@@ -781,6 +782,10 @@ def unipile_fin_de_droit(*, dry_run: bool = False) -> dict:
 _ENV_UNIPILE_ORPHELINS = "OTO_UNIPILE_ORPHELINS"
 #: Borne de mise en service : un compte créé chez unipile AVANT elle n'est jamais touché.
 _ENV_UNIPILE_ORPHELINS_DEPUIS = "OTO_UNIPILE_ORPHELINS_DEPUIS"
+#: Déclare que la clé plateforme ne sert QUE cette instance. Une clé partagée avec un
+#: autre produit liste aussi SES comptes, sans ligne chez nous : « aucune ligne » n'y
+#: prouve pas « à personne ». Absente, le travail reste à blanc.
+_ENV_UNIPILE_CLE_EXCLUSIVE = "OTO_UNIPILE_CLE_EXCLUSIVE"
 #: Vie d'une demande de liaison : `db/unipile.create_unipile_pending` purge à 1 h, et
 #: `resolve_unipile_pending` ne rend plus une demande plus vieille.
 _VIE_DEMANDE_UNIPILE = timedelta(hours=1)
@@ -788,6 +793,11 @@ _VIE_DEMANDE_UNIPILE = timedelta(hours=1)
 
 def _unipile_orphelins_actif() -> bool:
     return os.environ.get(_ENV_UNIPILE_ORPHELINS, "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
+def _unipile_cle_exclusive() -> bool:
+    return os.environ.get(_ENV_UNIPILE_CLE_EXCLUSIVE, "").strip().lower() in (
         "1", "true", "yes", "on")
 
 
@@ -829,7 +839,11 @@ def unipile_orphelins(*, dry_run: bool = False) -> dict:
 
     Dans `_ALL` ET fermé par `OTO_UNIPILE_ORPHELINS` : même dispositif que
     `unipile-fin-de-droit` — le passage quotidien journalise ce qu'il supprimerait,
-    l'effet attend une décision prise après lecture du mode à blanc."""
+    l'effet attend une décision prise après lecture du mode à blanc.
+
+    ⚠️ Il ne supprime rien non plus sans `OTO_UNIPILE_CLE_EXCLUSIVE` : si un autre
+    produit branche des comptes sur la même clé, l'instance les liste et aucune ligne ne
+    les nomme ici. Ils sont en service ailleurs, et la suppression est irréversible."""
     from . import db
     from .capabilities import unipile_seats
     from .unipile_binding import MARGE_HORLOGE
@@ -840,7 +854,10 @@ def unipile_orphelins(*, dry_run: bool = False) -> dict:
         return {"configured": False,
                 "note": "aucune clé plateforme unipile : aucun siège à payer"}
     ouvert = _unipile_orphelins_actif()
-    ecrit = ouvert and not dry_run
+    exclusive = _unipile_cle_exclusive()
+    ecrit = ouvert and exclusive and not dry_run
+    manquants = [nom for nom, pose in ((_ENV_UNIPILE_ORPHELINS, ouvert),
+                                       (_ENV_UNIPILE_CLE_EXCLUSIVE, exclusive)) if not pose]
     borne = unipile_orphelins_depuis()
     age_minimal = _VIE_DEMANDE_UNIPILE + MARGE_HORLOGE
     maintenant = datetime.now(timezone.utc)
@@ -888,6 +905,7 @@ def unipile_orphelins(*, dry_run: bool = False) -> dict:
     return {
         "configured": True,
         "actif": ouvert,
+        "cle_exclusive": exclusive,
         "a_blanc": not ecrit,
         "borne": borne.isoformat(),
         "orphelins": orphelins,
@@ -899,7 +917,7 @@ def unipile_orphelins(*, dry_run: bool = False) -> dict:
         "note": (None if ecrit else
                  "à blanc : rien n'a été supprimé — `supprimes` dit ce qu'un passage "
                  "ouvert supprimerait"
-                 + ("" if ouvert else f" ({_ENV_UNIPILE_ORPHELINS} n'est pas posé)")),
+                 + (f" (non posé : {', '.join(manquants)})" if manquants else "")),
     }
 
 

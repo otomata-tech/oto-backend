@@ -625,7 +625,7 @@ oto_admin_platform_instructions	drift get list set	234efdd084e724de
 oto_admin_set_option	-	93c4acdb64cd4470
 oto_admin_signal	list notify_preview notify_send reroute set_status	0afbc1a5c0328129
 oto_admin_tenant	admin_add admin_remove admins disable enable get key_clear keys list org_grant org_grants org_revoke reload	d3642146f77cc623
-oto_admin_unipile_seat	list release	c3f70025b607665d
+oto_admin_unipile_seat	list release	e3671a6c4efb51d1
 oto_admin_user	get list set_role	fe90c33537874b74
 oto_admin_vault_health	-	fd3168d48576c83d
 oto_apps	act_as archive create delete_draft delete_source file files get grant_through_app join list move_source patch publish put_file put_source read_file reads restore revision revisions revoke_through_app roles set_drafts set_role set_scope source split unarchive unfile update validate	247aaac4f1afda35

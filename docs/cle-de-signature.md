@@ -115,15 +115,26 @@ valeur d'AVANT la rotation.
 
 Elles partagent la base, et rien n'établit qu'elles portent chacune leur propre clé.
 Avant tout, **comparer les deux valeurs sans les afficher**, par code retour, avec la
-fonction `lire` de docs/instance-cible.md (étape 6 du passage au lanceur) :
+fonction `lire` de docs/instance-cible.md (étape 6 du passage au lanceur). Chaque lecture
+est d'abord vérifiée NON VIDE : une lecture en échec rendrait du vide, et `cmp` dirait
+« clés distinctes » à tort.
 
 ```
-cmp -s <(lire OTO_MCP_OAUTH_STATE_SECRET /prod) <(lire OTO_MCP_OAUTH_STATE_SECRET /preprod) \
-  && echo "même clé" || echo "clés distinctes"
+comparer_cles() {
+  for r in /prod /preprod; do
+    [ -n "$(lire OTO_MCP_OAUTH_STATE_SECRET "$r")" ] \
+      || { echo "lecture vide ou en échec sous $r : arrêt, rien n'est comparé"; return 1; }
+  done
+  cmp -s <(lire OTO_MCP_OAUTH_STATE_SECRET /prod) <(lire OTO_MCP_OAUTH_STATE_SECRET /preprod) \
+    && echo "même clé" || echo "clés distinctes"
+}
+comparer_cles
 ```
 
-« même clé » : tourner les deux rôles, avec la même nouvelle valeur et la même ancienne,
-l'un juste après l'autre. « clés distinctes » : chaque rôle se tourne pour lui-même.
+Un arrêt : corriger l'accès au gestionnaire de secrets, puis recommencer ; ne rien
+conclure. « même clé » : tourner les deux rôles, avec la même nouvelle valeur et la même
+ancienne, l'un juste après l'autre. « clés distinctes » : chaque rôle se tourne pour
+lui-même.
 
 ### Étapes, par rôle
 

@@ -353,15 +353,13 @@ def _fermer(writer: asyncio.StreamWriter) -> None:
 
 
 async def ouvrir(*, script: str, requirements: list[str], duree_max_s: float,
-                 empreinte: str, limite: int, org_id: Optional[int] = None) -> Ouverture:
+                 empreinte: str, limite: int) -> Ouverture:
     """Ouvre une exécution sur la ferme. Lève, avant tout départ, `BacASableOccupe`
     pour une saturation (ferme pleine, empreinte différente depuis peu),
     `FermeIndisponible` pour une configuration (injoignable, secret ou certificat
     refusé, empreinte durablement différente), `ValueError` si la demande est refusée
     comme invalide (une dépendance hors liste blanche, la même erreur qu'en local).
-    Toute sortie avant le départ, annulation comprise, ferme la connexion.
-    L'attente d'une place CHEZ la ferme (de l'en-tête écrit à sa réponse) se mesure
-    (`places.mesurer_attente`, lieu `farm`) ; `org_id` n'y sert qu'à cette ligne."""
+    Toute sortie avant le départ, annulation comprise, ferme la connexion."""
     global _empreinte_differente_depuis
     hote, port = adresse()  # type: ignore[misc]
     try:
@@ -380,7 +378,6 @@ async def ouvrir(*, script: str, requirements: list[str], duree_max_s: float,
     entete = {"secret": _secret(), "empreinte": empreinte, "script": script,
               "requirements": list(requirements), "duree_max_s": float(duree_max_s),
               "attente_max_s": attente}
-    debut = time.monotonic()
     try:
         try:
             writer.write((json.dumps(entete) + "\n").encode())
@@ -404,8 +401,6 @@ async def ouvrir(*, script: str, requirements: list[str], duree_max_s: float,
             if code == "version_mismatch":
                 raise _empreinte_differente(message)
             if code == "busy":
-                places.mesurer_attente(debut, lieu="farm", portee="server", issue="busy",
-                                       org_id=org_id)
                 delai = int(reponse.get("retry_after") or ATTENTE_EMPREINTE_S)
                 raise _occupe(f"the recipe farm is full ({message}); retry in {delai} s.",
                               delai)
@@ -413,8 +408,6 @@ async def ouvrir(*, script: str, requirements: list[str], duree_max_s: float,
                 logger.error("ferme de recettes : secret refusé")
             raise _indisponible(f"the recipe farm refused ({code}: {message}).")
         _empreinte_differente_depuis = None
-        places.mesurer_attente(debut, lieu="farm", portee="server", issue="got",
-                               org_id=org_id)
         proc = ProcessusDistant(reader, writer, limite)
     except BaseException:
         # Refus, panne, ou annulation pendant l'attente d'une place : la connexion est
@@ -426,22 +419,21 @@ async def ouvrir(*, script: str, requirements: list[str], duree_max_s: float,
 
 
 def jouer_aller(*, requirements: list[str], tache, duree_max_s: float, empreinte: str,
-                limite_sortie: int, queue_erreurs: int,
-                org_id: Optional[int] = None) -> tuple[int, bytes, bytes]:
+                limite_sortie: int, queue_erreurs: int) -> tuple[int, bytes, bytes]:
     """L'aller simple (`executor.executer`) sur la ferme, depuis un FIL (l'appelant joue
     dans `run_in_threadpool`) : sa propre boucle. `tache(pyodide, wheels)` rend la tâche
     à envoyer. Rend `(code, sortie, erreurs)` comme `executor._jouer` ; lève
     `BacASableOccupe` ou `FermeIndisponible` avant le départ, `TimeoutError` au-delà de la durée,
     `OverflowError` si la sortie dépasse `limite_sortie`."""
     return asyncio.run(_aller(requirements, tache, duree_max_s, empreinte, limite_sortie,
-                              queue_erreurs, org_id))
+                              queue_erreurs))
 
 
 async def _aller(requirements, tache, duree_max_s, empreinte, limite_sortie,
-                 queue_erreurs, org_id=None):
+                 queue_erreurs):
     ouverture = await ouvrir(script="aller", requirements=requirements,
                              duree_max_s=duree_max_s, empreinte=empreinte,
-                             limite=limite_sortie + 1, org_id=org_id)
+                             limite=limite_sortie + 1)
     proc = ouverture.proc
     sortie, erreurs = bytearray(), bytearray()
     try:

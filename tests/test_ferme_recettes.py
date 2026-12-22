@@ -7,6 +7,7 @@ import asyncio
 import datetime
 import ipaddress
 import json
+import logging
 import os
 import pathlib
 import ssl
@@ -663,3 +664,51 @@ def test_l_agent_refuse_de_demarrer_sans_secret_ni_adresse_ni_tls(monkeypatch, p
     monkeypatch.setenv("FERME_RECETTES_TLS_CA", pki["ca"])
     monkeypatch.setenv("OTO_FUNCTIONS_ISOLATION", "bwrap")   # `direct` refusé à part
     assert agent_mod.Reglages.depuis_env().tls_ca == pki["ca"]
+
+
+# ── la mesure de l'attente d'une place CHEZ la ferme (pont, 22/12/2026) ────────
+
+def _mesures_ferme(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records
+            if r.getMessage().startswith("sandbox_place_wait") and "where=farm" in r.getMessage()]
+
+
+def test_une_ouverture_sans_attente_n_ecrit_rien(bac, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=places.logger.name)
+
+    async def scenario():
+        _, serveur = await _demarrer(monkeypatch)
+        async with serveur:
+            return await pont.executer_avec_pont(
+                sources={"r.py": "x"}, entrypoint="r:run", appeler=_appeler, sub="u1",
+                entree={"fake": "call"}, org_id=554)
+    assert asyncio.run(scenario())["ok"] is True
+    assert _mesures_ferme(caplog) == []
+
+
+def test_la_ferme_pleine_ecrit_un_refus_mesure(bac, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=places.logger.name)
+
+    async def scenario():
+        agent, serveur = await _demarrer(monkeypatch, places_n=1, attente_s=0.2)
+        async with serveur:
+            premiere = await distant.ouvrir(script="pont", requirements=[],
+                                            duree_max_s=30,
+                                            empreinte=executor.empreinte(), limite=1024)
+            premiere.proc.stdin.write(json.dumps(
+                {"nonce": "n", "job": {"input": {"fake": "sleep"}}, "wheels": []}).encode()
+                + b"\n")
+            await premiere.proc.stdin.drain()
+            with pytest.raises(places.BacASableOccupe):
+                await pont.executer_avec_pont(
+                    sources={"r.py": "x"}, entrypoint="r:run", appeler=_appeler,
+                    sub="u2", entree={"fake": "call"}, org_id=554)
+            premiere.proc.kill()
+            await premiere.proc.wait()
+            for _ in range(50):
+                if agent.en_cours == 0:
+                    break
+                await asyncio.sleep(0.1)
+    asyncio.run(scenario())
+    [ligne] = _mesures_ferme(caplog)
+    assert "scope=server outcome=busy org=554" in ligne and "u2" not in ligne

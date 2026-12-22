@@ -9,7 +9,6 @@ pouvait pas dire si des recettes avaient attendu. Une acquisition qui attend plu
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 import threading
@@ -179,71 +178,57 @@ def test_la_boucle_mesure_aussi_et_l_annulation_se_dit(monkeypatch, caplog):
     assert all(m[0] > places.SEUIL_ATTENTE_MS for m in mesures)
 
 
-# ── la ferme : l'attente d'une place CHEZ elle ────────────────────────────────
+# ── la ferme, aller simple : l'attente CHEZ elle, mesurée par `executor` ──────
+# (`distant.py` fait partie de l'empreinte du bac à sable : la mesure vit chez ses
+# appelants, `executor` et `pont` — le pont est éprouvé contre un vrai agent dans
+# `test_ferme_recettes.py`.)
 
-class _Ecrivain:
-    def __init__(self):
-        self.ecrit = b""
-        self.ferme = False
-
-    def write(self, data):
-        self.ecrit += data
-
-    async def drain(self):
-        pass
-
-    def close(self):
-        self.ferme = True
+def _aller(monkeypatch, jouer):
+    from oto_mcp.functions import executor
+    monkeypatch.setattr(distant, "jouer_aller", jouer)
+    monkeypatch.setattr(executor, "empreinte", lambda: "e" * 32)
+    return executor._executer_sur_la_ferme(sources={"f.py": "x"}, entrypoint="f:run",
+                                           requirements=[], mode="run", sub=_SUB,
+                                           entree={}, org_id=554)
 
 
-def _ferme(monkeypatch, reponse: dict, delai_s: float):
-    monkeypatch.setenv(distant.ENV_FERME, "127.0.0.1:8790")
-    monkeypatch.setenv(distant.ENV_SECRET, "s" * 64)
-    monkeypatch.setattr(distant, "contexte_tls", lambda: None)
-    ecrivain = _Ecrivain()
-
-    async def ouvrir_connexion(*a, **kw):
-        lecteur = asyncio.StreamReader()
-
-        def repondre():
-            lecteur.feed_data((json.dumps(reponse) + "\n").encode())
-
-        asyncio.get_running_loop().call_later(delai_s, repondre)
-        return lecteur, ecrivain
-
-    monkeypatch.setattr(distant.asyncio, "open_connection", ouvrir_connexion)
-    return ecrivain
-
-
-def _ouvrir():
-    async def f():
-        ouverture = await distant.ouvrir(script="pont", requirements=[], duree_max_s=5,
-                                         empreinte="e" * 32, limite=1024, org_id=554)
-        ouverture.proc.kill()
-        await ouverture.proc.wait()
-    return f()
-
-
-def test_la_ferme_mesure_l_attente_d_une_place(monkeypatch, caplog):
-    _ferme(monkeypatch, {"ok": True, "pyodide": "/p", "wheels": []}, 0.2)
+def test_l_aller_simple_mesure_l_attente_chez_la_ferme(monkeypatch, caplog):
+    _regler(monkeypatch, plafond=2)
     caplog.set_level(logging.INFO, logger=places.logger.name)
-    asyncio.run(_ouvrir())
+
+    def jouer(*, tache, **kw):
+        time.sleep(0.2)          # la ferme fait attendre sa place
+        tache("/p", [])
+        raise TimeoutError       # la suite n'importe pas ici
+
+    with pytest.raises(Exception):
+        _aller(monkeypatch, jouer)
     [(attendu, ou, portee, issue, org)] = _mesures(caplog)
     assert attendu >= 150 and (ou, portee, issue, org) == ("farm", "server", "got", "554")
 
 
-def test_la_ferme_pleine_mesure_un_refus(monkeypatch, caplog):
-    _ferme(monkeypatch, {"ok": False, "code": "busy", "message": "full",
-                         "retry_after": 3}, 0.2)
+def test_l_aller_simple_ferme_pleine_mesure_un_refus(monkeypatch, caplog):
+    _regler(monkeypatch, plafond=2)
     caplog.set_level(logging.INFO, logger=places.logger.name)
+
+    def jouer(**kw):
+        time.sleep(0.2)
+        raise places.BacASableOccupe("sandbox_busy: the recipe farm is full", 3)
+
     with pytest.raises(places.BacASableOccupe):
-        asyncio.run(_ouvrir())
+        _aller(monkeypatch, jouer)
     [(attendu, ou, portee, issue, org)] = _mesures(caplog)
     assert (ou, portee, issue, org) == ("farm", "server", "busy", "554")
 
 
-def test_la_ferme_qui_repond_tout_de_suite_n_ecrit_rien(monkeypatch, caplog):
-    _ferme(monkeypatch, {"ok": True, "pyodide": "/p", "wheels": []}, 0)
+def test_l_aller_simple_servi_tout_de_suite_n_ecrit_rien(monkeypatch, caplog):
+    _regler(monkeypatch, plafond=2)
     caplog.set_level(logging.INFO, logger=places.logger.name)
-    asyncio.run(_ouvrir())
+
+    def jouer(*, tache, **kw):
+        tache("/p", [])
+        raise TimeoutError
+
+    with pytest.raises(Exception):
+        _aller(monkeypatch, jouer)
     assert _mesures(caplog) == []

@@ -237,6 +237,9 @@ def _executer_sur_la_ferme(*, sources: dict, entrypoint: str, requirements: list
     harnais = _HARNAIS.read_text(encoding="utf-8")
 
     def tache(pyodide: str, roues: list[str]) -> dict:
+        # Appelée quand la ferme a donné sa place : la fin de l'attente chez elle.
+        places.mesurer_attente(ouverture, lieu="farm", portee="server", issue="got",
+                               org_id=org_id)
         return {"pyodide": pyodide, "wheels": roues, "nonce": nonce, "harness": harnais,
                 "job": {"sources": sources, "entrypoint": entrypoint, "mode": mode,
                         "input": entree if entree is not None else {}}}
@@ -245,12 +248,17 @@ def _executer_sur_la_ferme(*, sources: dict, entrypoint: str, requirements: list
     # d'une place chez elle) : ce qu'un refus annonce reste vrai.
     with places.place(sub, DELAI_S + places.MARGE_ARRET_S + distant.attente_ouverture_s(),
                       org_id=org_id):
-        debut = time.monotonic()
+        debut = ouverture = time.monotonic()
         try:
             code, sortie, erreurs = distant.jouer_aller(
                 requirements=sorted(set(requirements)), tache=tache, duree_max_s=DELAI_S,
                 empreinte=empreinte(), limite_sortie=MAX_REPONSE,
-                queue_erreurs=QUEUE_ERREURS, org_id=org_id)
+                queue_erreurs=QUEUE_ERREURS)
+        except BacASableOccupe:
+            # Refusée AVANT le départ (ferme pleine) : la fin d'une attente chez elle.
+            places.mesurer_attente(ouverture, lieu="farm", portee="server", issue="busy",
+                                   org_id=org_id)
+            raise
         except distant.FermeIndisponible as e:
             raise BacASableAbsent(str(e)) from None
         except TimeoutError:

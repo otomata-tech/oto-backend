@@ -234,8 +234,10 @@ toujours (le drapeau n'ouvre qu'un DELETE) ; posé de même par la révision et 
 démarrage. Testé contre PostgreSQL : UPDATE refusé, DELETE hors purge refusé (drapeau
 posé hors transaction compris), TRUNCATE refusé (drapeau compris), purge passée.
 
-**Les droits du service** sur le journal et sur la fonction de purge sont ceux de la
-table des droits du rôle applicatif (`db/droits_du_role.py`, `docs/role-applicatif.md`).
+**Les droits du service** : sous le rôle applicatif (`docs/role-applicatif.md`), SELECT et
+INSERT sur le journal (`db/droits_du_role.AJOUT_SEUL`) et EXECUTE sur la fonction de
+purge, rien d'autre. Testé sous le vrai rôle (`tests/test_role_applicatif_droits.py`) :
+DELETE et UPDATE refusés, drapeau de purge posé compris.
 
 **Conservation, posée par la plateforme.** L'org ne règle pas seule la durée de sa
 propre trace. `PUT /api/admin/orgs/{id}/connector-reads/retention` (super admin : une

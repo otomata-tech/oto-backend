@@ -593,19 +593,48 @@ def test_l_insertion_du_service_recoit_ses_valeurs_de_la_base(base):
     assert r["id"] != 987654321 and r["recent"] and r["x"] == xact
 
 
-def test_sans_update_ni_delete_sur_le_journal_le_service_demarre_et_purge(base, monkeypatch):
-    """Les droits tolérés (`TOLERES`) ne sont comptés ni en manque ni en trop : un état
-    où ils manquent reste admis, et la purge passe par sa fonction."""
-    from oto_mcp.db import lectures_sensibles as journal
-    role, org = base[2], _org()
-    _vieilles(base, org, [10, 400])
+def test_le_service_n_a_que_select_et_insert_sur_le_journal(base):
+    org = _org()
+    _vieilles(base, org, [1])
+    for drapeau in (False, True):
+        for ordre in ("DELETE FROM lectures_sensibles WHERE org_id = %s",
+                      "UPDATE lectures_sensibles SET patient = 'autre' WHERE org_id = %s"):
+            with _sous_le_role(base) as conn, \
+                    pytest.raises(psycopg.errors.InsufficientPrivilege):
+                if drapeau:
+                    conn.execute("SELECT set_config('oto.purge_lectures_sensibles', 'on', "
+                                 "true)")
+                conn.execute(ordre, (org,))
+    assert _restants(base, org) == ["j1"]
+
+
+def test_un_droit_retire_rendu_au_journal_est_en_trop_pour_la_sonde(base, monkeypatch):
+    role = base[2]
     with _proprio(base) as conn:
-        conn.execute(f"REVOKE UPDATE, DELETE ON lectures_sensibles FROM {role}")
+        conn.execute(f"GRANT DELETE ON lectures_sensibles TO {role}")
         conn.commit()
     try:
-        _sous_le_service(base, monkeypatch, role_applicatif.controler_le_demarrage)
-        assert _sous_le_service(base, monkeypatch, role_applicatif.sonde)["role"] == role
-        _sous_le_service(base, monkeypatch, journal.purger)
-        assert _restants(base, org) == ["j10"]
+        with pytest.raises(role_applicatif.RegimeIncoherent,
+                           match="en trop \\[lectures_sensibles:DELETE\\]"):
+            _sous_le_service(base, monkeypatch, role_applicatif.sonde)
     finally:
         assert _livrer(base, monkeypatch) == 0
+
+
+def test_le_code_du_premier_tag_tourne_et_purge_sous_les_droits_resserres(base, monkeypatch):
+    """Le code qui tolérait encore UPDATE et DELETE sur le journal (`TOLERES`) démarre,
+    passe la sonde, écrit et purge sous les droits de cette version."""
+    from oto_mcp.db import droits_du_role
+    from oto_mcp.db import lectures_sensibles as journal
+    org = _org()
+    _vieilles(base, org, [10, 400])
+    monkeypatch.setattr(droits_du_role, "TOLERES",
+                        {"lectures_sensibles": ("UPDATE", "DELETE")})
+    _sous_le_service(base, monkeypatch, role_applicatif.controler_le_demarrage)
+    assert _sous_le_service(base, monkeypatch, role_applicatif.sonde)["role"] == base[2]
+    _sous_le_service(base, monkeypatch, lambda: journal.ecrire([{
+        "org_id": org, "utilisateur_id": "u", "courriel": None, "token_kind": "oauth",
+        "voie": "mcp", "compte": None, "outil": "o", "connecteur": "c", "nature": "n",
+        "dossier": None, "patient": "neuf", "call_uid": "x"}]))
+    _sous_le_service(base, monkeypatch, journal.purger)
+    assert _restants(base, org) == ["neuf", "j10"]

@@ -13,7 +13,8 @@ séquence. Ce qu'elle retire au service : le DDL, la propriété, `TRUNCATE`, `R
 écrit aussi par SQL composé (purges et imports de périmètre, ré-adressage des comptes sur
 toutes les colonnes `*_sub`, `ON CONFLICT DO UPDATE` qui exige `UPDATE`), qu'un relevé
 textuel ne voit pas ; resserrer une table (ajout seul, `UPDATE` par colonne) se fait
-table par table, prouvé par la suite jouée sous le rôle.
+table par table, prouvé par la suite jouée sous le rôle. Resserrée : `lectures_sensibles`
+(ajout seul, purgée par sa fonction, `FONCTIONS`).
 
 **Une séquence possédée par une colonne** (SERIAL, `OWNED BY`, identité) se déclare
 « table.colonne », jamais par son nom : ce nom suit la table à sa naissance, pas à son
@@ -282,9 +283,7 @@ DROITS: dict[str, tuple[str, ...]] = {
 #: Droits encore accordés en plus de `DROITS`, que le contrôle ne compte ni en manque ni en
 #: trop : la livraison les accorde, un état où ils manquent reste admis au démarrage et
 #: par la sonde.
-TOLERES: dict[str, tuple[str, ...]] = {
-    "lectures_sensibles": ("UPDATE", "DELETE"),
-}
+TOLERES: dict[str, tuple[str, ...]] = {}
 
 #: fonction (nom et arguments, tels que `pg_get_function_identity_arguments` les écrit)
 #: -> privilèges accordés au rôle applicatif. La livraison retire tout EXECUTE accordé au

@@ -874,7 +874,7 @@ def test_un_run_commence_repart_une_seule_fois_quand_claude_revient(live, clos):
 
     assert (job["id"], job["attempts"], job["payload"]["model"]) == (jid, 2, "sub:sonnet")
     assert job["run_id"] == (None if clos else run)
-    assert _par_claude(oid) is None and _reserver([oid]) is None, "pas de seconde exécution"
+    assert _par_claude(oid) is None and _reserver([oid]) is None, "jamais pris deux fois"
 
 
 def test_un_run_deja_detache_compte_encore(live):
@@ -1145,12 +1145,14 @@ def test_relancer_un_travail_replie_mort_repart_du_modele_demande(live, monkeypa
 
 
 @pytest.mark.parametrize("fin", ["done", "failed"])
-def test_relancer_un_run_replie_repart_du_modele_de_l_agent(live, monkeypatch, fin):
+@pytest.mark.parametrize("cas", ["repli-referme", "cle-partagee-non-choisie"])
+def test_relancer_un_run_replie_repart_du_modele_de_l_agent(
+        cle_de_plateforme, monkeypatch, cas, fin):
     """`runner.triggers op=rerun` recopie la charge d'un travail FINI, et l'enfilage retire
     le stamp. Repliée, la copie serait un travail OpenRouter ordinaire : payable par la clé
     partagée sans que l'org l'ait choisi, et servi même le repli refermé. Le contrôle et la
     copie partent du modèle demandé."""
-    from oto_mcp import db
+    from oto_mcp import credentials_store, db
     from oto_mcp.capabilities import _acces_agent
     from oto_mcp.capabilities import runner_triggers as RT
     from oto_mcp.capabilities._types import ResolvedCtx
@@ -1162,7 +1164,11 @@ def test_relancer_un_run_replie_repart_du_modele_de_l_agent(live, monkeypatch, f
     with _connect() as conn:
         conn.execute("UPDATE runner_jobs SET status = %s, finished_at = NOW() WHERE id = %s",
                      (fin, jid))
-    P.set_repli_api(oid, _F, False, "banc")
+    if cas == "repli-referme":
+        P.set_repli_api(oid, _F, False, "banc")
+    else:   # sa clé retirée ; la clé partagée accordée pour autre chose, pas pour ce repli
+        assert credentials_store.clear_credential("org", str(oid), _OR)
+        credentials_store.platform_grant(_OR, f"org:{oid}", daily_quota=1_000_000)
     monkeypatch.setattr(db, "get_trigger", lambda *a, **k: {"id": 77, "sub": dem})
     monkeypatch.setattr(_acces_agent, "exiger", lambda *a, **k: None)
     monkeypatch.setattr(RT, "exiger_un_lancement_sans_role_plateforme", lambda *a, **k: None)
@@ -1178,7 +1184,7 @@ def test_relancer_un_run_replie_repart_du_modele_de_l_agent(live, monkeypatch, f
     p = _etat(neuf)["payload"]
     assert (p["model"], p["model_family"], p["rerun_of"]) == ("sub:sonnet", _F, jid)
     assert "max_tokens" not in p and "providers" not in p
-    assert _reserver([oid]) is None, "repli refermé : il attend Claude"
+    assert _reserver([oid]) is None, "ni repli ni clé non choisie : il attend Claude"
     _claude_revient(dem)
     assert _par_claude(oid)["id"] == neuf
 

@@ -95,7 +95,7 @@ _TITRE_HTML_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 
 def _refus_nomme(r: httpx.Response) -> Optional[dict]:
     """Le refus que FOD nomme par un `code` (`{"code": …, "successeurs": […]}`), sous
-    `detail` ou à la racine du corps ; None pour tout autre corps."""
+    `detail` ou à la racine du corps, sans adresse interne ; None pour tout autre corps."""
     try:
         corps = r.json()
     # noqa: SILENT — corps non-JSON : ce n'est pas un refus nommé
@@ -103,14 +103,16 @@ def _refus_nomme(r: httpx.Response) -> Optional[dict]:
         return None
     if isinstance(corps, dict) and isinstance(corps.get("detail"), dict):
         corps = corps["detail"]
-    return corps if isinstance(corps, dict) and "code" in corps else None
+    if not isinstance(corps, dict) or "code" not in corps:
+        return None
+    return json.loads(_public(json.dumps(corps, ensure_ascii=False)))
 
 
 def _detail(r: httpx.Response) -> str:
     refus = _refus_nomme(r)
     if refus is not None:
         # Entier et en JSON : coupé, il perdrait une partie des valeurs à reprendre.
-        return _public(json.dumps(refus, ensure_ascii=False))
+        return json.dumps(refus, ensure_ascii=False)
     try:
         brut = r.json().get("detail", r.text)
     # noqa: SILENT — corps non-JSON : le texte brut EST le détail rendu
@@ -144,20 +146,22 @@ class FodError(RuntimeError):
     « Internal server error. » — un 502 « source amont indisponible », un 400
     « commune inconnue » et une vraie panne se lisaient pareil (#1454).
     `status_code` est l'attribut que la taxonomie lit ; `detail` est le texte du
-    service, déjà purgé de toute adresse interne.
+    service, déjà purgé de toute adresse interne ; `refus` est le corps d'un refus nommé.
     """
 
-    def __init__(self, status_code: int, message: str, detail: str = "") -> None:
+    def __init__(self, status_code: int, message: str, detail: str = "",
+                 refus: Optional[dict] = None) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.detail = detail
+        self.refus = refus
 
 
 def _raise_for(r: httpx.Response) -> None:
     if r.status_code < 400:
         return
     detail = _detail(r)
-    raise FodError(r.status_code, _message(r, detail), detail)
+    raise FodError(r.status_code, _message(r, detail), detail, _refus_nomme(r))
 
 
 def _message(r: httpx.Response, detail: str) -> str:

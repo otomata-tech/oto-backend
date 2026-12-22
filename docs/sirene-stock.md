@@ -27,7 +27,8 @@ Stock complet (~43M établissements, parquet ~2GB) interrogé via DuckDB :
 - **Codes NAF** : le stock passe de la NAF rév. 2 à la NAF 2025 quand FOD charge le fichier de
   2027 ; aucun code n'est commun aux deux listes. Ni table de passage ni traduction ici : le 400
   de FOD qui nomme les successeurs d'un ancien code arrive entier à l'agent, par `fr_search` et
-  `fr_stock_search` (`fod/http._refus_nomme`, `tests/fod/test_fod_refus_naf.py`).
+  `fr_stock_search` (`fod/http._refus_nomme`, `tests/fod/test_fod_refus_naf.py`), et en 400 à
+  l'appelant de `GET /api/sirene/search` (`error` = le `code`, `details` = le corps).
 - Refresh : data.gouv republie mensuellement (URL datée → `deploy/refresh_sirene_stock_s3.sh`
   résout l'URL via l'API data.gouv puis push S3, à lancer sur la box de prod ; **cron non installé** —
   le parquet bouge lentement, refresh manuel quand ça compte).

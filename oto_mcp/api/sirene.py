@@ -25,6 +25,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from oto_mcp.fod import client as sirene_duckdb  # ADR 0028: scan offloaded to FOD
+from oto_mcp.fod.http import FodError
 
 
 AuthFn = Callable[..., Awaitable[tuple[str | None, JSONResponse | None]]]
@@ -148,6 +149,12 @@ def make_routes(
             )
         except asyncio.TimeoutError:
             return json_error(request, 504, f"fod_timeout: no response within {_FOD_TIMEOUT_SCAN_S}s")
+        except FodError as e:
+            if e.status_code != 400:
+                raise
+            if e.refus:  # named refusal: its whole body says what to send instead
+                return json_error(request, 400, e.refus["code"], details=e.refus)
+            return json_error(request, 400, "invalid_input", e.detail)
         return json_response(request, {
             "items": items,
             "count": len(items),

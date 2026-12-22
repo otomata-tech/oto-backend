@@ -360,3 +360,87 @@ def test_un_travail_deja_en_file_est_arrete_a_la_reservation(chine, monkeypatch)
     out = runner_jobs._avec_cle(job, "openrouter", "worker:x", worker=True, metre=True)
     assert arrete["jid"] == 5 and "Chine" in arrete["raison"]
     assert out["delegation_refusee"] == arrete["raison"]
+
+
+# ── 6. les hôtes servis viennent du catalogue, à la réservation ──────────────
+
+M3 = "minimax/minimax-m3"
+_ANCIENNE = ["parasail/fp8", "streamlake/fp8", "gmicloud/fp8"]
+
+
+@pytest.fixture
+def reserver(monkeypatch, chine):
+    """Le `claim` d'un worker de plateforme, sur un travail tel que la file le garde."""
+    from oto_mcp.capabilities import _modele
+    from oto_mcp.capabilities._types import ResolvedCtx
+    monkeypatch.setattr(_modele, "modele_eteint", lambda org, model: False)
+    monkeypatch.setattr(runner_jobs, "_delegue", lambda j, bail, sub: j)
+    monkeypatch.setattr(runner_jobs, "_cle_de_modele", lambda org, depot: ("cle-org", None))
+    monkeypatch.setattr(runner_jobs.db, "arreter_definitivement", lambda *a: True)
+
+    def _reserver(payload, kind="start"):
+        monkeypatch.setattr(runner_jobs.db, "claim_next_job", lambda *a, **k: {
+            "id": 5, "org_id": 42, "sub": "u-1", "kind": kind, "payload": payload})
+        return runner_jobs._jobs(
+            ResolvedCtx(sub="worker:x", org_id=None, platform_worker=True),
+            runner_jobs.JobsInput(op="claim", provider="openrouter"))["job"]
+    return _reserver
+
+
+def _charge_en_file(model=M3, **kw):
+    return {"model": model, "model_family": "openrouter", "effort": "medium",
+            "max_output_tokens": 16000, **kw}
+
+
+def test_un_travail_reste_en_file_part_avec_les_hotes_du_jour(reserver):
+    en_file = _charge_en_file(providers=list(_ANCIENNE))
+    servi = reserver(en_file)
+    assert servi["model_key"] == "cle-org"
+    assert servi["payload"]["providers"] == runner_models.hotes(M3)
+    assert en_file["providers"] == _ANCIENNE, "le travail stocké ne change pas"
+
+
+def test_la_suite_d_un_run_part_avec_les_hotes_du_jour(reserver):
+    """`modele_du_run` rend le modèle du run, pas ses hôtes : la réservation les pose."""
+    servi = reserver(_charge_en_file(FLASH), kind="continue")
+    assert servi["payload"]["providers"] == runner_models.hotes(FLASH)
+
+
+def test_chine_ecartee_seuls_les_hotes_du_catalogue_partent(reserver, chine):
+    """La région se juge et l'appel part sur la même liste."""
+    chine["permise"] = False
+    servi = reserver(_charge_en_file(providers=list(_ANCIENNE)))
+    assert "delegation_refusee" not in servi
+    regions = {runner_models.HOTES[p.split("/")[0]][1] for p in servi["payload"]["providers"]}
+    assert regions == {"us"}
+    arrete = reserver(_charge_en_file(FLASH, providers=["deepinfra/fp8"]))
+    assert "Chine" in arrete["delegation_refusee"] and "model_key" not in arrete
+
+
+def test_un_modele_sorti_du_catalogue_est_arrete_a_la_reservation(reserver):
+    arrete = reserver(_charge_en_file("z-ai/glm-5.3", providers=["parasail/fp8"]))
+    assert "inconnu du catalogue" in arrete["delegation_refusee"]
+    assert "model_key" not in arrete
+
+
+def test_un_modele_sans_hote_epingle_n_en_emporte_aucun():
+    servi = runner_jobs._charge_servie({"id": 5, "org_id": 42, "payload": {
+        "model": "claude-sonnet-5", "model_family": "anthropic",
+        "providers": ["parasail/fp8"]}})
+    assert "providers" not in servi["payload"]
+
+
+@pytest.mark.parametrize("kind", ["start", "continue"])
+def test_les_hotes_ne_se_declarent_pas_a_l_enfilage(monkeypatch, chine, kind):
+    """Comme la famille : retirés de la charge reçue, déduits du modèle."""
+    from oto_mcp.capabilities import _modele
+    from oto_mcp.capabilities._types import ResolvedCtx
+    monkeypatch.setattr(_modele, "modele_eteint", lambda org, model: False)
+    monkeypatch.setattr(runner_jobs._abonnement, "exiger_a_la_pose", lambda *a, **k: None)
+    monkeypatch.setattr(runner_jobs.db, "modele_du_run", lambda run, org: {
+        "model": M3, "model_family": "openrouter"})
+    charge = runner_jobs.charge_et_modele(
+        ResolvedCtx(sub="u-1", org_id=42),
+        runner_jobs.JobsInput(op="enqueue", kind=kind, run_id="run-9",
+                              payload={"model": M3, "providers": ["autre/fp8"]}))
+    assert charge.get("providers") == (runner_models.hotes(M3) if kind == "start" else None)

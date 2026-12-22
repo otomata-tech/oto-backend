@@ -635,6 +635,11 @@ def _charge_servie(job: dict) -> dict:
     vécu du 04 au 06/09/2026, puis masqué par l'injection du texte dans le cadre
     (`system`, v1.244.0), retirée le 13/09/2026.
 
+    **Les hôtes épinglés du modèle** (`payload.providers`) : ceux du catalogue du JOUR
+    (`runner_models.hotes`), jamais ceux que la charge a gardés. `_avec_cle` juge la
+    région du modèle sur ce même catalogue : le contrôle et l'appel lisent une seule
+    liste, pour un travail resté en file comme pour la suite d'un run.
+
     ⚠️ Rien de tout cela n'est un droit : l'org servie est celle où le porteur a
     été vérifié, et un appel hors de ses droits reste un refus nommé, jamais un
     repli sur son org active. Une liste d'outils qui n'est pas une liste n'est pas
@@ -648,6 +653,9 @@ def _charge_servie(job: dict) -> dict:
     # La MÊME liste que celle que le serveur tient à chaque appel (`outils_du_travail`).
     if "tools" in p or p.get("procedure"):
         p["tools"] = outils_du_travail.outils_servis(p)
+    p.pop("providers", None)
+    if hotes := runner_models.hotes(p.get("model")):
+        p["providers"] = hotes
     return {**job, "payload": p}
 
 
@@ -704,6 +712,11 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
         # déclarée. La pose le refuse désormais (`_modele.exige_un_modele`) ; ceci
         # arrête ce qui a été posé avant, ou enfilé à la main, raison écrite.
         return _refuser_sans_cle(job, appelant, _SANS_MODELE)
+    if famille in runner_models.ROUTEURS and (motif := runner_models.motif_sans_famille(
+            (job.get("payload") or {}).get("model"))):
+        # Un modèle ROUTÉ sorti du catalogue depuis la pose : plus d'hôtes épinglés ni de
+        # région à juger. Le servir laisserait le routeur choisir. Arrêté, raison écrite.
+        return _refuser_sans_cle(job, appelant, motif)
     if _modele.region_bloquee(job["org_id"], (job.get("payload") or {}).get("model")):
         # L'org a ÉCARTÉ la région où tourne ce modèle (`orgs.allow_cn_models`) depuis
         # que le travail a été posé : il n'est servi sur AUCUNE clé, la sienne comme la
@@ -1813,7 +1826,8 @@ def charge_et_modele(ctx: ResolvedCtx, inp: JobsInput) -> Optional[dict]:
     travail (`claim_next_job`) : une famille posée par l'appelant enverrait un
     modèle Mistral à un worker Anthropic, qui le recevrait comme une commande
     valide. Celle qui arrive dans la charge est donc retirée, et recalculée depuis
-    `model` — refusé s'il est hors catalogue.
+    `model` — refusé s'il est hors catalogue. De même les hôtes épinglés (`providers`),
+    que le catalogue seul déclare.
 
     ⚠️ **Un `continue` reprend le modèle de son run**, quel que soit celui qu'on lui
     passe : un fil ouvert sur une voie ne se poursuit pas sur une autre. Un run
@@ -1821,7 +1835,7 @@ def charge_et_modele(ctx: ResolvedCtx, inp: JobsInput) -> Optional[dict]:
     if inp.payload is None and inp.kind != "continue":
         return None
     charge = {k: v for k, v in (inp.payload or {}).items()
-              if k not in ("model", "model_family")}
+              if k not in ("model", "model_family", "providers")}
     # L'allowlist au canonique : c'est elle que le worker confronte, EXACTEMENT, au
     # `tools/list` qu'on lui sert en canonique (`tool_alias.prefix_for`).
     if "tools" in charge:

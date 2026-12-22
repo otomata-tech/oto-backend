@@ -1224,7 +1224,14 @@ l'épingle rend le tour prévisible et borne son prix. Un hôte peut cesser de s
 modèle : `python -m scripts.hotes_openrouter` (réseau, sans clé, hors CI) compare la liste
 épinglée à ce qu'OpenRouter sert, donne les prix, et sort en erreur si un hôte a disparu.
 Plus aucun hôte épinglé disponible : le tour échoue et le run est clos en `failed` avec la
-réponse d'OpenRouter, sans passer à un hôte hors de la liste. Les modèles
+réponse d'OpenRouter, sans passer à un hôte hors de la liste.
+
+La liste servie vient toujours du catalogue À LA RÉSERVATION
+(`capabilities/runner_jobs._charge_servie`) : un travail resté en file ou la suite d'un run
+(`continue`) partent avec les hôtes du jour, ceux sur lesquels la région du modèle est
+jugée. Un modèle OpenRouter sorti du catalogue est arrêté à la réservation, raison écrite.
+
+Les modèles
 ouverts sont placés APRÈS les familles d'avant : le défaut proposé ne bouge pas tant qu'une
 famille antérieure est servie.
 

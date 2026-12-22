@@ -339,6 +339,13 @@ def valider_effort(effort: Optional[str], model: Optional[str] = None) -> Option
     return effort
 
 
+def hotes(model: Optional[str]) -> list[str]:
+    """Les hôtes OpenRouter épinglés AUJOURD'HUI pour ce modèle, dans l'ordre de
+    préférence ; vide pour un modèle inconnu, ou servi par son seul fournisseur."""
+    m = _PAR_ID.get(model or "")
+    return list(m.providers) if m else []
+
+
 def charge(model: Optional[str], effort: Optional[str] = None) -> dict:
     """Ce qu'un travail emporte de son modèle : `{model, model_family}`, plus
     `effort` et `max_output_tokens` (14/09/2026) SI le modèle catalogué les déclare —
@@ -370,7 +377,7 @@ def charge(model: Optional[str], effort: Optional[str] = None) -> dict:
             log.warning("effort déclaré %r écarté : le modèle %s ne l'admet pas, le travail "
                         "garde l'effort du catalogue (%r)", effort, model, m.effort)
     if m.providers:
-        charge["providers"] = list(m.providers)
+        charge["providers"] = hotes(model)
     return charge
 
 

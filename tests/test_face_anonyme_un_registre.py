@@ -3,7 +3,7 @@
 Le registre MCP se construit UNE fois. Le mode non authentifié (un projet publié en
 `anonymous` ou `secret`, ADR 0032) n'est pas un second serveur : c'est une FACE du même
 registre, montée sans auth, dont la visibilité est restreinte par
-`anon_visibility.AnonymousVisibilityMiddleware` à l'allowlist calculée par
+`anon_visibility.VisibiliteAnonyme` à l'allowlist calculée par
 `subdomain_project.current_allowlist` — la règle n'est écrite qu'à ces deux endroits.
 
 Ce banc ne simule rien du chemin : `HostDispatch` → face anonyme → session MCP réelle
@@ -148,19 +148,21 @@ def test_la_face_anonyme_n_appelle_pas_un_outil_hors_allowlist(racine):
                              "isError": True}, rep
 
 
-def test_la_face_anonyme_atteinte_sans_projet_ne_liste_rien(monkeypatch):
+def test_la_face_anonyme_atteinte_sans_projet_ne_sert_rien():
     """Fail-CLOSED : la face anonyme jointe sans contexte de projet résolu (aucun
     chemin de `HostDispatch` n'y mène, c'est la garde du jour où l'un y mènerait)
-    ne sert aucun outil — même à froid, avant tout listage réussi."""
-    monkeypatch.setattr("oto_mcp.anon_visibility._ALL_NAMES_CACHE", set())
+    ne sert aucun outil, au listage comme à l'appel."""
     _, _, anon_app = _faces()
     with TestClient(anon_app) as client:
-        assert _Session(client, f"banc.mcp.{_DOMAINE}").outils() == []
+        s = _Session(client, f"banc.mcp.{_DOMAINE}")
+        assert s.outils() == []
+        rep = s.requete("tools/call", {"name": "fr_search", "arguments": {}})
+        assert rep["result"]["content"][0]["text"] == "Unknown tool `fr_search`."
 
 
 def test_la_face_authentifiee_du_meme_registre_n_est_pas_restreinte(racine):
-    """Le middleware de visibilité anonyme est dans la chaîne commune : hors de la face
-    anonyme il ne masque RIEN. Le host canonique, sur le même registre, liste ce que
+    """La visibilité anonyme est posée sur le registre commun : hors de la face
+    anonyme elle ne masque RIEN. Le host canonique, sur le même registre, liste ce que
     liste un client sans aucune face (en mémoire) — le catalogue entier."""
     from fastmcp import Client
 

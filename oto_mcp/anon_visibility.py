@@ -9,35 +9,31 @@ Ce qu'elle laisse voir est déclaré ICI et nulle part ailleurs : sur la face an
 visibilité n'est PAS la denylist per-(sub, org) habituelle (il n'y a pas de sub) — c'est
 l'**allowlist** du projet résolu (`subdomain_project.current_allowlist`, preset + opt-ins).
 Tout le reste est masqué **fail-CLOSED** : une face anonyme atteinte sans projet résolu
-ne voit RIEN. Hors de la face anonyme, le middleware ne fait rien — il est dans la chaîne
-commune, il ne restreint que la face qui le demande. Banc :
+ne voit RIEN. La règle est relue à CHAQUE requête (`VisibiliteAnonyme`), jamais retenue par
+la session. Hors de la face anonyme elle ne masque rien : elle est posée sur le registre
+commun, elle ne restreint que la face qui le demande. Banc :
 `tests/test_face_anonyme_un_registre.py`.
 """
 from __future__ import annotations
 
 import contextvars
-import logging
 
 import fastmcp
 from fastmcp.server.http import create_streamable_http_app
-from fastmcp.server.middleware import Middleware
-from fastmcp.server.transforms.visibility import disable_components
+from fastmcp.server.transforms.visibility import Visibility
+from fastmcp.tools.base import Tool
 
 from . import subdomain_project
-from .journal_erreurs import type_de
 
-logger = logging.getLogger(__name__)
-
-# Backstop FAIL-CLOSED : tous les noms de tools vus lors d'un list_tools réussi. Si le
-# listing échoue (rare, in-memory), on masque au moins ce qu'on connaît (sinon la
-# denylist serait incomplète → fuite publique).
-_ALL_NAMES_CACHE: set[str] = set()
-
-# Posée par la face anonyme pour la durée de chaque requête HTTP qu'elle reçoit. La
-# session MCP naît de l'`initialize` et hérite de son contexte : c'est le même chemin
-# que fastmcp emprunte pour rendre la requête HTTP visible à `on_initialize`.
+# Posée par la face anonyme pour la durée de chaque requête HTTP qu'elle reçoit ; le SDK
+# MCP traite chaque message dans le contexte de la requête qui l'apporte.
 _FACE_ANONYME: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "oto_face_anonyme", default=False)
+
+
+def sur_la_face_anonyme() -> bool:
+    """La requête courante est-elle entrée par la face anonyme ?"""
+    return _FACE_ANONYME.get()
 
 
 class _MarqueFaceAnonyme:
@@ -76,26 +72,23 @@ def face_anonyme(mcp: fastmcp.FastMCP):
     return app
 
 
-class AnonymousVisibilityMiddleware(Middleware):
-    async def on_initialize(self, context, call_next):
-        result = await call_next(context)
-        anon_ctx = subdomain_project.current_anon_context()
-        if not _FACE_ANONYME.get() and anon_ctx is None:
-            return result           # face authentifiée : la visibilité est celle du sub
-        ctx = getattr(context, "fastmcp_context", None)
-        if ctx is None:
-            logger.warning("anon visibility: fastmcp_context is None")
-            return result
-        # Face anonyme sans projet résolu → allowlist VIDE : rien n'est servi.
-        allow = subdomain_project.current_allowlist() or frozenset()
-        try:
-            all_tools = await ctx.fastmcp.list_tools(run_middleware=False)
-            all_names = {t.name for t in all_tools}
-            _ALL_NAMES_CACHE.update(all_names)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("anon visibility: list_tools failed (fail-closed via cache): %s", type_de(e))
-            all_names = set(_ALL_NAMES_CACHE)
-        to_hide = all_names - set(allow)
-        if to_hide:
-            await disable_components(ctx, names=to_hide, components={"tool"})
-        return result
+class VisibiliteAnonyme(Visibility):
+    """L'allowlist du projet de la requête COURANTE, posée une fois sur le registre
+    (`server._build_mcp`). FastMCP la consulte à chaque résolution d'un composant :
+    listage, appel par le nom ou par le nom haché d'un écran, lecture. Un outil hors liste
+    y est donc un outil inconnu, sans qu'aucun état de session n'entre en jeu.
+
+    Une RESSOURCE ou un PROMPT ne se sert jamais sur la face anonyme : les seules
+    ressources du registre sont les pages de `data_app` et d'`oto_procedure_app`, deux
+    outils qui exigent un compte."""
+
+    def __init__(self) -> None:
+        super().__init__(False)
+
+    def _matches(self, component) -> bool:
+        allow = subdomain_project.current_allowlist()
+        if allow is None:
+            # Face authentifiée : la visibilité est celle du sub. Face anonyme sans
+            # projet résolu : rien n'est servi.
+            return sur_la_face_anonyme()
+        return not (isinstance(component, Tool) and component.name in allow)

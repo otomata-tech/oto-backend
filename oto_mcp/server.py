@@ -999,7 +999,7 @@ def _build_mcp(transport: str, verifier: JWTVerifier | None = None) -> FastMCP:
     instance.add_middleware(LectureSensibleMiddleware())
 
     # 8. Capture des exceptions de tools vers Sentry (no-op si OTO_SENTRY_DSN absent) —
-    # INNERMOST des appels d'outil (la visibilité anonyme, sous lui, n'agit qu'au handshake) :
+    # INNERMOST des appels d'outil :
     # au plus près du handler, capture le vrai traceback AVANT le calllog
     # (qui pourra stamper l'event_id) et l'enveloppe (qui scrubbe). Les erreurs de tool
     # sont des erreurs JSON-RPC en HTTP 200 → invisibles à l'intégration Starlette.
@@ -1014,12 +1014,11 @@ def _build_mcp(transport: str, verifier: JWTVerifier | None = None) -> FastMCP:
     instance.add_middleware(SentryToolErrorMiddleware())
 
     # 9. Visibilité de la FACE ANONYME (ADR 0032, oto-backend#534) — un registre, deux
-    # faces : ce middleware ne restreint que les sessions nées sur `face_anonyme`, à
-    # l'allowlist du projet publié ; ailleurs il ne fait rien. Le plus INTERNE, comme
-    # quand il était seul sur une instance anonyme construite à part : il masque APRÈS
-    # que tout le reste de la chaîne a servi l'`initialize`.
-    from .anon_visibility import AnonymousVisibilityMiddleware
-    instance.add_middleware(AnonymousVisibilityMiddleware())
+    # faces : sur `face_anonyme`, l'allowlist du projet publié, relue à chaque requête ;
+    # ailleurs elle ne masque rien. Une TRANSFORMATION du registre, pas un middleware :
+    # le listage et l'appel résolvent l'outil par elle, un seul contrôle pour les deux.
+    from .anon_visibility import VisibiliteAnonyme
+    instance.add_transform(VisibiliteAnonyme())
 
     logger.info("boot: middleware_chain[%s] %.0f ms", transport,
                 (time.monotonic() - _debut_middlewares) * 1000)

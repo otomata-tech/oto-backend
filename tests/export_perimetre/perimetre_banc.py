@@ -218,6 +218,17 @@ def semer_cas_du_role(c, s: dict, m: str) -> dict:
     c.execute("INSERT INTO higgsfield_jobs (request_id, org_id, sub, model, "
               "prix_microdollars, approximatif) VALUES (%s, NULL, %s, 'fictif', 1, false)",
               (f"higgs-{m}", bob))
+    # Le lien d'une procédure PERSONNELLE de bob, et son lecteur.
+    procedure = c.execute(
+        "INSERT INTO org_instructions (owner_type, owner_id, slug, body_md) "
+        "VALUES ('user', %s, %s, %s) RETURNING id", (bob, f"perso-{m}", f"fais {m}")
+    ).fetchone()["id"]
+    partage = c.execute(
+        "INSERT INTO process_shares (instruction_id, org_id, token_hash, created_by) "
+        "VALUES (%s, NULL, %s, %s) RETURNING id",
+        (procedure, f"lien-{m}", bob)).fetchone()["id"]
+    c.execute("INSERT INTO process_share_readers (share_id, reader_sub, recorded) "
+              "VALUES (%s, %s, true)", (partage, f"lecteur-{m}"))
     return {"instance": instance}
 
 

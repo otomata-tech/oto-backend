@@ -242,6 +242,8 @@ def test_la_purge_efface_l_org_et_rien_d_autre(base):
         # pose, et la suppression que le déclencheur a écrite pendant la purge.
         assert ecrit["connector_account_rules"] == 1
         assert ecrit["connector_account_share_events"] == 2
+        # Le lien d'une procédure personnelle de bob part avec lui, et son lecteur.
+        assert ecrit["process_shares"] == ecrit["process_share_readers"] == 1
         assert c.execute("SELECT count(*) AS n FROM users WHERE sub = %s",
                          (a["bob"],)).fetchone()["n"] == 0
         assert c.execute("SELECT count(*) AS n FROM users WHERE sub = ANY(%s)",

@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..export_perimetre.classement import CLASSEMENT, EXPORTEES, Table
+from ..export_perimetre.classement import CLASSEMENT, EXPORTEES, Table, regle_de_purge
 from ..export_perimetre.regles import Ou, ParOrg, ParSubSansOrg, Regle
 
 EFFACER = "effacer"
@@ -244,7 +244,7 @@ def decision(table: str, entree: Table) -> Decision:
 
 def regle_de(entree: Table, d: Decision) -> Regle | None:
     """La règle qui dit quelles lignes la décision vise."""
-    return d.regle or entree.regle
+    return d.regle or regle_de_purge(entree)
 
 
 def verifier(classement: dict[str, Table] = CLASSEMENT,

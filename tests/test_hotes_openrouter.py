@@ -2,10 +2,14 @@
 disparu est nommé et fait sortir en erreur, une lecture vide lève au lieu d'accuser."""
 from __future__ import annotations
 
+import pathlib
+import sys
+
 import pytest
 
-from oto_mcp import runner_models
-from scripts import hotes_openrouter
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from oto_mcp import runner_models  # noqa: E402
+from scripts import hotes_openrouter  # noqa: E402
 
 M3 = "minimax/minimax-m3"
 

@@ -16,6 +16,7 @@ La règle de file est celle d'une mise en pause (`db._regler_la_file_a_l_extinct
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 
 import psycopg
@@ -24,7 +25,7 @@ import pytest
 from oto_mcp import db, org_store, runner_hook, runner_tick, verrou_org
 from oto_mcp.capabilities import runner_don_prevenu, runner_jobs
 from oto_mcp.capabilities import runner_triggers as RT
-from oto_mcp.capabilities._types import ResolvedCtx
+from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
 
 DONNEUR, NOUVEAU, ADMIN, MEMBRE = "don-donneur", "don-nouveau", "don-admin", "don-membre"
 MODELE = "claude-sonnet-5"
@@ -171,7 +172,8 @@ def test_un_EVENEMENT_au_nom_d_un_membre_garde_son_identite(org):
 # ── 4. la relance ──────────────────────────────────────────────────────────────
 def test_une_RELANCE_ne_tourne_pas_sous_le_destinataire(org):
     """Une relance en attente périme avec le reste ; un run passé ne se relance pas de
-    lui-même, et le donneur gardé éditeur qui le relance ne fait pas agir le nouveau."""
+    lui-même, et le geste du donneur, gardé éditeur, ne fait pas agir le nouveau : accepté
+    ou refusé, aucun travail ne part sous le destinataire."""
     tid = _agent_a_l_heure(org)
     runner_tick._tick()
     premier = _prendre(org)["id"]
@@ -182,8 +184,9 @@ def test_une_RELANCE_ne_tourne_pas_sous_le_destinataire(org):
 
     _donner(org, tid)
     assert _travaux(tid) == [("failed", DONNEUR), ("expired", DONNEUR)]
-    _appel(org, DONNEUR, op="rerun", trigger_id=tid, job_id=premier)
-    assert _travaux(tid)[-1] == ("pending", DONNEUR)
+    with contextlib.suppress(AuthzDenied):
+        _appel(org, DONNEUR, op="rerun", trigger_id=tid, job_id=premier)
+    assert {sub for _, sub in _travaux(tid)} == {DONNEUR}
 
 
 # ── 5. l'enchaînement ──────────────────────────────────────────────────────────

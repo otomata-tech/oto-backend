@@ -57,6 +57,7 @@ import socket
 import sys
 from dataclasses import dataclass
 from functools import lru_cache
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -240,3 +241,65 @@ def pinned(client, *, connector: str, field: str = "base_url", titulaire: tuple)
     niveau module dans la lib reste hors du transport (`docs/connector-vault.md`)."""
     harden(client.session, connector=connector, field=field, titulaire=titulaire)
     return client
+
+
+class LectureRefusee(ValueError):
+    """Une lecture que `telecharger` refuse : adresse non admise, trop de sauts, corps
+    au-delà du plafond. Son texte se sert tel quel."""
+
+
+class HoteNonAdmis(LectureRefusee):
+    """L'adresse, ou un saut de redirection, vise un hôte hors de la liste admise."""
+
+
+#: Sauts de redirection suivis par `telecharger`.
+MAX_SAUTS = 3
+
+
+def telecharger(url: str, *, connector: str, field: str, plafond: int,
+                jeton: str | None = None, hotes: frozenset[str] | None = None,
+                ) -> tuple[bytes, requests.Response]:
+    """`(corps, réponse)` d'un GET vers une adresse RENDUE par un fournisseur : session
+    gardée au titulaire `egress.AGENT` (aucune exception nommée), https seul.
+
+    - `hotes` : liste EXACTE des hôtes admis, à chaque saut ; sans elle, tout hôte
+      public. `jeton` (en-tête `Authorization: Bearer`) l'exige.
+    - Les redirections sont suivies à la main : chaque saut repasse par les mêmes
+      contrôles, avant sa requête.
+    - Le corps est lu en flux et compté décompressé : au-delà de `plafond` octets, la
+      lecture s'arrête.
+
+    Lève `LectureRefusee`, `egress.EgressRefused`, ou l'erreur de `requests` (statut
+    HTTP d'échec compris)."""
+    if jeton and not hotes:
+        raise TypeError("un jeton ne part que vers une liste d'hôtes (`hotes`)")
+    entetes = {"Authorization": f"Bearer {jeton}"} if jeton else {}
+    with session(connector=connector, field=field, titulaire=egress.AGENT) as s:
+        for _ in range(MAX_SAUTS + 1):
+            # Jugée sur l'URL PRÉPARÉE, celle qui part : une seule lecture de l'adresse.
+            demande = s.prepare_request(requests.Request("GET", url, headers=entetes))
+            u = urlsplit(demande.url)
+            if u.scheme != "https":
+                raise LectureRefusee(f"`{field}`: not an https address, not read.")
+            if hotes is not None and u.netloc not in hotes:
+                raise HoteNonAdmis(f"`{field}`: the host `{u.hostname}` is not one of "
+                                   f"{', '.join(sorted(hotes))}, not read.")
+            with s.send(demande, stream=True, allow_redirects=False,
+                        timeout=(10, 60)) as r:
+                r.raise_for_status()
+                if r.status_code < 300:
+                    return _lire_borne(r, plafond, field), r
+                suite = s.get_redirect_target(r)
+                if not suite:
+                    raise LectureRefusee(f"`{field}`: HTTP {r.status_code} without a file.")
+                url = urljoin(demande.url, suite)
+    raise LectureRefusee(f"`{field}`: more than {MAX_SAUTS} redirects.")
+
+
+def _lire_borne(r: requests.Response, plafond: int, field: str) -> bytes:
+    corps = bytearray()
+    for morceau in r.iter_content(64 * 1024):
+        corps += morceau
+        if len(corps) > plafond:
+            raise LectureRefusee(f"`{field}`: over {plafond // (1024 * 1024)} MB, not read.")
+    return bytes(corps)

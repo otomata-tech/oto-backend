@@ -372,6 +372,14 @@ puis `CURL_CA_BUNDLE`) pour la seule vérification TLS — une autorité privée
 client ; les proxies d'environnement restent ignorés.
 Banc : `tests/test_egress_transport.py`.
 
+**Une adresse rendue par un fournisseur se lit par `egress_transport.telecharger`** :
+titulaire `egress.AGENT`, https seul, chaque saut de redirection rejugé avant sa requête,
+corps compté pendant la lecture. Un jeton n'y part que vers une liste EXACTE d'hôtes
+(`hotes`, obligatoire avec `jeton`). S'en servent les fichiers de Slack
+(`files.slack.com` ; un fichier que Slack n'héberge pas, `is_external`, est refusé sans
+requête) et les résultats et journaux de Phantombuster (`resultUrl`, `outputUrl`).
+Banc : `tests/test_lecture_gardee.py`.
+
 ⚠️ **Ce qui reste sous le seul contrôle précoce** : un appel `requests.<verbe>` au niveau
 module dans la lib, qui ne passe pas par `.session` — `egress_transport.pinned` ne couvre
 que `client.session`. Le fermer demande un paramètre `session=` côté lib.

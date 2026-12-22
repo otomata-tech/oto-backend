@@ -8,12 +8,32 @@ credits and act on third-party accounts). The other tools are read-only.
 """
 from __future__ import annotations
 
+import json
 from typing import Optional
 
+import requests
 from fastmcp import FastMCP
+from mcp.types import INVALID_PARAMS, ErrorData
 
-from .. import access
+from .. import access, egress, egress_transport
 from ..connectors import verify as connector_verify
+from ..mcp_errors import McpError
+
+_RESULTAT_MAX_OCTETS = 100 * 1024 * 1024
+
+
+def _lire_lien(container: dict, field: str) -> Optional[tuple[bytes, requests.Response]]:
+    """What the address `field` of a container serves, through the guarded client, or
+    None when the container carries no such address."""
+    if not container.get(field):
+        return None
+    try:
+        return egress_transport.telecharger(
+            container[field], connector="phantombuster", field=field,
+            plafond=_RESULTAT_MAX_OCTETS)
+    except (egress_transport.LectureRefusee, egress.EgressRefused) as e:
+        raise McpError(ErrorData(code=INVALID_PARAMS,
+                                 message=f"Phantombuster: {e}")) from e
 
 
 def _verify(fields: dict, config: dict | None = None) -> None:
@@ -61,12 +81,17 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool()
     def phantombuster_container_results(container_id: str) -> dict:
         """Get the parsed JSON results produced by a finished container."""
-        return {"results": _client().get_container_results(container_id)}
+        lu = _lire_lien(_client().get_container(container_id), "resultUrl")
+        return {"results": json.loads(lu[0]) if lu else None}
 
     @mcp.tool()
     def phantombuster_container_output(container_id: str) -> dict:
         """Get a container's output logs (text)."""
-        return {"output": _client().get_container_output(container_id)}
+        lu = _lire_lien(_client().get_container(container_id), "outputUrl")
+        if not lu:
+            return {"output": ""}
+        corps, reponse = lu
+        return {"output": corps.decode(reponse.encoding or "utf-8", errors="replace")}
 
     @mcp.tool()
     def phantombuster_launch_agent(

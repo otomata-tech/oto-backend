@@ -22,12 +22,13 @@ distincte d'une enveloppe qui ne s'ouvre pas (`EnveloppeIndechiffrable`, `Invali
   qu'en RAM : jamais sur disque, jamais dans l'environnement. La clé d'API qui appelle
   `Decrypt` arrive par `LoadCredential=scw-kms` (`$CREDENTIALS_DIRECTORY/scw-kms`).
   Pendant la transition, `OTO_MCP_MASTER_KEY` reste là pour lire `0x01` ; en **Key
-  Manager seul** (après le rechiffrement de fond, `rechiffrement_coffre`), elle est
-  absente et l'écriture est sous un `key_ref` du trousseau.
-La clé plate est donc exigée par la déclaration en mode plate (seule clé : sans elle,
-`charger_trousseau` refuse) et dès que l'écriture est `01` (`OTO_MCP_CLE_ECRITURE` absente
-du trousseau : refus) ; c'est son absence, avec le trousseau, qui fait le mode Key Manager
-seul (`mode`).
+  Manager seul** (après le rechiffrement de fond, `rechiffrement_coffre`), DÉCLARÉ par
+  `OTO_MCP_COFFRE_MODE=key_manager`, elle est absente et l'écriture est sous un `key_ref`
+  du trousseau.
+Le mode Key Manager seul se DÉCLARE (`OTO_MCP_COFFRE_MODE=key_manager`, `_juger_le_mode`) :
+seule cette déclaration rend légitime l'absence de la clé plate, et elle refuse sa
+présence. Sans elle, la clé plate est exigée dès qu'un trousseau est déclaré, et en mode
+plate (seule clé : sans elle, `charger_trousseau` refuse).
 Une déclaration incohérente lève `TrousseauRefuse`, et le serveur ne démarre pas
 (`charger_trousseau`, appelé par `server.main`). Les autres processus (maintenance,
 scripts du lanceur, export) passent par le même `trousseau`, ouvert à leur premier usage.
@@ -66,6 +67,8 @@ from typing import Optional
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from .env_secrets import MODE_COFFRE, MODE_KEY_MANAGER
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +133,7 @@ class Declaration:
     kms_cle: str                      # OTO_MCP_KMS_CLE
     kms_region: str                   # OTO_MCP_KMS_REGION
     ecriture: int                     # OTO_MCP_CLE_ECRITURE
+    key_manager_seul: bool = False    # OTO_MCP_COFFRE_MODE=key_manager
 
     @property
     def refs(self) -> set[int]:
@@ -200,7 +204,9 @@ def declaration() -> Declaration:
     kms_region = os.environ.get("OTO_MCP_KMS_REGION", "").strip()
     ecriture = _lire_key_ref(os.environ.get("OTO_MCP_CLE_ECRITURE", "01"),
                              "OTO_MCP_CLE_ECRITURE")
+    mode = os.environ.get("OTO_MCP_COFFRE_MODE", "").strip()   # = MODE_COFFRE
     enveloppees = _lire_enveloppees(brut) if brut else ()
+    _juger_le_mode(mode, plate is not None, bool(enveloppees))
     if enveloppees:
         manque = [n for n, v in (("OTO_MCP_KMS_CLE", kms_cle),
                                  ("OTO_MCP_KMS_REGION", kms_region)) if not v]
@@ -215,13 +221,41 @@ def declaration() -> Declaration:
             "OTO_MCP_KMS_CLE ou OTO_MCP_KMS_REGION déclarée sans OTO_MCP_TROUSSEAU : "
             "aucune clé enveloppée à ouvrir — déclarer le trousseau, ou retirer ces "
             "variables — démarrage refusé")
-    d = Declaration(plate, enveloppees, kms_cle, kms_region, ecriture)
+    d = Declaration(plate, enveloppees, kms_cle, kms_region, ecriture,
+                    key_manager_seul=mode == MODE_KEY_MANAGER)
     if ecriture not in d.refs and (d.refs or ecriture != KEY_REF_ECRITURE):
         chargees = ", ".join(_nom_ref(k) for k in sorted(d.refs)) or "aucune"
         raise TrousseauRefuse(
             f"OTO_MCP_CLE_ECRITURE={ecriture:02x} : la clé {_nom_ref(ecriture)} n'est pas "
             f"dans le trousseau (clés déclarées : {chargees}) — démarrage refusé")
     return d
+
+
+def _juger_le_mode(mode: str, plate: bool, trousseau: bool) -> None:
+    """Le mode déclaré (`OTO_MCP_COFFRE_MODE`) contre les clés présentes. Seule la
+    déclaration `key_manager` rend légitime l'absence de la clé plate ; elle exige alors
+    le trousseau et refuse la clé plate. Sans elle, un trousseau sans clé plate est refusé :
+    une clé plate oubliée en transition ne fait jamais basculer, sans le dire, en Key
+    Manager seul. (Une instance qui ne déclare AUCUNE clé n'est pas refusée ici, mais par
+    `charger_trousseau` au démarrage du serveur : un processus sans coffre peut vivre.)"""
+    if mode not in ("", MODE_KEY_MANAGER):
+        raise TrousseauRefuse(
+            f"{MODE_COFFRE}={mode!r} : seule valeur admise « {MODE_KEY_MANAGER} » (absente : "
+            "la clé plate OTO_MCP_MASTER_KEY est requise) — démarrage refusé")
+    if mode == MODE_KEY_MANAGER:
+        if plate:
+            raise TrousseauRefuse(
+                f"OTO_MCP_MASTER_KEY présente alors que {MODE_COFFRE}={MODE_KEY_MANAGER} : "
+                "sous Key Manager seul, la clé plate est retirée — démarrage refusé")
+        if not trousseau:
+            raise TrousseauRefuse(
+                f"{MODE_COFFRE}={MODE_KEY_MANAGER} sans OTO_MCP_TROUSSEAU : sous Key Manager "
+                "seul, le trousseau est la seule clé du coffre — démarrage refusé")
+    elif trousseau and not plate:
+        raise TrousseauRefuse(
+            "OTO_MCP_TROUSSEAU déclaré sans OTO_MCP_MASTER_KEY : la clé plate n'est "
+            f"absente légitimement que sous {MODE_COFFRE}={MODE_KEY_MANAGER} (après le "
+            "rechiffrement de fond) — démarrage refusé")
 
 
 # --- les clés enveloppées, ouvertes une fois par processus -------------------------
@@ -387,9 +421,9 @@ def mode(d: Declaration) -> str:
     """Le mode que `d` déclare : « plate » (clé plate seule), « Key Manager en
     transition » (trousseau et clé plate), « Key Manager seul » (trousseau sans clé
     plate : le rechiffrement de fond est fait, docs/connector-vault.md)."""
-    if not d.enveloppees:
-        return "plate"
-    return "Key Manager en transition" if d.plate is not None else "Key Manager seul"
+    if d.key_manager_seul:
+        return "Key Manager seul"
+    return "Key Manager en transition" if d.enveloppees else "plate"
 
 
 def parse_key(raw: str, nom: str) -> bytes:

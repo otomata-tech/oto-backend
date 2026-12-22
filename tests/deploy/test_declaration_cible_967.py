@@ -71,13 +71,27 @@ def test_l_exemple_est_conforme(doc):
     # Secret conditionnel : tiré dès que `OTO_FERME_URL` est posée, il ne se déclare pas.
     (lambda d: d["roles"]["prod"].update(secrets_optionnels=["OTO_FERME_TOKEN"]),
      "OTO_FERME_TOKEN n'est pas un secret facultatif"),
-    # Une instance déclare au moins une clé du coffre : c'est la déclaration de son mode.
-    (lambda d: d["roles"]["prod"].update(secrets_optionnels=["MISTRAL_API_KEY"]),
-     "secrets_optionnels : aucune clé de coffre déclarée"),
+    # Le mode du coffre : Key Manager seul exige le trousseau et refuse la clé plate.
+    (lambda d: d["roles"]["prod"]["env"].update(OTO_MCP_COFFRE_MODE="key_manager"),
+     "OTO_MCP_COFFRE_MODE=key_manager sans OTO_MCP_TROUSSEAU"),
+    (lambda d: (d["roles"]["prod"]["env"].update(OTO_MCP_COFFRE_MODE="key_manager"),
+                d["roles"]["prod"].update(secrets_optionnels=["OTO_MCP_TROUSSEAU",
+                                                              "OTO_MCP_MASTER_KEY"])),
+     "OTO_MCP_MASTER_KEY déclarée alors que OTO_MCP_COFFRE_MODE=key_manager"),
+    (lambda d: d["roles"]["prod"]["env"].update(OTO_MCP_COFFRE_MODE="kms"),
+     "seule valeur admise « key_manager »"),
+    (lambda d: d["roles"]["prod"].update(secrets_optionnels=["OTO_MCP_MASTER_KEY"]),
+     "OTO_MCP_MASTER_KEY n'est pas un secret facultatif"),
 ])
 def test_chaque_ecart_est_nomme(doc, modifier, attendu):
     modifier(doc)
     assert any(attendu in e for e in _refus(doc)), _refus(doc)
+
+
+def test_key_manager_seul_declare_avec_son_trousseau_est_conforme(doc):
+    doc["roles"]["prod"]["env"]["OTO_MCP_COFFRE_MODE"] = "key_manager"
+    doc["roles"]["prod"]["secrets_optionnels"] = ["OTO_MCP_TROUSSEAU"]
+    assert decl.valider(copy.deepcopy(doc)) == doc
 
 
 def test_tous_les_ecarts_sont_nommes_d_un_coup(doc):
@@ -153,8 +167,7 @@ def test_les_fichiers_d_environnement(doc, tmp_path):
     assert ecrits == ["/etc/exemple/prod/app.env", "/etc/exemple/prod/lanceur.env",
                       "/etc/exemple/prod/port-blue.env", "/etc/exemple/prod/port-green.env"]
     lanceur = (tmp_path / "etc/exemple/prod/lanceur.env").read_text()
-    assert ("OTO_SECRETS_OPTIONNELS=OTO_MCP_MASTER_KEY MISTRAL_API_KEY "
-            "OTO_MCP_LOGTO_M2M_SECRET\n") in lanceur
+    assert "OTO_SECRETS_OPTIONNELS=MISTRAL_API_KEY OTO_MCP_LOGTO_M2M_SECRET\n" in lanceur
     app = (tmp_path / "etc/exemple/prod/app.env").read_text()
     assert "OTO_LEGAL_DOCS='{\"cgu\"" in app
 

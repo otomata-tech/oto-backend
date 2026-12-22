@@ -8,14 +8,15 @@ la machine. Il ne connaît AUCUN identifiant : ce qu'il tire se dérive de l'inv
 (`oto_mcp/env_secrets.py`), où il le tire se déclare dans l'environnement de l'unité.
 
 CE QU'IL TIRE
-- toujours, les secrets REQUIS de l'inventaire (`env_secrets.secrets_requis()`) ;
+- toujours, les secrets REQUIS de l'inventaire (`env_secrets.secrets_requis()`), sauf
+  celui dont l'environnement déclare la dispense (`env_secrets.REQUIS_SAUF_SI` : la clé
+  plate `OTO_MCP_MASTER_KEY` n'est plus tirée sous `OTO_MCP_COFFRE_MODE=key_manager`,
+  qui exige alors `OTO_MCP_TROUSSEAU` parmi les facultatifs) ;
 - les secrets CONDITIONNELS dont la variable déclencheuse est posée dans l'environnement
   de l'unité (`env_secrets.REQUIS_SI` : `OTO_FERME_TOKEN` dès que `OTO_FERME_URL` l'est) ;
 - en plus, les secrets facultatifs que l'instance DÉCLARE porter
-  (`OTO_SECRETS_OPTIONNELS`, noms séparés par des espaces — la variable est exigée).
-  Les clés du coffre en sont : la déclaration en nomme au moins une
-  (`env_secrets.CLES_DU_COFFRE` : `OTO_MCP_MASTER_KEY`, `OTO_MCP_TROUSSEAU`), et c'est
-  elle qui dit le mode du coffre (docs/connector-vault.md §Les modes de clé).
+  (`OTO_SECRETS_OPTIONNELS`, noms séparés par des espaces — la variable est exigée,
+  vide si l'instance n'en porte aucun).
 Un secret introuvable refuse le démarrage, qu'il soit requis ou déclaré : une absence
 muette ferait tourner une instance sans ce qu'on croit lui avoir donné.
 
@@ -35,7 +36,7 @@ CE QU'IL REFUSE
   non-secret, et un secret qui y traîne serait une seconde source qui divergerait ;
 - un facultatif déclaré qui n'est pas un secret de l'inventaire, ou qui ne doit jamais
   entrer dans le serveur (`env_secrets.HORS_SERVEUR`) ;
-- une déclaration qui ne porte aucune clé du coffre.
+- un mode du coffre incohérent (`env_secrets.refus_du_mode_coffre`).
 
 UN REFUS PASSAGER NE SUFFIT PAS : chaque lecture est tentée jusqu'à 4 fois (pauses de 2, 4 et 8 s),
 quel que soit le code reçu, réseau compris ; chaque échec est journalisé (code HTTP ou erreur
@@ -101,7 +102,7 @@ def a_tirer(env: dict) -> list[str]:
     variable déclencheuse est posée (`env_secrets.REQUIS_SI`), puis facultatifs déclarés."""
     if OPTIONNELS not in env:
         raise Refus(f"{OPTIONNELS} n'est pas déclarée (vide si l'instance n'en porte aucun)")
-    requis = list(env_secrets.secrets_requis())
+    requis = list(env_secrets.secrets_requis(env))
     conditionnels = list(env_secrets.secrets_conditionnels(env))
     optionnels = env[OPTIONNELS].split()
     for nom in optionnels:
@@ -109,16 +110,16 @@ def a_tirer(env: dict) -> list[str]:
             raise Refus(f"{nom} (dans {OPTIONNELS}) n'est pas un secret de l'inventaire")
         if nom in env_secrets.HORS_SERVEUR:
             raise Refus(f"{nom} n'entre jamais dans l'environnement du serveur")
-        if nom in requis:
+        if nom in env_secrets.secrets_requis() and not env_secrets.dispense(nom, env):
             raise Refus(f"{nom} est requis : il est toujours tiré, ne pas le déclarer")
         if nom in env_secrets.REQUIS_SI:
             raise Refus(f"{nom} est tiré dès que {env_secrets.REQUIS_SI[nom]} est posée : "
                         "ne pas le déclarer")
     if len(set(optionnels)) != len(optionnels):
         raise Refus(f"{OPTIONNELS} nomme deux fois le même secret")
-    sans_cle = env_secrets.refus_sans_cle_de_coffre(optionnels)
-    if sans_cle:
-        raise Refus(f"{OPTIONNELS} : {sans_cle}")
+    mode = env_secrets.refus_du_mode_coffre(env, optionnels)
+    if mode:
+        raise Refus(mode)
     return requis + conditionnels + optionnels
 
 

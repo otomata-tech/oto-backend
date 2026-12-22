@@ -135,7 +135,8 @@ def _role(ecarts: list[str], nom: str, r) -> None:
     if not isinstance(optionnels, list) or not all(isinstance(n, str) for n in optionnels):
         ecarts.append(f"{ou}.secrets_optionnels : liste de noms attendue")
     else:
-        requis = set(env_secrets.secrets_requis())
+        env_du_role = r.get("env") if isinstance(r.get("env"), dict) else {}
+        requis = set(env_secrets.secrets_requis(env_du_role))
         for n in optionnels:
             if (not env_secrets.est_secret(n) or n in env_secrets.HORS_SERVEUR
                     or n in requis or n in env_secrets.REQUIS_SI):
@@ -143,9 +144,9 @@ def _role(ecarts: list[str], nom: str, r) -> None:
                               "facultatif de l'inventaire")
         if len(set(optionnels)) != len(optionnels):
             ecarts.append(f"{ou}.secrets_optionnels : doublon")
-        sans_cle = env_secrets.refus_sans_cle_de_coffre(optionnels)
-        if sans_cle:
-            ecarts.append(f"{ou}.secrets_optionnels : {sans_cle}")
+        mode = env_secrets.refus_du_mode_coffre(env_du_role, optionnels)
+        if mode:
+            ecarts.append(f"{ou} : {mode}")
     env = r.get("env", {})
     if not isinstance(env, dict):
         ecarts.append(f"{ou}.env : un objet est attendu")

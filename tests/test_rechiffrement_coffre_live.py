@@ -180,9 +180,11 @@ def test_de_01_a_02_puis_retour_de_02_a_01(coffre, trousseau, capsys, caplog, mo
     assert "connector_credentials.secret_enc : avant 0x01=3 ; à rechiffrer 3 ; " \
            "rechiffrées 3 ; écritures concurrentes 0 ; après 0x02=3" in sortie.out
     milieu = _enveloppes()
-    # La preuve du retrait : sous Key Manager seul (sans la clé plate), tout s'ouvre.
+    # La preuve du retrait : sous Key Manager seul, déclaré, sans la clé plate, tout s'ouvre.
     monkeypatch.delenv("OTO_MCP_MASTER_KEY")
+    monkeypatch.setenv("OTO_MCP_COFFRE_MODE", "key_manager")
     assert {k: c for k, (_, c) in _lus().items()} == coffre
+    monkeypatch.delenv("OTO_MCP_COFFRE_MODE")
     monkeypatch.setenv("OTO_MCP_MASTER_KEY", CLE_PLATE)
     # Rejouée sous la même écriture, elle n'a plus rien à faire.
     assert _commande("--apply") == 0
@@ -311,7 +313,7 @@ def test_une_valeur_illisible_arrete_avec_un_refus_nomme(coffre, trousseau, caps
 
 def test_sans_aucune_cle_la_commande_refuse(live, monkeypatch, capsys):
     for nom in ("OTO_MCP_MASTER_KEY", "OTO_MCP_TROUSSEAU", "OTO_MCP_KMS_CLE",
-                "OTO_MCP_KMS_REGION", "OTO_MCP_CLE_ECRITURE"):
+                "OTO_MCP_KMS_REGION", "OTO_MCP_CLE_ECRITURE", "OTO_MCP_COFFRE_MODE"):
         monkeypatch.delenv(nom, raising=False)
     assert _commande("--apply") == 2
     assert "aucune clé de coffre" in capsys.readouterr().err

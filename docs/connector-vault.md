@@ -423,25 +423,23 @@ refuse de démarrer sur toute incohérence, avec un message qui la nomme. Le jou
 démarrage nomme le mode (`crypto.mode` : « plate », « Key Manager en transition »,
 « Key Manager seul »).
 
-Les deux clés du coffre, `OTO_MCP_MASTER_KEY` et `OTO_MCP_TROUSSEAU`, sont des secrets
-**facultatifs** : l'instance déclare ceux qu'elle porte dans `OTO_SECRETS_OPTIONNELS`, et
-cette déclaration EST son mode. Le lanceur (et la déclaration d'une instance cible) refuse
-une instance qui n'en déclare aucune (`env_secrets.CLES_DU_COFFRE`). ⚠️ Un environnement
-qui passe à une version où la clé plate est facultative ajoute d'abord
-`OTO_MCP_MASTER_KEY` à son `OTO_SECRETS_OPTIONNELS` : en mode plate, sans elle, le lanceur
-refuse en le nommant ; en transition, sans elle, le serveur démarrerait sous Key Manager
-seul et chaque lecture d'une ligne `0x01` lèverait `CleInconnue`.
+**La clé plate est requise par défaut**, tirée par le lanceur à chaque démarrage comme
+avant : mode plate, et transition (où `OTO_MCP_TROUSSEAU` s'ajoute comme secret facultatif,
+dans `OTO_SECRETS_OPTIONNELS`). Le mode **Key Manager seul** ne s'obtient QUE par une
+déclaration explicite, `OTO_MCP_COFFRE_MODE=key_manager` (non secrète, dans le `.env`) :
+c'est elle seule qui rend l'absence de la clé plate légitime (`env_secrets.REQUIS_SAUF_SI`).
+Sous elle, le lanceur ne tire plus `OTO_MCP_MASTER_KEY`, exige `OTO_MCP_TROUSSEAU` parmi
+les facultatifs et refuse la clé plate déclarée ; le serveur refuse que la clé plate soit
+présente (`crypto._juger_le_mode`). Sans elle, un trousseau sans clé plate est refusé au
+démarrage : une clé plate oubliée en transition ne fait jamais basculer, sans le dire, en
+Key Manager seul. Aucun environnement n'a rien à changer tant qu'il ne retire pas la clé
+plate.
 
 | mode | variables | clés du trousseau |
 | --- | --- | --- |
 | **plate** | `OTO_MCP_MASTER_KEY` seule (`OTO_MCP_CLE_ECRITURE` absente ou `01`) | `0x01` |
 | **Key Manager, transition** | `OTO_MCP_MASTER_KEY` + `OTO_MCP_TROUSSEAU` + `OTO_MCP_KMS_CLE` + `OTO_MCP_KMS_REGION`, écriture `01` puis `02` | `0x01` et `0x02` |
-| **Key Manager seul** (après le rechiffrement de fond et le retrait de la clé plate) | les trois variables Key Manager, écriture `02` ; `OTO_MCP_MASTER_KEY` **absente** | `0x02` |
-
-La clé plate est exigée par la déclaration en mode plate (seule clé : sans elle,
-« aucune clé déclarée ») et dès que l'écriture est `01` (« la clé 0x01 n'est pas dans le
-trousseau ») ; c'est son absence, avec le trousseau, qui fait le mode Key Manager seul.
-`crypto.declaration()` le vérifie déjà : rien d'autre ne le devine.
+| **Key Manager seul** (après le rechiffrement de fond et le retrait de la clé plate) | **`OTO_MCP_COFFRE_MODE=key_manager`**, les trois variables Key Manager, écriture `02` ; `OTO_MCP_MASTER_KEY` **absente** | `0x02` |
 
 - `OTO_MCP_TROUSSEAU` (secret, tiré du Secret Manager par le lanceur comme les autres,
   déclaré dans `OTO_SECRETS_OPTIONNELS`) : `{"02": "<ciphertext rendu par GenerateDataKey>"}`.
@@ -484,8 +482,11 @@ trousseau ») ; c'est son absence, avec le trousseau, qui fait le mode Key Manag
 
 **Refus nommés** (le serveur ne démarre pas) :
 
-- aucune clé déclarée (ni `OTO_MCP_MASTER_KEY`, ni `OTO_MCP_TROUSSEAU`) — le lanceur le
-  refuse déjà sur `OTO_SECRETS_OPTIONNELS` ;
+- aucune clé déclarée (ni `OTO_MCP_MASTER_KEY`, ni `OTO_MCP_TROUSSEAU`) ;
+- `OTO_MCP_TROUSSEAU` sans `OTO_MCP_MASTER_KEY` alors que `OTO_MCP_COFFRE_MODE` n'est pas
+  déclaré ; `OTO_MCP_COFFRE_MODE=key_manager` avec la clé plate présente, ou sans trousseau ;
+  `OTO_MCP_COFFRE_MODE` à une autre valeur que `key_manager` (le lanceur refuse déjà les
+  mêmes incohérences sur ce qu'il doit tirer, `env_secrets.refus_du_mode_coffre`) ;
 - `OTO_MCP_CLE_ECRITURE` qui nomme un `key_ref` absent du trousseau (`02` sans trousseau,
   `01` sans clé plate) ou qui n'est pas un `key_ref` ;
 - `OTO_MCP_TROUSSEAU` illisible ou vide, qui porte `01`, un `key_ref` mal écrit ou une
@@ -503,8 +504,8 @@ trousseau ») ; c'est son absence, avec le trousseau, qui fait le mode Key Manag
    `/etc/oto-mcp/scw-kms.key` (0600, root) ; PUIS, le fichier en place, le complément
    `LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key` de chaque unité (ci-dessus) et
    `systemctl daemon-reload` ; puis le secret `OTO_MCP_TROUSSEAU` (`/prod` et `/preprod`),
-   qu'elle ajoute à `OTO_SECRETS_OPTIONNELS` à côté de `OTO_MCP_MASTER_KEY`, et
-   `OTO_MCP_KMS_CLE`, `OTO_MCP_KMS_REGION` dans le `.env`.
+   qu'elle ajoute à `OTO_SECRETS_OPTIONNELS` (la clé plate reste requise et tirée, rien à
+   déclarer pour elle), et `OTO_MCP_KMS_CLE`, `OTO_MCP_KMS_REGION` dans le `.env`.
 2. Redémarrage (un déploiement) **en restant en écriture `01`** : le journal doit montrer
    `key_ref=0x01` et `key_ref=0x02` chargées, avec leurs empreintes. Rien n'est encore écrit
    sous `0x02`.
@@ -578,11 +579,13 @@ Il se joue sous le lanceur de l'instance, avec la clé d'API de `Decrypt`
    rechiffrement dans une base jetable, et y ouvrir une ligne avec `0x02` seule (un
    processus sans `OTO_MCP_MASTER_KEY`, son trousseau ne porte que `0x02`). **C'est la
    preuve à avoir avant de retirer la clé maître.**
-7. **Le retrait** : retirer `OTO_MCP_MASTER_KEY` de `OTO_SECRETS_OPTIONNELS` de chaque
-   environnement et redéployer (le journal dit « mode Key Manager seul ») ; puis désactiver
-   la version du secret dans chaque environnement (un environnement qui la déclarerait
-   encore refuse alors de démarrer, en la nommant) ; la détruire une fois le séquestre
-   vérifié.
+7. **Le retrait — c'est ici, et seulement ici, qu'on pose la déclaration du mode** :
+   `OTO_MCP_COFFRE_MODE=key_manager` dans le `.env` de chaque environnement qui partage la
+   base (chaque rôle, la maintenance, le `.env` des commandes ponctuelles), puis redéployer :
+   le lanceur ne tire plus la clé plate, le journal dit « mode Key Manager seul ». Ensuite,
+   désactiver la version du secret `OTO_MCP_MASTER_KEY` dans chaque environnement ; la
+   détruire une fois le séquestre vérifié. Retour arrière tant que la version n'est pas
+   détruite : retirer la déclaration du mode et réactiver la version.
 8. **Le séquestre de `0x01`** n'est détruit que quand un inventaire de toutes les
    sauvegardes — copies quotidiennes, instantanés, exports hors site verrouillés, dumps
    manuels, la copie de l'étape 4 comprise — montre qu'aucune ne contient plus de ligne

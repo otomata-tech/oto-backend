@@ -59,14 +59,21 @@ FAMILLES_SECRETES: frozenset[str] = frozenset({"credential_management_annuaire_s
 # qui a sa ferme garde ainsi son jeton tel quel ; une instance sans ferme n'en tire aucun.
 REQUIS_SI: dict[str, str] = {"OTO_FERME_TOKEN": "OTO_FERME_URL"}
 
-# Les clés du coffre : toutes deux facultatives, mais une instance en porte au moins une,
-# et elle DÉCLARE lesquelles (`OTO_SECRETS_OPTIONNELS`) — c'est la déclaration de son mode
-# (docs/connector-vault.md §Les modes de clé) : la clé plate seule (mode plate), les deux
-# (transition vers Key Manager), le trousseau seul (Key Manager seul, après le
-# rechiffrement de fond). Le lanceur et la déclaration d'une instance cible refusent une
-# instance qui n'en déclare aucune (`refus_sans_cle_de_coffre`) ; `crypto.declaration`
-# juge ensuite la cohérence de ce qui est déclaré (clé d'écriture absente du trousseau…).
-CLES_DU_COFFRE: tuple[str, ...] = ("OTO_MCP_MASTER_KEY", "OTO_MCP_TROUSSEAU")
+# Le mode du coffre (docs/connector-vault.md §Les modes de clé). Sans déclaration, la clé
+# plate est requise, tirée à chaque démarrage, comme toujours : plate, ou transition vers
+# Key Manager (avec `OTO_MCP_TROUSSEAU` déclaré en facultatif). Le mode « Key Manager
+# seul » ne s'obtient QUE par la déclaration explicite `OTO_MCP_COFFRE_MODE=key_manager`
+# (variable non secrète, dans le `.env`) : c'est elle seule qui rend légitime l'absence
+# de la clé plate — le lanceur ne la tire plus, et le serveur refuse qu'elle soit là
+# (`crypto.declaration`, qui lit la même variable).
+MODE_COFFRE = "OTO_MCP_COFFRE_MODE"
+MODE_KEY_MANAGER = "key_manager"
+CLE_PLATE = "OTO_MCP_MASTER_KEY"
+TROUSSEAU = "OTO_MCP_TROUSSEAU"
+
+# Secrets REQUIS dont une déclaration explicite, et elle seule, dispense : secret →
+# (variable, valeur). Hors de cette déclaration, ils sont requis comme les autres.
+REQUIS_SAUF_SI: dict[str, tuple[str, str]] = {CLE_PLATE: (MODE_COFFRE, MODE_KEY_MANAGER)}
 
 # Secrets qui n'entrent JAMAIS dans l'environnement du serveur : la clé de la cible d'un
 # export ne vit que le temps d'une commande (`oto-mcp perimetre export`).
@@ -89,11 +96,38 @@ def est_secret(nom: str) -> bool:
                for f in inv.FAMILLES_DYNAMIQUES)
 
 
-def secrets_requis() -> tuple[str, ...]:
+def dispense(nom: str, env) -> bool:
+    """`env` déclare-t-il ce qui dispense du secret requis `nom` (`REQUIS_SAUF_SI`) ?"""
+    regle = REQUIS_SAUF_SI.get(nom)
+    return regle is not None and (env.get(regle[0]) or "").strip() == regle[1]
+
+
+def secrets_requis(env=None) -> tuple[str, ...]:
     """Les secrets sans lesquels une instance ne démarre pas, dans l'ordre de
-    l'inventaire — ce que le lanceur tire toujours."""
+    l'inventaire — ce que le lanceur tire toujours. `env` donné : sans ceux dont il
+    déclare la dispense (`REQUIS_SAUF_SI`)."""
     return tuple(v.nom for v in inv.NOMS_FIXES
-                 if v.classe is inv.Classe.REQUISE and v.nom in SECRETS)
+                 if v.classe is inv.Classe.REQUISE and v.nom in SECRETS
+                 and not (env is not None and dispense(v.nom, env)))
+
+
+def refus_du_mode_coffre(env, declares) -> str | None:
+    """Le refus, nommé, d'une déclaration du mode du coffre incohérente : `env` porte
+    les variables non secrètes de l'instance, `declares` ses secrets facultatifs
+    déclarés. None si elle est cohérente (le reste se juge au démarrage du serveur,
+    `crypto.declaration`)."""
+    mode = (env.get(MODE_COFFRE) or "").strip()
+    if mode not in ("", MODE_KEY_MANAGER):
+        return (f"{MODE_COFFRE}={mode!r} : seule valeur admise « {MODE_KEY_MANAGER} » "
+                f"(absente : la clé plate {CLE_PLATE} est requise)")
+    if mode == MODE_KEY_MANAGER and TROUSSEAU not in declares:
+        return (f"{MODE_COFFRE}={MODE_KEY_MANAGER} sans {TROUSSEAU} déclaré parmi les "
+                "secrets facultatifs : sous Key Manager seul, le trousseau est la seule clé "
+                "du coffre")
+    if mode == MODE_KEY_MANAGER and CLE_PLATE in declares:
+        return (f"{CLE_PLATE} déclarée alors que {MODE_COFFRE}={MODE_KEY_MANAGER} : sous "
+                "Key Manager seul, la clé plate est retirée")
+    return None
 
 
 def secrets_conditionnels(env) -> tuple[str, ...]:
@@ -101,13 +135,3 @@ def secrets_conditionnels(env) -> tuple[str, ...]:
     variable déclencheuse est posée (non vide), dans l'ordre de `REQUIS_SI`."""
     return tuple(secret for secret, declencheur in REQUIS_SI.items()
                  if env.get(declencheur))
-
-
-def refus_sans_cle_de_coffre(declares) -> str | None:
-    """Le refus, nommé, d'une liste de secrets facultatifs déclarés qui ne porte aucune clé
-    du coffre (`CLES_DU_COFFRE`) ; None si elle en porte une."""
-    if set(declares) & set(CLES_DU_COFFRE):
-        return None
-    return ("aucune clé de coffre déclarée : " + " ou ".join(CLES_DU_COFFRE)
-            + " (OTO_MCP_MASTER_KEY en mode plate et pendant la transition vers Key "
-            "Manager, OTO_MCP_TROUSSEAU en mode Key Manager — docs/connector-vault.md)")

@@ -86,8 +86,10 @@ def kms(monkeypatch, tmp_path):
 def _mode_kms(monkeypatch, ecriture="01", plate=True):
     if plate:
         monkeypatch.setenv("OTO_MCP_MASTER_KEY", CLE_PLATE.hex())
-    else:
+        monkeypatch.delenv("OTO_MCP_COFFRE_MODE", raising=False)
+    else:   # Key Manager seul : il se déclare
         monkeypatch.delenv("OTO_MCP_MASTER_KEY", raising=False)
+        monkeypatch.setenv("OTO_MCP_COFFRE_MODE", "key_manager")
     monkeypatch.setenv("OTO_MCP_TROUSSEAU", json.dumps({"02": DEK_ENVELOPPEE}))
     monkeypatch.setenv("OTO_MCP_KMS_CLE", CLE_KMS)
     monkeypatch.setenv("OTO_MCP_KMS_REGION", REGION)
@@ -165,6 +167,32 @@ def test_kms_seul_refuse_l_ecriture_01(kms, monkeypatch):
     with pytest.raises(crypto.TrousseauRefuse,
                        match=r"OTO_MCP_CLE_ECRITURE=01 : la clé 0x01 n'est pas dans le "
                              r"trousseau \(clés déclarées : 0x02\)"):
+        crypto.charger_trousseau()
+
+
+@pytest.mark.parametrize("plate, trousseau, mode, motif", [
+    # Le piège de la transition : la clé plate oubliée ne fait pas basculer en silence.
+    (False, True, None, r"OTO_MCP_TROUSSEAU déclaré sans OTO_MCP_MASTER_KEY : la clé plate "
+                        r"n'est absente légitimement que sous OTO_MCP_COFFRE_MODE=key_manager"),
+    (True, True, "key_manager", r"OTO_MCP_MASTER_KEY présente alors que "
+                                r"OTO_MCP_COFFRE_MODE=key_manager"),
+    (False, False, "key_manager", r"OTO_MCP_COFFRE_MODE=key_manager sans OTO_MCP_TROUSSEAU"),
+    (True, False, "key_manager", r"OTO_MCP_MASTER_KEY présente alors que"),
+    (True, True, "plate", r"OTO_MCP_COFFRE_MODE='plate' : seule valeur admise"),
+])
+def test_un_mode_du_coffre_incoherent_refuse_le_demarrage(kms, monkeypatch, plate,
+                                                          trousseau, mode, motif):
+    _mode_kms(monkeypatch, ecriture="02" if trousseau else "01")
+    if not plate:
+        monkeypatch.delenv("OTO_MCP_MASTER_KEY")
+    if not trousseau:
+        for nom in ("OTO_MCP_TROUSSEAU", "OTO_MCP_KMS_CLE", "OTO_MCP_KMS_REGION"):
+            monkeypatch.delenv(nom)
+    if mode is None:
+        monkeypatch.delenv("OTO_MCP_COFFRE_MODE", raising=False)
+    else:
+        monkeypatch.setenv("OTO_MCP_COFFRE_MODE", mode)
+    with pytest.raises(crypto.TrousseauRefuse, match=motif):
         crypto.charger_trousseau()
 
 

@@ -71,11 +71,10 @@ est **dans le tag** : ni propagé, ni édité sur la machine.
 - **Ce qu'il tire se dérive de l'inventaire** : `oto_mcp/env_secrets.py` nomme, parmi
   les variables de `env_inventory.py`, celles qui sont des secrets. Les requis sont tirés
   à chaque démarrage ; les facultatifs, l'instance les **déclare**
-  (`OTO_SECRETS_OPTIONNELS`). Un secret introuvable refuse le démarrage. Les clés du coffre
-  sont facultatives mais l'une au moins est déclarée (`env_secrets.CLES_DU_COFFRE`) :
-  `OTO_MCP_MASTER_KEY` en mode plate, avec `OTO_MCP_TROUSSEAU` pendant la transition vers
-  Key Manager, `OTO_MCP_TROUSSEAU` seul ensuite (docs/connector-vault.md §Les modes de
-  clé) ; une déclaration qui n'en porte aucune refuse.
+  (`OTO_SECRETS_OPTIONNELS`). Un secret introuvable refuse le démarrage. La clé plate du
+  coffre est requise, sauf sous `OTO_MCP_COFFRE_MODE=key_manager` déclaré dans l'`env` du
+  rôle (Key Manager seul, qui exige alors `OTO_MCP_TROUSSEAU` parmi les facultatifs ;
+  docs/connector-vault.md §Les modes de clé).
 - **Où il le tire se déclare** : le Secret Manager du projet Scaleway **de la cible**
   (`OTO_SECRETS_REGION`, `OTO_SECRETS_PROJET`), sous le chemin de son rôle
   (`OTO_SECRETS_CHEMIN`, `/preprod` ou `/prod` : chaque rôle a sa `DATABASE_URL`). Chaque
@@ -445,9 +444,8 @@ Partir du gabarit `deploy/cible/declaration.gabarit.json` : la forme complète, 
 aucune valeur. Il liste, pour chaque rôle, les variables que l'inventaire exige dans le
 `.env` (identité, requises non secrètes) ; `OTO_ENV` vaut le rôle, et rien d'autre.
 Ajouter les variables non secrètes voulues (inventoriées : `oto_mcp/env_inventory.py`),
-les secrets facultatifs portés (`secrets_optionnels`, dont la clé du coffre :
-`OTO_MCP_MASTER_KEY` pour une cible qui démarre en mode plate), puis juger le document avec
-le code du tag qu'on montera :
+les secrets facultatifs portés (`secrets_optionnels`), puis juger le document avec le
+code du tag qu'on montera :
 
 ```
 python3 deploy/cible/declaration.py verifier declaration.json
@@ -511,8 +509,7 @@ fermer le :22).
 
 ### 3 bis. Le coffre sous Key Manager (checklist)
 
-Une cible démarre en mode plate (`OTO_MCP_MASTER_KEY` seule, déclarée dans ses
-`secrets_optionnels`). Le mode Key Manager
+Une cible démarre en mode plate (`OTO_MCP_MASTER_KEY` seule, requise). Le mode Key Manager
 (docs/connector-vault.md §Les modes de clé) ajoute **deux variables, un secret et un
 credential**, rien d'autre : ni la bibliothèque bleu/vert ni le lanceur ne changent.
 
@@ -546,8 +543,9 @@ credential**, rien d'autre : ni la bibliothèque bleu/vert ni le lanceur ne chan
 - [ ] Le retrait de la clé plate suit la procédure du coffre (docs/connector-vault.md §Le
   rechiffrement de fond) : copie de la base, `oto-mcp maintenance rechiffrer-coffre
   --apply`, zéro `0x01`, restauration d'essai ouverte sous `0x02` seule, séquestre vérifié ;
-  puis `OTO_MCP_MASTER_KEY` retirée des `secrets_optionnels` de chaque rôle, et sa version
-  désactivée dans le Secret Manager.
+  puis `OTO_MCP_COFFRE_MODE=key_manager` dans l'`env` de chaque rôle (la déclaration le
+  valide avec `OTO_MCP_TROUSSEAU` dans ses `secrets_optionnels`), un déploiement, et la
+  version de `OTO_MCP_MASTER_KEY` désactivée dans le Secret Manager.
 
 Un export de périmètre vers cette cible reste chiffré sous sa clé **plate** tant qu'elle en
 a une ; une cible sous Key Manager seul ne peut plus en recevoir (docs/connector-vault.md).
@@ -930,10 +928,9 @@ contrôles se font par noms ou par code retour. Sur la box, en root. `<r>` = `pr
    avec la valeur lue d'un fichier 0600 supprimé aussitôt (`scw secret version create --help`
    pour la syntaxe ; jamais la valeur en argument visible). Requis (ceux de
    `env_secrets.secrets_requis()`, à vérifier contre le tag) : `DATABASE_URL`,
-   `OTO_MCP_S3_ACCESS_KEY`, `OTO_MCP_S3_SECRET_KEY`,
-   `OTO_MCP_OAUTH_STATE_SECRET`, `GOOGLE_WORKSPACE_CLIENT_SECRET`, `FOD_API_TOKEN` ; la clé
-   du coffre, `OTO_MCP_MASTER_KEY` (facultative depuis la bascule Key Manager, donc
-   déclarée dans `OTO_SECRETS_OPTIONNELS`, étape 3) ;
+   `OTO_MCP_S3_ACCESS_KEY`, `OTO_MCP_S3_SECRET_KEY`, `OTO_MCP_MASTER_KEY` (sauf sous
+   `OTO_MCP_COFFRE_MODE=key_manager`), `OTO_MCP_OAUTH_STATE_SECRET`,
+   `GOOGLE_WORKSPACE_CLIENT_SECRET`, `FOD_API_TOKEN` ;
    `OTO_FERME_TOKEN` si le rôle pose `OTO_FERME_URL` (secret conditionnel,
    `env_secrets.REQUIS_SI` : tiré sans déclaration) ; puis les facultatifs de l'étape 4. Origine des valeurs : le `.env` du rôle,
    sauf `OTO_MCP_MASTER_KEY` et le secret Mollie, lus une dernière fois dans leurs anciens

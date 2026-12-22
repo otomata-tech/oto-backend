@@ -88,10 +88,10 @@ def s(monkeypatch):
     monkeypatch.setattr(_acces_agent, "niveau", lambda sub, org, t: rec["niveaux"].get((sub, int(t["id"]))))
     monkeypatch.setattr(db, "file_du_declencheur", lambda tid, org: {"pending": rec["pending"]})
 
-    def run_now(ctx, inp):
-        rec["run_now"].append((ctx, inp))
+    def lancer(ctx, trigger_id, handoff):
+        rec["run_now"].append((ctx, trigger_id, handoff))
         return {"job": {"id": 77}}
-    monkeypatch.setattr(T, "_triggers_sync", run_now)
+    monkeypatch.setattr(T, "lancer_pour_une_app", lancer)
 
     def issue(app_id, sub, action, fp, h, ttl):
         rec["consents"][h] = {"app_id": app_id, "sub": sub, "action": action, "fp": fp,
@@ -370,9 +370,9 @@ def test_lancer_dans_l_org_du_projet_au_nom_du_lecteur(s):
     args = dict(action="start_agent", agent="enrich", input="acme.com")
     out = call(consent=consent(**args), **args)
     assert out == {"job_id": 77}
-    (ctx, inp), = s["run_now"]
-    assert (ctx.sub, ctx.org_id, inp.op, inp.trigger_id) == (LECTEUR, ORG, "run_now", 9)
-    assert "acme.com" in inp.handoff and "app 5" in inp.handoff
+    (ctx, trigger_id, handoff), = s["run_now"]
+    assert (ctx.sub, ctx.org_id, trigger_id) == (LECTEUR, ORG, 9)
+    assert "acme.com" in handoff and "app 5" in handoff
     assert next(iter(s["consents"].values()))["job"] == 77
 
 

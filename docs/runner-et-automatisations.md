@@ -1454,7 +1454,7 @@ procédure, elle, peut être rangée dans plusieurs projets de l'org.
   l'est là où l'agent travaille, APRÈS l'écriture de l'agent.
 - **Au run** (horloge, webhook, `run_now`) : un agent sans projet à lui reçoit le
   premier projet de sa procédure que **l'identité du run** lit (le propriétaire ; le
-  membre qui parle pour l'agent Slack ; l'appelant pour `run_now`). Déduit à chaque
+  membre qui parle pour l'agent Slack ; le lecteur d'une app). Déduit à chaque
   run, jamais recopié sur l'agent. S'il n'en lit aucun, le run part sans projet ET son
   instruction le dit (`_instruction.sans_projet_lisible`), journal à l'appui — jamais en
   silence. Une lecture des projets qui échoue LÈVE (pas de départ sans projet masqué).
@@ -2044,8 +2044,34 @@ journal de la porte, et l'état du travail n'a qu'une source.
 le bouton « Exécuter maintenant » de l'écran, servi aussi au MCP (`oto_trigger
 op=run_now trigger_id=…`). La charge est celle de l'horloge — une seule définition,
 `runner_tick.charge_du_declencheur` — datée de maintenant, puis elle passe par
-l'enfilage à la main (`runner_jobs.charge_et_modele`). Le run tourne au nom de
-l'APPELANT, se range sous l'agent (`trigger_id`), et marche agent en pause. Refusé
+l'enfilage à la main (`runner_jobs.charge_et_modele`). Le run se range sous l'agent
+(`trigger_id`), et marche agent en pause.
+
+⚠️ **Il tourne sous le PROPRIÉTAIRE de l'agent, avec ses comptes, comme à l'heure prévue**
+(22/12/2026 ; avant, sous l'appelant) : le même agent donne le même résultat, quel que
+soit celui qui clique. Une seule définition, `runner_triggers._porteur_du_run`, pour
+`run_now` (agent-recette compris) et `rerun`. Trois conséquences :
+- **Qui lance** (`_acces_agent.lancables`, servi `can_run`) : le propriétaire, ceux avec
+  qui IL a partagé l'agent en écriture (par leur nom, une équipe ou toute l'org), et les
+  admins de l'org. Un partage posé par quelqu'un d'autre — un admin, un ancien
+  propriétaire, la révision 0035 — laisse modifier l'agent, pas le lancer : 403
+  `trigger_run_forbidden`.
+- **L'abonnement** consommé est celui du propriétaire : la règle de prêt d'une retouche
+  s'applique (`_abonnement.exiger_le_droit_de_modifier`, 400
+  `subscription_personal_only`), jugée sur le modèle qui va tourner — pour `rerun`, celui
+  du run rejoué.
+- **Qui a cliqué** reste sur le travail (`_lance_par` dans la charge, écrit par
+  `enqueue_job(lance_par=)` seul) et se lit dans l'historique : `launched_by` de
+  `runner.jobs` (`list`, `get`), nul pour l'horloge, un webhook, un maillon de chaîne, une
+  app et les runs d'avant.
+
+Ce droit se juge dans `runner_triggers`, jamais dans `enqueue_job` : la réparation des
+agents (`medecin_agents.relancer`, `oto_admin_agent_repair op=rerun`) remet en file avec
+l'identité du travail mort, sans passer par lui. Un maillon de chaîne et l'action
+`start_agent` d'une app ne sont pas des lancements à la main : ils gardent l'identité de
+leur appelant et le droit de modifier l'agent.
+
+`run_now` est refusé
 comme `create` quand rien ne sert le modèle de l'agent (`no_runner_armed`,
 `model_not_served`, `model_key_required`), et quand la procédure est archivée. Un
 agent sans modèle, ou au modèle sorti du catalogue, est refusé comme au tick, sur le
@@ -2069,7 +2095,8 @@ charge SANS son `trigger_id` (l'enfilage à la main le refuse, `trigger_id_serve
 run partait hors de l'agent, absent de sa file et de son historique. Désormais le serveur
 rejoue la **charge d'origine** — même procédure, même instruction (datée de l'occurrence
 d'origine : c'est CE run qu'on rejoue, pas la configuration d'aujourd'hui), mêmes outils —
-par `runner_jobs.charge_et_modele`, rangée sous l'agent, au nom de l'APPELANT, avec
+par `runner_jobs.charge_et_modele`, rangée sous l'agent, sous l'identité et avec le droit
+de lancer de `run_now` (ci-dessus, même si le run d'origine tournait sous un autre), avec
 `rerun_of` = le travail d'origine dans la charge (`CHAMP_RELANCE` ; le worker l'ignore).
 Mêmes gardes que `run_now` (`_exiger_lancable`), jugées sur la procédure et le modèle de
 la charge d'origine. Seulement un `start` de CET agent (sinon 404 `job_not_found`, sans
@@ -2546,13 +2573,13 @@ ses connexions. Seuls les agents d'abonnement et la porte du webhook étaient ga
 les admins de l'org, et ceux avec qui il est partagé ; les autres membres ne le voient
 pas (absent de `list`, 404 sur `get`, même 404 qu'un agent inconnu).
 
-| niveau | `get`/`list`/`shares` | corps de livraison (`with_input`) | `update`, allumer/éteindre, `clear_queue`, `run_now`, `rerun` | `delete`, `share`/`unshare`, porte du webhook |
-|---|---|---|---|---|
-| `owner`, `admin` | ✓ | ✓ | ✓ | ✓ |
-| `editor` | ✓ | ✓ | ✓ | — |
-| `viewer` | ✓ | — | — | — |
+| niveau | `get`/`list`/`shares` | corps de livraison (`with_input`) | `update`, allumer/éteindre, `clear_queue` | `run_now`, `rerun` | `delete`, `share`/`unshare`, porte du webhook |
+|---|---|---|---|---|---|
+| `owner`, `admin` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `editor` | ✓ | ✓ | ✓ | si le partage vient du propriétaire | — |
+| `viewer` | ✓ | — | — | — | — |
 
-- Chaque déclencheur servi porte `my_access`, `can_edit`, `can_share` : le front grise
+- Chaque déclencheur servi porte `my_access`, `can_edit`, `can_run`, `can_share` : le front grise
   sur eux, il ne re-déduit pas la règle. Refus : `trigger_edit_forbidden` (403).
 - Les partages vivent dans `resource_grants`, kind **`runner_trigger`** (enregistré
   dans `ownership` par `_acces_agent`). Verbes : `op=shares|share|unshare` sur
@@ -2636,7 +2663,7 @@ pas (absent de `list`, 404 sur `get`, même 404 qu'un agent inconnu).
     `give`), et les partages de l'ancien ne prêtent plus (`granted_by`) : le repreneur
     prête le sien par son propre geste, ou pas.
   - **L'identité d'exécution ne change pas** : l'agent tourne toujours sous son
-    propriétaire (horloge, webhook, jeton de délégation) ; `run_now` sous qui le lance.
+    propriétaire (horloge, webhook, jeton de délégation, `run_now`, `rerun`).
     Quand un éditeur rallume (ou change le modèle d'un agent allumé), la garde de pose
     se juge sur le PROPRIÉTAIRE — c'est sa connexion qui servira. La garde d'écriture
     (`update_trigger`, `hors_abonnement_d_autrui`) lit le même prêt : retiré entre la
@@ -4095,7 +4122,7 @@ Module : `capabilities/_declencheur_recette.py`.
 
 - **Version épinglée.** La pose épingle la version en service ; une version publiée
   ensuite ne tourne pas tant qu'on ne ré-épingle pas (`op=update recipe={slug, version}`).
-  Le run tourne sous l'identité du propriétaire (ou de l'appelant de `run_now`), et tout
+  Le run tourne sous l'identité du propriétaire (`run_now` compris), et tout
   membre peut publier une recette-code : suivre « la dernière » exécuterait le code d'un
   autre avec ses droits. La lecture sert `recipe_title` et `recipe_latest_version`.
 - **Retouche (revue #2018, 02/12/2026).** `op=update recipe={…}` est PARTIEL : une clé

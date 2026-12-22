@@ -982,7 +982,9 @@ s'engage à avoir montré le résumé.
   définitive, l'hôte demande donc toujours la confirmation du lecteur dans son chrome,
   même sur un clic.
 - `start_agent` : un agent déclaré `run: true`, dans l'org du PROJET de l'app, au nom
-  du lecteur par `run_now` (accès en écriture du lecteur, abonnement, modèle, clé) ;
+  du LECTEUR (`runner_triggers.lancer_pour_une_app`) : c'est lui qui y consent, qui lit
+  le résultat et dont les fichiers sont joints — alors qu'un `run_now` à la main tourne
+  sous le propriétaire de l'agent. Mêmes gardes que `run_now` (accès en écriture du lecteur, abonnement, modèle, clé) ;
   l'auteur doit pouvoir écrire l'agent. L'entrée (`input: true`, ≤ 300 caractères)
   arrive au run comme donnée venue de l'app, après sa consigne. **Dédupliqué même
   avec une entrée** (409 `run_already_queued`), ce que `run_now` ne fait pas pour un

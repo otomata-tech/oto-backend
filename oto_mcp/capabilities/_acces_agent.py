@@ -20,8 +20,9 @@ quelqu'un du dehors lui ouvrirait les deux. D'où ses propres verbes (`share`,
 partager hors de l'org et à une adresse sans compte.
 
 ⚠️ **Le partage ne change pas l'identité d'exécution** : l'agent tourne toujours
-sous son propriétaire, quel que soit celui qui l'a modifié. Partager en écriture,
-c'est confier son identité — le front le dit au moment de partager.
+sous son propriétaire, quel que soit celui qui l'a modifié — ou lancé à la main
+(`lancables`, 22/12/2026). Partager en écriture, c'est confier son identité — le front le
+dit au moment de partager.
 
 ⚠️ **Un agent posé sur l'ABONNEMENT personnel de son propriétaire** ne se modifie que
 par lui (`_abonnement.peut_agir_pour`), et par ceux à qui IL prête son forfait pour cet
@@ -204,15 +205,30 @@ def forfait_ferme(sub: str, agent: dict, pretes: Optional[set[int]] = None) -> b
     return int(agent["id"]) not in pretes
 
 
-def avec_acces(t: dict, acces: Optional[str], *, ferme: bool = False) -> dict:
+def lancables(sub: str, agents: list[dict], niveaux: dict[int, Optional[str]]) -> set[int]:
+    """Parmi `agents`, ceux que `sub` peut LANCER à la main (`run_now`, `rerun`) : les
+    siens, ceux que leur propriétaire lui a partagés en écriture
+    (`db.partages_par_leur_proprietaire`), et tous pour un admin de l'org.
+
+    Le run agit avec les comptes du propriétaire, comme à l'heure prévue : c'est à lui
+    d'y consentir. Un partage posé par un admin laisse donc MODIFIER l'agent, pas le
+    lancer. Une requête, seulement s'il y a des agents partagés dans la liste."""
+    siens = {int(t["id"]) for t in agents if niveaux[int(t["id"])] in GOUVERNER}
+    a_lire = [int(t["id"]) for t in agents if niveaux[int(t["id"])] == "editor"]
+    return siens | (db.partages_par_leur_proprietaire(a_lire, sub) if a_lire else set())
+
+
+def avec_acces(t: dict, acces: Optional[str], *, lancable: bool,
+               ferme: bool = False) -> dict:
     """Le déclencheur servi, augmenté de ce que l'APPELANT peut en faire — le front
     grise ses boutons sur ces champs plutôt que de re-déduire la règle.
 
-    `ferme` (`forfait_ferme`) : `can_edit` dit alors non, même à un éditeur ou à un
-    admin — la retouche serait refusée (`subscription_personal_only`). L'éteindre
-    reste ouvert à tout niveau qui écrit, et `my_access` le dit."""
+    `ferme` (`forfait_ferme`) : `can_edit` et `can_run` disent alors non, même à un
+    éditeur ou à un admin — la retouche ou le lancement serait refusé
+    (`subscription_personal_only`). L'éteindre reste ouvert à tout niveau qui écrit, et
+    `my_access` le dit. `lancable` (`lancables`) : `can_run`."""
     return {**t, "my_access": acces, "can_edit": acces in ECRIRE and not ferme,
-            "can_share": acces in GOUVERNER}
+            "can_run": lancable and not ferme, "can_share": acces in GOUVERNER}
 
 
 def avec_visibilites(org_id: int, agents: list[dict]) -> list[dict]:

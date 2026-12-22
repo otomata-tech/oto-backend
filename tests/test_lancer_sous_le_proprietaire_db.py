@@ -1,0 +1,291 @@
+"""Un agent lancé à la main (`run_now`, `rerun`) tourne sous son PROPRIÉTAIRE, comme à
+l'heure prévue — joué sur une vraie base (22/12/2026).
+
+1. Le travail porte l'identité du propriétaire, quel que soit celui qui clique ; qui a
+   cliqué reste sur le travail (`_lance_par`, servi `launched_by`).
+2. Lancent : le propriétaire, et ceux avec qui IL a partagé l'agent en écriture (par leur
+   nom, une équipe, l'org). Un partage posé par un autre laisse modifier, pas lancer
+   (`trigger_run_forbidden`), et `can_run` le dit avant le clic.
+3. Un agent sur l'abonnement du propriétaire ne se lance que si celui-ci le prête : la
+   règle d'une retouche, jugée sur le modèle qui va tourner.
+4. Ce qui n'est pas un lancement à la main ne bouge pas : un maillon de chaîne, une app,
+   la réparation des agents par la plateforme.
+"""
+from __future__ import annotations
+
+import asyncio
+
+import psycopg
+import pytest
+
+from oto_mcp import org_store, verrou_org
+from oto_mcp.capabilities import runner_jobs as RJ
+from oto_mcp.capabilities import runner_triggers as RT
+from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
+
+PROPRIO, ADMIN, MEMBRE, EQUIPIER = "lancer-proprio", "lancer-admin", "lancer-membre", "lancer-equipier"
+MODELE, ABONNEMENT = "claude-sonnet-5", "sub:sonnet"
+MARQUE_0035 = "migration:0035_agents_partages_a_l_org"
+
+
+@pytest.fixture
+def org(live, pg_module_dsn, monkeypatch):
+    """Une org en base et ses membres. Ce banc ne parle ni du runner ni des clés."""
+    for nom in ("exige_un_modele", "exige_un_runner", "exige_servi"):
+        monkeypatch.setattr(RT._modele, nom, lambda *a, **k: None)
+    monkeypatch.setattr(RT._cle_exigee, "exiger_a_la_pose", lambda *a, **k: None)
+    monkeypatch.setattr(RT._abonnement, "exiger_a_la_pose", lambda *a, **k: None)
+    with psycopg.connect(pg_module_dsn, autocommit=True) as c:
+        oid = c.execute("INSERT INTO orgs (name) VALUES ('Lancer') RETURNING id").fetchone()[0]
+        for m in (PROPRIO, ADMIN, MEMBRE, EQUIPIER):
+            c.execute("INSERT INTO users (sub) VALUES (%s) ON CONFLICT DO NOTHING", (m,))
+    for m in (PROPRIO, MEMBRE, EQUIPIER):
+        org_store.add_org_member(oid, m, "org_member")
+    org_store.add_org_member(oid, ADMIN, "org_admin")
+    org_store.set_instruction("org", oid, "veille", "Veille.")
+    return oid
+
+
+def _appel(org, sub=PROPRIO, **kw):
+    return asyncio.run(RT._triggers(ResolvedCtx(sub=sub, org_id=org), RT.TriggerInput(**kw)))
+
+
+def _refus(org, sub, **kw) -> AuthzDenied:
+    with pytest.raises(AuthzDenied) as e:
+        _appel(org, sub=sub, **kw)
+    return e.value
+
+
+def _agent(org, model=MODELE) -> int:
+    return _appel(org, op="create", procedure="veille", cron="0 8 * * *", tools=["a"],
+                  model=model, enabled=False)["trigger"]["id"]
+
+
+def _partager(org, tid, par=PROPRIO, role="editor", **a):
+    _appel(org, sub=par, op="share", trigger_id=tid, role=role, **a)
+
+
+def _travail(org, job_id) -> dict:
+    from oto_mcp import db
+    return db.get_job(int(job_id), org)
+
+
+def _fini(job_id):
+    from oto_mcp import db
+    with db._connect() as conn:
+        conn.execute("UPDATE runner_jobs SET status = 'failed', finished_at = NOW() "
+                     "WHERE id = %s", (int(job_id),))
+
+
+def _lancer(org, sub, tid) -> dict:
+    return _travail(org, _appel(org, sub=sub, op="run_now", trigger_id=tid)["job"]["id"])
+
+
+def _peut_lancer(org, sub, tid) -> bool:
+    """`can_run`, et la preuve que `get` et `list` disent la même chose."""
+    vu = _appel(org, sub=sub, op="get", trigger_id=tid)["trigger"]["can_run"]
+    liste = {t["id"]: t["can_run"] for t in _appel(org, sub=sub, op="list")["triggers"]}
+    assert liste[tid] is vu
+    return vu
+
+
+# ── 1. l'identité, et la trace ───────────────────────────────────────────────
+
+@pytest.mark.parametrize("qui", [PROPRIO, MEMBRE])
+def test_le_run_tourne_sous_le_proprietaire_et_dit_qui_l_a_lance(org, qui):
+    tid = _agent(org)
+    _partager(org, tid, share_with_sub=MEMBRE)
+    job = _lancer(org, qui, tid)
+    assert job["sub"] == PROPRIO
+    assert job["payload"]["_lance_par"] == qui
+    ctx = ResolvedCtx(sub=PROPRIO, org_id=org)
+    servi, = RJ._jobs(ctx, RJ.JobsInput(op="list", trigger_id=tid))["jobs"]
+    assert (servi["sub"], servi["launched_by"]) == (PROPRIO, qui)
+    assert RJ._jobs(ctx, RJ.JobsInput(op="get", job_id=job["id"]))["job"]["launched_by"] == qui
+
+
+def test_un_lecteur_de_l_agent_voit_qui_l_a_lance(org):
+    """La charge lui est réduite (`payload_redacted`), la trace reste lisible."""
+    tid = _agent(org)
+    _partager(org, tid, share_with_sub=MEMBRE, role="viewer")
+    job = _lancer(org, PROPRIO, tid)
+    servi = RJ._jobs(ResolvedCtx(sub=MEMBRE, org_id=org),
+                     RJ.JobsInput(op="get", job_id=job["id"]))["job"]
+    assert servi["launched_by"] == PROPRIO and servi["payload"]["payload_redacted"]
+
+
+def test_un_run_de_l_horloge_n_a_pas_de_lanceur(org):
+    from oto_mcp import db
+    tid = _agent(org)
+    j = db.enqueue_job(org, "start", payload={"procedure": "veille", "trigger_id": tid},
+                       sub=PROPRIO)
+    assert RJ._jobs(ResolvedCtx(sub=PROPRIO, org_id=org),
+                    RJ.JobsInput(op="get", job_id=j["id"]))["job"]["launched_by"] is None
+
+
+def test_la_relance_suit_la_meme_regle(org):
+    """Même un run d'avant, porté par celui qui l'avait lancé, se relance sous le
+    propriétaire de l'agent."""
+    from oto_mcp import db
+    tid = _agent(org)
+    _partager(org, tid, share_with_sub=MEMBRE)
+    avant = db.enqueue_job(org, "start", sub=MEMBRE, payload={
+        "procedure": "veille", "trigger_id": tid, "input": "go", "tools": ["a"],
+        "model": MODELE, "model_family": "anthropic"})["id"]
+    _fini(avant)
+    rep = _appel(org, sub=MEMBRE, op="rerun", trigger_id=tid, job_id=avant)
+    job = _travail(org, rep["job"]["id"])
+    assert (job["sub"], job["payload"]["_lance_par"]) == (PROPRIO, MEMBRE)
+    assert job["payload"]["rerun_of"] == avant
+
+
+# ── 2. qui peut lancer ───────────────────────────────────────────────────────
+
+def _equipe(org) -> int:
+    from oto_mcp import group_store
+    gid = group_store.create_group(org, "Équipe", created_by=ADMIN)
+    group_store.add_group_member(gid, EQUIPIER, "group_member")
+    return gid
+
+
+@pytest.mark.parametrize("cible", ["nomme", "equipe", "org"])
+def test_un_partage_du_proprietaire_en_ecriture_ouvre_le_lancement(org, cible):
+    tid = _agent(org)
+    _partager(org, tid, **{"nomme": {"share_with_sub": EQUIPIER},
+                           "equipe": {"share_with_group": _equipe(org)}
+                           if cible == "equipe" else {},
+                           "org": {"everyone": True}}[cible])
+    assert _peut_lancer(org, EQUIPIER, tid) is True
+    assert _lancer(org, EQUIPIER, tid)["sub"] == PROPRIO
+
+
+@pytest.mark.parametrize("pose_par", [ADMIN, MARQUE_0035, "don:ancien_proprietaire",
+                                      "reglage:partage_par_defaut"])
+def test_un_partage_qui_n_est_pas_du_proprietaire_laisse_modifier_pas_lancer(org, pose_par):
+    from oto_mcp import db
+    tid = _agent(org)
+    db.grant_resource("runner_trigger", str(tid), "user", MEMBRE, role="editor",
+                      granted_by=pose_par)
+    assert _peut_lancer(org, MEMBRE, tid) is False
+    assert _appel(org, sub=MEMBRE, op="update", trigger_id=tid, input="x")["trigger"]["can_edit"]
+    e = _refus(org, MEMBRE, op="run_now", trigger_id=tid)
+    assert (e.status, e.code) == (403, "trigger_run_forbidden")
+    job = _lancer(org, PROPRIO, tid)["id"]
+    _fini(job)
+    assert _refus(org, MEMBRE, op="rerun", trigger_id=tid,
+                  job_id=job).code == "trigger_run_forbidden"
+
+
+def test_un_lecteur_ne_lance_pas_et_un_agent_invisible_reste_inconnu(org):
+    tid = _agent(org)
+    e = _refus(org, MEMBRE, op="run_now", trigger_id=tid)
+    assert (e.status, e.code) == (404, "trigger_not_found")
+    _partager(org, tid, share_with_sub=MEMBRE, role="viewer")
+    assert _peut_lancer(org, MEMBRE, tid) is False
+    assert _refus(org, MEMBRE, op="run_now", trigger_id=tid).code == "trigger_run_forbidden"
+
+
+def test_le_partage_d_un_ancien_proprietaire_n_ouvre_plus_le_lancement(org):
+    tid = _agent(org)
+    _partager(org, tid, share_with_sub=MEMBRE)
+    _appel(org, op="give", trigger_id=tid, share_with_sub=EQUIPIER)
+    for qui in (MEMBRE, PROPRIO):
+        assert _peut_lancer(org, qui, tid) is False, qui
+    assert _lancer(org, EQUIPIER, tid)["sub"] == EQUIPIER
+
+
+def test_un_admin_lance_sous_le_proprietaire(org):
+    tid = _agent(org)
+    assert _peut_lancer(org, ADMIN, tid) is True
+    job = _lancer(org, ADMIN, tid)
+    assert (job["sub"], job["payload"]["_lance_par"]) == (PROPRIO, ADMIN)
+
+
+# ── 3. l'abonnement du propriétaire ──────────────────────────────────────────
+
+def test_sur_l_abonnement_du_proprietaire_il_faut_qu_il_le_prete(org):
+    """Nommé : prêté. À toute l'org : seulement après `op=lend`."""
+    tid = _agent(org, ABONNEMENT)
+    _partager(org, tid, everyone=True)
+    assert _peut_lancer(org, EQUIPIER, tid) is False
+    e = _refus(org, EQUIPIER, op="run_now", trigger_id=tid)
+    assert (e.status, e.code) == (400, "subscription_personal_only")
+    _partager(org, tid, share_with_sub=MEMBRE)
+    assert _peut_lancer(org, MEMBRE, tid) is True
+    job = _lancer(org, MEMBRE, tid)
+    assert (job["sub"], job["payload"]["model"]) == (PROPRIO, ABONNEMENT)
+    _fini(job["id"])
+    _appel(org, op="lend", trigger_id=tid, lent=True)
+    assert _peut_lancer(org, EQUIPIER, tid) is True
+    assert _lancer(org, EQUIPIER, tid)["sub"] == PROPRIO
+
+
+def test_la_relance_se_juge_sur_le_modele_du_run_rejoue(org):
+    """L'agent est passé à la clé de l'org ; le run rejoué, lui, repartirait sur
+    l'abonnement du propriétaire : le prêt ne vaut plus, lui seul le relance."""
+    tid = _agent(org, ABONNEMENT)
+    _partager(org, tid, share_with_sub=MEMBRE)
+    job = _lancer(org, PROPRIO, tid)["id"]
+    _fini(job)
+    _appel(org, op="update", trigger_id=tid, model=MODELE)
+    assert _refus(org, MEMBRE, op="rerun", trigger_id=tid,
+                  job_id=job).code == "subscription_personal_only"
+    assert _appel(org, op="rerun", trigger_id=tid, job_id=job)["rerun_of"] == job
+
+
+# ── 4. ce qui n'est pas un lancement à la main ───────────────────────────────
+
+def test_un_maillon_de_chaine_garde_l_identite_de_son_porteur(org):
+    from oto_mcp import db
+    a, b = _agent(org), _agent(org)
+    db.grant_resource("runner_trigger", str(b), "user", MEMBRE, role="editor",
+                      granted_by=ADMIN)
+    parent = db.enqueue_job(org, "start", sub=MEMBRE,
+                            payload={"procedure": "veille", "trigger_id": a})["id"]
+    jeton = verrou_org.poser(verrou_org.Verrou(sub=MEMBRE, org_id=org, job_id=parent))
+    try:
+        rep = RT._triggers_sync(ResolvedCtx(sub=MEMBRE, org_id=org),
+                                RT.TriggerInput(op="run_now", trigger_id=b, handoff="suite"))
+    finally:
+        verrou_org.lever(jeton)
+    job = _travail(org, rep["job"]["id"])
+    assert job["sub"] == MEMBRE and "_lance_par" not in job["payload"]
+    assert job["payload"]["_chaine"]["parent_job"] == parent
+
+
+def test_une_app_lance_au_nom_de_son_lecteur(org):
+    tid = _agent(org)
+    _partager(org, tid, share_with_sub=MEMBRE)
+    rep = RT.lancer_pour_une_app(ResolvedCtx(sub=MEMBRE, org_id=org), tid, "entrée")
+    job = _travail(org, rep["job"]["id"])
+    assert job["sub"] == MEMBRE and "_lance_par" not in job["payload"]
+    autre = _agent(org)
+    with pytest.raises(AuthzDenied) as e:
+        RT.lancer_pour_une_app(ResolvedCtx(sub=MEMBRE, org_id=org), autre, None)
+    assert e.value.code == "trigger_not_found"
+
+
+def test_la_reparation_remet_en_file_avec_l_identite_du_travail_mort(org):
+    """`medecin_agents.relancer` (la boucle et `oto_admin_agent_repair op=rerun`) ne passe
+    pas par le droit de lancer : le travail repart tel quel, sous celui qui le portait —
+    même s'il n'est ni le propriétaire ni un éditeur —, sans se dire lancé à la main."""
+    from oto_mcp import db, medecin_agents
+    from oto_mcp.db import episodes_agents
+    tid = _agent(org)
+    mort = db.enqueue_job(org, "start", sub=EQUIPIER, lance_par=MEMBRE, payload={
+        "procedure": "veille", "trigger_id": tid, "input": "go"})["id"]
+    _fini(mort)
+    ep = episodes_agents.ouvrir_ou_rafraichir(
+        org_id=org, trigger_id=tid, classe="surcharge", cote="plateforme",
+        motif="529", job_id=mort, travaux=1)
+    j = _travail(org, mort)
+    assert medecin_agents.relancer(
+        {"org_id": org, "trigger_id": tid, "job_id": mort, "kind": j["kind"],
+         "payload": j["payload"], "sub": j["sub"], "dernier": j["finished_at"]},
+        ep) is None
+    with db._connect() as conn:
+        neuf = dict(conn.execute(
+            "SELECT id, sub, payload FROM runner_jobs WHERE org_id = %s AND id > %s "
+            "AND payload->>'trigger_id' = %s", (org, mort, str(tid))).fetchone())
+    assert neuf["sub"] == EQUIPIER
+    assert neuf["payload"]["input"] == "go" and "_lance_par" not in neuf["payload"]

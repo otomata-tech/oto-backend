@@ -453,6 +453,24 @@ def visibilites_d_agents(ids: list[int], org_id: int) -> dict[int, dict]:
     return out
 
 
+def partages_par_leur_proprietaire(ids: list[int], sub: str) -> set[int]:
+    """Parmi les agents `ids`, ceux que leur propriétaire ACTUEL a partagés en écriture à
+    `sub` : à lui par son nom, à une de ses équipes ou à l'org entière. C'est ce qui
+    ouvre le LANCEMENT (`_acces_agent.lancables`) : lancer un agent, c'est le faire agir
+    avec les comptes de son propriétaire. Ne comptent donc pas un partage posé par un
+    admin, ceux d'un ancien propriétaire, ni ceux qu'une révision, un réglage ou le don a
+    posés d'office (marqués). UNE requête pour toute une liste."""
+    if not ids or not sub:
+        return set()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT t.id FROM runner_triggers t WHERE t.id = ANY(%s) AND "
+            f"({_forfait_prete_nomme('t')} OR {_partage_collectif_du_proprietaire('t')})",
+            ([int(i) for i in ids], sub, sub),
+        ).fetchall()
+    return {int(r["id"]) for r in rows}
+
+
 def forfaits_pretes(ids: list[int], sub: str, *, nomme: bool = False) -> set[int]:
     """Parmi les agents `ids`, ceux dont le propriétaire PRÊTE son abonnement personnel
     à `sub` (`_forfait_prete` : nommé, collectif sous `op=lend`, ou l'org les sert par

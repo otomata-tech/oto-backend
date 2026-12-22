@@ -240,6 +240,11 @@ class Job(BaseModel):
             "trigger. Null on jobs enqueued before 2026-09-02: their requester is "
             "unknown, and no default was invented for them — a null that says 'we "
             "do not know' beats a name that would be read as a fact."))
+    launched_by: Optional[str] = Field(
+        None, description=(
+            "WHO started this run by hand (`run_now` or `rerun`): that person's account. "
+            "The run itself acts as `sub`, the agent's owner. Null: started by the "
+            "schedule, a webhook, another agent or an app, or before 2026-12-22."))
     org_id: Optional[int] = None
     delegated_token: Optional[str] = Field(
         None, description=(
@@ -1969,6 +1974,13 @@ def _resume(ctx: ResolvedCtx, jours: int) -> dict:
 _COTE_SERVI = {"proprietaire": "client", "plateforme": "platform", "inconnu": "operator"}
 
 
+def _avec_son_lanceur(job: dict) -> dict:
+    """`launched_by` : la personne qui a lancé ce travail à la main, lue dans la charge
+    (`db.CHAMP_LANCE_PAR`). Au niveau du travail, comme `sub` : la charge d'un agent
+    qu'on ne peut pas modifier est réduite (`_acces_agent.masquer_charges`)."""
+    return {**job, "launched_by": (job.get("payload") or {}).get(db.CHAMP_LANCE_PAR)}
+
+
 def _avec_le_probleme(ctx: ResolvedCtx, jobs: list[dict]) -> list[dict]:
     """Pose `problem` sur le DERNIER travail mort de chaque agent dont l'épisode de panne
     est ouvert (`db/alertes_slack.problemes_vivants`) : le texte que l'agent médecin a
@@ -2193,6 +2205,7 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
         # autres surfaces paginées du dépôt, et la seule qui ne coûte pas une
         # requête de plus par page.
         suite = _curseur(jobs[-1]["id"]) if jobs and len(jobs) >= inp.limit else None
+        jobs = [_avec_son_lanceur(j) for j in jobs]
         if not ctx.platform_worker:
             jobs = _acces_agent.masquer_charges(ctx, jobs)
             jobs = _avec_le_probleme(ctx, jobs)
@@ -2268,6 +2281,7 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
     job = db.get_job(inp.job_id, ctx.org_id)
     if not job:
         raise AuthzDenied(404, "job_not_found", "job inconnu")
+    job = _avec_son_lanceur(job)
     if not ctx.platform_worker:
         job = _acces_agent.masquer_charges(ctx, [job])[0]
     return {"job": job}

@@ -1249,7 +1249,7 @@ def _geste(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
             f"Upload the file “{name}” ({mt}, {size} bytes) into this app, as you.")
 
     # start_agent
-    from .runner_triggers import TriggerInput, _triggers_sync
+    from .runner_triggers import lancer_pour_une_app
 
     org = org_de_l_app(app)
     a = _agent(app, inp.agent, org, ctx.sub, run=True)
@@ -1274,11 +1274,11 @@ def _geste(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
                          "A run of this agent is already waiting for a worker: it will "
                          "start as soon as one is free.")
         remis = _remis_a_l_agent(app, fichiers, handoff)
-        # Lancé dans l'org de l'app, au nom du lecteur : `run_now` juge son
-        # accès en écriture à l'agent, son abonnement, le modèle, la clé.
-        out = _triggers_sync(ResolvedCtx(sub=ctx.sub, org_id=int(org)),
-                             TriggerInput(op="run_now", trigger_id=int(a["id"]),
-                                          handoff=remis))
+        # Lancé dans l'org de l'app, au nom du LECTEUR (il y a consenti, et c'est lui
+        # qui lit le résultat et les fichiers) : son accès en écriture à l'agent, son
+        # abonnement, le modèle, la clé.
+        out = lancer_pour_une_app(ResolvedCtx(sub=ctx.sub, org_id=int(org)),
+                                  int(a["id"]), remis)
         job_id = int(out["job"]["id"])
         db.apps.consent_job(consent_id, job_id)
         return {"job_id": job_id}

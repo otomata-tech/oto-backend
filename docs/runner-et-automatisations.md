@@ -103,7 +103,17 @@ jusqu'au 01/09/2026 : c'est faux et constaté sur la machine), gaté par le cran
   la relance reste une tentative comptée dans `max_attempts`. ⚠️ Un marqueur DÉFINITIF
   dans le même motif l'emporte — autre 4xx, quota, crédit, facturation,
   authentification, permission, argument invalide (`insufficient_quota` arrive en
-  HTTP 429) — et garde le linéaire : attendre ne répare pas une clé refusée),
+  HTTP 429) — et garde le linéaire : attendre ne répare pas une clé refusée).
+  ⚠️ Un CRÉDIT ÉPUISÉ (`db.runner_jobs.credit_epuise` : `billing_error`, « credit
+  balance is too low », `insufficient_quota`, HTTP 402) n'est **pas rejoué du tout** :
+  `failed` à la première tentative, la raison écrite en tête du motif (22/12/2026 :
+  le rejeu reprenait une place à chaque tentative pour le même refus). Et une clé d'org connue
+  sans crédit (`cle_sans_credit` : un tel refus depuis moins de 6 h, aucun succès de la
+  même famille depuis) **ne paie plus le repli d'abonnement** — le travail attend son
+  forfait, comme dans une org sans clé — **sauf un travail lancé À LA MAIN** par une
+  personne (`run_now` hors chaîne, `rerun` ; marqueur serveur `_lance_par`) : il
+  tente la clé quand même, pour débloquer sans attendre après un rechargement ; réussi,
+  il rouvre la porte pour tous, refusé, il conclut une fois,
   `claimed_at` = l'instant de la DERNIÈRE réservation (réservation ordinaire et prise
   d'un repli, réécrit à chaque fois, 22/12/2026) : l'attente d'un travail pris du
   premier coup se lit `claimed_at − created_at`, sans le pré-run du worker que compte

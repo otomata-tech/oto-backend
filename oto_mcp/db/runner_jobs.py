@@ -77,6 +77,29 @@ _REFUS_DEFINITIF = re.compile(
     re.IGNORECASE)
 
 
+# ⚠️ Un CRÉDIT ÉPUISÉ chez le fournisseur (22/12/2026) ne se rejoue PAS : un refus
+# `billing_error` (« Credit balance is too low ») sur la clé de l'org revient à l'identique,
+# et chaque rejeu reprenait une place de la ferme pour rien. Le travail conclut `failed` À LA
+# PREMIÈRE tentative, la raison écrite en tête du motif. Motif lu tel que le runner
+# l'écrit : `fin_anormale (billing_error, HTTP 400 : …)` (voie abonnement / CLI),
+# `BadRequestError : HTTP 400 invalid_request_error — Your credit balance is too low…`
+# (API directe), `insufficient_quota` (OpenAI), `HTTP 402` (OpenRouter).
+# ⚠️ Le même motif sert en SQL (`~*`, `cle_sans_credit`) : aucune syntaxe propre à
+# Python (pas de `\b`, qui vaut retour arrière en PostgreSQL).
+_CREDIT_EPUISE_MOTIF = (r"billing_error|credit balance is too low|insufficient_quota"
+                        r"|insufficient credits|HTTP 402")
+_CREDIT_EPUISE = re.compile(_CREDIT_EPUISE_MOTIF, re.IGNORECASE)
+RAISON_CREDIT_EPUISE = ("la clé n'a plus de crédit chez le fournisseur — non rejoué, "
+                        "une nouvelle tentative échouerait pareil tant que le crédit "
+                        "n'est pas rechargé : ")
+
+
+def credit_epuise(motif: Optional[str]) -> bool:
+    """Le motif d'échec dit-il que la clé n'a PLUS DE CRÉDIT chez le fournisseur ?
+    Rejouer ne le répare pas : seul un rechargement le fait."""
+    return bool(motif) and bool(_CREDIT_EPUISE.search(motif))
+
+
 def refus_passager(motif: Optional[str]) -> bool:
     """Le motif d'échec nomme-t-il un refus PASSAGER du fournisseur (limite de débit,
     surcharge, erreur serveur) — et RIEN de définitif ? Une clé refusée (401, 403),
@@ -383,7 +406,8 @@ def enqueue_job(org_id: int, kind: str, payload: Optional[dict] = None,
 
     `lance_par` : la personne qui l'a lancé à la main (`CHAMP_LANCE_PAR`), même règle. Une
     TRACE, jamais un droit : le droit de lancer un agent se juge dans
-    `runner.triggers`, avant d'arriver ici. La réparation des agents
+    `runner.triggers`, avant d'arriver ici. Le repli la lit aussi : un travail lancé à la
+    main passe la porte `cle_sans_credit`. La réparation des agents
     (`medecin_agents.relancer`) remet en file sans passer par lui.
     """
     if payload is not None:
@@ -1568,6 +1592,58 @@ def _cle_ok_pour_repli(org_id: int, famille: str) -> bool:
     return bool(ligne and ligne.get("secret"))
 
 
+#: Combien de temps un refus `credit_epuise` sur la clé d'une org ferme le repli vers
+#: elle (`cle_sans_credit`). Passé ce délai, UN repli retente — et s'il échoue encore,
+#: il conclut tout de suite (`complete_job`) et referme la porte pour autant : au plus
+#: un travail perdu par org et par fenêtre, au lieu de tous. Un travail RÉUSSI sur la
+#: même famille rouvre la porte sans attendre (l'org a rechargé).
+CLE_SANS_CREDIT_S = 6 * 3600
+
+
+def cle_sans_credit(org_id: int, famille: str) -> bool:
+    """La clé de `famille` DE L'ORG est-elle connue SANS CRÉDIT ? Vrai quand un de ses
+    travaux, payé par elle (ni clé partagée, ni repli payé par la plateforme), a fini
+    `failed` sur un refus `credit_epuise` depuis moins de `CLE_SANS_CREDIT_S` — et
+    qu'aucun travail de la même famille n'a réussi depuis.
+
+    22/12/2026 : une org n'avait plus de crédit Anthropic ; chaque fois que
+    l'abonnement de son demandeur touchait son plafond, ses travaux se repliaient sur
+    cette clé et y mouraient. Plutôt qu'un échec rapide, le travail RESTE EN FILE pour
+    son abonnement : c'est ce que fait déjà une org sans clé déposée, et il tourne à la
+    réinitialisation du forfait au lieu d'être perdu.
+
+    Lit `idx_runner_jobs_conclus` (org_id, finished_at)."""
+    with _connect() as conn:
+        row = conn.execute(
+            f"""
+            SELECT EXISTS (
+              SELECT 1 FROM runner_jobs f
+               WHERE f.org_id = %s AND f.finished_at IS NOT NULL
+                 AND f.finished_at > NOW() - make_interval(secs => %s)
+                 AND f.status = 'failed'
+                 AND f.payload->>'model_family' = %s
+                 AND f.last_error ~* %s
+                 AND f.payload->'_plateforme'->'cle_partagee' IS NULL
+                 AND COALESCE(f.payload->'_plateforme'->'repli'->>'payeur',
+                              '{PAYEUR_CLE_ORG}') = '{PAYEUR_CLE_ORG}'
+                 AND NOT EXISTS (
+                       SELECT 1 FROM runner_jobs d
+                        WHERE d.org_id = f.org_id AND d.finished_at IS NOT NULL
+                          AND d.finished_at > f.finished_at
+                          AND d.status = 'done'
+                          AND d.payload->>'model_family' = %s
+                          AND d.payload->'_plateforme'->'cle_partagee' IS NULL)
+            ) AS sans_credit
+            """,
+            (org_id, int(CLE_SANS_CREDIT_S), famille, _CREDIT_EPUISE_MOTIF, famille),
+        ).fetchone()
+    if row and row["sans_credit"]:
+        logger.info("repli vers la clé `%s` de l'org %s fermé : crédit épuisé récemment "
+                    "— le travail attend son abonnement", famille, org_id)
+        return True
+    return False
+
+
 def estampiller_cle_partagee(job_id: int, worker_sub: str, depot: str,
                              mode: str) -> bool:
     """Écrit sur le travail QUI paie cette tentative : la clé PARTAGÉE `depot`,
@@ -1716,6 +1792,7 @@ def candidats_repli_abonnement(org_id: Optional[int], org_ids: Optional[list],
             SELECT rj.id, rj.org_id, rj.sub, rj.due_at,
                    rj.payload->>'model' AS model,
                    rj.payload->>'model_family' AS model_family,
+                   (rj.payload ? '{CHAMP_LANCE_PAR}') AS a_la_main,
                    reg.deposee, {_CAUSE} AS cause,
                    {_forfait_de_repli("rj", "voiep")} AS forfait
               FROM runner_jobs rj
@@ -1935,6 +2012,7 @@ def repli_disponible(org_id: Optional[int], org_ids: Optional[list], worker_sub:
     # Lu UNE fois par sondage, et seulement par qui sait juger la clé de plateforme :
     # une valeur illisible lève (`interrupteurs`), comme `OTO_REPLI_API_PAR_DEFAUT`.
     plateforme = plateforme_paie is not None and repli_cle_plateforme_permis()
+    sans_credit: dict[int, bool] = {}
     for cand in candidats_repli_abonnement(org_id, org_ids, familles, depot,
                                            seuil_defaut_pct, ferme=ferme,
                                            plateforme=plateforme):
@@ -1946,6 +2024,18 @@ def repli_disponible(org_id: Optional[int], org_ids: Optional[list], worker_sub:
         if cand["deposee"]:
             if not _cle_ok_pour_repli(cand["org_id"], depot):
                 continue
+            # Une clé d'org SANS CRÉDIT (refus `credit_epuise` récent) ne paie pas le
+            # repli : le travail reste en file pour son abonnement, comme une org sans
+            # clé (`_cle_ok_pour_repli`). Lu une fois par org et par sondage.
+            # ⚠️ Sauf un travail LANCÉ À LA MAIN (`CHAMP_LANCE_PAR`) : la personne a
+            # peut-être rechargé entre-temps, et doit pouvoir débloquer sans attendre la
+            # fin de la fenêtre. Réussi, il rouvre la porte pour tous ; refusé, il
+            # conclut une fois (`complete_job`), sans rejeu.
+            if not cand.get("a_la_main"):
+                if cand["org_id"] not in sans_credit:
+                    sans_credit[cand["org_id"]] = cle_sans_credit(cand["org_id"], depot)
+                if sans_credit[cand["org_id"]]:
+                    continue
             payeur = PAYEUR_CLE_ORG
         elif plateforme and plateforme_paie({**cand, "to_model": to_model}):
             payeur = PAYEUR_CLE_PLATEFORME
@@ -2429,13 +2519,20 @@ def complete_job(job_id: int, worker_sub: str, ok: bool,
             # différentes, et seule la dernière survivait. Le numéro vient de
             # `attempts`, qui est déjà à jour quand on arrive ici (posé à la
             # réservation) — donc il nomme bien la tentative qu'on conclut.
+            #
+            # ⚠️ Un crédit épuisé (`credit_epuise`) conclut `failed` tout de suite, sa
+            # raison en tête du motif : le rejouer reprendrait une place pour le même
+            # refus.
             motif = (error or 'échec non détaillé')[:500]
+            definitif = credit_epuise(motif)
+            if definitif:
+                motif = (RAISON_CREDIT_EPUISE + motif)[:500]
             row = conn.execute(
                 f"""
                 UPDATE runner_jobs
-                   SET status   = CASE WHEN attempts >= max_attempts
+                   SET status   = CASE WHEN attempts >= max_attempts OR %s
                                        THEN 'failed' ELSE 'pending' END,
-                       finished_at = CASE WHEN attempts >= max_attempts
+                       finished_at = CASE WHEN attempts >= max_attempts OR %s
                                           THEN NOW() ELSE NULL END,
                        due_at   = NOW() + make_interval(secs => CASE WHEN %s
                                           THEN LEAST(%s, %s * power(%s, attempts - 1))
@@ -2448,7 +2545,8 @@ def complete_job(job_id: int, worker_sub: str, ok: bool,
                 RETURNING status, run_id, org_id, sub, attempts,
                           payload->'_plateforme'->'cle_partagee' AS cle_partagee
                 """,
-                (refus_passager(motif), _BACKOFF_PASSAGER_MAX_S, _BACKOFF_PASSAGER_S,
+                (definitif, definitif,
+                 refus_passager(motif), _BACKOFF_PASSAGER_MAX_S, _BACKOFF_PASSAGER_S,
                  _FACTEUR_PASSAGER, _BACKOFF_S,
                  motif, motif,
                  json.dumps(result) if result is not None else None,

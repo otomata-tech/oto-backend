@@ -186,8 +186,8 @@ ROLES = """
 -- (`oto_apps op=set_role`). Il RESSERRE ce que le manifeste ouvre à ce lecteur
 -- (tableaux, champs, valeurs, ajouts, agents, fichiers) — jamais plus. NULL = le rôle
 -- par défaut du manifeste (`default_role`). Sur le partage même : il part avec lui
--- (retrait, échéance — un partage échu puis repartagé repart du rôle par défaut, comme
--- un partage neuf), suit la fusion de comptes et l'export comme lui. Colonne AJOUTÉE
+-- (retrait ; un partage échu le garde, et le retrouve s'il est repris), suit la fusion
+-- de comptes et l'export comme lui. Colonne AJOUTÉE
 -- (révision `20261209_0852_app_roles`) : le fragment `grants.GRANTS` a déjà été joué.
 ALTER TABLE resource_grants ADD COLUMN IF NOT EXISTS app_role TEXT;
 -- L'IDENTITÉ d'un partage (`docs/apps.md` § Accès par l'app) : un numéro jamais repris,

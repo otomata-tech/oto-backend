@@ -251,7 +251,8 @@ def test_refus_unknown_user(monkeypatch):
     assert (e.value.status, e.value.code) == (404, "unknown_user")
 
 
-@pytest.mark.parametrize("kw", [{"cascade": True}, {"credentials": "inherit"}])
+@pytest.mark.parametrize("kw", [{"cascade": True}, {"credentials": "inherit"},
+                                {"clear_expiry": True}])
 def test_refus_pending_share_plain_only(monkeypatch, kw):
     """Un partage EN ATTENTE ne porte que l'objet et son rôle : la cascade et le prêt
     de clés se posent sur un compte, donc après l'inscription. Refusé avant d'écrire."""
@@ -355,7 +356,7 @@ _REJOUES = {
     # `tests/test_publication_exige_appartenance_1176.py`.
     "publish_requires_membership",
     # oto#39 : rejoué dans `tests/test_partages_echeance_39.py`.
-    "ttl_days_grant_only",
+    "ttl_days_grant_only", "clear_expiry_grant_only", "ttl_days_and_clear_expiry",
     "not_group_member", "not_org_member", "unknown_user", "unknown_org",
     "unknown_group", "confirm_loss_of_control", "transfer_failed",
     "pending_share_plain_only",

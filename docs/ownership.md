@@ -431,16 +431,23 @@ gardé), modifier, partager à une personne, une équipe ou une org. Banc :
 > `0012_partages_echeance`, jouée **avant la fusion** (le code lit la colonne à chaque
 > contrôle d'accès). **Le refus vit dans chaque LECTURE** de la table, par un seul
 > prédicat (`db/_partage_vivant.py`) ; `tests/test_partages_echeance_39.py` refuse toute
-> lecture de `resource_grants` qui ne le porte pas, sauf exemption motivée. La seule :
-> `list_resource_grants`, la liste de gouvernance d'`op=get`, qui rend le partage échu
-> **marqué** (`expires_at`, `expired: true`) au lieu de le taire — le propriétaire le
-> constate, comme un jeton expiré. Elle n'ouvre aucun accès.
+> lecture de `resource_grants` qui ne le porte pas, sauf exemption motivée. Les deux :
+> `list_resource_grants`, la liste de gouvernance d'`op=get`, et
+> `apps.app_role_grants_and_expired`, celle d'`oto_apps op=roles`, qui rendent le partage
+> échu **marqué** (`expires_at`, `expired: true`) au lieu de le taire — le propriétaire le
+> constate, comme un jeton expiré. Elles n'ouvrent aucun accès.
 
 > **Re-partager.** Omis, `ttl_days` laisse à un partage VIVANT son échéance (un
 > re-partage qui ne change qu'un rôle ne la retire pas en silence) ; un partage neuf ou
 > ÉCHU n'en reçoit pas (re-partager ce qui a expiré le rouvre). Retirer une échéance :
-> `unshare` puis `share`. `cascade=true` pose la même échéance sur les tableaux et
-> procédures liés. L'héritage des clés (`access/heritage.evaluer`) ne lit une arête
+> `clear_expiry=true`, sur la même ligne — le partage garde son identité, son rôle d'app,
+> son périmètre et les tableaux ouverts par l'app (`docs/apps.md`), et son rôle de partage
+> quand `role` est omis ; refusé avec `ttl_days`
+> (`400 ttl_days_and_clear_expiry`), hors d'un partage à un principal
+> (`400 clear_expiry_grant_only`) et vers une adresse sans compte
+> (`400 pending_share_plain_only`). Sans partage en place, il en pose un sans échéance,
+> comme l'omission. `cascade=true` pose la même échéance sur les tableaux et procédures
+> liés, ou l'y retire. L'héritage des clés (`access/heritage.evaluer`) ne lit une arête
 > `project_credentials` que pour un principal dont le partage du projet est vivant.
 > Hors périmètre : `data_share` (partage d'un tableau par sa propre surface) ne pose pas
 > d'échéance.
@@ -463,9 +470,9 @@ gardé), modifier, partager à une personne, une équipe ou une org. Banc :
 > adresse rend le premier (`already_pending`, un index unique partiel l'impose). `op=get`
 > liste le partage en attente dans `grants` (`pending: true`, sans `principal_id`) ;
 > `op=unshare` avec la même adresse le retire. **Refusé** (`pending_share_plain_only`) avec
-> `cascade=true` ou `credentials="inherit"` : ce sont des gestes sur un compte, à refaire
-> une fois la personne inscrite. `ttl_days` se garde : l'échéance court depuis
-> l'acceptation. Un `sub` inconnu reste un 404 : il désigne un compte, pas une adresse.
+> `cascade=true`, `credentials="inherit"` ou `clear_expiry=true` : ce sont des gestes sur
+> un compte ou un partage existant, à refaire une fois la personne inscrite. `ttl_days`
+> se garde : l'échéance court depuis l'acceptation. Un `sub` inconnu reste un 404 : il désigne un compte, pas une adresse.
 
 ## Partager UNE page sans son projet (kind `doc`, signal #1084)
 

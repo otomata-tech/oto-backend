@@ -38,6 +38,10 @@ EXEMPTIONS = {
         "la liste de gouvernance d'`op=get` : rend les partages ÉCHUS, marqués "
         "`expired`, pour que le propriétaire les constate (comme un jeton expiré). "
         "Elle n'ouvre aucun accès.",
+    ("oto_mcp/db/apps.py", "app_role_grants_and_expired"):
+        "la liste d'administration d'`oto_apps op=roles` : les partages ÉCHUS y restent, "
+        "marqués `expired`, avec leur rôle d'app et leur périmètre. Elle ne juge aucun "
+        "droit (`app_role_grants`, les vivants, le fait).",
 }
 
 
@@ -329,3 +333,129 @@ def test_ttl_days_hors_d_un_partage_a_un_principal_est_refuse(monde, kw):
                      R.ResourceInput(resource_type="project", resource_id=str(m["pid"]),
                                      email=f"{m['benef']}@example.test", ttl_days=3, **kw))
     assert (e.value.status, e.value.code) == (400, "ttl_days_grant_only")
+
+
+# ── 4. Retirer l'échéance d'un partage en place (`clear_expiry`) ──────────────
+
+def _grants(kind: str, rid) -> dict:
+    from oto_mcp.db._conn import _connect
+    with _connect() as c:
+        return {(r["principal_type"], r["principal_id"]): dict(r) for r in c.execute(
+            "SELECT principal_type, principal_id, role, expires_at, share_id, granted_at "
+            "FROM resource_grants WHERE resource_type = %s AND resource_id = %s",
+            (kind, str(rid))).fetchall()}
+
+
+@pytest.mark.parametrize("type_", ("person", "team", "org"))
+@pytest.mark.parametrize("rtype, cle", [("project", "pid"), ("datastore_namespace", "ns"),
+                                        ("doc", "doc")])
+def test_clear_expiry_retire_l_echeance_de_la_meme_ligne(monde, rtype, cle, type_):
+    from oto_mcp import ownership
+    m = monde
+    assert _partager(m, rtype, m[cle], type_, ttl_days=5)["expires_at"] is not None
+    avant = _grants(rtype, m[cle])
+    assert _partager(m, rtype, m[cle], type_, clear_expiry=True)["expires_at"] is None
+    principal = _principal(m, type_)
+    assert _grants(rtype, m[cle]) == {
+        principal: {**avant[principal], "expires_at": None}}
+    assert ownership.can_access(m["benef"], rtype, str(m[cle]))
+
+
+def test_clear_expiry_ne_touche_que_le_partage_nomme(monde):
+    m = monde
+    for type_ in ("person", "team"):
+        _partager(m, "project", m["pid"], type_, ttl_days=5)
+    _partager(m, "project", m["pid"], "team", clear_expiry=True)
+    grants = _grants("project", m["pid"])
+    assert grants[_principal(m, "team")]["expires_at"] is None
+    assert grants[_principal(m, "person")]["expires_at"] is not None
+
+
+@pytest.mark.parametrize("kw, attendu", [({}, "manager"), ({"role": "viewer"}, "viewer"),
+                                         ({"permission": "write"}, "editor")])
+def test_clear_expiry_sans_role_garde_celui_du_partage(monde, kw, attendu):
+    from oto_mcp.capabilities import resources as R
+    from oto_mcp.capabilities._types import ResolvedCtx
+    m = monde
+
+    def partager(**k):
+        return R._resources(ResolvedCtx(sub=m["owner"], org_id=m["org_a"]), R.ResourceInput(
+            op="share", resource_type="project", resource_id=str(m["pid"]),
+            **_dest(m, "person"), **k))
+    partager(role="manager", ttl_days=5)
+    out = partager(clear_expiry=True, **kw)
+    assert (out["role"], out["expires_at"]) == (attendu, None)
+    assert _grants("project", m["pid"])[_principal(m, "person")]["role"] == attendu
+
+
+def test_clear_expiry_sans_partage_en_place_en_pose_un_sans_echeance(monde):
+    from oto_mcp import ownership
+    m = monde
+    assert _partager(m, "project", m["pid"], clear_expiry=True)["expires_at"] is None
+    assert ownership.can_access(m["benef"], "project", str(m["pid"]))
+
+
+def test_clear_expiry_suit_la_cascade_et_son_omission_ne_change_rien(monde):
+    from oto_mcp import db
+    m = monde
+    db.add_project_link(m["pid"], "tableau", str(m["ns"]), label="t")
+    _partager(m, "project", m["pid"], ttl_days=3, cascade=True)
+    [pose] = _grants("datastore_namespace", m["ns"]).values()
+    _partager(m, "project", m["pid"], cascade=True)
+    assert list(_grants("datastore_namespace", m["ns"]).values()) == [pose]
+    # Sans `cascade`, seul le projet perd son échéance.
+    _partager(m, "project", m["pid"], clear_expiry=True)
+    assert list(_grants("datastore_namespace", m["ns"]).values()) == [pose]
+    _partager(m, "project", m["pid"], clear_expiry=True, cascade=True)
+    [apres] = _grants("datastore_namespace", m["ns"]).values()
+    assert apres == {**pose, "expires_at": None}
+
+
+def test_clear_expiry_avec_ttl_days_est_refuse_et_n_ecrit_rien(monde):
+    from oto_mcp import db
+    from oto_mcp.capabilities._types import AuthzDenied
+    m = monde
+    _partager(m, "project", m["pid"], ttl_days=5)
+    avant = _grants("project", m["pid"])
+    with pytest.raises(AuthzDenied) as e:
+        _partager(m, "project", m["pid"], ttl_days=3, clear_expiry=True)
+    assert (e.value.status, e.value.code) == (400, "ttl_days_and_clear_expiry")
+    with pytest.raises(ValueError):
+        db.grant_resource("project", str(m["pid"]), "user", m["benef"], role="viewer",
+                          ttl_days=3, clear_expiry=True)
+    assert _grants("project", m["pid"]) == avant
+
+
+@pytest.mark.parametrize("kw", [
+    {"op": "share", "audience": "public"},
+    {"op": "share", "audience": "private"},
+    {"op": "unshare"},
+])
+def test_clear_expiry_hors_d_un_partage_a_un_principal_est_refuse(monde, kw):
+    from oto_mcp.capabilities import resources as R
+    from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
+    m = monde
+    with pytest.raises(AuthzDenied) as e:
+        R._resources(ResolvedCtx(sub=m["owner"], org_id=m["org_a"]),
+                     R.ResourceInput(resource_type="project", resource_id=str(m["pid"]),
+                                     email=f"{m['benef']}@example.test", clear_expiry=True,
+                                     **kw))
+    assert (e.value.status, e.value.code) == (400, "clear_expiry_grant_only")
+
+
+def test_qui_ne_gouverne_pas_la_ressource_ne_retire_pas_l_echeance(monde):
+    """Le bénéficiaire du partage (lecteur) : refusé par la règle d'accès, avant le
+    handler, sur les deux surfaces."""
+    from oto_mcp.capabilities import resources as R
+    from oto_mcp.capabilities import resources_v2 as V
+    from oto_mcp.capabilities._types import AuthzDenied, RawCtx
+    m = monde
+    _partager(m, "project", m["pid"], ttl_days=5)
+    for cle, modele in (("resources.govern", R.ResourceInput),
+                        ("resources.govern.v2", V.ResourceInputV2)):
+        cap = next(c for c in R.CAPABILITIES if c.key == cle)
+        inp = modele(op="share", resource_type="project", resource_id=str(m["pid"]),
+                     role="viewer", clear_expiry=True, **_dest(m, "person"))
+        with pytest.raises(AuthzDenied) as e:
+            cap.authz(RawCtx(sub=m["benef"]), inp)
+        assert e.value.status == 403

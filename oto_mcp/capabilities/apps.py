@@ -297,7 +297,8 @@ class AppOut(BaseModel):
     rev: Optional[str] = None
     replaced: Optional[int] = None
     # roles / set_role : les rôles que l'app déclare (`[{key, label}]`, `default_role`)
-    # et chacun de ses partages avec son rôle d'app (None = le rôle par défaut).
+    # et chacun de ses partages avec son rôle d'app (None = le rôle par défaut) ; un
+    # partage échu y reste, `expired: true` : il ne donne plus rien.
     roles: Optional[list[dict]] = None
     default_role: Optional[str] = None
     # roles : chaque nom de tableau du manifeste → son numéro.
@@ -1531,9 +1532,9 @@ def _roles(sub: str, row: dict, inp: AppInput) -> dict:
                         "share_role": g["role"], "app_role": g["app_role"],
                         "scope": {alias_de.get(ns, ns): v
                                   for ns, v in (g.get("app_scope") or {}).items()} or None,
-                        "expires_at": g["expires_at"],
+                        "expires_at": g["expires_at"], "expired": g["expired"],
                         "through_app": par_l_app.get((g["principal_type"], g["principal_id"]), [])}
-                       for g in db.apps.app_role_grants(str(row["id"]))]}
+                       for g in db.apps.app_role_grants_and_expired(str(row["id"]))]}
 
 
 def _poser_perimetre(sub: str, row: dict, inp: AppInput) -> None:
@@ -1900,7 +1901,8 @@ def description_app(liens: bool, standard: bool) -> str:
             "required `default_role`; each role only NARROWS the manifest (a key it omits "
             "keeps the manifest's). A viewer who can't edit the app gets the role set on "
             "their share (op=set_role `app_id`, `principal_type`, `principal_id`, `role`; "
-            "op=roles lists roles and shares; managers only), else `default_role` — enforced "
+            "op=roles lists roles and shares, an expired share marked `expired: true` — it "
+            "gives nothing; managers only), else `default_role` — enforced "
             "on every app call; op=get returns the role's narrowed manifest and `access` {role, "
             "sections}. Sections: mark markup with `data-oto-section=\"name\"` (several "
             "names, space-separated: shown if the role opens any); op=get REMOVES every "

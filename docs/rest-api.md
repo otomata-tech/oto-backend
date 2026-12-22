@@ -1025,7 +1025,9 @@ ne disait pas, ou disait faux**. Tout est additif ; rien n'a changé de comporte
   (otomata-tech/oto#39, 24/09/2026). Entier ≥ 1, audiences `person`/`team`/`org` ; ailleurs
   `400 ttl_days_grant_only`, illisible `400 invalid_input`. La réponse rend `expires_at`
   (null = sans échéance) ; `op=get` rend pour chaque grant `expires_at` et `expired` — un
-  partage échu reste listé, marqué, et ne donne plus aucun accès. Règles complètes :
+  partage échu reste listé, marqué, et ne donne plus aucun accès. `clear_expiry: true`
+  retire l'échéance du partage en place (jamais avec `ttl_days` : `400
+  ttl_days_and_clear_expiry` ; ailleurs `400 clear_expiry_grant_only`). Règles complètes :
   `docs/ownership.md` § « L'échéance d'un partage ».
 
 ## Le détail de tous les connecteurs en un appel — `GET /api/me/connectors?include=card` (#1245)

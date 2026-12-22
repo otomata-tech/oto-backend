@@ -959,9 +959,10 @@ _SUITE_SANS_PAYEUR = (
 
 def _repli_plateforme_choisi(org_id: int) -> bool:
     """L'org a-t-elle CHOISI de se replier sur la clé de plateforme, pour l'une de ses
-    familles d'abonnement, sur une instance qui le permet ?"""
+    familles d'abonnement dont le repli est ouvert, sur une instance qui le permet ?"""
     return org_subscription_pool.repli_cle_plateforme_permis() and any(
         (org_subscription_pool.get_mode(org_id, f) or {}).get("repli_cle_plateforme")
+        and org_subscription_pool.repli_api_actif(org_id, f)
         for f in runner_models.FAMILLES_PERSONNELLES)
 
 
@@ -1896,7 +1897,8 @@ def charge_et_modele(ctx: ResolvedCtx, inp: JobsInput) -> Optional[dict]:
         charge["tools"] = tool_alias.canonical_names(charge["tools"], ctx.sub)
     if inp.kind == "continue":
         charge.update(db.modele_du_run(inp.run_id, ctx.org_id))
-        if suite := db.suite_de_repli(inp.run_id, ctx.org_id):
+        if (charge.get("model_family") == runner_models.FAMILLE_DE_REPLI_AU_CHOIX
+                and (suite := db.suite_de_repli(inp.run_id, ctx.org_id))):
             # Un run REPLIÉ vers un modèle choisi par l'org garde son plafond de jetons :
             # la demande peut le baisser, jamais l'élargir. Sa clé se juge à la remise.
             demande = charge.get("max_tokens")

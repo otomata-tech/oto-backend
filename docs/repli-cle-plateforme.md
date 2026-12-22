@@ -337,7 +337,9 @@ OpenRouter. Vers un modèle choisi, la prise **détache** donc le run, avec la m
 la réservation d'un run clos (`_plateforme.runs_detaches`, `raison: "repli"`), et le worker
 en ouvre un neuf. ⚠️ **L'agent repart du début** : une action que le premier essai avait déjà
 faite (un message envoyé, une ligne écrite) peut l'être une seconde fois. C'est ce qu'accepte
-déjà toute nouvelle tentative dont le run est clos.
+déjà toute nouvelle tentative dont le run est clos, et un worker qui s'arrête sur un plafond
+clôt le sien. Un run resté OUVERT (worker mort en route) se reprendrait, lui, sur
+l'abonnement : replié, il est détaché aussi, et l'agent repart du début.
 
 - Un `continue` ne se replie JAMAIS vers un modèle choisi : il poursuit un fil de Claude, il
   attend son abonnement.
@@ -361,6 +363,10 @@ les deux règles du repli (`db.suite_de_repli`) : le plafond de jetons du run, q
 peut baisser et jamais élargir ; et une clé que l'org a choisie, la sienne ou celle de
 plateforme si `repli_cle_plateforme` est ouvert. Sans l'une ni l'autre, il s'arrête, raison
 écrite : il n'a pas d'abonnement où attendre.
+
+La relance d'un travail replié MORT (`medecin_agents.relancer`) repart, elle, du modèle
+demandé par l'agent (`db.charge_sans_repli`) : elle se repliera de nouveau si le forfait est
+encore épuisé, sous le choix courant.
 
 ### Au coût, sur la clé de plateforme
 

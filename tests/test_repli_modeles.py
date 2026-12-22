@@ -702,20 +702,23 @@ def test_une_ligne_nee_du_reglage_ne_choisit_rien_d_autre(live, monkeypatch, dec
 
 # ── 7. la tentative d'avant, la suivante, et la suite du fil ────────────────
 
-def _run_lie(jid, oid, dem, porteur=_WORKER):
-    """Un run ouvert par la tentative en cours, puis CLOS (le fait `run_finish`)."""
+def _run_lie(jid, oid, dem, porteur=_WORKER, clos=True):
+    """Un run ouvert par la tentative en cours, puis CLOS (le fait `run_finish`) — ou
+    laissé OUVERT : le worker est mort avant de conclure."""
     from oto_mcp import db
     run_id = uuid.uuid4().hex
     db.insert_run(run_id, sub=dem, org_id=oid, label="banc")
     db.insert_tool_call({"tool": "run_start", "sub": dem, "org_id": oid, "run_id": run_id,
                          "args": {}, "ok": True})
     assert db.bind_job_run(jid, porteur, run_id)
-    db.insert_tool_call({"tool": "run_finish", "sub": dem, "org_id": oid, "run_id": run_id,
-                         "args": {"run_id": run_id, "outcome": "failed"}, "ok": True})
+    if clos:
+        db.insert_tool_call({"tool": "run_finish", "sub": dem, "org_id": oid,
+                             "run_id": run_id, "ok": True,
+                             "args": {"run_id": run_id, "outcome": "failed"}})
     return run_id
 
 
-def _au_plafond_en_plein_run(oid, dem, model="sub:sonnet"):
+def _au_plafond_en_plein_run(oid, dem, model="sub:sonnet", clos=True):
     """Un travail qu'un worker d'abonnement a commencé, puis rendu : son run porte un fil
     au format de Claude. Rend `(travail, run)`."""
     from oto_mcp import db
@@ -725,7 +728,7 @@ def _au_plafond_en_plein_run(oid, dem, model="sub:sonnet"):
         conn.execute("UPDATE runner_jobs SET status = 'claimed', claimed_by = 'w-abo', "
                      "attempts = 1, lease_until = NOW() + interval '5 minutes' "
                      "WHERE id = %s", (jid,))
-    run = _run_lie(jid, oid, dem, "w-abo")
+    run = _run_lie(jid, oid, dem, "w-abo", clos)
     assert db.complete_job(jid, "w-abo", False, error="plafond")["status"] == "pending"
     _maintenant(jid)
     return jid, run
@@ -757,12 +760,13 @@ def _continuer(oid, dem, run, **charge):
     return db.enqueue_job(oid, "continue", sub=dem, run_id=run, payload=payload)["id"]
 
 
-def test_un_run_commence_sur_claude_ne_se_rejoue_pas_chez_openrouter(live):
+@pytest.mark.parametrize("clos", [True, False])
+def test_un_run_commence_sur_claude_ne_se_rejoue_pas_chez_openrouter(live, clos):
     """Le fil du premier essai est au format de Claude (`provider_raw`) : le repli ouvre un
     run NEUF, l'ancien reste tracé et garde SON modèle."""
     from oto_mcp import db
     oid, dem = _org(cles=[_OR])
-    jid, run = _au_plafond_en_plein_run(oid, dem)
+    jid, run = _au_plafond_en_plein_run(oid, dem, clos=clos)
 
     job = _reserver([oid])
 
@@ -823,13 +827,16 @@ def test_defaire_rend_le_run_d_avant_et_les_runs_gardent_leur_modele(live):
     assert db.suite_de_repli(claude, oid) is None
 
 
-@pytest.mark.parametrize("geste", ["cible", "repli_api", "payeur", "instance"])
+@pytest.mark.parametrize("payeur, geste", [
+    ("plateforme", "cible"), ("plateforme", "repli_api"), ("plateforme", "payeur"),
+    ("plateforme", "instance"),
+    ("org", "cible"), ("org", "repli_api"), ("org", "instance")])
 def test_une_nouvelle_tentative_suit_le_choix_courant_de_l_org(
-        cle_de_plateforme, monkeypatch, geste):
+        cle_de_plateforme, monkeypatch, payeur, geste):
     """Replié, échoué, en file : ce que l'org a changé depuis vaut pour la tentative
     suivante. Défait, il attend — et n'est pas repris en boucle."""
     from oto_mcp.db import org_subscription_pool as P
-    oid, dem = _org(plateforme=True)
+    oid, dem = _org(**({"plateforme": True} if payeur == "plateforme" else {"cles": [_OR]}))
     jid = _travail(oid, dem)
     assert _reserver([oid])["id"] == jid
     _echoue(jid)
@@ -905,6 +912,12 @@ def test_la_suite_d_un_run_replie_ne_part_pas_sur_une_cle_non_choisie(cle_de_pla
     assert _etat(refusee)["status"] == "failed"
 
     P.set_repli_cle_plateforme(oid, _F, True, "banc")
+    P.set_repli_api(oid, _F, False, "banc")
+    fermee = _continuer(oid, dem, run)
+    assert "delegation_refusee" in _reserver([oid]), "le repli refermé ferme sa suite"
+    assert _etat(fermee)["status"] == "failed"
+
+    P.set_repli_api(oid, _F, True, "banc")
     servie = _continuer(oid, dem, run)
     job = _reserver([oid])
     assert job["id"] == servie and job["model_key"] == cle_de_plateforme
@@ -934,3 +947,33 @@ def test_une_org_bloquee_ne_cache_pas_les_autres(cle_de_plateforme):
     jid = _travail(payable, dem2)
     job = _reserver([bloquee, payable])
     assert job is not None and job["id"] == jid
+
+
+@pytest.mark.parametrize("modeles", [_TOUT, None])
+def test_relancer_un_travail_replie_mort_repart_du_modele_demande(live, monkeypatch, modeles):
+    """La relance d'un travail mort (`medecin_agents.relancer`) recopie sa charge, et
+    l'enfilage retire le stamp : recopiée repliée, elle tournerait chez OpenRouter sans
+    la règle du payeur. Elle repart du modèle de l'agent ; au même palier, comme avant."""
+    from oto_mcp import db, medecin_agents
+    from oto_mcp.db import episodes_agents
+    oid, dem = _org(modeles=modeles, cles=[_OR if modeles else _API])
+    jid = _travail(oid, dem)
+    assert _reserver([oid], _OR if modeles else _API)["id"] == jid
+    replie = _etat(jid)["payload"]
+    monkeypatch.setattr(db, "file_du_declencheur",
+                        lambda *a: {"pending": 0, "held": 0, "claimed": 0})
+    monkeypatch.setattr(episodes_agents, "noter_reparation", lambda *a, **k: 1)
+    monkeypatch.setattr(medecin_agents, "_deja_relance", lambda *a: False)
+    enfiles = []
+    monkeypatch.setattr(db, "enqueue_job", lambda *a, **k: enfiles.append(k["payload"]))
+
+    assert medecin_agents.relancer(
+        {"job_id": jid, "org_id": oid, "trigger_id": 1, "kind": "start", "sub": dem,
+         "payload": replie}, {"id": 1, "classe": "x"}) is None
+
+    (charge,) = enfiles
+    if modeles:
+        assert charge["model"] == "sub:sonnet" and charge["model_family"] == _F
+        assert "max_tokens" not in charge and "providers" not in charge
+    else:
+        assert charge == replie

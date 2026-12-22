@@ -1698,6 +1698,20 @@ def defaire_le_repli(job_id: int, worker_sub: str, raison: str,
         return bool(cur.rowcount)
 
 
+def charge_sans_repli(payload: dict) -> dict:
+    """La charge d'un travail, telle que DEMANDÉE : celle d'avant le repli s'il était replié
+    vers un modèle choisi par l'org (22/12/2026), inchangée sinon.
+
+    Pour qui RECOPIE la charge d'un travail mort (`medecin_agents.relancer`) : `enqueue_job`
+    retire le stamp, et une charge recopiée repliée tournerait chez l'autre fournisseur sans
+    la règle du payeur. Au même palier, la copie reste ce qu'elle était."""
+    repli = (payload.get(_CHAMP_PLATEFORME) or {}).get("repli") or {}
+    if "run_avant" not in repli:
+        return payload
+    return {**{k: v for k, v in payload.items() if k not in _CHARGE_DU_MODELE},
+            **repli["charge_avant"]}
+
+
 def candidats_repli_abonnement(org_id: Optional[int], org_ids: Optional[list],
                                familles: frozenset, depot: str, seuil_defaut_pct: int,
                                limit: int = 25, ferme: bool = False,

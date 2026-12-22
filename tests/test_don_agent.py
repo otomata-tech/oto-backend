@@ -71,6 +71,8 @@ def monde(monkeypatch):
         return dict(etat["agent"]), ancien, 2
 
     monkeypatch.setattr(RT.db, "reprendre_trigger", _transferer)
+    monkeypatch.setattr(RT.db, "file_du_declencheur",
+                        lambda tid, oid: {"pending": 0, "held": 2, "claimed": 0})
 
     def _garde(sub, proprietaire, famille, *, flotte=False, org_id=None):
         etat["gardes"].append((sub, proprietaire, famille, org_id))

@@ -571,6 +571,12 @@ class Trigger(BaseModel):
     #: avec_visibilites`) : `{"org": "editor"|"viewer"|null, "people": n}`.
     #: `org=null, people=0` = privé. Absent = backend plus ancien.
     visibility: Optional[AgentVisibility] = None
+    #: L'agent vient d'être DONNÉ (`op=give`) et son nouveau propriétaire ne l'a pas encore
+    #: allumé : lui seul le peut, cette première fois. `can_enable` = l'appelant peut
+    #: l'allumer maintenant — ce que l'interrupteur d'un écran lit. L'éteindre suit
+    #: `my_access`, comme toujours.
+    awaiting_owner: Optional[bool] = None
+    can_enable: Optional[bool] = None
 
 
 class RunnerArme(BaseModel):
@@ -2308,7 +2314,8 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         return {**donne, **_apres_le_don(ctx, donne["trigger"],
                                          garder=inp.keep_previous_owner is not False,
                                          pret_avant=pret_avant,
-                                         retenus=donne["jobs_moved"])}
+                                         retenus=db.file_du_declencheur(
+                                             int(t["id"]), ctx.org_id)["held"])}
 
     if inp.op in ("shares", "share", "unshare"):
         return _partager(ctx, inp)
@@ -2501,6 +2508,7 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         # opposés pour la même org, et celui qu'on retirerait est le seul qui dit
         # quoi faire.
         actuel = _actuel()
+        _exiger_le_premier_allumage(ctx, actuel)
         recette_rallumee = _declencheur_recette.est_recette(actuel)
         # La famille EFFECTIVE de ce rallumage : celle posée DANS cet appel s'il
         # y en a une, sinon celle déjà en base — c'est elle, et seulement elle,
@@ -2666,6 +2674,8 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         lu.pop("juge", None)
         lu.pop("prete", None)
         if _actuel():
+            if champs.get("enabled") is True:
+                _exiger_le_premier_allumage(ctx, _actuel())
             _juger(_actuel(), stockee=True)
         raise AuthzDenied(404, "trigger_not_found", "automatisation inconnue")
     if a_ranger:
@@ -2680,6 +2690,18 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
                                  runner_hook.nouvelle_adresse())
         t = db.get_trigger(inp.trigger_id, ctx.org_id) or t
     return {"trigger": _avec_hook(ctx.org_id, t), **_a_ajouter(a_ajouter)}
+
+
+def _exiger_le_premier_allumage(ctx: ResolvedCtx, agent: Optional[dict]) -> None:
+    """Un agent DONNÉ s'allume la première fois par son nouveau propriétaire, et par lui
+    seul : il agit avec ses comptes. Allumé une fois, les droits ordinaires reprennent.
+    L'écriture le juge aussi (`db.update_trigger`)."""
+    if agent and agent.get("awaiting_owner") and agent.get("sub") != ctx.sub:
+        raise AuthzDenied(
+            403, "trigger_awaiting_owner",
+            "cet agent vient d'être donné et son nouveau propriétaire ne l'a pas encore "
+            "allumé : lui seul peut le faire cette première fois. Ensuite, ceux qui "
+            "peuvent le modifier peuvent l'allumer et l'éteindre.")
 
 
 def _a_ajouter(outils: list[str]) -> dict:
@@ -2768,7 +2790,8 @@ def _apres_le_don(ctx: ResolvedCtx, t: dict, *, garder: bool, pret_avant: bool,
         ferme=_acces_agent.forfait_ferme(ctx.sub, lu))
     personnel = lu.get("model") in runner_models.MODELES_PERSONNELS
     pool = personnel and int(lu["id"]) in db.servis_par_le_pool([int(lu["id"])])
-    note = "It is switched off: its new owner switches it on when they are ready. "
+    note = ("It is switched off: its new owner, and only they, switch it on the first "
+            "time. ")
     if not personnel:
         note += "It runs on the org's key: whoever holds a write share can edit it."
     else:
@@ -3269,16 +3292,19 @@ async def _hook_auth(ctx: ResolvedCtx, inp: HookAuthInput) -> dict:
 
 
 def _sans_adresse_brute(rep: dict) -> dict:
-    """La SORTIE des deux capacités qui servent un agent : aucun `hook_slug` n'en
-    sort, quel que soit le chemin qui a fabriqué la réponse. `_avec_hook` le
-    retire déjà ; ceci tient même pour une réponse qui ne passerait pas par lui
-    — sans preuve (`none`), l'adresse EST le credential."""
+    """La SORTIE des deux capacités qui servent un agent : `can_enable` y est posé
+    (`_acces_agent.avec_allumage`), et aucun `hook_slug` n'en sort, quel que soit le
+    chemin qui a fabriqué la réponse. `_avec_hook` le retire déjà ; ceci tient même pour
+    une réponse qui ne passerait pas par lui — sans preuve (`none`), l'adresse EST le
+    credential."""
     for cle in ("trigger", "triggers"):
         v = rep.get(cle)
         if isinstance(v, dict):
-            rep[cle] = {k: x for k, x in v.items() if k != "hook_slug"}
+            rep[cle] = {k: x for k, x in _acces_agent.avec_allumage(v).items()
+                        if k != "hook_slug"}
         elif isinstance(v, list):
-            rep[cle] = [{k: x for k, x in t.items() if k != "hook_slug"}
+            rep[cle] = [{k: x for k, x in _acces_agent.avec_allumage(t).items()
+                         if k != "hook_slug"}
                         if isinstance(t, dict) else t for t in v]
     return rep
 
@@ -3411,6 +3437,10 @@ CAPABILITIES += [
             DeclaredError(400, "link_self", "`link` d'un agent vers lui-même"),
             DeclaredError(400, "keep_previous_owner_give_only",
                           "`keep_previous_owner` hors de `op=give`"),
+            DeclaredError(403, "trigger_awaiting_owner",
+                          "`update enabled=true` par un autre que le propriétaire, sur un "
+                          "agent donné que celui-ci n'a pas encore allumé (`can_enable` "
+                          "le dit)"),
             DeclaredError(403, "give_human_only",
                           "`op=give` depuis un agent hébergé (jeton de délégation)"),
             DeclaredError(400, "link_cycle",
@@ -3699,7 +3729,8 @@ CAPABILITIES += [
             "model subscription, runs on yours; its queued jobs move with it) / give "
             "(owner only: `share_with_email` or `share_with_sub` of a member of THIS "
             "org becomes the owner — the agent then acts as THEM, so it arrives "
-            "switched OFF and they switch it on; they are told by email. Queued "
+            "switched OFF and only they switch it on the first time (`awaiting_owner`, "
+            "`can_enable`; `trigger_awaiting_owner`); they are told by email. Queued "
             "occurrences expire; a webhook's queued events are held until then. "
             "A person's gesture: refused to a hosted agent (`give_human_only`). "
             "You stay a named editor (`keep_previous_owner`, default true; `false` "

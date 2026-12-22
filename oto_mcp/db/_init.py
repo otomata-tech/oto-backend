@@ -716,6 +716,10 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
     # révision `0072` : ordre indifférent entre elles.
     if _colonne_absente(conn, "runner_triggers", runner_triggers.COLONNE_HOOK_SOURCES):
         conn.execute(runner_triggers.DDL_COLONNE_HOOK_SOURCES)
+    # L'agent donné que son propriétaire n'a pas encore allumé — la même que pose la
+    # révision `20261222_1205_don_a_allumer` : ordre indifférent entre elles.
+    if _colonne_absente(conn, "runner_triggers", runner_triggers.COLONNE_DON_A_ALLUMER):
+        conn.execute(runner_triggers.DDL_COLONNE_DON_A_ALLUMER)
     # La configuration non secrète de la porte d'un webhook — la même que pose la
     # révision `20261215_1500_hook_auth_config` : ordre indifférent entre elles.
     if _colonne_absente(conn, "runner_triggers", runner_triggers.COLONNE_HOOK_AUTH_CONFIG):

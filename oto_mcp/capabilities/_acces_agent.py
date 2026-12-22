@@ -226,6 +226,16 @@ def avec_visibilites(org_id: int, agents: list[dict]) -> list[dict]:
     return [{**t, "visibility": vis[int(t["id"])]} for t in agents]
 
 
+def avec_allumage(t: dict) -> dict:
+    """`can_enable` : l'appelant peut-il ALLUMER cet agent maintenant ? Qui peut le
+    modifier — sauf un agent donné que son propriétaire n'a pas encore allumé
+    (`awaiting_owner`), que lui seul allume. Lu sur un agent déjà servi (`avec_acces`)."""
+    if "my_access" not in t:
+        return t
+    return {**t, "can_enable": bool(t["can_edit"] and (
+        t["my_access"] == "owner" or not t.get("awaiting_owner")))}
+
+
 def _inconnu() -> AuthzDenied:
     # Même 404 qu'un agent qui n'existe pas : ne pas voir un agent, c'est ne pas
     # savoir qu'il existe.

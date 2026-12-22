@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 
-from .. import config, db, email, links
+from .. import config, db, email, links, runner_hook
 from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
@@ -19,7 +19,8 @@ logger = logging.getLogger(__name__)
 
 def prevenir(donneur: str, agent: dict, *, retenus: int) -> bool:
     """Prévient le propriétaire d'`agent` (relu APRÈS le don) que `donneur` le lui a
-    donné. `retenus` = les événements en attente qui partiront quand il l'allumera."""
+    donné. `retenus` = les événements en attente qui partiront quand il l'allumera, avec
+    la charge composée à leur réception."""
     try:
         destinataire = agent["sub"]
         adresses = db.emails_by_subs([destinataire, donneur])
@@ -37,7 +38,11 @@ def prevenir(donneur: str, agent: dict, *, retenus: int) -> bool:
             app_url=lien or base or config.dashboard_url(),
             sharer=adresses.get(donneur), brand=marque,
             locale=(db.get_user(destinataire) or {}).get("locale"),
-            a_allumer=True, retenus=retenus)
+            a_allumer=True, retenus=retenus,
+            secret=(agent.get("kind") == "webhook"
+                    # Deux portes n'ont aucun secret à renouveler.
+                    and agent.get("hook_auth") not in (runner_hook.NONE,
+                                                       runner_hook.SLACK)))
     except Exception as e:  # noqa: BLE001 — best-effort : le don est écrit
         logger.warning("prévenir le nouveau propriétaire de l'agent %s a échoué : %s",
                        agent.get("id"), type_de(e), exc_info=True)

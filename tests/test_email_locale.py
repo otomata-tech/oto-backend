@@ -88,9 +88,15 @@ def test_un_agent_recu_dit_qu_il_reste_a_allumer_dans_les_deux_langues(monkeypat
 
     fr = envoyer(a_allumer=True, retenus=2)
     assert "il est éteint" in fr and "2 événements reçus sont en attente" in fr
+    assert "avec les réglages qu" in fr and "clear_queue" in fr
     assert "https://app/agents/7" in fr
     en = envoyer(a_allumer=True, retenus=1, locale="en")
     assert "it is switched off" in en and "1 received event is on hold" in en
+    assert "with the settings the agent had when it received it" in en and "clear_queue" in en
+    assert "rotate_secret" not in fr + en
+    assert "renouveler son secret (rotate_secret)" in envoyer(a_allumer=True, secret=True)
+    assert "renewing its secret (rotate_secret)" in envoyer(a_allumer=True, secret=True,
+                                                            locale="en")
     assert "en attente" not in envoyer(a_allumer=True)
     assert "éteint" not in envoyer()
 

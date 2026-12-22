@@ -12,10 +12,13 @@ d'envoi, joué par le vrai chemin de chacun :
    de lui-même, et lancés, ils ne tournent pas sous le destinataire ;
 6. la REPRISE d'un admin (`take_over`) garde l'agent allumé et sa file.
 
+Et le PREMIER allumage est au nouveau propriétaire seul (`trigger_awaiting_owner`).
+
 La règle de file est celle d'une mise en pause (`db._regler_la_file_a_l_extinction`).
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import datetime
 
@@ -257,3 +260,124 @@ def test_se_donner_son_agent_ne_l_eteint_pas(org, poste):
     tid = _agent_a_l_heure(org)
     _appel(org, DONNEUR, op="give", trigger_id=tid, share_with_sub=DONNEUR)
     assert db.get_trigger(tid, org)["enabled"] is True and poste == []
+
+
+# ── 8. le premier allumage est au nouveau propriétaire ─────────────────────────
+def _allumer(org, sub, tid):
+    return _appel(org, sub, op="update", trigger_id=tid, enabled=True)["trigger"]
+
+
+def _refus(org, sub, tid) -> tuple:
+    with pytest.raises(AuthzDenied) as e:
+        _allumer(org, sub, tid)
+    return e.value.status, e.value.code
+
+
+def _vu(org, sub, tid) -> tuple:
+    """`(awaiting_owner, can_enable)`, tels que `get` ET `list` les servent."""
+    ctx = ResolvedCtx(sub=sub, org_id=org)
+    un = asyncio.run(RT._triggers(ctx, RT.TriggerInput(op="get", trigger_id=tid)))["trigger"]
+    lus = asyncio.run(RT._triggers(ctx, RT.TriggerInput(op="list")))["triggers"]
+    liste = next(t for t in lus if t["id"] == tid)
+    assert (un["awaiting_owner"], un["can_enable"]) == (liste["awaiting_owner"],
+                                                        liste["can_enable"])
+    return un["awaiting_owner"], un["can_enable"]
+
+
+@pytest.mark.parametrize("genre", ["schedule", "webhook", "slack", "deja_eteint"])
+def test_un_agent_donne_ne_s_allume_d_abord_que_par_son_proprietaire(org, genre):
+    """Éditeur gardé, éditeur nommé par un admin, admin : refusés, quel que soit l'agent.
+    Allumé une fois par son propriétaire, les droits ordinaires reprennent."""
+    tid = _agent_webhook(org)[0] if genre in ("webhook", "slack") else _agent_a_l_heure(org)
+    if genre == "slack":
+        db.poser_auth_de_hook(tid, org, "slack", effacer_le_secret=True)
+    if genre == "deja_eteint":
+        _appel(org, DONNEUR, op="update", trigger_id=tid, enabled=False)
+    _donner(org, tid)
+    _appel(org, ADMIN, op="share", trigger_id=tid, share_with_sub=MEMBRE, role="editor")
+    for qui in (DONNEUR, MEMBRE, ADMIN):
+        assert _refus(org, qui, tid) == (403, "trigger_awaiting_owner"), qui
+        assert _vu(org, qui, tid) == (True, False), qui
+        # Éteindre reste ouvert, et n'ouvre rien.
+        _appel(org, qui, op="update", trigger_id=tid, enabled=False)
+        assert _refus(org, qui, tid) == (403, "trigger_awaiting_owner"), qui
+    assert db.get_trigger(tid, org)["enabled"] is False
+    assert _vu(org, NOUVEAU, tid) == (True, True)
+
+    assert _allumer(org, NOUVEAU, tid)["enabled"] is True
+    assert _vu(org, MEMBRE, tid) == (False, True)
+    _appel(org, MEMBRE, op="update", trigger_id=tid, enabled=False)
+    assert _allumer(org, MEMBRE, tid)["enabled"] is True
+
+
+def test_une_autre_retouche_n_ouvre_pas_l_allumage(org):
+    tid = _agent_a_l_heure(org)
+    _donner(org, tid)
+    _appel(org, DONNEUR, op="update", trigger_id=tid, label="renommé")
+    _appel(org, NOUVEAU, op="update", trigger_id=tid, label="à moi")
+    assert _refus(org, DONNEUR, tid) == (403, "trigger_awaiting_owner")
+
+
+def test_l_ecriture_juge_aussi_le_premier_allumage(org):
+    """Un don glissé entre la lecture et l'écriture : rien n'est écrit."""
+    tid = _agent_a_l_heure(org)
+    _donner(org, tid)
+    for par in (DONNEUR, None):
+        assert db.update_trigger(tid, org, {"enabled": True}, par=par) is None
+    assert db.get_trigger(tid, org)["enabled"] is False
+
+
+def test_un_second_don_attend_le_second_proprietaire(org):
+    tid = _agent_a_l_heure(org)
+    _donner(org, tid)
+    _allumer(org, NOUVEAU, tid)
+    _appel(org, NOUVEAU, op="give", trigger_id=tid, share_with_sub=MEMBRE)
+    for qui in (NOUVEAU, DONNEUR, ADMIN):
+        assert _refus(org, qui, tid) == (403, "trigger_awaiting_owner"), qui
+    assert _allumer(org, MEMBRE, tid)["enabled"] is True
+
+
+def test_la_reprise_d_un_agent_donne_n_attend_plus_personne(org):
+    """`take_over` : qui reprend a fait le geste, les droits ordinaires s'appliquent."""
+    tid = _agent_a_l_heure(org)
+    _donner(org, tid)
+    org_store.remove_org_member(org, NOUVEAU)
+    assert _refus(org, ADMIN, tid) == (403, "trigger_awaiting_owner")
+    _appel(org, ADMIN, op="take_over", trigger_id=tid)
+    assert _vu(org, ADMIN, tid) == (False, True)
+    assert _allumer(org, DONNEUR, tid)["enabled"] is True
+
+
+def test_un_agent_qui_n_a_pas_ete_donne_se_rallume_comme_avant(org):
+    tid = _agent_a_l_heure(org)
+    _appel(org, DONNEUR, op="share", trigger_id=tid, share_with_sub=MEMBRE, role="editor")
+    _appel(org, DONNEUR, op="update", trigger_id=tid, enabled=False)
+    for qui in (MEMBRE, ADMIN):
+        assert _vu(org, qui, tid) == (False, True), qui
+        assert _allumer(org, qui, tid)["enabled"] is True, qui
+        _appel(org, qui, op="update", trigger_id=tid, enabled=False)
+
+
+def test_un_evenement_retenu_garde_les_reglages_de_sa_reception(org):
+    """Ce que dit l'e-mail : la charge est composée à la réception, l'allumage la rend
+    telle quelle."""
+    tid, secret = _agent_webhook(org)
+    _appel(org, DONNEUR, op="update", trigger_id=tid, input="consigne d'avant")
+    runner_hook.declencher(tid, secret, None)
+    _donner(org, tid)
+    _appel(org, NOUVEAU, op="update", trigger_id=tid, input="consigne d'après")
+    _allumer(org, NOUVEAU, tid)
+    travail = _prendre(org)
+    assert "consigne d'avant" in travail["payload"]["input"]
+    assert "consigne d'après" not in travail["payload"]["input"]
+
+
+def test_l_e_mail_compte_tout_ce_qui_attend_et_parle_du_secret(org, poste):
+    """`retenus` = la file entière, y compris ce qu'un autre membre porte ; le secret n'est
+    évoqué que pour une porte qui en a un."""
+    tid, secret = _agent_webhook(org)
+    runner_hook.declencher(tid, secret, None)
+    runner_hook.enfiler(db.get_trigger(tid, org), "ev-1", "slack", sub=MEMBRE)
+    _donner(org, tid)
+    _donner(org, _agent_a_l_heure(org))
+    assert [(m["retenus"], m["secret"]) for m in poste] == [(2, True), (0, False)]

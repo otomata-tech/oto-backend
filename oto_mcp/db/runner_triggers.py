@@ -57,6 +57,15 @@ DDL_COLONNE_HOOK_AUTH_CONFIG = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT 
 # ET par le démarrage, sous garde de catalogue — même DDL. NULL = celui du catalogue.
 COLONNE_EFFORT = "effort"
 DDL_COLONNE_EFFORT = f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS {COLONNE_EFFORT} TEXT"
+# L'agent DONNÉ (`op=give`) que son nouveau propriétaire n'a pas encore allumé : la date du
+# don (docs/runner-et-automatisations.md §DONNE). Tant qu'elle est posée et que l'agent
+# est éteint, lui seul l'allume (`update_trigger`) ; son premier allumage l'efface, les
+# droits ordinaires reprennent. NULL = rien à attendre, l'état de tous les agents d'avant.
+# Posée par la révision `20261222_1205_don_a_allumer` ET par le démarrage, sous garde de
+# catalogue — même DDL.
+COLONNE_DON_A_ALLUMER = "don_a_allumer_at"
+DDL_COLONNE_DON_A_ALLUMER = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS "
+                             f"{COLONNE_DON_A_ALLUMER} TIMESTAMPTZ")
 # La date du dernier CHANGEMENT d'un agent — allumé, éteint, horaire, réglage, adresse,
 # propriétaire (docs/runner-et-automatisations.md §Dater un changement) : posée par la
 # révision `20261023_1033_trigger_updated_at` ET par le démarrage, sous garde de
@@ -169,6 +178,8 @@ _COLS = ("id, org_id, sub, label, folder, "
          # `false`, comme aucun prêt.
          "(forfait_prete_model IS NOT NULL AND forfait_prete_model = model) "
          "AS subscription_lent, "
+         # Donné, pas encore allumé par son propriétaire (`COLONNE_DON_A_ALLUMER`).
+         "(don_a_allumer_at IS NOT NULL AND NOT enabled) AS awaiting_owner, "
          # La dernière réparation faite par le médecin des agents, dite au client
          # (`noter_reparation_pour_le_client`) — servie sept jours, puis tue.
          "CASE WHEN repair_note IS NOT NULL AND (repair_note->>'at')::timestamptz "
@@ -612,11 +623,13 @@ def reprendre_trigger(trigger_id: int, org_id: int, nouveau_sub: str, *,
     transaction, et sa file suit la règle d'une extinction
     (`_regler_la_file_a_l_extinction`) : les occurrences d'un agent programmé périment,
     les événements d'un webhook sont retenus et passent au nouveau propriétaire, qui les
-    rend en l'allumant. Un travail retenu qui portait une AUTRE identité que celle du
-    donneur (un membre reconnu dans Slack) la garde.
+    rend en l'allumant. Lui seul l'allume la première fois (`COLONNE_DON_A_ALLUMER`,
+    jugé par `update_trigger`), que l'agent ait été allumé ou non avant le don. Un
+    travail retenu qui portait une AUTRE identité que celle du donneur (un membre reconnu
+    dans Slack) la garde.
 
     `eteindre=False` = un admin le REPREND : celui qui agit est celui qui reçoit, l'agent
-    garde son état et sa file.
+    garde son état et sa file, et n'attend plus personne : qui reprend a fait le geste.
 
     ⚠️ Le propriétaire n'est pas une colonne de configuration (`update_trigger` le
     refuse) : c'est l'IDENTITÉ au nom de laquelle l'agent agit, et l'abonnement qui
@@ -645,10 +658,12 @@ def reprendre_trigger(trigger_id: int, org_id: int, nouveau_sub: str, *,
         row = conn.execute(
             f"UPDATE runner_triggers SET sub = %s, enabled = enabled AND NOT %s, "
             f"outils_plateforme = '[]'::jsonb, "
-            f"{COLONNE_PRET_DU_FORFAIT} = NULL, {_DATE_DU_CHANGEMENT} "
+            f"{COLONNE_PRET_DU_FORFAIT} = NULL, "
+            f"{COLONNE_DON_A_ALLUMER} = CASE WHEN %s THEN NOW() END, "
+            f"{_DATE_DU_CHANGEMENT} "
             f"WHERE id = %s AND org_id = %s "
             f"RETURNING {_COLS}",
-            (nouveau_sub, eteindre, trigger_id, org_id),
+            (nouveau_sub, eteindre, eteindre, trigger_id, org_id),
         ).fetchone()
         if eteindre:
             # Avant le passage des travaux : ce qui périme garde l'identité sous
@@ -704,7 +719,12 @@ def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
 
     `par` = l'AUTEUR de la retouche, écrit dans `updated_by` avec la date : ce que le
     propriétaire lit pour savoir quel éditeur a changé son agent. La capacité le
-    passe toujours ; None écrit « auteur non enregistré », jamais un auteur deviné."""
+    passe toujours ; None écrit « auteur non enregistré », jamais un auteur deviné.
+
+    ⚠️ ALLUMER un agent donné que son propriétaire n'a pas encore allumé
+    (`COLONNE_DON_A_ALLUMER`) n'est écrit que si `par` EST son propriétaire (sinon None,
+    comme ci-dessus). Jugé dans l'écriture : un don glissé entre la lecture et elle
+    compte. Son allumage efface l'attente."""
     autorises = {"label", "folder", "procedure", "project_id", "tools", "input", "max_steps",
                  # Les `oto_admin_*` exercés avec le rôle plateforme : jugés par la
                  # capacité (`capabilities/_outils_plateforme`), jamais par cette
@@ -745,17 +765,25 @@ def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
         else:
             sets.append(f"{k} = %s")
             vals.append(v)
+    allumer = champs.get("enabled") is True
+    if "enabled" in champs:
+        # Un agent qui a tourné n'attend plus son propriétaire, même éteint ensuite.
+        sets.append(f"{COLONNE_DON_A_ALLUMER} = "
+                    + ("NULL" if allumer else
+                       f"CASE WHEN enabled THEN NULL ELSE {COLONNE_DON_A_ALLUMER} END"))
     sets.append(_CHANGEMENT_PAR)
     vals.append(par)
     with _connect() as conn:
         row = conn.execute(
             f"UPDATE runner_triggers SET {', '.join(sets)} "
             f"WHERE id = %s AND org_id = %s"
+            + (f" AND ({COLONNE_DON_A_ALLUMER} IS NULL OR enabled OR sub = %s)"
+               if allumer else "")
             + ("" if hors_abonnement_d_autrui is None else
                " AND (model IS NULL OR NOT (model = ANY(%s)) OR sub = %s OR "
                + _forfait_prete("runner_triggers") + ")")
             + f" RETURNING {_COLS}",
-            (*vals, trigger_id, org_id,
+            (*vals, trigger_id, org_id, *((par,) if allumer else ()),
              *(() if hors_abonnement_d_autrui is None else
                (list(runner_models.MODELES_PERSONNELS), hors_abonnement_d_autrui,
                 hors_abonnement_d_autrui, hors_abonnement_d_autrui,

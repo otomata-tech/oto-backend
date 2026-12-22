@@ -2794,12 +2794,28 @@ personne. Même transfert (`_transferer`, `db.reprendre_trigger`) : le destinata
     donneur (un membre reconnu dans Slack) la garde. Une livraison reçue entre-temps
     reçoit `409 trigger_paused`, comme pour tout agent en pause ;
   - un travail déjà pris finit sous l'identité qui l'a pris.
+- **Le premier allumage est au destinataire SEUL (22/12/2026)** : un agent donné qu'il n'a
+  pas encore allumé ne s'allume que par lui, quels que soient l'agent (horloge, webhook,
+  Slack, recette, déjà éteint avant le don ou non) et l'accès de celui qui demande —
+  sinon `403 trigger_awaiting_owner`. Allumé une fois, les droits ordinaires reprennent :
+  qui peut le modifier l'allume et l'éteint. Éteindre reste ouvert tout du long.
+  - Mémoire : `runner_triggers.don_a_allumer_at` (révision `20261222_1205_don_a_allumer`),
+    la date du don, posée par `reprendre_trigger(eteindre=True)`, effacée par l'allumage ou
+    par `take_over` (qui reprend a fait le geste) ; un second don la repose pour le
+    suivant. Jugée par la capacité ET dans l'écriture (`db.update_trigger`, sur `par`).
+    Les agents donnés avant la colonne n'attendent personne.
+  - Servi sur chaque agent : `awaiting_owner` (il attend son propriétaire) et `can_enable`
+    (l'appelant peut l'allumer maintenant), ce que l'interrupteur d'un écran lit.
+  - Un agent qui n'a pas été donné se rallume comme avant.
 - **Aucune garde d'abonnement au don** : l'agent étant éteint, rien ne part sur le forfait
   du destinataire. Elle se juge quand il l'allume (`exiger_a_la_pose`). La reprise
   (`take_over`) garde la sienne : celui qui reprend agit, et son agent reste allumé.
 - **Le destinataire est prévenu par e-mail** (`runner_don_prevenu`, gabarit
   `send_resource_transferred_email`) : qui lui donne quoi, que l'agent est éteint, combien
-  d'événements partiront à l'allumage, et le lien de la page de l'agent (la racine du
+  d'événements partiront à l'allumage — avec les réglages qu'avait l'agent à leur
+  réception, leur charge étant composée à ce moment-là — et comment vider la file avant
+  (`clear_queue`), le conseil de renouveler le secret d'un webhook qui en a un
+  (`rotate_secret`), et le lien de la page de l'agent (la racine du
   produit quand il ne déclare pas cette page). Best-effort : `notified` dans la réponse.
 
 - **Le propriétaire seul**, sinon `403 trigger_owner_required` — un éditeur modifie

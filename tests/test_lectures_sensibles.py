@@ -819,11 +819,11 @@ def test_ajout_seul():
     for p in racine.rglob("*.py"):
         for m in motif.finditer(p.read_text(encoding="utf-8")):
             trouves.append((str(p.relative_to(racine)), m.group(0)))
-    # `purger`, et le corps de la fonction de purge (`CORPS_PURGE`).
+    # Le seul DELETE : le corps de la fonction de purge (`CORPS_PURGE`).
     assert trouves == [("db/lectures_sensibles.py",
-                        "DELETE FROM lectures_sensibles")] * 2, trouves
+                        "DELETE FROM lectures_sensibles")], trouves
     src = (racine / "db" / "lectures_sensibles.py").read_text(encoding="utf-8")
-    assert src.count("DELETE FROM lectures_sensibles l WHERE") == 2
+    assert src.count("DELETE FROM lectures_sensibles l WHERE") == 1
     assert "DELETE FROM lectures_sensibles l WHERE" in journal.CORPS_PURGE
     assert journal.JOURS_DEFAUT == 365
 

@@ -62,3 +62,15 @@ VOIE_ET_COMPTE = """
 ALTER TABLE lectures_sensibles ADD COLUMN IF NOT EXISTS voie TEXT;
 ALTER TABLE lectures_sensibles ADD COLUMN IF NOT EXISTS compte TEXT;
 """
+
+
+# Le DÉLAI d'une baisse de la durée de conservation : `jours_avant`, la durée en vigueur
+# quand une durée plus courte a été posée, et `baisse_effective_le`, la date à laquelle
+# la durée posée prend effet. Nullables, sans défaut : NULL = aucune baisse en attente.
+# Tenues par le déclencheur de la table (`db/lectures_sensibles.FONCTION_CONSERVATION`),
+# lues par la fonction de purge.
+DELAI_DE_BAISSE = """
+ALTER TABLE lectures_sensibles_conservation ADD COLUMN IF NOT EXISTS jours_avant INTEGER;
+ALTER TABLE lectures_sensibles_conservation
+    ADD COLUMN IF NOT EXISTS baisse_effective_le TIMESTAMPTZ;
+"""

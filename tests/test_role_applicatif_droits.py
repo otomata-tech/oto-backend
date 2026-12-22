@@ -430,3 +430,164 @@ def test_migrer_rejoue_la_table_sous_le_proprietaire(base, monkeypatch):
     assert role_applicatif.rejouer_les_droits() is True
     with _proprio(base) as conn:
         assert role_applicatif.ecarts(conn, role) == (set(), set())
+
+
+# --- le journal des lectures sensibles sous le rôle du service --------------------------
+
+def _org() -> int:
+    return int(uuid.uuid4().int % 1_000_000_000)
+
+
+def _vieilles(base, org_id: int, ages: list[int]) -> None:
+    """Des lignes datées, posées par le propriétaire (il garde ses valeurs)."""
+    with _proprio(base) as conn:
+        for jours in ages:
+            conn.execute(
+                "INSERT INTO lectures_sensibles (org_id, utilisateur_id, outil, connecteur, "
+                "nature, patient, call_uid, lu_le) VALUES (%s, 'u', 'o', 'c', 'n', %s, 'x', "
+                "now() - make_interval(days => %s))", (org_id, f"j{jours}", jours))
+        conn.commit()
+
+
+def _restants(base, org_id: int) -> list[str]:
+    with _proprio(base) as conn:
+        return [r["patient"] for r in conn.execute(
+            "SELECT patient FROM lectures_sensibles WHERE org_id = %s ORDER BY lu_le DESC",
+            (org_id,))]
+
+
+def test_seul_le_role_du_service_execute_la_purge(base, pg_dsn):
+    tiers = "oto_test_tiers_" + uuid.uuid4().hex[:6]
+    with psycopg.connect(pg_dsn, autocommit=True) as root:
+        root.execute(f"CREATE ROLE {tiers} NOLOGIN")
+    try:
+        with _proprio(base) as conn:
+            droit = "SELECT has_function_privilege(%s, 'lectures_sensibles_purger()', 'EXECUTE') AS p"
+            assert conn.execute(droit, ("public",)).fetchone()["p"] is False
+            assert conn.execute(droit, (base[2],)).fetchone()["p"] is True
+            conn.execute(f"SET ROLE {tiers}")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("SELECT lectures_sensibles_purger()")
+    finally:
+        with psycopg.connect(pg_dsn, autocommit=True) as root:
+            root.execute(f"DROP ROLE IF EXISTS {tiers}")
+
+
+def test_la_purge_garde_180_jours_meme_sous_une_duree_plus_courte(base, monkeypatch):
+    """La base refuse une durée sous 180 jours (CHECK) ; le plancher de la fonction tient
+    même si une durée plus courte, en vigueur, s'y trouve."""
+    from oto_mcp.db import lectures_sensibles as journal
+    courte, longue, sans = _org(), _org(), _org()
+    _vieilles(base, courte, [100, 179, 181, 400])
+    _vieilles(base, longue, [181, 199, 201])
+    _vieilles(base, sans, [200, 364, 366])
+    with _proprio(base) as conn:
+        conn.execute("ALTER TABLE lectures_sensibles_conservation "
+                     "DROP CONSTRAINT lectures_sensibles_conservation_jours_check")
+        conn.execute("INSERT INTO lectures_sensibles_conservation (org_id, jours, pose_par, "
+                     "jours_avant, baisse_effective_le) VALUES "
+                     "(%s, 30, 't', 365, now() - interval '1 day'), "
+                     "(%s, 200, 't', 365, now() - interval '1 day')", (courte, longue))
+        conn.commit()
+    try:
+        _sous_le_service(base, monkeypatch, journal.purger)
+    finally:
+        with _proprio(base) as conn:
+            conn.execute("DELETE FROM lectures_sensibles_conservation WHERE org_id = %s",
+                         (courte,))
+            conn.execute("ALTER TABLE lectures_sensibles_conservation ADD CONSTRAINT "
+                         "lectures_sensibles_conservation_jours_check "
+                         "CHECK (jours BETWEEN 180 AND 3650)")
+            conn.commit()
+    assert _restants(base, courte) == ["j100", "j179"]
+    assert _restants(base, longue) == ["j181", "j199"]
+    assert _restants(base, sans) == ["j200", "j364"]
+
+
+def test_une_baisse_de_la_conservation_attend_son_delai(base, monkeypatch):
+    from oto_mcp.db import lectures_sensibles as journal
+    org = _org()
+    _vieilles(base, org, [250, 380])
+
+    def poser(jours):
+        return lambda: journal.poser_conservation(org, jours, "u-plateforme")
+    # Sans ligne, un an : 200 est une baisse, qui attend.
+    r = _sous_le_service(base, monkeypatch, poser(200))
+    assert (r["jours"], r["en_vigueur"]) == (200, journal.JOURS_DEFAUT)
+    assert r["baisse_effective_le"] is not None
+    _sous_le_service(base, monkeypatch, journal.purger)
+    assert _restants(base, org) == ["j250"]
+    # Le service n'écrit pas lui-même la date d'effet.
+    with _sous_le_role(base) as conn:
+        conn.execute("UPDATE lectures_sensibles_conservation SET baisse_effective_le = "
+                     "now() - interval '1 day', jours_avant = NULL WHERE org_id = %s", (org,))
+        conn.commit()
+    assert _sous_le_service(base, monkeypatch,
+                            lambda: journal.conservation(org))["en_vigueur"] == 365
+    # Une hausse prend effet tout de suite ; une nouvelle baisse repart de la durée en vigueur.
+    r = _sous_le_service(base, monkeypatch, poser(400))
+    assert (r["en_vigueur"], r["baisse_effective_le"]) == (400, None)
+    r = _sous_le_service(base, monkeypatch, poser(300))
+    assert r["en_vigueur"] == 400 and r["baisse_effective_le"] is not None
+    # Le délai échu (geste du propriétaire), la durée posée s'applique.
+    with _proprio(base) as conn:
+        conn.execute("UPDATE lectures_sensibles_conservation SET baisse_effective_le = "
+                     "now() - interval '1 day' WHERE org_id = %s", (org,))
+        conn.commit()
+    _sous_le_service(base, monkeypatch, journal.purger)
+    assert _restants(base, org) == ["j250"]
+    r = _sous_le_service(base, monkeypatch, poser(200))
+    assert r["en_vigueur"] == 300
+    with _proprio(base) as conn:
+        conn.execute("UPDATE lectures_sensibles_conservation SET baisse_effective_le = "
+                     "now() - interval '1 day' WHERE org_id = %s", (org,))
+        conn.commit()
+    _sous_le_service(base, monkeypatch, journal.purger)
+    assert _restants(base, org) == []
+
+
+def test_le_service_ne_supprime_ni_ne_deplace_une_conservation(base, monkeypatch):
+    from oto_mcp.db import lectures_sensibles as journal
+    org = _org()
+    _sous_le_service(base, monkeypatch,
+                     lambda: journal.poser_conservation(org, 400, "u-plateforme"))
+    for ordre in ("DELETE FROM lectures_sensibles_conservation WHERE org_id = %s",
+                  "UPDATE lectures_sensibles_conservation SET org_id = org_id + 1 "
+                  "WHERE org_id = %s"):
+        with _sous_le_role(base) as conn, \
+                pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(ordre, (org,))
+    assert _sous_le_service(base, monkeypatch,
+                            lambda: journal.conservation(org))["jours"] == 400
+
+
+def test_l_insertion_du_service_recoit_ses_valeurs_de_la_base(base):
+    org = _org()
+    with _sous_le_role(base) as conn:
+        xact = conn.execute("SELECT pg_current_xact_id()::text AS x").fetchone()["x"]
+        r = conn.execute(
+            "INSERT INTO lectures_sensibles (id, lu_le, xact_id, org_id, utilisateur_id, "
+            "outil, connecteur, nature, patient, call_uid) VALUES (987654321, "
+            "'2000-01-01', '1', %s, 'u', 'o', 'c', 'n', 'p', 'x') "
+            "RETURNING id, lu_le > now() - interval '1 minute' AS recent, xact_id::text AS x",
+            (org,)).fetchone()
+        conn.commit()
+    assert r["id"] != 987654321 and r["recent"] and r["x"] == xact
+
+
+def test_sans_update_ni_delete_sur_le_journal_le_service_demarre_et_purge(base, monkeypatch):
+    """Les droits tolérés (`TOLERES`) ne sont comptés ni en manque ni en trop : un état
+    où ils manquent reste admis, et la purge passe par sa fonction."""
+    from oto_mcp.db import lectures_sensibles as journal
+    role, org = base[2], _org()
+    _vieilles(base, org, [10, 400])
+    with _proprio(base) as conn:
+        conn.execute(f"REVOKE UPDATE, DELETE ON lectures_sensibles FROM {role}")
+        conn.commit()
+    try:
+        _sous_le_service(base, monkeypatch, role_applicatif.controler_le_demarrage)
+        assert _sous_le_service(base, monkeypatch, role_applicatif.sonde)["role"] == role
+        _sous_le_service(base, monkeypatch, journal.purger)
+        assert _restants(base, org) == ["j10"]
+    finally:
+        assert _livrer(base, monkeypatch) == 0

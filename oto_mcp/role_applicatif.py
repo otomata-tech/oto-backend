@@ -122,6 +122,9 @@ _CLE = """
              c.relname)
 """
 
+# La clé d'une fonction dans la table des droits : son nom et ses arguments.
+_CLE_FONCTION = "format('%%s(%%s)', f.proname, pg_get_function_identity_arguments(f.oid))"
+
 # Tout ce qui, dans le schéma courant, porte des droits : tables, tables partitionnées,
 # vues, vues matérialisées, séquences. Avec leur clé et leur nom réel, que vise le GRANT.
 _OBJETS = f"""
@@ -135,7 +138,8 @@ _OBJETS = f"""
 # par colonne comptent aussi : la table n'en accorde aucun, un droit par colonne est en trop.
 # Comptent encore, toujours en trop : un droit donné à PUBLIC sur un objet du schéma
 # (privilège suffixé « (PUBLIC) », `alembic_version` compris), et un droit du rôle sur une
-# relation ou un schéma hors du schéma de l'application (objet « schéma.nom »).
+# relation ou un schéma hors du schéma de l'application (objet « schéma.nom »). Et EXECUTE
+# accordé au rôle sur une fonction du schéma (objet « nom(arguments) »).
 _REELS = f"""
     SELECT {_CLE} AS objet, a.privilege_type AS privilege, NULL::text AS colonne
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a
@@ -174,6 +178,11 @@ _REELS = f"""
     FROM pg_namespace n, aclexplode(n.nspacl) a
     WHERE n.nspname <> current_schema()
       AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = %(role)s)
+    UNION ALL
+    SELECT {_CLE_FONCTION}, a.privilege_type, NULL::text
+    FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace, aclexplode(f.proacl) a
+    WHERE n.nspname = current_schema()
+      AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = %(role)s)
 """
 
 
@@ -190,17 +199,25 @@ def objets_du_schema(conn) -> dict[str, tuple[str, bool]]:
     return objets
 
 
-def attendus() -> set[tuple[str, str, str | None]]:
-    """(objet, privilège, colonne ou None) qu'accorde la table des droits."""
-    from .db.droits_du_role import DROITS
+def _en_droits(*tables: dict) -> set[tuple[str, str, str | None]]:
     return {(objet, privilege, None)
-            for objet, privileges in DROITS.items() for privilege in privileges}
+            for table in tables for objet, privileges in table.items()
+            for privilege in privileges}
+
+
+def attendus() -> set[tuple[str, str, str | None]]:
+    """(objet, privilège, colonne ou None) qu'accorde la table des droits, fonctions
+    comprises — hors droits tolérés (`TOLERES`), que le contrôle ne compte pas."""
+    from .db.droits_du_role import DROITS, FONCTIONS
+    return _en_droits(DROITS, FONCTIONS)
 
 
 def ecarts(conn, role: str) -> tuple[set, set]:
-    """(manquants, en trop) : les droits réels du rôle comparés à la table des droits."""
+    """(manquants, en trop) : les droits réels du rôle comparés à la table des droits. Un
+    droit toléré (`TOLERES`) n'est compté ni en manque ni en trop."""
+    from .db.droits_du_role import TOLERES
     reels = {(r["objet"], r["privilege"], r["colonne"])
-             for r in conn.execute(_REELS, {"role": role})}
+             for r in conn.execute(_REELS, {"role": role})} - _en_droits(TOLERES)
     voulus = attendus()
     return voulus - reels, reels - voulus
 
@@ -462,7 +479,7 @@ def appliquer(conn, role: str) -> None:
     sans droits déclarés, ou un objet déclaré absent du schéma, lève : rien n'est appliqué."""
     from psycopg import sql
 
-    from .db.droits_du_role import DROITS, NON_ACCORDES
+    from .db.droits_du_role import DROITS, FONCTIONS, NON_ACCORDES, TOLERES
     _nommer_le_role_a_accorder(conn, role)
     objets = objets_du_schema(conn)
     presents = set(objets) - set(NON_ACCORDES)
@@ -490,9 +507,24 @@ def appliquer(conn, role: str) -> None:
     for objet, privileges in sorted(DROITS.items()):
         nom, sequence = objets[objet]
         genre = sql.SQL("SEQUENCE" if sequence else "TABLE")
+        privileges = privileges + tuple(p for p in TOLERES.get(objet, ()) if p not in privileges)
         conn.execute(sql.SQL("GRANT {} ON {} {} TO {}").format(
             sql.SQL(", ").join(map(sql.SQL, privileges)), genre,
             sql.Identifier(schema, nom), r))
+    # Les fonctions : tout EXECUTE accordé au rôle dans le schéma est retiré, puis la table.
+    # La signature du GRANT est celle du catalogue (`regprocedure`), jamais recomposée.
+    conn.execute(sql.SQL("REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {s} FROM {r}").format(s=s, r=r))
+    signatures = {row["cle"]: row["signature"] for row in conn.execute(
+        f"SELECT {_CLE_FONCTION.replace('%%', '%')} AS cle, f.oid::regprocedure::text "
+        "AS signature FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace "
+        "WHERE n.nspname = current_schema()")}
+    absentes = sorted(set(FONCTIONS) - set(signatures))
+    if absentes:
+        raise RegimeIncoherent(
+            f"db/droits_du_role.FONCTIONS déclare des fonctions absentes du schéma : {absentes}")
+    for cle, privileges in sorted(FONCTIONS.items()):
+        conn.execute(sql.SQL("GRANT {} ON FUNCTION {} TO {}").format(
+            sql.SQL(", ").join(map(sql.SQL, privileges)), sql.SQL(signatures[cle]), r))
     # Le prédicat du démarrage, sur l'état obtenu : ce que le retrait n'a pas pu ôter
     # (attributs, appartenances, CREATE, TEMPORARY, propriété, droits à PUBLIC, droits hors
     # du schéma, fonctions SECURITY DEFINER) annule la transaction.

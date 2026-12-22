@@ -181,7 +181,13 @@ def test_la_purge_suit_la_duree_de_l_org(pg_module_dsn, org):
     journal.ecrire([_ligne(org, "recent")])
     r = journal.poser_conservation(org, 180, "u-plateforme")
     assert (r["avant"], r["jours"]) == (None, 180)
-    assert journal.poser_conservation(org, 190, "u-plateforme")["avant"] == 180
+    r = journal.poser_conservation(org, 190, "u-plateforme")
+    assert (r["avant"], r["en_vigueur"]) == (180, journal.JOURS_DEFAUT)
+    # Une baisse attend son délai : on le tient pour échu.
+    with psycopg.connect(pg_module_dsn, autocommit=True) as c:
+        c.execute("UPDATE lectures_sensibles_conservation SET baisse_effective_le = "
+                  "now() - interval '1 day' WHERE org_id = %s", (org,))
+    assert journal.conservation(org)["en_vigueur"] == 190
     assert journal.compter_purgeables() >= 1
     journal.purger()
     assert [r["patient"] for r in journal.page(org, apres=None, limite=10)] == ["recent"]
@@ -237,4 +243,4 @@ def test_le_declencheur_se_pose_une_fois(pg_module_dsn):
         assert journal.poser_ajout_seul(c) is False
         n = c.execute("SELECT count(*) AS n FROM pg_trigger WHERE tgrelid = "
                       "'lectures_sensibles'::regclass AND NOT tgisinternal").fetchone()["n"]
-    assert n == 2
+    assert n == 3

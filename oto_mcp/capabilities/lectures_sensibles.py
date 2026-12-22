@@ -196,20 +196,25 @@ class RetentionSetInput(BaseModel):
 class ConnectorReadsRetention(BaseModel):
     """La durée de conservation du journal des lectures sensibles de l'org, posée par la
     plateforme. `days` nul : aucune durée posée ; `effective_days` : celle que la purge
-    applique, la durée posée ou un an par défaut."""
+    applique, la durée posée ou un an par défaut, ou la durée d'avant pendant le délai
+    d'une baisse ; `lowering_effective_at` : la fin de ce délai, sinon nul."""
     org_id: int
     days: Optional[int] = None
     effective_days: int
+    lowering_effective_at: Optional[str] = None
     set_at: Optional[str] = None
     set_by: Optional[str] = None
 
 
 def _retention(org_id: int, r: Optional[dict]) -> dict:
     """`days` : la durée posée (None sans durée posée) ; `effective_days` : celle que la
-    purge applique, la durée posée ou `journal.JOURS_DEFAUT`."""
+    purge applique (`en_vigueur`, ou `journal.JOURS_DEFAUT` sans durée posée) ;
+    `lowering_effective_at` : la date d'effet d'une baisse en attente."""
     r = r or {}
+    baisse = r.get("baisse_effective_le")
     return {"org_id": org_id, "days": r.get("jours"),
-            "effective_days": r.get("jours") or journal.JOURS_DEFAUT,
+            "effective_days": r.get("en_vigueur") or journal.JOURS_DEFAUT,
+            "lowering_effective_at": str(baisse) if baisse is not None else None,
             "set_at": str(r["pose_le"]) if r.get("pose_le") is not None else None,
             "set_by": r.get("pose_par")}
 
@@ -260,7 +265,9 @@ CAPABILITIES += [
         Output=ConnectorReadsRetention, errors=(ORG_INCONNUE, _TROP_COURT),
         description="[super admin] Set how long an org keeps its log of sensitive reads, "
                     f"in days ({JOURS_MIN} to {JOURS_MAX}). The org itself cannot: it "
-                    "does not set the retention of its own trail. Each change is an audit "
-                    "fact (who, before, after). Older rows are purged daily.",
+                    "does not set the retention of its own trail. A shorter retention "
+                    f"takes effect after {journal.JOURS_DELAI_BAISSE} days "
+                    "(`lowering_effective_at`); a longer one at once. Each change is an "
+                    "audit fact (who, before, after). Older rows are purged daily.",
         rest=RestBinding("PUT", _RETENTION_ADMIN, _ID)),
 ]

@@ -83,6 +83,11 @@ UPDATE` qui exige `UPDATE`), qu'un relevé textuel ne voit pas — un premier re
 sans `UPDATE` des tables écrites par `ON CONFLICT DO UPDATE`. Resserrer une table (ajout
 seul, `UPDATE` par colonne) se fera table par table, prouvé par la suite jouée sous le rôle.
 
+**Les fonctions** se déclarent à part (`FONCTIONS`, « nom(arguments) » → `EXECUTE`) : la
+livraison retire tout `EXECUTE` accordé au rôle dans le schéma, puis les accorde ; la sonde
+les compare comme les autres droits. **Les droits tolérés** (`TOLERES`) sont accordés par
+la livraison en plus de la table, mais le contrôle ne les compte ni en manque ni en trop.
+
 **Une séquence possédée par une colonne se déclare « table.colonne »** (`"tool_calls.id":
 SEQUENCE`), jamais par son nom. Possédée : née d'un `SERIAL`, d'un `OWNED BY` ou d'une
 identité (dépendance `a` ou `i` dans `pg_depend`). Son nom suit la table à sa naissance,

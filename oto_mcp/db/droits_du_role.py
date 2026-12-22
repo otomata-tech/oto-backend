@@ -27,6 +27,9 @@ from __future__ import annotations
 DML = ("SELECT", "INSERT", "UPDATE", "DELETE")
 #: Une vue : lue seulement.
 LECTURE = ("SELECT",)
+#: Une table en ajout seul : lue et augmentée ; elle se purge par une fonction déclarée
+#: dans `FONCTIONS`.
+AJOUT_SEUL = ("SELECT", "INSERT")
 #: Une séquence : `nextval` (identifiants des `INSERT`).
 SEQUENCE = ("USAGE",)
 
@@ -120,7 +123,7 @@ DROITS: dict[str, tuple[str, ...]] = {
     "journal_jours_consolides": DML,
     "journal_totaux_jour": DML,
     "large_upload_slots": DML,
-    "lectures_sensibles": DML,
+    "lectures_sensibles": AJOUT_SEUL,
     "lectures_sensibles_conservation": DML,
     "legal_acceptance_events": DML,
     "legal_acceptances": DML,
@@ -274,4 +277,19 @@ DROITS: dict[str, tuple[str, ...]] = {
     "user_datastores.id": SEQUENCE,
     # --- séquences autonomes, sans colonne propriétaire : leur nom.
     "resource_grants_share_id_seq": SEQUENCE,
+}
+
+#: Droits encore accordés en plus de `DROITS`, que le contrôle ne compte ni en manque ni en
+#: trop : la livraison les accorde, un état où ils manquent reste admis au démarrage et
+#: par la sonde.
+TOLERES: dict[str, tuple[str, ...]] = {
+    "lectures_sensibles": ("UPDATE", "DELETE"),
+}
+
+#: fonction (nom et arguments, tels que `pg_get_function_identity_arguments` les écrit)
+#: -> privilèges accordés au rôle applicatif. La livraison retire tout EXECUTE accordé au
+#: rôle dans le schéma, puis accorde ceux-ci ; la sonde les compare.
+FONCTIONS: dict[str, tuple[str, ...]] = {
+    # La purge du journal des lectures sensibles (`db/lectures_sensibles.FONCTION_PURGE`).
+    "lectures_sensibles_purger()": ("EXECUTE",),
 }

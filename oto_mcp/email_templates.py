@@ -917,6 +917,31 @@ def send_role_applicatif_email(to: str, *, ecart: str) -> bool:
         mention=_charte.mention_transactionnelle(m, None), locale="fr"))
 
 
+def send_effacement_echec_email(to: str, *, demande: int, org_id: int, essai: int,
+                                essais_max: int, erreur: str) -> bool:
+    """L'alerte d'équipe du passage quotidien des effacements d'org (`effacement/travail.py`,
+    docs/effacement-d-org.md) : un passage a échoué. Un message par admin de plateforme, à
+    chaque échec, dès le premier. `erreur` est le TYPE de l'erreur : son texte, qui peut
+    nommer un compte, reste dans `last_error`."""
+    m = _charte.marque(None)
+    fini = essai >= essais_max
+    subject = f"[équipe] Effacement d'org en échec : demande {demande}, essai {essai}/{essais_max}"
+    suite = ("C'était le dernier essai : la demande est en <code>failed</code> et ne se "
+             "rejoue plus. La cause corrigée, la remettre en file "
+             "(<code>docs/effacement-d-org.md</code>)." if fini else
+             "Il se rejoue au prochain passage, à la première étape non faite.")
+    contenu = (
+        f'<p style="{_charte.PARA}">L\'effacement de l\'org #{int(org_id)} (demande '
+        f'{int(demande)}) a échoué, essai {int(essai)} sur {int(essais_max)} : '
+        f'<code>{_email._esc(erreur)}</code>. L\'org reste suspendue.</p>'
+        f'<p style="{_charte.PARA}">{suite}</p>'
+        f'<p style="{_charte.PARA}">Le détail est dans <code>org_erasures.last_error</code>, '
+        f'les étapes faites dans <code>receipt</code>.</p>')
+    return _envoyer(m, to, subject, _charte.page(
+        m, contenu, preheader="un effacement d'org a échoué",
+        mention=_charte.mention_transactionnelle(m, None), locale="fr"))
+
+
 #: Le changement de double authentification, lu par une personne (événement Logto, ou
 #: la remise à zéro par un opérateur, `alerte_facteurs_admin.REMISE_A_ZERO`).
 _CHANGEMENTS_FACTEURS = {

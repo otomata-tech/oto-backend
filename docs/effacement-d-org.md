@@ -35,7 +35,7 @@ restent des gestes qui ne détruisent rien.
 | `cancelled` | admin de l'org ou super admin | possible jusqu'au début de la purge ; la suspension posée par la confirmation est levée (et elle seule : une suspension d'une autre origine reste). |
 | `expired` | — | lien non utilisé en 72 h (constaté au passage quotidien). |
 | `running` | `oto-mcp maintenance effacements` | les étapes ci-dessous, chacune notée au reçu ; un échec garde l'état et rejoue au passage suivant. |
-| `failed` | — | 5 échecs : un opérateur lit `last_error`. |
+| `failed` | — | 5 échecs, chacun signalé à l'équipe : un opérateur lit `last_error`. |
 | `done` | — | mail « c'est fait », puis reçu écrit. |
 
 **Ce que garde une demande close** (`demandes.SANS_PERSONNE`). En passant à `cancelled`,
@@ -179,8 +179,14 @@ l'annulation** : `op=resume` (super admin, commerce) refuse en 409 `erasure_sche
 Ce que l'effacement ne touche pas, et le dit : les **sauvegardes** de la base expirent selon
 leur rétention (dépôt `infra`) ; les événements **Sentry** selon la leur ; le **bac à
 sable** d'un abonnement de modèle (`user_model_subscriptions.sandbox_id`) vit hors base et
-n'est pas détruit par ce geste. Un passage en échec est journalisé (Sentry) et rejoué ;
-au-delà de 5, la demande passe en `failed` et attend un opérateur — aucune alerte dédiée.
+n'est pas détruit par ce geste.
+
+**Un passage en échec** est journalisé, noté sur la demande (`last_error`) et rejoué au
+passage suivant ; au cinquième, la demande passe en `failed` et attend un opérateur. Chaque
+échec, dès le premier, écrit aux admins de plateforme de l'instance
+(`alertes_equipe.prevenir`, le courriel d'équipe de la sonde du rôle applicatif) : la
+demande, l'org par son id, l'essai et le type de l'erreur. Le texte de l'erreur n'y est pas,
+il peut nommer un compte.
 
 ### Marche à suivre : une origine d'archive laissée par un effacement antérieur
 

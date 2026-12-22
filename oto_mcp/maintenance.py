@@ -1154,23 +1154,12 @@ def _suivi_role_applicatif(message: str) -> None:
 
 def _alerter_role_applicatif(ecart: str) -> None:
     """Le courriel d'équipe et le suivi d'erreurs d'un écart de la sonde du rôle
-    applicatif. Personne à qui écrire, ou un envoi refusé : une ligne ERROR. Ne lève pas :
-    l'écart lui-même remonte par l'appelant."""
+    applicatif. Ne lève pas : l'écart lui-même remonte par l'appelant."""
+    from . import alertes_equipe, email_templates
     _suivi_role_applicatif(f"role-applicatif : {ecart}")
-    try:
-        from . import alertes_equipe, email_templates
-        equipe = alertes_equipe.destinataires()
-        if not equipe:
-            logger.error("maintenance role-applicatif : aucun admin de plateforme actif sur "
-                         "l'instance — alerte NON envoyée")
-            return
-        for adresse in equipe:
-            if not email_templates.send_role_applicatif_email(adresse, ecart=ecart):
-                logger.error("maintenance role-applicatif : alerte refusée pour une adresse "
-                             "de l'équipe")
-    except Exception as e:  # noqa: SILENT — dit au journal, l'écart remonte par l'appelant
-        logger.error("maintenance role-applicatif : alerte NON envoyée (%s)",
-                     type(e).__name__)
+    alertes_equipe.prevenir(
+        "maintenance role-applicatif",
+        lambda adresse: email_templates.send_role_applicatif_email(adresse, ecart=ecart))
 
 
 _TRAVAUX: dict[str, Callable[..., dict]] = {

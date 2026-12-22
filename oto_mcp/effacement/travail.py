@@ -66,6 +66,7 @@ def passer(*, dry_run: bool = False) -> dict:
             etat = demandes.echec(d["id"], f"{type(e).__name__}: {e}")
             _log.error("effacement %s (org %s) : échec, état %s", d["id"], d["org_id"], etat,
                        exc_info=True)
+            _alerter(d, e)
             out["echecs"] += 1
             continue
         out["terminees" if fini else "en_attente"] += 1
@@ -149,6 +150,16 @@ def avancer(d: dict) -> bool:
     _log.warning("effacement %s : org %s effacée (%s ligne(s))", d["id"], inst.org_id,
                  recu["base"]["total"])
     return True
+
+
+def _alerter(d: dict, e: Exception) -> None:
+    """Le courriel d'équipe d'un passage en échec, dès le premier (`alertes_equipe`)."""
+    from .. import alertes_equipe, email_templates
+    alertes_equipe.prevenir(
+        "maintenance effacements",
+        lambda adresse: email_templates.send_effacement_echec_email(
+            adresse, demande=d["id"], org_id=d["org_id"], essai=d["attempts"] + 1,
+            essais_max=demandes.ESSAIS_MAX, erreur=type(e).__name__))
 
 
 def _prevenir(d: dict, marque: str | None) -> None:

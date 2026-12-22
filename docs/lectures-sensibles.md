@@ -223,9 +223,9 @@ insertion qui n'est pas jouée par le propriétaire. Un déclencheur `BEFORE UPD
 (`insufficient_privilege`), sauf un DELETE dans la transaction où la fonction de purge a
 posé le drapeau LOCAL `oto.purge_lectures_sensibles = 'on'` (`set_config(…, true)` : il
 meurt avec la transaction). Fonctions et déclencheurs sont posés par la révision
-`20261222_1200_lect_purge_definer` et par le démarrage. Il est posé par la révision et par le démarrage
-(`db/lectures_sensibles.poser_ajout_seul`), seulement s'il manque : un `CREATE TRIGGER`
-verrouille la table, on ne le reprend pas à chaque boot. Le code est tenu en plus par
+`20261222_1200_lect_purge_definer` et par le démarrage (`db/lectures_sensibles.poser_ajout_seul`),
+un déclencheur seulement s'il manque : un `CREATE TRIGGER` verrouille la table, on ne le
+reprend pas à chaque boot. Le code est tenu en plus par
 `tests/test_lectures_sensibles.py::test_ajout_seul` (seule la fonction de purge nomme un DELETE, aucun
 UPDATE, la table hors de `_SUB_COLUMNS` de `migrate_sub`). Un `TRUNCATE` ne passe par
 aucun déclencheur de ligne : un second déclencheur, `BEFORE TRUNCATE … FOR EACH
@@ -249,7 +249,9 @@ Sans durée posée, la purge garde un an (`JOURS_DEFAUT`, 365 jours). Une durée
 que la durée en vigueur ne prend effet qu'après 30 jours (`JOURS_DELAI_BAISSE`) : la purge
 applique la durée d'avant jusque-là, et la lecture le dit (`effective_days`,
 `lowering_effective_at`) ; une durée plus longue prend effet tout de suite. Le déclencheur
-de la table (`lectures_sensibles_conservation_garde`) tient ce délai.
+de la table (`lectures_sensibles_conservation_garde`) tient ce délai. La sonde du rôle
+applicatif (`maintenance role-applicatif`, quotidienne) liste les baisses en attente, pour
+information (`baisses_conservation`).
 Durée par défaut d'un an, décision d'Alexis du 10/12/2026.
 La purge est le travail de maintenance
 `lectures-sensibles` (timer quotidien, prod seulement : la préprod partage la base).

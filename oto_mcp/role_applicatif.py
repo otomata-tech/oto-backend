@@ -621,13 +621,18 @@ def sonde() -> dict:
     service. Lève sur tout écart (le timer quotidien le journalise en erreur ; `--strict`
     rend 1). Dans tous les cas, lève si la connexion du service est jouée sous le
     propriétaire du schéma. Régime d'avant la bascule : rien d'autre à comparer, sauf sur
-    une instance qui se déclare basculée (`EXIGE`), où il manque : lève."""
+    une instance qui se déclare basculée (`EXIGE`), où il manque : lève.
+
+    Rend aussi, pour information, les baisses de durée de conservation du journal des
+    lectures sensibles qui attendent leur délai (`baisses_conservation`) : pas un écart."""
     role = _exiger_le_role()
+    from .db import lectures_sensibles
     from .db._conn import _connect
     with _connect() as conn:
         refuser_le_proprietaire(conn)
+        baisses = lectures_sensibles.baisses_en_attente(conn)
         if role is None:
-            return {"regime": "avant la bascule"}
+            return {"regime": "avant la bascule", "baisses_conservation": baisses}
         verifier_le_role(conn, role)
         manquants, en_trop = ecarts(conn, role)
     if manquants or en_trop:
@@ -635,4 +640,5 @@ def sonde() -> dict:
             f"droits du rôle applicatif « {role} » : manquants [{_nommer(manquants)}], "
             f"en trop [{_nommer(en_trop)}] — rejouer l'étape des migrations "
             "(oto-mcp base preparer)")
-    return {"regime": "role applicatif", "role": role, "droits": len(attendus())}
+    return {"regime": "role applicatif", "role": role, "droits": len(attendus()),
+            "baisses_conservation": baisses}

@@ -442,6 +442,17 @@ def poser_conservation(org_id: int, jours: int, pose_par: str) -> dict:
     return {**r, "avant": avant["jours"] if avant else None}
 
 
+def baisses_en_attente(conn) -> list[dict]:
+    """Les baisses de durée qui attendent leur délai, par date d'effet : `{org_id, jours,
+    en_vigueur, baisse_effective_le}` (le jour UTC, AAAA-MM-JJ). Une information, pas un
+    écart."""
+    return conn.execute(
+        "SELECT org_id, jours, GREATEST(jours, jours_avant) AS en_vigueur, "
+        "(baisse_effective_le AT TIME ZONE 'UTC')::date::text AS baisse_effective_le "
+        "FROM lectures_sensibles_conservation WHERE baisse_effective_le > now() "
+        "ORDER BY 4, org_id").fetchall()
+
+
 def compter_purgeables() -> int:
     """Ce que `purger` effacerait : le prédicat de la fonction de purge."""
     with _connect() as conn:

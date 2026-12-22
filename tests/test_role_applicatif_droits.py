@@ -375,7 +375,7 @@ def test_la_sonde_refuse_le_proprietaire_dans_tous_les_cas(base, monkeypatch):
     with pytest.raises(role_applicatif.RegimeIncoherent, match="propriétaire du schéma"):
         _sous_le_service(base, monkeypatch, role_applicatif.sonde, dsn=base[0], role=False)
     assert _sous_le_service(base, monkeypatch, role_applicatif.sonde,
-                            role=False) == {"regime": "avant la bascule"}
+                            role=False)["regime"] == "avant la bascule"
 
 
 def test_l_instance_declaree_basculee_exige_la_connexion_du_role(base, monkeypatch):
@@ -529,6 +529,9 @@ def test_une_baisse_de_la_conservation_attend_son_delai(base, monkeypatch):
     assert (r["en_vigueur"], r["baisse_effective_le"]) == (400, None)
     r = _sous_le_service(base, monkeypatch, poser(300))
     assert r["en_vigueur"] == 400 and r["baisse_effective_le"] is not None
+    # La sonde la liste, pour information, sans écart.
+    baisses = _sous_le_service(base, monkeypatch, role_applicatif.sonde)["baisses_conservation"]
+    assert [(b["jours"], b["en_vigueur"]) for b in baisses if b["org_id"] == org] == [(300, 400)]
     # Le délai échu (geste du propriétaire), la durée posée s'applique.
     with _proprio(base) as conn:
         conn.execute("UPDATE lectures_sensibles_conservation SET baisse_effective_le = "

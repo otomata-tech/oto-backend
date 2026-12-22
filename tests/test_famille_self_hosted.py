@@ -93,7 +93,7 @@ def test_model_required_ne_nomme_pas_l_id_prive():
 
 def test_unknown_model_ne_nomme_pas_l_id_prive():
     with pytest.raises(AuthzDenied) as e:
-        om.basculer(1, "gpt-9", False)
+        om.basculer(1, "gpt-9", False, "admin")
     assert e.value.code == "unknown_model"
     assert "claude-sonnet-5-5" in e.value.message and ID not in e.value.message
 

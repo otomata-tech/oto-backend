@@ -1257,6 +1257,23 @@ pause compris (rallumés, ils buteraient sur le même arrêt). Le modèle par d�
 s'éteint pas (`model_is_default`, 409) ; les abonnements personnels (`sub:*`) ne se
 basculent pas (`unknown_model`).
 
+⚠️ **Une org en POOL peut éteindre tous ses modèles de clé, le dernier compris**
+(22/12/2026). La garde juge le défaut PROPOSÉ à l'admin qui bascule (`etat_servi` avec son
+`sub`) : en pool, avec au moins un prêteur (au plafond compris), c'est un `sub:*`, donc
+aucun modèle payé à l'usage n'est verrouillé. Avant, la garde lisait sans personne, le
+défaut restait le premier modèle de clé, et une org servie par ses abonnements ne pouvait
+pas fermer la voie payante. Hors pool, pool vide, ou admin à qui le chemin d'abonnement
+n'est pas ouvert (`_abonnement.ouvert`) : le défaut reste verrouillé, comme avant.
+
+Si le pool se vide ou si l'org le quitte **ensuite**, rien ne se rallume : les modèles
+éteints restent refusés à la pose et à la réservation, et le défaut proposé devient le
+premier modèle encore allumé d'une autre famille servie — aucun s'il n'en reste pas. Les
+agents `sub:*` attendent leur pool ; un repli vers un modèle éteint ne tourne jamais (sous
+`OTO_REPLI_CLE_PLATEFORME_PERMIS` le travail attend, sinon il est arrêté à la remise). Un agent
+sans modèle ne prend aucun défaut : il est refusé (`refused_no_model` à l'horloge,
+`_SANS_MODELE` à la réservation). La liste nomme des ids : un modèle AJOUTÉ au catalogue
+naît allumé, y compris dans une org qui avait tout éteint.
+
 ### Un agent tourne sur la clé de SON org — ou ne tourne pas (12/09/2026)
 
 La remise de clé (#874, ci-dessus) avait un envers que rien ne gardait : **une org

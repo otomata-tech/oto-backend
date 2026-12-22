@@ -43,7 +43,13 @@ from . import contrat, outils_cites, pont
 from . import ecritures as ec
 
 KIND = "code"
-_CLES = {"kind", "sources", "entrypoint", "params", "limits", "writes", "allow_sending"}
+_CLES = {"kind", "sources", "entrypoint", "params", "limits", "writes", "allow_sending",
+         "tables"}
+#: Les tableaux qu'une recette-code peut écrire EN PLUS de celui de son exécution
+#: (`tables`, 19/12/2026) : une liste fermée, nommée dans le corps versionné — donc
+#: relue par qui épingle la version —, jamais « tout tableau que l'exécutant peut
+#: écrire ». Au plus tant.
+MAX_TABLEAUX = 20
 #: Le reçu que rend le code : des comptes. Au-delà, il est remplacé par un refus — le
 #: reçu n'est pas un canal de données.
 MAX_RECU = 4000
@@ -96,9 +102,24 @@ def valider(corps: Any) -> dict:
             probs.append("`limits.max_sends`: 0 or more, or absent (then `max_writes` "
                          "bounds the sends too)")
     probs += _probs_ecritures(c)
+    probs += _probs_tableaux(c)
     if probs:
         raise contrat.RecetteInvalide(probs)
     return c
+
+
+def _probs_tableaux(c: dict) -> list[str]:
+    """`tables` : une liste sans doublon de numéros de tableau (au plus `MAX_TABLEAUX`)."""
+    tables = c.setdefault("tables", [])
+    if not isinstance(tables, list) or not all(
+            isinstance(t, int) and not isinstance(t, bool) and t > 0 for t in tables):
+        return ["`tables` is a list of table numbers the code may also write "
+                "(`data_write(datastore=…)`, `data_delete_row`)"]
+    if len(tables) > MAX_TABLEAUX:
+        return [f"`tables`: at most {MAX_TABLEAUX}"]
+    if len(set(tables)) != len(tables):
+        return ["`tables` names each table once"]
+    return []
 
 
 def _probs_ecritures(c: dict) -> list[str]:
@@ -107,8 +128,11 @@ def _probs_ecritures(c: dict) -> list[str]:
     declarees = c.setdefault("writes", [])
     if not isinstance(declarees, list) or not all(isinstance(d, str) for d in declarees):
         return ["`writes` is a list of `tool:op` names (e.g. \"folk_record:create\")"]
+    # `data_delete_row` : la suppression de lignes DANS les tableaux de l'exécution
+    # (`pont.SUPPRIMER`), déclarée comme une écriture, jamais chez un tiers.
     probs = [f"`writes`: {p}" for p in
-             (ec.probleme_de_declaration(d) for d in dict.fromkeys(declarees)) if p]
+             (ec.probleme_de_declaration(d) for d in dict.fromkeys(declarees)
+              if d != pont.SUPPRIMER) if p]
     if len(set(declarees)) != len(declarees):
         probs.append("`writes` names each write once")
     envoi = c.get("allow_sending", False)
@@ -172,6 +196,7 @@ async def executer(corps: dict, params: dict, *, fastmcp, sub: Optional[str],
         appeler=pont.appeleur_de_recette(
             fastmcp, sub, datastore=datastore, ecrire=ecrire,
             ecritures=frozenset(corps.get("writes") or ()),
+            tableaux=frozenset(str(int(t)) for t in corps.get("tables") or ()),
             max_ecritures=lim.get("max_writes", 0), max_envois=lim.get("max_sends"),
             compteur=ecritures),
         budget=pont_bac.Budget(appels=lim.get("max_calls"), unites=float(lim["max_units"]),

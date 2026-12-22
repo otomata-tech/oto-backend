@@ -114,9 +114,15 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   que ci-dessous) — ses lectures librement, ses écritures et ses envois s'il les DÉCLARE
   (« Écrire chez un tiers » ci-dessous) —, `data_rows`
   (une page d'un tableau que l'appelant lit, `MAX_LIGNES_LUES`) et `data_write(rows, key)`
-  — dans le SEUL tableau qu'`op=run` désigne (`datastore`), jamais en épreuve, `key`
-  exigée (`write_outside_target`, `write_in_test`).
-  Ces deux-là sont des appels ORDINAIRES des outils `data_*` (`meta.executer_cible`,
+  — dans le tableau qu'`op=run` désigne (`datastore`) ou l'un de ceux que le CORPS
+  déclare dans `tables` (liste fermée de numéros, ≤ 20, 19/12/2026 : le code nomme
+  `datastore`), jamais en épreuve, `key` exigée (`write_outside_target`, `write_in_test`,
+  `no_target_table`). **Supprimer des lignes** (19/12/2026) : `data_delete_row(id | ids
+  ≤ 50, datastore?, expected_revision?)` dans ces MÊMES tableaux, si `writes` déclare
+  `data_delete_row` (`write_not_declared` sinon), jamais en épreuve, chaque ligne comptée
+  dans `max_writes` (`budget_exhausted`, réservée avant l'appel).
+  Les droits restent ceux de l'outil, pour l'EXÉCUTANT : le pont ne juge que la liste.
+  Ces appels sont des appels ORDINAIRES des outils `data_*` (`meta.executer_cible`,
   comme tout appel du pont) : leurs gardes (droits sur le tableau, org suspendue, org du
   run), leur ligne dans `tool_calls`. Le pont rétrécit ce que le code leur passe, il
   n'ouvre jamais le store lui-même.

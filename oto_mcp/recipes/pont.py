@@ -128,6 +128,12 @@ def appeleur_en_lecture(fastmcp, sub: Optional[str]):
 MAX_LIGNES_LUES = 500
 _ARGS_LIRE = frozenset({"datastore", "filter", "fields", "limit", "cursor"})
 _ARGS_ECRIRE = frozenset({"rows", "key", "datastore"})
+_ARGS_SUPPRIMER = frozenset({"datastore", "id", "ids", "expected_revision"})
+#: La suppression de lignes, ouverte à une recette-code qui la DÉCLARE dans `writes`
+#: (19/12/2026) : dans les seuls tableaux de son exécution (celui d'`op=run` et ceux
+#: que son corps nomme dans `tables`), comptée ligne par ligne dans `max_writes`,
+#: jamais en épreuve — un appel ordinaire de l'outil, avec ses gardes.
+SUPPRIMER = "data_delete_row"
 
 
 #: Les jetons de contexte qu'une écriture chez un tiers ne prend pas : elle se fait dans
@@ -145,7 +151,8 @@ def compteur_neuf() -> dict:
 def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: bool,
                         ecritures: frozenset = frozenset(), max_ecritures: int = 0,
                         max_envois: Optional[int] = None,
-                        compteur: Optional[dict] = None):
+                        compteur: Optional[dict] = None,
+                        tableaux: frozenset = frozenset()):
     """L'`appeler` d'une recette-code (lot 2) : celui de la lecture, plus les tableaux.
 
     - `data_rows(datastore, filter?, fields?, limit?, cursor?)` : lire un tableau que
@@ -153,6 +160,11 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
     - `data_write(rows, key)` : écrire dans le SEUL tableau que `op=run` a désigné
       (`datastore`), avec les droits de l'appelant ; jamais en épreuve (`ecrire=False`).
       `key` est exigée : une relance repart du début, l'écriture doit être idempotente.
+      `datastore` peut nommer un des `tableaux` que le CORPS de la recette déclare
+      (`tables`), jamais un autre ; à défaut, celui d'`op=run`.
+    - `data_delete_row(datastore?, id | ids, expected_revision?)` : supprimer des
+      lignes des mêmes tableaux, si la recette déclare `data_delete_row` dans
+      `writes` ; jamais en épreuve, chaque ligne comptée dans `max_ecritures`.
 
     Ces deux noms sont des appels ORDINAIRES des outils `data_rows` / `data_write`
     (`meta.executer_cible`, comme tout outil du pont) : leurs gardes (droits sur le
@@ -209,15 +221,16 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
                 return {"ok": False, "code": "write_in_test",
                         "message": "A test writes nothing: `data_write` only runs in "
                                    "`op=run`."}
-            if datastore is None:
-                return {"ok": False, "code": "no_target_table",
-                        "message": "`data_write` writes into the table `op=run` names: "
-                                   "pass `datastore` to the run."}
-            refus = _refus_ecrire(arguments, datastore)
+            refus = _refus_ecrire(arguments)
+            if refus:
+                return refus
+            cible, refus = _tableau_de_l_execution(arguments, datastore, tableaux, outil)
             if refus:
                 return refus
             return await _outil_de_tableau(fastmcp, sub, outil,
-                                           {**arguments, "datastore": datastore})
+                                           {**arguments, "datastore": cible})
+        if outil == SUPPRIMER:
+            return await _supprimer(arguments)
         out = await _chez_un_tiers(outil, arguments)
         # Ce que la recette a TROUVÉ chez un tiers : ce qu'un `data_write(via=…)`
         # pourra nommer (outils de la plateforme exclus, comme partout).
@@ -225,6 +238,42 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
                 and not ds_via._PLATEFORME.search(outil):
             trouveurs.add(outil)
         return out
+
+    async def _supprimer(arguments: dict) -> dict:
+        if SUPPRIMER not in ecritures:
+            return {"ok": False, "code": "write_not_declared",
+                    "message": f"`{SUPPRIMER}` deletes rows and this recipe does not "
+                               f"declare it (`writes`). Nothing was called."}
+        if not ecrire:
+            return {"ok": False, "code": "write_in_test",
+                    "message": f"A test writes nothing: `{SUPPRIMER}` only runs in "
+                               "`op=run`."}
+        inconnus = sorted(set(arguments) - _ARGS_SUPPRIMER)
+        lot = arguments.get("ids")
+        un = arguments.get("id")
+        if inconnus or (lot is None) == (un is None) \
+                or (lot is not None and (not isinstance(lot, list)
+                                         or not 1 <= len(lot) <= MAX_FICHES_PAR_APPEL)):
+            return {"ok": False, "code": "invalid_call",
+                    "message": f"`{SUPPRIMER}` takes datastore?, and `id` (one row) or "
+                               f"`ids` (1 to {MAX_FICHES_PAR_APPEL}), expected_revision?"
+                               + (f" (unknown: {inconnus})" if inconnus else "")}
+        cible, refus = _tableau_de_l_execution(arguments, datastore, tableaux, SUPPRIMER)
+        if refus:
+            return refus
+        fiches = len(lot) if lot is not None else 1
+        reste = max_ecritures - etat["total"]
+        if fiches > reste:
+            etat["stopped"] = etat["stopped"] or "max_writes"
+            return {"ok": False, "code": "budget_exhausted",
+                    "message": f"This run's write budget (max_writes={max_ecritures}) "
+                               f"has {max(reste, 0)} write(s) left; this call deletes "
+                               f"{fiches}. Nothing was called."}
+        # Réservées AVANT le premier `await`, comme les écritures chez un tiers.
+        etat["total"] += fiches
+        etat["writes"][SUPPRIMER] = etat["writes"].get(SUPPRIMER, 0) + fiches
+        return await _outil_de_tableau(fastmcp, sub, SUPPRIMER,
+                                       {**arguments, "datastore": cible})
 
     async def _chez_un_tiers(outil: str, arguments: dict) -> dict:
         from ..tools import meta
@@ -343,7 +392,7 @@ def _refus_lire(arguments: dict) -> Optional[dict]:
     return None
 
 
-def _refus_ecrire(arguments: dict, cible: Any) -> Optional[dict]:
+def _refus_ecrire(arguments: dict) -> Optional[dict]:
     inconnus = sorted(set(arguments) - _ARGS_ECRIRE)
     lignes, cle = arguments.get("rows"), arguments.get("key")
     if inconnus or not isinstance(lignes, list) or not lignes \
@@ -353,10 +402,27 @@ def _refus_ecrire(arguments: dict, cible: Any) -> Optional[dict]:
                 "message": "`data_write` takes rows (a non-empty list of objects) and key "
                            "(the column that identifies a row: a re-run must not duplicate)"
                            + (f" (unknown: {inconnus})" if inconnus else "")}
-    # Le tableau est celui de l'exécution, posé par le pont : le code peut le taire ou
-    # le répéter tel qu'`op=run` l'a reçu, jamais en nommer un autre.
-    if "datastore" in arguments and str(arguments["datastore"]) != str(cible):
-        return {"ok": False, "code": "write_outside_target",
-                "message": "`data_write` only writes into the table `op=run` names: "
-                           "leave `datastore` out."}
     return None
+
+
+def _tableau_de_l_execution(arguments: dict, cible: Any, tableaux: frozenset,
+                            outil: str) -> tuple[Optional[str], Optional[dict]]:
+    """Le tableau où `outil` écrit : celui que le code nomme (`datastore`) s'il est
+    celui d'`op=run` ou l'un des `tableaux` que le corps de la recette déclare
+    (`tables`) ; à défaut, celui d'`op=run`. `(tableau, None)` ou `(None, refus)`.
+    Le pont ne juge que la LISTE : les droits sur le tableau restent ceux de l'outil."""
+    permis = set(tableaux) | ({str(cible)} if cible is not None else set())
+    nomme = arguments.get("datastore")
+    if nomme is None:
+        if cible is None:
+            return None, {"ok": False, "code": "no_target_table",
+                          "message": f"`{outil}` writes into the table `op=run` names, "
+                                     "or one the recipe declares in `tables`: pass "
+                                     "`datastore` to the run, or name a declared table."}
+        return str(cible), None
+    if str(nomme) not in permis:
+        return None, {"ok": False, "code": "write_outside_target",
+                      "message": f"`{outil}` only writes into the table `op=run` names "
+                                 f"and those the recipe declares in `tables` "
+                                 f"({sorted(permis)})."}
+    return str(nomme), None

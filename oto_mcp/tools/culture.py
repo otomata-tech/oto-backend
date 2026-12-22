@@ -3,17 +3,34 @@
 Currently exposes the LES dataset (Licences entrepreneurs spectacles vivants).
 Adds composed AND filters and group_by aggregation on top of what the
 official `mcp.data.gouv.fr` MCP can do.
+
+The client downloads the ministry's daily file (~30 MB) on the first call and keeps it
+24 h in a temporary SQLite base, one per process, that SQLite puts in the system
+temporary directory. A failed download raises: no stale data is served.
 """
 
-from typing import Optional
+from contextlib import contextmanager
+from typing import Iterator, Optional
 
 from fastmcp import FastMCP
+from mcp.types import ErrorData, INVALID_PARAMS
+
+from ..mcp_errors import McpError
 
 
 def register(mcp: FastMCP) -> None:
-    from oto.tools.culture import SpectacleClient
+    from france_opendata.culture_spectacle import SpectacleClient
+    from france_opendata.erreurs import ParametreInvalide
 
     client = SpectacleClient()
+
+    @contextmanager
+    def _refus_de_saisie() -> Iterator[None]:
+        """A parameter the library refuses is an input error, in its own words."""
+        try:
+            yield
+        except ParametreInvalide as e:
+            raise McpError(ErrorData(code=INVALID_PARAMS, message=str(e))) from e
 
     @mcp.tool()
     def culture_spectacle_search(
@@ -49,12 +66,13 @@ def register(mcp: FastMCP) -> None:
             limit: 1-100 per page.
             offset: pagination offset.
         """
-        return client.search(
-            status=status, categorie=categorie, naf=naf, region=region,
-            departement=departement, code_postal=code_postal, siren=siren,
-            type_declarant_like=type_declarant_like, deposited_since=deposited_since,
-            limit=limit, offset=offset,
-        )
+        with _refus_de_saisie():
+            return client.search(
+                status=status, categorie=categorie, naf=naf, region=region,
+                departement=departement, code_postal=code_postal, siren=siren,
+                type_declarant_like=type_declarant_like, deposited_since=deposited_since,
+                limit=limit, offset=offset,
+            )
 
     @mcp.tool()
     def culture_spectacle_get(siren: str) -> dict:
@@ -92,37 +110,41 @@ def register(mcp: FastMCP) -> None:
                 (same semantics as culture_spectacle_search).
             limit: Number of buckets to return.
         """
-        return client.stats(
-            group_by,
-            where_filters={
-                "status": status, "categorie": categorie, "naf": naf,
-                "region": region, "departement": departement,
-            },
-            limit=limit,
-        )
+        with _refus_de_saisie():
+            return client.stats(
+                group_by,
+                where_filters={
+                    "status": status, "categorie": categorie, "naf": naf,
+                    "region": region, "departement": departement,
+                },
+                limit=limit,
+            )
 
     @mcp.tool()
     def culture_spectacle_export_url(
         fmt: str = "csv",
         status: Optional[str] = "Valide",
         categorie: Optional[str] = None,
-        naf: Optional[str] = None,
         region: Optional[str] = None,
         departement: Optional[str] = None,
     ) -> dict:
         """Build a direct export URL for a filtered subset of LES.
 
-        The caller (or another tool) fetches the URL — the full valid set is
-        ~6 MB CSV, regional subsets are smaller.
+        The caller (or another tool) fetches the URL. An export holds at most
+        50,000 rows: the ~63k valid licences exceed it, so narrow with categorie,
+        region or departement, else the call is refused. The whole file (CSV,
+        every status, ~30 MB, refreshed daily) is at
+        https://www.data.gouv.fr/api/1/datasets/r/fb6c3b2e-da8c-4e69-a719-6a96329e4cb2
+        No NAF filter here: page through culture_spectacle_search instead.
 
         Args:
-            fmt: csv|json|parquet|xlsx.
-            status, categorie, naf, region, departement: scope filters.
+            fmt: csv|json.
+            status, categorie, region, departement: scope filters (same
+                semantics as culture_spectacle_search).
         """
-        return {
-            "url": client.export_url(
-                fmt=fmt, status=status, categorie=categorie, naf=naf,
+        with _refus_de_saisie():
+            url = client.export_url(
+                fmt=fmt, status=status, categorie=categorie,
                 region=region, departement=departement,
-            ),
-            "format": fmt,
-        }
+            )
+        return {"url": url, "format": fmt}

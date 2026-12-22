@@ -181,7 +181,7 @@ crunchbase_get_funding_rounds	-	ebdab50e8936552b
 crunchbase_get_person	-	bed51b21651e2990
 crunchbase_search_companies	-	48e69cb4f1574487
 crunchbase_search_people	-	48e69cb4f1574487
-culture_spectacle_export_url	-	4ba8a0a8e107d7f8
+culture_spectacle_export_url	-	2f1c854f0040e99b
 culture_spectacle_get	-	3cd1075fae55b9fe
 culture_spectacle_search	-	4ce6460f6b5c39d9
 culture_spectacle_stats	-	2fd6662175afe112

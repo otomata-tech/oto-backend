@@ -653,14 +653,14 @@ server = [
 
 [[package]]
 name = "france-opendata"
-version = "0.54.0"
+version = "0.55.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/92/3d/b9b72bc5f60ab56f6193c5b4b0f8d0cb7582e8ca7079af1ab440cb69c556/france_opendata-0.54.0.tar.gz", hash = "sha256:3260a1c3a14d5a1d50d83aa387b6f07bd7075be4c03bd6459af336508df744bc", size = 1218493, upload-time = "2026-11-20T23:04:31.028Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f3/af/6064047465763409a21e0b484845b272629c4f388cc7f510df8300db7e53/france_opendata-0.55.0.tar.gz", hash = "sha256:619301d248ba32a3f9e37b19bd6a1273cee43897576fddf08a8114cdaf70037e", size = 1222420, upload-time = "2026-12-22T09:56:37.243Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/af/3d/9246b9ef1d022561b44b243afce3b99c597e650c9b05823f773f7bc4fc1a/france_opendata-0.54.0-py3-none-any.whl", hash = "sha256:1a403f88127e795fc2d878b0a103387fbd51383070689c4aaf0eb2cdb40a7b30", size = 1197735, upload-time = "2026-11-20T23:04:04.541Z" },
+    { url = "https://files.pythonhosted.org/packages/52/d8/86f8663f077d6363b962a8b8777edac76c4142d76042214168b8a64edb9f/france_opendata-0.55.0-py3-none-any.whl", hash = "sha256:161ba2b65f1de2002b6a0bb2130236ccc4e64315f76055a54b3d348cd4552d10", size = 1200330, upload-time = "2026-12-22T09:56:35.474Z" },
 ]
 
 [[package]]
@@ -1336,6 +1336,7 @@ dependencies = [
     { name = "croniter" },
     { name = "cryptography" },
     { name = "fastmcp", extra = ["apps"] },
+    { name = "france-opendata" },
     { name = "google-api-python-client" },
     { name = "google-auth" },
     { name = "google-auth-oauthlib" },
@@ -1382,6 +1383,7 @@ requires-dist = [
     { name = "croniter", specifier = ">=2.0" },
     { name = "cryptography", specifier = ">=42" },
     { name = "fastmcp", extras = ["apps"], specifier = ">=4.2.6,<4.3" },
+    { name = "france-opendata", specifier = ">=0.55.0" },
     { name = "google-api-python-client", specifier = ">=2.0" },
     { name = "google-auth", specifier = ">=2.0" },
     { name = "google-auth-oauthlib", specifier = ">=1.0" },

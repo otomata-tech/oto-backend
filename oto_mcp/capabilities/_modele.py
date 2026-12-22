@@ -118,12 +118,14 @@ CODE_MODELE_ETEINT = "model_disabled"
 #: au lancement et à la réservation. Aucun repli sur un autre modèle : le run s'arrête.
 RAISON_MODELE_ETEINT = (
     "un admin de l'organisation a éteint ce modèle pour ses agents "
-    "(`oto_org_settings domain=models`). Choisis un autre modèle, ou demande à un admin "
+    "(`oto_org_settings domain=models`), seul ou avec tous les modèles Claude payés à "
+    "l'usage. Choisis un autre modèle, ou demande à un admin "
     "de le rallumer.")
 
 
 def modele_eteint(org_id: Optional[int], model: Optional[str]) -> bool:
-    """L'org a-t-elle éteint ce modèle (`orgs.disabled_models`) ? Une org inconnue ou
+    """L'org a-t-elle éteint ce modèle, seul (`orgs.disabled_models`) ou avec tout Claude
+    payé à l'usage (`orgs.claude_plans_only`) ? Une org inconnue ou
     aucun modèle n'éteignent rien."""
     return db.modeles_eteints.est_eteint(org_id, model)
 
@@ -267,10 +269,11 @@ def etat_servi(etat: dict, org_id: Optional[int] = None, sub: Optional[str] = No
                 if (m.get("hosting") or {}).get("region") == "cn":
                     m["allowed"], m["default"] = False, False
                     ecartes = True
-    # Les modèles ÉTEINTS un par un par un admin (`orgs.disabled_models`). Lus seulement
+    # Les modèles ÉTEINTS par un admin : un par un (`orgs.disabled_models`), ou tout
+    # Claude payé à l'usage d'un coup (`orgs.claude_plans_only`). Lus seulement
     # quand une famille est servie : sans elle, rien n'est proposé, rien à éteindre.
     if org_id is not None and familles:
-        eteints = set(db.modeles_eteints.eteints(int(org_id)) or ())
+        eteints = db.modeles_eteints.ids_eteints(int(org_id))
         for m in modeles:
             if m["id"] in eteints:
                 m["allowed"], m["disabled"], m["default"] = False, True, False

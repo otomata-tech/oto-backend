@@ -133,6 +133,8 @@ class OrgSettingsInput(BaseModel):
     # apps_act_as (set) : les apps de l'org peuvent-elles prêter l'accès d'une personne.
     model: Optional[str] = None
     enabled: Optional[bool] = None
+    # models (set, seul) : Claude sur les comptes des membres seulement.
+    claude_plans_only: Optional[bool] = None
 
 
 def _temps_gagne(ctx: ResolvedCtx, inp: OrgSettingsInput) -> dict:
@@ -240,11 +242,16 @@ def _regions_de_modeles(ctx: ResolvedCtx, inp: OrgSettingsInput) -> dict:
 
 def _modeles_eteints(ctx: ResolvedCtx, inp: OrgSettingsInput) -> dict:
     """Les modèles qu'un admin a éteints pour les agents de l'org (`orgs/models.py`) :
-    `disabled`. Même handler que `/api/orgs/{id}/models` — pas une copie."""
+    `disabled`, et `claude_plans_only` (posé seul, sans `model`). Même handler que `/api/orgs/{id}/models` — pas une copie."""
     from .orgs import models as orgs_models
     if inp.op not in ("get", "set"):
         raise AuthzDenied(400, "unsupported_op", "preview n'existe que pour field_filters.")
     if inp.op == "set":
+        if inp.claude_plans_only is not None:
+            if inp.model is not None or inp.enabled is not None:
+                raise AuthzDenied(400, "one_setting_at_a_time",
+                                  "`claude_plans_only` se pose seul, sans `model` ni `enabled`.")
+            return orgs_models.reserver_aux_comptes(inp.org_id, inp.claude_plans_only, ctx.sub)
         model = _need(inp.model, "missing_model", "`model` requis pour set.")
         if inp.enabled is None:
             raise AuthzDenied(400, "missing_enabled", "`enabled` (true|false) requis pour set.")
@@ -524,7 +531,9 @@ CAPABILITIES += [
             "= `count` + `ids` of the org's agents on that model, paused ones included; "
             "the default model cannot be turned off (`model_is_default`), except that an "
             "org running on its pool of lent subscriptions defaults to one of them, so all "
-            "its API models can be turned off) | apps_act_as "
+            "its API models can be turned off; set with `claude_plans_only` true|false "
+            "alone = Claude on members' accounts only, every pay-per-use Claude model off, "
+            "future ones included) | apps_act_as "
             "(may the org's apps lend a named person's access to the people they are "
             "shared with — `oto_apps op=act_as`: set takes `enabled` true|false; get "
             "returns `enabled` (what applies), `chosen` (null = no choice, the instance "

@@ -177,6 +177,8 @@ GET,HEAD /api/orgs/{id}/models -> _handler
 OPTIONS /api/orgs/{id}/models -> options_handler
 PUT /api/orgs/{id}/models -> _handler
 OPTIONS /api/orgs/{id}/models -> options_handler
+PUT /api/orgs/{id}/models/claude-plans-only -> _handler
+OPTIONS /api/orgs/{id}/models/claude-plans-only -> options_handler
 GET,HEAD /api/orgs/{id}/scheduled-emails -> _handler
 OPTIONS /api/orgs/{id}/scheduled-emails -> options_handler
 DELETE /api/orgs/{id}/scheduled-emails/{eid} -> _handler

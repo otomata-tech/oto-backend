@@ -40,7 +40,7 @@ def org(monkeypatch):
     et chemin ouvert se règlent par banc."""
     reglage = {"mode": org_subscription_pool.POOL, "taille": 1, "ouvert": True}
     monkeypatch.setattr(_modele._cle_exigee, "manquantes", lambda *a, **k: [])
-    monkeypatch.setattr(_modele.db.modeles_eteints, "eteints", lambda org_id: ())
+    monkeypatch.setattr(_modele.db.modeles_eteints, "ids_eteints", lambda org_id: set())
     monkeypatch.setattr(_modele.org_subscription_pool, "mode_regle",
                         lambda org_id, famille: reglage["mode"])
     monkeypatch.setattr(_modele.org_subscription_pool, "taille_du_pool_a_la_pose",

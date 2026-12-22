@@ -1644,6 +1644,10 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
     # pose la révision `20261115_2100_disabled_models` : ordre indifférent.
     if _colonne_absente(conn, "orgs", modeles_eteints.COLONNE):
         conn.execute(modeles_eteints.DDL_COLONNE)
+    # Claude sur les comptes des membres seulement (même module) — la même que pose la
+    # révision `20261222_2200_claude_plans_only` : ordre indifférent.
+    if _colonne_absente(conn, "orgs", modeles_eteints.COLONNE_COMPTES_SEULS):
+        conn.execute(modeles_eteints.DDL_COMPTES_SEULS)
     # SUSPENSION d'une org (`org_suspension`) : l'org ne peut plus agir — outils,
     # capacités, travaux de fond — et rien de ce qui lui appartient n'est touché.
     # Même forme que `users.suspended_*`. NULL = active.

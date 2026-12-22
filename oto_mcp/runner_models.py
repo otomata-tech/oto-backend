@@ -167,6 +167,16 @@ FAMILLES_PERSONNELLES = frozenset(f for f in FAMILLES if f.endswith("_subscripti
 #: retouche confronte au modèle STOCKÉ, sans relire le déclencheur (`update_trigger`).
 MODELES_PERSONNELS = tuple(m.id for m in MODELES if m.family in FAMILLES_PERSONNELLES)
 
+#: La famille des modèles Claude payés à l'usage (clé de l'org ou de la plateforme) : ce que
+#: ferme une org qui réserve Claude aux comptes de ses membres (`orgs.claude_plans_only`).
+FAMILLE_CLAUDE_PAYANT = "anthropic"
+
+
+def claude_payants() -> tuple[str, ...]:
+    """Les ids Claude payés à l'usage, lus au catalogue À L'APPEL : un modèle ajouté plus
+    tard en est sans qu'aucune org ait à le dire."""
+    return tuple(m.id for m in MODELES if m.family == FAMILLE_CLAUDE_PAYANT)
+
 #: Le nom de chaque famille d'ABONNEMENT personnel tel que son titulaire le lit
 #: (Connecteurs, courriels), par langue. Une famille personnelle sans nom ici fait
 #: rougir `tests/test_alerte_agents_bloques.py` : jamais un nom deviné à l'envoi.

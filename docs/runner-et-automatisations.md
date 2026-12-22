@@ -1274,6 +1274,17 @@ sans modèle ne prend aucun défaut : il est refusé (`refused_no_model` à l'ho
 `_SANS_MODELE` à la réservation). La liste nomme des ids : un modèle AJOUTÉ au catalogue
 naît allumé, y compris dans une org qui avait tout éteint.
 
+**Claude sur les comptes des membres seulement** (`orgs.claude_plans_only`, FALSE par défaut ;
+22/12/2026 ; `PUT /api/orgs/{id}/models/claude-plans-only` avec `{enabled}`, ou
+`oto_org_settings domain=models` avec `claude_plans_only` seul, admin de l'org). Allumé, tout
+Claude payé à l'usage (famille `anthropic`) est éteint, **les modèles ajoutés plus tard
+compris**, avec les effets ci-dessus. `disabled_models` n'est pas touché : l'éteindre rend à
+chaque modèle sa position. Refusé (`model_is_default`, 409) tant que le défaut proposé à
+l'admin est un Claude payant. Tout garde lit `db.modeles_eteints.est_eteint` ou `ids_eteints`
+(l'état final), jamais `eteints` (le réglage un par un). Un repli vers le même palier attend,
+un repli vers un modèle d'un autre fabricant passe ; `OTO_REPLI_CLE_PLATEFORME_PERMIS` éteint,
+le travail replié est arrêté à la remise, comme pour un modèle éteint seul.
+
 ### Un agent tourne sur la clé de SON org — ou ne tourne pas (12/09/2026)
 
 La remise de clé (#874, ci-dessus) avait un envers que rien ne gardait : **une org

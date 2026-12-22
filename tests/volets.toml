@@ -592,6 +592,7 @@ tests = [
   "tests/**/test_regions_de_modeles*.py",
   "tests/api/test_regions_de_modeles_rest.py",
   "tests/**/test_modeles_eteints*.py",
+  "tests/**/test_migration_20261222_claude_plans_only.py",
   "tests/api/test_modeles_eteints_rest.py",
   "tests/**/test_modeles_ouverts_openrouter.py",
 ]

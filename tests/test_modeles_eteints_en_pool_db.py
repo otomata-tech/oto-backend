@@ -224,3 +224,113 @@ def test_un_travail_sans_modele_ne_prend_aucun_defaut(org, monkeypatch):
     job = {"id": 2, "org_id": org, "sub": ADMIN, "payload": {}}
     assert runner_jobs._avec_cle(job, "anthropic", "w", worker=True) == (
         runner_jobs._SANS_MODELE)
+
+
+# ── 4. Claude sur les comptes des membres seulement (`claude_plans_only`) ─────
+
+def _reserver_aux_comptes(org_id, actif):
+    from oto_mcp.capabilities import org_console as oc
+    from oto_mcp.capabilities._types import ResolvedCtx
+    return oc._org_settings(
+        ResolvedCtx(sub=ADMIN, org_id=org_id, role="org_admin"),
+        oc.OrgSettingsInput(op="set", domain="models", org_id=org_id,
+                            claude_plans_only=actif))
+
+
+def test_un_seul_interrupteur_ferme_tout_claude_payant(org, servies):
+    """Même effet que les éteindre un par un ; le reste du catalogue n'y perd rien."""
+    from oto_mcp.capabilities import _modele
+    servies.append("openrouter")
+    rendu = _reserver_aux_comptes(org, True)
+    assert rendu == {"org_id": org, "disabled": [], "claude_plans_only": True,
+                     "agents_on_paid_claude": {"count": 0, "ids": []}}
+    defaut, modeles = _propose(org)
+    assert runner_models.famille(defaut) == _F
+    assert all(modeles[m]["allowed"] is False and modeles[m]["disabled"] for m in CLAUDE)
+    assert not any("disabled" in modeles[m] for m in OUVERTS)
+    for model in CLAUDE:
+        with pytest.raises(AuthzDenied) as e:
+            _modele.exige_modele_permis(org, model)
+        assert e.value.code == "model_disabled"
+    _modele.exige_modele_permis(org, defaut)
+    _modele.exige_modele_permis(org, OUVERTS[0])
+
+
+def test_un_modele_claude_ajoute_plus_tard_est_ferme_aussi(org, monkeypatch):
+    """⚠️ Ce que la liste d'ids ne sait pas faire."""
+    from oto_mcp.capabilities import _modele
+    _reserver_aux_comptes(org, True)
+    modele = next(m for m in runner_models.MODELES if m.id == CLAUDE[0])
+    neuf = modele._replace(id="claude-sonnet-99")
+    monkeypatch.setattr(runner_models, "MODELES", (*runner_models.MODELES, neuf))
+    assert _modele.modele_eteint(org, "claude-sonnet-99")
+
+
+def test_rouvrir_rend_a_chaque_modele_sa_position(org):
+    _console(org, CLAUDE[1], False)
+    assert _reserver_aux_comptes(org, True)["disabled"] == [CLAUDE[1]]
+    # Rallumer UN modèle pendant ce temps se retient, sans le rouvrir.
+    assert _console(org, CLAUDE[1], True)["disabled"] == []
+    assert _propose(org)[1][CLAUDE[1]]["allowed"] is False
+    _console(org, CLAUDE[1], False)
+    rendu = _reserver_aux_comptes(org, False)
+    assert (rendu["disabled"], rendu["claude_plans_only"]) == ([CLAUDE[1]], False)
+    _, modeles = _propose(org)
+    assert modeles[CLAUDE[0]].get("allowed", True) and not modeles[CLAUDE[1]]["allowed"]
+
+
+def test_les_agents_sur_claude_payant_sont_rendus_en_pause_compris(org):
+    from oto_mcp.db._conn import _connect
+    ids = []
+    with _connect() as c:
+        for model, actif in ((CLAUDE[0], True), (CLAUDE[1], False), ("sub:sonnet", True)):
+            ids.append(c.execute(
+                "INSERT INTO runner_triggers (org_id, sub, procedure, tools, model, enabled)"
+                " VALUES (%s, %s, 'veille', '[]'::jsonb, %s, %s) RETURNING id",
+                (org, ADMIN, model, actif)).fetchone()["id"])
+    assert _reserver_aux_comptes(org, True)["agents_on_paid_claude"] == {
+        "count": 2, "ids": sorted(ids[:2])}
+
+
+@pytest.mark.parametrize("avant", [_quitter_le_pool, _vider, _deconnecter_le_preteur])
+def test_sans_compte_prete_claude_ne_se_reserve_pas(org, avant):
+    from oto_mcp import db
+    avant(org)
+    with pytest.raises(AuthzDenied) as e:
+        _reserver_aux_comptes(org, True)
+    assert (e.value.status, e.value.code) == (409, "model_is_default")
+    assert db.modeles_eteints.lire(org)["claude_plans_only"] is False
+
+
+@pytest.mark.parametrize("apres", [_vider, _quitter_le_pool])
+def test_le_pool_perdu_ne_rouvre_pas_claude_payant(org, apres):
+    _reserver_aux_comptes(org, True)
+    apres(org)
+    assert _propose(org)[0] is None
+    assert _reserver_aux_comptes(org, True)["claude_plans_only"], "le redire reste permis"
+    assert _reserver_aux_comptes(org, False)["claude_plans_only"] is False
+    assert _propose(org)[0] == CLAUDE[0]
+
+
+def test_un_travail_sur_claude_payant_est_arrete_a_la_remise(org, monkeypatch):
+    """Le cas de l'interrupteur d'instance éteint : le repli a pris le travail, la remise
+    l'arrête, avant toute clé."""
+    from oto_mcp.capabilities import _modele, runner_jobs
+    _reserver_aux_comptes(org, True)
+    monkeypatch.setattr(runner_jobs, "_refuser_sans_cle", lambda job, qui, raison: raison)
+    monkeypatch.setattr(runner_jobs, "_cle_de_modele",
+                        lambda *a, **k: pytest.fail("aucune clé ne doit être cherchée"))
+    job = {"id": 3, "org_id": org, "sub": ADMIN, "payload": runner_models.charge(CLAUDE[0])}
+    assert runner_jobs._avec_cle(job, "anthropic", "w", worker=True) == (
+        _modele.RAISON_MODELE_ETEINT)
+
+
+def test_un_reglage_a_la_fois(org):
+    from oto_mcp.capabilities import org_console as oc
+    from oto_mcp.capabilities._types import ResolvedCtx
+    with pytest.raises(AuthzDenied) as e:
+        oc._org_settings(ResolvedCtx(sub=ADMIN, org_id=org, role="org_admin"),
+                         oc.OrgSettingsInput(op="set", domain="models", org_id=org,
+                                             model=CLAUDE[0], enabled=False,
+                                             claude_plans_only=True))
+    assert e.value.code == "one_setting_at_a_time"

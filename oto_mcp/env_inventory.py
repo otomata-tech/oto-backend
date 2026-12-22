@@ -986,7 +986,14 @@ _REGLAGES: tuple[Variable, ...] = (
              "Absente : régime d'avant la bascule, le démarrage joue le schéma sous "
              "`DATABASE_URL`. Posée (nom du rôle) : le démarrage ne joue plus aucun DDL, "
              "l'étape des migrations de la livraison le joue sous le propriétaire.",
-             ("oto_mcp/role_applicatif.py:36",)),
+             ("oto_mcp/role_applicatif.py:46",)),
+    Variable("OTO_MCP_ROLE_APPLICATIF_EXIGE", Classe.REGLAGE, "",
+             "L'instance se déclare basculée sous le rôle applicatif (docs/role-applicatif.md). "
+             "`1`, `true`, `yes`, `on` l'allument : sans `OTO_MCP_APP_ROLE`, ou sous une "
+             "connexion qui n'est pas celle du rôle, le démarrage refuse et la sonde "
+             "`maintenance role-applicatif` échoue. Absente, vide ou un non : comportement "
+             "d'avant, pour les instances non basculées. Toute autre valeur lève au démarrage.",
+             ("oto_mcp/role_applicatif.py:53",)),
     Variable("OTO_MCP_MIGRATION_DATABASE_URL", Classe.REGLAGE, "",
              "L'URL du PROPRIÉTAIRE de la base, lue par la seule étape des migrations "
              "(`oto-mcp base preparer`, `oto-mcp migrer`) quand `OTO_MCP_APP_ROLE` est "
@@ -994,7 +1001,7 @@ _REGLAGES: tuple[Variable, ...] = (
              "l'environnement du service, qui refuse de démarrer s'il l'y trouve. Secret "
              "hors serveur (`env_secrets.HORS_SERVEUR`) : jamais tirée du Secret Manager, le "
              "lanceur ne la laisse passer qu'à une commande, jamais au serveur.",
-             ("oto_mcp/role_applicatif.py:43", "oto_mcp/role_applicatif.py:61")),
+             ("oto_mcp/role_applicatif.py:70", "oto_mcp/role_applicatif.py:90")),
     Variable("OTO_MCP_INIT_DB_ATTEMPTS", Classe.REGLAGE, "3",
              "Tentatives de `init_db()` au boot avant abandon.",
              ("oto_mcp/db/_init.py:53",)),

@@ -17,6 +17,7 @@ psycopg = pytest.importorskip("psycopg")
 from psycopg.rows import dict_row  # noqa: E402
 
 ROLE_ENV, URL_ENV = role_applicatif.REGIME, role_applicatif.URL_DES_MIGRATIONS
+EXIGE_ENV = role_applicatif.EXIGE
 MOT_DE_PASSE = "role-applicatif-de-test"
 
 
@@ -70,7 +71,8 @@ def test_le_role_fait_du_dml_et_rien_d_autre(base):
         conn.execute("SELECT system_identifier FROM pg_control_system()").fetchone()
     for ordre in ("CREATE TABLE intrus (i int)", "TRUNCATE orgs",
                   "ALTER TABLE orgs ADD COLUMN intrus int",
-                  "CREATE INDEX intrus ON orgs (id)", "SELECT * FROM alembic_version"):
+                  "CREATE INDEX intrus ON orgs (id)", "SELECT * FROM alembic_version",
+                  "CREATE TEMPORARY TABLE intrus (i int)"):
         with _sous_le_role(base) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(ordre)
 
@@ -106,11 +108,19 @@ def test_le_demarrage_refuse_le_proprietaire(base, monkeypatch):
             "SELECT current_user AS u").fetchone()["u"])
 
 
-def _sous_le_service(base, monkeypatch, fn):
-    """Joue `fn` avec la connexion du service (le pool) sous le rôle applicatif."""
+def _sous_le_service(base, monkeypatch, fn, *, dsn=None, role=True, exige=False):
+    """Joue `fn` avec la connexion du service (le pool) : sous le rôle applicatif par
+    défaut, sous `dsn` sinon ; rôle déclaré ou non ; instance déclarée basculée ou non."""
     from oto_mcp.db import _conn
-    monkeypatch.setenv(ROLE_ENV, base[2])
-    monkeypatch.setenv("DATABASE_URL", base[1])
+    if role:
+        monkeypatch.setenv(ROLE_ENV, base[2])
+    else:
+        monkeypatch.delenv(ROLE_ENV, raising=False)
+    if exige:
+        monkeypatch.setenv(EXIGE_ENV, "1")
+    else:
+        monkeypatch.delenv(EXIGE_ENV, raising=False)
+    monkeypatch.setenv("DATABASE_URL", dsn or base[1])
     monkeypatch.delenv(URL_ENV, raising=False)
     monkeypatch.setattr(_conn, "_pool", None)
     try:
@@ -187,6 +197,16 @@ def test_un_droit_hors_dml_refuse_le_demarrage(base, monkeypatch, geste, motif):
      "ALTER FUNCTION f_{suffixe}() OWNER TO {role}", "propriétaire d'objets"),
     ("CREATE TYPE t_{suffixe} AS (i int); ALTER TYPE t_{suffixe} OWNER TO {role}",
      "propriétaire d'objets"),
+    ("GRANT SELECT ON alembic_version TO PUBLIC",
+     r"droits à PUBLIC dans le schéma alembic_version:SELECT"),
+    ("GRANT INSERT (name) ON tenants TO PUBLIC",
+     r"droits à PUBLIC dans le schéma tenants.name:INSERT"),
+    ("CREATE SCHEMA annexe_{suffixe}; CREATE TABLE annexe_{suffixe}.t (i int); "
+     "GRANT SELECT ON annexe_{suffixe}.t TO {role}", r"droits hors du schéma annexe_\w+\.t:SELECT"),
+    ("CREATE SCHEMA annexe_{suffixe}; GRANT USAGE ON SCHEMA annexe_{suffixe} TO {role}",
+     r"droits hors du schéma annexe_\w+:USAGE"),
+    ("CREATE FUNCTION f_{suffixe}() RETURNS int LANGUAGE sql SECURITY DEFINER "
+     "AS 'SELECT 1'", r"fonctions SECURITY DEFINER f_\w+\(\)"),
 ])
 def test_un_role_trop_puissant_est_refuse_par_le_demarrage_et_la_livraison(
         base, pg_dsn, monkeypatch, geste, motif):
@@ -210,12 +230,54 @@ def test_un_role_trop_puissant_est_refuse_par_le_demarrage_et_la_livraison(
                 psycopg.connect(base[0], autocommit=True) as proprio:
             proprio.execute(f"DROP FUNCTION IF EXISTS f_{suffixe}()")
             proprio.execute(f"DROP TYPE IF EXISTS t_{suffixe}")
-            proprio.execute(f"DROP SCHEMA IF EXISTS annexe_{suffixe}")
+            proprio.execute(f"DROP SCHEMA IF EXISTS annexe_{suffixe} CASCADE")
+            proprio.execute("REVOKE SELECT ON alembic_version FROM PUBLIC")
+            proprio.execute("REVOKE INSERT (name) ON tenants FROM PUBLIC")
             proprio.execute(f"REVOKE CREATE ON SCHEMA public FROM {role}")
             proprio.execute(f"REVOKE CREATE ON DATABASE {nom_base} FROM {role}")
             root.execute(f"ALTER ROLE {role} NOCREATEDB")
             root.execute(f"DROP ROLE IF EXISTS groupe_{suffixe}")
         assert _livrer(base, monkeypatch) == 0
+
+
+def _temporary(conn, role):
+    return conn.execute("SELECT has_database_privilege(%s, current_database(), 'TEMPORARY') "
+                        "AS t", (role,)).fetchone()["t"]
+
+
+def test_la_livraison_retire_temporary_au_role_et_a_public(base, pg_dsn, monkeypatch):
+    role = base[2]
+    nom_base = base[0].rsplit("/", 1)[1].split("?")[0]
+    with _proprio(base) as conn:
+        assert _temporary(conn, role) is False
+        assert _temporary(conn, "public") is False
+    with psycopg.connect(base[0], autocommit=True) as proprio:
+        proprio.execute(f"GRANT TEMPORARY ON DATABASE {nom_base} TO PUBLIC")
+    with pytest.raises(role_applicatif.RegimeIncoherent, match="TEMPORARY sur la base"):
+        _sous_le_service(base, monkeypatch, role_applicatif.controler_le_demarrage)
+    assert _livrer(base, monkeypatch) == 0
+    with _proprio(base) as conn:
+        assert _temporary(conn, role) is False
+
+
+def test_la_sonde_refuse_le_proprietaire_dans_tous_les_cas(base, monkeypatch):
+    """Rôle non déclaré (régime d'avant) : la sonde refuse encore une connexion sous le
+    propriétaire du schéma, et passe sous un autre rôle."""
+    with pytest.raises(role_applicatif.RegimeIncoherent, match="propriétaire du schéma"):
+        _sous_le_service(base, monkeypatch, role_applicatif.sonde, dsn=base[0], role=False)
+    assert _sous_le_service(base, monkeypatch, role_applicatif.sonde,
+                            role=False) == {"regime": "avant la bascule"}
+
+
+def test_l_instance_declaree_basculee_exige_la_connexion_du_role(base, monkeypatch):
+    for fn in (role_applicatif.controler_le_demarrage, role_applicatif.sonde):
+        with pytest.raises(role_applicatif.RegimeIncoherent):
+            _sous_le_service(base, monkeypatch, fn, dsn=base[0], exige=True)
+        with pytest.raises(role_applicatif.RegimeIncoherent, match=ROLE_ENV):
+            _sous_le_service(base, monkeypatch, fn, role=False, exige=True)
+    _sous_le_service(base, monkeypatch, role_applicatif.controler_le_demarrage, exige=True)
+    assert _sous_le_service(base, monkeypatch, role_applicatif.sonde,
+                            exige=True)["role"] == base[2]
 
 
 def test_la_session_doit_etre_ouverte_sous_le_role(base, monkeypatch):

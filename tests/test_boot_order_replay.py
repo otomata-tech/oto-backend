@@ -427,7 +427,12 @@ def test_les_travaux_de_maintenance_sont_tous_nommes_et_a_blanc(base_bootee):
     for nom in ("retention", "blocks", "key-indexes"):
         out = maintenance._TRAVAUX[nom](dry_run=True)
         assert isinstance(out, dict) and out, f"{nom} à blanc ne rend rien"
-    assert maintenance.run(list(maintenance._ALL), dry_run=True, strict=True) == 0
+    # La sonde du rôle applicatif refuse une connexion sous le propriétaire du schéma, quel
+    # que soit le régime (docs/role-applicatif.md) : cette base est jointe sous lui, la
+    # sonde y échoue donc, et c'est ce qu'on vérifie à part.
+    autres = [nom for nom in maintenance._ALL if nom != "role-applicatif"]
+    assert maintenance.run(autres, dry_run=True, strict=True) == 0
+    assert maintenance.run(["role-applicatif"], dry_run=True, strict=True) == 1
 
 
 def test_la_preparation_de_la_base_ne_tourne_qu_une_fois(monkeypatch):

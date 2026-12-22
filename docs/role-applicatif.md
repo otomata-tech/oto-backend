@@ -53,6 +53,12 @@ cible (`docs/instance-cible.md`). Le tout sous `DATABASE_URL`, celle du proprié
 | `oto-mcp migrer upgrade/downgrade/stamp` | — | rejoue la table des droits juste après (`role_applicatif.rejouer_les_droits`) |
 | `OTO_MCP_MIGRATION_DATABASE_URL` dans l'environnement du service | refus de démarrer | refus de démarrer |
 
+**Une instance basculée le déclare** : `OTO_MCP_ROLE_APPLICATIF_EXIGE=1` (interrupteur
+oui/non, `interrupteurs.oui_non` ; une autre valeur refuse le démarrage). Posée, le régime y
+est obligatoire : sans `OTO_MCP_APP_ROLE`, ou sous une connexion qui n'est pas celle du rôle,
+le démarrage refuse et la sonde échoue. Absente, rien ne change : une instance non basculée
+tourne comme avant.
+
 `role_applicatif.prendre_l_url_des_migrations` est le seul lieu qui lit l'URL du
 propriétaire. Il la substitue à `DATABASE_URL` pour tout le processus de l'étape des
 migrations : le pool, Alembic (`db/migrations/env.py`) et les sous-processus lancés par la
@@ -96,7 +102,10 @@ Rôle déclaré, `oto-mcp base preparer` rejoue la table DANS la transaction du 
 (`init_db(apres=…)` → `role_applicatif.appliquer`) : contrôle que le rôle désigné est un
 rôle applicatif (ni `public`, ni `pg_*`, ni le rôle des migrations, ni superutilisateur,
 ni membre de ce rôle), puis `REVOKE ALL` sur toutes les tables et séquences du schéma —
-ce qui emporte aussi les droits par colonne —, puis les `GRANT` de la table. Un objet du
+ce qui emporte aussi les droits par colonne —, puis les `GRANT` de la table. Le service ne
+crée aucune table temporaire : `TEMPORARY` sur la base est retiré au rôle et à `PUBLIC`
+quand le rôle des migrations possède la base ; sinon, le contrôle qui suit le nomme et la
+livraison échoue, jusqu'à ce que le propriétaire de la base le retire. Un objet du
 schéma absent de la table, ou l'inverse, fait échouer la livraison et rien n'est appliqué :
 **une table neuve déclare ses droits dans le commit qui la crée**. Jamais d'`ALTER DEFAULT
 PRIVILEGES` : une table née d'une migration reçoit ses droits dans la même transaction.
@@ -114,12 +123,17 @@ Le droit de connexion à la base n'est pas dans cette table. En prod, la base ne
   - superutilisateur, `CREATEROLE`, `CREATEDB`, `BYPASSRLS` ou `REPLICATION` ;
   - membre d'un autre rôle, `NOINHERIT` compris (`SET ROLE` suffit à en prendre les
     droits), sauf liste blanche explicite `APPARTENANCES_ADMISES`, vide ;
-  - qui a `CREATE` sur un schéma, quel qu'il soit, ou sur la base ;
+  - qui a `CREATE` sur un schéma, quel qu'il soit, ou `CREATE` ou `TEMPORARY` sur la
+    base ;
   - propriétaire (ou membre d'un propriétaire) d'une relation, d'une fonction, d'un type
     ou d'un schéma ;
   - qui reçoit sur une relation, à lui ou à `PUBLIC`, un droit hors `SELECT`, `INSERT`,
-    `UPDATE`, `DELETE`, `USAGE` (`PRIVILEGES_ADMIS`). Les fonctions n'entrent pas dans
-    ce contrôle : `EXECUTE` y est donné à `PUBLIC` par défaut.
+    `UPDATE`, `DELETE`, `USAGE` (`PRIVILEGES_ADMIS`) ;
+  - dont le schéma de l'application donne un droit à `PUBLIC` sur une relation, même
+    dans `PRIVILEGES_ADMIS` (`alembic_version` compris) ;
+  - qui reçoit un droit sur une relation ou un schéma hors du schéma de l'application ;
+  - dont le schéma de l'application porte une fonction `SECURITY DEFINER`. `EXECUTE`,
+    donné à `PUBLIC` par défaut, n'entre pas dans le contrôle.
 - **Démarrage** (`role_applicatif.controler_le_demarrage`, en tête de
   `_prepare_database`) : sous le régime, refus si la session n'est pas ouverte ET jouée
   sous `OTO_MCP_APP_ROLE` (`session_user` = `current_user` = le rôle), si le prédicat
@@ -128,10 +142,14 @@ Le droit de connexion à la base n'est pas dans cette table. En prod, la base ne
   refuser : c'est l'état d'un retour arrière, dont le code précède une table accordée
   depuis.
 - **Sonde** : `oto-mcp maintenance role-applicatif` relit sous la connexion du service les droits
-  réels (ACL de `pg_class` et `pg_attribute`) et lève sur tout écart, manquant ou en trop.
+  réels (ACL de `pg_class`, `pg_attribute` et `pg_namespace`, droits à `PUBLIC` dans le
+  schéma compris) et lève sur tout écart, manquant ou en trop. Quel que soit le régime,
+  elle lève si cette connexion est jouée sous le propriétaire du schéma.
   Elle est dans `maintenance all` (timer quotidien) ; `--strict` rend 1, pour un contrôle
   après un geste de l'hébergeur sur les droits d'un rôle, qui REMPLACE ses `GRANT`.
-- Régime d'avant la bascule : le démarrage le dit au journal, la sonde n'a rien à comparer.
+- Régime d'avant la bascule : le démarrage le dit au journal, la sonde ne compare pas les
+  droits. Sur une instance déclarée basculée (`OTO_MCP_ROLE_APPLICATIF_EXIGE`), ce régime
+  est un refus.
 
 ## Les commandes d'exploitation du propriétaire
 
@@ -272,3 +290,7 @@ propriétaire (section plus haut).
 - 2026-12-21 : une séquence possédée par une colonne se déclare « table.colonne » ; le
   `GRANT` vise son nom réel. Une base historique refusait la livraison :
   `tool_call_log_id_seq` (table renommée) contre `tool_calls_id_seq` déclaré.
+- 2026-12-22 : `OTO_MCP_ROLE_APPLICATIF_EXIGE`, la déclaration d'une instance basculée ;
+  prédicat étendu (droits à `PUBLIC` dans le schéma, droits hors du schéma, `TEMPORARY`
+  sur la base, fonctions `SECURITY DEFINER`) ; la livraison retire `TEMPORARY` ; la sonde
+  refuse le propriétaire du schéma dans tous les régimes.

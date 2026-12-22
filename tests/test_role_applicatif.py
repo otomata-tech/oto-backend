@@ -11,12 +11,14 @@ import pytest
 from oto_mcp import preparer_base, role_applicatif, server
 
 ROLE, URL = role_applicatif.REGIME, role_applicatif.URL_DES_MIGRATIONS
+EXIGE = role_applicatif.EXIGE
 
 
 @pytest.fixture(autouse=True)
 def _environnement(monkeypatch):
     monkeypatch.delenv(ROLE, raising=False)
     monkeypatch.delenv(URL, raising=False)
+    monkeypatch.delenv(EXIGE, raising=False)
     monkeypatch.setattr(server, "_PREPARED", False, raising=False)
 
 
@@ -87,6 +89,48 @@ def test_l_url_du_proprietaire_dans_le_service_refuse_le_demarrage(monkeypatch, 
     with pytest.raises(role_applicatif.RegimeIncoherent, match="environnement du service"):
         server._prepare_database()
     assert appels == []
+
+
+# --- l'instance qui se déclare basculée -------------------------------------------------
+
+@pytest.mark.parametrize("valeur,exige", [
+    (None, False), ("", False), ("0", False), ("off", False),
+    ("1", True), ("true", True), (" ON ", True)])
+def test_la_declaration_est_un_interrupteur(monkeypatch, valeur, exige):
+    if valeur is not None:
+        monkeypatch.setenv(EXIGE, valeur)
+    assert role_applicatif.regime_exige() is exige
+
+
+def test_une_declaration_illisible_leve(monkeypatch):
+    from oto_mcp import interrupteurs
+    monkeypatch.setenv(EXIGE, "peut-etre")
+    with pytest.raises(interrupteurs.InterrupteurIllisible, match=EXIGE):
+        role_applicatif.regime_exige()
+
+
+def test_declaree_sans_role_le_demarrage_refuse_avant_tout_ordre(monkeypatch):
+    monkeypatch.setenv(EXIGE, "1")
+    appels = _compter_init_db(monkeypatch)
+    with pytest.raises(role_applicatif.RegimeIncoherent, match=ROLE):
+        server._prepare_database()
+    assert appels == []
+
+
+def test_declaree_sans_role_la_sonde_echoue_sans_se_connecter(monkeypatch):
+    from oto_mcp.db import _conn
+    monkeypatch.setenv(EXIGE, "1")
+    monkeypatch.setattr(_conn, "_connect", lambda: pytest.fail("connexion inattendue"))
+    with pytest.raises(role_applicatif.RegimeIncoherent, match=EXIGE):
+        role_applicatif.sonde()
+
+
+def test_sans_declaration_ni_role_le_demarrage_ne_change_pas(monkeypatch, caplog):
+    appels = _compter_init_db(monkeypatch)
+    with caplog.at_level("WARNING", logger="oto_mcp"):
+        server._prepare_database()
+    assert appels == [1]
+    assert "régime d'avant la bascule" in caplog.text
 
 
 # --- `oto-mcp base preparer` ------------------------------------------------------------

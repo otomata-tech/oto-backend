@@ -123,6 +123,10 @@ JOBS_PAGE_MAX = 200
 # `tentative` est celle qui tenait le run et `a` l'instant du détachement. C'est le
 # seul chemin d'un travail vers ses runs passés : `runs` ne porte aucun lien vers le
 # travail, et le `bind_run` suivant écrase `run_id`. Le worker ne la lit pas.
+# Un repli vers un modèle CHOISI par l'org (22/12/2026) détache aussi, `raison: "repli"`,
+# et son défaire, `"repli_defait"` : la charge du travail change alors de modèle, donc
+# chaque entrée porte la sienne (`charge`, et `repli` si ce run était replié) — voir
+# `_runs_detaches_au_changement`. Sans `charge`, le run tournait sous celle du travail.
 _CHAMP_PLATEFORME = "_plateforme"
 
 #: La LIGNÉE d'un travail lancé par un autre agent hébergé (`runner.triggers op=run_now`
@@ -1465,6 +1469,8 @@ _ARRIVEE = """CROSS JOIN LATERAL (
 #:   dépôt (`runner_models.arrivees_de_repli`) ; à la prise, le SEUL modèle décidé — un
 #:   admin qui a changé la cible entre les deux gagne. Une cible retirée du catalogue n'est
 #:   dans aucune liste ;
+#: - un `continue` ne change jamais de fournisseur (`%s` : l'arrivée est au même palier) :
+#:   le fil qu'il poursuit est au format de Claude, il attend son abonnement ;
 #: - ni elle ni le modèle du travail n'est éteint (`_modeles_allumes`) ;
 #: - elle ne tourne pas en Chine (`%s`, `runner_models.MODELES_EN_CHINE`) pour une org qui
 #:   l'a écartée (`orgs.allow_cn_models`, la règle de `_modele.region_bloquee`).
@@ -1472,17 +1478,49 @@ _ARRIVEE = """CROSS JOIN LATERAL (
 #: éteint, la colonne n'est pas lue et le repli est celui d'avant.
 _ARRIVEE_PERMISE = f"""
                AND arrivee.modele = ANY(%s::text[])
+               AND (rj.kind = 'start' OR %s)
                AND {_modeles_allumes("arrivee.modele")}
                AND NOT EXISTS (SELECT 1 FROM orgs o_rg
                                 WHERE o_rg.id = rj.org_id AND NOT o_rg.allow_cn_models
                                   AND arrivee.modele = ANY(%s::text[]))"""
 
 
-def _clauses_d_arrivee(attendus: Iterable[str]) -> tuple[str, list, str, list]:
+def _clauses_d_arrivee(attendus: Iterable[str],
+                       famille: str) -> tuple[str, list, str, list]:
     """`_ARRIVEE` et `_ARRIVEE_PERMISE`, chacune avec ses paramètres, pour une arrivée
-    parmi `attendus`."""
+    parmi `attendus`, de la famille `famille`."""
     return (_ARRIVEE, [json.dumps(runner_models.repli_au_meme_palier())],
-            _ARRIVEE_PERMISE, [list(attendus), list(runner_models.MODELES_EN_CHINE)])
+            _ARRIVEE_PERMISE, [list(attendus),
+                               famille == runner_models.FAMILLE_DE_REPLI_PAR_DEFAUT,
+                               list(runner_models.MODELES_EN_CHINE)])
+
+
+def _runs_detaches_au_changement(p: str, run: str, tentative: str, raison: str,
+                                 replie: bool, sauf: str = "NULL") -> str:
+    """`{runs_detaches: […]}` (ou `{}`) quand la charge `p` d'un travail va CHANGER de
+    modèle : le run en cours (`run`, s'il y en a un) y entre, celui qu'on rattache (`sauf`)
+    en sort, et chaque run encore sans `charge` reçoit celle qu'on quitte. Sans elle,
+    « Continuer » un de ces runs le poursuivrait sous le modèle d'ARRIVÉE du travail
+    (`modele_du_run`) — un fil au format d'un fournisseur rejoué chez un autre.
+    Un paramètre : `_CHARGE_DU_MODELE`."""
+    ailleurs = f"COALESCE({p}->'_plateforme'->'runs_detaches', '[]'::jsonb)"
+    return f"""COALESCE((
+        SELECT jsonb_build_object('runs_detaches', jsonb_agg(
+                   CASE WHEN e ? 'charge' THEN e ELSE e || quittee.c END ORDER BY rang))
+          FROM jsonb_array_elements({ailleurs} || CASE
+                   WHEN {run} IS NULL OR {ailleurs}
+                        @> jsonb_build_array(jsonb_build_object('run_id', {run}))
+                   THEN '[]'::jsonb
+                   ELSE jsonb_build_array(jsonb_build_object(
+                       'run_id', {run}, 'tentative', {tentative},
+                       'raison', '{raison}', 'a', NOW())) END)
+               WITH ORDINALITY AS t(e, rang),
+               (SELECT jsonb_build_object('charge', COALESCE(
+                           jsonb_object_agg(k, v), '{{}}'::jsonb)
+                           {", 'repli', TRUE" if replie else ""}) AS c
+                  FROM jsonb_each({p}) AS q(k, v) WHERE k = ANY(%s::text[])) quittee
+         WHERE e->>'run_id' IS DISTINCT FROM {sauf}
+        HAVING COUNT(*) > 0), '{{}}'::jsonb)"""
 
 
 _REPLI_EN_VOL = """SELECT 1 FROM runner_jobs vol
@@ -1621,21 +1659,33 @@ def defaire_le_repli(job_id: int, worker_sub: str, raison: str,
     (`charge_avant`) : ni l'effort du modèle d'arrivée, ni le plafond de jetons du
     repli ne restent sur un travail d'abonnement.
 
+    Le RUN aussi, quand la prise l'avait détaché (`repli.run_avant`, un repli vers un
+    modèle choisi) : le travail retrouve le sien, et ceux que la tentative repliée a
+    ouverts restent tracés, sous le modèle qui les a fait tourner.
+
     Le `repli` de la charge n'est pas effacé mais DÉCLASSÉ en `repli_defait` (avec
     sa raison) : un repli tenté puis annulé est un fait d'exploitation, et l'effacer
     rendrait ce chemin invisible le jour où il se met à mordre en boucle."""
     with _connect() as conn:
+        detaches = _runs_detaches_au_changement(
+            "j.payload", "j.run_id", "j.attempts", "repli_defait", True,
+            sauf="(j.payload->'_plateforme'->'repli'->>'run_avant')")
         cur = conn.execute(
-            """
+            f"""
             UPDATE runner_jobs j
                SET status = 'pending', claimed_by = NULL, lease_until = NULL,
                    attempts = GREATEST(j.attempts - 1, 0),
                    due_at = NOW() + make_interval(secs => %s),
+                   run_id = CASE WHEN j.payload->'_plateforme'->'repli' ? 'run_avant'
+                                 THEN j.payload->'_plateforme'->'repli'->>'run_avant'
+                                 ELSE j.run_id END,
                    payload = jsonb_set(
                        (j.payload - %s::text[])
                        || (j.payload->'_plateforme'->'repli'->'charge_avant'),
-                       '{_plateforme}',
-                       (j.payload->'_plateforme') - 'repli'
+                       '{{_plateforme}}',
+                       (CASE WHEN j.payload->'_plateforme'->'repli' ? 'run_avant'
+                             THEN (j.payload->'_plateforme') - 'runs_detaches' || {detaches}
+                             ELSE j.payload->'_plateforme' END) - 'repli'
                        || jsonb_build_object('repli_defait',
                               (j.payload->'_plateforme'->'repli')
                               || jsonb_build_object('raison', %s::text,
@@ -1643,7 +1693,8 @@ def defaire_le_repli(job_id: int, worker_sub: str, raison: str,
              WHERE j.id = %s AND j.claimed_by = %s AND j.status = 'claimed'
                AND j.payload->'_plateforme'->'repli'->'charge_avant' IS NOT NULL
             """,
-            (int(delai_s), list(_CHARGE_DU_MODELE), raison, job_id, worker_sub))
+            (int(delai_s), list(_CHARGE_DU_MODELE), list(_CHARGE_DU_MODELE), raison,
+             job_id, worker_sub))
         return bool(cur.rowcount)
 
 
@@ -1706,7 +1757,7 @@ def candidats_repli_abonnement(org_id: Optional[int], org_ids: Optional[list],
     to_model = " arrivee.modele AS to_model," if deconnexion else ""
     if deconnexion:
         arrivee, arrivee_p, permise, permise_p = _clauses_d_arrivee(
-            runner_models.arrivees_de_repli(depot))
+            runner_models.arrivees_de_repli(depot), depot)
 
     def lire(payeur_sql: str, enveloppe: str) -> list[dict]:
         base = f"""
@@ -1749,11 +1800,15 @@ def candidats_repli_abonnement(org_id: Optional[int], org_ids: Optional[list],
     # ancien par forfait, demandeur et modèle — ce qui décide de la payabilité (l'accès
     # se résout au nom du demandeur, le prix est celui du modèle replié). Trente
     # travaux d'un même forfait rejeté n'occupent donc qu'une place.
+    # ⚠️ Et les places se servent À TOUR DE RÔLE entre orgs (22/12/2026) : le plus ancien
+    # de chacune, puis le deuxième… Un quota atteint bloque une org entière, forfait par
+    # forfait : vingt-six personnes de la même remplissaient la limite à elles seules.
     plateforme_seule = lire(
         "NOT reg.deposee AND COALESCE(reg_m.repli_cle_plateforme, FALSE)",
-        "SELECT * FROM (SELECT DISTINCT ON (c.forfait, c.sub, c.model) c.* "
+        "SELECT p.* FROM (SELECT DISTINCT ON (c.forfait, c.sub, c.model) c.* "
         "FROM ({base}) c ORDER BY c.forfait, c.sub, c.model, c.due_at, c.id) p "
-        "ORDER BY p.due_at, p.id LIMIT %s")
+        "ORDER BY ROW_NUMBER() OVER (PARTITION BY p.org_id ORDER BY p.due_at, p.id), "
+        "p.due_at, p.id LIMIT %s")
     return sorted(cles + plateforme_seule, key=lambda r: (r["due_at"], r["id"]))
 
 
@@ -1792,6 +1847,14 @@ def claim_fallback_job(job_id: int, worker_sub: str, to_model: str, to_family: s
     (payée par l'org). Le plafond de jetons part avec : celui que l'agent a déclaré,
     sinon `REPLI_MAX_TOKENS`.
 
+    ⚠️ Vers un modèle CHOISI par l'org (22/12/2026), le travail part SANS son run : le fil
+    qu'une tentative d'abonnement y a laissé est au format de Claude (`provider_raw`), et
+    le worker le rejouerait tel quel chez un autre fournisseur. Le run est détaché et tracé
+    comme un run clos à la réservation (`claim_next_job`), et le worker en ouvre un neuf :
+    l'agent REPART DU DÉBUT, et une action déjà faite peut l'être deux fois — ce
+    qu'accepte déjà toute nouvelle tentative dont le run est clos. Au même palier, le run
+    est gardé, comme avant.
+
     Un seul repli en vol par forfait : même verrou consultatif, pris APRÈS la prise,
     et même relecture que `_deja_en_vol` — deux workers qui prennent au même instant
     deux travaux du même forfait ne se voient pas dans leurs instantanés.
@@ -1806,11 +1869,19 @@ def claim_fallback_job(job_id: int, worker_sub: str, to_model: str, to_family: s
     if payeur not in PAYEURS_DE_REPLI:
         raise ValueError(f"payeur de repli hors contrat : {payeur!r}")
     charge_apres = json.dumps(runner_models.charge(to_model))
+    # Vers un autre fournisseur, le run en cours se détache ; le défaire le rend.
+    run_id, detaches, run_avant, detaches_p = "j.run_id", "'{}'::jsonb", "'{}'::jsonb", []
+    if to_family != runner_models.FAMILLE_DE_REPLI_PAR_DEFAUT:
+        run_id = "NULL"
+        detaches = _runs_detaches_au_changement(
+            "cible.payload", "cible.run_id", "cible.attempts", "repli", False)
+        run_avant = "jsonb_build_object('run_avant', cible.run_id)"
+        detaches_p = [list(_CHARGE_DU_MODELE)]
     deconnexion = repli_cle_plateforme_permis()
     arrivee, arrivee_p, permise, permise_p = "", [], "", []
     if deconnexion:
         arrivee, arrivee_p, permise, permise_p = _clauses_d_arrivee(
-            {to_model} & set(runner_models.arrivees_de_repli(to_family)))
+            {to_model} & set(runner_models.arrivees_de_repli(to_family)), to_family)
     elif to_family != runner_models.FAMILLE_DE_REPLI_PAR_DEFAUT:
         return None     # l'instance a refermé depuis la lecture : aucun choix n'est lu
     with _connect() as conn:
@@ -1818,7 +1889,7 @@ def claim_fallback_job(job_id: int, worker_sub: str, to_model: str, to_family: s
         row = conn.execute(
             f"""
             WITH cible AS (
-                SELECT rj.id, rj.payload,
+                SELECT rj.id, rj.payload, rj.run_id, rj.attempts,
                        {_ECHEANCE} AS reset_at, {_CAUSE} AS cause,
                        CASE WHEN voiep.actif THEN 'pool' ELSE 'personnel' END AS mode,
                        {_forfait_de_repli("rj", "voiep")} AS forfait
@@ -1840,13 +1911,14 @@ def claim_fallback_job(job_id: int, worker_sub: str, to_model: str, to_family: s
             )
             UPDATE runner_jobs j
                SET status = 'claimed', claimed_by = %s, attempts = j.attempts + 1,
-                   lease_until = NOW() + make_interval(secs => %s),
+                   lease_until = NOW() + make_interval(secs => %s), run_id = {run_id},
                    payload = jsonb_set(
                        (cible.payload - %s::text[]) || %s::jsonb
                        || jsonb_build_object('max_tokens', COALESCE(
                               cible.payload->'max_tokens', to_jsonb(%s::int))),
                        '{{_plateforme}}',
                        COALESCE(cible.payload->'_plateforme', '{{}}'::jsonb)
+                       || {detaches}
                        || jsonb_build_object('repli', jsonb_build_object(
                               'from_model', cible.payload->>'model',
                               'from_family', cible.payload->>'model_family',
@@ -1870,7 +1942,10 @@ def claim_fallback_job(job_id: int, worker_sub: str, to_model: str, to_family: s
                           -- l'interrupteur éteint) : un plafond garde le stamp d'avant.
                           || CASE WHEN cible.cause = '{CAUSE_DECONNEXION}'
                                   THEN jsonb_build_object('cause', cible.cause)
-                                  ELSE '{{}}'::jsonb END)
+                                  ELSE '{{}}'::jsonb END
+                          -- Le run détaché, NULL s'il n'y en avait pas : seulement vers
+                          -- un modèle choisi, `defaire_le_repli` le rend.
+                          || {run_avant})
                    )
               FROM cible
              WHERE j.id = cible.id
@@ -1879,7 +1954,7 @@ def claim_fallback_job(job_id: int, worker_sub: str, to_model: str, to_family: s
             """,
             (to_family, *arrivee_p, job_id, *permise_p, payeur, repli_api_par_defaut(),
              worker_sub, int(lease_seconds), list(_CHARGE_DU_MODELE),
-             charge_apres, REPLI_MAX_TOKENS, to_model, to_family,
+             charge_apres, REPLI_MAX_TOKENS, *detaches_p, to_model, to_family,
              list(_CHARGE_DU_MODELE), payeur, payeur),
         ).fetchone()
         row = dict(row) if row else None
@@ -2296,46 +2371,9 @@ def modele_du_run(run_id: str, org_id: int) -> dict:
     CETTE org seulement. Des travaux aux modèles différents lèvent `RuntimeError` :
     en choisir un continuerait peut-être le fil sur la mauvaise voie, et `{}` le
     lancerait sur le modèle du worker. Aucun index ne couvre `payload` : la lecture
-    est bornée à l'org, et ne sert que « Continuer »."""
-    with _connect() as conn:
-        row = conn.execute(
-            """
-            SELECT payload->>'model' AS model,
-                   payload->>'model_family' AS model_family,
-                   payload->>'effort' AS effort,
-                   payload->>'max_output_tokens' AS max_output_tokens,
-                   payload->'providers' AS providers
-              FROM runner_jobs
-             WHERE run_id = %s AND org_id = %s AND kind = 'start'
-             ORDER BY id
-             LIMIT 1
-            """,
-            (run_id, org_id),
-        ).fetchone()
-        if row is None:
-            couples = conn.execute(
-                f"""
-                SELECT payload->>'model' AS model,
-                       payload->>'model_family' AS model_family,
-                       payload->>'effort' AS effort,
-                       payload->>'max_output_tokens' AS max_output_tokens,
-                       (array_agg(payload->'providers' ORDER BY id))[1] AS providers,
-                       array_agg(id ORDER BY id) AS travaux
-                  FROM runner_jobs
-                 WHERE org_id = %s AND kind = 'start'
-                   AND payload->'{_CHAMP_PLATEFORME}'->'runs_detaches'
-                       @> jsonb_build_array(jsonb_build_object('run_id', %s::text))
-                 GROUP BY 1, 2, 3, 4
-                """,
-                (org_id, run_id),
-            ).fetchall()
-            if len(couples) > 1:
-                raise RuntimeError(
-                    f"run {run_id} détaché de travaux aux modèles contradictoires — "
-                    + " ; ".join(f"{c['model']}/{c['model_family']} : travaux {c['travaux']}"
-                                 for c in couples)
-                    + ". Aucun n'est choisi.")
-            row = couples[0] if couples else None
+    est bornée à l'org, et ne sert que « Continuer ». Une trace qui porte sa `charge`
+    (`_runs_detaches_au_changement`) la dit : le travail a changé de modèle depuis."""
+    row = _charge_du_run(run_id, org_id)
     if not row or not row["model_family"]:
         return {}
     out = {"model": row["model"], "model_family": row["model_family"]}
@@ -2347,6 +2385,73 @@ def modele_du_run(run_id: str, org_id: int) -> dict:
     if row.get("providers"):
         out["providers"] = row["providers"]
     return out
+
+
+def suite_de_repli(run_id: str, org_id: int) -> Optional[dict]:
+    """Ce run a-t-il tourné REPLIÉ vers un modèle choisi par l'org (22/12/2026) ? Alors
+    `{max_tokens}`, le plafond de jetons sous lequel il a tourné ; None sinon — un run
+    ordinaire, ou replié au même palier.
+
+    « Continuer » un tel run est un travail NEUF, sans le stamp du repli (`enqueue_job` le
+    retire) : sans cette lecture, il perdrait les deux règles du repli — son plafond, et
+    une clé que l'org a choisie (`capabilities.runner_jobs`)."""
+    row = _charge_du_run(run_id, org_id)
+    if not row or not row["replie"]:
+        return None
+    return {"max_tokens": int(row["max_tokens"] or REPLI_MAX_TOKENS)}
+
+
+def _charge_du_run(run_id: str, org_id: int) -> Optional[dict]:
+    """La charge de modèle sous laquelle un run a tourné, lue sur son travail `start` (voir
+    `modele_du_run`), et `replie` : vers un modèle choisi par l'org."""
+    def colonnes(p: str, replie: str) -> str:
+        return f"""{p}->>'model' AS model,
+                   {p}->>'model_family' AS model_family,
+                   {p}->>'effort' AS effort,
+                   {p}->>'max_output_tokens' AS max_output_tokens,
+                   {replie} AS replie"""
+    stampe = (f"COALESCE(payload->'{_CHAMP_PLATEFORME}'->'repli' ? 'run_avant', FALSE)")
+    with _connect() as conn:
+        row = conn.execute(
+            f"""
+            SELECT {colonnes("payload", stampe)},
+                   payload->'providers' AS providers, payload->>'max_tokens' AS max_tokens
+              FROM runner_jobs
+             WHERE run_id = %s AND org_id = %s AND kind = 'start'
+             ORDER BY id
+             LIMIT 1
+            """,
+            (run_id, org_id),
+        ).fetchone()
+        if row is not None:
+            return dict(row)
+        couples = conn.execute(
+            f"""
+            SELECT {colonnes("c.p", "c.replie")},
+                   (array_agg(c.p->'providers' ORDER BY id))[1] AS providers,
+                   (array_agg(c.p->>'max_tokens' ORDER BY id))[1] AS max_tokens,
+                   array_agg(id ORDER BY id) AS travaux
+              FROM runner_jobs
+              CROSS JOIN LATERAL (
+                   SELECT COALESCE(e->'charge', payload) AS p,
+                          CASE WHEN e ? 'charge' THEN e ? 'repli' ELSE {stampe} END AS replie
+                     FROM jsonb_array_elements(
+                              payload->'{_CHAMP_PLATEFORME}'->'runs_detaches') e
+                    WHERE e->>'run_id' = %s LIMIT 1) c
+             WHERE org_id = %s AND kind = 'start'
+               AND payload->'{_CHAMP_PLATEFORME}'->'runs_detaches'
+                   @> jsonb_build_array(jsonb_build_object('run_id', %s::text))
+             GROUP BY 1, 2, 3, 4, 5
+            """,
+            (run_id, org_id, run_id),
+        ).fetchall()
+    if len(couples) > 1:
+        raise RuntimeError(
+            f"run {run_id} détaché de travaux aux modèles contradictoires — "
+            + " ; ".join(f"{c['model']}/{c['model_family']} : travaux {c['travaux']}"
+                         for c in couples)
+            + ". Aucun n'est choisi.")
+    return dict(couples[0]) if couples else None
 
 
 def bind_job_run(job_id: int, worker_sub: str, run_id: str) -> bool:

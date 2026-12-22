@@ -135,7 +135,8 @@ def test_allume_une_org_sans_ligne_lit_le_meme_palier_et_ce_qui_se_propose(monte
                              "sub:sonnet": "deepseek/deepseek-v4.1-flash-1017",
                              "sub:haiku": "deepseek/deepseek-v4.1-flash-1017"},
         "allowed_models": [m.id for m in runner_models.MODELES
-                           if m.family == "openrouter"]}
+                           if m.family == "openrouter"],
+        "unavailable_models": {}}
     assert P.get_mode(org["id"], _F) is None, "lire n'écrit rien"
 
 
@@ -175,6 +176,24 @@ def test_allume_un_MEMBRE_ne_le_regle_pas(monter, org):
                         headers=_h(org["membre"]))
     assert r.status_code == 403, r.text
     assert P.get_mode(org["id"], _F) is None
+
+
+def test_les_modeles_que_l_org_ne_peut_pas_faire_tourner_sont_dits(monter, org):
+    """Éteint ou d'une région écartée : la cible reste permise à l'écriture, et l'écran
+    sait que ses travaux attendraient. La région d'abord, comme au refus."""
+    from oto_mcp.db import modeles_eteints, regions_de_modeles
+    client = monter("1")
+    pro = "deepseek/deepseek-v4-pro"
+    modeles_eteints.poser(org["id"], pro, allume=False)
+    modeles_eteints.poser(org["id"], _CLAUDE, allume=False)
+    lu = client.get(org["choix"], headers=_h(org["membre"])).json()
+    assert lu["unavailable_models"] == {pro: "disabled", _CLAUDE: "disabled"}
+    regions_de_modeles.poser_chine_permise(org["id"], False)
+    r = client.put(org["choix"], json={"models": {}}, headers=_h(org["admin"])).json()
+    assert r["unavailable_models"] == {
+        **dict.fromkeys(runner_models.MODELES_EN_CHINE, "region_blocked"),
+        _CLAUDE: "disabled"}
+    assert r["allowed_models"] == lu["allowed_models"]
 
 
 @pytest.mark.parametrize("models", [

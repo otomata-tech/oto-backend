@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 from ... import org_store, roles, runner_models
 from ...db import org_subscription_limits, org_subscription_pool, user_subscriptions
 from ...db import runner_triggers as db_runner_triggers
-from .. import _abonnement
+from .. import _abonnement, _modele
 from .._authz import ORG_ADMIN_OF, ORG_MEMBER_OF
 from .._types import (AuthzDenied, Capability, DeclaredError, ResolvedCtx,
                       RestBinding)
@@ -288,6 +288,11 @@ class OrgRepliModeles(BaseModel):
         description=("The models a target may be. The same for every org: a model the org "
                      "switched off, or whose region it blocks, is accepted — its jobs "
                      "wait."))
+    unavailable_models: dict[str, Literal["disabled", "region_blocked"]] = Field(
+        description=("The fallback targets this org cannot run today, among "
+                     "`allowed_models` and `same_tier_models`: switched off by an admin "
+                     "(`disabled`), or hosted in a region the org blocks "
+                     "(`region_blocked`). A job sent to one of them waits."))
 
 
 def _exiger(org_id: int, famille: str) -> None:
@@ -348,7 +353,19 @@ def _repli_modeles_servi(org_id: int, famille: str) -> dict:
             "same_tier_models": {m: palier[m] for m in sources if m in palier},
             "suggested_models": {m: runner_models.REPLI_PROPOSE[m] for m in sources
                                  if m in runner_models.REPLI_PROPOSE},
-            "allowed_models": list(runner_models.MODELES_DE_REPLI_AU_CHOIX)}
+            "allowed_models": list(runner_models.MODELES_DE_REPLI_AU_CHOIX),
+            "unavailable_models": {
+                m: motif for m in (*runner_models.MODELES_DE_REPLI_AU_CHOIX,
+                                   *(palier[s] for s in sources if s in palier))
+                if (motif := _motif_d_indisponibilite(org_id, m))}}
+
+
+def _motif_d_indisponibilite(org_id: int, modele: str) -> Optional[str]:
+    """Pourquoi un travail replié vers `modele` attendrait chez cette org : les lectures de
+    la remise, dans son ordre (`_modele.exige_modele_permis`)."""
+    if _modele.region_bloquee(org_id, modele):
+        return "region_blocked"
+    return "disabled" if _modele.modele_eteint(org_id, modele) else None
 
 
 def _modeles_de(famille: str) -> list[str]:

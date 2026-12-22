@@ -13,11 +13,10 @@ défaut : toute org d'avant lit NULL, la règle d'avant à l'identique.
 réservation des travaux d'abonnement lit à chaque sondage : `lock_timeout` 5 s, un échec
 net qu'on rejoue plutôt qu'une attente qui bloquerait la file.
 
-**Ordre avec le code : AVANT LA FUSION** (docs/migrations-versionnees.md §5.1 ; prod et
-préprod partagent la base). Le code neuf lit ces colonnes à chaque
-lecture du réglage d'une org (`org_subscription_pool.get_mode`), interrupteur d'instance
-allumé ou non ; l'ancien code les ignore. Là où le démarrage joue encore le schéma, il
-pose les mêmes colonnes ; sous un rôle applicatif, il ne le fait plus.
+**Ordre avec le code : AVANT le code.** Le code neuf lit ces colonnes à chaque lecture du
+réglage d'une org (`org_subscription_pool.get_mode`), interrupteur d'instance allumé ou non ;
+l'ancien code les ignore. Là où le démarrage joue encore le schéma, il pose les mêmes
+colonnes ; sous un rôle applicatif, il ne le fait plus.
 
 Retour arrière : retire les colonnes, APRÈS être revenu à l'ancien code (le choix des orgs
 se perd, leurs replis repartent au même palier chez Anthropic).

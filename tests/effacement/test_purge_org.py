@@ -33,7 +33,9 @@ from psycopg.rows import dict_row  # noqa: E402
 
 from oto_mcp.effacement import disposition as dp, purge  # noqa: E402
 from oto_mcp.effacement.perimetre import EffacementRefuse, Instantane, figer  # noqa: E402
+from oto_mcp.export_perimetre.classement import CLASSEMENT, regle_de_purge  # noqa: E402
 from oto_mcp.export_perimetre.decouverte import lire_schema  # noqa: E402
+from oto_mcp.export_perimetre.regles import Ou, ParSubSansOrg  # noqa: E402
 from perimetre_banc import A, B, membre, org, semer, semer_cas_du_role  # noqa: E402
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
@@ -54,6 +56,38 @@ def _marquees(dsn: str, m: str) -> dict[str, int]:
             if n:
                 out[t] = n
     return out
+
+
+# Des lignes SANS org au nom d'alice, qui garde son compte : une par table où une telle ligne
+# suit son compte. Le marqueur est à part (`RESTE`) : elles se comptent seules.
+RESTE = "reste-chez-alice"
+SANS_ORG = {
+    "copilot_threads": "(id, sub, system, model) VALUES (%(m)s, %(s)s, 'c', 'fictif')",
+    "copilot_attachments": "(id, sub, s3_key, name, media_type, size) "
+                           "VALUES (%(m)s, %(s)s, %(m)s, 'f', 'text/plain', 1)",
+    "apify_runs": "(apify_run_id, sub, outil, actor_id, plafond_usd) "
+                  "VALUES (%(m)s, %(s)s, 'fictif', 'acteur', 1)",
+    "higgsfield_jobs": "(request_id, sub, model, prix_microdollars, approximatif) "
+                       "VALUES (%(m)s, %(s)s, 'fictif', 1, false)",
+    "process_shares": "(instruction_id, token_hash, created_by) VALUES (0, %(m)s, %(s)s)",
+    "org_invitations": "(token_hash, invited_by, accepted_sub, expires_at) "
+                       "VALUES (%(m)s, %(s)s, %(s)s, NOW())",
+    "org_entitlements": "(sub, right_key, value, source) VALUES (%(s)s, 'banc', 1, %(m)s)",
+    "tool_calls": "(server, kind, sub, tool) VALUES ('oto', 'tool', %(s)s, %(m)s)",
+    "runs": "(run_id, sub, label) VALUES (%(m)s, %(s)s, 'r')",
+    "usage_signals": "(sub, signal, kind) VALUES (%(s)s, %(m)s, 'gap')",
+    "scheduled_emails": "(created_by, to_email, subject, body_html, transport, scheduled_at) "
+                        "VALUES (%(s)s, 'a@exemple.test', %(m)s, '', 'fictif', NOW())",
+    "portee_elargissements": "(acteur_sub, ressource_type, ressource_id, vers, geste) "
+                             "VALUES (%(s)s, 'doc', %(m)s, 'org', 'fictif')",
+    "jev_jobs": "(sub, adresse, model_column, params) VALUES (%(s)s, %(m)s, 'c', '{}')",
+    "apollo_phone_reveals": "(token_hash, sub, cle_portee) VALUES (%(m)s, %(s)s, 'platform')",
+}
+
+
+def _sans_org(c, sub: str) -> None:
+    for t, valeurs in SANS_ORG.items():
+        c.execute(f"INSERT INTO {t} {valeurs}", {"m": RESTE, "s": sub})
 
 
 @pytest.fixture(scope="module")
@@ -85,6 +119,7 @@ def base(dsn_role_applicatif, pg_module_dsn):
         # seule sa purge datée la retire. Une règle d'accès, des lignes sans org.
         for m, s in ((A, a), (B, b)):
             semer_cas_du_role(c, s, m)
+        _sans_org(c, a["alice"])
         avant_b = _marquees(pg_module_dsn, B)
         yield {"dsn": dsn_role_applicatif, "proprietaire": pg_module_dsn, A: a, B: b, "carol": carol, "avant_b": avant_b,
                "derive": derive}
@@ -224,6 +259,11 @@ def test_la_purge_efface_l_org_et_rien_d_autre(base):
         assert _marquees(base["proprietaire"], B) == base["avant_b"]
         # Rien d'oublié : le marqueur ne survit que là où on le garde à dessein.
         reste = _marquees(base["proprietaire"], A)
+        # Les lignes sans org d'alice, une par table (le compte d'alice porte le marqueur) :
+        # `test_une_ligne_sans_org_d_un_membre_qui_reste_survit`.
+        for t in SANS_ORG:
+            reste[t] -= 1
+        reste = {t: n for t, n in reste.items() if n}
         # Le contrat du voisin porte le marqueur du voisin seulement ; celui de l'org reste.
         assert reste.pop("billing_contracts") == 1
         # La preuve d'acceptation de bob reste, sous son seul identifiant (qui porte le
@@ -261,6 +301,18 @@ def test_la_purge_efface_l_org_et_rien_d_autre(base):
         r = c.execute("SELECT revoked_at, parent_id FROM grants WHERE id = %s",
                       (base["derive"],)).fetchone()
         assert r["revoked_at"] is not None and r["parent_id"] is None
+
+
+def test_une_ligne_sans_org_d_un_membre_qui_reste_survit(base):
+    """Jouée après la purge : ce qui n'a pas d'org est au compte, et le compte reste."""
+    assert _marquees(base["proprietaire"], RESTE) == dict.fromkeys(SANS_ORG, 1)
+
+
+def test_le_banc_couvre_chaque_regle_d_une_ligne_sans_org():
+    def feuilles(r):
+        return [f for x in r.regles for f in feuilles(x)] if isinstance(r, Ou) else [r]
+    assert set(SANS_ORG) == {t for t, e in CLASSEMENT.items() if any(
+        isinstance(f, ParSubSansOrg) for f in feuilles(regle_de_purge(e) or Ou(())))}
 
 
 def test_la_pierre_tombale_ne_garde_rien_de_personnel(base):

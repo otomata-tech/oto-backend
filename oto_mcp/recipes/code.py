@@ -19,7 +19,9 @@ désigné par `op=run` (jamais en épreuve), et — lot 3 — les écritures che
 écritures chez un tiers que la recette DÉCLARE dans `writes` — tout outil de connecteur,
 classé par le verbe de son op (`ecritures.classer_appel`, `effets`), jamais une op qui
 détruit ; jamais en épreuve, `limits.max_writes` par exécution (et `limits.max_sends`
-pour les envois, s'il est posé) ; un envoi exige `allow_sending: true`.
+pour les envois, s'il est posé) ; un envoi exige `allow_sending: true`. Un seul outil de
+plateforme, déclaré lui aussi : `data_create_datastore` (`ecritures.CREATION_DE_TABLEAUX`),
+propriétaire et projet dans l'org du run (`org_id`), un tableau = une écriture.
 
 **Qui publie** : une recette-code tourne avec les droits de qui l'EXÉCUTE, jamais de qui
 l'a écrite (#1202, tranché le 28/10/2026) : elle ne fait rien que son exécutant ne
@@ -173,7 +175,7 @@ async def executer(corps: dict, params: dict, *, fastmcp, sub: Optional[str],
             fastmcp, sub, datastore=datastore, ecrire=ecrire,
             ecritures=frozenset(corps.get("writes") or ()),
             max_ecritures=lim.get("max_writes", 0), max_envois=lim.get("max_sends"),
-            compteur=ecritures),
+            compteur=ecritures, org_id=org_id),
         budget=pont_bac.Budget(appels=lim.get("max_calls"), unites=float(lim["max_units"]),
                                delai_s=float(lim["max_seconds"])))
     recu = {k: sortie.get(k) for k in ("ok", "calls", "units", "refused", "stopped")}

@@ -4,6 +4,9 @@ une op que l'outil connaît, aucune ne détruit, et un outil sans `op` n'en a vr
 pas."""
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
+
 import pytest
 
 from _mcp_app import static_mcp
@@ -380,3 +383,116 @@ def test_au_pont_le_lot_d_une_liste_hubspot_mord_sur_max_writes(monkeypatch):
                                                 "record_ids": ["1", "2"]}))
     assert deux == {"ok": True, "result": {}}
     assert compteur["writes"] == {"hubspot_list:add_members": 2}
+
+
+# ── `data_create_datastore` : le seul outil de plateforme qu'une recette déclare ──────
+
+def test_creer_des_tableaux_se_declare_sous_son_nom_seul():
+    assert ec.probleme_de_declaration("data_create_datastore") is None
+    assert "declare it as `data_create_datastore`" in (
+        ec.probleme_de_declaration("data_create_datastore:create") or "")
+    assert ec.envoient(["data_create_datastore"]) == []
+
+
+@pytest.mark.parametrize("nom", ["oto_project:link", "oto_resource:transfer",
+                                 "data_delete_datastore", "data_set_schema",
+                                 "data_rename_datastore", "data_share"])
+def test_aucun_autre_outil_de_plateforme_ne_se_declare(nom):
+    assert "platform" in (ec.probleme_de_declaration(nom) or ""), nom
+
+
+def test_une_recette_code_qui_cree_des_tableaux_se_valide_avec_son_plafond():
+    """Déclarer la création pose `max_writes` à 50 par défaut, comme toute écriture ; un
+    lot de 110 tableaux se déclare à sa hauteur (pas de plafond de plateforme)."""
+    from oto_mcp.recipes import code
+    corps = {"kind": "code", "sources": {"r.py": "async def run(oto, params):\n    return {}\n"},
+             "entrypoint": "r:run", "writes": ["data_create_datastore"],
+             "limits": {"max_units": 1}}
+    assert code.valider(corps)["limits"]["max_writes"] == 50
+    corps["limits"]["max_writes"] = 110
+    assert code.valider(corps)["limits"]["max_writes"] == 110
+
+
+def test_la_creation_hors_org_du_run_est_refusee_sans_base(monkeypatch):
+    """Sans base : l'org du run passée par `code.executer` borne le propriétaire et le
+    projet AVANT tout appel ; le plafond se juge après, et rien n'est appelé."""
+    from oto_mcp import group_store
+    from oto_mcp.db import projects as db_projects
+    from oto_mcp.recipes import pont
+    from oto_mcp.tools import meta
+    monkeypatch.setattr(group_store, "org_ids_of_groups", lambda ids: {i: 8 for i in ids})
+    monkeypatch.setattr(db_projects, "orgs_du_projet", lambda pid: [8])
+    joues: list = []
+
+    async def resoudre(fastmcp, outil):
+        return SimpleNamespace(name=outil)
+
+    async def executer(tool, sub, outil, arguments, **kw):
+        joues.append(arguments)
+        return {"ok": True, "result": {}}
+
+    monkeypatch.setattr(meta, "resoudre_outil", resoudre)
+    monkeypatch.setattr(pont, "_executer", executer)
+
+    def appeler(arguments, org_id=7):
+        return asyncio.run(pont.appeleur_de_recette(
+            None, "sub-recette", datastore=None, ecrire=True,
+            ecritures=frozenset({"data_create_datastore"}), max_ecritures=5,
+            org_id=org_id)("data_create_datastore", arguments))
+
+    assert appeler({"datastore": "t", "owner": {"type": "org", "id": 8}})["code"] == \
+        "owner_outside_run_org"
+    assert appeler({"datastore": "t", "owner": {"type": "group", "id": 3}})["code"] == \
+        "owner_outside_run_org"
+    assert appeler({"datastore": "t", "project_id": 4})["code"] == \
+        "project_outside_run_org"
+    assert joues == []
+    assert appeler({"datastore": "t", "owner": {"type": "group", "id": 3},
+                    "project_id": 4}, org_id=8)["ok"]
+    assert appeler({"datastores": [{"datastore": "t"}] * 6}, org_id=8)["code"] == \
+        "budget_exhausted"
+    assert len(joues) == 1
+
+
+def test_code_executer_passe_l_org_du_run_au_pont(monkeypatch):
+    """Le câblage : l'org épinglée par `oto_recipe` (`ctx.org_id`) arrive au pont — sans
+    elle, la branche de création refuserait tout propriétaire d'org et tout projet."""
+    from oto_mcp.functions import pont as pont_bac
+    from oto_mcp.recipes import code, pont
+    recus: dict = {}
+    d_origine = pont.appeleur_de_recette
+
+    def espion(*a, **kw):
+        recus.update(kw)
+        return d_origine(*a, **kw)
+
+    async def bac(**kw):
+        return {"ok": True, "calls": 0, "units": 0, "refused": 0, "stopped": None,
+                "result": {}}
+
+    monkeypatch.setattr(pont, "appeleur_de_recette", espion)
+    monkeypatch.setattr(pont_bac, "executer_avec_pont", bac)
+    corps = code.valider({"kind": "code",
+                          "sources": {"r.py": "async def run(oto, params):\n    return {}\n"},
+                          "entrypoint": "r:run", "writes": ["data_create_datastore"],
+                          "limits": {"max_units": 1}})
+    asyncio.run(code.executer(corps, {}, fastmcp=None, sub="sub-recette", ecrire=True,
+                              org_id=42))
+    assert recus["org_id"] == 42
+    assert recus["ecritures"] == frozenset({"data_create_datastore"})
+
+
+def test_un_agent_recette_recoit_l_outil_qu_il_cite(monkeypatch):
+    """La liste d'outils d'un agent-recette = `oto_recipe` + ce que cite la version
+    épinglée : un `oto.call("data_create_datastore", …)` littéral l'y met, rien à
+    ajouter à la main. Un agent À MODÈLE qui lance la recette doit, lui, l'avoir dans
+    ses `tools` (`outils_du_travail`)."""
+    from oto_mcp.capabilities import _declencheur_recette as dr
+    source = ("async def run(oto, params):\n"
+              "    return await oto.call(\"data_create_datastore\", "
+              "{\"datastores\": [{\"datastore\": \"a\"}]})\n")
+    monkeypatch.setattr(dr.db_recipes, "get_recipe", lambda *a: {"id": 1})
+    monkeypatch.setattr(dr.db_recipes, "get_version",
+                        lambda rid, v: {"body": {"kind": "code", "sources": {"r.py": source}}})
+    assert dr.outils(5, {"slug": "x", "version": 1}) == ["oto_recipe",
+                                                         "data_create_datastore"]

@@ -4110,7 +4110,9 @@ sous un jeton `oto_` ou un jeton de délégation, ce chemin ne pouvait pas about
   ⚠️ Appelé DANS le serveur, ce lien passe à côté de la liste d'outils d'un travail
   hébergé, que le middleware ne tient que pour l'outil appelé : le tool la rejoue
   (`tools/datastore._exiger_le_lien_dans_le_travail`) avant toute création — un travail
-  qui ne liste pas `oto_project` est refusé `tool_not_in_job`, rien n'est créé. Tout
+  qui ne liste pas `oto_project` est refusé `tool_not_in_job`, rien n'est créé — sauf
+  un agent-recette marqué `link_on_create` (sa recette déclare la création :
+  `docs/recettes.md`), pour ce seul lien. Tout
   autre appelant de `creation.lier` / `creer_le_lot` (une recette) doit la rejouer aussi.
 - **Le lot** (`datastores`, ≤ `MAX_LOT_DE_CREATION` = 200, `datastore/registre.py`) :
   validé EN ENTIER d'abord (taille → `batch_too_large`, forme de chaque élément, doublon
@@ -4137,6 +4139,11 @@ sous un jeton `oto_` ou un jeton de délégation, ce chemin ne pouvait pas about
   `db/_conn.reuse_connection`) — à ~1 ms l'aller-retour, une estimation de quelques
   dizaines de secondes, sous la borne d'un appel d'outil (`OTO_BORNE_OUTIL_S`, 120 s).
   À mesurer avant de relever le plafond.
+- **Depuis une recette-code** : c'est le seul outil de plateforme que son pont ouvre
+  (`recipes/pont.py`, branche nommée) — déclaré dans `writes`, jamais en épreuve,
+  propriétaire et projet bornés à l'org du run (`owner_outside_run_org`,
+  `project_outside_run_org`), un tableau = une écriture de `max_writes`, puis cet outil
+  tel quel sous l'identité de qui exécute (`docs/recettes.md` §Les recettes en code).
 - La face REST n'a ni `project_id` ni le lot : elle n'avait pas le coût de trois appels.
   Le jour où elle en a besoin, elle appelle `capabilities/datastore/creation.creer_le_lot`.
   Bancs : `tests/datastore/test_creation_proprietaire_projet_lot.py`.

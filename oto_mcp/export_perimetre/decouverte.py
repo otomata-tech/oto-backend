@@ -5,6 +5,12 @@ séquences), jamais dans `db/schema/` : les colonnes posées par `ALTER` au dém
 n'y sont pas, et un banc qui reconstitue le schéma mesure la représentation qu'on
 s'en fait (`docs/conventions.md`, « le banc s'exerce sur le VRAI DDL »).
 
+⚠️ Il se lit dans `pg_catalog`, jamais dans `information_schema`, qui ne montre que les
+tables où le rôle courant a un droit. Le service joint la base sous le rôle applicatif
+(`docs/role-applicatif.md`), qui n'en a aucun sur `alembic_version` : elle disparaîtrait
+de la lecture, et une table neuve sans droits accordés en disparaîtrait aussi, au lieu
+d'être refusée.
+
 `verifier_classement` rassemble TOUTES les anomalies avant de lever : une table ajoutée
 et une colonne renommée dans le même lot se lisent en un seul refus, pas en deux runs.
 """
@@ -117,15 +123,19 @@ def lire_schema(conn, schema: str = "public") -> Schema:
     generees: dict[str, set[str]] = {}
     sequences: dict[str, list[str]] = {}
     for r in conn.execute(
-            "SELECT c.table_name, c.column_name, c.is_generated, c.column_default "
-            "FROM information_schema.columns c JOIN information_schema.tables t "
-            "  ON t.table_schema = c.table_schema AND t.table_name = c.table_name "
-            "WHERE c.table_schema = %s AND t.table_type = 'BASE TABLE' "
-            "ORDER BY c.table_name, c.ordinal_position", (schema,)):
+            "SELECT c.relname::text AS table_name, a.attname::text AS column_name, "
+            "  a.attgenerated <> '' AS generee, "
+            "  pg_get_expr(d.adbin, d.adrelid) AS defaut "
+            "FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace "
+            "JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 "
+            "  AND NOT a.attisdropped "
+            "LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum "
+            "WHERE ns.nspname = %s AND c.relkind IN ('r', 'p') "
+            "ORDER BY c.relname, a.attnum", (schema,)):
         colonnes.setdefault(r["table_name"], []).append(r["column_name"])
-        if r["is_generated"] == "ALWAYS":
+        if r["generee"]:
             generees.setdefault(r["table_name"], set()).add(r["column_name"])
-        if (r["column_default"] or "").startswith("nextval("):
+        elif (r["defaut"] or "").startswith("nextval("):
             sequences.setdefault(r["table_name"], []).append(r["column_name"])
     cles = tuple(
         Cle(r["tbl"], tuple(r["cols"]), r["cible"], tuple(r["cols_cible"]))

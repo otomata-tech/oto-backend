@@ -4,7 +4,8 @@ Sur une vraie base : la demande part chez le titulaire (le mail est capturé, le
 en est tiré), seul le titulaire confirme, la confirmation suspend l'org, l'annulation
 la rouvre ; puis le travail de fond, au terme du délai, purge, écrit le reçu et retire
 de la demande ce qui était personnel. Les gestes HORS base (stockage, Unipile, Logto,
-archives du journal) sont remplacés : chacun a son banc.
+archives du journal) sont remplacés : chacun a son banc. Le code joint la base sous le
+rôle applicatif (`dsn_role_applicatif`), comme le service et le travail de fond.
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ TITULAIRE, MEMBRE, AUTRE = "cycle-titulaire", "cycle-membre", "cycle-autre"
 
 
 @pytest.fixture(scope="module")
-def base(live, pg_module_dsn):
+def base(dsn_role_applicatif, pg_module_dsn):
     with psycopg.connect(pg_module_dsn, autocommit=True, row_factory=dict_row) as c:
         for s in (TITULAIRE, MEMBRE, AUTRE):
             c.execute("INSERT INTO users (sub, email) VALUES (%s, %s)", (s, f"{s}@exemple.test"))

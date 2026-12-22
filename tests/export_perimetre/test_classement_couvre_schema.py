@@ -48,6 +48,26 @@ def test_le_classement_couvre_le_schema_reel(schema):
     assert set(resolu) == set(schema.colonnes)
 
 
+def test_le_schema_se_lit_pareil_sous_le_role_applicatif(schema, dsn_role_applicatif):
+    """Le rôle du service n'a aucun droit sur `alembic_version` : une lecture qui dépend
+    des droits (`information_schema`) la perdrait, et le classement serait refusé."""
+    with psycopg.connect(dsn_role_applicatif, row_factory=dict_row) as c:
+        assert lire_schema(c) == schema
+    assert "alembic_version" in schema.colonnes
+
+
+def test_sous_le_role_une_table_inconnue_sans_droits_est_refusee(conn, dsn_role_applicatif):
+    """La garde ne dépend pas des droits : une table que le rôle ne peut pas lire et que
+    personne n'a classée refuse, au lieu de passer inaperçue."""
+    conn.execute("CREATE TABLE table_sans_droits (id BIGSERIAL PRIMARY KEY, org_id BIGINT)")
+    try:
+        with psycopg.connect(dsn_role_applicatif, row_factory=dict_row) as c:
+            message = _refus(lire_schema(c), cl.CLASSEMENT)
+    finally:
+        conn.execute("DROP TABLE table_sans_droits")
+    assert "table `table_sans_droits` non classée" in message
+
+
 def test_une_entree_qui_nomme_une_vue_classe_sa_table(schema):
     """La bibliothèque publique se nomme par sa vue (#526) : la découverte la résout."""
     assert "guide_library" in cl.CLASSEMENT

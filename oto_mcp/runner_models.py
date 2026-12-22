@@ -92,6 +92,8 @@ MODELES: tuple[Modele, ...] = (
     # liste ; la garder serrée garde le coût d'un run prévisible. Le DERNIER hôte d'une
     # liste est un secours de capacité, moins cher que les autres sur l'entrée et la
     # sortie : `order` ne l'atteint que si les précédents refusent (429, panne).
+    # ⚠️ Un hôte peut cesser de servir un modèle sans prévenir :
+    # `python -m scripts.hotes_openrouter` dit lesquels ont disparu, et les prix.
     # Le raisonnement partage le plafond de complétion avec la réponse : chacun déclare
     # le sien (`max_output_tokens`), comme les modèles Mistral qui raisonnent.
     #
@@ -102,13 +104,20 @@ MODELES: tuple[Modele, ...] = (
            providers=("stepfun/fp8", "streamlake/fp8", "deepinfra/fp8")),
     Modele("deepseek/deepseek-v4-pro", "DeepSeek V4 Pro", "openrouter",
            effort="medium", max_output_tokens=16000,
-           providers=("streamlake/fp8", "baidu/fp8", "gmicloud/fp8")),
+           # Relevé du 22/12/2026, $/M (entrée/sortie/cache lu) : 0,853/1,707/0,071 et
+           # 0,837/1,673/0,069. GMI Cloud ne le sert plus, et aucun autre hôte fp8 ne tient
+           # l'écart : SiliconFlow est à +15 % sur le cache lu, l'essentiel de l'entrée d'un
+           # run long ; DeepInfra à +55 % sur l'entrée.
+           providers=("streamlake/fp8", "baidu/fp8")),
     # GLM-5.3 (z-ai/glm-5.3) RETIRÉ le 12/11/2026 : sur un run long (60 tours), il conclut
     # par du texte après une écriture au lieu d'enchaîner (20 tours sur 60), ce qui
     # termine le travail dans la boucle. À ne remettre qu'après un run long qui enchaîne.
     Modele("minimax/minimax-m3", "MiniMax M3", "openrouter",
            effort="medium", max_output_tokens=16000,
-           providers=("parasail/fp8", "streamlake/fp8", "gmicloud/fp8")),
+           # Relevé du 22/12/2026, $/M : 0,30/1,20/0,060 et 0,28/1,10/0,056. StreamLake et
+           # GMI Cloud ne le servent plus ; ces deux-là sont les seuls hôtes fp8 au tarif
+           # standard.
+           providers=("parasail/fp8", "deepinfra/fp8")),
     # ⚠️ Un modèle OUVERT servi par le GPU de L'INSTANCE (famille `self_hosted`) : un
     # serveur compatible Chat Completions (llama.cpp, vLLM) que l'opérateur fait tourner
     # lui-même. Aucun dépôt de clé, aucun connecteur : la réservation le remet sur la clé
@@ -185,11 +194,11 @@ def libelle_abonnement(famille: str, *, en: bool) -> str:
 #: serveurs qui reçoivent chaque tour (la consigne, les lignes lues, les résultats
 #: d'outils). Une RÉGION par hôte : `us`, `eu`, `cn`. Sources lues le 12/11/2026 :
 #: `GET https://openrouter.ai/api/v1/providers` (`headquarters`, `datacenters`) pour
-#: Anthropic (US), Mistral (FR), Baidu (CN), StreamLake (CN), DeepInfra (US),
-#: Parasail (US) et GMICloud (US, centres US) ; StepFun n'y a pas de siège : ses
-#: conditions (platform.stepfun.ai, « userservice ») relèvent du droit de Hong Kong,
-#: donc `cn`. ⚠️ Un hôte épinglé (`Modele.providers`) absent d'ici fait échouer un
-#: banc : un modèle ne se sert jamais sans dire où il tourne.
+#: Anthropic (US), Mistral (FR), Baidu (CN), StreamLake (CN), DeepInfra (US) et
+#: Parasail (US) ; StepFun n'y a pas de siège : ses conditions (platform.stepfun.ai,
+#: « userservice ») relèvent du droit de Hong Kong, donc `cn`. ⚠️ Un hôte épinglé
+#: (`Modele.providers`) absent d'ici fait échouer un banc : un modèle ne se sert jamais
+#: sans dire où il tourne.
 HOTES: dict[str, tuple[str, str]] = {
     "anthropic": ("Anthropic", "us"),
     "mistral": ("Mistral AI", "eu"),
@@ -198,7 +207,6 @@ HOTES: dict[str, tuple[str, str]] = {
     "baidu": ("Baidu", "cn"),
     "deepinfra": ("DeepInfra", "us"),
     "parasail": ("Parasail", "us"),
-    "gmicloud": ("GMI Cloud", "us"),
     #: Le GPU que l'instance fait tourner elle-même, dans sa région européenne.
     "self_hosted": ("Self-hosted", "eu"),
 }
@@ -228,9 +236,9 @@ def hebergement(model: Optional[str]) -> Optional[dict]:
     country}, router: {name, region} | None}`, None pour un modèle inconnu.
 
     `region` est la PIRE région de ses hôtes, routeur compris — `cn` dès qu'UN hôte de la
-    liste est en Chine, même en secours (MiniMax M3 : premier hôte aux US). `role` :
-    `only` (un seul hôte), sinon `first`, `backup`, et `last_backup` pour le dernier —
-    l'ordre de `provider.order`. Lève `KeyError` sur un hôte que `HOTES` ne connaît pas."""
+    liste est en Chine, même en secours. `role` : `only` (un seul hôte), sinon `first`,
+    `backup`, et `last_backup` pour le dernier — l'ordre de `provider.order`.
+    Lève `KeyError` sur un hôte que `HOTES` ne connaît pas."""
     m = _PAR_ID.get(model or "")
     if not m:
         return None

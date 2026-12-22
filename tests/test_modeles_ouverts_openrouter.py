@@ -47,7 +47,7 @@ def test_les_modeles_ouverts_sont_de_la_famille_openrouter_et_apres_les_autres()
     for m in ouverts:
         assert m.providers and m.max_output_tokens and m.effort, m.id
         # jamais fp4 ni un alias `~` : la liste borne le prix réglé et la quantification
-        assert not any("fp4" in p or p.startswith("~") for p in m.providers), m.id
+        assert all(p.endswith("/fp8") and not p.startswith("~") for p in m.providers), m.id
 
 
 def test_le_defaut_propose_ne_bouge_pas_quand_openrouter_est_servi():
@@ -289,7 +289,7 @@ def test_chaque_hote_epingle_dit_ou_il_tourne():
         assert h and h["region"] in ("us", "eu", "cn") and h["hosts"], m.id
 
 
-def test_la_region_d_un_modele_est_la_pire_de_ses_hotes():
+def test_la_region_d_un_modele_est_la_pire_de_ses_hotes(monkeypatch):
     assert runner_models.hebergement("claude-sonnet-5")["region"] == "us"
     assert runner_models.hebergement("mistral-large-2512")["region"] == "eu"
     flash = runner_models.hebergement(FLASH)
@@ -297,9 +297,17 @@ def test_la_region_d_un_modele_est_la_pire_de_ses_hotes():
     assert [(h["name"], h["region"], h["role"]) for h in flash["hosts"]] == [
         ("StepFun", "cn", "first"), ("StreamLake", "cn", "backup"),
         ("DeepInfra", "us", "last_backup")]
-    # Premier hôte aux US, un secours en Chine : la Chine, dite.
+    # MiniMax M3 : deux hôtes, tous aux US.
     minimax = runner_models.hebergement("minimax/minimax-m3")
-    assert minimax["hosts"][0]["region"] == "us" and minimax["region"] == "cn"
+    assert minimax["region"] == "us"
+    assert [(h["name"], h["region"], h["role"]) for h in minimax["hosts"]] == [
+        ("Parasail", "us", "first"), ("DeepInfra", "us", "last_backup")]
+    # Premier hôte aux US, un secours en Chine : la Chine, dite.
+    m = runner_models._PAR_ID[FLASH]
+    monkeypatch.setitem(runner_models._PAR_ID, FLASH,
+                        m._replace(providers=("parasail/fp8", "streamlake/fp8")))
+    mixte = runner_models.hebergement(FLASH)
+    assert mixte["hosts"][0]["region"] == "us" and mixte["region"] == "cn"
     assert runner_models.hebergement("inconnu") is None
 
 

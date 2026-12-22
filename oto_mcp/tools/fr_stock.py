@@ -31,6 +31,7 @@ from ..mcp_errors import McpError
 from .lecture import LECTURE
 
 from oto_mcp.fod import client as sirene_duckdb  # ADR 0028: scan offloaded to FOD
+from oto_mcp.fod.http import FodError
 
 #: SIRETs per `fr_stock_enrich(sirets=…)` call: the data service's batch bound
 #: (`sirene_stock.SIRETS_MAX`), refused here before the call with a named code.
@@ -192,16 +193,19 @@ def register(mcp: FastMCP) -> None:
         (~88 %): the company name is `raison_sociale`.
 
         Use cases:
-        - All NAF 4711F (supermarkets) in Marseille (`code_commune=13201` or `code_postal=13001`)
+        - All establishments of one activity in Marseille (`naf=…`, `code_commune=13201` or `code_postal=13001`)
         - All "Carrefour Express" branded locations (`enseigne='carrefour express'`)
-        - All "Intermarché" supermarkets in a département (`enseigne='intermarché', naf='47.11F', departement='26'`)
+        - All "Intermarché" sites in a département (`enseigne='intermarché', departement='26'`)
         - **Companies of 100-499 employees HEADQUARTERED in a département**
           (`departement='13', sieges_only=True, tranche_effectifs='22,31,32'`) — the
           clean way to enumerate ETI/large-PME by real HQ location + size, server-side.
 
         Args:
             op: "search" (default) or "info" (parquet vintage and freshness).
-            naf: APE/NAF code exact match (ex. "4711F").
+            naf: APE/NAF code, exact match, with or without the dot. The stock moves from
+                NAF rev. 2 (47.11F) to NAF 2025 (47.11K) in early 2027: `naf_nomenclature`
+                on a record says its list, and an empty answer may mean a code of the
+                other one. Closed establishments keep their former code.
             code_commune: INSEE COG code (5 digits, ex. "13201").
             code_postal: 5 digits (ex. "13001").
             departement: 2 chars for mainland France (e.g. "26") or 3 chars for overseas
@@ -242,18 +246,24 @@ def register(mcp: FastMCP) -> None:
             if tranche_effectifs
             else None
         )
-        items = sirene_duckdb.search(
-            naf=naf,
-            code_commune=code_commune,
-            code_postal=code_postal,
-            departement=departement,
-            denomination=denomination,
-            enseigne=enseigne,
-            active_only=active_only,
-            sieges_only=sieges_only,
-            tranche_effectifs=tranches,
-            limit=limit,
-            offset=offset,
-        )
+        try:
+            items = sirene_duckdb.search(
+                naf=naf,
+                code_commune=code_commune,
+                code_postal=code_postal,
+                departement=departement,
+                denomination=denomination,
+                enseigne=enseigne,
+                active_only=active_only,
+                sieges_only=sieges_only,
+                tranche_effectifs=tranches,
+                limit=limit,
+                offset=offset,
+            )
+        except FodError as e:
+            if e.status_code != 400:
+                raise
+            # The service's own words, unscrubbed: its refusal names what to send instead.
+            raise McpError(ErrorData(code=INVALID_PARAMS, message=e.detail)) from e
         _avec_raison_sociale(items)
         return {"items": items, "count": len(items), "limit": limit, "offset": offset}

@@ -1086,8 +1086,8 @@ def register(mcp: FastMCP) -> None:
         Args:
             siren: 9 digits. The source stores it as a NUMBER, so 150 rows lost their
                 leading zero — this is handled on both sides, pass the real SIREN.
-            naf: a full code ("8610Z") or a division prefix ("86"), which then covers
-                all its sub-classes.
+            naf: a full code as the source publishes it ("8610Z") or a division prefix
+                ("86"), which then covers all its sub-classes.
             annee: reporting year.
             departement: INSEE department code.
             obligee: True keeps only organisations under the legal obligation.

@@ -13,6 +13,7 @@ Config (env de process) : `FOD_BASE_URL` (ex. http://<ip-fod>:8000) + `FOD_API_T
 """
 from __future__ import annotations
 
+import json
 import os
 import random
 import re
@@ -92,7 +93,24 @@ def _public(texte: str) -> str:
 _TITRE_HTML_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 
 
+def _refus_nomme(r: httpx.Response) -> Optional[dict]:
+    """Le refus que FOD nomme par un `code` (`{"code": …, "successeurs": […]}`), sous
+    `detail` ou à la racine du corps ; None pour tout autre corps."""
+    try:
+        corps = r.json()
+    # noqa: SILENT — corps non-JSON : ce n'est pas un refus nommé
+    except ValueError:
+        return None
+    if isinstance(corps, dict) and isinstance(corps.get("detail"), dict):
+        corps = corps["detail"]
+    return corps if isinstance(corps, dict) and "code" in corps else None
+
+
 def _detail(r: httpx.Response) -> str:
+    refus = _refus_nomme(r)
+    if refus is not None:
+        # Entier et en JSON : coupé, il perdrait une partie des valeurs à reprendre.
+        return _public(json.dumps(refus, ensure_ascii=False))
     try:
         brut = r.json().get("detail", r.text)
     # noqa: SILENT — corps non-JSON : le texte brut EST le détail rendu

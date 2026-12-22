@@ -52,7 +52,7 @@ consumption describes a site without qualifying it, and doesn't locate everythin
 
 ## usage — going back up from a site to the company
 
-the two tiers return addresses or iris, never a siret. resolution is done with `fr_stock_search` (connector `sirene`) on the insee commune and the **5-character naf subclasses** — sirene can't read a 2-digit division.
+the two tiers return addresses or iris, never a siret. resolution is done with `fr_stock_search` (connector `sirene`) on the insee commune and the **5-character naf subclasses** — sirene can't read a 2-digit division. they are those of the list the stock holds: naf rev. 2, then naf 2025 from early 2027.
 
 ⚠️ matching is done on the address of the **establishment**, never the head office: a factory and its head office are commonly hundreds of kilometers apart.
 

@@ -1,6 +1,12 @@
 """VERS QUEL MODÈLE chaque modèle d'abonnement se replie : le réglage de l'org
 (`org_model_subscription_modes.repli_modeles`, qui l'a posé et quand).
 
+⚠️ **ELLE SE JOUE AVANT LA FUSION**, après la révision qui la précède. Le code neuf lit ses
+trois colonnes à CHAQUE lecture du réglage d'une org (`db/org_subscription_pool.py:62`,
+`get_mode`), interrupteur `OTO_REPLI_CLE_PLATEFORME_PERMIS` éteint compris : servi sans
+elles, il répondrait `UndefinedColumn` sur les abonnements de toutes les orgs. L'ancien code
+les ignore : prod et préprod partagent la base, la jouer d'abord est sûr.
+
 Des colonnes NEUVES sur une table déjà posée — le DDL est le fragment
 `db/schema/runs.py::MODEL_SUBSCRIPTION_REPLI_MODELES`, exécuté tel quel
 (`ADD COLUMN IF NOT EXISTS`).
@@ -13,10 +19,8 @@ défaut : toute org d'avant lit NULL, la règle d'avant à l'identique.
 réservation des travaux d'abonnement lit à chaque sondage : `lock_timeout` 5 s, un échec
 net qu'on rejoue plutôt qu'une attente qui bloquerait la file.
 
-**Ordre avec le code : AVANT le code.** Le code neuf lit ces colonnes à chaque lecture du
-réglage d'une org (`org_subscription_pool.get_mode`), interrupteur d'instance allumé ou non ;
-l'ancien code les ignore. Là où le démarrage joue encore le schéma, il pose les mêmes
-colonnes ; sous un rôle applicatif, il ne le fait plus.
+Là où le démarrage joue encore le schéma, il pose les mêmes colonnes ; sous un rôle
+applicatif, il ne le fait plus.
 
 Retour arrière : retire les colonnes, APRÈS être revenu à l'ancien code (le choix des orgs
 se perd, leurs replis repartent au même palier chez Anthropic).

@@ -136,8 +136,33 @@ def test_allume_une_org_sans_ligne_lit_le_meme_palier_et_ce_qui_se_propose(monte
                              "sub:haiku": "deepseek/deepseek-v4.1-flash-1017"},
         "allowed_models": [m.id for m in runner_models.MODELES
                            if m.family == "openrouter"],
-        "unavailable_models": {}}
+        "unavailable_models": {},
+        "china_hosting": {
+            "models": {m.id: [h["name"] for h in runner_models.hebergement(m.id)["hosts"]
+                              if h["region"] == "cn"]
+                       for m in runner_models.MODELES if m.family == "openrouter"},
+            "allowed": True,
+            "setting": f'PUT /api/orgs/{org["id"]}/model-regions {{"allow_cn": false}}'}}
     assert P.get_mode(org["id"], _F) is None, "lire n'écrit rien"
+
+
+def test_la_reponse_dit_la_chine_et_le_reglage_annonce_l_interdit(monter, org):
+    """Au choix (`PUT`) comme à la lecture ; le réglage nommé, joué tel quel, la coupe."""
+    import json
+    client = monter("1")
+    r = client.put(org["choix"], json={"models": _CHOIX}, headers=_h(org["admin"]))
+    chine = r.json()["china_hosting"]
+    assert chine["allowed"] is True
+    assert all(chine["models"].values()) and _CHOIX["sub:opus"] in chine["models"]
+    assert set(chine["models"]) <= set(r.json()["allowed_models"])
+    methode, chemin, corps = chine["setting"].split(" ", 2)
+    fait = client.request(methode, chemin, json=json.loads(corps), headers=_h(org["admin"]))
+    assert fait.status_code == 200, fait.text
+    lu = client.get(org["choix"], headers=_h(org["membre"])).json()
+    assert lu["china_hosting"]["allowed"] is False
+    assert lu["china_hosting"]["models"] == chine["models"]
+    assert {m: "region_blocked" for m in chine["models"]}.items() <= (
+        lu["unavailable_models"].items())
 
 
 def test_allume_un_admin_remplace_toute_la_correspondance(monter, org):

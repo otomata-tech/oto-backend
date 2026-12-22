@@ -249,6 +249,12 @@ def hebergement(model: Optional[str]) -> Optional[dict]:
             "router": ({"name": routeur[0], "region": routeur[1]} if routeur else None)}
 
 
+def hotes_en_chine(model: Optional[str]) -> list[str]:
+    """Les noms des hôtes de `model` en Chine, secours compris ; vide s'il n'en a aucun."""
+    return [h["name"] for h in (hebergement(model) or {"hosts": []})["hosts"]
+            if h["region"] == "cn"]
+
+
 #: La famille d'un travail SANS modèle qui joue une recette publiée (agent-recette,
 #: `capabilities/_declencheur_recette`). Aucun modèle du catalogue ne la porte : seul un
 #: worker qui réserve avec `provider="recette"` la sert (`db.claim_next_job`, clause de

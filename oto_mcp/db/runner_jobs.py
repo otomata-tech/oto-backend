@@ -1486,7 +1486,7 @@ def _a_commence(job_id: int, conn=None) -> bool:
 
 
 def _rien_commence() -> str:
-    """Le travail `rj` n'a encore RIEN FAIT (décision produit du 22/12/2026) : un run
+    """Le travail `rj` n'a encore RIEN FAIT : un run
     commencé attend Claude, le repli vers un modèle choisi ne prend que les autres — il ne
     refait donc jamais une action.
 

@@ -331,7 +331,7 @@ palier dont le modèle s'éteint à cet instant garde l'arrêt d'avant.
 
 ### Un run commencé attend Claude
 
-Décision du 22/12/2026 : le repli vers un modèle choisi ne prend que les travaux qui n'ont
+Le repli vers un modèle choisi ne prend que les travaux qui n'ont
 **rien commencé**. Il ne refait donc jamais une action. Un run a commencé dès un appel
 d'outil, ou un tour où le modèle a rendu quelque chose. Le travail qui DÉCOUVRE le plafond
 porte déjà un run, mais n'a rien fait : il se replie.
@@ -412,7 +412,10 @@ REST seulement, sur une instance qui le PERMET (`Capability.gate`) :
 `fallback_models_set_by`, `fallback_models_set_at`, et ce qui se choisit :
 `same_tier_models`, `suggested_models`, `allowed_models`, et `unavailable_models`
 (`{modèle: "disabled" | "region_blocked"}`, les cibles que CETTE org ne peut pas faire
-tourner). `PUT …/{family}/fallback-models`
+tourner), et `china_hosting` : les cibles qui ont au moins un hôte en Chine, secours compris
+(`models`, dérivé de `runner_models.hebergement`), si l'org le permet (`allowed`, vrai par
+défaut), et le réglage qui l'interdit (`setting` : `PUT /api/orgs/{id}/model-regions`
+`{"allow_cn": false}`). ⚠️ Un écran le dit AVANT le choix. `PUT …/{family}/fallback-models`
 `{"models": {…}}` (org_admin) **remplace toute la correspondance** (`null` ou absent = le
 même palier) et rend la même chose. Un modèle d'abonnement inconnu ou une cible qui n'est
 pas proposée : 400 `invalid_fallback_model`, rien n'est écrit. Ailleurs, rien : 404, ni
@@ -424,7 +427,7 @@ dépôt de la cible, et dit quand elle ne peut pas prendre le relais.
 ### Schéma
 
 Fragment `db/schema/runs.py::MODEL_SUBSCRIPTION_REPLI_MODELES`. **La révision se joue
-AVANT LE CODE** : `get_mode` nomme les colonnes, interrupteur allumé ou non ; l'ancien code les
+AVANT LA FUSION** : `get_mode` nomme les colonnes, interrupteur allumé ou non ; l'ancien code les
 ignore.
 
 ## Questions ouvertes

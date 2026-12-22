@@ -34,7 +34,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from ... import org_store, roles, runner_models
+from ... import db, org_store, roles, runner_models
 from ...db import org_subscription_limits, org_subscription_pool, user_subscriptions
 from ...db import runner_triggers as db_runner_triggers
 from .. import _abonnement, _modele
@@ -263,6 +263,21 @@ class SetOrgRepliModelesInput(BaseModel):
                      "Anthropic API (`same_tier_models`)."))
 
 
+class RepliEnChine(BaseModel):
+    """Où tournent les cibles proposées, dit AU MOMENT DU CHOIX : celles qui ont au moins
+    un hôte en Chine, si l'org le permet, et le réglage qui l'interdit."""
+    models: dict[str, list[str]] = Field(
+        description=("The `allowed_models` with at least one host in China, a backup host "
+                     "included → the names of those hosts. A job sent to one of them may "
+                     "run there."))
+    allowed: bool = Field(
+        description=("Whether this org lets its agents' models run in China. Default "
+                     "true. `false`: these models are `region_blocked`, their jobs wait."))
+    setting: str = Field(
+        description=("The call an org admin makes to forbid it, for every agent of the "
+                     "org (`org.model_regions.set`)."))
+
+
 class OrgRepliModeles(BaseModel):
     """VERS QUEL MODÈLE chaque modèle d'abonnement d'une org se replie — servi À PART du
     plafond (`OrgPlafond`), comme `fallback-when`, et seulement par une instance qui le
@@ -293,6 +308,9 @@ class OrgRepliModeles(BaseModel):
                      "`allowed_models` and `same_tier_models`: switched off by an admin "
                      "(`disabled`), or hosted in a region the org blocks "
                      "(`region_blocked`). A job sent to one of them waits."))
+    china_hosting: RepliEnChine = Field(
+        description=("Which targets may run in China, whether the org allows it, and the "
+                     "setting that forbids it. Tell the admin before they choose."))
 
 
 def _exiger(org_id: int, famille: str) -> None:
@@ -340,6 +358,8 @@ def _repli_quand_servi(org_id: int, famille: str) -> dict:
 def _repli_modeles_servi(org_id: int, famille: str) -> dict:
     """La correspondance que l'org a posée, CHAQUE modèle d'abonnement de la famille y
     figurant (None = le même palier), et ce que le catalogue propose et permet."""
+    # Ici, pas en tête : l'importer plus tôt déplacerait ses routes dans la table figée.
+    from .model_regions import PATH as reglage_des_regions
     ligne = org_subscription_pool.get_mode(org_id, famille) or {}
     choisis = ligne.get("repli_modeles") or {}
     quand = ligne.get("repli_modeles_at")
@@ -357,7 +377,13 @@ def _repli_modeles_servi(org_id: int, famille: str) -> dict:
             "unavailable_models": {
                 m: motif for m in (*runner_models.MODELES_DE_REPLI_AU_CHOIX,
                                    *(palier[s] for s in sources if s in palier))
-                if (motif := _motif_d_indisponibilite(org_id, m))}}
+                if (motif := _motif_d_indisponibilite(org_id, m))},
+            "china_hosting": {
+                "models": {m: hotes for m in runner_models.MODELES_DE_REPLI_AU_CHOIX
+                           if (hotes := runner_models.hotes_en_chine(m))},
+                "allowed": db.regions_de_modeles.chine_permise(org_id) is not False,
+                "setting": (f"PUT {reglage_des_regions.replace('{id}', str(org_id))} "
+                            '{"allow_cn": false}')}}
 
 
 def _motif_d_indisponibilite(org_id: int, modele: str) -> Optional[str]:
@@ -694,7 +720,8 @@ CAPABILITIES += [
         description=("Read WHICH MODEL each subscription model of this org falls back to "
                      "(`fallback_models`, null = the same tier on the Anthropic API), who "
                      "set it and when; and what can be chosen: `same_tier_models`, "
-                     "`suggested_models`, `allowed_models`."),
+                     "`suggested_models`, `allowed_models`; and which of them may run in "
+                     "China, with the setting that forbids it (`china_hosting`)."),
         rest=RestBinding("GET", _PATH_REPLI_MODELES, _ID),
     ),
     Capability(
@@ -712,7 +739,9 @@ CAPABILITIES += [
                      "target's provider, else the shared key if `platform-key-fallback` is "
                      "on and that key is granted to the org, within its daily quota. A job "
                      "whose target is switched off, or runs in a region the org blocks, "
-                     "waits for its subscription: never another model. Applies from the "
+                     "waits for its subscription: never another model. Some targets may "
+                     "run in China, allowed by default: `china_hosting` in the answer "
+                     "names them and the setting that forbids it. Applies from the "
                      "next job. Org admin."),
         rest=RestBinding("PUT", _PATH_REPLI_MODELES, _ID),
     ),

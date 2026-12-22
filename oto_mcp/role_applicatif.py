@@ -55,9 +55,14 @@ def regime_exige() -> bool:
 
 def _exiger_le_role() -> str | None:
     """Le rôle déclaré ; None s'il manque sur une instance qui n'exige pas le régime.
-    Manquant alors que l'instance l'exige : refus nommé."""
+    La déclaration se lit d'abord, toujours : illisible, elle lève, rôle présent ou non ;
+    absente, un avertissement. Rôle manquant alors que l'instance l'exige : refus nommé."""
+    exige = regime_exige()
+    if not os.environ.get(EXIGE, "").strip():
+        logger.warning("%s absente : l'instance ne se déclare pas basculée sous le rôle "
+                       "applicatif (docs/role-applicatif.md)", EXIGE)
     role = role_declare()
-    if role is None and regime_exige():
+    if role is None and exige:
         raise RegimeIncoherent(
             f"{EXIGE} est posée : l'instance tourne sous le rôle applicatif, mais "
             f"{REGIME} manque (docs/role-applicatif.md)")
@@ -205,6 +210,19 @@ def ecarts(conn, role: str) -> tuple[set, set]:
 #: membre). Y ajouter un nom est un choix explicite, relu.
 APPARTENANCES_ADMISES: frozenset[str] = frozenset()
 
+def _securite_definer_admises() -> dict[str, tuple[str, str]]:
+    from .db import lectures_sensibles
+    return {f"{lectures_sensibles.NOM_FONCTION_PURGE}()":
+            ("lectures_sensibles", lectures_sensibles.CORPS_PURGE)}
+
+
+#: Les fonctions SECURITY DEFINER admises dans le schéma de l'application, chacune nommée :
+#: nom et arguments exacts -> (la table dont le propriétaire doit aussi posséder la
+#: fonction, le corps attendu). Une fonction admise est encore en plpgsql, a pour seul
+#: réglage `search_path = <schéma de l'application>, pg_temp` et n'est pas exécutable par
+#: PUBLIC. Y ajouter une fonction est un choix explicite, relu.
+SECURITY_DEFINER_ADMISES: dict[str, tuple[str, str]] = _securite_definer_admises()
+
 #: Les seuls droits qu'un objet du schéma peut donner au rôle, ou à PUBLIC.
 PRIVILEGES_ADMIS: frozenset[str] = frozenset({"SELECT", "INSERT", "UPDATE", "DELETE", "USAGE"})
 
@@ -279,7 +297,72 @@ _EXCES = """
       ARRAY(SELECT format('%%s(%%s)', f.proname, pg_get_function_identity_arguments(f.oid))
             FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace
             WHERE n.nspname = current_schema() AND f.prosecdef
-            ORDER BY 1) AS security_definer
+              AND NOT EXISTS (
+                SELECT 1 FROM unnest(%(definer_noms)s::text[], %(definer_tables)s::text[],
+                                     %(definer_corps)s::text[]) AS adm(nom, tab, corps)
+                WHERE adm.nom = format('%%s(%%s)', f.proname,
+                                       pg_get_function_identity_arguments(f.oid))
+                  AND f.proowner = (SELECT c.relowner FROM pg_class c
+                                    WHERE c.relnamespace = n.oid AND c.relname = adm.tab)
+                  AND f.prolang = (SELECT l.oid FROM pg_language l
+                                   WHERE l.lanname = 'plpgsql')
+                  AND f.prosrc = adm.corps
+                  AND f.proconfig = ARRAY[format('search_path=%%s, pg_temp',
+                                                 quote_ident(current_schema()))]
+                  AND NOT EXISTS (SELECT 1 FROM aclexplode(
+                                    COALESCE(f.proacl, acldefault('f', f.proowner))) a
+                                  WHERE a.grantee = 0))
+            ORDER BY 1) AS security_definer,
+      ARRAY(SELECT format('%%s.%%s(%%s)', n.nspname, f.proname,
+                          pg_get_function_identity_arguments(f.oid))
+            FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace
+            WHERE n.nspname <> current_schema() AND n.nspname !~ '^pg_'
+              AND n.nspname <> 'information_schema' AND f.prosecdef
+              AND EXISTS (SELECT 1 FROM aclexplode(
+                            COALESCE(f.proacl, acldefault('f', f.proowner))) a
+                          WHERE a.grantee = 0)
+            ORDER BY 1) AS definer_public_ailleurs,
+      ARRAY(SELECT DISTINCT format('%%s.%%s:%%s', n.nspname, c.relname, a.privilege_type)
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace,
+                 aclexplode(c.relacl) a
+            WHERE n.nspname <> current_schema() AND n.nspname !~ '^pg_'
+              AND n.nspname <> 'information_schema'
+              AND a.grantee = 0 AND a.privilege_type = ANY(%(admis)s::text[])
+            UNION
+            SELECT DISTINCT format('%%s.%%s.%%s:%%s', n.nspname, c.relname, att.attname,
+                                   a.privilege_type)
+            FROM pg_attribute att JOIN pg_class c ON c.oid = att.attrelid
+                 JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(att.attacl) a
+            WHERE n.nspname <> current_schema() AND n.nspname !~ '^pg_'
+              AND n.nspname <> 'information_schema' AND NOT att.attisdropped
+              AND a.grantee = 0 AND a.privilege_type = ANY(%(admis)s::text[])
+            ORDER BY 1) AS dml_public_ailleurs,
+      ARRAY(SELECT DISTINCT format('%%s:%%s', c.relname, a.privilege_type)
+            FROM pg_class c, aclexplode(c.relacl) a
+            WHERE a.grantee = r.oid AND a.is_grantable
+            UNION
+            SELECT DISTINCT format('%%s.%%s:%%s', c.relname, att.attname, a.privilege_type)
+            FROM pg_attribute att JOIN pg_class c ON c.oid = att.attrelid,
+                 aclexplode(att.attacl) a
+            WHERE NOT att.attisdropped AND a.grantee = r.oid AND a.is_grantable
+            UNION
+            SELECT DISTINCT format('%%s():%%s', f.proname, a.privilege_type)
+            FROM pg_proc f, aclexplode(f.proacl) a
+            WHERE a.grantee = r.oid AND a.is_grantable
+            UNION
+            SELECT DISTINCT format('%%s:%%s', n.nspname, a.privilege_type)
+            FROM pg_namespace n, aclexplode(n.nspacl) a
+            WHERE a.grantee = r.oid AND a.is_grantable
+            UNION
+            SELECT DISTINCT format('%%s:%%s', d.datname, a.privilege_type)
+            FROM pg_database d, aclexplode(d.datacl) a
+            WHERE d.datname = current_database() AND a.grantee = r.oid AND a.is_grantable
+            ORDER BY 1) AS transmissibles,
+      ARRAY(SELECT DISTINCT format('%%s:%%s', COALESCE(n.nspname, '*'), d.defaclobjtype)
+            FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
+            WHERE d.defaclrole = r.oid
+               OR EXISTS (SELECT 1 FROM aclexplode(d.defaclacl) a WHERE a.grantee = r.oid)
+            ORDER BY 1) AS par_defaut
     FROM r
 """
 
@@ -300,9 +383,16 @@ def exces_du_role(conn, role: str) -> list[str]:
     à PUBLIC ; un droit à PUBLIC sur une relation du schéma de l'application, même dans
     `PRIVILEGES_ADMIS` ; un droit du rôle sur une relation ou un schéma hors du schéma de
     l'application ; TEMPORARY sur la base ; une fonction SECURITY DEFINER dans le schéma
-    de l'application."""
+    de l'application, hors `SECURITY_DEFINER_ADMISES` ; hors de ce schéma, une fonction
+    SECURITY DEFINER exécutable par PUBLIC ou un droit DML à PUBLIC ; un droit reçu avec
+    GRANT OPTION ; un privilège par défaut (`pg_default_acl`) posé par le rôle ou à lui."""
+    definer = sorted(SECURITY_DEFINER_ADMISES.items())
     r = conn.execute(_EXCES, {"role": role, "admises": sorted(APPARTENANCES_ADMISES),
-                              "admis": sorted(PRIVILEGES_ADMIS)}).fetchone()
+                              "admis": sorted(PRIVILEGES_ADMIS),
+                              "definer_noms": [nom for nom, _ in definer],
+                              "definer_tables": [table for _, (table, _c) in definer],
+                              "definer_corps": [corps for _, (_t, corps) in definer]}
+                     ).fetchone()
     if r is None:
         raise RegimeIncoherent(f"{REGIME} : le rôle « {role} » n'existe pas")
     exces = [libelle for libelle, drapeau in (
@@ -319,7 +409,12 @@ def exces_du_role(conn, role: str) -> list[str]:
     for libelle, cle in (("droits hors DML", "hors_dml"),
                          ("droits à PUBLIC dans le schéma", "dml_public"),
                          ("droits hors du schéma", "hors_schema"),
-                         ("fonctions SECURITY DEFINER", "security_definer")):
+                         ("fonctions SECURITY DEFINER", "security_definer"),
+                         ("fonctions SECURITY DEFINER exécutables par PUBLIC hors du schéma",
+                          "definer_public_ailleurs"),
+                         ("droits à PUBLIC hors du schéma", "dml_public_ailleurs"),
+                         ("droits transmissibles (GRANT OPTION)", "transmissibles"),
+                         ("privilèges par défaut", "par_defaut")):
         if r[cle]:
             exces.append(_premiers(libelle, r[cle]))
     return exces

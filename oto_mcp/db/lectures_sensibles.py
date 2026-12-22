@@ -89,6 +89,54 @@ JOURS_MAX = 3650
 #: La durée appliquée à une org qui n'en a pas de posée : un an.
 JOURS_DEFAUT = 365
 
+# ── la fonction de purge du propriétaire ──────────────────────────────────────
+#
+# SECURITY DEFINER, sans aucun paramètre : elle lit elle-même la durée en vigueur pour
+# chaque org (`lectures_sensibles_conservation` ; pendant le délai d'une baisse, la durée
+# d'avant), applique le plancher `JOURS_MIN` et n'efface que les lignes au-delà.
+# `search_path` fixé au schéma de l'application (lu à la pose), EXECUTE retiré à PUBLIC.
+# Son texte fait foi pour le contrôle du rôle : `role_applicatif.SECURITY_DEFINER_ADMISES`
+# compare le corps (`CORPS_PURGE`) et le `search_path` de la fonction posée.
+NOM_FONCTION_PURGE = "lectures_sensibles_purger"
+
+#: La durée en vigueur pour l'org de la ligne `l` : la durée posée, ou, pendant le délai
+#: d'une baisse (`baisse_effective_le` à venir), la plus longue des deux.
+_JOURS_EN_VIGUEUR = (
+    "(SELECT CASE WHEN c.baisse_effective_le > now() "
+    "THEN GREATEST(c.jours, c.jours_avant) ELSE c.jours END "
+    "FROM lectures_sensibles_conservation c WHERE c.org_id = l.org_id)")
+
+#: Une ligne échue : plus ancienne que la durée en vigueur pour son org, ou que
+#: `JOURS_DEFAUT` quand l'org n'en a pas ; jamais avant `JOURS_MIN`.
+ECHUE_EN_VIGUEUR = (f"l.lu_le < now() - make_interval(days => GREATEST({JOURS_MIN}, "
+                    f"COALESCE({_JOURS_EN_VIGUEUR}, {JOURS_DEFAUT})))")
+
+CORPS_PURGE = f"""
+DECLARE
+    n bigint;
+BEGIN
+    PERFORM set_config('{DRAPEAU_PURGE}', 'on', true);
+    DELETE FROM lectures_sensibles l WHERE {ECHUE_EN_VIGUEUR};
+    GET DIAGNOSTICS n = ROW_COUNT;
+    PERFORM set_config('{DRAPEAU_PURGE}', 'off', true);
+    RETURN n;
+END
+"""
+
+#: La pose, en une instruction (révision et démarrage) : le schéma courant est lu au
+#: moment de la pose et fixé dans le `search_path` de la fonction.
+FONCTION_PURGE = f"""
+DO $pose$
+BEGIN
+    EXECUTE format($ddl$CREATE OR REPLACE FUNCTION %1$I.{NOM_FONCTION_PURGE}() RETURNS bigint
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path = %1$I, pg_temp
+        AS $corps${CORPS_PURGE}$corps$$ddl$, current_schema());
+    EXECUTE format('REVOKE ALL ON FUNCTION %1$I.{NOM_FONCTION_PURGE}() FROM PUBLIC',
+                   current_schema());
+END
+$pose$
+"""
+
 
 def poser_ajout_seul(conn) -> bool:
     """Au démarrage, après `_SCHEMA` : la fonction (reposée, sans verrou de table) et les

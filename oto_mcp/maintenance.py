@@ -1088,9 +1088,43 @@ def role_applicatif(*, dry_run: bool = False) -> dict:
     EXACTEMENT ceux de la table (`db/droits_du_role.py`). Lève sur tout écart — un geste de
     l'hébergeur sur les droits d'un rôle REMPLACE ses GRANT ; seule l'étape des migrations
     les rejoue. Lecture seule : `--dry-run` n'y change rien. Régime d'avant la bascule :
-    rien à comparer."""
+    rien à comparer.
+
+    **Un écart alerte l'équipe** (hors `--dry-run`) : le courriel d'équipe aux admins de
+    plateforme de l'instance (`alertes_equipe`), et le suivi d'erreurs ; puis l'erreur
+    remonte, journalisée par `run`, dont la sortie reste 0 hors `--strict`."""
     from . import role_applicatif as regime
-    return regime.sonde()
+    try:
+        return regime.sonde()
+    except Exception as e:
+        if not dry_run:
+            _alerter_role_applicatif(f"{type(e).__name__} : {e}")
+        raise
+
+
+def _alerter_role_applicatif(ecart: str) -> None:
+    """Le courriel d'équipe et le suivi d'erreurs d'un écart de la sonde du rôle
+    applicatif. Personne à qui écrire, ou un envoi refusé : une ligne ERROR. Ne lève pas :
+    l'écart lui-même remonte par l'appelant."""
+    try:
+        import sentry_sdk
+        sentry_sdk.capture_message(f"role-applicatif : {ecart}", level="error")
+    except Exception:  # noqa: SILENT — le suivi indisponible n'empêche pas le courriel
+        pass
+    try:
+        from . import alertes_equipe, email_templates
+        equipe = alertes_equipe.destinataires()
+        if not equipe:
+            logger.error("maintenance role-applicatif : aucun admin de plateforme actif sur "
+                         "l'instance — alerte NON envoyée")
+            return
+        for adresse in equipe:
+            if not email_templates.send_role_applicatif_email(adresse, ecart=ecart):
+                logger.error("maintenance role-applicatif : alerte refusée pour une adresse "
+                             "de l'équipe")
+    except Exception as e:  # noqa: SILENT — dit au journal, l'écart remonte par l'appelant
+        logger.error("maintenance role-applicatif : alerte NON envoyée (%s)",
+                     type(e).__name__)
 
 
 _TRAVAUX: dict[str, Callable[..., dict]] = {

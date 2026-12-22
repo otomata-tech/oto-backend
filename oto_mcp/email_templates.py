@@ -888,6 +888,24 @@ def send_embed_plafond_email(to: str, *, consommes: int, plafond: int) -> bool:
         mention=_charte.mention_transactionnelle(m, None), locale="fr"))
 
 
+def send_role_applicatif_email(to: str, *, ecart: str) -> bool:
+    """L'alerte d'équipe du minuteur de maintenance : la sonde du rôle applicatif
+    (`maintenance role-applicatif`, docs/role-applicatif.md) a relevé un écart. Un
+    message par admin de plateforme, à chaque passage du minuteur tant que l'écart dure."""
+    m = _charte.marque(None)
+    subject = "[équipe] Rôle applicatif : la sonde a relevé un écart"
+    contenu = (
+        f'<p style="{_charte.PARA}">La sonde du rôle applicatif '
+        f'(<code>oto-mcp maintenance role-applicatif</code>) a relevé un écart :</p>'
+        f'<p style="{_charte.PARA}"><code>{_email._esc(ecart)}</code></p>'
+        f'<p style="{_charte.PARA}">Relancer la sonde avec <code>--strict</code> après '
+        f'correction ; un écart de droits se rattrape en rejouant l\'étape des migrations '
+        f'(<code>oto-mcp base preparer</code>).</p>')
+    return _envoyer(m, to, subject, _charte.page(
+        m, contenu, preheader="écart relevé par la sonde du rôle applicatif",
+        mention=_charte.mention_transactionnelle(m, None), locale="fr"))
+
+
 #: Le changement de double authentification, lu par une personne (événement Logto, ou
 #: la remise à zéro par un opérateur, `alerte_facteurs_admin.REMISE_A_ZERO`).
 _CHANGEMENTS_FACTEURS = {

@@ -207,6 +207,16 @@ def test_un_droit_hors_dml_refuse_le_demarrage(base, monkeypatch, geste, motif):
      r"droits hors du schéma annexe_\w+:USAGE"),
     ("CREATE FUNCTION f_{suffixe}() RETURNS int LANGUAGE sql SECURITY DEFINER "
      "AS 'SELECT 1'", r"fonctions SECURITY DEFINER f_\w+\(\)"),
+    ("CREATE SCHEMA annexe_{suffixe}; CREATE FUNCTION annexe_{suffixe}.f() RETURNS int "
+     "LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'",
+     r"exécutables par PUBLIC hors du schéma annexe_\w+\.f\(\)"),
+    ("CREATE SCHEMA annexe_{suffixe}; CREATE TABLE annexe_{suffixe}.t (i int); "
+     "GRANT SELECT ON annexe_{suffixe}.t TO PUBLIC",
+     r"droits à PUBLIC hors du schéma annexe_\w+\.t:SELECT"),
+    ("GRANT USAGE ON SCHEMA public TO {role} WITH GRANT OPTION",
+     r"GRANT OPTION\) public:USAGE"),
+    ("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO {role}",
+     r"privilèges par défaut public:r"),
 ])
 def test_un_role_trop_puissant_est_refuse_par_le_demarrage_et_la_livraison(
         base, pg_dsn, monkeypatch, geste, motif):
@@ -234,10 +244,85 @@ def test_un_role_trop_puissant_est_refuse_par_le_demarrage_et_la_livraison(
             proprio.execute("REVOKE SELECT ON alembic_version FROM PUBLIC")
             proprio.execute("REVOKE INSERT (name) ON tenants FROM PUBLIC")
             proprio.execute(f"REVOKE CREATE ON SCHEMA public FROM {role}")
+            proprio.execute(f"REVOKE USAGE ON SCHEMA public FROM {role}")
+            proprio.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+                            f"REVOKE SELECT ON TABLES FROM {role}")
             proprio.execute(f"REVOKE CREATE ON DATABASE {nom_base} FROM {role}")
             root.execute(f"ALTER ROLE {role} NOCREATEDB")
             root.execute(f"DROP ROLE IF EXISTS groupe_{suffixe}")
         assert _livrer(base, monkeypatch) == 0
+
+
+def test_un_droit_transmissible_refuse_le_demarrage(base, monkeypatch):
+    """Reçu avec GRANT OPTION : refus au démarrage ; la livraison le retire."""
+    role = base[2]
+    with _proprio(base) as conn:
+        conn.execute(f"GRANT SELECT ON orgs TO {role} WITH GRANT OPTION")
+        conn.commit()
+    with pytest.raises(role_applicatif.RegimeIncoherent, match=r"GRANT OPTION\) orgs:SELECT"):
+        _sous_le_service(base, monkeypatch, role_applicatif.controler_le_demarrage)
+    assert _livrer(base, monkeypatch) == 0
+    _sous_le_service(base, monkeypatch, role_applicatif.controler_le_demarrage)
+
+
+# --- la fonction SECURITY DEFINER admise, telle que posée -------------------------------
+
+def _poser_la_purge(base):
+    from oto_mcp.db import lectures_sensibles as journal
+    with psycopg.connect(base[0], autocommit=True) as proprio:
+        proprio.execute(journal.FONCTION_PURGE)
+
+
+def test_la_purge_posee_telle_quelle_est_admise(base, monkeypatch):
+    _poser_la_purge(base)
+    with _proprio(base) as conn:
+        r = conn.execute("SELECT proconfig, prosecdef FROM pg_proc "
+                         "WHERE proname = 'lectures_sensibles_purger'").fetchone()
+    assert r["prosecdef"] and r["proconfig"] == ["search_path=public, pg_temp"]
+    _sous_le_service(base, monkeypatch, role_applicatif.controler_le_demarrage)
+
+
+@pytest.mark.parametrize("geste", [
+    "GRANT EXECUTE ON FUNCTION lectures_sensibles_purger() TO PUBLIC",
+    "ALTER FUNCTION lectures_sensibles_purger() RESET search_path",
+    "ALTER FUNCTION lectures_sensibles_purger() SET search_path = public",
+    "ALTER FUNCTION lectures_sensibles_purger() SET work_mem = '1MB'",
+    "CREATE OR REPLACE FUNCTION lectures_sensibles_purger() RETURNS bigint "
+    "LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp "
+    "AS $$BEGIN RETURN 0; END$$",
+])
+def test_la_purge_n_est_admise_que_telle_que_posee(base, monkeypatch, geste):
+    """L'admission est nommée : corps, réglages et droits de la fonction posée."""
+    _poser_la_purge(base)
+    with psycopg.connect(base[0], autocommit=True) as proprio:
+        proprio.execute(geste)
+    try:
+        with pytest.raises(role_applicatif.RegimeIncoherent,
+                           match=r"SECURITY DEFINER lectures_sensibles_purger\(\)"):
+            _sous_le_service(base, monkeypatch, role_applicatif.controler_le_demarrage)
+    finally:
+        _poser_la_purge(base)
+    _sous_le_service(base, monkeypatch, role_applicatif.controler_le_demarrage)
+
+
+def test_la_purge_d_un_autre_proprietaire_n_est_pas_admise(base, pg_dsn, monkeypatch):
+    _poser_la_purge(base)
+    autre = "oto_test_autre_" + uuid.uuid4().hex[:6]
+    with psycopg.connect(pg_dsn, autocommit=True) as root:
+        root.execute(f"CREATE ROLE {autre} NOLOGIN")
+    with psycopg.connect(base[0], autocommit=True) as proprio:
+        proprio.execute(f"ALTER FUNCTION lectures_sensibles_purger() OWNER TO {autre}")
+    try:
+        with pytest.raises(role_applicatif.RegimeIncoherent,
+                           match=r"SECURITY DEFINER lectures_sensibles_purger\(\)"):
+            _sous_le_service(base, monkeypatch, role_applicatif.controler_le_demarrage)
+    finally:
+        with psycopg.connect(base[0], autocommit=True) as proprio:
+            proprio.execute("ALTER FUNCTION lectures_sensibles_purger() OWNER TO "
+                            "CURRENT_USER")
+        _poser_la_purge(base)
+        with psycopg.connect(pg_dsn, autocommit=True) as root:
+            root.execute(f"DROP ROLE IF EXISTS {autre}")
 
 
 def _temporary(conn, role):

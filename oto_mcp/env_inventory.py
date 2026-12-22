@@ -992,7 +992,8 @@ _REGLAGES: tuple[Variable, ...] = (
              "`1`, `true`, `yes`, `on` l'allument : sans `OTO_MCP_APP_ROLE`, ou sous une "
              "connexion qui n'est pas celle du rôle, le démarrage refuse et la sonde "
              "`maintenance role-applicatif` échoue. Absente, vide ou un non : comportement "
-             "d'avant, pour les instances non basculées. Toute autre valeur lève au démarrage.",
+             "d'avant, pour les instances non basculées (absente : un avertissement au "
+             "journal). Toute autre valeur lève, rôle déclaré ou non.",
              ("oto_mcp/role_applicatif.py:53",)),
     Variable("OTO_MCP_MIGRATION_DATABASE_URL", Classe.REGLAGE, "",
              "L'URL du PROPRIÉTAIRE de la base, lue par la seule étape des migrations "

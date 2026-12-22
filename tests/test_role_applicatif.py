@@ -131,6 +131,63 @@ def test_sans_declaration_ni_role_le_demarrage_ne_change_pas(monkeypatch, caplog
         server._prepare_database()
     assert appels == [1]
     assert "régime d'avant la bascule" in caplog.text
+    assert f"{EXIGE} absente" in caplog.text
+
+
+@pytest.mark.parametrize("fn", ["controler_le_demarrage", "sonde"])
+def test_une_declaration_illisible_leve_meme_avec_le_role(monkeypatch, fn):
+    from oto_mcp import interrupteurs
+    from oto_mcp.db import _conn
+    monkeypatch.setenv(ROLE, "oto_app")
+    monkeypatch.setenv(EXIGE, "peut-etre")
+    monkeypatch.setattr(_conn, "_connect", lambda: pytest.fail("connexion inattendue"))
+    with pytest.raises(interrupteurs.InterrupteurIllisible, match=EXIGE):
+        getattr(role_applicatif, fn)()
+
+
+# --- l'alerte du minuteur ---------------------------------------------------------------
+
+@pytest.fixture
+def alerte(monkeypatch):
+    from oto_mcp import alertes_equipe, email_templates
+    envoyes: list[tuple[str, str]] = []
+    monkeypatch.setattr(alertes_equipe, "destinataires", lambda: ["a@exemple.test",
+                                                                  "b@exemple.test"])
+    monkeypatch.setattr(email_templates, "send_role_applicatif_email",
+                        lambda to, *, ecart: envoyes.append((to, ecart)) or True)
+
+    def ecart():
+        raise role_applicatif.RegimeIncoherent("droits du rôle applicatif : écart")
+    monkeypatch.setattr(role_applicatif, "sonde", ecart)
+    return envoyes
+
+
+def test_un_ecart_de_la_sonde_alerte_l_equipe_et_sort_en_zero(alerte):
+    from oto_mcp import maintenance
+    assert maintenance.run(["role-applicatif"]) == 0
+    assert [to for to, _ in alerte] == ["a@exemple.test", "b@exemple.test"]
+    assert all("écart" in ecart for _, ecart in alerte)
+
+
+def test_a_blanc_la_sonde_n_alerte_pas(alerte):
+    from oto_mcp import maintenance
+    assert maintenance.run(["role-applicatif"], dry_run=True) == 0
+    assert alerte == []
+
+
+def test_strict_un_ecart_sort_en_un(alerte):
+    from oto_mcp import maintenance
+    assert maintenance.run(["role-applicatif"], strict=True) == 1
+    assert len(alerte) == 2
+
+
+def test_le_gabarit_de_l_alerte_echappe_l_ecart(monkeypatch):
+    from oto_mcp import email_templates
+    partis = []
+    monkeypatch.setattr(email_templates._email, "_send",
+                        lambda to, subject, html, **kw: partis.append(html) or True)
+    assert email_templates.send_role_applicatif_email("a@exemple.test", ecart="<b>x</b>")
+    assert "&lt;b&gt;x&lt;/b&gt;" in partis[0] and "<b>x</b>" not in partis[0]
 
 
 # --- `oto-mcp base preparer` ------------------------------------------------------------

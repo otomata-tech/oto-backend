@@ -56,8 +56,9 @@ cible (`docs/instance-cible.md`). Le tout sous `DATABASE_URL`, celle du proprié
 **Une instance basculée le déclare** : `OTO_MCP_ROLE_APPLICATIF_EXIGE=1` (interrupteur
 oui/non, `interrupteurs.oui_non` ; une autre valeur refuse le démarrage). Posée, le régime y
 est obligatoire : sans `OTO_MCP_APP_ROLE`, ou sous une connexion qui n'est pas celle du rôle,
-le démarrage refuse et la sonde échoue. Absente, rien ne change : une instance non basculée
-tourne comme avant.
+le démarrage refuse et la sonde échoue. Elle se lit d'abord, toujours : une valeur illisible
+refuse, rôle déclaré ou non. Absente, un avertissement au journal, et rien d'autre ne change :
+une instance non basculée tourne comme avant.
 
 `role_applicatif.prendre_l_url_des_migrations` est le seul lieu qui lit l'URL du
 propriétaire. Il la substitue à `DATABASE_URL` pour tout le processus de l'étape des
@@ -132,8 +133,17 @@ Le droit de connexion à la base n'est pas dans cette table. En prod, la base ne
   - dont le schéma de l'application donne un droit à `PUBLIC` sur une relation, même
     dans `PRIVILEGES_ADMIS` (`alembic_version` compris) ;
   - qui reçoit un droit sur une relation ou un schéma hors du schéma de l'application ;
-  - dont le schéma de l'application porte une fonction `SECURITY DEFINER`. `EXECUTE`,
-    donné à `PUBLIC` par défaut, n'entre pas dans le contrôle.
+  - dont le schéma de l'application porte une fonction `SECURITY DEFINER`, hors liste
+    nommée `SECURITY_DEFINER_ADMISES` : nom et arguments exacts, possédée par le
+    propriétaire de la table qu'elle sert, en plpgsql, corps égal au texte attendu, pour
+    seul réglage `search_path = <schéma>, pg_temp`, fermée à `PUBLIC` ;
+  - hors du schéma de l'application, si une fonction `SECURITY DEFINER` y est exécutable
+    par `PUBLIC`, ou si une relation y donne un droit DML à `PUBLIC` ;
+  - qui reçoit un droit avec `GRANT OPTION`, sur une relation, une colonne, une fonction,
+    un schéma ou la base ;
+  - qui pose, ou reçoit, un privilège par défaut (`pg_default_acl`).
+  `EXECUTE`, donné à `PUBLIC` par défaut sur les fonctions ordinaires, n'entre pas dans
+  le contrôle.
 - **Démarrage** (`role_applicatif.controler_le_demarrage`, en tête de
   `_prepare_database`) : sous le régime, refus si la session n'est pas ouverte ET jouée
   sous `OTO_MCP_APP_ROLE` (`session_user` = `current_user` = le rôle), si le prédicat
@@ -146,7 +156,9 @@ Le droit de connexion à la base n'est pas dans cette table. En prod, la base ne
   schéma compris) et lève sur tout écart, manquant ou en trop. Quel que soit le régime,
   elle lève si cette connexion est jouée sous le propriétaire du schéma.
   Elle est dans `maintenance all` (timer quotidien) ; `--strict` rend 1, pour un contrôle
-  après un geste de l'hébergeur sur les droits d'un rôle, qui REMPLACE ses `GRANT`.
+  après un geste de l'hébergeur sur les droits d'un rôle, qui REMPLACE ses `GRANT`. Un
+  écart (hors `--dry-run`) alerte l'équipe : courriel aux admins de plateforme de
+  l'instance (`alertes_equipe`) et suivi d'erreurs ; la sortie du minuteur reste 0.
 - Régime d'avant la bascule : le démarrage le dit au journal, la sonde ne compare pas les
   droits. Sur une instance déclarée basculée (`OTO_MCP_ROLE_APPLICATIF_EXIGE`), ce régime
   est un refus.
@@ -292,5 +304,6 @@ propriétaire (section plus haut).
   `tool_call_log_id_seq` (table renommée) contre `tool_calls_id_seq` déclaré.
 - 2026-12-22 : `OTO_MCP_ROLE_APPLICATIF_EXIGE`, la déclaration d'une instance basculée ;
   prédicat étendu (droits à `PUBLIC` dans le schéma, droits hors du schéma, `TEMPORARY`
-  sur la base, fonctions `SECURITY DEFINER`) ; la livraison retire `TEMPORARY` ; la sonde
-  refuse le propriétaire du schéma dans tous les régimes.
+  sur la base, fonctions `SECURITY DEFINER` hors liste nommée, `GRANT OPTION`, privilèges
+  par défaut) ; la livraison retire `TEMPORARY` ; la sonde refuse le propriétaire du
+  schéma dans tous les régimes et alerte l'équipe sur un écart.

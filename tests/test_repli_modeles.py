@@ -20,6 +20,7 @@ réservation (`capabilities.runner_jobs._jobs`) :
 from __future__ import annotations
 
 import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -33,6 +34,9 @@ _CLES = {_API: "sk-ant-api03-banc-modeles", _OR: "sk-or-v1-banc-modeles"}
 _CLE_PLATEFORME = "sk-or-v1-plateforme-banc"
 _WORKER = "worker:banc-modeles"
 _OPUS, _SONNET = "deepseek/deepseek-v4-pro", "deepseek/deepseek-v4.1-flash-1017"
+#: Le modèle Anthropic COURANT du palier de Sonnet, lu au catalogue : un banc qui nommerait
+#: une version rougirait à la génération suivante.
+_PALIER = runner_models.repli_api("sub:sonnet")
 #: Le choix des bancs : la proposition du catalogue, écrite par l'org.
 _TOUT = dict(runner_models.REPLI_PROPOSE)
 
@@ -167,6 +171,68 @@ def test_le_meme_palier_reste_la_regle_et_chaque_depot_connait_ses_arrivees():
     for ailleurs in ("mistral", None):
         assert runner_models.arrivees_de_repli(ailleurs) == ()
         assert runner_models.familles_de_repli(ailleurs) == frozenset()
+
+
+def _version(modele, palier):
+    """`(majeure, mineure)` de `claude-<palier>-<majeure>[-<mineure>]`. Lève sur tout autre
+    id : une version devinée laisserait passer un repli vers un modèle dépassé."""
+    m = re.fullmatch(rf"claude-{re.escape(palier)}-(\d{{1,2}})(?:-(\d{{1,2}}))?", modele)
+    if not m:
+        raise ValueError(f"version illisible dans l'id `{modele}` (palier `{palier}`) : "
+                         "apprendre cette forme à `_version`")
+    return int(m[1]), int(m[2] or 0)
+
+
+def _exiger_le_plus_recent_de_chaque_palier():
+    for source in runner_models.MODELES_PERSONNELS:
+        palier = source.split(":", 1)[1]
+        versions = {m.id: _version(m.id, palier) for m in runner_models.MODELES
+                    if m.family == _API and palier in m.id}
+        assert versions, f"aucun modèle Anthropic au palier `{palier}`"
+        recent, servi = max(versions, key=versions.get), runner_models.repli_api(source)
+        assert servi == recent, (
+            f"`{source}` se replie sur `{servi}` alors que `{recent}` est au catalogue : "
+            "placer le plus récent AVANT dans `MODELES`")
+
+
+def _catalogue_avec(monkeypatch, modele, *, en_tete):
+    """Le catalogue, plus un modèle Anthropic `modele`."""
+    neuf = runner_models.Modele(modele, modele, _API)
+    monkeypatch.setattr(runner_models, "MODELES", (
+        (neuf, *runner_models.MODELES) if en_tete else (*runner_models.MODELES, neuf)))
+    monkeypatch.setitem(runner_models._PAR_ID, modele, neuf)
+
+
+def test_le_repli_va_au_modele_claude_le_plus_recent_de_chaque_palier():
+    _exiger_le_plus_recent_de_chaque_palier()
+
+
+@pytest.mark.parametrize("source", runner_models.MODELES_PERSONNELS)
+def test_un_modele_plus_recent_range_apres_l_ancien_se_voit(monkeypatch, source):
+    """La preuve que la garde mord : `repli_api` prend le premier du palier, donc un modèle
+    neuf ajouté en fin de liste ne prend pas le relais. La mineure à deux chiffres se
+    compare en nombre (5-10 après 5-9), pas en texte."""
+    palier = source.split(":", 1)[1]
+    majeure, _ = _version(runner_models.repli_api(source), palier)
+    neuf = f"claude-{palier}-{majeure}-10"
+    with monkeypatch.context() as m:
+        _catalogue_avec(m, neuf, en_tete=False)
+        with pytest.raises(AssertionError, match=neuf):
+            _exiger_le_plus_recent_de_chaque_palier()
+    with monkeypatch.context() as m:
+        _catalogue_avec(m, neuf, en_tete=True)
+        _exiger_le_plus_recent_de_chaque_palier()
+
+
+def test_les_versions_se_comparent_en_nombres_et_un_id_illisible_leve(monkeypatch):
+    ids = ["claude-opus-5-10", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5",
+           "claude-opus-4-5"]
+    assert sorted(ids, key=lambda i: _version(i, "opus"), reverse=True) == ids
+    for illisible in ("claude-opus-latest", "claude-opus-5-20261222", "claude-5-opus"):
+        with monkeypatch.context() as m:
+            _catalogue_avec(m, illisible, en_tete=False)
+            with pytest.raises(ValueError, match=illisible):
+                _exiger_le_plus_recent_de_chaque_palier()
 
 
 def test_la_region_ecartee_se_lit_comme_a_la_remise():
@@ -320,7 +386,7 @@ def test_un_worker_openrouter_ne_prend_rien_sans_choix_pour_ce_modele(live, mode
     assert _reserver([oid], _OR) is None
     _attend(jid)
     job = _reserver([oid], _API)
-    assert job["id"] == jid and job["payload"]["model"] == "claude-sonnet-5-5"
+    assert job["id"] == jid and job["payload"]["model"] == _PALIER
     assert job["model_key"] == _CLES[_API]
 
 
@@ -340,7 +406,7 @@ def test_un_choix_melange_partage_les_travaux_entre_les_deux_workers(live):
     assert db.defaire_le_repli(opus, _WORKER, "banc")
 
     job = _reserver([oid], _API)
-    assert (job["id"], job["payload"]["model"]) == (sonnet, "claude-sonnet-5-5")
+    assert (job["id"], job["payload"]["model"]) == (sonnet, _PALIER)
     assert job["model_key"] == _CLES[_API]
 
 
@@ -384,9 +450,33 @@ def test_interrupteur_eteint_le_choix_est_ignore(live, monkeypatch):
     oid, dem = _org(cles=[_API, _OR])
     jid = _travail(oid, dem)
     monkeypatch.delenv("OTO_REPLI_CLE_PLATEFORME_PERMIS")
-    assert P.modele_de_repli(oid, _F, "sub:sonnet") == "claude-sonnet-5-5"
+    assert P.modele_de_repli(oid, _F, "sub:sonnet") == _PALIER
     assert _reserver([oid], _OR) is None
     assert _reserver([oid], _API)["id"] == jid
+
+
+@pytest.mark.parametrize("modeles", [None, {"sub:opus": _OPUS}])
+def test_un_claude_plus_recent_prend_le_relais_sans_aucune_ecriture(live, monkeypatch,
+                                                                    modeles):
+    """« Le même palier » ne se fige nulle part : le réglage d'avant garde null, et le
+    modèle se résout à la prise. Un Sonnet ajouté au catalogue APRÈS le réglage est servi
+    par la lecture et pris par le travail, sans que l'org réécrive rien."""
+    from oto_mcp.capabilities.orgs import model_subscriptions as MS
+    from oto_mcp.db import org_subscription_pool as P
+    oid, dem = _org(modeles=modeles, cles=[_API])
+    jid = _travail(oid, dem)
+    avant = P.get_mode(oid, _F)
+    assert "claude-" not in str(avant["repli_modeles"])
+    assert MS._repli_modeles_servi(oid, _F)["same_tier_models"]["sub:sonnet"] == _PALIER
+
+    _catalogue_avec(monkeypatch, "claude-sonnet-99", en_tete=True)
+
+    servi = MS._repli_modeles_servi(oid, _F)
+    assert servi["same_tier_models"]["sub:sonnet"] == "claude-sonnet-99"
+    assert servi["fallback_models"]["sub:sonnet"] is None
+    job = _reserver([oid], _API)
+    assert (job["id"], job["payload"]["model"]) == (jid, "claude-sonnet-99")
+    assert P.get_mode(oid, _F) == avant, "aucune écriture du réglage"
 
 
 # ── 4. ce qui attend : jamais un autre modèle, jamais Anthropic ─────────────
@@ -431,9 +521,6 @@ def _prendre(jid, modele):
     from oto_mcp.capabilities import _abonnement
     return db.claim_fallback_job(jid, "w-course", modele, runner_models.famille(modele),
                                  _abonnement.DEFAUT_LIMITE_PCT)
-
-
-_PALIER = "claude-sonnet-5-5"
 
 
 @pytest.mark.parametrize("avant, apres", [
@@ -523,7 +610,7 @@ def test_un_repli_anthropic_refuse_a_la_remise_garde_l_arret_d_avant(live, monke
 
     def puis_eteint(*a, **k):
         pris = vraie(*a, **k)
-        modeles_eteints.poser(oid, "claude-sonnet-5-5", allume=False)
+        modeles_eteints.poser(oid, _PALIER, allume=False)
         return pris
     monkeypatch.setattr(db, "repli_disponible", puis_eteint)
     assert _reserver([oid], _API)["delegation_refusee"]
@@ -607,7 +694,7 @@ def test_une_ligne_nee_du_reglage_ne_choisit_rien_d_autre(live, monkeypatch, dec
         None, attendu, "plafond", False, None)
     assert (ligne["repli_modeles"], ligne["repli_modeles_by"]) == (
         {"sub:opus": _OPUS}, admin)
-    assert P.modele_de_repli(oid, _F, "sub:sonnet") == "claude-sonnet-5-5"
-    for faux in ({"sub:opus": "claude-opus-5-5"}, {"claude-opus-5-5": _OPUS}):
+    assert P.modele_de_repli(oid, _F, "sub:sonnet") == _PALIER
+    for faux in ({"sub:sonnet": _PALIER}, {_PALIER: _OPUS}):
         with pytest.raises(ValueError):
             P.set_repli_modeles(oid, _F, faux, admin)

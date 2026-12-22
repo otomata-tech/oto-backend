@@ -11,6 +11,8 @@ import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
+from oto_mcp import runner_models
+
 _F = "claude_subscription"
 _ENV = "OTO_REPLI_CLE_PLATEFORME_PERMIS"
 
@@ -115,12 +117,13 @@ def test_ni_le_plafond_ni_la_console_ne_portent_le_reglage(monter, org, valeur):
     assert "fallback_models" not in oc.OrgSettingsInput.model_fields
 
 
+#: Le Claude courant du palier : une cible refusée, il se dit `null`.
+_CLAUDE = runner_models.repli_api("sub:opus")
 _CHOIX = {"sub:opus": "deepseek/deepseek-v4-pro", "sub:haiku": None}
 _VIDE = {"sub:opus": None, "sub:sonnet": None, "sub:haiku": None}
 
 
 def test_allume_une_org_sans_ligne_lit_le_meme_palier_et_ce_qui_se_propose(monter, org):
-    from oto_mcp import runner_models
     from oto_mcp.db import org_subscription_pool as P
     lu = monter("1").get(org["choix"], headers=_h(org["membre"]))
     assert lu.status_code == 200, lu.text
@@ -175,9 +178,9 @@ def test_allume_un_MEMBRE_ne_le_regle_pas(monter, org):
 
 
 @pytest.mark.parametrize("models", [
-    {"sub:opus": "claude-opus-5-5"}, {"sub:opus": "deepseek/inconnu"}, {"sub:opus": ""},
+    {"sub:opus": _CLAUDE}, {"sub:opus": "deepseek/inconnu"}, {"sub:opus": ""},
     {"sub:inconnu": "deepseek/deepseek-v4-pro"}, {"sub:inconnu": None},
-    {"claude-opus-5-5": "deepseek/deepseek-v4-pro"},
+    {_CLAUDE: "deepseek/deepseek-v4-pro"},
     {"sub:opus": "deepseek/deepseek-v4-pro", "sub:haiku": "openrouter"}])
 def test_un_modele_hors_contrat_est_refuse_par_son_code(monter, org, models):
     from oto_mcp.db import org_subscription_pool as P

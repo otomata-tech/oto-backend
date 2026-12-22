@@ -13,7 +13,8 @@ proposée → publiée, même `oto_recipe` — et s'en distingue par `kind: "cod
 
 Le code reçoit `oto` et les `params` résolus ; il appelle des outils (`await
 oto.call(outil, arguments)`) et rend un reçu — des COMPTES, pas des données : il est
-borné à `MAX_RECU` caractères. Ce qu'il peut appeler est jugé par `pont.appeleur_de_recette` :
+borné à `MAX_RECU` caractères (au-delà, l'épreuve le refuse et l'exécution le raccourcit,
+`raccourcir`). Ce qu'il peut appeler est jugé par `pont.appeleur_de_recette` :
 outils de connecteur déclarés en lecture, `data_rows`, `data_write` dans le seul tableau
 désigné par `op=run` (jamais en épreuve), et — lot 3 — les écritures chez un tiers de la
 écritures chez un tiers que la recette DÉCLARE dans `writes` — tout outil de connecteur,
@@ -44,9 +45,15 @@ from . import ecritures as ec
 
 KIND = "code"
 _CLES = {"kind", "sources", "entrypoint", "params", "limits", "writes", "allow_sending"}
-#: Le reçu que rend le code : des comptes. Au-delà, il est remplacé par un refus — le
-#: reçu n'est pas un canal de données.
+#: Le reçu que rend le code : des comptes, pas un canal de données. Au-delà, l'épreuve le
+#: refuse (l'auteur l'apprend avant de publier) ; l'exécution, dont les écritures sont
+#: déjà faites, le rend RACCOURCI (`raccourcir`) au lieu de passer pour un échec.
 MAX_RECU = 4000
+#: Ce qu'on garde d'une chaîne d'un reçu raccourci : assez, puis le strict nécessaire.
+_CHAINES = (500, 100)
+#: Les chemins nommés dans `receipt_truncated`, et la longueur de chacun.
+_MAX_CHEMINS = 8
+_MAX_CHEMIN = 60
 #: Pas de plafond de plateforme sur `max_calls`, `max_units` ni `max_writes` : ce sont les
 #: bornes de qui écrit la recette (`max_calls` absent = pas de borne). La durée garde le
 #: sien, celui du bac à sable.
@@ -147,6 +154,114 @@ def _part_a_coup_sur(corps: dict, manquants: list) -> bool:
     return any(canon(n) in manquants for n in surs)
 
 
+def _taille(valeur: Any) -> Optional[int]:
+    """Les caractères du reçu tels qu'on les lit : « é » en compte un, pas les six de son
+    échappement. `None` = trop imbriqué pour être sérialisé."""
+    try:
+        return len(json.dumps(valeur, ensure_ascii=False))
+    except RecursionError:
+        return None
+
+
+def _tient(valeur: Any) -> bool:
+    taille = _taille(valeur)
+    return taille is not None and taille <= MAX_RECU
+
+
+class _TropLong(Exception):
+    """La copie en cours dépasse déjà la borne : inutile de la finir."""
+
+
+def _couper(valeur: Any, elements: int, caracteres: int) -> tuple[Any, dict, dict]:
+    """Copie où chaque liste garde ses `elements` premiers et chaque chaîne ses
+    `caracteres` premiers ; rend aussi ce qui manque, par chemin (`lignes[].tags` : les
+    éléments d'une même liste se cumulent). S'arrête (`_TropLong`) dès que la copie ne
+    peut plus tenir : le coût suit la borne, pas la taille du reçu."""
+    reste = MAX_RECU
+    items: dict[str, int] = {}
+    chars: dict[str, int] = {}
+
+    def copier(v: Any, chemin: str) -> Any:
+        nonlocal reste
+        if isinstance(v, str) and len(v) > caracteres:
+            chars[chemin] = chars.get(chemin, 0) + len(v) - caracteres
+            v = v[:caracteres] + "…"
+        reste -= len(v) if isinstance(v, str) else 1
+        if reste < 0:
+            raise _TropLong
+        if isinstance(v, dict):
+            copie = {}
+            for k, x in v.items():
+                reste -= len(k)
+                copie[k] = copier(x, f"{chemin}.{k}"[-_MAX_CHEMIN:] if chemin
+                                  else k[:_MAX_CHEMIN])
+            return copie
+        if isinstance(v, list):
+            if len(v) > elements:
+                items[chemin] = items.get(chemin, 0) + len(v) - elements
+            return [copier(x, f"{chemin}[]"[-_MAX_CHEMIN:]) for x in v[:elements]]
+        return v
+
+    return copier(valeur, ""), items, chars
+
+
+def _avis(message: str, **manque: dict) -> dict:
+    """`receipt_truncated` : le message, et ce qui manque aux chemins qui ont le plus perdu."""
+    avis: dict[str, Any] = {"message": message}
+    for nom, par_chemin in manque.items():
+        if par_chemin:
+            tri = sorted(par_chemin.items(), key=lambda c: -c[1])
+            avis[nom] = {c or "(result)": n for c, n in tri[:_MAX_CHEMINS]}
+            if len(tri) > _MAX_CHEMINS:
+                avis[f"{nom}_more_paths"] = len(tri) - _MAX_CHEMINS
+    return avis
+
+
+def raccourcir(resultat: Any) -> dict:
+    """Le reçu trop long d'une EXÉCUTION : `{result?, receipt_truncated}`, à eux deux dans
+    `MAX_RECU`. Les listes sont coupées à la plus grande longueur commune qui tient, les
+    longues chaînes aussi ; un compte n'est jamais modifié. Si rien ne tient ainsi (un
+    objet aux milliers de clés, une imbrication sans fond), restent les valeurs simples du
+    premier niveau, sinon aucun `result`. Pure ; ne lève jamais."""
+    message = (f"the code ran to its end, but its receipt was over {MAX_RECU} characters: "
+               "{} Do not run it again to get the rest: return counts, not data.")
+
+    def essai(elements: int, caracteres: int) -> Optional[dict]:
+        try:
+            copie, items, chars = _couper(resultat, elements, caracteres)
+        except (_TropLong, RecursionError):
+            return None
+        rendu = {"result": copie, "receipt_truncated": _avis(
+            message.format("lists and long texts were cut (what is missing, by path)."),
+            omitted_items=items, omitted_characters=chars)}
+        return rendu if _tient(rendu) else None
+
+    for caracteres in _CHAINES:
+        garde = essai(0, caracteres)
+        if garde is None:
+            continue
+        # Dichotomie : `bas` tient toujours, `haut` jamais (un élément, sa virgule et son
+        # espace font au moins trois caractères).
+        bas, haut = 0, MAX_RECU // 3 + 1
+        while haut - bas > 1:
+            milieu = (bas + haut) // 2
+            candidat = essai(milieu, caracteres)
+            if candidat is None:
+                haut = milieu
+            else:
+                bas, garde = milieu, candidat
+        return garde
+    if isinstance(resultat, dict):
+        simples = {k: v for k, v in resultat.items() if not isinstance(v, (dict, list))}
+        avis = _avis(message.format("only its top-level plain values are kept."))
+        avis["omitted_fields"] = len(resultat) - len(simples)
+        rendu = {"result": simples, "receipt_truncated": avis}
+        if simples and _tient(rendu):
+            return rendu
+    return {"receipt_truncated": _avis(message.format("it could not be shortened and is "
+                                                      "not returned."))}
+
+
 async def executer(corps: dict, params: dict, *, fastmcp, sub: Optional[str],
                    datastore: Any = None, ecrire: bool,
                    org_id: Optional[int] = None) -> dict:
@@ -154,7 +269,8 @@ async def executer(corps: dict, params: dict, *, fastmcp, sub: Optional[str],
     `data_write` et les écritures chez un tiers refusés. Rend le reçu `{ok, result |
     error, calls, units, refused, stopped, writes, done}` (+ `journal` en épreuve, où
     seule la plateforme lit) ; `writes` compte les écritures chez un tiers TENTÉES, par
-    nom déclaré."""
+    nom déclaré. Un reçu trop long est refusé en épreuve (`receipt_too_large`) ; en
+    exécution il est raccourci et `receipt_truncated` dit ce qui manque (`raccourcir`)."""
     lim = corps["limits"]
     # Lancée par un agent hébergé : ce que le code CITE et que la liste du travail n'a
     # pas est jugé ici, avant le premier appel. Refusé UNE fois, en nommant chaque outil
@@ -182,11 +298,15 @@ async def executer(corps: dict, params: dict, *, fastmcp, sub: Optional[str],
     recu["writes"] = ecritures["writes"]
     recu["stopped"] = recu["stopped"] or ecritures["stopped"]
     if sortie.get("ok"):
-        if len(json.dumps(sortie.get("result"))) > MAX_RECU:
+        if _tient(sortie.get("result")):
+            recu["result"] = sortie.get("result")
+        elif ecrire:
+            # Le code est allé au bout et ses écritures sont faites : un `ok: false` ferait
+            # relancer la recette pour rien.
+            recu.update(raccourcir(sortie.get("result")))
+        else:
             recu.update(ok=False, error=f"receipt_too_large: the recipe returned more than "
                                         f"{MAX_RECU} characters — return counts, not data")
-        else:
-            recu["result"] = sortie.get("result")
     else:
         recu["error"] = sortie.get("error")
     recu["done"] = bool(recu["ok"]) and recu["stopped"] is None

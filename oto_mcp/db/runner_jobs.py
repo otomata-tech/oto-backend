@@ -30,7 +30,7 @@ import os
 import re
 import threading
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from .. import runner_models
 from . import user_subscriptions
@@ -1189,7 +1189,8 @@ def claim_next_job(org_id: Optional[int], worker_sub: str,
 #: - il est BORNÉ : un plafond de jetons par run (`REPLI_MAX_TOKENS`, sauf plafond
 #:   déclaré par l'agent) et un seul repli en vol par forfait, comme le chemin
 #:   abonnement (`_deja_en_vol`) ;
-#: - même modèle, même palier : Opus reste Opus.
+#: - même modèle, même palier : Opus reste Opus — sauf cible choisie par
+#:   l'org (« VERS QUEL MODÈLE » plus bas).
 #:
 #: SECONDE manière de dire « je paie » (19/11/2026, `docs/repli-cle-plateforme.md`) :
 #: le réglage d'org `repli_cle_plateforme`, posé par un org_admin, sur une instance
@@ -1230,6 +1231,14 @@ def claim_next_job(org_id: Optional[int], worker_sub: str,
 #: d'arrivée — ne se replie jamais (`_modeles_allumes`), quel que soit le réglage.
 #: Une déconnexion se stampe (`_plateforme.repli.cause = CAUSE_DECONNEXION`,
 #: `reason = signed_out`) ; un plafond garde le stamp d'avant, mot pour mot.
+#:
+#: VERS QUEL MODÈLE (22/12/2026, même document §Vers quel modèle) : le réglage d'org
+#: `repli_modeles`, sous le même interrupteur d'instance. Un modèle d'abonnement sans choix
+#: suit la règle ci-dessus ; un choix l'envoie au modèle OpenRouter nommé. Une même org
+#: peut donc replier Opus chez l'un et Haiku chez l'autre : un worker ne lit que les
+#: travaux dont l'ARRIVÉE est servie par son dépôt (`_ARRIVEE_PERMISE`), avant la limite
+#: comme à la prise. Cible éteinte, dans une région écartée ou retirée du catalogue : le
+#: travail attend, jamais un autre modèle.
 #: ────────────────────────────────────────────────────────────────────────────
 
 #: QUI PAIE un repli — les mots mêmes du payeur d'un travail conclu
@@ -1277,7 +1286,7 @@ REPLI_MAX_TOKENS = 500_000
 #: telles qu'avant : le modèle, sa famille, ce que le catalogue attache au modèle
 #: (`runner_models.charge`), et le plafond de jetons.
 _CHARGE_DU_MODELE = ("model", "model_family", "effort", "max_output_tokens",
-                     "max_tokens")
+                     "providers", "max_tokens")
 
 
 def _pause_pour_l_org(ab: str, org: str, seuil_defaut_pct: int) -> str:
@@ -1443,11 +1452,37 @@ def _modeles_allumes(vers: str) -> str:
                              OR {vers} = ANY(o_et.disabled_models)))"""
 
 
-def _modeles_d_arrivee() -> str:
-    """Le modèle d'arrivée de chaque modèle d'abonnement (`runner_models.repli_api`), en
-    JSON — le paramètre que les candidats lisent pour juger `_modeles_allumes` en SQL."""
-    return json.dumps({m: runner_models.repli_api(m)
-                       for m in runner_models.MODELES_PERSONNELS})
+#: Le modèle d'ARRIVÉE du travail `rj` : la cible que l'org a choisie pour son modèle, sinon
+#: le même palier chez Anthropic (`%s`, `runner_models.repli_au_meme_palier` en JSON).
+_ARRIVEE = """CROSS JOIN LATERAL (
+             SELECT COALESCE(reg_m.repli_modeles ->> (rj.payload->>'model'),
+                             %s::jsonb ->> (rj.payload->>'model')) AS modele
+            ) arrivee"""
+
+#: L'arrivée est servie par le dépôt du worker, et permise chez l'org (22/12/2026) — la
+#: même écriture pour les candidats, avant leur limite, et pour la prise, qui la revérifie :
+#: - elle est dans la liste attendue (`%s`) : chez les candidats, toutes les arrivées du
+#:   dépôt (`runner_models.arrivees_de_repli`) ; à la prise, le SEUL modèle décidé — un
+#:   admin qui a changé la cible entre les deux gagne. Une cible retirée du catalogue n'est
+#:   dans aucune liste ;
+#: - ni elle ni le modèle du travail n'est éteint (`_modeles_allumes`) ;
+#: - elle ne tourne pas en Chine (`%s`, `runner_models.MODELES_EN_CHINE`) pour une org qui
+#:   l'a écartée (`orgs.allow_cn_models`, la règle de `_modele.region_bloquee`).
+#: ⚠️ Lue seulement sous l'interrupteur d'instance (`repli_cle_plateforme_permis`) :
+#: éteint, la colonne n'est pas lue et le repli est celui d'avant.
+_ARRIVEE_PERMISE = f"""
+               AND arrivee.modele = ANY(%s::text[])
+               AND {_modeles_allumes("arrivee.modele")}
+               AND NOT EXISTS (SELECT 1 FROM orgs o_rg
+                                WHERE o_rg.id = rj.org_id AND NOT o_rg.allow_cn_models
+                                  AND arrivee.modele = ANY(%s::text[]))"""
+
+
+def _clauses_d_arrivee(attendus: Iterable[str]) -> tuple[str, list, str, list]:
+    """`_ARRIVEE` et `_ARRIVEE_PERMISE`, chacune avec ses paramètres, pour une arrivée
+    parmi `attendus`."""
+    return (_ARRIVEE, [json.dumps(runner_models.repli_au_meme_palier())],
+            _ARRIVEE_PERMISE, [list(attendus), list(runner_models.MODELES_EN_CHINE)])
 
 
 _REPLI_EN_VOL = """SELECT 1 FROM runner_jobs vol
@@ -1629,7 +1664,10 @@ def candidats_repli_abonnement(org_id: Optional[int], org_ids: Optional[list],
     le repli sur la clé de plateforme, et sous `plafond_ou_deconnexion` (22/11/2026), un
     abonnement déconnecté compte comme une pause, des deux côtés, et un demandeur sans
     abonnement d'une org sans mode réglé suit son pool (`_jointures_de_repli`) ; un
-    prêteur SERVABLE empêche toujours le repli, et un modèle éteint ne se replie pas.
+    prêteur SERVABLE empêche toujours le repli, un modèle éteint ou d'une région écartée
+    ne se replie pas, et seuls les travaux dont l'arrivée est servie par `depot` sont lus
+    (`_ARRIVEE_PERMISE`, 22/12/2026) : `depot` est donc bien le dépôt d'arrivée dont
+    `deposee` lit la clé. Le candidat porte alors cette arrivée, `to_model`.
 
     Chaque candidat dit `deposee` : l'org a-t-elle une ligne de clé `depot` au coffre
     (sa clé paiera), ou non (seule la clé de plateforme le pourrait) ; et sa `cause`
@@ -1664,27 +1702,30 @@ def candidats_repli_abonnement(org_id: Optional[int], org_ids: Optional[list],
     # L'élargissement de `repli_quand` et le garde des modèles éteints vivent sous
     # l'interrupteur d'instance (décision du 15/12/2026) : éteint, la lecture d'avant.
     deconnexion = repli_cle_plateforme_permis()
-    vers = "(%s::jsonb ->> (rj.payload->>'model'))"
-    allumes, allumes_p = (("AND " + _modeles_allumes(vers), [_modeles_d_arrivee()])
-                          if deconnexion else ("", []))
+    arrivee, arrivee_p, permise, permise_p = "", [], "", []
+    to_model = " arrivee.modele AS to_model," if deconnexion else ""
+    if deconnexion:
+        arrivee, arrivee_p, permise, permise_p = _clauses_d_arrivee(
+            runner_models.arrivees_de_repli(depot))
 
     def lire(payeur_sql: str, enveloppe: str) -> list[dict]:
         base = f"""
             SELECT rj.id, rj.org_id, rj.sub, rj.due_at,
                    rj.payload->>'model' AS model,
                    rj.payload->>'model_family' AS model_family,
-                   reg.deposee, {_CAUSE} AS cause,
+                   reg.deposee, {_CAUSE} AS cause,{to_model}
                    {_forfait_de_repli("rj", "voiep")} AS forfait
               FROM runner_jobs rj
               {_jointures_de_repli(seuil_defaut_pct, deconnexion)}
               {_REGLAGE_DE_REPLI}
+              {arrivee}
              WHERE (%s::bigint IS NULL OR rj.org_id = %s)
                AND (%s::bigint[] IS NULL OR rj.org_id = ANY(%s::bigint[]))
                AND rj.status = 'pending' AND rj.due_at <= NOW()
                AND rj.attempts < rj.max_attempts
                AND rj.payload->>'model_family' = ANY(%s)
                AND {_REPLIABLE}
-               {allumes}
+               {permise}
                AND COALESCE(reg_m.repli_api, %s)
                AND {payeur_sql}
                AND NOT EXISTS ({_REPLI_EN_VOL.format(
@@ -1693,7 +1734,8 @@ def candidats_repli_abonnement(org_id: Optional[int], org_ids: Optional[list],
         with _connect() as conn:
             return [dict(r) for r in conn.execute(
                 enveloppe.format(base=base),
-                (depot, org_id, org_id, org_ids, org_ids, list(familles), *allumes_p,
+                (depot, *arrivee_p, org_id, org_id, org_ids, org_ids, list(familles),
+                 *permise_p,
                  repli_api_par_defaut(), bool(ferme), limit)).fetchall()]
 
     # ⚠️ DEUX lectures, chacune sous SA limite (19/11/2026). Sous une seule, les
@@ -1727,9 +1769,9 @@ def claim_fallback_job(job_id: int, worker_sub: str, to_model: str, to_family: s
 
     La revérification est la lecture même des candidats (`_jointures_de_repli`,
     `_REPLIABLE`, et, sous l'interrupteur d'instance, `repli_quand` et
-    `_modeles_allumes`, 22/11/2026), pour TOUT payeur : un admin qui repasse à
-    `plafond`, une personne qui se reconnecte, un modèle éteint, une instance qui
-    referme l'interrupteur entre la lecture et la prise, gagnent.
+    `_ARRIVEE_PERMISE`), pour TOUT payeur : un admin qui repasse à `plafond` ou change
+    la cible de ce modèle, une personne qui se reconnecte, un modèle éteint, une région écartée,
+    une instance qui referme l'interrupteur entre la lecture et la prise, gagnent.
 
     `payeur` (19/11/2026) : qui paiera le run replié, stampé dans `_plateforme.repli`
     seulement pour `PAYEUR_CLE_PLATEFORME` (un repli sur la clé de l'org garde le stamp
@@ -1765,8 +1807,12 @@ def claim_fallback_job(job_id: int, worker_sub: str, to_model: str, to_family: s
         raise ValueError(f"payeur de repli hors contrat : {payeur!r}")
     charge_apres = json.dumps(runner_models.charge(to_model))
     deconnexion = repli_cle_plateforme_permis()
-    allumes, allumes_p = (("AND " + _modeles_allumes("%s::text"), [to_model])
-                          if deconnexion else ("", []))
+    arrivee, arrivee_p, permise, permise_p = "", [], "", []
+    if deconnexion:
+        arrivee, arrivee_p, permise, permise_p = _clauses_d_arrivee(
+            {to_model} & set(runner_models.arrivees_de_repli(to_family)))
+    elif to_family != runner_models.FAMILLE_DE_REPLI_PAR_DEFAUT:
+        return None     # l'instance a refermé depuis la lecture : aucun choix n'est lu
     with _connect() as conn:
         conn.execute("SAVEPOINT prise_repli")
         row = conn.execute(
@@ -1779,10 +1825,11 @@ def claim_fallback_job(job_id: int, worker_sub: str, to_model: str, to_family: s
                   FROM runner_jobs rj
                   {_jointures_de_repli(seuil_defaut_pct, deconnexion)}
                   {_REGLAGE_DE_REPLI}
+                  {arrivee}
                  WHERE rj.id = %s AND rj.status = 'pending' AND rj.due_at <= NOW()
                    AND rj.attempts < rj.max_attempts
                    AND {_REPLIABLE}
-                   {allumes}
+                   {permise}
                    AND NOT EXISTS (SELECT 1 FROM orgs o_susp WHERE o_susp.id = rj.org_id
                                     AND o_susp.suspended_at IS NOT NULL)
                    AND (%s::text <> '{PAYEUR_CLE_PLATEFORME}'
@@ -1830,7 +1877,7 @@ def claim_fallback_job(job_id: int, worker_sub: str, to_model: str, to_family: s
             RETURNING j.id, j.kind, j.run_id, j.payload, j.attempts, j.max_attempts,
                       j.lease_until, j.sub, j.org_id
             """,
-            (to_family, job_id, *allumes_p, payeur, repli_api_par_defaut(),
+            (to_family, *arrivee_p, job_id, *permise_p, payeur, repli_api_par_defaut(),
              worker_sub, int(lease_seconds), list(_CHARGE_DU_MODELE),
              charge_apres, REPLI_MAX_TOKENS, to_model, to_family,
              list(_CHARGE_DU_MODELE), payeur, payeur),
@@ -1888,13 +1935,17 @@ def repli_disponible(org_id: Optional[int], org_ids: Optional[list], worker_sub:
     familles = runner_models.familles_de_repli(depot)
     if not familles:
         return None
-    # Lu UNE fois par sondage, et seulement par qui sait juger la clé de plateforme :
-    # une valeur illisible lève (`interrupteurs`), comme `OTO_REPLI_API_PAR_DEFAUT`.
-    plateforme = plateforme_paie is not None and repli_cle_plateforme_permis()
+    # Lu UNE fois par sondage : une valeur illisible lève (`interrupteurs`), comme
+    # `OTO_REPLI_API_PAR_DEFAUT`. Éteint, seul le même palier replie.
+    permis = repli_cle_plateforme_permis()
+    if not permis and depot != runner_models.FAMILLE_DE_REPLI_PAR_DEFAUT:
+        return None
+    plateforme = plateforme_paie is not None and permis
     for cand in candidats_repli_abonnement(org_id, org_ids, familles, depot,
                                            seuil_defaut_pct, ferme=ferme,
                                            plateforme=plateforme):
-        to_model = runner_models.repli_api(cand["model"])
+        # Interrupteur éteint, la lecture ne rend pas d'arrivée : le même palier.
+        to_model = cand.get("to_model") or runner_models.repli_api(cand["model"])
         if not to_model or runner_models.famille(to_model) != depot:
             continue
         # La clé se lit sur le dépôt d'ARRIVÉE (c'est lui qui facture), DÉCHIFFRÉE
@@ -2222,7 +2273,7 @@ def arreter_definitivement(job_id: int, worker_sub: str, raison: str) -> bool:
 
 def modele_du_run(run_id: str, org_id: int) -> dict:
     """Le modèle sous lequel un run a DÉMARRÉ — `{model, model_family}`, plus
-    `effort` et `max_output_tokens` s'il en portait, ou `{}`.
+    `effort`, `max_output_tokens` et `providers` s'il en portait, ou `{}`.
 
     Lu sur le travail `start` du run (lié par `bind_run`). Un `continue` le reprend :
     un fil ouvert sur une voie ne se poursuit pas sur une autre — la voie
@@ -2235,6 +2286,9 @@ def modele_du_run(run_id: str, org_id: int) -> dict:
     ⚠️ Les deux voyagent ENSEMBLE : le worker lève sur un effort qui raisonne sans
     plafond (oto-runner `agent_llm_openai.plafond_de_sortie`). Relire l'un sans l'autre
     faisait lever toute reprise d'un run Medium (relevé en revue le 14/09/2026).
+    `providers` (22/12/2026) suit la même règle : sans les hôtes épinglés, la reprise d'un
+    run OpenRouter partait chez n'importe quel hôte, à n'importe quel prix. Ceux du premier
+    travail : des hôtes changés au catalogue ne sont pas des modèles contradictoires.
 
     ⚠️ Un run CLOS est détaché de son travail à la reprise (`claim_next_job`) : son
     `run_id` n'y figure plus. À défaut d'association courante — qui prime, comme
@@ -2249,7 +2303,8 @@ def modele_du_run(run_id: str, org_id: int) -> dict:
             SELECT payload->>'model' AS model,
                    payload->>'model_family' AS model_family,
                    payload->>'effort' AS effort,
-                   payload->>'max_output_tokens' AS max_output_tokens
+                   payload->>'max_output_tokens' AS max_output_tokens,
+                   payload->'providers' AS providers
               FROM runner_jobs
              WHERE run_id = %s AND org_id = %s AND kind = 'start'
              ORDER BY id
@@ -2264,6 +2319,7 @@ def modele_du_run(run_id: str, org_id: int) -> dict:
                        payload->>'model_family' AS model_family,
                        payload->>'effort' AS effort,
                        payload->>'max_output_tokens' AS max_output_tokens,
+                       (array_agg(payload->'providers' ORDER BY id))[1] AS providers,
                        array_agg(id ORDER BY id) AS travaux
                   FROM runner_jobs
                  WHERE org_id = %s AND kind = 'start'
@@ -2288,6 +2344,8 @@ def modele_du_run(run_id: str, org_id: int) -> dict:
     if row.get("max_output_tokens"):
         # `->>` rend du TEXTE : le worker attend l'entier que `charge()` avait posé.
         out["max_output_tokens"] = int(row["max_output_tokens"])
+    if row.get("providers"):
+        out["providers"] = row["providers"]
     return out
 
 

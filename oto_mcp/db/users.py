@@ -675,6 +675,8 @@ _SUB_COLUMNS = [
     ("org_model_subscription_modes", "repli_cle_plateforme_by"),
     # Qui a choisi QUAND l'abonnement se replie (22/11/2026) — même nature.
     ("org_model_subscription_modes", "repli_quand_by"),
+    # Qui a choisi les MODÈLES de repli (22/12/2026) — même nature.
+    ("org_model_subscription_modes", "repli_modeles_by"),
     # Les relances reçues, et qui les a déclenchées. Le TITULAIRE (`sub`) est sous
     # index unique partiel : l'UPDATE nu ci-dessous ne suffit pas seul, il est
     # précédé du retrait de l'étape 2 quinquies (`_UNIQUE_INDEX_SUB_TABLES`).

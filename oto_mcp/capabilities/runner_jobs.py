@@ -704,6 +704,20 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
         # déclarée. La pose le refuse désormais (`_modele.exige_un_modele`) ; ceci
         # arrête ce qui a été posé avant, ou enfilé à la main, raison écrite.
         return _refuser_sans_cle(job, appelant, _SANS_MODELE)
+    repli = ((job.get("payload") or {}).get("_plateforme") or {}).get("repli")
+    paye_par = db.payeur_du_repli(repli)
+    if paye_par and repli.get("to_family") != runner_models.FAMILLE_DE_REPLI_PAR_DEFAUT:
+        # Un travail replié vers un modèle CHOISI par l'org (22/12/2026), et qui a été
+        # éteint, ou sa région écartée, depuis la prise ou la tentative d'avant : il a de
+        # quoi attendre, son abonnement. DÉFAIT, jamais arrêté — et la prise ne le
+        # reprendra pas, elle lit les deux mêmes règles (`db.runner_jobs._ARRIVEE_PERMISE`).
+        # Un repli chez Anthropic garde l'arrêt d'en dessous, comme avant.
+        try:
+            _modele.exige_modele_permis(job["org_id"],
+                                        (job.get("payload") or {}).get("model"))
+        except AuthzDenied as e:
+            return _defaire_a_la_remise(
+                job, appelant, f"modèle de repli refusé à la remise ({e.code})")
     if _modele.region_bloquee(job["org_id"], (job.get("payload") or {}).get("model")):
         # L'org a ÉCARTÉ la région où tourne ce modèle (`orgs.allow_cn_models`) depuis
         # que le travail a été posé : il n'est servi sur AUCUNE clé, la sienne comme la
@@ -740,8 +754,6 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
             return _refuser_sans_cle(job, appelant, _SANS_DEPOT)
         return job
     cle, workspace = _cle_de_modele(job["org_id"], depot)
-    paye_par = db.payeur_du_repli(
-        ((job.get("payload") or {}).get("_plateforme") or {}).get("repli"))
     if paye_par == db.PAYEUR_CLE_PLATEFORME:
         # Le repli que l'org a choisi de faire payer par la clé de PLATEFORME
         # (19/11/2026) : servi sur la clé partagée refacturée, ou DÉFAIT — jamais une
@@ -947,7 +959,9 @@ def _cle_de_plateforme_du_repli(org_id: int, sub: Optional[str], depot: str,
     worker qui MESURE chaque appel, hors ferme, sous la limite du jour et au-dessus du
     plancher de crédits, sur une instance qui facture ces appels (mode ≠ `off`, le
     modèle replié TARIFÉ au barème), au compte de l'ORG — jamais d'une org qui règle
-    les crédits de chaque personne, où le payeur serait le demandeur.
+    les crédits de chaque personne, où le payeur serait le demandeur. Un modèle
+    journalisé AU COÛT (22/12/2026) n'a ni barème, ni plancher, ni mode : à leur place,
+    le quota du jour de l'accord, atteint ou illisible = le travail attend.
     JAMAIS la clé d'environnement du worker (le `return job` sans clé de `_avec_cle`) :
     rien ne la mesure, la plateforme paierait sans que l'org soit facturée. Une org à
     qui la clé n'est pas accordée n'y gagne pas un accès : son travail attend.
@@ -967,14 +981,13 @@ def _cle_de_plateforme_du_repli(org_id: int, sub: Optional[str], depot: str,
     if depose is not False:
         return None, (f"l'organisation a déposé sa clé `{depot}`" if depose else
                       f"coffre illisible pour la clé `{depot}` de l'organisation")
-    if tours_au_cout.au_cout(model):
-        # Les familles journalisées au coût ont leur propre quota d'accord : ce repli ne
-        # les connaît pas (aucun abonnement n'y mène aujourd'hui), il ne les sert pas.
-        return None, f"`{model}` se facture au coût, hors du repli sur la clé de plateforme"
-    if tours.mode_du_modele(model, "runner") == "off":
+    # Un modèle JOURNALISÉ AU COÛT (`tours_au_cout`, OpenRouter) ne passe pas par le budget
+    # d'unités : ni mode, ni barème, ni plancher — le quota du jour de l'accord, plus bas.
+    au_cout = tours_au_cout.au_cout(model)
+    if not au_cout and tours.mode_du_modele(model, "runner") == "off":
         return None, "les appels au modèle ne sont pas facturés sur cette instance"
     try:
-        tarife = tours.modele_tarife(model)
+        tarife = au_cout or tours.modele_tarife(model)
         paie = tours.payeur_du_travail(sub, org_id)
     except Exception:
         logger.warning("repli sur la clé de plateforme (org %s) : barème ou mode de "
@@ -988,7 +1001,8 @@ def _cle_de_plateforme_du_repli(org_id: int, sub: Optional[str], depot: str,
     if paie != f"org:{org_id}":
         # ⚠️ Une org dont le payeur est la PERSONNE (`credit_payer_modes`) : le run
         # replié se réglerait sur le solde du DEMANDEUR, que le réglage d'un org_admin
-        # n'engage pas — le défaut même que `_cle_ok_pour_repli` ferme. Il attend.
+        # n'engage pas — le défaut même que `_cle_ok_pour_repli` ferme. Il attend. Au
+        # coût aussi : la ligne du journal nomme le demandeur, et c'est elle qui se facture.
         return None, ("l'organisation règle les crédits de chaque personne : le "
                       "réglage d'un org_admin n'engage pas le solde du demandeur")
     try:
@@ -1002,6 +1016,19 @@ def _cle_de_plateforme_du_repli(org_id: int, sub: Optional[str], depot: str,
         return None, f"la clé partagée `{depot}` qui sert l'organisation n'est pas refacturée"
     if limite_du_jour.refus(sub, org_id) is not None:
         return None, "limite de dépense du jour atteinte"
+    if au_cout:
+        # La branche au coût de `_avec_cle` : seule la clé de PLATEFORME porte un quota.
+        if palier == tours_au_cout.RANG_A_QUOTA:
+            try:
+                atteint = _cle_exigee.quota_partage_atteint(org_id, depot, sub)
+            except Exception:
+                logger.warning("repli sur la clé de plateforme (org %s) : quota de la clé "
+                               "partagée `%s` illisible — le travail attend", org_id, depot,
+                               exc_info=True)
+                return None, f"quota de la clé partagée `{depot}` illisible"
+            if atteint is not None:
+                return None, _cle_exigee.raison_quota_atteint(depot, atteint)
+        return partagee, palier
     manque = tours.sous_le_plancher(sub, org_id, model)
     if manque is not None:
         return None, ("solde de crédits illisible" if manque["code"] == budget.INDISPONIBLE

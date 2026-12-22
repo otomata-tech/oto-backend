@@ -5,7 +5,8 @@
 > construit. Le repli sur la clé de l'org (OTO-130) est décrit dans
 > `runner-et-automatisations.md`, § « Le REPLI vers la clé de l'org ». Élargi le
 > 22/11/2026, sur choix de l'org et sous le même interrupteur d'instance, à un abonnement
-> déconnecté : § « Quand se replier ».
+> déconnecté : § « Quand se replier » ; le 22/12/2026, au choix du modèle de repli : § « Vers
+> quel modèle ».
 
 ## Le constat
 
@@ -75,7 +76,8 @@ Une org qui a ouvert le réglage mais à qui la clé partagée n'est pas accord�
   si l'org a choisi `plafond_ou_deconnexion` (§ « Quand se replier »), jamais un pool
   vide ;
 - même plafond de jetons par run (`REPLI_MAX_TOKENS`, sauf plafond déclaré par l'agent),
-  un seul repli en vol par forfait, même modèle au même palier ;
+  un seul repli en vol par forfait, même modèle au même palier (ou celui que
+  l'org a choisi, § « Vers quel modèle ») ;
 - même pré-filtrage SQL avant la limite des candidats (`candidats_repli_abonnement`) :
   l'interrupteur `repli_api`, ce qui paie, le forfait déjà en vol. L'accès à la clé
   partagée (accord, palier, prix du modèle, crédits), lui, passe par la cascade des clés,
@@ -230,18 +232,18 @@ pas acheter un run.
   éteint au lieu de le laisser attendre. Interrupteur éteint, ce garde n'est pas ajouté :
   le repli reste celui d'avant ;
 - `repli_api` fermé, une org sans payeur, et les bornes d'avant (`REPLI_MAX_TOKENS`, un
-  repli en vol par forfait, même modèle au même palier).
+  repli en vol par forfait).
 
 ### La prise, la reconnexion, le stamp
 
 - **Une seule écriture** (`runner_jobs._jointures_de_repli`, `_REPLIABLE`,
-  `_modeles_allumes`), lue par les candidats ET revérifiée dans le `WHERE` de la prise,
+  `_ARRIVEE_PERMISE`), lue par les candidats ET revérifiée dans le `WHERE` de la prise,
   pour TOUT payeur : un admin qui repasse à `plafond`, une personne qui se reconnecte, un
   modèle éteint, une instance qui referme l'interrupteur entre la lecture et la prise,
   gagnent.
 - **Reconnecté**, l'abonnement n'est plus déconnecté : les travaux suivants ne sont plus
-  candidats et repartent sur lui. Un travail déjà replié est un travail `anthropic`
-  ordinaire : il finit sur le payeur stampé. `defaire_le_repli` rend la charge d'avant à
+  candidats et repartent sur lui. Un travail déjà replié est un travail ordinaire de sa
+  famille d'arrivée : il finit sur le payeur stampé. `defaire_le_repli` rend la charge d'avant à
   l'octet, quelle que soit la cause.
 - **Le stamp dit pourquoi** : un repli de déconnexion écrit `_plateforme.repli.cause =
   deconnexion`, `reason = signed_out`, `reset_at` nul (une déconnexion n'a pas
@@ -269,6 +271,91 @@ pas acheter un run.
   l'alerte des agents qui attendent un abonnement à reconnecter ne parlent que de travaux
   qui n'ont PAS tourné — un travail replié est réservé, sa famille devient `anthropic`,
   il n'y figure pas. Textes inchangés.
+
+## Vers quel modèle (22/12/2026)
+
+### Le constat
+
+Le repli n'avait qu'une destination : le modèle Anthropic du même palier, facturé au jeton.
+Une org peut préférer qu'un forfait épuisé tourne sur un modèle ouvert, et pas le même pour
+Opus que pour Haiku.
+
+### Ce qui est construit
+
+Un réglage d'org, posé par un org_admin, **à part** des trois autres :
+`org_model_subscription_modes.repli_modeles` (qui `_by`, quand `_at`), révision
+`20261222_2000_repli_modeles`. Une correspondance `{modèle d'abonnement: modèle de repli}`,
+la même pour tous les agents de l'org. Une cible est un modèle OpenRouter du catalogue
+(`runner_models.MODELES_DE_REPLI_AU_CHOIX`) ; un modèle sans cible, et une org qui n'a rien
+réglé, gardent le même palier chez Anthropic (`repli_api`).
+
+`runner_models.REPLI_PROPOSE` donne un équivalent à proposer pour chaque modèle
+(`sub:opus` → `deepseek/deepseek-v4-pro`, `sub:sonnet` et `sub:haiku` →
+`deepseek/deepseek-v4.1-flash-1017`). ⚠️ Une proposition n'est **jamais appliquée d'elle-même**.
+
+Il n'ouvre pas le repli (`repli_api`), ne dit pas quand (`repli_quand`), et ne choisit pas
+le payeur, jugé travail par travail sur le dépôt de la CIBLE : la clé `openrouter` de l'org
+pour une cible OpenRouter ; sinon, si l'org l'a choisi, la clé de plateforme de ce dépôt. Une
+clé `anthropic` déposée ne paie que les modèles restés au même palier.
+
+**Sous l'interrupteur d'instance** `OTO_REPLI_CLE_PLATEFORME_PERMIS`, comme `repli_quand` :
+éteint, routes non montées, colonne non lue par le repli, repli d'avant à l'identique. ⚠️ Un
+choix resté posé quand l'instance referme est donc ignoré : ces travaux se replient de
+nouveau chez Anthropic, si l'org y a une clé.
+
+### Qui prend quoi
+
+Un worker de plateforme ne prend que les travaux dont le modèle d'arrivée est servi par SON
+dépôt. L'arrivée se calcule en SQL (`runner_jobs._ARRIVEE`), se filtre **avant la limite** des
+deux lectures de candidats, et la prise revérifie le MODÈLE lui-même, pas seulement son
+fournisseur : un admin qui change la cible entre les deux gagne. Une même org peut donc
+partager ses replis entre deux workers ; il n'en vole toujours qu'un par forfait. Sans
+worker `openrouter` qui serve l'org, ces travaux-là attendent.
+
+### Ce qui attend : jamais un autre modèle
+
+- la cible est ÉTEINTE par l'org (`orgs.disabled_models`) : ce modèle-là attend, les autres
+  se replient ;
+- l'org a ÉCARTÉ sa région (`orgs.allow_cn_models`). ⚠️ Toutes les cibles d'aujourd'hui
+  portent l'hébergement `cn` au catalogue : une org qui refuse la Chine n'a de repli que
+  pour les modèles restés au même palier ;
+- la cible n'est plus au catalogue. Elle reste écrite et servie telle quelle, et l'org en
+  choisit une autre.
+
+L'écriture ne refuse ni une cible éteinte ni une région écartée : c'est jugé travail par
+travail. Éteinte ou écartée entre la prise et la remise, le repli est DÉFAIT (la charge
+d'avant, à l'octet, hôtes épinglés `providers` compris), jamais arrêté. Un repli au même
+palier dont le modèle s'éteint à cet instant garde l'arrêt d'avant.
+
+### Au coût, sur la clé de plateforme
+
+Un modèle OpenRouter se journalise au coût de l'appel (`tours_au_cout`), pas au budget
+d'unités : à la place du mode, du barème et du plancher, c'est le **quota du jour de
+l'accord** qui borne (`_cle_exigee.quota_partage_atteint`). Atteint ou illisible, le travail
+attend. Restent exigés : l'accord, un palier refacturé, un worker qui mesure, jamais la
+ferme, la limite de dépense du jour, et une org qui règle elle-même — la ligne du journal et
+le quota nomment le demandeur, que le réglage d'un admin n'engage pas.
+
+### Surfaces
+
+REST seulement, sur une instance qui le PERMET (`Capability.gate`) :
+`GET /api/orgs/{id}/model-subscriptions/{family}/fallback-models` (membre) rend
+`fallback_models` (chaque modèle d'abonnement, `null` = le même palier),
+`fallback_models_set_by`, `fallback_models_set_at`, et ce qui se choisit :
+`same_tier_models`, `suggested_models`, `allowed_models`. `PUT …/{family}/fallback-models`
+`{"models": {…}}` (org_admin) **remplace toute la correspondance** (`null` ou absent = le
+même palier) et rend la même chose. Un modèle d'abonnement inconnu ou une cible qui n'est
+pas proposée : 400 `invalid_fallback_model`, rien n'est écrit. Ailleurs, rien : 404, ni
+OpenAPI, ni champ du plafond, ni option de la console.
+
+La péremption d'une occurrence d'un pool au plafond (`_abonnement._pool_au_plafond`) juge le
+dépôt de la cible, et dit quand elle ne peut pas prendre le relais.
+
+### Schéma
+
+Fragment `db/schema/runs.py::MODEL_SUBSCRIPTION_REPLI_MODELES`. **La révision se joue AVANT
+LA FUSION** : `get_mode` nomme les colonnes, interrupteur allumé ou non ; l'ancien code les
+ignore.
 
 ## Questions ouvertes
 

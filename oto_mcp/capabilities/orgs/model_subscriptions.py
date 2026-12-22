@@ -20,7 +20,9 @@ API déposée par l'org (`PUT …/{family}/api-fallback`, la porte), et — sur 
 qui le permet — vers la clé de PLATEFORME pour une org sans clé
 (`PUT …/{family}/platform-key-fallback`, 19/11/2026, `docs/repli-cle-plateforme.md`) ;
 et, sur la même instance seulement, QUAND se replier : au plafond, ou aussi déconnecté
-(`PUT …/{family}/fallback-when`, 22/11/2026, même document §Quand se replier).
+(`PUT …/{family}/fallback-when`, 22/11/2026, même document §Quand se replier), et VERS
+QUEL MODÈLE, pour chaque modèle d'abonnement (`PUT …/{family}/fallback-models`,
+22/12/2026, même document §Vers quel modèle).
 
 Lecture = membre ; écriture = org_admin. Une déclaration → deux surfaces : REST
 `/api/orgs/{id}/model-subscriptions/{family}` ici, MCP par la console
@@ -32,7 +34,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from ... import org_store, roles
+from ... import org_store, roles, runner_models
 from ...db import org_subscription_limits, org_subscription_pool, user_subscriptions
 from ...db import runner_triggers as db_runner_triggers
 from .. import _abonnement
@@ -47,6 +49,7 @@ _PATH_MODE = "/api/orgs/{id}/model-subscriptions/{family}/mode"
 _PATH_REPLI = "/api/orgs/{id}/model-subscriptions/{family}/api-fallback"
 _PATH_REPLI_PLATEFORME = "/api/orgs/{id}/model-subscriptions/{family}/platform-key-fallback"
 _PATH_REPLI_QUAND = "/api/orgs/{id}/model-subscriptions/{family}/fallback-when"
+_PATH_REPLI_MODELES = "/api/orgs/{id}/model-subscriptions/{family}/fallback-models"
 #: `repli_quand` (la base) ↔ `fallback_when` (la surface) ; une ligne d'avant : `limit`.
 _QUAND_SERVI = {org_subscription_pool.REPLI_AU_PLAFOND: "limit",
                 org_subscription_pool.REPLI_AUSSI_DECONNECTE: "limit_or_signed_out"}
@@ -246,6 +249,47 @@ class OrgRepliQuand(BaseModel):
         default=None, description="When `fallback_when` was last set.")
 
 
+class GetOrgRepliModelesInput(BaseModel):
+    org_id: int
+    family: str
+
+
+class SetOrgRepliModelesInput(BaseModel):
+    org_id: int
+    family: str
+    models: dict[str, Optional[str]] = Field(
+        description=("The WHOLE map, replacing the previous one: subscription model → one "
+                     "of `allowed_models`. `null` or an absent model: the same tier on the "
+                     "Anthropic API (`same_tier_models`)."))
+
+
+class OrgRepliModeles(BaseModel):
+    """VERS QUEL MODÈLE chaque modèle d'abonnement d'une org se replie — servi À PART du
+    plafond (`OrgPlafond`), comme `fallback-when`, et seulement par une instance qui le
+    permet (`Capability.gate`)."""
+    org_id: int
+    family: str
+    fallback_models: dict[str, Optional[str]] = Field(
+        description=("The org's own choice, set by an org admin, for every subscription "
+                     "model: the model that takes over, `null` = the same tier on the "
+                     "Anthropic API (the default). It neither turns the fallback on "
+                     "(`api_fallback`) nor picks who pays: the org's own key of THAT "
+                     "model's provider, else the shared one if the org allowed it."))
+    fallback_models_set_by: Optional[str] = Field(
+        default=None, description="Who last set `fallback_models`; null = never set.")
+    fallback_models_set_at: Optional[str] = Field(
+        default=None, description="When `fallback_models` was last set.")
+    same_tier_models: dict[str, str] = Field(
+        description="What `null` means for each subscription model, today.")
+    suggested_models: dict[str, str] = Field(
+        description=("A proposed equivalent for each subscription model. Never applied on "
+                     "its own: it counts only once written in `models`."))
+    allowed_models: list[str] = Field(
+        description=("The models a target may be. The same for every org: a model the org "
+                     "switched off, or whose region it blocks, is accepted — its jobs "
+                     "wait."))
+
+
 def _exiger(org_id: int, famille: str) -> None:
     if not org_store.get_org(org_id):
         raise AuthzDenied(404, "unknown_org", f"Org #{org_id} inconnue.")
@@ -286,6 +330,30 @@ def _repli_quand_servi(org_id: int, famille: str) -> dict:
             "fallback_when_set_by": ligne.get("repli_quand_by"),
             "fallback_when_set_at":
                 quand.isoformat() if hasattr(quand, "isoformat") else quand}
+
+
+def _repli_modeles_servi(org_id: int, famille: str) -> dict:
+    """La correspondance que l'org a posée, CHAQUE modèle d'abonnement de la famille y
+    figurant (None = le même palier), et ce que le catalogue propose et permet."""
+    ligne = org_subscription_pool.get_mode(org_id, famille) or {}
+    choisis = ligne.get("repli_modeles") or {}
+    quand = ligne.get("repli_modeles_at")
+    sources = _modeles_de(famille)
+    palier = runner_models.repli_au_meme_palier()
+    return {"org_id": org_id, "family": famille,
+            "fallback_models": {m: choisis.get(m) for m in sources},
+            "fallback_models_set_by": ligne.get("repli_modeles_by"),
+            "fallback_models_set_at":
+                quand.isoformat() if hasattr(quand, "isoformat") else quand,
+            "same_tier_models": {m: palier[m] for m in sources if m in palier},
+            "suggested_models": {m: runner_models.REPLI_PROPOSE[m] for m in sources
+                                 if m in runner_models.REPLI_PROPOSE},
+            "allowed_models": list(runner_models.MODELES_DE_REPLI_AU_CHOIX)}
+
+
+def _modeles_de(famille: str) -> list[str]:
+    return [m for m in runner_models.MODELES_PERSONNELS
+            if runner_models.famille(m) == famille]
 
 
 def _servi(org_id: int, famille: str, admin: bool) -> dict:
@@ -423,6 +491,40 @@ def _set_repli_quand(ctx: ResolvedCtx, inp: SetOrgRepliQuandInput) -> dict:
     org_subscription_pool.set_repli_quand(inp.org_id, inp.family, _QUAND_RECU[inp.when],
                                           ctx.sub)
     return _repli_quand_servi(inp.org_id, inp.family)
+
+
+def _get_repli_modeles(ctx: ResolvedCtx, inp: GetOrgRepliModelesInput) -> dict:
+    _exiger_l_instance()
+    _exiger(inp.org_id, inp.family)
+    return _repli_modeles_servi(inp.org_id, inp.family)
+
+
+def _set_repli_modeles(ctx: ResolvedCtx, inp: SetOrgRepliModelesInput) -> dict:
+    """VERS QUEL MODÈLE chaque modèle d'abonnement se replie (22/12/2026,
+    `docs/repli-cle-plateforme.md` §Vers quel modèle). Ni la porte (`api_fallback`), ni
+    quand, ni le payeur.
+
+    Une cible éteinte ou d'une région écartée n'est PAS refusée ici : l'org peut en changer
+    après — la prise juge travail par travail (`runner_jobs._ARRIVEE_PERMISE`), et ce qui
+    n'est pas permis attend. ⚠️ N'existe que sur une instance qui le permet, comme
+    `_set_repli_quand`."""
+    _exiger_l_instance()
+    _exiger(inp.org_id, inp.family)
+    sources = _modeles_de(inp.family)
+    for source, cible in inp.models.items():
+        if source not in sources:
+            raise AuthzDenied(
+                400, "invalid_fallback_model",
+                f"`{source}` n'est pas un modèle d'abonnement ({', '.join(sources)}).")
+        if cible is not None and cible not in runner_models.MODELES_DE_REPLI_AU_CHOIX:
+            raise AuthzDenied(
+                400, "invalid_fallback_model",
+                f"`{cible}` n'est pas un modèle de repli "
+                f"({', '.join(runner_models.MODELES_DE_REPLI_AU_CHOIX)}).")
+    org_subscription_pool.set_repli_modeles(
+        inp.org_id, inp.family, {s: c for s, c in inp.models.items() if c is not None},
+        ctx.sub)
+    return _repli_modeles_servi(inp.org_id, inp.family)
 
 
 _ERREURS = (
@@ -564,5 +666,37 @@ CAPABILITIES += [
                      "off. Reconnected, new jobs run on it again; replayed ones finish "
                      "on the fallback key. Applies from the next job. Org admin."),
         rest=RestBinding("PUT", _PATH_REPLI_QUAND, _ID),
+    ),
+    # VERS QUEL MODÈLE (22/12/2026) : même interrupteur d'instance.
+    Capability(
+        key="org.model_subscriptions.get_fallback_models",
+        handler=_get_repli_modeles, Input=GetOrgRepliModelesInput,
+        authz=ORG_MEMBER_OF("org_id"), Output=OrgRepliModeles,
+        errors=_ERREURS + _ERREURS_PLATEFORME,
+        gate=org_subscription_pool.repli_cle_plateforme_permis,
+        description=("Read WHICH MODEL each subscription model of this org falls back to "
+                     "(`fallback_models`, null = the same tier on the Anthropic API), who "
+                     "set it and when; and what can be chosen: `same_tier_models`, "
+                     "`suggested_models`, `allowed_models`."),
+        rest=RestBinding("GET", _PATH_REPLI_MODELES, _ID),
+    ),
+    Capability(
+        key="org.model_subscriptions.set_fallback_models",
+        handler=_set_repli_modeles, Input=SetOrgRepliModelesInput,
+        authz=ORG_ADMIN_OF("org_id"), Output=OrgRepliModeles,
+        errors=_ERREURS + _ERREURS_PLATEFORME + (DeclaredError(
+            400, "invalid_fallback_model",
+            "un modèle d'abonnement inconnu, ou une cible qui n'est pas proposée"),),
+        gate=org_subscription_pool.repli_cle_plateforme_permis,
+        description=("Choose WHICH MODEL each subscription model of this org falls back to. "
+                     "`models` replaces the whole map; null or an absent model = the same "
+                     "tier on the Anthropic API (the default). Neither turns the fallback "
+                     "on (`api_fallback`) nor picks who pays: the org's own key of the "
+                     "target's provider, else the shared key if `platform-key-fallback` is "
+                     "on and that key is granted to the org, within its daily quota. A job "
+                     "whose target is switched off, or runs in a region the org blocks, "
+                     "waits for its subscription: never another model. Applies from the "
+                     "next job. Org admin."),
+        rest=RestBinding("PUT", _PATH_REPLI_MODELES, _ID),
     ),
 ]

@@ -385,16 +385,60 @@ def repli_api(model: Optional[str]) -> Optional[str]:
                 None)
 
 
+#: La famille où un abonnement se replie sans choix de l'org : le même modèle au même
+#: palier chez Anthropic (`repli_api`).
+FAMILLE_DE_REPLI_PAR_DEFAUT = "anthropic"
+
+#: La famille où une org peut CHOISIR la cible de chaque modèle d'abonnement (22/12/2026,
+#: `docs/repli-cle-plateforme.md` §Vers quel modèle).
+FAMILLE_DE_REPLI_AU_CHOIX = "openrouter"
+
+#: Les cibles qu'une org peut choisir, dans l'ordre du catalogue.
+MODELES_DE_REPLI_AU_CHOIX = tuple(
+    m.id for m in MODELES
+    if m.family == FAMILLE_DE_REPLI_AU_CHOIX and m.id in IDS_PUBLICS)
+
+#: L'équivalent PROPOSÉ de chaque modèle d'abonnement, que l'écran suggère. ⚠️ Jamais
+#: appliqué de lui-même : sans choix écrit par l'org, le repli va au même palier. Un modèle
+#: d'abonnement ajouté sans proposition, ou une proposition retirée du catalogue, fait
+#: rougir `tests/test_repli_modeles.py`.
+REPLI_PROPOSE = {
+    "sub:opus": "deepseek/deepseek-v4-pro",
+    # Le modèle du banc « procédures réelles » (voir sa ligne au catalogue).
+    "sub:sonnet": "deepseek/deepseek-v4.1-flash-1017",
+    "sub:haiku": "deepseek/deepseek-v4.1-flash-1017",
+}
+
+
+def repli_au_meme_palier() -> dict[str, str]:
+    """`{modèle d'abonnement: modèle Anthropic du même palier}` (`repli_api`)."""
+    return {m: cible for m in MODELES_PERSONNELS if (cible := repli_api(m))}
+
+
+def arrivees_de_repli(vers_famille: Optional[str]) -> tuple[str, ...]:
+    """Les modèles de `vers_famille` où un abonnement peut se replier : ceux du même palier
+    chez Anthropic, ceux qu'une org peut choisir ailleurs. Une cible hors de ces listes —
+    retirée du catalogue après le choix — n'arrive nulle part : le travail attend."""
+    if vers_famille == FAMILLE_DE_REPLI_PAR_DEFAUT:
+        return tuple(dict.fromkeys(repli_au_meme_palier().values()))
+    if vers_famille == FAMILLE_DE_REPLI_AU_CHOIX:
+        return MODELES_DE_REPLI_AU_CHOIX
+    return ()
+
+
 def familles_de_repli(vers_famille: Optional[str]) -> frozenset[str]:
-    """Les familles d'ABONNEMENT dont au moins un modèle a un équivalent tier
-    dans `vers_famille` (`repli_api`) — dérivée, jamais recopiée : un tier
-    ajouté d'un côté sans l'autre sort de lui-même de cet ensemble."""
-    if not vers_famille:
-        return frozenset()
-    return frozenset(
-        m.family for m in MODELES
-        if m.family in FAMILLES_PERSONNELLES
-        and famille(repli_api(m.id)) == vers_famille)
+    """Les familles d'ABONNEMENT dont au moins un modèle peut se replier dans
+    `vers_famille` — dérivée, jamais recopiée : au même palier chez Anthropic, toutes
+    là où l'org choisit sa cible."""
+    if vers_famille == FAMILLE_DE_REPLI_PAR_DEFAUT:
+        return frozenset(famille(m) for m in repli_au_meme_palier())
+    return frozenset(famille(m) for m in MODELES_PERSONNELS
+                     if arrivees_de_repli(vers_famille))
+
+
+#: Les modèles qu'une org écarte en refusant la Chine (`orgs.allow_cn_models`) : la règle
+#: de `capabilities._modele.region_bloquee`, pour les lectures SQL du repli.
+MODELES_EN_CHINE = tuple(m.id for m in MODELES if hebergement(m.id)["region"] == "cn")
 
 
 def catalogue(familles_servies, familles_sans_cle=()) -> list[dict]:

@@ -3019,6 +3019,15 @@ modèle, au même palier, payé aux jetons sur la clé API de l'org. Le repli le
   l'abonnement reprend les travaux suivants ; un travail déjà replié finit sur son
   payeur. `PUT /api/orgs/{id}/model-subscriptions/{family}/fallback-when`. Révision
   `20261215_1449_repli_quand`. Détail : `docs/repli-cle-plateforme.md` §Quand se replier.
+- **Au même palier, ou vers le modèle que l'org a choisi (22/12/2026).** Le réglage d'org
+  `repli_modeles` (org_admin, qui et quand), sous le même interrupteur d'instance : pour
+  chaque modèle d'abonnement, un modèle OpenRouter du catalogue ; sans choix, le même palier
+  chez Anthropic. La cible paie sur la clé `openrouter` de l'org, sinon celle de plateforme,
+  au coût et sous son quota du jour. Un worker ne prend que les travaux dont l'arrivée est à
+  son dépôt ; une cible éteinte ou d'une région écartée fait ATTENDRE le travail, jamais un
+  autre modèle. `PUT /api/orgs/{id}/model-subscriptions/{family}/fallback-models`. Révision
+  `20261222_2000_repli_modeles`, à jouer avant la fusion. Détail :
+  `docs/repli-cle-plateforme.md` §Vers quel modèle.
 - **Qui paie : l'org, sur SA clé déposée, ou personne.** `_cle_ok_pour_repli` exige la
   clé de l'org au coffre — pas le barreau tenant, pas la clé de plateforme, pas la clé
   d'environnement du worker. ⚠️ **Ne pas lire `runner.org_key_required` ici** : ce réglage
@@ -3059,13 +3068,14 @@ modèle, au même palier, payé aux jetons sur la clé API de l'org. Le repli le
   l'agent déclare, sinon `REPLI_MAX_TOKENS` = 500 000, dix fois le plus gros run Claude
   mesuré sur trente jours), et **un seul repli en vol par forfait** — le demandeur en
   personnel, le pool de l'org en pool —, comme le chemin abonnement (`_deja_en_vol`).
-  Même modèle, même palier : Opus reste Opus.
+  Même modèle, même palier : Opus reste Opus — sauf modèle de repli choisi
+  par l'org (ci-dessus).
 - **Le repli se STAMPE, jamais silencieusement** : `payload._plateforme.repli` porte
   l'avant, l'après, le mode, sa raison (`reason`, et `cause` pour une déconnexion) et
   l'échéance qui l'a déclenché (`reset_at`, nulle pour une déconnexion), visible partout
   où la charge l'est déjà. Déplacer une dépense sans le dire serait la faire découvrir au
   relevé.
-- **Le travail rerouté est un travail `anthropic` ORDINAIRE** : la charge du modèle
+- **Le travail rerouté est un travail ORDINAIRE de sa famille d'arrivée** : la charge du modèle
   d'arrivée (`runner_models.charge` — `model`, `model_family`, et son `effort` :
   `claude-haiku-4-5` répond 400 sans `effort=none`) est réécrite DANS l'écriture de la
   prise, et la charge d'avant stampée (`charge_avant`), que le repli défait rend à

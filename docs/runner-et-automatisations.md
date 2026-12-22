@@ -3025,8 +3025,8 @@ modèle, au même palier, payé aux jetons sur la clé API de l'org. Le repli le
   chez Anthropic. La cible paie sur la clé `openrouter` de l'org, sinon celle de plateforme,
   au coût et sous son quota du jour. Un worker ne prend que les travaux dont l'arrivée est à
   son dépôt ; une cible éteinte ou d'une région écartée fait ATTENDRE le travail, jamais un
-  autre modèle. Le run commencé sur Claude est détaché (l'agent repart du début), et un
-  `continue` ne change jamais de fournisseur. `PUT /api/orgs/{id}/model-subscriptions/{family}/fallback-models`. Révision
+  autre modèle. Seul un travail qui n'a RIEN COMMENCÉ se replie : un run qui a
+  agi, ou dont on ne peut pas l'exclure, attend Claude, et un `continue` aussi. `PUT /api/orgs/{id}/model-subscriptions/{family}/fallback-models`. Révision
   `20261222_2000_repli_modeles`, à jouer avant le code. Détail :
   `docs/repli-cle-plateforme.md` §Vers quel modèle.
 - **Qui paie : l'org, sur SA clé déposée, ou personne.** `_cle_ok_pour_repli` exige la

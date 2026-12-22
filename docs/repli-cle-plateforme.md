@@ -329,17 +329,41 @@ travail. Éteinte ou écartée entre la prise et la remise, le repli est DÉFAIT
 d'avant, à l'octet, hôtes épinglés `providers` compris), jamais arrêté. Un repli au même
 palier dont le modèle s'éteint à cet instant garde l'arrêt d'avant.
 
+### Un run commencé attend Claude
+
+Décision du 22/12/2026 : le repli vers un modèle choisi ne prend que les travaux qui n'ont
+**rien commencé**. Il ne refait donc jamais une action. Un run a commencé dès un appel
+d'outil, ou un tour où le modèle a rendu quelque chose. Le travail qui DÉCOUVRE le plafond
+porte déjà un run, mais n'a rien fait : il se replie.
+
+La règle (`db.runner_jobs._rien_commence`) se lit de ce que le serveur a enregistré, avant
+la limite des candidats et de nouveau à la prise. Chaque run du travail, détachés compris,
+doit prouver qu'il n'a rien fait :
+
+- aucun appel d'outil au journal, hors `run_start` et `run_finish` ;
+- un fil lisible depuis son premier message, qui ne porte que l'ordre et les messages que
+  le CLI fabrique (`model: "<synthetic>"`, le refus lui-même) ;
+- une clôture : un run ouvert a peut-être encore un worker dessus.
+
+Une preuve manque (fil purgé, brut absent, run ouvert) : le travail est réputé commencé, il
+attend. Au même palier chez Anthropic, cette règle ne s'applique pas.
+
+**Ce que devient un run commencé pendant l'attente.** Il n'est pas réservé, donc aucune
+tentative ne part ; celle qui a heurté le plafond, elle, a compté (à la troisième, le travail
+échoue au lieu d'attendre). Il périme comme tout travail en file : quand le déclencheur
+enfile l'occurrence suivante, ou au-delà de la fraîcheur d'un webhook. Le forfait revenu,
+le même travail repart sur son abonnement par la règle d'avant (`claim_next_job`) : le
+worker a clos le run en s'arrêtant, la tentative en ouvre donc un NEUF et rejoue l'ordre.
+⚠️ Une action déjà faite peut l'être deux fois sur ce chemin-là. Le repli n'y est pour rien,
+et ne le change pas.
+
 ### Le run d'avant : détaché, jamais rejoué ailleurs
 
-Un forfait peut s'épuiser EN PLEIN run. Le travail revient alors en file avec son run, dont
-le fil est au format de Claude (`provider_raw`) : le worker le rejouerait tel quel chez
+Un travail refusé avant d'avoir rien fait revient en file avec un run, dont le fil (l'ordre,
+le refus) est au format de Claude (`provider_raw`) : le worker le rejouerait tel quel chez
 OpenRouter. Vers un modèle choisi, la prise **détache** donc le run, avec la même trace que
 la réservation d'un run clos (`_plateforme.runs_detaches`, `raison: "repli"`), et le worker
-en ouvre un neuf. ⚠️ **L'agent repart du début** : une action que le premier essai avait déjà
-faite (un message envoyé, une ligne écrite) peut l'être une seconde fois. C'est ce qu'accepte
-déjà toute nouvelle tentative dont le run est clos, et un worker qui s'arrête sur un plafond
-clôt le sien. Un run resté OUVERT (worker mort en route) se reprendrait, lui, sur
-l'abonnement : replié, il est détaché aussi, et l'agent repart du début.
+en ouvre un neuf.
 
 - Un `continue` ne se replie JAMAIS vers un modèle choisi : il poursuit un fil de Claude, il
   attend son abonnement.
@@ -353,7 +377,8 @@ l'abonnement : replié, il est détaché aussi, et l'agent repart du début.
 Un travail replié qui échoue revient en file, encore replié. À chaque remise, le choix de
 l'org se relit (`_choix_du_repli_change`) : cible changée, `repli_api` refermé, clé de
 plateforme retirée, ou interrupteur d'instance éteint, le repli est DÉFAIT et le travail
-attend son abonnement, ou repart vers la nouvelle cible. Un repli au même palier garde la
+attend son abonnement, ou repart vers la nouvelle cible s'il n'a rien commencé. Commencé sur
+le modèle de repli, il y reste tant que l'org ne change rien ; défait, il attend Claude. Un repli au même palier garde la
 règle d'avant.
 
 ### « Continuer » un run replié
@@ -364,8 +389,8 @@ peut baisser et jamais élargir ; et une clé que l'org a choisie, la sienne ou 
 plateforme si `repli_cle_plateforme` est ouvert. Sans l'une ni l'autre, il s'arrête, raison
 écrite : il n'a pas d'abonnement où attendre.
 
-La relance d'un travail replié MORT (`medecin_agents.relancer`) repart, elle, du modèle
-demandé par l'agent (`db.charge_sans_repli`) : elle se repliera de nouveau si le forfait est
+La relance d'un travail replié FINI (`medecin_agents.relancer`, `runner.triggers op=rerun`)
+repart, elle, du modèle demandé par l'agent (`db.charge_sans_repli`) : elle se repliera de nouveau si le forfait est
 encore épuisé, sous le choix courant.
 
 ### Au coût, sur la clé de plateforme

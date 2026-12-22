@@ -702,15 +702,40 @@ def test_une_ligne_nee_du_reglage_ne_choisit_rien_d_autre(live, monkeypatch, dec
 
 # ── 7. la tentative d'avant, la suivante, et la suite du fil ────────────────
 
-def _run_lie(jid, oid, dem, porteur=_WORKER, clos=True):
+#: Les tours d'un fil, `(rôle, brut)`, tels que le worker d'abonnement les appose : l'ordre,
+#: puis ce que le CLI rend. `_REFUS` est le message qu'il FABRIQUE d'un plafond (aucun
+#: modèle n'a répondu) ; `_TEXTE`, un vrai tour.
+_ORDRE = ("user", {"role": "user", "content": "ordre"})
+_REFUS = ("assistant", {"model": "<synthetic>", "role": "assistant",
+                        "usage": {"input_tokens": 0, "output_tokens": 0},
+                        "content": [{"type": "text", "text": "You've hit your limit"}]})
+_TEXTE = ("assistant", {"model": "claude-sonnet-5-5", "role": "assistant",
+                        "content": [{"type": "text", "text": "Je commence."}]})
+
+
+def _apposer(run, *tours):
+    from oto_mcp import db
+    for role, brut in tours:
+        db.append_run_message(run, role, {"text": "…"}, provider_raw=brut)
+
+
+def _appel(run, oid, dem, tool="data_write"):
+    """Un appel d'outil du run, au journal."""
+    from oto_mcp import db
+    db.insert_tool_call({"tool": tool, "sub": dem, "org_id": oid, "run_id": run,
+                         "args": {}, "ok": True})
+
+
+def _run_lie(jid, oid, dem, porteur=_WORKER, clos=True, fil=(_ORDRE, _REFUS)):
     """Un run ouvert par la tentative en cours, puis CLOS (le fait `run_finish`) — ou
-    laissé OUVERT : le worker est mort avant de conclure."""
+    laissé OUVERT : le worker est mort avant de conclure, ou vit encore."""
     from oto_mcp import db
     run_id = uuid.uuid4().hex
     db.insert_run(run_id, sub=dem, org_id=oid, label="banc")
     db.insert_tool_call({"tool": "run_start", "sub": dem, "org_id": oid, "run_id": run_id,
                          "args": {}, "ok": True})
     assert db.bind_job_run(jid, porteur, run_id)
+    _apposer(run_id, *fil)
     if clos:
         db.insert_tool_call({"tool": "run_finish", "sub": dem, "org_id": oid,
                              "run_id": run_id, "ok": True,
@@ -718,9 +743,11 @@ def _run_lie(jid, oid, dem, porteur=_WORKER, clos=True):
     return run_id
 
 
-def _au_plafond_en_plein_run(oid, dem, model="sub:sonnet", clos=True):
-    """Un travail qu'un worker d'abonnement a commencé, puis rendu : son run porte un fil
-    au format de Claude. Rend `(travail, run)`."""
+def _au_plafond(oid, dem, model="sub:sonnet", clos=True,
+                fil=(_ORDRE, _REFUS)):
+    """Un travail qu'un worker d'abonnement a pris, puis rendu au plafond : son run porte
+    un fil au format de Claude — par défaut, l'ordre et le refus, rien de FAIT. Rend
+    `(travail, run)`."""
     from oto_mcp import db
     from oto_mcp.db._conn import _connect
     jid = _travail(oid, dem, model=model)
@@ -728,7 +755,7 @@ def _au_plafond_en_plein_run(oid, dem, model="sub:sonnet", clos=True):
         conn.execute("UPDATE runner_jobs SET status = 'claimed', claimed_by = 'w-abo', "
                      "attempts = 1, lease_until = NOW() + interval '5 minutes' "
                      "WHERE id = %s", (jid,))
-    run = _run_lie(jid, oid, dem, "w-abo", clos)
+    run = _run_lie(jid, oid, dem, "w-abo", clos, fil)
     assert db.complete_job(jid, "w-abo", False, error="plafond")["status"] == "pending"
     _maintenant(jid)
     return jid, run
@@ -760,13 +787,13 @@ def _continuer(oid, dem, run, **charge):
     return db.enqueue_job(oid, "continue", sub=dem, run_id=run, payload=payload)["id"]
 
 
-@pytest.mark.parametrize("clos", [True, False])
-def test_un_run_commence_sur_claude_ne_se_rejoue_pas_chez_openrouter(live, clos):
-    """Le fil du premier essai est au format de Claude (`provider_raw`) : le repli ouvre un
-    run NEUF, l'ancien reste tracé et garde SON modèle."""
+def test_un_travail_refuse_avant_d_avoir_rien_fait_se_replie_sans_son_run(live):
+    """Le travail qui DÉCOUVRE le plafond a déjà un run, et un fil au format de Claude :
+    l'ordre et le refus. Rien n'est fait : il se replie, dans un run NEUF ; l'ancien reste
+    tracé et garde SON modèle."""
     from oto_mcp import db
     oid, dem = _org(cles=[_OR])
-    jid, run = _au_plafond_en_plein_run(oid, dem, clos=clos)
+    jid, run = _au_plafond(oid, dem)
 
     job = _reserver([oid])
 
@@ -777,9 +804,147 @@ def test_un_run_commence_sur_claude_ne_se_rejoue_pas_chez_openrouter(live, clos)
         "« Continuer » l'ancien run reste sur sa voie")
 
 
+def _avec_un_appel(oid, dem):
+    jid, run = _au_plafond(oid, dem)
+    _appel(run, oid, dem)
+    return jid, run
+
+
+def _debut_purge(oid, dem):
+    from oto_mcp.db._conn import _connect
+    jid, run = _au_plafond(oid, dem)
+    with _connect() as conn:
+        conn.execute("DELETE FROM run_messages WHERE run_id = %s AND seq = 1", (run,))
+    return jid, run
+
+
+def _du_fil(*fil, clos=True):
+    return lambda oid, dem: _au_plafond(oid, dem, clos=clos, fil=fil)
+
+
+#: Ce qui fait d'un run un run COMMENCÉ, ou dont on ne sait pas s'il l'est.
+_COMMENCES = {
+    "appel-au-journal-seul": _avec_un_appel,
+    "tour-de-texte": _du_fil(_ORDRE, _TEXTE, _REFUS),
+    "resultat-d-outil": _du_fil(_ORDRE, ("tool", {"role": "user", "content": []}), _REFUS),
+    "tour-au-brut-absent": _du_fil(_ORDRE, ("assistant", None)),
+    "fil-vide-ou-purge": _du_fil(),
+    "debut-du-fil-purge": _debut_purge,
+    "run-encore-ouvert": _du_fil(_ORDRE, _REFUS, clos=False),
+}
+
+
+@pytest.mark.parametrize("cas", _COMMENCES)
+def test_un_run_commence_ou_illisible_attend_claude(live, cas):
+    """Un run qui a fait quelque chose, ou dont on ne peut pas l'exclure, ne change pas de
+    fournisseur : le repli ne refait jamais une action. Écarté à la lecture ET à la prise."""
+    oid, dem = _org(cles=[_OR])
+    jid, run = _COMMENCES[cas](oid, dem)
+    assert _prendre(jid, _SONNET) is None
+    assert _reserver([oid]) is None
+    e = _etat(jid)
+    assert (e["status"], e["attempts"], e["payload"]["model"]) == ("pending", 1, "sub:sonnet")
+    assert _run_du(jid) == run and "_plateforme" not in e["payload"]
+
+
+def _claude_revient(dem):
+    from oto_mcp.db import user_subscriptions as US
+    US.marquer_statut(dem, _F, "connected", ok=True)
+
+
+def _par_claude(oid):
+    from oto_mcp import db
+    return db.claim_next_job(None, "w-abo", depot=_F, famille_seule=True, org_ids=[oid])
+
+
+@pytest.mark.parametrize("clos", [True, False])
+def test_un_run_commence_repart_une_seule_fois_quand_claude_revient(live, clos):
+    """Le forfait revenu, le MÊME travail repart sur son abonnement, une fois, par la règle
+    d'avant : un run resté ouvert est repris ; un run que le worker a clos est détaché, et
+    la tentative en ouvre un neuf (`claim_next_job`, inchangé)."""
+    oid, dem = _org(cles=[_OR])
+    jid, run = _au_plafond(oid, dem, clos=clos)
+    _appel(run, oid, dem)
+    assert _par_claude(oid) is None and _reserver([oid]) is None, "il attend"
+    assert _etat(jid)["attempts"] == 1, "attendre ne coûte aucune tentative"
+    _claude_revient(dem)
+
+    assert _reserver([oid]) is None
+    job = _par_claude(oid)
+
+    assert (job["id"], job["attempts"], job["payload"]["model"]) == (jid, 2, "sub:sonnet")
+    assert job["run_id"] == (None if clos else run)
+    assert _par_claude(oid) is None and _reserver([oid]) is None, "pas de seconde exécution"
+
+
+def test_un_run_deja_detache_compte_encore(live):
+    """Une prise par l'abonnement détache le run clos, puis rend le travail sans l'avoir
+    lancé (la sonde du forfait) : le travail n'a plus de `run_id`, mais il a commencé."""
+    from oto_mcp import db
+    from oto_mcp.db import user_subscriptions as US
+    oid, dem = _org(cles=[_OR])
+    jid, run = _avec_un_appel(oid, dem)
+    _claude_revient(dem)
+    assert _par_claude(oid)["run_id"] is None
+    assert db.rendre_a_la_file(jid, "w-abo", "forfait épuisé")
+    US.marquer_statut(dem, _F, "paused_limit", ok=False, epuise=True,
+                      limit_reset_at=datetime.now(timezone.utc) + timedelta(hours=1))
+    _maintenant(jid)
+    assert _run_du(jid) is None
+    assert _prendre(jid, _SONNET) is None and _reserver([oid]) is None
+
+
+def test_un_run_qui_commence_entre_la_lecture_et_la_prise_gagne(live):
+    from oto_mcp import db
+    from oto_mcp.capabilities import _abonnement
+    oid, dem = _org(cles=[_OR])
+    jid, run = _au_plafond(oid, dem)
+    (cand,) = db.candidats_repli_abonnement(None, [oid], frozenset({_F}), _OR,
+                                            _abonnement.DEFAUT_LIMITE_PCT)
+    assert cand["id"] == jid
+    _apposer(run, _TEXTE)
+    assert _prendre(jid, _SONNET) is None
+    assert _run_du(jid) == run
+
+
+def test_les_runs_commences_s_ecartent_avant_la_limite(live):
+    """Vingt-six travaux commencés, plus anciens, n'occupent aucune place."""
+    from oto_mcp.db._conn import _connect
+    oid, dem = _org(cles=[_OR])
+    for _ in range(26):
+        _au_plafond(oid, dem, fil=(_ORDRE, _TEXTE))
+    with _connect() as conn:
+        conn.execute("UPDATE runner_jobs SET due_at = NOW() - interval '1 hour' "
+                     "WHERE org_id = %s", (oid,))
+    jid = _travail(oid, dem)
+    job = _reserver([oid])
+    assert job is not None and job["id"] == jid
+
+
+def test_un_repli_commence_garde_son_modele_puis_attend_s_il_est_defait(live):
+    """Commencé sur le modèle ouvert, il y reste à chaque tentative. Défait parce que l'org
+    a changé de cible, il attend Claude : il ne se replie pas une seconde fois."""
+    from oto_mcp.db import org_subscription_pool as P
+    oid, dem = _org(cles=[_OR])
+    jid = _travail(oid, dem)
+    assert _reserver([oid])["id"] == jid
+    _appel(_run_lie(jid, oid, dem), oid, dem)
+    _echoue(jid)
+    job = _reserver([oid])
+    assert (job["id"], job["payload"]["model"], job["attempts"]) == (jid, _SONNET, 2)
+    _echoue(jid)
+    P.set_repli_modeles(oid, _F, {"sub:sonnet": _OPUS}, "banc")
+    assert _reserver([oid]) is None
+    _maintenant(jid)
+    assert _reserver([oid]) is None
+    assert _etat(jid)["payload"]["model"] == "sub:sonnet"
+
+
 def test_un_repli_au_meme_palier_garde_le_run_comme_avant(live):
+    """Même COMMENCÉ : la règle ne vaut que vers un modèle choisi."""
     oid, dem = _org(modeles=None, cles=[_API])
-    jid, run = _au_plafond_en_plein_run(oid, dem)
+    jid, run = _au_plafond(oid, dem, fil=(_ORDRE, _TEXTE, _REFUS))
+    _appel(run, oid, dem)
     job = _reserver([oid], _API)
     assert job["id"] == jid and job["run_id"] == run
     assert "run_avant" not in _etat(jid)["payload"]["_plateforme"]["repli"]
@@ -789,7 +954,7 @@ def test_un_continue_ne_se_replie_jamais_chez_un_autre_fournisseur(live):
     """La suite d'un fil Claude attend son abonnement ; au même palier, elle se replie
     comme avant."""
     oid, dem = _org(cles=[_API, _OR])
-    _, run = _au_plafond_en_plein_run(oid, dem)
+    _, run = _au_plafond(oid, dem)
     from oto_mcp.db import org_subscription_pool as P
     from oto_mcp.db._conn import _connect
     suite = _continuer(oid, dem, run)
@@ -808,7 +973,7 @@ def test_defaire_rend_le_run_d_avant_et_les_runs_gardent_leur_modele(live):
     from oto_mcp import db
     from oto_mcp.db import org_subscription_pool as P
     oid, dem = _org(cles=[_OR])
-    jid, claude = _au_plafond_en_plein_run(oid, dem)
+    jid, claude = _au_plafond(oid, dem)
     assert _reserver([oid])["id"] == jid
     ouvert = _run_lie(jid, oid, dem)
     _echoue(jid)
@@ -977,3 +1142,61 @@ def test_relancer_un_travail_replie_mort_repart_du_modele_demande(live, monkeypa
         assert "max_tokens" not in charge and "providers" not in charge
     else:
         assert charge == replie
+
+
+@pytest.mark.parametrize("fin", ["done", "failed"])
+def test_relancer_un_run_replie_repart_du_modele_de_l_agent(live, monkeypatch, fin):
+    """`runner.triggers op=rerun` recopie la charge d'un travail FINI, et l'enfilage retire
+    le stamp. Repliée, la copie serait un travail OpenRouter ordinaire : payable par la clé
+    partagée sans que l'org l'ait choisi, et servi même le repli refermé. Le contrôle et la
+    copie partent du modèle demandé."""
+    from oto_mcp import db
+    from oto_mcp.capabilities import _acces_agent
+    from oto_mcp.capabilities import runner_triggers as RT
+    from oto_mcp.capabilities._types import ResolvedCtx
+    from oto_mcp.db import org_subscription_pool as P
+    from oto_mcp.db._conn import _connect
+    oid, dem = _org(cles=[_OR])
+    jid = _travail(oid, dem, trigger_id=77)
+    assert _reserver([oid])["id"] == jid
+    with _connect() as conn:
+        conn.execute("UPDATE runner_jobs SET status = %s, finished_at = NOW() WHERE id = %s",
+                     (fin, jid))
+    P.set_repli_api(oid, _F, False, "banc")
+    monkeypatch.setattr(db, "get_trigger", lambda *a, **k: {"id": 77, "sub": dem})
+    monkeypatch.setattr(_acces_agent, "exiger", lambda *a, **k: None)
+    monkeypatch.setattr(RT, "exiger_un_lancement_sans_role_plateforme", lambda *a, **k: None)
+    monkeypatch.setattr(RT, "_avec_hook", lambda org, t: t)
+    juges = []
+    monkeypatch.setattr(RT, "_exiger_lancable", lambda ctx, t, proc, model: juges.append(model))
+    monkeypatch.setattr(RT.runner_jobs._abonnement, "exiger_a_la_pose", lambda *a, **k: None)
+
+    neuf = RT._relancer(ResolvedCtx(sub=dem, org_id=oid),
+                        RT.TriggerInput(op="rerun", trigger_id=77, job_id=jid))["job"]["id"]
+
+    assert juges == ["sub:sonnet"], "le contrôle porte sur ce qui va tourner"
+    p = _etat(neuf)["payload"]
+    assert (p["model"], p["model_family"], p["rerun_of"]) == ("sub:sonnet", _F, jid)
+    assert "max_tokens" not in p and "providers" not in p
+    assert _reserver([oid]) is None, "repli refermé : il attend Claude"
+    _claude_revient(dem)
+    assert _par_claude(oid)["id"] == neuf
+
+
+def test_un_repli_vers_un_choix_se_reconnait_a_sa_famille(live):
+    """Relance, suite et défaire reconnaissent ce repli à `to_family`, le champ que le stamp
+    porte toujours — jamais à la présence de `run_avant`, qui n'est qu'une donnée."""
+    from oto_mcp import db
+    from oto_mcp.db._conn import _connect
+    oid, dem = _org(cles=[_OR])
+    jid = _travail(oid, dem)
+    assert _reserver([oid])["id"] == jid
+    run = _run_lie(jid, oid, dem)
+    with _connect() as conn:
+        conn.execute("UPDATE runner_jobs SET payload = payload #- "
+                     "'{_plateforme,repli,run_avant}' WHERE id = %s", (jid,))
+    assert db.charge_sans_repli(_etat(jid)["payload"])["model"] == "sub:sonnet"
+    assert db.suite_de_repli(run, oid) == {"max_tokens": db.REPLI_MAX_TOKENS}
+    assert db.defaire_le_repli(jid, _WORKER, "banc")
+    assert _run_du(jid) is None, "un run OpenRouter ne reste pas sur un travail de Claude"
+    assert db.modele_du_run(run, oid)["model"] == _SONNET

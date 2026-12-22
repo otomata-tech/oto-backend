@@ -253,6 +253,122 @@ async def test_background_refuses_a_dry_run_and_a_cursor(monte):
     assert client.decide.call_count == 0
 
 
+def _refuse(status: int):
+    from oto.tools.common.errors import UpstreamHTTPError
+    return UpstreamHTTPError(status, {"message": "refused"}, service="jev")
+
+
+@pytest.mark.asyncio
+async def test_a_model_not_offered_stops_the_job_at_its_first_slice(monte):
+    m, client, _ = monte
+    ns, _, _ = _table(9)
+    client.decide.side_effect = _refuse(404)
+    r = await _appeler(m, "jev_rows", _args(ns, model="typesafe/other"))
+    assert _vider() == 1
+    st = await _appeler(m, "jev_job", {"op": "status", "job_id": r["job_id"]})
+    assert st["status"] == "failed" and "404" in st["error"] and st["decided"] == 0
+    assert st["remaining"] is None or st["remaining"] == 9
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize("overwrite", [False, True])
+async def test_a_lasting_outage_fails_the_job_after_a_few_slices(monte, status, overwrite):
+    """Moving the cursor over rows that all failed is not progress."""
+    from oto_mcp import jev_jobs_worker
+    m, client, _ = monte
+    ns, _, _ = _table(9)                            # five slices a pass
+    client.decide.side_effect = _refuse(status)
+    r = await _appeler(m, "jev_rows", _args(ns, overwrite=overwrite))
+    assert _vider() == jev_jobs_worker.MAX_STALLED
+    st = await _appeler(m, "jev_job", {"op": "status", "job_id": r["job_id"]})
+    assert st["status"] == "failed" and f"upstream_{status}" in st["error"]
+    assert "judged nothing" in st["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_small_table_never_judged_is_not_done(monte):
+    m, client, _ = monte
+    ns, _, _ = _table(1)
+    client.decide.side_effect = _refuse(503)
+    r = await _appeler(m, "jev_rows", _args(ns))
+    assert _vider() == 2, "the pass, then the last one"
+    st = await _appeler(m, "jev_job", {"op": "status", "job_id": r["job_id"]})
+    assert st["status"] == "failed" and st["decided"] == 0 and st["remaining"] == 1
+    assert "1 row(s) not judged after the last pass (upstream_503)" in st["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_passing_failure_is_retried_and_the_job_is_done(monte):
+    m, client, _ = monte
+    ns, _, _ = _table(5)
+    vus: set = set()
+
+    def decide(state, questions, **kw):
+        if state["company"] in ("Co 0", "Co 3") and state["company"] not in vus:
+            vus.add(state["company"])
+            raise _refuse(503)
+        return ANSWER
+
+    client.decide.side_effect = decide
+    r = await _appeler(m, "jev_rows", _args(ns))
+    _vider()
+    st = await _appeler(m, "jev_job", {"op": "status", "job_id": r["job_id"]})
+    assert st["status"] == "done" and st["decided"] == 5 and st["error"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_last_pass_walks_the_table_once(monte):
+    """More rows left undecided than a slice holds: the last pass goes on from its own
+    cursor, it does not start over at every slice. Empty states leave nothing to judge."""
+    from oto_mcp.datastore.core import make_store
+    m, client, _ = monte
+    ns, _, ids = _table(5)
+    for rid in ids:
+        make_store(SUB).update_row(ns, rid, {"company": ""})
+    r = await _appeler(m, "jev_rows", _args(ns))
+    assert _vider() == 6, "three slices a pass, two passes"
+    st = await _appeler(m, "jev_job", {"op": "status", "job_id": r["job_id"]})
+    assert st["status"] == "done" and st["remaining"] == 5 and st["empty_state"] == 10
+    assert client.decide.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_leased_row_left_unjudged_is_not_done(monte):
+    from oto_mcp.datastore.core import make_store
+    m, _, _ = monte
+    ns, _, ids = _table(3)
+    make_store(SUB).claim_row(ns, ids[1], worker="someone-else")
+    r = await _appeler(m, "jev_rows", _args(ns))
+    _vider()
+    st = await _appeler(m, "jev_job", {"op": "status", "job_id": r["job_id"]})
+    assert st["status"] == "failed" and st["decided"] == 2 and st["remaining"] == 1
+    assert "1 row(s) not judged" in st["error"] and "`skipped_leased`" in st["error"]
+
+
+@pytest.mark.asyncio
+async def test_rows_not_sent_in_time_are_not_the_end_of_the_table(monte, monkeypatch):
+    """The window closes on the last page: the rows it did not send are the next slice's."""
+    import time
+
+    from oto_mcp import jev_jobs_worker
+    from oto_mcp.tools import jev_rows as jr
+    m, client, _ = monte
+    monkeypatch.setattr(jr, "MAX_ROWS", 10)         # the whole table in one page
+    ns, _, _ = _table(2)
+    monkeypatch.setattr(jev_jobs_worker, "TRANCHE_S", 0.6)
+
+    def decide(state, questions, **kw):
+        time.sleep(0.7)
+        return ANSWER
+
+    client.decide.side_effect = decide
+    r = await _appeler(m, "jev_rows", _args(ns, overwrite=True, parallel=1))
+    _vider()
+    st = await _appeler(m, "jev_job", {"op": "status", "job_id": r["job_id"]})
+    assert st["status"] == "done" and st["decided"] == 2
+
+
 def test_the_worker_acts_on_a_third_party():
     from oto_mcp import boucles_de_fond
     assert next(b for b in boucles_de_fond.BOUCLES if b.nom == "jev_jobs_worker").tiers
@@ -297,7 +413,9 @@ async def test_a_row_that_keeps_failing_upstream_never_rebills_the_others(monte,
     r = await _appeler(m, "jev_rows", _args(ns, overwrite=overwrite))
     _vider()
     st = await _appeler(m, "jev_job", {"op": "status", "job_id": r["job_id"]})
-    assert st["status"] == "done" and st["decided"] == 4
+    # Never `done` over a row that was not judged: the job says how many, and why.
+    assert st["status"] == "failed" and st["decided"] == 4
+    assert "1 row(s) not judged after the last pass" in st["error"]
     sent = [c.args[0]["company"] for c in client.decide.call_args_list]
     assert sorted(x for x in sent if x != "Co 1") == ["Co 0", "Co 2", "Co 3", "Co 4"]
     # Retried once by the last pass without `overwrite`; never with it.

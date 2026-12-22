@@ -256,7 +256,7 @@ applicatif (`maintenance role-applicatif`, quotidienne) liste les baisses en att
 information (`baisses_conservation`).
 Durée par défaut d'un an, décision d'Alexis du 10/12/2026.
 La purge est le travail de maintenance
-`lectures-sensibles` (timer quotidien, prod seulement : la préprod partage la base).
+`lectures-sensibles` (timer quotidien).
 
 **Effacement d'une org : le journal reste.** `org_id` n'a ni clé étrangère ni cascade ;
 l'archivage d'une org ne touche pas la table. L'effacement (RGPD art. 17, `effacement/`)

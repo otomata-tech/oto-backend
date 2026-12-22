@@ -159,9 +159,9 @@ Trois propriétés qu'aucun de ces travaux ne perd en changeant de porte :
 est journalisé, les autres continuent, le code de sortie reste 0 sauf `--strict`),
 **journalisés** (une ligne par travail, avec sa durée et son compte).
 
-⚠️ **La base est PARTAGÉE prod/preprod.** Le timer n'est posé que côté PROD
-(`deploy/oto-backend.sh`) : deux exécutants sur la même base ne feraient que se
-disputer les mêmes lignes.
+⚠️ **Un seul exécutant par base.** Le timer est posé par la livraison
+(`deploy/oto-backend.sh`), une fois par instance : deux exécutants sur la même base ne
+feraient que se disputer les mêmes lignes.
 """
 from __future__ import annotations
 
@@ -344,8 +344,8 @@ def journal_tokens(*, dry_run: bool = True) -> dict:
     quel code, quelle durée) reste, elle cesse seulement de nommer le secret.
 
     ⚠️ **À BLANC PAR DÉFAUT, et hors de `all`.** Elle réécrit des lignes servies
-    aux lentilles de supervision sur une base PARTAGÉE prod/preprod : la lancer est
-    une décision, pas un effet de bord de sortie de maintenance. `--apply` pour
+    aux lentilles de supervision de l'instance : la lancer est une décision, pas un
+    effet de bord de sortie de maintenance. `--apply` pour
     écrire.
 
     Ce qu'elle purge est DÉRIVÉ de la table de routes servie et du registre de
@@ -929,8 +929,8 @@ def cles_plateforme_au_format(*, dry_run: bool = True) -> dict:
     passe par `preparer_pose` (`cles_plateforme_format`). Le rapport ne porte que
     connecteur, libellé, compte et verdict — jamais une valeur.
 
-    ⚠️ **À BLANC PAR DÉFAUT, et hors de `all`** : elle réécrit le coffre d'une base
-    PARTAGÉE prod/preprod, une fois. Une clé illisible lève AVANT toute écriture : rien
+    ⚠️ **À BLANC PAR DÉFAUT, et hors de `all`** : elle réécrit le coffre de l'instance,
+    une fois. Une clé illisible lève AVANT toute écriture : rien
     n'est réécrit, et `--strict` en fait un code de sortie 1."""
     from . import cles_plateforme_format
     return cles_plateforme_format.remettre_au_format(dry_run=dry_run)
@@ -974,8 +974,7 @@ def slack_agent_posts(*, dry_run: bool = False) -> dict:
 def lectures_sensibles(*, dry_run: bool = False) -> dict:
     """Purge le journal des lectures sensibles (#2029, `docs/lectures-sensibles.md`) au-delà
     de la durée posée pour CHAQUE org, ou d'un an sans durée posée — la seule suppression
-    de ce journal en ajout seul. Timer quotidien, prod seulement : la préprod partage la
-    base."""
+    de ce journal en ajout seul. Timer quotidien."""
     from .db import lectures_sensibles as journal
     if dry_run:
         return {"purgeables": journal.compter_purgeables()}
@@ -1223,9 +1222,9 @@ _ACTES = ("journal-tokens", "residu-projete", "cles-plateforme-au-format",
 # (`OTO_ACTIVATION` vide) il ne lit rien.
 # Elle lit `org_entitlements`, qu'oto-commerce tient seul (#1097) : aucun travail d'ici
 # ne le réaligne avant elle.
-# ⚠️ `effacements` aussi, et c'est le timer quotidien (prod seulement) qui le tire : la
-# préprod partage la base, elle ne doit jamais purger. Une purge attend l'échéance des
-# jetons des comptes supprimés (une heure) : elle se termine au tir du lendemain.
+# ⚠️ `effacements` aussi, et c'est le timer quotidien qui le tire. Une purge attend
+# l'échéance des jetons des comptes supprimés (une heure) : elle se termine au tir du
+# lendemain.
 # ⚠️ `journal-jour` est EN TÊTE de `_ALL` : la veille doit être consolidée tôt, avant
 # qu'un travail plus long (re-projection, index) ne consomme la fenêtre du timer.
 _ALL = ("journal-jour", "retention", "revisions", "blocks", "key-indexes", "alertes-credential",

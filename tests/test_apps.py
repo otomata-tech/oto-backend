@@ -75,8 +75,7 @@ def seams(monkeypatch):
     # aucun par défaut.
     rec["vivants"] = []
     monkeypatch.setattr(db.apps, "app_role_grants", lambda rid: rec["vivants"])
-    monkeypatch.setattr(db.apps, "app_role_grants_and_expired",
-                        lambda rid: [{**g, "expired": False} for g in rec["vivants"]])
+    monkeypatch.setattr(db.apps, "expired_app_grants", lambda rid: [])
     rec["en_attente"] = []
     from oto_mcp import partage_en_attente
     monkeypatch.setattr(partage_en_attente, "lister", lambda kind, rid: rec["en_attente"])

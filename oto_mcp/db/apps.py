@@ -897,18 +897,17 @@ def app_role_grants(app_id: str) -> list[dict]:
         ).fetchall()
 
 
-def app_role_grants_and_expired(app_id: str) -> list[dict]:
-    """Les partages de l'app avec leur rôle d'app et leur périmètre, ÉCHUS compris, marqués
-    `expired` : la liste d'administration d'`op=roles`, et rien d'autre.
+def expired_app_grants(app_id: str) -> list[dict]:
+    """Les partages ÉCHUS de l'app, avec leur rôle d'app et leur périmètre : la liste
+    d'administration `expired_grants` d'`op=roles`, et rien d'autre. Un partage échu ne
+    donne aucun droit : tout ce qui juge un partage lit `app_role_grants` (les vivants)."""
+    from ._partage_vivant import PARTAGE_VIVANT
 
-    ⚠️ Ne décide d'AUCUN droit : un partage échu ne donne rien. Tout ce qui juge un
-    partage lit `app_role_grants` (les vivants)."""
     with _connect() as conn:
         return conn.execute(
-            "SELECT principal_type, principal_id, role, app_role, app_scope, expires_at, "
-            "       (expires_at IS NOT NULL AND expires_at <= NOW()) AS expired "
+            "SELECT principal_type, principal_id, role, app_role, app_scope, expires_at "
             "FROM resource_grants WHERE resource_type = 'app' AND resource_id = %s "
-            "ORDER BY principal_type, principal_id", (str(app_id),),
+            f"AND NOT {PARTAGE_VIVANT} ORDER BY principal_type, principal_id", (str(app_id),),
         ).fetchall()
 
 

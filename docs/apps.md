@@ -104,15 +104,17 @@ qu'un rôle existe. Chaque rôle **resserre** le manifeste, jamais plus :
 GOUVERNE l'app (`oto_apps op=set_role`, `principal_type`, `principal_id`, `role` ;
 sans `role` = retour au défaut ; 404 `not_shared` sans partage, 400 `unknown_role` pour
 un rôle que ni l'app publiée ni son brouillon ne déclare), lu par `op=roles`. Il part
-avec le partage (retrait) et suit la fusion de comptes comme lui. Un partage ÉCHU garde
-son rôle et son périmètre de lignes : il ne donne plus rien, `op=roles` le liste marqué
-(`grants[].expired`), et le reprendre les retrouve tels quels (`db.grant_resource`) —
-repartir du `default_role` changerait sans le dire ce que ce lecteur voit. Changer le
-rôle de PARTAGE (Voir → Utiliser) ou l'échéance d'un partage vivant (la poser, la
-repousser, la retirer par `clear_expiry`) le garde. Un rôle ne se pose que sur un
-partage vivant. Nominatif d'abord, puis équipe, puis org ; à type égal, le premier dans
-l'ordre du manifeste. Sans rôle posé, ou un rôle que le manifeste ne déclare plus :
-`default_role` — jamais le manifeste entier.
+avec le partage (retrait) et suit la fusion de comptes comme lui. Un partage ÉCHU ne
+donne plus rien ; `op=roles` le liste à part (`expired_grants`, de même forme que
+`grants`, qui ne porte que les vivants). Repris, il garde son rôle et son périmètre de
+lignes (`db.grant_resource`), et la réponse d'`op=share` le dit : `reopened: true`,
+`app_role`, `scope`, absents de tout autre partage. Repris en Utiliser, le standard de
+sécurité se juge sur les périmètres vivants et celui qu'il retrouve. Changer
+le rôle de PARTAGE (Voir → Utiliser) ou l'échéance d'un partage vivant (la poser, la
+repousser, la retirer par `clear_expiry`) garde le rôle d'app. Un rôle ne se pose que
+sur un partage vivant. Nominatif d'abord, puis équipe, puis org ; à type égal, le
+premier dans l'ordre du manifeste. Sans rôle posé, ou un rôle que le manifeste ne
+déclare plus : `default_role` — jamais le manifeste entier.
 **Qui peut modifier l'app n'est borné par aucun rôle** (il
 réécrirait le manifeste) ; il l'essaie sous un rôle par `as_role` sur l'appel
 (403 `as_role_editors_only` sinon). Une app possédée par une org est modifiable par

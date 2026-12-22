@@ -297,13 +297,14 @@ class AppOut(BaseModel):
     rev: Optional[str] = None
     replaced: Optional[int] = None
     # roles / set_role : les rôles que l'app déclare (`[{key, label}]`, `default_role`)
-    # et chacun de ses partages avec son rôle d'app (None = le rôle par défaut) ; un
-    # partage échu y reste, `expired: true` : il ne donne plus rien.
+    # et chacun de ses partages avec son rôle d'app (None = le rôle par défaut).
     roles: Optional[list[dict]] = None
     default_role: Optional[str] = None
     # roles : chaque nom de tableau du manifeste → son numéro.
     tables: Optional[dict] = None
     grants: Optional[list[dict]] = None
+    # roles : les partages ÉCHUS, de même forme, hors de `grants` : ils ne donnent rien.
+    expired_grants: Optional[list[dict]] = None
     # grant_through_app : les tableaux de l'app qu'on n'a pas pu ouvrir (pas gérant).
     skipped: Optional[list[dict]] = None
     # reads : le journal des lectures (`app_reads`), une ligne par app, tableau,
@@ -674,6 +675,15 @@ def exposition(row: Optional[dict]) -> list[str]:
     if row.get("acts_as"):
         out.append("lends access (act_as)")
     return out
+
+
+def perimetre_servi(manifest: Optional[dict], scope: Optional[dict]) -> Optional[dict]:
+    """Un périmètre de lignes (`app_scope`, rangé par NUMÉRO de tableau) tel qu'on le sert :
+    par nom de tableau du manifeste, le numéro si le manifeste ne le déclare plus. None =
+    aucun périmètre."""
+    alias_de = {str(t.get("table")): a
+                for a, t in ((manifest or {}).get("tables") or {}).items()}
+    return {alias_de.get(ns, ns): v for ns, v in (scope or {}).items()} or None
 
 
 def portees(row: Optional[dict], sauf: Optional[tuple] = None) -> list[dict]:
@@ -1519,6 +1529,13 @@ def _roles(sub: str, row: dict, inp: AppInput) -> dict:
         par_l_app.setdefault((a["principal_type"], a["principal_id"]), []).append(
             {"table": alias_de.get(str(a["ns_id"]), str(a["ns_id"])),
              "permission": a["permission"]})
+
+    def _partage(g: dict) -> dict:
+        qui = (g["principal_type"], g["principal_id"])
+        return {"principal_type": qui[0], "principal_id": qui[1],
+                "share_role": g["role"], "app_role": g["app_role"],
+                "scope": perimetre_servi(manifest, g.get("app_scope")),
+                "expires_at": g["expires_at"], "through_app": par_l_app.get(qui, [])}
     return {**({"skipped": skipped} if skipped is not None else {}),
             # Pour l'écran de partage : ce que chaque rôle borne par lignes (`rows`, par
             # nom de tableau : `$share` = la valeur à poser sur le partage, `$email` =
@@ -1528,13 +1545,9 @@ def _roles(sub: str, row: dict, inp: AppInput) -> dict:
                        "sections": roles[k].get("sections")} for k in ordre(manifest)],
             "tables": {a: str(t.get("table")) for a, t in (manifest.get("tables") or {}).items()},
             "default_role": manifest.get("default_role"),
-            "grants": [{"principal_type": g["principal_type"], "principal_id": g["principal_id"],
-                        "share_role": g["role"], "app_role": g["app_role"],
-                        "scope": {alias_de.get(ns, ns): v
-                                  for ns, v in (g.get("app_scope") or {}).items()} or None,
-                        "expires_at": g["expires_at"], "expired": g["expired"],
-                        "through_app": par_l_app.get((g["principal_type"], g["principal_id"]), [])}
-                       for g in db.apps.app_role_grants_and_expired(str(row["id"]))]}
+            "grants": [_partage(g) for g in db.apps.app_role_grants(str(row["id"]))],
+            "expired_grants": [_partage(g)
+                               for g in db.apps.expired_app_grants(str(row["id"]))]}
 
 
 def _poser_perimetre(sub: str, row: dict, inp: AppInput) -> None:
@@ -1901,8 +1914,8 @@ def description_app(liens: bool, standard: bool) -> str:
             "required `default_role`; each role only NARROWS the manifest (a key it omits "
             "keeps the manifest's). A viewer who can't edit the app gets the role set on "
             "their share (op=set_role `app_id`, `principal_type`, `principal_id`, `role`; "
-            "op=roles lists roles and shares, an expired share marked `expired: true` — it "
-            "gives nothing; managers only), else `default_role` — enforced "
+            "op=roles lists roles and active shares (`grants`), and apart, in `expired_grants`, "
+            "the expired ones, which give nothing; managers only), else `default_role` — enforced "
             "on every app call; op=get returns the role's narrowed manifest and `access` {role, "
             "sections}. Sections: mark markup with `data-oto-section=\"name\"` (several "
             "names, space-separated: shown if the role opens any); op=get REMOVES every "

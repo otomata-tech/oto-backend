@@ -433,9 +433,10 @@ gardé), modifier, partager à une personne, une équipe ou une org. Banc :
 > prédicat (`db/_partage_vivant.py`) ; `tests/test_partages_echeance_39.py` refuse toute
 > lecture de `resource_grants` qui ne le porte pas, sauf exemption motivée. Les deux :
 > `list_resource_grants`, la liste de gouvernance d'`op=get`, et
-> `apps.app_role_grants_and_expired`, celle d'`oto_apps op=roles`, qui rendent le partage
-> échu **marqué** (`expires_at`, `expired: true`) au lieu de le taire — le propriétaire le
-> constate, comme un jeton expiré. Elles n'ouvrent aucun accès.
+> `apps.expired_app_grants`, la liste `expired_grants` d'`oto_apps op=roles` (à part de
+> `grants`, les vivants) : le partage échu y est rendu **marqué** (`expires_at`, et
+> `expired: true` dans `op=get`) au lieu d'être tu — le propriétaire le constate, comme un
+> jeton expiré. Elles n'ouvrent aucun accès.
 
 > **Re-partager.** Omis, `ttl_days` laisse à un partage VIVANT son échéance (un
 > re-partage qui ne change qu'un rôle ne la retire pas en silence) ; un partage neuf ou
@@ -447,7 +448,9 @@ gardé), modifier, partager à une personne, une équipe ou une org. Banc :
 > (`400 clear_expiry_grant_only`) et vers une adresse sans compte
 > (`400 pending_share_plain_only`). Sans partage en place, il en pose un sans échéance,
 > comme l'omission. `cascade=true` pose la même échéance sur les tableaux et procédures
-> liés, ou l'y retire. L'héritage des clés (`access/heritage.evaluer`) ne lit une arête
+> liés, ou l'y retire : avec `clear_expiry` et `role` omis, chaque partage lié vivant garde
+> son propre rôle ; un partage lié absent est posé, un échu repris, en lecteur et sans
+> échéance. L'héritage des clés (`access/heritage.evaluer`) ne lit une arête
 > `project_credentials` que pour un principal dont le partage du projet est vivant.
 > Hors périmètre : `data_share` (partage d'un tableau par sa propre surface) ne pose pas
 > d'échéance.

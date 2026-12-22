@@ -38,10 +38,10 @@ EXEMPTIONS = {
         "la liste de gouvernance d'`op=get` : rend les partages ÉCHUS, marqués "
         "`expired`, pour que le propriétaire les constate (comme un jeton expiré). "
         "Elle n'ouvre aucun accès.",
-    ("oto_mcp/db/apps.py", "app_role_grants_and_expired"):
-        "la liste d'administration d'`oto_apps op=roles` : les partages ÉCHUS y restent, "
-        "marqués `expired`, avec leur rôle d'app et leur périmètre. Elle ne juge aucun "
-        "droit (`app_role_grants`, les vivants, le fait).",
+    ("oto_mcp/db/apps.py", "expired_app_grants"):
+        "la liste d'administration `expired_grants` d'`oto_apps op=roles` : les seuls "
+        "partages ÉCHUS (la négation du prédicat), avec leur rôle d'app et leur périmètre. "
+        "Elle ne juge aucun droit (`app_role_grants`, les vivants, le fait).",
 }
 
 
@@ -141,6 +141,7 @@ def test_ttl_days_est_servi_sur_les_deux_surfaces():
     for cle in ("resources.govern", "resources.govern.v2"):
         cap = next(c for c in R.CAPABILITIES if c.key == cle)
         assert "ttl_days" in cap.description and "NO reminder" in cap.description
+        assert "pass `role` to change it" in cap.description
 
 
 # ── 3. Le comportement, contre un PostgreSQL réel ─────────────────────────────
@@ -409,6 +410,81 @@ def test_clear_expiry_suit_la_cascade_et_son_omission_ne_change_rien(monde):
     _partager(m, "project", m["pid"], clear_expiry=True, cascade=True)
     [apres] = _grants("datastore_namespace", m["ns"]).values()
     assert apres == {**pose, "expires_at": None}
+
+
+def _projet_et_ses_lies(m):
+    """Le projet, avec un tableau et une procédure liés ; rend `{type: (kind, id)}`."""
+    from oto_mcp import db, org_store
+    org_store.set_instruction("org", m["org_a"], "cloture", "corps", title="Clôture",
+                              set_by=m["owner"])
+    proc = org_store.get_instruction("org", m["org_a"], "cloture")["id"]
+    db.add_project_link(m["pid"], "tableau", str(m["ns"]), label="t")
+    db.add_project_link(m["pid"], "procedure", str(proc), label="p")
+    return {"tableau": ("datastore_namespace", str(m["ns"])),
+            "procedure": ("doctrine", str(proc))}
+
+
+def _retirer_l_echeance_du_projet(m, type_, **kw):
+    """`clear_expiry` avec `cascade` ; rend `(réponse, {type lié: entrée du rapport})`."""
+    from oto_mcp.capabilities import resources as R
+    from oto_mcp.capabilities._types import ResolvedCtx
+    out = R._resources(ResolvedCtx(sub=m["owner"], org_id=m["org_a"]), R.ResourceInput(
+        op="share", resource_type="project", resource_id=str(m["pid"]), clear_expiry=True,
+        cascade=True, **_dest(m, type_), **kw))
+    return out, {e["target_type"]: e for e in out["cascade"]}
+
+
+@pytest.mark.parametrize("type_", ("person", "team", "org"))
+@pytest.mark.parametrize("principal, lie", [("manager", "viewer"), ("viewer", "editor"),
+                                            ("editor", "manager")])
+def test_clear_expiry_en_cascade_garde_le_role_de_chaque_partage(monde, principal, lie,
+                                                                 type_):
+    from oto_mcp import db
+    m, qui = monde, _principal(monde, type_)
+    lies = _projet_et_ses_lies(m)
+    db.grant_resource("project", str(m["pid"]), *qui, role=principal, ttl_days=5)
+    for kind, rid in lies.values():
+        db.grant_resource(kind, rid, *qui, role=lie, ttl_days=5)
+    avant = {t: _grants(*x)[qui] for t, x in lies.items()}
+    out, rapport = _retirer_l_echeance_du_projet(m, type_)
+    assert (out["role"], out["expires_at"]) == (principal, None)
+    assert _grants("project", m["pid"])[qui]["role"] == principal
+    for t, x in lies.items():
+        assert _grants(*x)[qui] == {**avant[t], "expires_at": None}
+        assert (rapport[t]["status"], rapport[t]["role"], rapport[t]["permission"]) == (
+            "shared", lie, "read" if lie == "viewer" else "write")
+
+
+@pytest.mark.parametrize("etat", ("absent", "echu"))
+def test_clear_expiry_en_cascade_pose_en_lecteur_un_partage_lie_absent_ou_echu(monde, etat):
+    """Pas de partage lié vivant : posé (ou repris) en lecteur, sans échéance."""
+    from oto_mcp import db
+    m, qui = monde, _principal(monde, "person")
+    lies = _projet_et_ses_lies(m)
+    db.grant_resource("project", str(m["pid"]), *qui, role="editor", ttl_days=5)
+    if etat == "echu":
+        for kind, rid in lies.values():
+            db.grant_resource(kind, rid, *qui, role="editor", ttl_days=5)
+            _echoir(kind, rid, qui)
+    out, rapport = _retirer_l_echeance_du_projet(m, "person")
+    assert out["role"] == "editor"
+    for t, x in lies.items():
+        g = _grants(*x)[qui]
+        assert (g["role"], g["expires_at"], rapport[t]["role"]) == ("viewer", None, "viewer")
+
+
+def test_clear_expiry_en_cascade_avec_un_role_l_ecrit_comme_un_partage(monde):
+    from oto_mcp import db
+    m, qui = monde, _principal(monde, "person")
+    lies = _projet_et_ses_lies(m)
+    db.grant_resource("project", str(m["pid"]), *qui, role="viewer", ttl_days=5)
+    for kind, rid in lies.values():
+        db.grant_resource(kind, rid, *qui, role="manager", ttl_days=5)
+    _, rapport = _retirer_l_echeance_du_projet(m, "person", role="editor")
+    assert {t: _grants(*x)[qui]["role"] for t, x in lies.items()} == {
+        "tableau": "editor", "procedure": "viewer"}
+    assert {t: e["role"] for t, e in rapport.items()} == {
+        "tableau": "editor", "procedure": "viewer"}
 
 
 def test_clear_expiry_avec_ttl_days_est_refuse_et_n_ecrit_rien(monde):

@@ -258,6 +258,12 @@ class ResourceShared(_Avertissement):
     credentials: Optional[Literal["own", "inherit"]] = None
     # otomata-tech/oto#39 — l'échéance ÉCRITE en base (null = sans échéance).
     expires_at: Optional[str] = None
+    # Partage d'APP échu et repris, seulement : `reopened`, avec le rôle d'app (null = le
+    # rôle par défaut) et le périmètre de lignes (null = aucun) qu'il retrouve, sous les
+    # noms d'`oto_apps op=roles`. Absents de tout autre partage.
+    reopened: Optional[Literal[True]] = None
+    app_role: Optional[str] = None
+    scope: Optional[dict] = None
     cascade: Optional[list[CascadeEntry]] = None
     notified: Optional[bool] = None
     # Partage EN ATTENTE vers une adresse sans compte (29/09/2026) : l'accès à CET

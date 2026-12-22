@@ -744,11 +744,11 @@ def list_resource_grants(resource_type: str, resource_id: str) -> list[dict]:
     """Bénéficiaires d'une ressource (principal + permission + email si user), pour
     l'UI de gestion du partage.
 
-    ⚠️ Rend les partages ÉCHUS (otomata-tech/oto#39), marqués `expired` — comme la
-    liste d'`oto_apps op=roles` (`db.apps.app_role_grants_and_expired`), et elles seules :
-    comme un jeton expiré, que son propriétaire doit pouvoir constater expiré plutôt que
-    le voir disparaître. Elle ne donne aucun accès — elle répond à « à qui l'ai-je
-    partagé, et jusqu'à quand ? »."""
+    ⚠️ Rend les partages ÉCHUS (otomata-tech/oto#39), marqués `expired` — seule avec
+    `db.apps.expired_app_grants` (`oto_apps op=roles`) à les lire : comme un jeton expiré,
+    que son propriétaire doit pouvoir constater expiré plutôt que le voir disparaître.
+    Elle ne donne aucun accès — elle répond à « à qui l'ai-je partagé, et jusqu'à
+    quand ? »."""
     with _connect() as conn:
         rows = conn.execute(
             "SELECT g.principal_type, g.principal_id, g.permission, g.role, g.granted_at, "

@@ -1027,7 +1027,11 @@ ne disait pas, ou disait faux**. Tout est additif ; rien n'a changé de comporte
   (null = sans échéance) ; `op=get` rend pour chaque grant `expires_at` et `expired` — un
   partage échu reste listé, marqué, et ne donne plus aucun accès. `clear_expiry: true`
   retire l'échéance du partage en place (jamais avec `ttl_days` : `400
-  ttl_days_and_clear_expiry` ; ailleurs `400 clear_expiry_grant_only`). Règles complètes :
+  ttl_days_and_clear_expiry` ; ailleurs `400 clear_expiry_grant_only`) ;
+  `role` omis, chaque partage vivant garde le sien. Pour une app, `oto_apps op=roles`
+  rend les partages échus dans `expired_grants`, à part de `grants` (les vivants, forme
+  inchangée), et reprendre un partage échu ajoute à la réponse `reopened: true`,
+  `app_role` et `scope`. Règles complètes :
   `docs/ownership.md` § « L'échéance d'un partage ».
 
 ## Le détail de tous les connecteurs en un appel — `GET /api/me/connectors?include=card` (#1245)

@@ -1265,9 +1265,7 @@ def _geste(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
     fichiers = _fichiers_du_run(ctx, app, inp.files)
 
     def faire(consent_id: int) -> dict:
-        # ⚠️ `run_now` ne déduplique pas un run qui reçoit un `handoff` (une chaîne
-        # d'agents en passe un à chaque maillon). Un run lancé par une app, si : un
-        # lecteur qui clique deux fois, ou deux lecteurs, ne doublent pas le run.
+        # Un lecteur qui clique deux fois, ou deux lecteurs, ne doublent pas le run.
         en_attente = db.file_du_declencheur(int(a["id"]), int(org))["pending"]
         if en_attente:
             raise _refus(409, "run_already_queued",

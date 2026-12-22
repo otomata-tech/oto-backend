@@ -2055,7 +2055,9 @@ soit celui qui clique. Une seule définition, `runner_triggers._porteur_du_run`,
   qui IL a partagé l'agent en écriture (par leur nom, une équipe ou toute l'org), et les
   admins de l'org. Un partage posé par quelqu'un d'autre — un admin, un ancien
   propriétaire, la révision 0035 — laisse modifier l'agent, pas le lancer : 403
-  `trigger_run_forbidden`.
+  `trigger_run_forbidden`. **L'agent Slack de l'org** (`hook_auth=slack`) ne se lance et ne
+  se relance que par son propriétaire, avec ou sans `handoff`, enchaînement compris : les
+  membres, eux, lui écrivent dans Slack.
 - **L'abonnement** consommé est celui du propriétaire : la règle de prêt d'une retouche
   s'applique (`_abonnement.exiger_le_droit_de_modifier`, 400
   `subscription_personal_only`), jugée sur le modèle qui va tourner — pour `rerun`, celui
@@ -2063,7 +2065,8 @@ soit celui qui clique. Une seule définition, `runner_triggers._porteur_du_run`,
 - **Qui a cliqué** reste sur le travail (`_lance_par` dans la charge, écrit par
   `enqueue_job(lance_par=)` seul) et se lit dans l'historique : `launched_by` de
   `runner.jobs` (`list`, `get`), nul pour l'horloge, un webhook, un maillon de chaîne, une
-  app et les runs d'avant.
+  app et les runs d'avant. Celui qui a lancé suit l'ÉTAT du run par `runner.jobs`, comme
+  tout membre de l'org ; le fil reste à celui sous qui le run tourne et aux admins.
 
 Ce droit se juge dans `runner_triggers`, jamais dans `enqueue_job` : la réparation des
 agents (`medecin_agents.relancer`, `oto_admin_agent_repair op=rerun`) remet en file avec
@@ -2078,9 +2081,9 @@ agent sans modèle, ou au modèle sorti du catalogue, est refusé comme au tick,
 même motif (`runner_models.motif_sans_famille`) : 409 `trigger_no_model`, pas
 `model_required`, qui enverrait déclarer un modèle à qui en a déjà un. Et un travail
 de cet agent qui attend déjà un worker (`pending`) refuse le second : 409
-`run_already_queued` — il ne partirait pas plus tôt, il doublerait le run. Ce refus ne
-vaut que pour un `run_now` SANS `handoff` : un run qui reçoit un contexte n'en double
-aucun autre, et les enchaînements sont bornés par la chaîne (ci-dessous).
+`run_already_queued` — il ne partirait pas plus tôt, il doublerait le run. Seul un
+ENCHAÎNEMENT qui passe un `handoff` y échappe : il n'en double aucun autre, et la chaîne
+le borne (ci-dessous). Une personne qui lance avec un `handoff` est refusée comme sans.
 
 **Une org archivée éteint ses agents** (`org_store.archive_org`, même transaction que
 `archived_at`) : n'étant plus joignable par `_org=`, chacune de leurs occurrences
@@ -2096,8 +2099,10 @@ run partait hors de l'agent, absent de sa file et de son historique. Désormais 
 rejoue la **charge d'origine** — même procédure, même instruction (datée de l'occurrence
 d'origine : c'est CE run qu'on rejoue, pas la configuration d'aujourd'hui), mêmes outils —
 par `runner_jobs.charge_et_modele`, rangée sous l'agent, sous l'identité et avec le droit
-de lancer de `run_now` (ci-dessus, même si le run d'origine tournait sous un autre), avec
-`rerun_of` = le travail d'origine dans la charge (`CHAMP_RELANCE` ; le worker l'ignore).
+de lancer de `run_now` (ci-dessus). Seul un run qui a tourné sous le propriétaire ACTUEL se
+relance, pour tout agent et tout appelant : sinon 409 `rerun_other_identity` (un run
+d'avant un don, d'un membre dans Slack, d'un enchaînement ou d'une app au nom d'un autre) —
+`run_now` lance l'agent d'aujourd'hui. La charge porte `rerun_of` = le travail d'origine dans la charge (`CHAMP_RELANCE` ; le worker l'ignore).
 Mêmes gardes que `run_now` (`_exiger_lancable`), jugées sur la procédure et le modèle de
 la charge d'origine. Seulement un `start` de CET agent (sinon 404 `job_not_found`, sans
 oracle ; un `continue` → `job_not_rerunnable`), fini (`done`/`failed`/`expired`, sinon 409
@@ -2173,7 +2178,7 @@ genres :
   existent. Un travail sans agent lanceur (flotte, enfilage à la main) aussi. Toutes
   les bornes de l'enchaînement restent : `chain_self`, `chain_already_started`,
   `chain_too_wide`, `chain_too_deep`, `chain_budget_exhausted` (budget par `root_job`),
-  et `run_already_queued` hors `handoff`. ⚠️ Le lien ne DONNE PAS `oto_trigger` : l'outil
+  et `run_already_queued` sans `handoff`. ⚠️ Le lien ne DONNE PAS `oto_trigger` : l'outil
   ne sert pas que `run_now` (il modifie, partage, supprime des agents), il se met dans
   la liste d'outils de A par une personne — et `op=link` le DIT quand il manque :
   le lien est posé, la réponse porte `link_warnings` (`oto_trigger`, `not_granted`,

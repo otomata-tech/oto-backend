@@ -64,7 +64,7 @@ from __future__ import annotations
 
 from typing import Callable, Literal, Optional
 
-from .. import db, group_store, ownership, roles, runner_models
+from .. import db, group_store, ownership, roles, runner_hook, runner_models
 from ._types import AuthzDenied, ResolvedCtx
 
 KIND = "runner_trigger"
@@ -212,7 +212,13 @@ def lancables(sub: str, agents: list[dict], niveaux: dict[int, Optional[str]]) -
 
     Le run agit avec les comptes du propriétaire, comme à l'heure prévue : c'est à lui
     d'y consentir. Un partage posé par un admin laisse donc MODIFIER l'agent, pas le
-    lancer. Une requête, seulement s'il y a des agents partagés dans la liste."""
+    lancer. Une requête, seulement s'il y a des agents partagés dans la liste.
+
+    L'agent qui répond dans le Slack de l'org ne se lance que par son propriétaire : il
+    tourne d'ordinaire sous chaque membre qui lui écrit, un partage n'y prête rien."""
+    slack = {int(t["id"]) for t in agents if t.get("hook_auth") == runner_hook.SLACK
+             and niveaux[int(t["id"])] != "owner"}
+    agents = [t for t in agents if int(t["id"]) not in slack]
     siens = {int(t["id"]) for t in agents if niveaux[int(t["id"])] in GOUVERNER}
     a_lire = [int(t["id"]) for t in agents if niveaux[int(t["id"])] == "editor"]
     return siens | (db.partages_par_leur_proprietaire(a_lire, sub) if a_lire else set())

@@ -1694,13 +1694,22 @@ def _porteur_du_run(ctx: ResolvedCtx, t: Optional[dict], *,
     Deux appels gardent l'identité de l'APPELANT, et le droit de modifier l'agent qu'ils
     demandaient déjà — ils ne sont pas un lancement à la main :
     - l'ENCHAÎNEMENT : un agent hébergé lance le suivant, qui part sous le porteur du
-      travail appelant (`_maillon_suivant`) ;
+      travail appelant (`_maillon_suivant`). L'agent Slack de l'org fait exception : son
+      propriétaire seul le lance, d'où que vienne l'appel ;
     - une APP (`au_nom_de_l_appelant`, `lancer_pour_une_app`) : son lecteur a consenti à
       un run en son nom, et c'est lui qui en lit le résultat et les fichiers."""
-    if au_nom_de_l_appelant or verrou_org.travail_de_la_requete() is not None:
-        _acces_agent.exiger(ctx, t, _acces_agent.ECRIRE)
+    enchaine = verrou_org.travail_de_la_requete() is not None
+    niveau = _acces_agent.exiger(ctx, t, _acces_agent.ECRIRE + (
+        () if au_nom_de_l_appelant or enchaine else ("viewer",)))
+    if au_nom_de_l_appelant:
         return ctx, None
-    niveau = _acces_agent.exiger(ctx, t, _acces_agent.ECRIRE + ("viewer",))
+    if t.get("hook_auth") == runner_hook.SLACK and niveau != "owner":
+        raise AuthzDenied(
+            403, "trigger_run_forbidden",
+            "cet agent répond dans le Slack de l'org : seul son propriétaire le lance ou "
+            "le relance à la main. Les membres lui écrivent dans Slack.")
+    if enchaine:
+        return ctx, None
     if not _lancable(ctx, t, niveau):
         raise AuthzDenied(
             403, "trigger_run_forbidden",
@@ -1744,11 +1753,12 @@ def _lancer_maintenant(ctx: ResolvedCtx, inp: TriggerInput, *,
     _exiger_lancable(ctx, t, t.get("procedure"), t.get("model"))
     # Un travail de cet agent attend déjà un worker : un second ne partirait pas
     # plus tôt, il doublerait le run. Le prédicat est celui de `clear_queue`.
-    # ⚠️ Sans `handoff` seulement : un run qui reçoit un contexte n'en double aucun
-    # autre (une flotte de A qui passe chacun son résultat à B, un éventail
-    # A → B → D et A → C → D). Ceux-là sont bornés par la chaîne (`chain_*`, dont
-    # le budget par départ), pas par la file.
-    en_attente = (0 if inp.handoff
+    # ⚠️ Sauf un ENCHAÎNEMENT qui passe un `handoff` : il n'en double aucun autre
+    # (une flotte de A qui passe chacun son résultat à B, un éventail A → B → D et
+    # A → C → D), et la chaîne le borne (`chain_*`, dont le budget par départ). Une
+    # personne n'a pas cette borne : avec ou sans `handoff`, un seul run en attente.
+    chaine = _maillon_suivant(ctx.org_id, inp.trigger_id)
+    en_attente = (0 if chaine and inp.handoff
                   else db.file_du_declencheur(t["id"], ctx.org_id)["pending"])
     if en_attente:
         raise AuthzDenied(409, "run_already_queued",
@@ -1761,7 +1771,6 @@ def _lancer_maintenant(ctx: ResolvedCtx, inp: TriggerInput, *,
     # (`runner_jobs.charge_et_modele`) : outils au canonique, famille
     # redéduite, garde d'abonnement — tout cela jugé sur le PORTEUR du run
     # (`_porteur_du_run`), pas sur celui qui a cliqué.
-    chaine = _maillon_suivant(ctx.org_id, inp.trigger_id)
     charge = runner_tick.charge_du_declencheur(
         {**t, "tz": t.get("tz") or _TZ_DEFAUT},
         datetime.datetime.now(datetime.timezone.utc),
@@ -1904,10 +1913,12 @@ def _relancer(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     propriétaire a réduite depuis — l'élargissement que `tools_human_only` refuse. Un
     agent hébergé a `run_now`, qui part de la configuration du moment.
 
-    ⚠️ L'identité est le PROPRIÉTAIRE, comme `run_now` (`_porteur_du_run`), quel que soit
-    celui sous qui le run d'origine tournait. Pas bornée par `run_already_queued`
-    (relancer UNE occurrence n'en double aucune autre), mais par ses propres relances :
-    une relance du même travail encore en vol refuse la suivante
+    ⚠️ L'identité est le PROPRIÉTAIRE, comme `run_now` (`_porteur_du_run`), et seul un
+    run qui tournait DÉJÀ sous lui se relance (`rerun_other_identity`) : rejouer un run,
+    c'est rejouer sa consigne avec les mêmes comptes. Un run d'avant un don, d'un membre
+    qui a écrit à l'agent Slack ou d'un enchaînement ne se rejoue donc pas. Pas bornée
+    par `run_already_queued` (relancer UNE occurrence n'en double aucune autre), mais par
+    ses propres relances : une relance du même travail encore en vol refuse la suivante
     (`rerun_already_queued`)."""
     if verrou_org.travail_de_la_requete() is not None:
         raise AuthzDenied(403, "rerun_human_only",
@@ -1925,6 +1936,11 @@ def _relancer(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     if not job or str(charge_d_origine.get("trigger_id")) != str(t["id"]):
         raise AuthzDenied(404, "job_not_found",
                           f"aucun run {inp.job_id} de cet agent dans l'org")
+    if job.get("sub") != t["sub"]:
+        raise AuthzDenied(409, "rerun_other_identity",
+                          f"le run {inp.job_id} n'a pas tourné sous le propriétaire actuel "
+                          "de l'agent : il ne se relance pas, pour personne. Lance l'agent "
+                          "(`op=run_now`).")
     if job.get("kind") != "start" or not charge_d_origine.get("procedure"):
         raise AuthzDenied(400, "job_not_rerunnable",
                           f"le travail {inp.job_id} est une reprise de fil (`continue`), "
@@ -3609,6 +3625,9 @@ CAPABILITIES += [
             DeclaredError(404, "job_not_found",
                           "`rerun` d'un travail inconnu dans l'org, ou qui n'est pas un "
                           "run de cet agent (même 404, sans oracle)"),
+            DeclaredError(409, "rerun_other_identity",
+                          "`rerun` d'un run qui n'a pas tourné sous le propriétaire actuel "
+                          "de l'agent (son `sub` n'est pas celui de l'agent) : `run_now`"),
             DeclaredError(400, "job_not_rerunnable",
                           "`rerun` d'une reprise de fil (`continue`), ou d'un travail "
                           "sans procédure"),
@@ -3619,8 +3638,8 @@ CAPABILITIES += [
                           "`rerun` alors qu'une relance du même travail attend ou tourne "
                           "encore"),
             DeclaredError(409, "run_already_queued",
-                          "`run_now` sans `handoff` alors qu'une exécution de cet "
-                          "agent est déjà en file (`pending`)"),
+                          "`run_now` alors qu'une exécution de cet agent est déjà en file "
+                          "(`pending`), sauf un enchaînement qui passe un `handoff`"),
             DeclaredError(403, "org_admin_required",
                           "`take_over` par quelqu'un qui n'est pas admin de l'org"),
             DeclaredError(403, "owner_still_member",
@@ -3673,7 +3692,8 @@ CAPABILITIES += [
             DeclaredError(403, "trigger_run_forbidden",
                           "`run_now`/`rerun` d'un agent visible que l'appelant ne peut pas "
                           "lancer : le run agit avec les comptes du propriétaire, il faut "
-                          "qu'IL le lui ait partagé en écriture (`can_run` le dit)"),
+                          "qu'IL le lui ait partagé en écriture ; l'agent Slack de l'org, "
+                          "par son propriétaire seul (`can_run` le dit)"),
             DeclaredError(404, "share_not_org_member",
                           "`share` vers quelqu'un qui n'est pas membre de l'org de l'agent"),
             DeclaredError(400, "share_target_required",
@@ -3727,15 +3747,17 @@ CAPABILITIES += [
             "occurrence, stamped with the current time; works on a paused agent; the run "
             "acts as the agent's OWNER, with their accounts, whoever starts it: only the "
             "owner, org admins and people the OWNER shared it with as editor may "
+            "(the org's Slack agent: its owner alone) "
             "(`can_run`, else `trigger_run_forbidden`); filed under the agent's own "
             "history with who started it; returns `job` {id, status, due_at} — the call does "
             "not wait for the run; refused like `create` when nothing serves the "
             "agent's model, `trigger_no_model` when it declares no catalogued model, "
-            "`run_already_queued` while one of its runs still waits for a worker (unless "
-            "you pass a `handoff`) / rerun (`job_id` = a FINISHED run of this agent: "
+            "`run_already_queued` while one of its runs still waits for a worker (except a "
+            "chained run with a `handoff`) / rerun (`job_id` = a FINISHED run of this agent: "
             "runs it again with that run's own payload — same procedure, instruction "
             "and tools, not today's config — same rights and identity as run_now; people "
             "only (`rerun_human_only`); `job_not_found` if it is not a run of this agent, "
+            "`rerun_other_identity` if it did not run as the agent's current owner, "
             "`job_not_finished` while it waits or runs, "
             "`rerun_already_queued` while a rerun of it is still live; returns `job` "
             "and `rerun_of`). "

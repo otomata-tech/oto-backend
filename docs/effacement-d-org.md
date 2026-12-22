@@ -33,10 +33,20 @@ restent des gestes qui ne détruisent rien.
 | `requested` | admin de l'org (`via=owner`) ou super admin (`via=operator`, `reason` exigé) | le périmètre est vérifié, un lien `/erasure/<jeton>` (72 h, usage unique, seule l'EMPREINTE est gardée) part chez le **titulaire** : le créateur de l'org s'il en est admin, sinon l'admin le plus ancien. Rien n'est suspendu. |
 | `scheduled` | le titulaire, connecté sous SON compte | il voit le plan (`op=preview`), confirme (`op=confirm`) : les refus se rejouent, le périmètre est **figé**, l'org est **suspendue**, la purge est fixée à `confirmed_at + 7 j`. |
 | `cancelled` | admin de l'org ou super admin | possible jusqu'au début de la purge ; la suspension posée par la confirmation est levée (et elle seule : une suspension d'une autre origine reste). |
-| `expired` | — | lien non utilisé en 72 h. |
+| `expired` | — | lien non utilisé en 72 h (constaté au passage quotidien). |
 | `running` | `oto-mcp maintenance effacements` | les étapes ci-dessous, chacune notée au reçu ; un échec garde l'état et rejoue au passage suivant. |
 | `failed` | — | 5 échecs : un opérateur lit `last_error`. |
-| `done` | — | reçu écrit ; nom de l'org, adresse de confirmation et périmètre retirés de la demande ; mail « c'est fait ». |
+| `done` | — | mail « c'est fait », puis reçu écrit. |
+
+**Ce que garde une demande close** (`demandes.SANS_PERSONNE`). En passant à `cancelled`,
+`expired` ou `done`, elle perd dans la même écriture le nom de l'org, les comptes
+(`requested_by`, vide faute de pouvoir être nul, `confirm_sub`, `cancelled_by`), l'adresse
+de confirmation, le motif et le périmètre. Restent l'id de l'org, l'état, l'origine
+(`via`), des dates, et des nombres (plan et reçu). `failed` n'est pas une clôture : la
+demande les garde, car la remise en file en a besoin. Elle les perd quand elle aboutit, ou
+quand une autre demande efface l'org : `terminer` retire la même chose des demandes closes
+et en échec de cette org. Le retrait se fait à la clôture : une ligne close avant cette
+règle n'est pas reprise, sauf par l'effacement de son org.
 
 Surfaces (REST seule — le jeton est un secret porteur, aucune face MCP ne le reçoit) :
 `POST /api/orgs/{id}/erasure` (`op=plan|request|cancel|status`),
@@ -91,7 +101,8 @@ Ce qui reste, à dessein :
   `lectures_sensibles_conservation`) : la preuve de qui a lu quel dossier, en ajout seul ;
   sa purge datée la retire à l'échéance (`docs/lectures-sensibles.md`) ;
 - **la demande elle-même** (`org_erasures`) : la preuve (RGPD art. 5 §2), qui ne garde à
-  la fin que des comptes et des dates.
+  la fin que l'id de l'org, des nombres et des dates (voir « Ce que garde une demande
+  close »).
 
 Un PARTAGE (`destinataire` du classement) part si sa ressource **ou** son destinataire est
 de l'org — l'export exige les deux.

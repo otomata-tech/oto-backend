@@ -9,6 +9,8 @@ rôle applicatif (`dsn_role_applicatif`), comme le service et le travail de fond
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 psycopg = pytest.importorskip("psycopg")
@@ -71,6 +73,26 @@ def _confirmer(sub, jeton, op="confirm"):
     return cap._org_erasure_confirm(_ctx(sub), cap.ErasureConfirmInput(op=op, token=jeton))
 
 
+# Ce qu'une demande ne garde pas une fois close, et sa valeur alors.
+_D_UNE_PERSONNE = {"org_name": None, "reason": None, "requested_by": "", "confirm_sub": None,
+                   "confirm_email": None, "cancelled_by": None, "snapshot": None,
+                   "token_hash": None}
+
+
+def _lignes(base, etat: str) -> list[dict]:
+    with psycopg.connect(base["dsn"], row_factory=dict_row) as c:
+        return c.execute("SELECT * FROM org_erasures WHERE org_id = %s AND state = %s "
+                         "ORDER BY id", (base["org"], etat)).fetchall()
+
+
+def _sans_personne(ligne: dict) -> None:
+    assert {k: ligne[k] for k in _D_UNE_PERSONNE} == _D_UNE_PERSONNE
+    # Par un second chemin : aucun compte ni adresse du banc, dans aucune colonne.
+    texte = repr(ligne)
+    for marque in (TITULAIRE, MEMBRE, AUTRE, "exemple.test", "motif du banc"):
+        assert marque not in texte, marque
+
+
 def test_une_instance_qui_ne_purge_pas_refuse_la_demande(base, mails, monkeypatch):
     monkeypatch.delenv(travail.ENV_ACTIF)
     with pytest.raises(AuthzDenied) as e:
@@ -126,13 +148,43 @@ def test_annuler_rouvre_l_org(base, mails):
                            cap.OrgErasureInput(op="cancel", org_id=base["org"]))
     assert out["erasure"]["state"] == "cancelled"
     assert org_store.get_org_suspension(base["org"]) is None
+    ligne, = _lignes(base, "cancelled")
+    _sans_personne(ligne)
+    assert ligne["cancelled_at"] is not None and ligne["plan"]
+
+
+def test_une_demande_echue_ne_garde_rien_d_une_personne(base, mails):
+    _demander(base["org"], sub=AUTRE, reason="motif du banc")
+    with psycopg.connect(base["dsn"], autocommit=True) as c:
+        c.execute("UPDATE org_erasures SET token_expires_at = NOW() - interval '1 second' "
+                  "WHERE org_id = %s AND state = 'requested'", (base["org"],))
+    assert demandes.expirer() == 1
+    ligne, = _lignes(base, "expired")
+    _sans_personne(ligne)
+
+
+def test_une_demande_en_echec_garde_de_quoi_se_reprendre(base, mails):
+    """Elle n'est pas close : elle garde tout, jusqu'à ce qu'elle aboutisse ou qu'une autre
+    demande efface l'org (vérifié à la fin du cycle)."""
+    d = _demander(base["org"], sub=AUTRE, reason="motif du banc")["erasure"]
+    fige = {"org_id": base["org"], "groupes": [], "partants": [MEMBRE], "restants": []}
+    with psycopg.connect(base["dsn"], autocommit=True) as c:
+        c.execute("UPDATE org_erasures SET state = 'running', snapshot = %s, attempts = %s "
+                  "WHERE id = %s", (json.dumps(fige), demandes.ESSAIS_MAX - 1, d["id"]))
+        # Une demande close avant la règle : elle dit encore qui l'a annulée.
+        c.execute("UPDATE org_erasures SET cancelled_by = %s WHERE org_id = %s AND "
+                  "state = 'cancelled'", (MEMBRE, base["org"]))
+    assert demandes.echec(d["id"], f"compte {MEMBRE}") == "failed"
+    ligne, = _lignes(base, "failed")
+    assert (ligne["org_name"], ligne["reason"], ligne["requested_by"], ligne["confirm_sub"],
+            ligne["snapshot"]) == ("cycle", "motif du banc", AUTRE, TITULAIRE, fige)
 
 
 def test_un_super_admin_non_membre_doit_donner_un_motif(base, mails):
     with pytest.raises(AuthzDenied) as e:
         _demander(base["org"], sub=AUTRE)
     assert e.value.code == "missing_reason"
-    out = _demander(base["org"], sub=AUTRE, reason="demande RGPD reçue par mail")
+    out = _demander(base["org"], sub=AUTRE, reason="motif du banc")
     assert out["erasure"]["via"] == "operator"
     assert mails[-1]["par_operateur"] is True
 
@@ -207,8 +259,10 @@ def test_le_travail_purge_au_terme_du_delai_puis_retire_le_personnel(base, mails
     assert travail.passer()["terminees"] == 1
     fin = demandes.lire(d["id"])
     assert fin["state"] == "done"
-    assert fin["org_name"] is None and fin["confirm_email"] is None and fin["snapshot"] is None
-    assert fin["confirm_sub"] is None
+    # La demande terminée, et celles, closes ou en échec, qui l'ont précédée.
+    for etat in ("done", "cancelled", "expired", "failed"):
+        ligne, = _lignes(base, etat)
+        _sans_personne(ligne)
     assert fin["receipt"]["sonde"] == {"versionnement": "Enabled", "seau_versionne": True}
     assert seau.versions == {}
     assert fin["receipt"]["repetition"]["lignes"] > 0

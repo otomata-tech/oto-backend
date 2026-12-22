@@ -62,9 +62,10 @@ refuse son `DELETE` au service, et seule sa purge datée la vide
 leur échéance.
 
 **Les demandes d'effacement d'org** (`org_erasures`). Une demande terminée (`done`) est la
-preuve de l'effacement et ne porte plus rien de personnel : elle reste
-(`purge.CONSERVEES_SI`). Toute autre demande porte une adresse, un nom ou des comptes :
-elle part.
+preuve de l'effacement : elle reste (`purge.CONSERVEES_SI`), sans nom, compte, adresse ni
+motif, retirés à sa clôture (`docs/effacement-d-org.md`, « Ce que garde une demande
+close »). Toute autre demande part : ce n'est pas une preuve, et une demande vivante ou en
+échec porte encore une adresse, un nom et des comptes.
 
 **Les lignes sans org.** Une ligne dont `org_id` est vide est à son compte, et part avec
 lui (`ParSubSansOrg`) : appels, droits, conversations et pièces jointes de l'agent

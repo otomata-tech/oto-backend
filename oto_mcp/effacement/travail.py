@@ -22,8 +22,8 @@ est faite — un passage coupé reprend à la première étape non notée :
 5. `base`     — la purge de la base (`purge.purger`), puis le recomptage : un résidu
    relance une passe, un résidu après deux passes est un échec nommé ;
 6. `archives` — les archives froides du journal, réécrites sans l'org ;
-7. `done`     — le reçu final, ce qui était personnel retiré de la demande, et un mail
-   au titulaire.
+7. `done`     — un mail au titulaire, puis le reçu final et le retrait, dans la demande,
+   du nom, des comptes, de l'adresse et du motif (`demandes.terminer`).
 """
 from __future__ import annotations
 

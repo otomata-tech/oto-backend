@@ -213,7 +213,8 @@ def test_un_travail_replie_sur_un_modele_eteint_est_arrete_a_la_remise(org, monk
     vers = runner_models.repli_api("sub:sonnet")
     job = {"id": 1, "org_id": org, "sub": ADMIN,
            "payload": {**runner_models.charge(vers), "_plateforme": {"repli": {
-               "from_model": "sub:sonnet", "to_model": vers}}}}
+               "from_model": "sub:sonnet", "from_family": _F,
+               "to_model": vers, "to_family": "anthropic"}}}}
     assert runner_jobs._avec_cle(job, "anthropic", "w", worker=True) == (
         _modele.RAISON_MODELE_ETEINT)
 

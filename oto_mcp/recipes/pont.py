@@ -136,6 +136,20 @@ _ARGS_ECRIRE = frozenset({"rows", "key", "datastore"})
 _AXES_HORS_RUN = frozenset({"_org", "_group", "_project"})
 
 
+#: Les outils de PLATEFORME qu'une recette-code peut LIRE (19/12/2026) : une liste
+#: fermée de lentilles d'observation, op par op (`None` = toutes ses ops lisent). Appels
+#: ORDINAIRES (`meta.executer_cible`) sous l'identité de l'exécutant : la garde de
+#: chaque outil (rôle d'org, liste du travail) décide, le pont n'élève rien. Aucune
+#: écriture de plateforme : c'est le travail d'une personne ou d'un agent. ⚠️ AUCUN
+#: `oto_admin_*` : tout membre publie une recette-code, et l'opérateur qui la lancerait
+#: de sa session lui prêterait le rôle plateforme sans l'avoir nommé — la règle des
+#: agents (`platform_tools`, nommés par le propriétaire seul) n'a pas d'équivalent ici.
+PLATEFORME_EN_LECTURE: dict[str, Optional[frozenset]] = {
+    "oto_org_monitoring": None,
+    "oto_trigger": frozenset({"list", "get", "deliveries", "links", "graph", "shares"}),
+}
+
+
 def compteur_neuf() -> dict:
     """L'état des écritures chez un tiers d'UNE exécution, lu par le reçu. `envois` :
     celles d'entre elles qui envoient."""
@@ -218,6 +232,8 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
                 return refus
             return await _outil_de_tableau(fastmcp, sub, outil,
                                            {**arguments, "datastore": datastore})
+        if outil in PLATEFORME_EN_LECTURE:
+            return await _plateforme_en_lecture(outil, arguments)
         out = await _chez_un_tiers(outil, arguments)
         # Ce que la recette a TROUVÉ chez un tiers : ce qu'un `data_write(via=…)`
         # pourra nommer (outils de la plateforme exclus, comme partout).
@@ -225,6 +241,20 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
                 and not ds_via._PLATEFORME.search(outil):
             trouveurs.add(outil)
         return out
+
+    async def _plateforme_en_lecture(outil: str, arguments: dict) -> dict:
+        ops = PLATEFORME_EN_LECTURE[outil]
+        if ops is not None and arguments.get("op") not in ops:
+            return {"ok": False, "code": "write_op_not_allowed",
+                    "message": f"A recipe reads `{outil}` only with op in {sorted(ops)}: "
+                               "a platform write is a person's or an agent's gesture. "
+                               "Nothing was called."}
+        from ..tools import meta
+        tool = await meta.resoudre_outil(fastmcp, outil)
+        if tool is None:
+            return {"ok": False, "code": "unknown_tool",
+                    "message": f"`{outil}` is not served by this instance."}
+        return await _executer(tool, sub, outil, arguments)
 
     async def _chez_un_tiers(outil: str, arguments: dict) -> dict:
         from ..tools import meta

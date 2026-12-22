@@ -160,7 +160,10 @@ class RecipeInput(BaseModel):
         "\"hubspot_object:create\", \"slack_act:send\" — never in a test, never an op "
         "that deletes, merges or acts in bulk; a batch via `items`/`ids` (≤50) counts one "
         "write per record against `max_writes`; a send needs `allow_sending: true` and "
-        "counts against `max_sends` when set) and returns a receipt of counts; it runs "
+        "counts against `max_sends` when set; platform READS only: oto_org_monitoring, "
+        "oto_trigger list|get|deliveries|links|graph|shares, each under its own role "
+        "check; no oto_admin_*) and returns a receipt of "
+        "counts; it runs "
         "with the rights of whoever RUNS it; test/publish are done by a person in scope "
         "(never from a hosted agent)."))
     display: Optional[dict[str, Any]] = Field(default=None, description=(

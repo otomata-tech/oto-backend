@@ -140,7 +140,11 @@ CLASSEMENT: dict[str, Table] = {
     "org_service_accounts": exclue(ParOrg(), "le compte de service de l'org et ses clés "
                                    "(#1188) : un secret émis ne voyage pas, la cible en "
                                    "émet de nouvelles"),
-    "org_invitations": possedee(ParOrg()),
+    # Un partage en attente (`partage_en_attente.py`) n'a pas d'org : il part avec qui l'a
+    # émis, et avec qui y a répondu (son compte et son adresse y sont).
+    "org_invitations": possedee(ParOrg(), purge_seule=Ou((
+        ParSubSansOrg("invited_by"), ParSubSansOrg("accepted_sub"),
+        ParSubSansOrg("declined_sub")))),
     "org_groups": possedee(ParOrg()),
     "org_group_members": indirecte(Via("org_groups", ("group_id",))),
     "org_disabled_tools": possedee(ParOrg()),

@@ -98,7 +98,8 @@ de l'org — l'export exige les deux.
 
 Une ligne dont `org_id` est vide est à son compte (`ParSubSansOrg`) : elle part avec un
 partant, et reste à un restant. Le lien d'une procédure personnelle (`process_shares`) part
-avec son auteur (`created_by`), et ses lecteurs avec lui.
+avec son auteur (`created_by`), et ses lecteurs avec lui. Un partage en attente
+(`org_invitations` sans org) part avec le compte qui l'a émis, accepté ou refusé.
 
 ## La purge (`effacement/purge.py`, `effacement/travail.py`)
 

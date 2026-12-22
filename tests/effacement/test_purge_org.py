@@ -237,6 +237,9 @@ def test_la_purge_efface_l_org_et_rien_d_autre(base):
         attendu = {"users", "orgs", "projects", "org_entitlements", "tenant_admins",
                    "tenants", "tenant_legal_docs", "connector_availability", "org_members",
                    "connector_instances"}
+        # Les partages en attente que bob a émis, acceptés ou refusés ; pas celui des autres.
+        assert ecrit["org_invitations"] == 3
+        assert reste.pop("org_invitations") == 1
         assert set(reste) <= attendu, set(reste) - attendu
         # La règle posée sur le compte d'alice part, et avec elle ses DEUX événements : sa
         # pose, et la suppression que le déclencheur a écrite pendant la purge.

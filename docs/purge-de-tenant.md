@@ -69,8 +69,9 @@ elle part.
 **Les lignes sans org.** Une ligne dont `org_id` est vide est à son compte, et part avec
 lui (`ParSubSansOrg`) : appels, droits, conversations et pièces jointes de l'agent
 intégré, suivis de clé plateforme. Le lien d'une procédure personnelle (`process_shares`)
-part avec son auteur, et ses lecteurs avec lui. Cette dernière règle est propre aux deux
-purges (`classement.Table.purge_seule`) : l'export ne prend pas ces lignes.
+part avec son auteur, et ses lecteurs avec lui. Un partage en attente (`org_invitations`
+sans org) part avec le compte qui l'a émis, accepté ou refusé. Ces deux règles sont propres
+aux deux purges (`classement.Table.purge_seule`) : l'export ne prend pas ces lignes.
 
 **Le rôle.** Le passage tourne sous le rôle applicatif (`docs/role-applicatif.md`), sans
 droit de plus : il lit le schéma dans `pg_catalog`, où une table sans droits se voit et

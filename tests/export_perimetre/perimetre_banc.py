@@ -27,6 +27,7 @@ from oto_mcp.crypto import encrypt_with_key
 
 A, B = "A7d1e", "B9f3c"
 SECRET = "clair-{}-{}"
+INVITANT = "invitant-d-ailleurs"          # un compte qui n'est d'aucun propriétaire semé
 BASE_SOURCE = "https://stockage-source.exemple.test"
 BASE_CIBLE = "https://stockage-cible.exemple.test"
 PNG = b"\x89PNG\r\n\x1a\n"  # la signature qu'`upload_image` exige d'une image publique
@@ -229,6 +230,15 @@ def semer_cas_du_role(c, s: dict, m: str) -> dict:
         (procedure, f"lien-{m}", bob)).fetchone()["id"]
     c.execute("INSERT INTO process_share_readers (share_id, reader_sub, recorded) "
               "VALUES (%s, %s, true)", (partage, f"lecteur-{m}"))
+    # Des partages en attente, sans org : émis par bob ; reçus d'un compte d'ailleurs,
+    # l'un accepté, l'autre refusé par bob ; et un que bob n'a ni émis ni reçu.
+    for n, (emis, accepte, refuse) in enumerate((
+            (bob, None, None), (INVITANT, bob, None), (INVITANT, None, bob),
+            (INVITANT, INVITANT, None))):
+        c.execute("INSERT INTO org_invitations (org_id, email, token_hash, invited_by, "
+                  "accepted_sub, declined_sub, expires_at) "
+                  "VALUES (NULL, 'invite@exemple.test', %s, %s, %s, %s, NOW())",
+                  (f"invitation-{m}-{n}", emis, accepte, refuse))
     return {"instance": instance}
 
 

@@ -1229,7 +1229,9 @@ _REGLAGES: tuple[Variable, ...] = (
              "Racine (sans `/chat/completions`) du point d'accès compatible OpenAI du modèle "
              "qui désigne noms, adresses et identifiants dans le texte (action `scrub`). "
              "Va avec `OTO_SCRUB_MODEL` et `OTO_SCRUB_MODEL_KEY`, les trois ou aucune : "
-             "absentes, une règle qui demande le modèle est refusée à la pose.",
+             "absentes, une règle qui demande le modèle est refusée à la pose. "
+             "L'adresse d'un seul hébergeur, dont on connaît la conservation : OpenRouter est "
+             "refusé, il peut envoyer les textes à un hébergeur qui les garde.",
              ("oto_mcp/scrub_model.py:23",)),
     Variable("OTO_SCRUB_MODEL", Classe.REGLAGE, None,
              "Nom du modèle servi par `OTO_SCRUB_MODEL_URL` (action `scrub`).",

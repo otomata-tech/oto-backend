@@ -268,7 +268,7 @@ chiffre ou déchiffre ouvre lui-même son trousseau, avec la clé d'API de `Decr
 échouer la commande). En mode plate, la recette reste telle quelle. Un script ponctuel ou
 un rattrapage de données qui déchiffre en a besoin dès que la base porte des lignes `0x02` ;
 sous Key Manager seul, c'est sa seule clé. Le rechiffrement de fond lui-même :
-`lanceur maintenance rechiffrer-coffre [--apply] [--lot N]`, avec la même ligne
+`lanceur maintenance rechiffrer-coffre [--apply | --verifier] [--lot N]`, avec la même ligne
 `LoadCredential=scw-kms` (docs/connector-vault.md §Le rechiffrement de fond).
 
 ```bash

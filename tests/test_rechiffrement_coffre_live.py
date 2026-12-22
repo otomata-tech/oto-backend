@@ -317,3 +317,134 @@ def test_sans_aucune_cle_la_commande_refuse(live, monkeypatch, capsys):
         monkeypatch.delenv(nom, raising=False)
     assert _commande("--apply") == 2
     assert "aucune clé de coffre" in capsys.readouterr().err
+
+
+def _une_session_en_cache(etat: str):
+    """Une ligne `connector_credentials` dont la session en cache est sous 0x01 :
+    `perimee` (scellée pour une autre identité), `inconnue` (key_ref absent)."""
+    from oto_mcp import credentials_store as cs, crypto
+    ligne = ("user", f"cache-{etat}", "c_quatre", "")
+    jar = (crypto.encrypt("JAR", cs.aad_satellite("user", "autrefois", "c_quatre", "",
+                                                  "session_jar"))
+           if etat == "perimee" else base64.b64encode(b"\x03" + bytes(40)).decode())
+    with _conn() as c:
+        c.execute("INSERT INTO connector_credentials (entity_type, entity_id, connector, "
+                  "account, secret_enc, meta) VALUES (%s, %s, %s, %s, %s, %s)",
+                  (*ligne, crypto.encrypt("S", cs._aad(*ligne)),
+                   json.dumps({"session_jar_enc": jar, "autre": "garde"})))
+    return ligne
+
+
+def _meta(ligne) -> dict:
+    with _conn() as c:
+        return c.execute("SELECT meta FROM connector_credentials WHERE entity_type = %s "
+                         "AND entity_id = %s AND connector = %s AND account = %s",
+                         ligne).fetchone()["meta"]
+
+
+def test_une_session_en_cache_illisible_est_retiree_et_comptee_a_part(coffre, trousseau,
+                                                                      capsys):
+    ligne = _une_session_en_cache("perimee")
+    trousseau("02")
+    assert _commande() == 3
+    assert "sessions en cache illisibles à retirer 1" in capsys.readouterr().out
+    assert "session_jar_enc" in _meta(ligne), "à blanc, rien n'est retiré"
+    assert _commande("--apply") == 0
+    sortie = capsys.readouterr().out
+    assert "connector_credentials.meta.session_jar_enc : avant 0x01=2 ; à rechiffrer 1 ; " \
+           "sessions en cache illisibles à retirer 1 ; rechiffrées 1 ; retirées 1" in sortie
+    assert _meta(ligne) == {"autre": "garde"}
+    assert {r for r, _ in _lus().values()} == {"0x02"}
+
+
+def test_une_session_sous_une_cle_inconnue_n_est_jamais_retiree(coffre, trousseau, capsys):
+    ligne = _une_session_en_cache("inconnue")
+    trousseau("02")
+    assert _commande("--apply") == 1
+    assert "entity_id='cache-inconnue'" in capsys.readouterr().err
+    assert "session_jar_enc" in _meta(ligne)
+
+
+def test_a_blanc_toutes_les_valeurs_illisibles_sont_listees(coffre, trousseau, capsys):
+    from oto_mcp import credentials_store as cs, crypto
+    trousseau("01")
+    autre = crypto.encrypt("x", cs._aad("user", "quelqu-un-d-autre", "c_un", ""))
+    with _conn() as c:
+        c.execute("INSERT INTO connector_credentials (entity_type, entity_id, connector, "
+                  "secret_enc) VALUES ('user', 'illisible-a', 'c_un', %s), "
+                  "('user', 'illisible-b', 'c_un', '!pas du base64')", (autre,))
+        d = c.execute("SELECT id FROM docs LIMIT 1").fetchone()["id"]
+        c.execute("UPDATE docs SET public_token_enc = %s WHERE id = %s", (autre, d))
+    trousseau("02")
+    avant = _enveloppes()
+    assert _commande() == 1
+    sortie = capsys.readouterr()
+    assert "valeurs illisibles (3) :" in sortie.out
+    for attendu in ("entity_id='illisible-a'", "entity_id='illisible-b'",
+                    f"docs.public_token_enc, ligne docs (id={d})"):
+        assert attendu in sortie.out
+    assert autre not in sortie.out and "!pas du base64" not in sortie.out
+    assert _enveloppes() == avant
+
+
+def test_verifier_ouvre_toutes_les_valeurs_y_compris_sous_la_cle_d_ecriture(
+        coffre, trousseau, capsys, monkeypatch):
+    trousseau("02")
+    assert _commande("--apply") == 0
+    capsys.readouterr()
+    # La base « restaurée » s'ouvre sous Key Manager seul, déclaré.
+    monkeypatch.delenv("OTO_MCP_MASTER_KEY")
+    monkeypatch.setenv("OTO_MCP_COFFRE_MODE", "key_manager")
+    avant = _enveloppes()
+    assert _commande("--verifier") == 0
+    sortie = capsys.readouterr().out
+    assert "VÉRIFICATION" in sortie
+    assert "connector_credentials.secret_enc : 0x02=3 ; ouvertes 3" in sortie
+    assert _enveloppes() == avant
+    # Une valeur sous la clé d'écriture mais qui ne s'ouvre pas : vue, listée, code 1.
+    with _conn() as c:
+        p = c.execute("SELECT id, token_enc FROM process_shares").fetchone()
+        c.execute("UPDATE runner_triggers SET hook_signing_secret_enc = %s",
+                  (p["token_enc"],))
+    assert _commande("--verifier") == 1
+    assert "runner_triggers.hook_signing_secret_enc, ligne runner_triggers" \
+        in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        _commande("--verifier", "--apply")
+
+
+def test_une_autre_cle_de_meta_modifiee_pendant_le_rechiffrement_reste(
+        coffre, trousseau, monkeypatch):
+    from oto_mcp import rechiffrement_coffre as rc
+    trousseau("02")
+
+    def concurrent(conn, c, plan):
+        if c.nom == "connector_credentials.meta.session_jar_enc":
+            ligne, _ = plan[0]
+            with _conn() as autre:
+                autre.execute(
+                    "UPDATE connector_credentials SET meta = jsonb_set(meta, '{autre}', "
+                    "'\"changée\"') WHERE entity_type = %s AND entity_id = %s",
+                    (ligne["entity_type"], ligne["entity_id"]))
+
+    monkeypatch.setattr(rc, "_avant_ecriture", concurrent)
+    assert _commande("--apply") == 0
+    lus = _lus()
+    assert {k: c for k, (_, c) in lus.items()} == coffre
+    assert {r for r, _ in lus.values()} == {"0x02"}
+    with _conn() as c:
+        metas = [r["meta"] for r in c.execute(
+            "SELECT meta FROM connector_credentials WHERE meta ? 'session_jar_enc'")]
+    assert [m["autre"] for m in metas] == ["changée"]
+
+
+def test_une_cle_de_transcription_a_null_est_ignoree(coffre, trousseau, capsys):
+    with _conn() as c:
+        projet = c.execute("SELECT project_id FROM transcription_jobs LIMIT 1"
+                           ).fetchone()["project_id"]
+        c.execute("INSERT INTO transcription_jobs (project_id, sub, audio_key, filename, "
+                  "api_key_enc) VALUES (%s, 's', 'audio/sans-cle', 'f', NULL)", (projet,))
+    trousseau("02")
+    assert _commande("--apply") == 0
+    assert "transcription_jobs.api_key_enc : avant 0x01=1 ; à rechiffrer 1 ; " \
+           "rechiffrées 1" in capsys.readouterr().out

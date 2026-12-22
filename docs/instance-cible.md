@@ -541,8 +541,10 @@ credential**, rien d'autre : ni la bibliothèque bleu/vert ni le lanceur ne chan
   `key_ref=0x02` avec leurs empreintes. Puis `OTO_MCP_CLE_ECRITURE=02` dans le `.env`, et
   redéployer.
 - [ ] Le retrait de la clé plate suit la procédure du coffre (docs/connector-vault.md §Le
-  rechiffrement de fond) : copie de la base, `oto-mcp maintenance rechiffrer-coffre
-  --apply`, zéro `0x01`, restauration d'essai ouverte sous `0x02` seule, séquestre vérifié ;
+  rechiffrement de fond) : tous les environnements de la base en écriture `02`, copie de
+  la base, `oto-mcp maintenance rechiffrer-coffre --apply`, zéro `0x01`, restauration
+  d'essai vérifiée par `rechiffrer-coffre --verifier` sous `0x02` seule, séquestres
+  vérifiés, zéro `0x01` recompté ;
   puis `OTO_MCP_COFFRE_MODE=key_manager` dans l'`env` de chaque rôle (la déclaration le
   valide avec `OTO_MCP_TROUSSEAU` dans ses `secrets_optionnels`), un déploiement, et la
   version de `OTO_MCP_MASTER_KEY` désactivée dans le Secret Manager.

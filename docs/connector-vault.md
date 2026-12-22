@@ -501,7 +501,10 @@ plate.
 **L'ordre de bascule** (chaque étape est réversible jusqu'au retrait de la clé plate) :
 
 1. Infra pose la clé Key Manager, l'application IAM `Decrypt` et
-   `/etc/oto-mcp/scw-kms.key` (0600, root) ; PUIS, le fichier en place, le complément
+   `/etc/oto-mcp/scw-kms.key` (0600, root). La clé, le droit `Decrypt` et le droit de
+   suppression de la clé sont hors de portée des identifiants des machines de
+   développement : seuls les serveurs de l'instance tiennent la clé d'API de `Decrypt`, et
+   la suppression reste un geste humain d'administration du projet. PUIS, le fichier en place, le complément
    `LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key` de chaque unité (ci-dessus) et
    `systemctl daemon-reload` ; puis le secret `OTO_MCP_TROUSSEAU` (`/prod` et `/preprod`),
    qu'elle ajoute à `OTO_SECRETS_OPTIONNELS` (la clé plate reste requise et tirée, rien à
@@ -520,7 +523,8 @@ plate.
 
 ### Le rechiffrement de fond et le retrait de la clé plate
 
-`oto-mcp maintenance rechiffrer-coffre [--apply] [--lot N]` (`rechiffrement_coffre.py`)
+`oto-mcp maintenance rechiffrer-coffre [--apply | --verifier] [--lot N]`
+(`rechiffrement_coffre.py`)
 passe sous la clé d'écriture (`OTO_MCP_CLE_ECRITURE`) toute valeur de `COLONNES_CHIFFREES`
 qui n'y est pas encore, satellites JSONB compris. Il ne connaît aucun `key_ref` en dur.
 Il se joue sous le lanceur de l'instance, avec la clé d'API de `Decrypt`
@@ -541,29 +545,49 @@ Il se joue sous le lanceur de l'instance, avec la clé d'API de `Decrypt`
   l'écriture : comptée à part (« écritures concurrentes »), sans erreur, la valeur de
   l'autre reste. Une relance reprend ce qui ne serait pas sous la clé d'écriture.
 - Une valeur illisible (clé absente du trousseau, enveloppe périmée ou corrompue, pas une
-  enveloppe) arrête tout, avec un refus qui nomme la table et la clé primaire de la ligne ;
-  jamais ignorée. Le lot en cours n'a rien écrit, les lots validés le restent.
+  enveloppe) n'est jamais ignorée. **À blanc**, la commande les liste TOUTES (table et clé
+  primaire de chaque ligne) et sort en `1`. **Avec `--apply`**, la première arrête tout,
+  avec un refus qui la nomme ; le lot en cours n'a rien écrit, les lots validés le restent.
+- **Les sessions en cache devenues illisibles** (`meta.<nom>_enc`, un satellite scellé qui
+  ne s'authentifie plus) sont retirées sous la même condition (`meta - '<nom>_enc'`) et
+  comptées à part : c'est un cache, la personne se reconnecte. Ni pour une clé absente du
+  trousseau, ni pour une autre colonne : celles-là restent des refus. Une ligne qui change
+  d'identité (renommage du compte, fusion de comptes, passage au scope membre) rescelle ses
+  satellites sous sa nouvelle identité (`credentials_store.satellites_suivent`).
+- **`--verifier`** ouvre TOUTES les valeurs, celles déjà sous la clé d'écriture comprises,
+  n'écrit rien, et liste les illisibles comme à blanc. C'est la preuve qu'une base s'ouvre
+  entièrement sous le trousseau du processus (étape 6 ci-dessous).
 - Le rapport ne porte que des comptes : par valeur chiffrée, les lignes par `key_ref` avant
-  et après, les valeurs rechiffrées et les écritures concurrentes. Jamais une valeur ni un
-  fragment.
-- Codes de sortie : `0` fait (rien ne reste hors de la clé d'écriture), `1` refus (valeur
-  illisible), `2` erreur (aucune clé, déclaration incohérente, base injoignable), `3` à
-  blanc il y a à faire, ou appliqué il reste à faire (relancer).
+  et après, les valeurs rechiffrées, retirées, les écritures concurrentes ; et, pour une
+  valeur illisible, sa table et sa clé primaire. Jamais une valeur ni un fragment.
+- Codes de sortie : `0` fait (rien ne reste hors de la clé d'écriture ; en `--verifier`,
+  tout s'ouvre), `1` refus (valeurs illisibles), `2` erreur (aucune clé, déclaration
+  incohérente, base injoignable), `3` à blanc il y a à faire, ou appliqué il reste à faire
+  (relancer).
+- **Que faire d'une valeur illisible** : la commande la nomme, elle ne décide pas pour elle.
+  `CleInconnue` veut dire que le processus n'a pas le trousseau de la ligne : relancer sous
+  le lanceur de l'instance, trousseau complet. `EnveloppeIndechiffrable` sur un secret de
+  connecteur (`oto_admin_vault_health` la liste aussi) : la clé doit être reposée par son
+  propriétaire, puis la ligne retirée ou reposée ; sur un jeton (`docs`, `process_shares`,
+  `runner_triggers`) : le régénérer par son écran, ce qui réécrit la valeur sous la clé
+  d'écriture ; sur `transcription_jobs.api_key_enc` : l'effacer (`NULL`) une fois la tâche
+  close. Le rechiffrement ne se poursuit qu'une fois la liste vide.
 - **Retour arrière** : relancée sous l'écriture `01`, trousseau gardé, la même commande
   ramène tout sous `0x01`.
 
 **La procédure**, dans l'ordre :
 
 1. **Avant l'écriture en `02`** : tous les environnements qui partagent la base — chaque
-   service (rôles, couleurs, canari), la maintenance, les scripts ponctuels et les
-   rattrapages de données — lisent `0x02` : trousseau déclaré, `LoadCredential=scw-kms`
+   service (rôles, couleurs, canari, préprod sur la même base), la maintenance, les
+   scripts ponctuels et les rattrapages de données — lisent `0x02` : trousseau déclaré, `LoadCredential=scw-kms`
    posé, et un vrai appel `Decrypt` vérifié dans chacun (le journal de démarrage nomme
    `key_ref=0x02` et son empreinte ; pour une commande, `rechiffrer-coffre` à blanc ouvre
    le trousseau). Un environnement qui ne lit pas `0x02` lèverait `CleInconnue` sur la
    première ligne écrite sous elle.
 2. **Les séquestres, avant l'écriture en `02`** : la clé de données `0x02` est mise en
    séquestre par un humain (ouverte une fois par `Decrypt`), hors de tout coffre lisible
-   par des agents ; le séquestre de la clé plate `0x01` est vérifié. Chacun se vérifie par
+   par des agents ; le séquestre de la clé plate `0x01` est vérifié, et lui aussi hors de
+   tout coffre lisible par des agents. Chacun se vérifie par
    son empreinte (`crypto.empreinte_cle`, calculée sur la copie séquestrée, sur une machine
    isolée) comparée à celle que le journal de démarrage imprime pour son `key_ref`.
 3. **Après le passage en `02`**, revenir à un code ou à des variables sans trousseau (un
@@ -571,15 +595,24 @@ Il se joue sous le lanceur de l'instance, avec la clé d'API de `Decrypt`
    reste des lignes `0x02` : elles deviendraient illisibles. Le retour arrière est
    « écriture `01`, trousseau gardé », puis le rechiffrement inverse ; le trousseau ne part
    qu'une fois `0x02` à zéro.
-4. **Avant le rechiffrement** : une copie de la base.
-5. **Le rechiffrement** : à blanc, lire le rapport, puis `--apply` ; relancer jusqu'au
-   code `0`.
+4. **Avant le rechiffrement** : tous les environnements qui partagent la base ÉCRIVENT en
+   `02` (`OTO_MCP_CLE_ECRITURE=02` dans chaque `.env`, redéployé), les anciennes couleurs
+   et tout processus resté en écriture `01` arrêtés. Lire `0x02` ne suffit pas : un
+   environnement encore en écriture `01` reposerait des lignes `0x01` après le constat.
+   Puis une copie de la base.
+5. **Le rechiffrement** : à blanc, lire le rapport (la liste des illisibles doit être
+   vide), puis `--apply` ; relancer jusqu'au code `0`.
 6. **Après** : constater zéro `0x01` sur `COLONNES_CHIFFREES` (le rapport « après », ou
    `by_key_ref` de `oto_admin_vault_health`). Puis restaurer une sauvegarde prise APRÈS le
-   rechiffrement dans une base jetable, et y ouvrir une ligne avec `0x02` seule (un
-   processus sans `OTO_MCP_MASTER_KEY`, son trousseau ne porte que `0x02`). **C'est la
-   preuve à avoir avant de retirer la clé maître.**
-7. **Le retrait — c'est ici, et seulement ici, qu'on pose la déclaration du mode** :
+   rechiffrement dans une base jetable, et y lancer `rechiffrer-coffre --verifier` avec
+   `0x02` seule (un processus sous `OTO_MCP_COFFRE_MODE=key_manager`, sans
+   `OTO_MCP_MASTER_KEY`, son trousseau ne porte que `0x02`) : code `0`, toutes les valeurs
+   ouvertes. **C'est la preuve à avoir avant de retirer la clé maître.**
+7. **Recompter zéro `0x01`** juste avant cette étape, puis à nouveau avant de désactiver la
+   version du secret, puis avant de la détruire (`rechiffrer-coffre` à blanc : « avant »
+   sans `0x01`, code `0`). Un compte non nul arrête le retrait : trouver l'écrivain resté en
+   `01`, l'arrêter, relancer l'étape 5.
+   **Le retrait — c'est ici, et seulement ici, qu'on pose la déclaration du mode** :
    `OTO_MCP_COFFRE_MODE=key_manager` dans le `.env` de chaque environnement qui partage la
    base (chaque rôle, la maintenance, le `.env` des commandes ponctuelles), puis redéployer :
    le lanceur ne tire plus la clé plate, le journal dit « mode Key Manager seul ». Ensuite,

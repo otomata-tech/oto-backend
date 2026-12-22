@@ -14,6 +14,7 @@ Deux invariants nés du passage d'un partenaire en tenant déclaré (oto-private
    d'opérateur nommé ouvre le passage cross-tenant — jamais un login.
 """
 import base64
+import json
 import inspect
 import re
 
@@ -83,7 +84,7 @@ class _Coffre:
         sql = " ".join(sql.split())
         if sql.startswith("SELECT entity_type, entity_id, connector, account, secret_enc"):
             user, old, member, old2 = params
-            rows = [dict(l) for k, l in sorted(self.lignes.items())
+            rows = [{"meta": {}, **l} for k, l in sorted(self.lignes.items())
                     if (k[0] == user and k[1] == old)
                     or (k[0] == member and k[1].split(":", 1)[0].isdigit()
                         and k[1].split(":", 1)[1] == old2)]
@@ -94,10 +95,11 @@ class _Coffre:
                 self.instances.values()
             return _Res(one={"?column?": 1} if pris else None)
         if sql.startswith("UPDATE connector_credentials SET entity_id"):
-            nouveau, enc, et, ancien, con, acc = params
+            nouveau, enc, meta, et, ancien, con, acc = params
             ligne = self.lignes.pop((et, ancien, con, acc))
             self.lignes[(et, nouveau, con, acc)] = {**ligne, "entity_id": nouveau,
-                                                    "secret_enc": enc}
+                                                    "secret_enc": enc,
+                                                    "meta": json.loads(meta)}
             return _Res(rowcount=1)
         if sql.startswith("UPDATE connector_loan_events SET entity_id"):
             nouveau, et, ancien, con, acc = params

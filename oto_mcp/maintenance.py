@@ -123,7 +123,7 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                             Logto, sans jamais fermer de session —
                                             À BLANC par défaut — PAS un travail : voir
                                             plus bas
-    oto-mcp maintenance rechiffrer-coffre [--apply] [--lot N]
+    oto-mcp maintenance rechiffrer-coffre [--apply | --verifier] [--lot N]
                                             passe sous la clé d'écriture du coffre
                                             (`OTO_MCP_CLE_ECRITURE`) toute valeur de
                                             `COLONNES_CHIFFREES` qui n'y est pas encore,
@@ -1416,8 +1416,9 @@ def jetons_de_lien(argv: list[str]) -> int:
 # Codes de sortie de `rechiffrer-coffre` — ceux de `jetons-de-lien`. Un geste
 # d'exploitant joué sous le lanceur de l'instance (il lui faut le trousseau entier).
 RECHIFFRER_FAIT = 0
-RECHIFFRER_REFUS = 1     # une valeur illisible : arrêt nommé (table, clé primaire) ; les
-                         # lots déjà validés le restent, le lot en cours n'a rien écrit
+RECHIFFRER_REFUS = 1     # des valeurs illisibles : appliqué, arrêt nommé sur la première
+                         # (les lots déjà validés le restent, le lot en cours n'a rien
+                         # écrit) ; à blanc et `--verifier`, la liste entière
 RECHIFFRER_ERREUR = 2    # aucune clé, déclaration incohérente, base injoignable
 RECHIFFRER_RESTE = 3     # à blanc : il y a à rechiffrer ; appliqué : relancer
 
@@ -1432,9 +1433,14 @@ def rechiffrer_coffre(argv: list[str]) -> int:
         description=("Passe sous la clé d'écriture du coffre (OTO_MCP_CLE_ECRITURE) toute "
                      "valeur chiffrée qui n'y est pas encore : déchiffrée par le trousseau, "
                      "rechiffrée, vérifiée, puis écrite sous condition, par lots validés un "
-                     "à un. À blanc par défaut ; n'imprime que des comptes."))
-    p.add_argument("--apply", action="store_true",
-                   help="écrit ; sans lui, tout est vérifié et rien n'est écrit")
+                     "à un. À blanc par défaut ; n'imprime que des comptes, et les valeurs "
+                     "illisibles par leur table et leur clé primaire."))
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true",
+                      help="écrit ; sans lui, tout est vérifié et rien n'est écrit")
+    mode.add_argument("--verifier", action="store_true",
+                      help=("ouvre TOUTES les valeurs, celles déjà sous la clé d'écriture "
+                            "comprises, et n'écrit rien"))
     p.add_argument("--lot", type=int, default=rc.LOT_PAR_DEFAUT,
                    help=f"lignes par transaction ({rc.LOT_PAR_DEFAUT} par défaut)")
     args = p.parse_args(argv)
@@ -1444,12 +1450,13 @@ def rechiffrer_coffre(argv: list[str]) -> int:
         level=os.environ.get("LOG_LEVEL", "INFO"),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
-        rapport = rc.rechiffrer(appliquer=args.apply, lot=args.lot)
+        rapport = rc.rechiffrer(appliquer=args.apply, verifier=args.verifier, lot=args.lot)
     except crypto.TrousseauRefuse as e:
         print(f"REFUS : {e}", file=sys.stderr)
         return RECHIFFRER_ERREUR
     except rc.ValeurIllisible as e:
-        print(f"REFUS : {e}", file=sys.stderr)
+        print(f"REFUS : {e} — arrêt ; le lot en cours n'a rien écrit, les lots déjà "
+              "validés le restent (relancer à blanc pour les lister toutes)", file=sys.stderr)
         return RECHIFFRER_REFUS
     except Exception as e:
         # Le type seul, sans trace : un message de pilote pourrait citer une valeur de la
@@ -1458,6 +1465,8 @@ def rechiffrer_coffre(argv: list[str]) -> int:
                      "relancer à blanc pour voir ce qui reste", type(e).__name__)
         return RECHIFFRER_ERREUR
     print("\n".join(rc.lignes_du_rapport(rapport)))
+    if rapport["illisibles"]:
+        return RECHIFFRER_REFUS
     return RECHIFFRER_RESTE if rc.reste(rapport) else RECHIFFRER_FAIT
 
 

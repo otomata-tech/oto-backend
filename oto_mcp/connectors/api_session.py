@@ -51,7 +51,6 @@ import logging
 from typing import Callable, Optional
 
 from .. import credentials_store, crypto, egress, egress_transport
-from . import adresse_de_carte
 
 log = logging.getLogger("oto_mcp.connectors.api_session")
 
@@ -73,7 +72,7 @@ def _mode(fields: dict) -> str:
 
 #: The modes whose key does not travel as the bearer of the call: identifiers in the base
 #: URL serve beside it (or, in `basic` mode, yield to the card's own login).
-_IDENTIFIER_MODES = ("header", "query", "none", "basic", "visitor")
+_IDENTIFIER_MODES = ("header", "query", "none", "basic", *JAR_MODES)
 
 
 def _identifiers_allowed(fields: dict, name: str) -> bool:
@@ -91,12 +90,6 @@ def without_identifiers(fields: dict, name: str) -> tuple:
     url = (fields.get(name) or "").strip()
     if _identifiers_allowed(fields, name):
         return egress_transport.sans_identifiants(url, connector=CONNECTOR, field=name)
-    if name == "base_url" and _mode(fields) == MODE and \
-            adresse_de_carte.porte_des_identifiants(url):
-        raise egress.EgressRefused(
-            "connecteur `api` : le mode `session` n'accepte pas d'identifiants dans "
-            "`base_url`. Les retirer de l'adresse et saisir le compte du service dans "
-            "`username` et `password`.")
     return url, None
 
 

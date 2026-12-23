@@ -85,7 +85,7 @@ def test_api_les_envoie_a_cote_de_la_cle(amont, mode, champs):
         assert url.endswith("?cle=K")
 
 
-@pytest.mark.parametrize("mode", ["bearer", "oauth2", "oauth2_user", "session", ""])
+@pytest.mark.parametrize("mode", ["bearer", "oauth2", "oauth2_user", ""])
 def test_api_les_refuse_dans_les_autres_modes(amont, mode):
     with pytest.raises(egress.EgressRefused) as e:
         egress.check_url(
@@ -197,12 +197,6 @@ def test_un_serveur_mcp_les_recoit(amont, mode, attendu):
                      "token": "K", "username": "a", "password": "b"}, LIGNE)
     assert {(u, h["Authorization"]) for u, h in amont.envois} == {
         ("https://carte.example/", attendu)}
-
-
-def test_le_refus_du_mode_session_dit_quoi_faire(amont):
-    with pytest.raises(egress.EgressRefused) as e:
-        _client(auth_mode="session", username="a", password="b", session="{}")
-    assert "`username` et `password`" in str(e.value) and MOT not in str(e.value)
 
 
 def _nue(url):

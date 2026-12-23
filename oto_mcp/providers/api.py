@@ -82,7 +82,7 @@ CONNECTOR = _c(
                              "operator — the refusal says how. A service behind an HTTP "
                              "authentication: `https://user:password@host`, sent beside "
                              "the key, never shown again; ignored in `basic` mode, "
-                             "refused in `bearer`, `oauth2` and `session` modes"),
+                             "refused in `bearer` and `oauth2` modes"),
         # `mcp` (23/11/2026): the base URL is a remote MCP server (Streamable HTTP), its
         # tools reached by name (`connectors/api_mcp.py`) — never mounted in the catalogue.
         CredentialField("protocol", "Protocol", secret=False, required=False,

@@ -13,7 +13,8 @@ import requests
 from fastmcp import FastMCP
 from requests.adapters import HTTPAdapter
 
-from oto_mcp import access
+from oto_mcp import access, calllog
+from oto_mcp.db.usage import BILLABLE_JOB_ARGS
 from oto_mcp.mcp_errors import McpError
 from oto_mcp.tools import fullenrich
 
@@ -62,3 +63,35 @@ def test_toute_autre_valeur_est_refusee_avant_la_cle(banc, donne):
     with pytest.raises(McpError, match="`enrichment_id`.*not sent.*fullenrich_enrich_linkedin"):
         _resultat(donne)
     assert banc == [] and banc.cles == 0
+
+
+def _journal(banc, donne):
+    """La ligne que le journal écrit de l'appel, par son vrai middleware."""
+    lignes: list[dict] = []
+
+    async def sink(row):
+        lignes.append(row)
+
+    async def suite(_):
+        return SimpleNamespace(content=[], structured_content=await asyncio.to_thread(_resultat, donne))
+
+    async def jouer():
+        message = SimpleNamespace(name="fullenrich_result", arguments={"enrichment_id": donne})
+        try:
+            await calllog.ToolCallLogger(sink, "oto").on_call_tool(SimpleNamespace(message=message), suite)
+        except McpError:
+            pass
+        await asyncio.gather(*list(calllog._PENDING))
+    asyncio.run(jouer())
+    (ligne,) = lignes
+    return ligne
+
+
+@pytest.mark.parametrize("donne", [ID, ID.upper(), f" {ID}", f"{ID} ", f"{ID}\n"])
+def test_le_numero_facture_est_celui_qui_est_parti(banc, donne):
+    """`enrichment_id` du journal est la clé qui fait compter un lot une seule fois : ce qu'on
+    enverrait sous une autre écriture compterait pour un second lot."""
+    ligne = _journal(banc, donne)
+    assert "enrichment_id" in BILLABLE_JOB_ARGS
+    partis = [adresse.rsplit("/", 1)[1] for _, adresse in banc]
+    assert partis == ([ligne["args"]["enrichment_id"]] if ligne["ok"] else [])

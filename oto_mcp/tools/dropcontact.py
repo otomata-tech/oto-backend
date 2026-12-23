@@ -11,7 +11,6 @@ webhook wired on this side; polling is the agent's job.
 """
 from __future__ import annotations
 
-import re
 from typing import Optional
 
 from fastmcp import FastMCP
@@ -20,9 +19,6 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access, path_ids
 from ..connectors import verify as connector_verify
-
-#: A batch's id. Dropcontact states no format: one word of letters, digits, `_` and `-`.
-_REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{8,128}")
 
 
 def _bad(msg: str) -> McpError:
@@ -142,8 +138,8 @@ def register(mcp: FastMCP) -> None:
                 finished yet are returned unchanged) instead of waiting for the
                 whole batch to complete.
         """
-        path_ids.segment("request_id", request_id, form=_REQUEST_ID,
-                         source="the `request_id` dropcontact_enrich returned")
+        request_id = path_ids.segment("request_id", request_id.strip(), form=path_ids.AS_GIVEN,
+                                      source="the `request_id` dropcontact_enrich returned")
         client = _client()
         try:
             res = client.fetch(request_id, force_results=force_results)

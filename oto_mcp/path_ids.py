@@ -16,6 +16,12 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .mcp_errors import McpError
 
+#: The id of a paid result, in no stated format: refusing the right one would lose what was
+#: paid. Letters and digits of any script and ASCII signs, but what would leave its path
+#: segment, only dots, and the four letters that show nothing (the Hangul fillers).
+#: For a read only: never the form of an id in a call that deletes or changes something.
+AS_GIVEN = re.compile(
+    r"(?!\.+(?:;|\Z))(?:(?![/\\%?#\u115f\u1160\u3164\uffa0])[\w!-~]){1,512}")
 #: An identifier whose format its provider does not state: 16 to 64 letters and digits.
 OPAQUE = re.compile(r"[A-Za-z0-9]{16,64}")
 #: A whole UUID.

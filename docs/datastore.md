@@ -2397,6 +2397,18 @@ exporte sur lui). Au tri méta (`_created_at` par défaut, `_updated_at`, `_id`)
 filtre amincissable, la page se coupe sur les clés sans fenêtre sur tout le jeu
 (`db.datastore_page_mince`, mêmes lignes) : seul le total, exact ou borné, lit encore le tableau.
 
+**Un tri ou un filtre de colonne évalue chaque valeur UNE fois** (`db.datastore_page_with_stats`,
+`db/lecture_unique.py`, 22/12/2026). Une page triée ou filtrée lit forcément toutes les lignes du
+tableau ; ce qui se paie par ligne est donc tout le coût. `data` est détoastée une fois, la règle
+de valeur (`paths._REGLE_VALEUR`) jouée une fois par colonne lue, et le tri, les filtres, le total
+et `order_health` lisent ce résultat. S'y ajoute le tri d'une colonne de texte ou non déclarée sans
+filtre, qui triait jusque-là les lignes entières. Le total reste exact même sous `total_max` : le
+tri a déjà lu chaque ligne, le borner n'économise rien. Restent sur leur chemin : `q`, `then_by`,
+le tri ou le filtre d'une couche ou d'un chemin de liste, et la face MCP (`data_rows` passe par
+`db.datastore_list_rows`, qui ne profite que de la CTE mince). ⚠️ Les `OFFSET 0` de ces
+sous-requêtes portent le gain : sans eux PostgreSQL les déplie et rejoue la règle à chaque emploi
+(`tests/datastore/test_lecture_unique_sql.py` lit le plan).
+
 ## Interroger PLUSIEURS colonnes à la fois (oto#22 barreau 1)
 
 Une notion vit souvent sur des colonnes numérotées (`contact1_fonction`…). Un filtre
@@ -2427,9 +2439,9 @@ sur `contacts[].<attribut>` portent sur tous les items. Le tri reste refusé. D�
 **Les compteurs de N colonnes en un appel** (`GET …/counts?fields=a,b,c`,
 `data_aggregate(count_by=[…])`, 16/10/2026). Un écran qui affiche au-dessus de sa vue
 filtrée les compteurs de 20 à 30 colonnes les demandait un `…/aggregate` par colonne,
-et chaque appel relisait tout le jeu filtré. `count_by` lit `data` UNE fois par ligne,
-amincie aux colonnes comptées et filtrées (le mécanisme de `thin_read_cte_sql`), puis
-déroule chaque ligne en (colonne, valeur). Par colonne : `values` (les plus fréquentes
+et chaque appel relisait tout le jeu filtré. `count_by` lit `data` UNE fois par ligne et
+évalue la valeur de chaque colonne comptée ou filtrée UNE fois (`db/lecture_unique.py`),
+puis déroule chaque ligne en (colonne, valeur). Par colonne : `values` (les plus fréquentes
 d'abord, `values_limit` = 50 par défaut, 500 au plus), `empty` (absente, `null`, `""`,
 ou couche sans valeur : un vide est un vide), `distinct`, `total` (= lignes du jeu
 filtré) et `truncated` — vrai quand des valeurs restent au-delà de la liste, jamais une
@@ -2513,6 +2525,7 @@ mêmes fichiers en une semaine (gels en série, un incident de tree). Où poser 
 |---|---|
 | `db/paths.py` | désigner une valeur : `email` · `email.origine` · `contacts[0].email` · `contacts[].email` |
 | `db/query.py` | construire filtres/tris/agrégats — **PUR**, ne touche jamais une connexion |
+| `db/lecture_unique.py` | la source qui détoaste `data` une fois et évalue chaque valeur une fois — **PUR** aussi |
 | `db/rowlock.py` | le bail d'une ligne (file de travail) |
 | `db/rowabandon.py` | le plafond de reprises : quand la file cesse de tourner à vide |
 | `db/datastore_ns.py` | le TABLEAU : existence, nom, propriété, partages |

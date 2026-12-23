@@ -379,6 +379,7 @@ chemins = [
   "oto_mcp/db/usage_org.py",
   "oto_mcp/db/platform_instructions.py",
   "oto_mcp/db/portee.py",
+  "oto_mcp/db/lecture_unique.py",
   "oto_mcp/db/query.py",
   "oto_mcp/db/revision.py",
   "oto_mcp/db/sub_aliases.py",

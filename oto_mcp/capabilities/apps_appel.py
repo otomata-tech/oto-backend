@@ -201,7 +201,8 @@ class AppCallInput(BaseModel):
     action: Action
     table: Optional[str] = Field(default=None, description="The table's name in the manifest.")
     # read_rows : limit, offset, order_by (un champ, ou une liste de clés), order_dir,
-    # filter (un objet, ou une liste avec des groupes `{any: [...]}`), q —
+    # filter (un objet, ou une liste avec des groupes `{any: [...]}`), q, fields (les
+    # seules colonnes à rendre, `_colonnes_demandees`) —
     # read_aggregate : group_by, metrics, filter — agent_runs : limit.
     options: dict = Field(default_factory=dict)
     agent: Optional[str] = Field(default=None, description="The agent's name in the manifest.")
@@ -770,11 +771,44 @@ def _entier(o: dict, cle: str, defaut: int) -> int:
     return v
 
 
-def _projeter(t: dict, row: dict) -> dict:
+def _colonnes_demandees(t: dict, o: dict) -> Optional[frozenset]:
+    """Les colonnes que CETTE lecture demande (`options.fields`), None quand elle n'en dit
+    rien (toutes celles que le manifeste ouvre). Elle ne peut que RESSERRER : un champ que
+    le manifeste n'ouvre pas est refusé comme au filtre et au tri (`lisible`)."""
+    demandes = o.get("fields")
+    if demandes is None:
+        return None
+    if (not isinstance(demandes, list) or not demandes
+            or not all(isinstance(f, str) and f for f in demandes)):
+        raise _refus(400, "invalid_fields",
+                     "`options.fields` is a non-empty list of column names.")
+    caches = sorted({f for f in demandes if f not in _META and not lisible(t, f)})
+    if caches:
+        raise _refus(403, "undeclared_field",
+                     f"An app can only read the fields it declares (not {', '.join(caches)}).")
+    return frozenset(demandes)
+
+
+def _champs_du_store(t: dict, demandes: Optional[frozenset]) -> Optional[list[str]]:
+    """La projection que le store reçoit : les champs du manifeste, resserrés à ceux que
+    la lecture demande, plus les métadonnées que l'hôte relit. None = la ligne entière."""
+    champs = t.get("fields")
+    if champs is None and demandes is None:
+        return None
+    if champs is None:
+        # `*` vaudrait « toute la ligne » au store : ici, ce n'est le nom d'aucune colonne.
+        gardes = sorted(demandes - {"*"} - _META)
+    else:
+        gardes = [f for f in champs if isinstance(f, str) and (demandes is None or f in demandes)]
+    return gardes + sorted(_META - {"_id"})
+
+
+def _projeter(t: dict, row: dict, demandes: Optional[frozenset] = None) -> dict:
     fields = t.get("fields")
-    if fields is None:
+    if fields is None and demandes is None:
         return row
-    return {k: v for k, v in row.items() if k in fields or k in _META}
+    return {k: v for k, v in row.items() if k in _META or (
+        (fields is None or k in fields) and (demandes is None or k in demandes))}
 
 
 def _agent(app: dict, alias: Optional[str], org: Optional[int], viewer: str, *,
@@ -1973,22 +2007,23 @@ def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dic
         # La projection DESCEND au store quand l'app déclare ses champs : il ne décode et
         # n'aplatit que ces colonnes (`page_rows(fields=…)`), au lieu de toute la ligne
         # jetée ensuite par `_projeter`. Les métadonnées que l'hôte relit (`_revision`
-        # pour écrire contre la version montrée, les dates) sont demandées avec.
-        champs = t.get("fields")
+        # pour écrire contre la version montrée, les dates) sont demandées avec. Une
+        # lecture peut la resserrer encore (`options.fields`) : une colonne lourde qu'un
+        # écran n'affiche pas ne quitte pas la base.
+        demandes = _colonnes_demandees(t, o)
         limit = min(max(_entier(o, "limit", 50), 1), MAX_ROWS)
         offset = max(_entier(o, "offset", 0), 0)
         q = q if isinstance(q, str) and q else None
         borne = TOTAL_MAX_APP_RECHERCHE if q else TOTAL_MAX_APP
         entree = R.ListRowsInput(
             datastore=ns, limit=limit,
-            fields=(None if champs is None
-                    else [f for f in champs if isinstance(f, str)] + sorted(_META - {"_id"})),
+            fields=_champs_du_store(t, demandes),
             offset=offset, order_by=order_by, order_dir=order_dir, then_by=then_by,
             q=q, filters=_filtres(t, o.get("filter"), portee),
             total_max=max(borne, offset + limit + 1))
         with _sous(ctx, app, preteur) as qui:
             page = R._list_rows(qui, entree)
-        return {"rows": [_projeter(t, r) for r in page.get("rows") or []],
+        return {"rows": [_projeter(t, r, demandes) for r in page.get("rows") or []],
                 "total": page.get("total"),
                 "total_capped": bool(page.get("total_capped"))}
 

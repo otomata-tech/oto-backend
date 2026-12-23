@@ -93,7 +93,9 @@ Ce qui reste, à dessein :
 - **pièces comptables** (`org_subscriptions`, `billing_*`) : 10 ans (Code de commerce
   L123-22). Elles désignent l'org par clé étrangère, d'où la **pierre tombale** : la ligne
   `orgs` reste, renommée `org effacée`, toute colonne hors `PIERRE_TOMBALE_GARDE` remise à
-  son défaut (une colonne ajoutée demain est vidée sans y penser), archivée, suspendue ;
+  son défaut (une colonne ajoutée demain est vidée sans y penser), archivée, suspendue. De
+  la suspension restent la date et le motif technique, pas le compte qui l'a posée
+  (`suspended_by`) ;
 - **preuve d'acceptation de nos CGU** (`legal_acceptance_events`) : la ligne reste sous
   le seul identifiant du compte, **sans IP ni navigateur** (prescription, 5 ans) ;
 - **écritures du budget d'unités** (`credit_balances`, `credit_movements`) : sous un

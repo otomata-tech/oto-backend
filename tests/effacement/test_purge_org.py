@@ -120,6 +120,9 @@ def base(dsn_role_applicatif, pg_module_dsn):
         for m, s in ((A, a), (B, b)):
             semer_cas_du_role(c, s, m)
         _sans_org(c, a["alice"])
+        # La suspension que pose la confirmation, au nom d'un compte d'ailleurs.
+        c.execute("UPDATE orgs SET suspended_at = NOW(), suspended_by = 'operateur-du-banc', "
+                  "suspended_reason = 'motif technique' WHERE id = %s", (a["org"],))
         avant_b = _marquees(pg_module_dsn, B)
         yield {"dsn": dsn_role_applicatif, "proprietaire": pg_module_dsn, A: a, B: b, "carol": carol, "avant_b": avant_b,
                "derive": derive}
@@ -321,6 +324,8 @@ def test_la_pierre_tombale_ne_garde_rien_de_personnel(base):
     assert r["name"] == dp.PIERRE_TOMBALE_NOM
     assert r["logo_url"] is None and r["created_by"] is None
     assert r["archived_at"] is not None and r["suspended_at"] is not None
+    # De la suspension posée par la confirmation : le motif, pas qui l'a posée.
+    assert r["suspended_by"] is None and r["suspended_reason"] == "motif technique"
     assert A not in json.dumps(r, default=str)
 
 

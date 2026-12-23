@@ -40,7 +40,7 @@ def test_sans_reglage_chaque_fonction_a_le_mode_de_l_instance(monkeypatch):
 def test_les_appels_au_modele_en_enforce_les_outils_en_report(monkeypatch):
     monkeypatch.setenv("OTO_CREDITS_MODE", "report")
     monkeypatch.setenv("OTO_CREDITS_MODE_FUNCTIONS", "anthropic.messages:*=enforce")
-    assert modes.mode_de("anthropic", "messages:claude-opus-5-5") == "enforce"
+    assert modes.mode_de("anthropic", "messages:claude-opus-5-6") == "enforce"
     assert modes.mode_de("anthropic", "messages:") == "enforce"
     assert modes.mode_de("fullenrich", "submit") == "report"
     assert modes.mode_de("anthropic", "batches:x") == "report", "un autre préfixe"

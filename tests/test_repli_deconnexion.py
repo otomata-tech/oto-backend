@@ -57,7 +57,7 @@ def bareme(live):
     from oto_mcp.db import credits as db_credits
     db_credits.poser_bareme(1, [
         {"connector": tours.MODELE_CONNECTOR,
-         "function": tours.fonction_du_modele("claude-sonnet-5-5"),
+         "function": tours.fonction_du_modele("claude-sonnet-5-6"),
          "unit": u, "budget": 1, "per_n": 10} for u in tours.UNITES_DU_MODELE])
     credits.oublier()
     yield 1
@@ -181,7 +181,7 @@ def _attend(job_id):
 def _servi(job, jid, payeur):
     """Servi sur le payeur attendu, et le repli stampé : rend le stamp."""
     assert job is not None and job["id"] == jid
-    assert job["payload"]["model"] == "claude-sonnet-5-5"
+    assert job["payload"]["model"] == "claude-sonnet-5-6"
     assert job["payload"]["model_family"] == _API
     if payeur == "cle_org":
         assert job["model_key"] == _CLE_ORG and "meter_usage" not in job
@@ -264,7 +264,7 @@ def test_eteint_le_garde_des_modeles_eteints_n_est_pas_ajoute(monkeypatch):
     oid = _org(n, f"{n}-dem")
     _abonne(f"{n}-dem", "paused_limit")
     jid = _travail(oid, f"{n}-dem")
-    assert modeles_eteints.poser(oid, "claude-sonnet-5-5", allume=False)
+    assert modeles_eteints.poser(oid, "claude-sonnet-5-6", allume=False)
     assert _candidat(oid) == [], "allumé : le garde mord"
 
     _eteindre(monkeypatch)
@@ -475,7 +475,7 @@ def test_repli_api_coupe_ou_sans_payeur_attend():
 
 
 @pytest.mark.parametrize("quand", ["plafond", "plafond_ou_deconnexion"])
-@pytest.mark.parametrize("eteint", ["sub:sonnet", "claude-sonnet-5-5"])
+@pytest.mark.parametrize("eteint", ["sub:sonnet", "claude-sonnet-5-6"])
 def test_un_modele_eteint_ne_se_replie_jamais(quand, eteint):
     """#1778 : un modèle éteint s'arrête, il ne se replie pas. Ni le modèle du travail
     (rerouté, il tournerait sur un modèle allumé), ni celui d'arrivée (replié, il serait
@@ -501,7 +501,7 @@ def test_des_travaux_au_modele_eteint_ne_cachent_pas_une_org_qui_peut_replier():
     from oto_mcp.db._conn import _connect
     n = _nom()
     muette = _org(f"{n}m", *[f"{n}m-{i}" for i in range(30)])
-    assert modeles_eteints.poser(muette, "claude-sonnet-5-5", allume=False)
+    assert modeles_eteints.poser(muette, "claude-sonnet-5-6", allume=False)
     for i in range(30):
         _abonne(f"{n}m-{i}", "needs_login")
         _travail(muette, f"{n}m-{i}")
@@ -545,7 +545,7 @@ def _candidat(oid, plateforme=False):
 def _prendre(jid, payeur):
     from oto_mcp import db
     from oto_mcp.capabilities import _abonnement
-    return db.claim_fallback_job(jid, "w-course", "claude-sonnet-5-5", _API,
+    return db.claim_fallback_job(jid, "w-course", "claude-sonnet-5-6", _API,
                                  _abonnement.DEFAUT_LIMITE_PCT, payeur=payeur)
 
 
@@ -589,7 +589,7 @@ def test_un_modele_eteint_entre_la_lecture_et_la_prise_gagne():
     jid = _travail(oid, f"{n}-dem")
     assert [c["id"] for c in _candidat(oid)] == [jid]
 
-    assert modeles_eteints.poser(oid, "claude-sonnet-5-5", allume=False)
+    assert modeles_eteints.poser(oid, "claude-sonnet-5-6", allume=False)
 
     assert _prendre(jid, "cle_org") is None
     _attend(jid)

@@ -73,6 +73,14 @@ DDL_COLONNE_EFFORT = f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS {COL
 COLONNE_DON_A_ALLUMER = "don_a_allumer_at"
 DDL_COLONNE_DON_A_ALLUMER = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS "
                              f"{COLONNE_DON_A_ALLUMER} TIMESTAMPTZ")
+# Ce que l'agent nommait AVANT qu'une révision réécrive son modèle, `{"model": …,
+# "forfait_prete_model": …}` : écrite par la révision qui réécrit les agents en place (PR à
+# part), relue par son seul retour arrière. Un modèle CHOISI l'efface (`update_trigger`) : le retour ne défait
+# jamais un choix. NULL = modèle jamais réécrit, ou choisi depuis. Posée par la révision
+# `20261230_2210_eteints_claude_56` ET par le démarrage, sous garde de catalogue — même DDL.
+COLONNE_MODELE_AVANT = "modele_avant"
+DDL_COLONNE_MODELE_AVANT = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS "
+                            f"{COLONNE_MODELE_AVANT} JSONB")
 # La date du dernier CHANGEMENT d'un agent — allumé, éteint, horaire, réglage, adresse,
 # propriétaire (docs/runner-et-automatisations.md §Dater un changement) : posée par la
 # révision `20261023_1033_trigger_updated_at` ET par le démarrage, sous garde de
@@ -785,6 +793,8 @@ def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
         sets.append(f"{COLONNE_DON_A_ALLUMER} = "
                     + ("NULL" if allumer else
                        f"CASE WHEN enabled THEN NULL ELSE {COLONNE_DON_A_ALLUMER} END"))
+    if "model" in champs:
+        sets.append(f"{COLONNE_MODELE_AVANT} = NULL")
     sets.append(_CHANGEMENT_PAR)
     vals.append(par)
     with _connect() as conn:

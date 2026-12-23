@@ -1132,7 +1132,8 @@ travail que ce que le modèle déclare :
 
 | Modèle | `effort` | `max_output_tokens` |
 |---|---|---|
-| `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-haiku-5-5` | — (celui du worker) | — (celui du worker) |
+| `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-haiku-5-5` | — (celui du worker) | — (celui du worker) |
+| `claude-sonnet-5-5`, `claude-opus-5-5` | — (celui du worker) | — (celui du worker) |
 | `claude-sonnet-5`, `claude-opus-5` | — (celui du worker) | — (celui du worker) |
 | `claude-haiku-4-5` | `none` | — |
 | `mistral-large-2512` | — | 8 192 |
@@ -1168,7 +1169,7 @@ pour ce modèle** (`efforts_admis`) :
 
 | Famille / modèle | Efforts qu'un agent peut déclarer |
 |---|---|
-| `anthropic` (Claude 5 / 5.5) | `low` `medium` `high` `xhigh` `max` |
+| `anthropic` (Claude 5 / 5.5 / 5.6) | `low` `medium` `high` `xhigh` `max` |
 | `claude-haiku-4-5` | aucun (il refuse tout effort) |
 | `openrouter` | `none` `minimal` `low` `medium` `high` `xhigh` `max` |
 | `mistral-medium-2604`, `mistral-small-2603` | `none` `high` |
@@ -1218,6 +1219,39 @@ payable, et `repli_api` envoie `sub:sonnet|opus|haiku` au modèle 5.5 du même t
   (`docs/credits-au-moment-de-l-appel.md`) : sans elles, un tour sur clé refacturée est
   `credits_unpriced` — refusé en `enforce`, servi sans réservation en `report`. Celles des
   ids d'avant restent : travaux en vol et reprises se règlent sous elles.
+
+### La génération Claude 5.6 passe devant (22/12/2026)
+
+`claude-sonnet-5-6` et `claude-opus-5-6` sont EN TÊTE du catalogue, puis `claude-haiku-5-5`,
+le Haiku courant, puis les ids d'avant (5.5 et 5), servis et routés jusqu'à ce que plus aucun
+agent ne les nomme. Sonnet 5.6 est le défaut proposé, et `sub:sonnet|opus` se replient sur la
+5.6. Tarifs identiques à la 5.5. Ce qui change pour un agent :
+
+- **un effort par défaut plus bas pour Sonnet, sur la ferme seulement** : sans effort
+  déclaré, la ferme n'en passe aucun au CLI, et Anthropic sert Sonnet 5.6 en `medium`, là où
+  Sonnet 5.5 était en `high`. Un agent qui en a besoin le déclare. Sur le worker maison, rien
+  ne baisse : il envoie toujours un effort, celui du travail ou le sien (oto-runner,
+  `agent_llm.DEFAULT_EFFORT`, `medium`, ou `OTO_RUNNER_EFFORT`) ;
+- **un modèle que le fournisseur refuse** : le run échoue, le motif rendu reste dans
+  `last_error`, les tentatives comptent dans `max_attempts`, et aucun autre modèle n'est pris
+  à sa place ;
+- ⚠️ **une réflexion rejouée après une édition de l'historique est un 400** : le worker porte
+  sa propre garde AVANT le tag (préalables, ci-dessous).
+
+**Trois préalables, tous AVANT LE TAG** (seul un tag déploie la prod) : dès lui, la 5.6 est le
+modèle par défaut et l'arrivée du repli d'un abonnement, donc un run peut tourner dessus sans
+qu'aucun agent en place ait changé.
+
+- ⚠️ **oto-runner #66 est déployée** : la garde du worker sur la réflexion rejouée ;
+- ⚠️ **les lignes de barème de Sonnet 5.6 et d'Opus 5.6 sont posées**, comme celles de la 5.5
+  (ci-dessus, `docs/credits-au-moment-de-l-appel.md`) : sans elles, un tour sur clé refacturée
+  est `credits_unpriced`. Celles des ids d'avant restent ;
+- ⚠️ **la révision `20261230_2210_eteints_claude_56` est jouée** : une org qui a éteint une 5.5
+  (`orgs.disabled_models`) a aussi la 5.6 éteinte. La 5.5 reste dans la liste. Elle pose aussi
+  `modele_avant` sur `runner_triggers` et `runner_fleets`, que le code neuf écrit.
+
+**Les agents en place ne changent pas de modèle ici** : ils gardent la 5 ou la 5.5, servies.
+Les faire passer à la 5.6 se décide à part, dans sa propre PR et sa propre révision.
 
 ⚠️ **Le backend se déploie avant le runner.** Un worker d'avant ce lot ignore
 `max_output_tokens` et applique sa variable d'hôte ; un worker d'après lève sur un
@@ -2881,7 +2915,7 @@ ces identifiants. D'où trois conséquences lisibles dans le code :
 - seul un **worker de plateforme** reçoit ce sandbox, et seul lui peut faire arrêter
   un travail faute de connexion — la file est ouverte aux membres, pas ce pouvoir.
 
-**Des ids PRÉFIXÉS.** La famille se DÉDUIT du modèle : `claude-sonnet-5-5` est la voie
+**Des ids PRÉFIXÉS.** La famille se DÉDUIT du modèle : `claude-sonnet-5-6` est la voie
 « clé de l'org », `sub:sonnet` est la voie « abonnement ». Le worker retire le préfixe.
 
 **La couture du partage : `_abonnement.peut_agir_pour`.** Au niveau de la PERSONNE : le

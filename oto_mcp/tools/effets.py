@@ -656,8 +656,10 @@ EFFETS: dict[str, Union[str, dict[str, str]]] = {
     # registers a webhook: data then leaves to its URL (decided: a send)
     "linear_webhook": {"lire": "list", "envoyer": "create update", "detruire": "delete"},
     "linkedin_unipile_account": {"lire": "status contracts inmail_balance limits", "ecrire": "select"},
-    # update can archive a thread; update_member can reject an applicant
-    "linkedin_unipile_act": {"envoyer": "send react_message publish_post comment_post react_post repost_post invite accept_invitation invite_to_follow_page endorse", "detruire": "update update_member decline_invitation cancel_invitation"},
+    # update can archive a thread; update_member moves a member in a pipeline. Recruiter: an
+    # InMail and a published posting reach people, the company email check mails a code;
+    # disabling a posting and revoking sessions end something
+    "linkedin_unipile_act": {"ecrire": "create_project update_project create_job update_job set_company_email_code", "envoyer": "send react_message publish_post comment_post react_post repost_post invite accept_invitation invite_to_follow_page endorse send_inmail publish_job request_company_email_check", "detruire": "update update_member decline_invitation cancel_invitation disable_job revoke_recruiter_session revoke_other_recruiter_sessions"},
     "linkedin_unipile_facets": "lire",
     "linkedin_unipile_job": {"lire": "postings posting applicants applicant projects"},
     "linkedin_unipile_search": "lire",

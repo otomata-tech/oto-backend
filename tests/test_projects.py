@@ -1072,7 +1072,7 @@ def _patch_publish(monkeypatch, rec, unresolvable):
                         lambda row, tools, expose_datastore=False: list(unresolvable))
 
 
-def test_publish_mcp_secret_generates_unguessable_slug(seams, monkeypatch):
+def test_publish_mcp_secret_generates_unguessable_slug(seams, monkeypatch, sans_mode_en_pause):
     from oto_mcp.db.projects import _MCP_SLUG_RE
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])
@@ -1087,7 +1087,7 @@ def test_publish_mcp_secret_generates_unguessable_slug(seams, monkeypatch):
     assert out["mcp_access"] == "off"  # ROW mocké n'a pas de mcp_access → _view défaut ; pas d'erreur
 
 
-def test_publish_mcp_secret_prefixes_from_typed_slug(seams, monkeypatch):
+def test_publish_mcp_secret_prefixes_from_typed_slug(seams, monkeypatch, sans_mode_en_pause):
     from oto_mcp.db.projects import _MCP_SLUG_RE
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])
@@ -1117,7 +1117,7 @@ def test_publish_mcp_org_requires_slug(seams, monkeypatch):
     assert ei.value.code == "missing_slug"
 
 
-def test_publish_mcp_secret_allows_empty_tools(seams, monkeypatch):
+def test_publish_mcp_secret_allows_empty_tools(seams, monkeypatch, sans_mode_en_pause):
     """Un lien `secret` (UI navigable lecture seule) peut tout exposer → liste d'outils
     vide autorisée (le bouton « Partager par lien public » ne demande pas d'outils)."""
     rec = {}
@@ -1139,7 +1139,7 @@ def test_publish_mcp_public_requires_tools(seams, monkeypatch):
         assert ei.value.code == "missing_tools"
 
 
-def test_publish_mcp_expose_datastore_secret_persists(seams, monkeypatch):
+def test_publish_mcp_expose_datastore_secret_persists(seams, monkeypatch, sans_mode_en_pause):
     """Opt-in datastore en `secret` : persisté (expose_datastore=True dans la pose)."""
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])
@@ -1149,7 +1149,7 @@ def test_publish_mcp_expose_datastore_secret_persists(seams, monkeypatch):
     assert access == "secret" and expose_datastore is True
 
 
-def test_publish_mcp_secret_can_close_datastore(seams, monkeypatch):
+def test_publish_mcp_secret_can_close_datastore(seams, monkeypatch, sans_mode_en_pause):
     """Le défaut lecture ON est explicitement refermable (mcp_expose_datastore=False)."""
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])
@@ -1159,7 +1159,7 @@ def test_publish_mcp_secret_can_close_datastore(seams, monkeypatch):
     assert expose_datastore is False and expose_write is False
 
 
-def test_publish_mcp_datastore_write_optin(seams, monkeypatch):
+def test_publish_mcp_datastore_write_optin(seams, monkeypatch, sans_mode_en_pause):
     """Écriture = opt-in ADDITIONNEL (#193) : posée seulement si demandée, avec lecture ON."""
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])

@@ -733,23 +733,24 @@ def publish_project_mcp(sub: str, row: dict, *, access_mode: str,
     `oto_project` et par le « Partager » unifié (`oto_resource` audience public/secret,
     ADR 0048 B3). Le caller a déjà gaté `can_govern` ; s'y ajoute ICI, pour tous les
     chemins et tous les modes d'accès, l'appartenance au propriétaire (#1176,
-    `_publication.exiger_appartenance`) : un gérant extérieur ne publie pas. Lève
+    `_publication.exiger_appartenance`) : un gérant extérieur ne publie pas ; et un mode
+    en pause ne se publie par aucun chemin (`_publication.refuser_mode_en_pause`). Lève
     `AuthzDenied` sur entrée invalide (tools vide en public/org, slug manquant, slug pris)."""
     project_id = int(row["id"])
+    _publication.refuser_mode_en_pause(access_mode)
     _publication.exiger_appartenance(sub, project_id)
     tools = [t for t in (mcp_tools or []) if t and t.strip()]
     # Un endpoint `anonymous`/`org` EST un preset d'outils figé → liste requise. Un lien
     # `secret` (UI navigable lecture seule) peut tout exposer → liste vide autorisée (le
     # front applique déjà la même règle avant l'appel).
     _require(bool(tools) or access_mode == "secret", "missing_tools",
-             "`mcp_tools` (liste non vide) requis pour un endpoint public ou org — "
-             "seul un lien « secret » peut tout exposer en lecture seule.", 400)
+             "`mcp_tools` (liste non vide) requis pour un endpoint public ou org.", 400)
     # Datastore exposé (LECTURE) : DÉFAUT au partage `secret` (#193), refermable ;
     # réservé à `secret`. L'ÉCRITURE est un opt-in additionnel séparé.
     expose_ds = ((access_mode == "secret") if expose_datastore is None
                  else bool(expose_datastore))
     _require(not (expose_ds and access_mode != "secret"), "datastore_secret_only",
-             "mcp_expose_datastore est réservé à l'accès `secret` (un endpoint "
+             "mcp_expose_datastore ne s'applique pas à ce mode (un endpoint "
              "`anonymous` est public, un endpoint `org` résout déjà data_* via le "
              "membre authentifié).", 400)
     expose_ds_write = bool(expose_datastore_write) and expose_ds
@@ -758,7 +759,7 @@ def publish_project_mcp(sub: str, row: dict, *, access_mode: str,
     # le livrable qu'on partage, les pages sont de la doc interne.
     expose_docs_eff = bool(expose_docs) and access_mode == "secret"
     _require(not (expose_docs and access_mode != "secret"), "docs_secret_only",
-             "mcp_expose_docs est réservé à l'accès `secret` (un endpoint "
+             "mcp_expose_docs ne s'applique pas à ce mode (un endpoint "
              "`anonymous` est public ; un endpoint `org` résout oto_doc via le "
              "membre authentifié).", 400)
     # Slug effectif : `secret` → non devinable (réutilise l'existant pour ne pas casser
@@ -1552,10 +1553,12 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
         # ⚠️ Le défaut était `anonymous` : publier sans rien préciser ouvrait le projet
         # au web ET le listait dans l'annuaire public. Un mode d'accès se choisit.
         _require(inp.mcp_access, "missing_mcp_access",
-                 "`mcp_access` requis : 'org' (les membres de l'org, avec leur compte), "
-                 "'secret' (URL non devinable, sans login, sans expiration) ou "
+                 "`mcp_access` requis : 'org' (les membres de l'org, avec leur compte) ou "
                  "'anonymous' (le web entier, et listé dans l'annuaire public). Il n'y "
                  "a pas de défaut raisonnable ici — le plus ouvert l'était.")
+        # Avant le refus fait à un agent, qui renvoie au dashboard : là non plus, un mode
+        # en pause ne se publie pas.
+        _publication.refuser_mode_en_pause(inp.mcp_access)
         if inp.mcp_access in ("anonymous", "secret"):
             quoi = "this project"
             if inp.mcp_expose_datastore is not False:
@@ -2020,20 +2023,19 @@ CAPABILITIES += [
             "since a run you cannot find is usually one you opened elsewhere. "
             "lint (optional stale_days, default 90) = health of this project's pages: "
             "stale (untouched since), empty (trivial body), duplicate_titles (likely merges). "
-            "publish_mcp (mcp_slug + mcp_access anonymous|secret|org + mcp_tools = the fixed "
+            "publish_mcp (mcp_slug + mcp_access anonymous|org + mcp_tools = the fixed "
             "tool allowlist) publishes the project as a dedicated MCP endpoint "
             "`<mcp_slug>.mcp.oto.cx/mcp`, the toolset served under the OWNER ORG's credentials — "
-            "`anonymous` = no login + LISTED in the public directory; `secret` = no login but "
-            "UNLISTED, the slug is server-generated & unguessable (a secret URL; mcp_slug is an "
-            "optional readable prefix); `org` = Logto JWT + pins the org. For anonymous/secret, "
+            "`anonymous` = no login + LISTED in the public directory; `org` = Logto JWT + "
+            "pins the org. `secret` (unlisted link, no login) is paused for now: refused "
+            "403 `secret_link_paused`, nothing published — share with named people "
+            "(oto_resource op=share audience=person) or publish in `org`. For anonymous, "
             "tools that aren't credential-less or resolvable for the org are published anyway but "
             "FAIL cleanly at call time — they come back in `mcp_unresolvable_tools` (configure an "
-            "org key or drop them). mcp_expose_datastore (SECRET only) opts the `data_*` tools "
-            "in: they then act under the OWNER ORG's authority (read/write the org's namespaces) "
-            "without a login — off by default (the datastore stays private); refused on "
-            "anonymous/org. Publishing takes governing the project AND being a member of "
-            "the org that owns it (the parent org of an owning team; the owner themself "
-            "for a personal project) — a manager from outside is refused 403 "
+            "org key or drop them). mcp_expose_datastore and mcp_expose_docs are refused on "
+            "anonymous/org (the datastore and the pages stay private). Publishing takes "
+            "governing the project AND being a member of the org that owns it (the parent org "
+            "of an owning team; the owner themself for a personal project) — a manager from outside is refused 403 "
             "`publish_requires_membership`. unpublish_mcp removes it, open to whoever "
             "governs. get returns "
             "mcp_slug/mcp_access/mcp_tools/mcp_expose_datastore/mcp_url."
@@ -2043,6 +2045,7 @@ CAPABILITIES += [
                               "procédure liée, sans `confirm=true` — rien n'a été "
                               "archivé ; `details.unreachable` dit ce qui l'aurait été"),
                 _publication.REFUS_HORS_ORG,
+                _publication.REFUS_MODE_EN_PAUSE,
                 DeclaredError(400, "name_too_long",
                               f"op=create, update ou copy avec un `name` de plus de "
                               f"{NAME_MAX} caractères une fois rogné — rien n'a été "

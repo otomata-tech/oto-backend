@@ -748,9 +748,10 @@ def _publish_audience(ctx: ResolvedCtx, inp: ResourceInput, rid: str,
     l'appartenance au propriétaire (#1176) l'est par `publish_project_mcp`."""
     if inp.resource_type != "project":
         raise AuthzDenied(400, "publication_unsupported",
-                          "Le partage public/secret n'existe que pour les projets.")
-    # #1176 — refusé ici, sur le chemin de cette capacité, avant toute lecture ;
-    # `publish_project_mcp` le re-garde pour tout appelant.
+                          "La publication n'existe que pour les projets.")
+    # Mode en pause, puis #1176 — refusés ici, sur le chemin de cette capacité, avant toute
+    # lecture ; `publish_project_mcp` les re-garde pour tout appelant.
+    _publication.refuser_mode_en_pause(access_mode)
     _publication.exiger_appartenance(ctx.sub, int(rid))
     row = db.get_project_by_id(int(rid))
     if not row:
@@ -1051,10 +1052,16 @@ APP_DESCRIPTION = (
 
 # #480 — le texte servi aux deux surfaces (héritée et stricte), écrit une fois.
 PUBLICATION_DESCRIPTION = (
-    "PUBLISHING (`public`/`secret`) also takes being a member of the org that owns the "
+    "PUBLISHING (`public`) also takes being a member of the org that owns the "
     "project (the parent org of an owning team; the owner themself for a personal "
     "project): a manager from outside is refused 403 `publish_requires_membership` — "
     "`private` (unpublish) stays open to whoever governs.")
+
+PAUSE_DESCRIPTION = (
+    "`secret` (unlisted link) is paused for now: refused 403 `secret_link_paused`, nothing "
+    "published — share with named people (`person`) or publish in `org` mode (oto_project "
+    "op=publish_mcp);")
+
 
 CREDENTIALS_DESCRIPTION = (
     "KEYS (`credentials`, project share only, same for person/team/org): a recipient "
@@ -1117,11 +1124,11 @@ CAPABILITIES += [
             "op=share/unshare — ONE unified « Share », two axes (ADR 0048): "
             "AUDIENCE (`audience`) = where it goes: `person` (`email`) / `team` (`group_id`, a "
             "group of an org you belong to) / `org` (`org_id`, a whole org, client delivery) → a "
-            "grant; `public`/`secret` → PUBLISH the project (public = listed, secret = "
-            "unguessable link) with `mcp_tools` (defaults to the already-published set); "
+            "grant; `public` → PUBLISH the project (listed, no login) with `mcp_tools` "
+            "(defaults to the already-published set); " + PAUSE_DESCRIPTION + " "
             "`private` → unpublish. ROLE (`role`) = what they can do: `viewer` (read), `editor` "
             "(write), `manager` (GOVERNANCE — re-share / delete / publish, grantable, but NOT "
-            "ownership transfer); public/secret force viewer. " + PUBLICATION_DESCRIPTION
+            "ownership transfer); public forces viewer. " + PUBLICATION_DESCRIPTION
             + " Legacy `permission` read|write is "
             "still accepted (mapped to viewer/editor). " + CREDENTIALS_DESCRIPTION
             + " " + EXPIRY_DESCRIPTION

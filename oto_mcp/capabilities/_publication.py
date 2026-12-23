@@ -26,6 +26,7 @@ faces et non sur la fonction qui le pose.
 from __future__ import annotations
 
 from .. import ownership
+from ..db import projects as db_projects
 from ._types import AuthzDenied, DeclaredError, ResolvedCtx
 
 #: Le refus de `exiger_appartenance` — déclaré tel quel par chaque capacité qui publie.
@@ -34,6 +35,25 @@ REFUS_HORS_ORG = DeclaredError(
     "publier (endpoint MCP sans login, page ou fichier public) exige d'être membre de "
     "l'org propriétaire du projet — de l'org parente pour un projet d'équipe, le "
     "propriétaire lui-même pour un projet personnel ; un gérant extérieur ne publie pas")
+
+#: Le refus de `refuser_mode_en_pause`, déclaré de même.
+REFUS_MODE_EN_PAUSE = DeclaredError(
+    403, "secret_link_paused",
+    "publier un projet par lien secret (`mcp_access=secret`, audience `secret`) : ce "
+    "partage est arrêté pour l'instant — rien n'est publié ; partager à des personnes "
+    "nommées, ou publier en mode `org`")
+
+
+def refuser_mode_en_pause(access_mode: str) -> None:
+    """Refuse de publier dans un mode en pause (`db.projects.MCP_ACCESS_EN_PAUSE`), pour
+    tout appelant et sans se rabattre sur un autre mode. Dépublier n'est pas concerné."""
+    if access_mode in db_projects.MCP_ACCESS_EN_PAUSE:
+        raise AuthzDenied(
+            403, "secret_link_paused",
+            "Le partage par lien secret est arrêté pour l'instant : rien n'a été publié. "
+            "Partage le projet à des personnes nommées, qui se connectent avec leur "
+            "compte (`oto_resource op=share audience=person`), ou publie-le en mode "
+            "`org`, pour les membres de l'org.")
 
 
 def refuser_si_agent(ctx: ResolvedCtx, quoi: str, ou_le_faire: str) -> None:

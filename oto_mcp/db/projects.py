@@ -70,6 +70,10 @@ _MCP_SLUG_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{1,}[a-z0-9])$")  # >=3 chars, pa
 # anonymous = sans login + LISTÉ (annuaire public) ; secret = sans login mais NON listé,
 # slug non devinable (URL secrète, généré serveur) ; org = JWT Logto + org épinglée.
 _MCP_ACCESS = ("off", "anonymous", "secret", "org")
+# Les modes en pause : ni publiables (`capabilities/_publication.refuser_mode_en_pause`),
+# ni servis (`get_project_by_mcp_slug`). La valeur reste valide en base ; vider ce tuple
+# rouvre le mode.
+MCP_ACCESS_EN_PAUSE = ("secret",)
 
 
 def create_project(owner_type: str, owner_id: str, name: str,
@@ -288,16 +292,17 @@ def reparent_project(project_id: int, new_owner_type: str, new_owner_id: str,
 
 def get_project_by_mcp_slug(slug: str) -> Optional[dict]:
     """Projet publié sur le sous-domaine `<slug>.mcp.oto.cx`, ou None. Ignore les
-    projets non publiés (`mcp_access='off'`) et archivés (deny-by-default en amont
-    du serveur MCP anonyme → jamais de fuite sur un slug retiré)."""
+    projets non publiés (`mcp_access='off'`), ceux d'un mode en pause et les archivés
+    (deny-by-default en amont du serveur MCP anonyme → jamais de fuite sur un slug
+    retiré)."""
     slug = (slug or "").strip().lower()
     if not slug:
         return None
     with _connect() as conn:
         row = conn.execute(
             f"SELECT {_PROJECT_COLS} FROM projects "
-            "WHERE mcp_slug = %s AND mcp_access <> 'off' AND archived_at IS NULL",
-            (slug,),
+            "WHERE mcp_slug = %s AND mcp_access <> ALL(%s) AND archived_at IS NULL",
+            (slug, ["off", *MCP_ACCESS_EN_PAUSE]),
         ).fetchone()
         return dict(row) if row else None
 

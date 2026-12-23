@@ -15,7 +15,8 @@ postures :
   dans l'annuaire public (`db.list_published_mcp_projects`).
 - **secret** — identique à `anonymous` côté serving (même instance, même résolution), mais
   **non listé** dans l'annuaire et **slug non devinable** (généré serveur) : une URL secrète.
-  Les deux propriétés vivent côté publication → transparent pour ce dispatch.
+  Les deux propriétés vivent côté publication → transparent pour ce dispatch. **En pause**
+  (`db.projects.MCP_ACCESS_EN_PAUSE`) : ni publiable ni résolu, comme un slug inconnu.
 - **org** — JWT Logto + **épingle l'org** (comme `subdomain_org`, garde d'appartenance en
   aval par `access.current_org`). Servi par l'instance authentifiée canonique.
 

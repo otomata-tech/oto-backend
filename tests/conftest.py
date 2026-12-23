@@ -900,6 +900,14 @@ def projets_sans_partages(monkeypatch):
 
 
 @pytest.fixture
+def sans_mode_en_pause(monkeypatch):
+    """Aucun mode de publication en pause : pour les bancs de la mécanique d'un mode qui
+    l'est (`db.projects.MCP_ACCESS_EN_PAUSE`), dont le code reste."""
+    from oto_mcp.db import projects as db_projects
+    monkeypatch.setattr(db_projects, "MCP_ACCESS_EN_PAUSE", ())
+
+
+@pytest.fixture
 def agents_sans_partages(monkeypatch):
     """Pour un banc qui double la base des agents et ne parle pas de leur partage :
     chaque agent servi dit qui le voit (`db.visibilites_d_agents`) — une lecture qu'un

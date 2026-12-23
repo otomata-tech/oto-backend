@@ -9,7 +9,7 @@ Ce qui est prouvé ici, sur une VRAIE base et par le chemin servi (règle d'autz
 handler), pour CHAQUE chemin de publication :
 
 1. un gérant non membre est refusé (403 `publish_requires_membership`) — `oto_resource`
-   audience secret/public (surfaces héritée et stricte), `oto_project op=publish_mcp`
+   audience public (surfaces héritée et stricte), `oto_project op=publish_mcp`
    (tous modes), `oto_doc op=set_public`, fichier public — et rien n'est publié ;
 2. un gérant membre de l'org propriétaire publie ;
 3. la dépublication (`audience=private`, `unpublish_mcp`, page ou fichier refermés)
@@ -131,18 +131,17 @@ def depublie(monde):
 
 # ── 1. Le gérant extérieur ne publie par AUCUN chemin ─────────────────────────
 
-@pytest.mark.parametrize("audience", ["secret", "public"])
 @pytest.mark.parametrize("surface", [R, R2], ids=["heritee", "v2"])
-def test_gerant_exterieur_refuse_par_oto_resource(depublie, audience, surface):
+def test_gerant_exterieur_refuse_par_oto_resource(depublie, surface):
     m = depublie
     r = _ressource(EXTERNE, surface, op="share", resource_type="project",
-                   resource_id=str(m["org"]), audience=audience, mcp_slug="exterieur-1176",
+                   resource_id=str(m["org"]), audience="public", mcp_slug="exterieur-1176",
                    mcp_tools=OUTILS)
     assert r == ("refus", 403, CODE)
     assert _acces(m["org"]) == "off"
 
 
-@pytest.mark.parametrize("mode", ["secret", "anonymous", "org"])
+@pytest.mark.parametrize("mode", ["anonymous", "org"])
 def test_gerant_exterieur_refuse_par_publish_mcp(depublie, mode):
     m = depublie
     r = _projet(EXTERNE, m, op="publish_mcp", project_id=m["org"], mcp_access=mode,
@@ -183,16 +182,17 @@ def test_gerant_exterieur_ne_rend_pas_un_fichier_public(depublie, monkeypatch):
 def test_gerant_membre_publie_et_l_exterieur_depublie(depublie):
     m = depublie
     r = _ressource(MEMBRE, op="share", resource_type="project", resource_id=str(m["org"]),
-                   audience="secret", mcp_tools=OUTILS)
+                   audience="public", mcp_slug="membre-1176",
+                   mcp_tools=OUTILS)
     assert r[0] == "ok", r
-    assert _acces(m["org"]) == "secret"
+    assert _acces(m["org"]) == "anonymous"
     r = _ressource(EXTERNE, op="share", resource_type="project", resource_id=str(m["org"]),
                    audience="private")
     assert r[0] == "ok", r
     assert _acces(m["org"]) == "off"
     # Même chose par oto_project.
-    r = _projet(MEMBRE, m, op="publish_mcp", project_id=m["org"], mcp_access="secret",
-                mcp_tools=OUTILS)
+    r = _projet(MEMBRE, m, op="publish_mcp", project_id=m["org"], mcp_access="anonymous",
+                mcp_slug="membre-1176", mcp_tools=OUTILS)
     assert r[0] == "ok", r
     r = _projet(EXTERNE, m, op="unpublish_mcp", project_id=m["org"])
     assert r[0] == "ok", r
@@ -223,7 +223,8 @@ def test_gerant_exterieur_modifie_et_partage_a_une_personne(depublie):
 def test_projet_d_equipe_l_org_parente_suffit(depublie):
     m = depublie
     r = _ressource(EXTERNE, op="share", resource_type="project",
-                   resource_id=str(m["equipe"]), audience="secret", mcp_tools=OUTILS)
+                   resource_id=str(m["equipe"]), audience="public", mcp_slug="membre-1176",
+                   mcp_tools=OUTILS)
     assert r == ("refus", 403, CODE)
     # Membre de l'org, hors de l'équipe : la publication ne se restreint pas à l'équipe.
     assert ownership.can_publish(COLLEGUE, "project", str(m["equipe"]))
@@ -233,22 +234,25 @@ def test_projet_d_equipe_l_org_parente_suffit(depublie):
 def test_projet_perso_le_proprietaire_seul(depublie):
     m = depublie
     r = _ressource(MEMBRE, op="share", resource_type="project", resource_id=str(m["perso"]),
-                   audience="secret", mcp_tools=OUTILS)
+                   audience="public", mcp_slug="membre-1176",
+                   mcp_tools=OUTILS)
     assert r == ("refus", 403, CODE)      # membre de l'org de rangement, pas propriétaire
     assert _acces(m["perso"]) == "off"
     r = _ressource(AUTEUR, op="share", resource_type="project", resource_id=str(m["perso"]),
-                   audience="secret", mcp_tools=OUTILS)
+                   audience="public", mcp_slug="membre-1176",
+                   mcp_tools=OUTILS)
     assert r[0] == "ok", r
-    assert _acces(m["perso"]) == "secret"
+    assert _acces(m["perso"]) == "anonymous"
 
 
 def test_escalade_plateforme_publie(depublie):
     m = depublie
     assert not _membre_direct(SUPER, m["x"])     # aucune ligne d'appartenance
     r = _ressource(SUPER, op="share", resource_type="project", resource_id=str(m["org"]),
-                   audience="secret", mcp_tools=OUTILS)
+                   audience="public", mcp_slug="membre-1176",
+                   mcp_tools=OUTILS)
     assert r[0] == "ok", r
-    assert _acces(m["org"]) == "secret"
+    assert _acces(m["org"]) == "anonymous"
 
 
 def _membre_direct(sub, org_id) -> bool:

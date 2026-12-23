@@ -488,6 +488,16 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > mes modèles perso rangés dans cette org, et la bibliothèque plateforme — plus l'union de
 > toutes mes orgs.
 
+> ⚠️ **Le mode `secret` est en pause** (`db.projects.MCP_ACCESS_EN_PAUSE`). Publier dans ce
+> mode est refusé par toutes les voies (`oto_project op=publish_mcp`, `oto_resource` et
+> `oto_resource_v2` audience `secret`, faces MCP et REST) : 403 `secret_link_paused`, rien
+> n'est écrit et aucun autre mode n'est pris à la place. Un projet encore dans ce mode n'est
+> plus servi : `get_project_by_mcp_slug` ne le rend pas, l'adresse répond comme un nom
+> inconnu (certificat compris) et une session déjà ouverte reçoit `404 Session not found`.
+> Dépublier reste possible ; désarchiver ne le ressert pas. À la place : partager à des
+> personnes nommées, ou publier en `org`. Les colonnes, le slug et l'interface navigable
+> décrits ci-dessous restent dans le code.
+
 > **Partage NAVIGABLE d'un projet — `<slug>.share.oto.cx` (ADR 0032).** Un projet publié en
 > `secret` est servi sur son sous-domaine `<slug>.share.oto.cx` comme un petit site rendu
 > **server-side** (lisible humain ET agent WebFetch), en **lecture seule** : la racine = index
@@ -583,7 +593,7 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 >   allowlist **figée = `mcp_tools`** (fail-closed, aucun autre tool visible), credential résolu via
 >   l'**org propriétaire** du projet (`access.current_org(None)`→org du projet, `_resolve_credential_anon` :
 >   org_secret > grant > clé plateforme, **sans quota**), rate-limité (token-bucket in-memory par IP+projet).
-> - **`secret`** : **identique à `anonymous` côté serving** (même face anonyme du registre MCP — le même serveur monté sans auth, oto-backend#534 —, même
+> - **`secret`** (**en pause**, ni publiable ni servi — voir plus haut) : **identique à `anonymous` côté serving** (même face anonyme du registre MCP — le même serveur monté sans auth, oto-backend#534 —, même
 >   résolution de credential, même allowlist), mais **non listé** dans l'annuaire (`list_published_mcp_projects`
 >   ne rend que `= 'anonymous'`) et **slug non devinable généré serveur** (`_gen_secret_slug` : préfixe
 >   optionnel issu du slug saisi + suffixe `secrets.token_hex(6)`) → une **URL secrète**. Re-publier réutilise
@@ -1050,7 +1060,7 @@ jour où la route bouge — c'est ce que faisait le contournement qui a produit 
 vers l'extérieur ; `url`, c'est où on le lit chez soi. S'y greffent : **livraison client cascade**
 (#52), **endpoint MCP + partage navigable par projet** — un projet publié est servi sur
 son sous-domaine dédié, modes **anonymous** (`<slug>.mcp.oto.cx`, sans login + listé) /
-**secret** (`<slug>.share.oto.cx`, URL non devinable = **UI navigable** lecture seule des
+**secret** (**en pause**, ni publiable ni servi ; `<slug>.share.oto.cx`, URL non devinable = **UI navigable** lecture seule des
 procédures/tableaux/docs, rendu server-side `share_ui`, + MCP au path `/mcp`) / **org**
 (authentifié) ; sonde credential-less **non bloquante** → `mcp_unresolvable_tools` en
 warning ; annuaire oto.ninja/apps. (Le partage public **chiffré** `/p/p` a été retiré,

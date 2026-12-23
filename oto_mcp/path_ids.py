@@ -13,8 +13,10 @@ from .mcp_errors import McpError
 
 #: An identifier whose format its provider does not state: 16 to 64 letters and digits.
 OPAQUE = re.compile(r"[A-Za-z0-9]{16,64}")
-#: The same, or a whole UUID.
-OPAQUE_OR_UUID = re.compile(rf"{OPAQUE.pattern}|[0-9A-Fa-f]{{8}}(?:-[0-9A-Fa-f]{{4}}){{3}}-[0-9A-Fa-f]{{12}}")
+#: A whole UUID.
+UUID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+#: Either.
+OPAQUE_OR_UUID = re.compile(rf"{OPAQUE.pattern}|{UUID.pattern}")
 
 
 def segment(name: str, value: str, *, source: str, form: re.Pattern = OPAQUE) -> str:

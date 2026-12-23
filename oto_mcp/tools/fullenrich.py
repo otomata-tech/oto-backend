@@ -38,7 +38,7 @@ from ..mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 from oto.tools.common.errors import UpstreamHTTPError
 
-from .. import access, session_org
+from .. import access, path_ids, session_org
 from ..access import credits as budget
 from ..access import credits_releve
 from ..connectors import verify as connector_verify
@@ -255,6 +255,8 @@ def register(mcp: FastMCP) -> None:
             submitted_at: the `submitted_at` returned by the same call.
         """
         from oto.tools.fullenrich.client import FullenrichClient
+        path_ids.segment("enrichment_id", enrichment_id, form=path_ids.UUID,
+                         source="the `enrichment_id` fullenrich_enrich_linkedin returned")
         # The platform quota is debited at SUBMISSION: the read consumes nothing
         # and does not check it — otherwise an already-paid job became unreadable the very day
         # the quota ran out (#943).

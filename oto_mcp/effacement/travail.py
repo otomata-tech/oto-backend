@@ -22,8 +22,8 @@ est faite — un passage coupé reprend à la première étape non notée :
 5. `base`     — la purge de la base (`purge.purger`), puis le recomptage : un résidu
    relance une passe, un résidu après deux passes est un échec nommé ;
 6. `archives` — les archives froides du journal, réécrites sans l'org ;
-7. `done`     — le reçu final, ce qui était personnel retiré de la demande, et un mail
-   au titulaire.
+7. `done`     — un mail au titulaire, puis le reçu final et le retrait, dans la demande,
+   du nom, des comptes, de l'adresse et du motif (`demandes.terminer`).
 """
 from __future__ import annotations
 
@@ -66,6 +66,7 @@ def passer(*, dry_run: bool = False) -> dict:
             etat = demandes.echec(d["id"], f"{type(e).__name__}: {e}")
             _log.error("effacement %s (org %s) : échec, état %s", d["id"], d["org_id"], etat,
                        exc_info=True)
+            _alerter(d, e)
             out["echecs"] += 1
             continue
         out["terminees" if fini else "en_attente"] += 1
@@ -149,6 +150,16 @@ def avancer(d: dict) -> bool:
     _log.warning("effacement %s : org %s effacée (%s ligne(s))", d["id"], inst.org_id,
                  recu["base"]["total"])
     return True
+
+
+def _alerter(d: dict, e: Exception) -> None:
+    """Le courriel d'équipe d'un passage en échec, dès le premier (`alertes_equipe`)."""
+    from .. import alertes_equipe, email_templates
+    alertes_equipe.prevenir(
+        "maintenance effacements",
+        lambda adresse: email_templates.send_effacement_echec_email(
+            adresse, demande=d["id"], org_id=d["org_id"], essai=d["attempts"] + 1,
+            essais_max=demandes.ESSAIS_MAX, erreur=type(e).__name__))
 
 
 def _prevenir(d: dict, marque: str | None) -> None:

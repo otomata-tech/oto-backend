@@ -229,8 +229,9 @@ def _anomalies_table(t: str, entree: Table, schema: Schema,
     presentes = set(schema.colonnes[t])
     destinataire = entree.destinataire.colonnes() if entree.destinataire else ()
     naissance = entree.naissance[:1] if entree.naissance else ()
+    purge_seule = entree.purge_seule.colonnes() if entree.purge_seule else ()
     for c in (*entree.regle.colonnes(), *entree.secrets, *entree.hors_base, *destinataire,
-              *entree.comptes, *naissance):
+              *entree.comptes, *naissance, *purge_seule):
         if c not in presentes:
             out.append(f"`{t}` : la colonne `{c}` nommée par le classement n'existe pas")
     liens = vias(entree.regle)

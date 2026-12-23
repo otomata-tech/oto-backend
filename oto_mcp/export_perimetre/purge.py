@@ -50,7 +50,8 @@ from functools import lru_cache
 from typing import Callable, Iterator
 from urllib.parse import quote
 
-from .classement import CLASSEMENT, INSTANCE, NOURRIES_PAR_DECLENCHEUR, Table
+from .classement import (CLASSEMENT, INSTANCE, NOURRIES_PAR_DECLENCHEUR, Table,
+                         regle_de_purge)
 from .decouverte import Schema, lire_schema, verifier_classement
 from .objets import COLONNES_D_URL, COLONNES_DE_CLES, cle_du_chemin
 from .perimetre import ComptesHorsTenant, Perimetre, prefixes_tiers, resoudre
@@ -72,13 +73,13 @@ CONSERVEES: dict[str, str] = {
                           "purgée à sa durée de conservation, jamais par ce geste",
     "lectures_sensibles_conservation": "la durée de conservation de ce journal : sans elle, "
                                        "ses lignes seraient purgées à la durée par défaut",
-    "org_erasures": "la preuve d'un effacement d'org terminé (RGPD art. 5 §2) : des comptes "
-                    "et des dates",
+    "org_erasures": "la preuve d'un effacement d'org terminé (RGPD art. 5 §2) : l'id de "
+                    "l'org, des nombres et des dates",
 }
 
 # Une table conservée EN PARTIE : seules les lignes sous cette condition restent. Une
-# demande d'effacement terminée ne porte plus rien de personnel (`demandes.terminer`) ;
-# une demande non terminée porte encore une adresse, un nom et des comptes : elle part.
+# demande d'effacement terminée est une preuve, sans nom ni compte ni motif
+# (`demandes.SANS_PERSONNE`) ; toute autre demande n'en est pas une : elle part.
 CONSERVEES_SI: dict[str, str] = {"org_erasures": "state = 'done'"}
 
 # Les tables `instance` qui portent pourtant des lignes d'une org : les totaux du journal,
@@ -210,7 +211,7 @@ def verifier_fige(conn, fige: Perimetre) -> bool:
 def _regle(table: str, entree: Table) -> Regle | None:
     if table in DERIVES_DU_JOURNAL:
         return DERIVES_DU_JOURNAL[table]
-    return None if entree.classe == INSTANCE else entree.regle
+    return None if entree.classe == INSTANCE else regle_de_purge(entree)
 
 
 def compilateur(classement: dict[str, Table]) -> Callable[[str], str]:
@@ -226,7 +227,7 @@ def compilateur(classement: dict[str, Table]) -> Callable[[str], str]:
         if regle is None:
             return "FALSE"
         p = regle.predicat(pred)
-        if regle is entree.regle and entree.destinataire is not None:
+        if table not in DERIVES_DU_JOURNAL and entree.destinataire is not None:
             p = f"(({p}) OR ({entree.destinataire.predicat(pred)}))"
         if table in CONSERVEES_SI:
             p = f"(({p}) AND NOT ({CONSERVEES_SI[table]}))"

@@ -9,13 +9,15 @@ rôle applicatif (`dsn_role_applicatif`), comme le service et le travail de fond
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 psycopg = pytest.importorskip("psycopg")
 from psycopg.rows import dict_row  # noqa: E402
 
 from _seau_versionne import FauxS3Versionne  # noqa: E402
-from oto_mcp import config, org_store  # noqa: E402
+from oto_mcp import alertes_equipe, config, email_templates, org_store  # noqa: E402
 from oto_mcp.capabilities import org_erasure as cap  # noqa: E402
 from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx  # noqa: E402
 from oto_mcp.effacement import demandes, externes, travail  # noqa: E402
@@ -69,6 +71,26 @@ def _jeton(mails) -> str:
 
 def _confirmer(sub, jeton, op="confirm"):
     return cap._org_erasure_confirm(_ctx(sub), cap.ErasureConfirmInput(op=op, token=jeton))
+
+
+# Ce qu'une demande ne garde pas une fois close, et sa valeur alors.
+_D_UNE_PERSONNE = {"org_name": None, "reason": None, "requested_by": "", "confirm_sub": None,
+                   "confirm_email": None, "cancelled_by": None, "snapshot": None,
+                   "token_hash": None}
+
+
+def _lignes(base, etat: str) -> list[dict]:
+    with psycopg.connect(base["dsn"], row_factory=dict_row) as c:
+        return c.execute("SELECT * FROM org_erasures WHERE org_id = %s AND state = %s "
+                         "ORDER BY id", (base["org"], etat)).fetchall()
+
+
+def _sans_personne(ligne: dict) -> None:
+    assert {k: ligne[k] for k in _D_UNE_PERSONNE} == _D_UNE_PERSONNE
+    # Par un second chemin : aucun compte ni adresse du banc, dans aucune colonne.
+    texte = repr(ligne)
+    for marque in (TITULAIRE, MEMBRE, AUTRE, "exemple.test", "motif du banc"):
+        assert marque not in texte, marque
 
 
 def test_une_instance_qui_ne_purge_pas_refuse_la_demande(base, mails, monkeypatch):
@@ -126,13 +148,43 @@ def test_annuler_rouvre_l_org(base, mails):
                            cap.OrgErasureInput(op="cancel", org_id=base["org"]))
     assert out["erasure"]["state"] == "cancelled"
     assert org_store.get_org_suspension(base["org"]) is None
+    ligne, = _lignes(base, "cancelled")
+    _sans_personne(ligne)
+    assert ligne["cancelled_at"] is not None and ligne["plan"]
+
+
+def test_une_demande_echue_ne_garde_rien_d_une_personne(base, mails):
+    _demander(base["org"], sub=AUTRE, reason="motif du banc")
+    with psycopg.connect(base["dsn"], autocommit=True) as c:
+        c.execute("UPDATE org_erasures SET token_expires_at = NOW() - interval '1 second' "
+                  "WHERE org_id = %s AND state = 'requested'", (base["org"],))
+    assert demandes.expirer() == 1
+    ligne, = _lignes(base, "expired")
+    _sans_personne(ligne)
+
+
+def test_une_demande_en_echec_garde_de_quoi_se_reprendre(base, mails):
+    """Elle n'est pas close : elle garde tout, jusqu'à ce qu'elle aboutisse ou qu'une autre
+    demande efface l'org (vérifié à la fin du cycle)."""
+    d = _demander(base["org"], sub=AUTRE, reason="motif du banc")["erasure"]
+    fige = {"org_id": base["org"], "groupes": [], "partants": [MEMBRE], "restants": []}
+    with psycopg.connect(base["dsn"], autocommit=True) as c:
+        c.execute("UPDATE org_erasures SET state = 'running', snapshot = %s, attempts = %s "
+                  "WHERE id = %s", (json.dumps(fige), demandes.ESSAIS_MAX - 1, d["id"]))
+        # Une demande close avant la règle : elle dit encore qui l'a annulée.
+        c.execute("UPDATE org_erasures SET cancelled_by = %s WHERE org_id = %s AND "
+                  "state = 'cancelled'", (MEMBRE, base["org"]))
+    assert demandes.echec(d["id"], f"compte {MEMBRE}") == "failed"
+    ligne, = _lignes(base, "failed")
+    assert (ligne["org_name"], ligne["reason"], ligne["requested_by"], ligne["confirm_sub"],
+            ligne["snapshot"]) == ("cycle", "motif du banc", AUTRE, TITULAIRE, fige)
 
 
 def test_un_super_admin_non_membre_doit_donner_un_motif(base, mails):
     with pytest.raises(AuthzDenied) as e:
         _demander(base["org"], sub=AUTRE)
     assert e.value.code == "missing_reason"
-    out = _demander(base["org"], sub=AUTRE, reason="demande RGPD reçue par mail")
+    out = _demander(base["org"], sub=AUTRE, reason="motif du banc")
     assert out["erasure"]["via"] == "operator"
     assert mails[-1]["par_operateur"] is True
 
@@ -184,8 +236,17 @@ def test_le_travail_purge_au_terme_du_delai_puis_retire_le_personnel(base, mails
     with psycopg.connect(base["dsn"], autocommit=True) as c:
         c.execute("UPDATE org_erasures SET scheduled_for = NOW() - interval '1 second' "
                   "WHERE id = %s", (d["id"],))
-    # La sonde refuse : l'effacement s'arrête AVANT tout geste irréversible.
+    # La sonde refuse : l'effacement s'arrête AVANT tout geste irréversible, et l'équipe
+    # l'apprend dès ce premier échec, sans le texte de l'erreur.
+    alertes = []
+    monkeypatch.setattr(alertes_equipe, "destinataires", lambda: ["a@equipe.test",
+                                                                  "b@equipe.test"])
+    monkeypatch.setattr(email_templates, "send_effacement_echec_email",
+                        lambda to, **kw: alertes.append((to, kw)) or True)
     assert travail.passer()["echecs"] == 1
+    dit = {"demande": d["id"], "org_id": base["org"], "essai": 1,
+           "essais_max": demandes.ESSAIS_MAX, "erreur": "DroitManquant"}
+    assert alertes == [("a@equipe.test", dit), ("b@equipe.test", dit)]
     arrete = demandes.lire(d["id"])
     assert "DeleteObjectVersion" in arrete["last_error"]
     assert not {"sonde", "repetition", "objets", "comptes", "base"} & set(arrete["receipt"])
@@ -205,10 +266,13 @@ def test_le_travail_purge_au_terme_du_delai_puis_retire_le_personnel(base, mails
         c.execute("UPDATE org_erasures SET receipt = jsonb_set(receipt, '{comptes,le}', "
                   "to_jsonb(%s::text)) WHERE id = %s", (il_y_a_2h, d["id"]))
     assert travail.passer()["terminees"] == 1
+    assert len(alertes) == 2                            # rien de plus sans échec
     fin = demandes.lire(d["id"])
     assert fin["state"] == "done"
-    assert fin["org_name"] is None and fin["confirm_email"] is None and fin["snapshot"] is None
-    assert fin["confirm_sub"] is None
+    # La demande terminée, et celles, closes ou en échec, qui l'ont précédée.
+    for etat in ("done", "cancelled", "expired", "failed"):
+        ligne, = _lignes(base, etat)
+        _sans_personne(ligne)
     assert fin["receipt"]["sonde"] == {"versionnement": "Enabled", "seau_versionne": True}
     assert seau.versions == {}
     assert fin["receipt"]["repetition"]["lignes"] > 0
@@ -228,6 +292,30 @@ def test_le_travail_purge_au_terme_du_delai_puis_retire_le_personnel(base, mails
     with pytest.raises(AuthzDenied) as e:
         _demander(base["org"], sub=AUTRE, reason="encore")
     assert e.value.code == "already_erased"
+
+
+@pytest.mark.parametrize("essai, dit", [(1, "Il se rejoue"), (demandes.ESSAIS_MAX, "failed")])
+def test_le_courriel_d_echec_dit_la_suite(monkeypatch, essai, dit):
+    partis = []
+    monkeypatch.setattr(email_templates._email, "_send",
+                        lambda to, subject, html, **kw: partis.append((subject, html)) or True)
+    assert email_templates.send_effacement_echec_email(
+        "a@equipe.test", demande=7, org_id=12, essai=essai,
+        essais_max=demandes.ESSAIS_MAX, erreur="<b>x</b>")
+    (sujet, html), = partis
+    assert f"demande 7, essai {essai}/{demandes.ESSAIS_MAX}" in sujet
+    assert "#12" in html and dit in html and "<b>x</b>" not in html
+
+
+@pytest.mark.parametrize("equipe, envoi", [
+    (lambda: [], lambda a: pytest.fail("aucun envoi attendu")),
+    (lambda: ["a@equipe.test"], lambda a: False),
+    (lambda: 1 / 0, lambda a: True)])
+def test_une_alerte_qui_ne_part_pas_se_dit_et_ne_leve_pas(monkeypatch, caplog, equipe, envoi):
+    monkeypatch.setattr(alertes_equipe, "destinataires", equipe)
+    with caplog.at_level("ERROR", logger="oto_mcp.alertes_equipe"):
+        alertes_equipe.prevenir("alerte du banc", envoi)
+    assert "alerte du banc" in caplog.text
 
 
 def test_aucun_jeton_ni_agent_n_atteint_l_effacement():

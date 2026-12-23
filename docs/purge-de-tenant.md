@@ -62,13 +62,17 @@ refuse son `DELETE` au service, et seule sa purge datée la vide
 leur échéance.
 
 **Les demandes d'effacement d'org** (`org_erasures`). Une demande terminée (`done`) est la
-preuve de l'effacement et ne porte plus rien de personnel : elle reste
-(`purge.CONSERVEES_SI`). Toute autre demande porte une adresse, un nom ou des comptes :
-elle part.
+preuve de l'effacement : elle reste (`purge.CONSERVEES_SI`), sans nom, compte, adresse ni
+motif, retirés à sa clôture (`docs/effacement-d-org.md`, « Ce que garde une demande
+close »). Toute autre demande part : ce n'est pas une preuve, et une demande vivante ou en
+échec porte encore une adresse, un nom et des comptes.
 
 **Les lignes sans org.** Une ligne dont `org_id` est vide est à son compte, et part avec
 lui (`ParSubSansOrg`) : appels, droits, conversations et pièces jointes de l'agent
-intégré, suivis de clé plateforme.
+intégré, suivis de clé plateforme. Le lien d'une procédure personnelle (`process_shares`)
+part avec son auteur, et ses lecteurs avec lui. Un partage en attente (`org_invitations`
+sans org) part avec le compte qui l'a émis, accepté ou refusé. Ces deux règles sont propres
+aux deux purges (`classement.Table.purge_seule`) : l'export ne prend pas ces lignes.
 
 **Le rôle.** Le passage tourne sous le rôle applicatif (`docs/role-applicatif.md`), sans
 droit de plus : il lit le schéma dans `pg_catalog`, où une table sans droits se voit et

@@ -225,8 +225,12 @@ def test_appliquer_vide_le_tenant_garde_le_voisin_puis_ne_fait_plus_rien(base):
     assert plan.supprimer["users"] == 3 and plan.supprimer["tenants"] == 1
     assert plan.supprimer["org_erasures"] == plan.conserver["org_erasures"] == 1
     # Les lignes sans org d'un compte du tenant sont à lui.
-    for t in ("copilot_threads", "copilot_attachments", "apify_runs", "higgsfield_jobs"):
+    for t in ("copilot_threads", "copilot_attachments", "apify_runs", "higgsfield_jobs",
+              "process_shares", "process_share_readers"):
         assert plan.supprimer[t] == 1, t
+    # Les partages en attente que bob a émis, acceptés ou refusés ; pas celui des autres.
+    assert plan.supprimer["org_invitations"] == 3
+    conserve["org_invitations"] = 1
     # Le compte de départ ; la suppression de la règle en écrira un second.
     assert plan.supprimer["connector_account_rules"] == 1
     assert plan.supprimer["connector_account_share_events"] == 1

@@ -34,6 +34,10 @@ rattachée à son jumeau ou omise (`comptes`). Une colonne qui trace seulement l
 d'un geste sur un objet de l'org (`created_by`, `actor_sub`, `edited_by`…) n'en est pas :
 l'objet est à l'org, pas à son auteur. Les règles ajoutent les leurs (`comptes_de`).
 
+`purge_seule` désigne, d'une table exportée, des lignes que l'export NE PREND PAS et que
+les deux purges (tenant, effacement d'org) retirent : une ligne sans org, à son auteur.
+L'export garde sa règle, donc son contenu et sa relecture à l'import (`regle_de_purge`).
+
 `naissance` nomme, d'une table exportée, les lignes que la NAISSANCE de l'instance y sème
 (`init_db`, et lui seul) : `(colonne, valeur)`. Ce sont les siennes, jamais celles d'un
 propriétaire, et l'import les trouve sur toute cible : il les tolère, et rien d'autre
@@ -69,13 +73,16 @@ class Table:
     comptes: tuple[str, ...] = ()
     # Les lignes que la naissance de l'instance (`init_db`) sème : `(colonne, valeur)`.
     naissance: tuple[str, str] | None = None
+    # Des lignes hors de l'export, que les purges retirent en plus de celles de `regle`.
+    purge_seule: Regle | None = None
 
 
 def possedee(regle: Regle, raison: str = "", *, secrets: tuple[str, ...] = (),
              hors_base: tuple[str, ...] = (), destinataire: Regle | None = None,
-             comptes: tuple[str, ...] = (), naissance: tuple[str, str] | None = None) -> Table:
+             comptes: tuple[str, ...] = (), naissance: tuple[str, str] | None = None,
+             purge_seule: Regle | None = None) -> Table:
     return Table(POSSEDEE, regle, raison, secrets, hors_base, destinataire, comptes,
-                 naissance)
+                 naissance, purge_seule)
 
 
 def indirecte(regle: Regle, raison: str = "", *, secrets: tuple[str, ...] = (),
@@ -95,6 +102,13 @@ def comptes_de(entree: Table) -> tuple[Compte, ...]:
     for k in tous:
         uniques.setdefault(k.colonne, k)
     return tuple(uniques.values())
+
+
+def regle_de_purge(entree: Table) -> Regle | None:
+    """La règle des deux purges : celle de l'export, plus `purge_seule`."""
+    if entree.purge_seule is None:
+        return entree.regle
+    return Ou((entree.regle, entree.purge_seule))
 
 
 def instance(raison: str) -> Table:
@@ -126,7 +140,11 @@ CLASSEMENT: dict[str, Table] = {
     "org_service_accounts": exclue(ParOrg(), "le compte de service de l'org et ses clés "
                                    "(#1188) : un secret émis ne voyage pas, la cible en "
                                    "émet de nouvelles"),
-    "org_invitations": possedee(ParOrg()),
+    # Un partage en attente (`partage_en_attente.py`) n'a pas d'org : il part avec qui l'a
+    # émis, et avec qui y a répondu (son compte et son adresse y sont).
+    "org_invitations": possedee(ParOrg(), purge_seule=Ou((
+        ParSubSansOrg("invited_by"), ParSubSansOrg("accepted_sub"),
+        ParSubSansOrg("declined_sub")))),
     "org_groups": possedee(ParOrg()),
     "org_group_members": indirecte(Via("org_groups", ("group_id",))),
     "org_disabled_tools": possedee(ParOrg()),
@@ -385,7 +403,9 @@ CLASSEMENT: dict[str, Table] = {
     "signal_digest_optouts": possedee(ParSub()),
     # Partage d'une procédure par lien : le lien est à l'org de la procédure, ses
     # lecteurs suivent leur lien, le refus du résumé est à la personne.
-    "process_shares": possedee(ParOrg(), secrets=("token_enc",)),
+    # Le lien d'une procédure personnelle n'a pas d'org : il part avec son auteur.
+    "process_shares": possedee(ParOrg(), secrets=("token_enc",),
+                               purge_seule=ParSubSansOrg("created_by")),
     "procedure_comments": indirecte(Via("org_instructions", ("instruction_id",), fk=False)),
     "process_share_readers": indirecte(Via("process_shares", ("share_id",)),
                                        "un lecteur part avec le lien qu'il a lu"),

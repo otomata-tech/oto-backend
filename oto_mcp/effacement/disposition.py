@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..export_perimetre.classement import CLASSEMENT, EXPORTEES, Table
+from ..export_perimetre.classement import CLASSEMENT, EXPORTEES, Table, regle_de_purge
 from ..export_perimetre.regles import Ou, ParOrg, ParSubSansOrg, Regle
 
 EFFACER = "effacer"
@@ -148,7 +148,8 @@ NON_EXPORTEES: dict[str, Decision] = {
     "unipile_sending_log": expire("compte glissant des envois des 7 derniers jours, "
                                   "purgé au-delà de 8 jours"),
     "org_erasures": conserver("la preuve de l'effacement lui-même (RGPD art. 5 §2) : "
-                              "elle ne garde, à la fin, que des comptes et des dates"),
+                              "terminée, elle ne garde que l'id de l'org, des nombres et "
+                              "des dates (`demandes.SANS_PERSONNE`)"),
     # ── l'instance : rien d'une org, ou un dérivé du journal ────────────────────
     "journal_totaux_jour": effacer("totaux par jour dérivés du journal de l'org",
                                    Ou((ParOrg(), ParSubSansOrg()))),
@@ -244,7 +245,7 @@ def decision(table: str, entree: Table) -> Decision:
 
 def regle_de(entree: Table, d: Decision) -> Regle | None:
     """La règle qui dit quelles lignes la décision vise."""
-    return d.regle or entree.regle
+    return d.regle or regle_de_purge(entree)
 
 
 def verifier(classement: dict[str, Table] = CLASSEMENT,

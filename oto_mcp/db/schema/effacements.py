@@ -8,9 +8,9 @@ from __future__ import annotations
 
 # Une ligne par DEMANDE d'effacement. Elle survit à l'org qu'elle efface : c'est la
 # preuve (RGPD art. 5 §2, responsabilité) que la demande a été reçue, confirmée et
-# exécutée, et quand. Ce qu'elle porte de personnel (le nom de l'org, l'adresse qui a
-# confirmé, les comptes du périmètre) est RETIRÉ à la fin de la purge : le reçu ne
-# garde que des comptes par table et des dates.
+# exécutée, et quand. Ce qu'elle porte d'une personne (le nom de l'org, les comptes,
+# l'adresse, le motif) est RETIRÉ quand elle se clôt (`demandes.SANS_PERSONNE` ;
+# `requested_by`, non nul, devient vide) : restent des nombres par table et des dates.
 #
 # Pas de clé étrangère vers `orgs` : la ligne `orgs` devient une pierre tombale sans
 # rien de personnel, mais la demande ne doit dépendre d'aucune autre table pour

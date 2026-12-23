@@ -9,8 +9,8 @@ from ._model import CredentialField, _c
 
 # waalaxy: LinkedIn prospecting automation. Public API `/v1` (Advanced
 # plan): lists, prospects, campaigns, stats, templates, imports, settings,
-# billing — served by `waalaxy` / `waalaxy_act`; plus the 4 deprecated
-# routes (any plan with a key) behind the historical tools and the
+# billing — read by `waalaxy`; plus the 4 deprecated routes (any plan with
+# a key) behind the historical tools, importing included, and the
 # fallbacks. keyed api_key (Bearer zpka_…, app → Settings → CRM Sync),
 # byo-only: one key = ONE Waalaxy seat (= one LinkedIn account), a platform
 # key would make no sense.
@@ -31,9 +31,9 @@ PUBLISHER = "Waalaxy"
 LOGO_DOMAIN = "waalaxy.com"
 
 DESCRIPTION = (
-    "Run Waalaxy LinkedIn and email prospecting from agents: search and "
-    "update prospects, manage lists, create, pause and follow campaigns "
-    "with their statistics, templates, cloud imports from LinkedIn and the "
-    "email finder. Needs the Waalaxy Advanced plan; on lower plans, only "
-    "lists, running campaigns and importing prospects are available."
+    "Follow Waalaxy LinkedIn and email prospecting from agents: read "
+    "prospects, lists, campaigns and their statistics, templates, imports "
+    "and working hours, and import prospects. Needs the Waalaxy Advanced "
+    "plan; on lower plans, only lists, running campaigns and importing "
+    "prospects are available."
 )

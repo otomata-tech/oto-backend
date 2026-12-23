@@ -1,25 +1,22 @@
-"""Waalaxy public API `/v1` — the connector's read/act pair: `waalaxy` reads,
-`waalaxy_act` acts (`tools/lecture.py`, `tests/test_convention_act.py`).
+"""Waalaxy public API `/v1` — `waalaxy`, the connector's reader (`tools/lecture.py`).
 
 Registered by `tools/waalaxy.register`, which also keeps serving the three
 historical tools on the deprecated routes (`waalaxy_prospect_list`,
-`waalaxy_campaign`, `waalaxy_prospect(op="add")`) — unchanged, for keys below
-the Advanced plan and for saved tool lists that name them.
+`waalaxy_campaign`, `waalaxy_prospect(op="add")`), for keys below the Advanced plan
+and for saved tool lists that name them.
 
 **Plan**: every `/v1` route needs the Waalaxy Advanced plan (403
 `PLAN_UPGRADE_REQUIRED`, typed by the client as `WaalaxyPlanUpgradeRequired`).
-Three ops FALL BACK to the deprecated routes, which answer for any plan with an
+Two ops FALL BACK to the deprecated routes, which answer for any plan with an
 API key, and say so (`"api": "legacy"`):
 - `waalaxy(op="lists")` → `GET /prospectLists/getProspectLists`;
-- `waalaxy(op="campaigns")` → `GET /campaigns/getAll` (running/paused only);
-- `waalaxy_act(op="import_prospects")` → `POST /prospects/addProspectFromIntegration`
-  (a superset of import-by-url's fields: nothing is lost in the translation).
+- `waalaxy(op="campaigns")` → `GET /campaigns/getAll` (running and paused together,
+  without saying which: a `state` that asks for one of them is refused there).
 Every other op refuses with a message naming the plan.
 
 **Limits** (per Waalaxy account): 60 req/min (the client waits a short
-`Retry-After`, bounded), bulk writes 30/hour, 20 campaigns + 20 cloud imports a
-day, one import at a time, email finder 20/min and 300/day. Lists page by
-`offset` + `limit` ≤ 100 with `hasMore`: the tools serve ONE page, never drain.
+`Retry-After`, bounded). Lists page by `offset` + `limit` ≤ 100 with `hasMore`: the
+tool serves ONE page, never drains.
 """
 from __future__ import annotations
 
@@ -28,14 +25,11 @@ from typing import Any, Callable, Dict, List, Literal, Optional
 from fastmcp import FastMCP
 
 from .. import output_projection
-from .lecture import ACTE, LECTURE
+from .lecture import LECTURE
 
 #: Per-item fields a list leaves out unless `full=true` (the single-item op keeps them).
 PROSPECT_HEAVY = ("headline", "customVariables")
 TEMPLATE_HEAVY = ("text", "body", "note", "attachments")
-
-#: Statuses of import-by-url / importCode of the legacy route that mean "in the list".
-IMPORT_OK = {"success", "prospect_successfully_moved_to_another_list"}
 
 ReadOp = Literal[
     "account", "lists", "list", "campaigns", "campaign", "campaign_prospects",
@@ -45,34 +39,10 @@ ReadOp = Literal[
     "next_invoice", "credits",
 ]
 
-ActOp = Literal[
-    "create_list", "update_list", "delete_list",
-    "import_prospects", "update_prospect", "set_state", "set_custom_variable",
-    "create_custom_variable", "move_prospects", "set_do_not_contact", "delete_prospects",
-    "request_email",
-    "create_campaign", "update_campaign", "set_campaign_state", "archive_campaign",
-    "update_campaign_step", "add_to_campaign",
-    "create_message_template", "update_message_template", "delete_message_template",
-    "import_from_linkedin", "cancel_import", "replace_working_settings",
-]
-
-#: The ops whose `dry_run` previews (marked † in the docstring). Any other op refuses
-#: `dry_run=true` rather than ignore it and act for real.
-DRY_RUN_OPS = frozenset({
-    "delete_list", "import_prospects", "update_prospect", "move_prospects",
-    "set_do_not_contact", "delete_prospects", "request_email", "create_campaign",
-    "add_to_campaign", "archive_campaign", "delete_message_template", "import_from_linkedin",
-    "replace_working_settings",
-})
-
-#: The details `update_prospect` may override (the client refuses any other).
-PROSPECT_FIELDS = frozenset({"firstName", "lastName", "headline", "occupation", "company",
-                             "email", "location"})
-
 PLAN_MESSAGE = ("Waalaxy: this needs the Waalaxy Advanced plan (or above) on the account of the "
                 "API key (403 PLAN_UPGRADE_REQUIRED). Without it, only `waalaxy(op=\"lists\")`, "
-                "`waalaxy(op=\"campaigns\")` and `waalaxy_act(op=\"import_prospects\")` work "
-                "(through Waalaxy's older routes).")
+                "`waalaxy(op=\"campaigns\")` and `waalaxy_prospect(op=\"add\")` work (through "
+                "Waalaxy's older routes).")
 
 
 def _need(value: Any, name: str, op: str, bad: Callable[[str], Exception]) -> Any:
@@ -113,84 +83,12 @@ def legacy_campaigns(raw: Any) -> List[Dict[str, Any]]:
             for c in camps or [] if isinstance(c, dict)]
 
 
-def to_legacy_prospect(p: Dict[str, Any]) -> Dict[str, Any]:
-    """An import-by-url prospect as the legacy route takes it."""
-    profile = {k: p[k] for k in ("firstName", "lastName", "email", "occupation") if p.get(k)}
-    if p.get("company"):
-        profile["company"] = {"name": p["company"]}
-    out: Dict[str, Any] = {"url": p.get("linkedinUrl")}
-    if profile:
-        out["customProfile"] = profile
-    if p.get("customVariables"):
-        out["customVariables"] = p["customVariables"]
-    return out
-
-
-def import_receipt(rows: List[Dict[str, Any]], urls: List[str], with_campaign: bool,
-                   api: str) -> Dict[str, Any]:
-    """Lean receipt over normalised per-item rows `{status, campaign_status,
-    prospect_id, message}` (the raw answers embed whole prospect objects)."""
-    total = len(urls)
-    imported = enrolled = 0
-    failed: List[Dict[str, Any]] = []
-    items: List[Dict[str, Any]] = []
-    for i, row in enumerate(rows):
-        url = urls[i] if i < total else row.get("url")
-        status = row.get("status")
-        item = {"index": i, "url": url, "status": status, "prospect_id": row.get("prospect_id")}
-        if with_campaign:
-            item["campaign_status"] = row.get("campaign_status")
-        items.append(item)
-        ok = status in IMPORT_OK
-        if ok:
-            imported += 1
-        else:
-            failed.append({"index": i, "url": url, "code": status, "message": row.get("message")})
-        if with_campaign and ok:
-            if row.get("campaign_status") == "success":
-                enrolled += 1
-            else:
-                failed.append({"index": i, "url": url, "stage": "campaign",
-                               "code": row.get("campaign_status") or "not_enrolled",
-                               "message": row.get("message")})
-    out: Dict[str, Any] = {"api": api, "total": total, "imported": imported, "failed": failed,
-                           "items": items}
-    if with_campaign:
-        out["enrolled"] = enrolled
-    if len(rows) != total:
-        out["warning"] = (f"Waalaxy returned {len(rows)} results for {total} prospects sent — "
-                          "matching by position is uncertain, check in the app")
-        for i in range(len(rows), total):
-            failed.append({"index": i, "url": urls[i], "code": "no_result",
-                           "message": "no result returned by Waalaxy for this prospect"})
-    return out
-
-
-def v1_rows(raw: Any) -> List[Dict[str, Any]]:
-    results = raw.get("results") if isinstance(raw, dict) else None
-    return [{"status": r.get("importStatus"), "campaign_status": r.get("campaignStatus"),
-             "prospect_id": r.get("prospectId"), "message": r.get("message"),
-             "url": r.get("linkedinUrl")}
-            for r in results or [] if isinstance(r, dict)]
-
-
-def legacy_rows(raw: Any) -> List[Dict[str, Any]]:
-    results = raw.get("result") if isinstance(raw, dict) else None
-    rows = []
-    for r in results or []:
-        r = r or {}
-        rows.append({"status": r.get("importCode"), "campaign_status": r.get("addToCampaignCode"),
-                     "prospect_id": (r.get("prospect") or {}).get("_id"),
-                     "message": r.get("message")})
-    return rows
-
-
 def mount(mcp: FastMCP, client: Callable[[], Any], run: Callable[[Callable[[], Any]], Any],
-             bad: Callable[[str], Exception]) -> None:
-    """Mount `waalaxy` and `waalaxy_act`. `client()` builds a `WaalaxyClient` for the
-    caller's key, `run(fn)` maps client errors to MCP errors, `bad(msg)` builds an
-    INVALID_PARAMS error."""
-    from oto.tools.waalaxy.client import WaalaxyClient, WaalaxyPlanUpgradeRequired
+          bad: Callable[[str], Exception]) -> None:
+    """Mount `waalaxy`. `client()` builds a `WaalaxyClient` for the caller's key,
+    `run(fn)` maps client errors to MCP errors, `bad(msg)` builds an INVALID_PARAMS
+    error."""
+    from oto.tools.waalaxy.client import WaalaxyPlanUpgradeRequired
 
     def _v1(fn):
         try:
@@ -233,8 +131,7 @@ def mount(mcp: FastMCP, client: Callable[[], Any], run: Callable[[Callable[[], A
     ) -> dict:
         """Read a Waalaxy account (LinkedIn + email prospecting automation): lists,
         prospects, campaigns and their results, templates, imports, settings, billing.
-        Changes NOTHING — writes are `waalaxy_act`. Needs the Waalaxy Advanced plan,
-        except `lists` and `campaigns`, which fall back to Waalaxy's older routes
+        Changes NOTHING. Needs the Waalaxy Advanced plan, except `lists` and `campaigns`, which fall back to Waalaxy's older routes
         (`"api": "legacy"` in the answer). Lists answer ONE page `{items, hasMore,
         total?}`: next page = `offset` + `limit` (limit 1–100, default 50). By default
         the list ops leave out the heavy per-item fields named below (`full=true` keeps
@@ -263,8 +160,9 @@ def mount(mcp: FastMCP, client: Callable[[], Any], run: Callable[[Callable[[], A
           email finder stands for a prospect `{status, email?}`.
         - `campaigns` (state? [running|paused|archived], default running+paused;
           search?) — `[{id, name, state, sequenceName, activeProspectsCount, frozen,
-          createdAt}]`. `campaign` (campaign_id) — state + prospects by status overall
-          and per step. `campaign_prospects` (campaign_id, step_id?, status?) — where each
+          createdAt}]`; the older route does not tell running from paused (`state` null).
+          `campaign` (campaign_id) — state + prospects by status overall and per step.
+          `campaign_prospects` (campaign_id, step_id?, status?) — where each
           prospect stands. `sequence_templates` (search?) — the sequences a campaign can
           run, each step with what it `needs`.
         - `stats` (date_from YYYY-MM-DD, date_to?, campaign_ids? ≤100, timezone?) —
@@ -287,6 +185,14 @@ def mount(mcp: FastMCP, client: Callable[[], Any], run: Callable[[Callable[[], A
             return payload if full else output_projection.project(
                 payload, items_path="items", item_drop=heavy)
 
+        for arg, given in (("prospect_list_id", prospect_list_id), ("campaign_id", campaign_id),
+                           ("prospect_id", prospect_id), ("step_id", step_id),
+                           ("message_template_id", message_template_id),
+                           ("state", state), ("campaign_ids", campaign_ids)):
+            # Dropped in silence, an empty one would answer for the whole account.
+            if given is not None and (not given or isinstance(given, str) and not given.strip()):
+                raise bad(f"`{arg}` is empty: give a value, or leave it out")
+
         page = {"offset": offset, "limit": limit}
         if op == "account":
             return _v1(lambda: c().get_connection())
@@ -300,9 +206,10 @@ def mount(mcp: FastMCP, client: Callable[[], Any], run: Callable[[Callable[[], A
             return _v1(lambda: c().get_prospect_list(prospect_list_id))
         if op == "campaigns":
             def legacy():
-                if state and set(state) - {"running", "paused"}:
-                    raise bad("archived campaigns need the Waalaxy Advanced plan: the older "
-                              "route lists running and paused ones only")
+                if state and set(state) != {"running", "paused"}:
+                    raise bad("filtering campaigns by `state` needs the Waalaxy Advanced plan: the "
+                              "older route lists running and paused campaigns together, without "
+                              "their state, and no archived one. Leave `state` out to get them all.")
                 return _local_page(legacy_campaigns(c().list_campaigns()), offset, limit, search)
             return _with_fallback(
                 lambda: c().list_campaigns_page(state=state, search=search, **page), legacy)
@@ -362,305 +269,4 @@ def mount(mcp: FastMCP, client: Callable[[], Any], run: Callable[[Callable[[], A
             return _v1(lambda: c().get_next_invoice())
         if op == "credits":
             return _v1(lambda: c().get_credits())
-        raise bad(f"unknown op {op!r}")
-
-    @mcp.tool(annotations=ACTE)
-    def waalaxy_act(
-        op: ActOp,
-        prospect_list_id: Optional[str] = None,
-        to_prospect_list_id: Optional[str] = None,
-        campaign_id: Optional[str] = None,
-        prospect_id: Optional[str] = None,
-        prospect_ids: Optional[List[str]] = None,
-        prospects: Optional[List[Dict[str, Any]]] = None,
-        prospects_in_campaign: Optional[str] = None,
-        message_template_id: Optional[str] = None,
-        import_id: Optional[str] = None,
-        name: Optional[str] = None,
-        icon_color: Optional[str] = None,
-        fields: Optional[Dict[str, Any]] = None,
-        state: Optional[str] = None,
-        key: Optional[str] = None,
-        value: Optional[str] = None,
-        label: Optional[str] = None,
-        sequence_template_id: Optional[str] = None,
-        steps: Optional[List[Dict[str, Any]]] = None,
-        color: Optional[str] = None,
-        step_id: Optional[str] = None,
-        email_account_id: Optional[str] = None,
-        delay: Optional[int] = None,
-        template: Optional[Dict[str, Any]] = None,
-        kind: Optional[str] = None,
-        url: Optional[str] = None,
-        quantity: Optional[int] = None,
-        allow_duplicates: Optional[bool] = None,
-        move_duplicates: Optional[bool] = None,
-        integration_name: str = "oto",
-        timezone: Optional[str] = None,
-        days: Optional[List[Dict[str, str]]] = None,
-        dry_run: bool = False,
-    ) -> dict:
-        """Change a Waalaxy account: lists, prospects, campaigns (which SEND LinkedIn
-        invitations, messages and emails), templates, imports, working settings. Ids come
-        from `waalaxy`. Needs the Waalaxy Advanced plan, except `import_prospects`, which
-        falls back to Waalaxy's older import route. Limits per account: bulk writes
-        30/hour, 20 campaigns and 20 cloud imports a day, email finder 20/min and
-        300/day. `dry_run=true` (on the bulk, destructive or sending ops marked †)
-        validates everything and returns what would be sent — with the current state when
-        Waalaxy can read it — without changing anything.
-
-        Lists: `create_list` (name, icon_color?), `update_list` (prospect_list_id, name?,
-        icon_color?), `delete_list`† (prospect_list_id) — deletes the list AND all its
-        prospects, who leave their campaigns (only Waalaxy support restores, 14 days).
-
-        Prospects:
-        - `import_prospects`† (prospect_list_id, prospects ≤ 100, campaign_id?,
-          allow_duplicates?, move_duplicates?, integration_name) — each prospect
-          {linkedinUrl (required), firstName?, lastName?, email?, company?, occupation?,
-          customVariables?: [{label, value ≤ 1000}] ≤ 20}. Receipt `{api, total, imported,
-          enrolled?, failed: [{index, url, code, message, stage?}], items: [{index, url,
-          status, campaign_status?, prospect_id}]}` — Waalaxy answers 200 even when
-          items fail: read `failed` (codes: duplicated_prospect, max_limit_crm,
-          profile_deleted, already_in_campaign, prospect_does_not_match_preconditions…).
-        - `update_prospect`† (prospect_id, fields {firstName, lastName, headline,
-          occupation, company, email, location}; null removes an override) — dry_run
-          shows the diff.
-        - `set_state` (prospect_id, state none|replied|interested|not_interested|
-          later_interested|finalized). `create_custom_variable` (label).
-          `set_custom_variable` (prospect_id, key from `waalaxy(op="custom_variables")`,
-          value ≤ 1000).
-        - `move_prospects`† (prospect_list_id = from, to_prospect_list_id, prospect_ids ≤ 1000).
-        - `set_do_not_contact`† (prospect_list_id, prospect_ids ≤ 1000,
-          prospects_in_campaign remove_from_campaign|skip) and `delete_prospects`†
-          (prospect_list_id, prospect_ids ≤ 1000, prospects_in_campaign delete|skip):
-          `prospects_in_campaign` has NO default — ask the user what to do with
-          prospects a campaign is working on.
-        - `request_email`† (prospect_id) — starts Waalaxy's email finder: SPENDS 1 email
-          finder credit (given back if nothing is found); poll
-          `waalaxy(op="email_search")`.
-
-        Campaigns:
-        - `create_campaign`† (name, sequence_template_id, steps [{stepId,
-          messageTemplateId?, emailAccountId?, signatureId?, delay?}], prospect_list_id?,
-          prospect_ids?, color?) — ⚠️ creates AND LAUNCHES at once: LinkedIn and email
-          actions start within the working settings. Steps and what each needs come from
-          `waalaxy(op="sequence_templates")`.
-        - `add_to_campaign`† (campaign_id, prospect_list_id, prospect_ids ≤ 1000, all in
-          that list) — starts the sequence (it sends) for them.
-        - `update_campaign` (campaign_id, name) — rename. `set_campaign_state`
-          (campaign_id, state paused|running) — pause or resume. `archive_campaign`†
-          (campaign_id) — stops it FOR GOOD, never resumable.
-        - `update_campaign_step` (campaign_id, step_id, message_template_id?,
-          email_account_id?, delay?) — from now on, prospects waiting there included.
-
-        Templates: `create_message_template` (template: {type: message, name, text?,
-        attachments?} | {type: connect, name, note ≤ 300} | {type: email, name, subject,
-        body (HTML), attachments?}; attachments [{fileName, mediaType, dataBase64}] ≤ 4),
-        `update_message_template` (message_template_id, template with `type` + only the
-        changed fields, addAttachments?, removeAttachmentIds?), `delete_message_template`†
-        (message_template_id; refused while a campaign uses it).
-
-        Imports: `import_from_linkedin`† (kind linkedin_profile|linkedin_search|
-        post_reactions|post_comments|post_reposts, url, prospect_list_id, quantity 1–1000
-        except a profile, campaign_id?, allow_duplicates?, move_duplicates?) — a cloud
-        import reading LinkedIn with the user's account; one at a time. `cancel_import`
-        (import_id).
-
-        Settings: `replace_working_settings`† (timezone, days [{day monday…sunday, start
-        HH:MM, end HH:MM}]) — REPLACES all: a day left out becomes a day off; dry_run
-        shows the current settings.
-        """
-        def c():
-            return client()
-
-        def need(v, n):
-            return _need(v, n, op, bad)
-
-        def preview(body: Any = None, **current) -> dict:
-            out = {"dry_run": True, "op": op, "would_send": body}
-            out.update(current)
-            return out
-
-        if dry_run and op not in DRY_RUN_OPS:
-            raise bad(f"dry_run is not available for op={op!r} (a single, reversible change): "
-                      f"call it without dry_run, or not at all. dry_run ops: "
-                      f"{', '.join(sorted(DRY_RUN_OPS))}")
-
-        if op == "create_list":
-            need(name, "name")
-            return _v1(lambda: c().create_prospect_list(name, icon_color=icon_color))
-        if op == "update_list":
-            need(prospect_list_id, "prospect_list_id")
-            return _v1(lambda: c().update_prospect_list(prospect_list_id, name=name,
-                                                        icon_color=icon_color))
-        if op == "delete_list":
-            need(prospect_list_id, "prospect_list_id")
-            if dry_run:
-                return preview(None, would_delete=_v1(lambda: c().get_prospect_list(prospect_list_id)))
-            _v1(lambda: c().delete_prospect_list(prospect_list_id))
-            return {"deleted": True, "prospect_list_id": prospect_list_id}
-
-        if op == "import_prospects":
-            need(prospect_list_id, "prospect_list_id")
-            batch = list(prospects or [])
-            for i, p in enumerate(batch):
-                if isinstance(p, dict) and "linkedin.com/" not in str(p.get("linkedinUrl") or "linkedin.com/"):
-                    raise bad(f"prospects[{i}]: `linkedinUrl` must be a LinkedIn profile URL "
-                              f"(received {p.get('linkedinUrl')!r})")
-            opts = dict(campaign_id=campaign_id, allow_duplicates=allow_duplicates,
-                        move_duplicates=move_duplicates, integration_name=integration_name)
-            body = run(lambda: WaalaxyClient.build_import_by_url_body(batch, prospect_list_id,
-                                                                      **opts))
-            if dry_run:
-                return preview(body, note="without the Advanced plan, the same prospects go "
-                                          "through Waalaxy's older import route")
-            urls = [p.get("linkedinUrl") for p in batch]
-
-            def v1():
-                raw = c().import_prospects_by_url(batch, prospect_list_id, **opts)
-                return import_receipt(v1_rows(raw), urls, bool(campaign_id), "v1")
-
-            def legacy():
-                raw = c().add_prospects(
-                    [to_legacy_prospect(p) for p in batch], prospect_list_id,
-                    origin=integration_name or "oto", campaign_id=campaign_id,
-                    can_create_duplicates=allow_duplicates,
-                    move_duplicates_to_other_list=move_duplicates)
-                return import_receipt(legacy_rows(raw), urls, bool(campaign_id), "legacy")
-            return _with_fallback(v1, legacy)
-
-        if op == "update_prospect":
-            need(prospect_id, "prospect_id")
-            need(fields, "fields")
-            unknown = set(fields) - PROSPECT_FIELDS
-            if unknown:
-                raise bad(f"unknown prospect fields {sorted(unknown)}; allowed: "
-                          f"{sorted(PROSPECT_FIELDS)}")
-            if dry_run:
-                current = _v1(lambda: c().get_prospect(prospect_id)) or {}
-                changes = {k: {"from": current.get(k), "to": v} for k, v in fields.items()
-                           if current.get(k) != v}
-                return preview(fields, changes=changes)
-            return _v1(lambda: c().update_prospect(prospect_id, fields))
-        if op == "set_state":
-            need(prospect_id, "prospect_id")
-            need(state, "state")
-            return _v1(lambda: c().set_prospect_state(prospect_id, state))
-        if op == "create_custom_variable":
-            need(label, "label")
-            return _v1(lambda: c().create_custom_variable(label))
-        if op == "set_custom_variable":
-            need(prospect_id, "prospect_id")
-            need(key, "key")
-            need(value, "value")
-            return _v1(lambda: c().set_prospect_custom_variable(prospect_id, key, value))
-        if op == "move_prospects":
-            need(prospect_list_id, "prospect_list_id")
-            need(to_prospect_list_id, "to_prospect_list_id")
-            body = run(lambda: WaalaxyClient.build_move_body(prospect_list_id, to_prospect_list_id,
-                                                             prospect_ids))
-            if dry_run:
-                return preview(body, target_list=_v1(lambda: c().get_prospect_list(to_prospect_list_id)))
-            return _v1(lambda: c().move_prospects(prospect_list_id, to_prospect_list_id,
-                                                  prospect_ids))
-        if op == "set_do_not_contact":
-            body = run(lambda: WaalaxyClient.build_do_not_contact_body(
-                prospect_list_id, prospect_ids, prospects_in_campaign))
-            if dry_run:
-                return preview(body, source_list=_v1(lambda: c().get_prospect_list(prospect_list_id)))
-            return _v1(lambda: c().mark_prospects_do_not_contact(
-                prospect_list_id, prospect_ids, prospects_in_campaign))
-        if op == "delete_prospects":
-            body = run(lambda: WaalaxyClient.build_delete_prospects_body(
-                prospect_list_id, prospect_ids, prospects_in_campaign))
-            if dry_run:
-                return preview(body, source_list=_v1(lambda: c().get_prospect_list(prospect_list_id)))
-            return _v1(lambda: c().delete_prospects(prospect_list_id, prospect_ids,
-                                                    prospects_in_campaign))
-        if op == "request_email":
-            need(prospect_id, "prospect_id")
-            if dry_run:
-                return preview(None, current=_v1(lambda: c().get_prospect_email_search(prospect_id)),
-                               credits=_v1(lambda: c().get_credits()))
-            return _v1(lambda: c().find_prospect_email(prospect_id))
-
-        if op == "create_campaign":
-            body = run(lambda: WaalaxyClient.build_create_campaign_body(
-                name, sequence_template_id, steps, prospect_list_id=prospect_list_id,
-                prospect_ids=prospect_ids, color=color))
-            if dry_run:
-                return preview(body, warning="the real call creates AND launches the campaign")
-            return _v1(lambda: c().create_campaign(
-                name, sequence_template_id, steps, prospect_list_id=prospect_list_id,
-                prospect_ids=prospect_ids, color=color))
-        if op == "add_to_campaign":
-            need(campaign_id, "campaign_id")
-            need(prospect_list_id, "prospect_list_id")
-            need(prospect_ids, "prospect_ids")
-            if len(prospect_ids) > 1000:
-                raise bad("prospect_ids: at most 1000 per call")
-            if dry_run:
-                return preview({"prospectListId": prospect_list_id, "prospectIds": prospect_ids},
-                               campaign=_v1(lambda: c().get_campaign(campaign_id)))
-            return _v1(lambda: c().add_prospects_to_campaign(campaign_id, prospect_list_id,
-                                                             prospect_ids))
-        if op == "update_campaign":
-            need(campaign_id, "campaign_id")
-            need(name, "name")
-            return _v1(lambda: c().rename_campaign(campaign_id, name))
-        if op == "set_campaign_state":
-            need(campaign_id, "campaign_id")
-            if state == "paused":
-                return _v1(lambda: c().pause_campaign(campaign_id))
-            if state == "running":
-                return _v1(lambda: c().resume_campaign(campaign_id))
-            raise bad("`state` must be 'paused' or 'running' (to stop for good: "
-                      "op='archive_campaign')")
-        if op == "archive_campaign":
-            need(campaign_id, "campaign_id")
-            if dry_run:
-                return preview(None, would_archive=_v1(lambda: c().get_campaign(campaign_id)))
-            return _v1(lambda: c().archive_campaign(campaign_id))
-        if op == "update_campaign_step":
-            need(campaign_id, "campaign_id")
-            need(step_id, "step_id")
-            return _v1(lambda: c().update_campaign_step(
-                campaign_id, step_id, message_template_id=message_template_id,
-                email_account_id=email_account_id, delay=delay))
-
-        if op == "create_message_template":
-            need(template, "template")
-            return _v1(lambda: c().create_message_template(template))
-        if op == "update_message_template":
-            need(message_template_id, "message_template_id")
-            need(template, "template")
-            return _v1(lambda: c().update_message_template(message_template_id, template))
-        if op == "delete_message_template":
-            need(message_template_id, "message_template_id")
-            if dry_run:
-                return preview(None, would_delete=_v1(
-                    lambda: c().get_message_template(message_template_id)))
-            _v1(lambda: c().delete_message_template(message_template_id))
-            return {"deleted": True, "message_template_id": message_template_id}
-
-        if op == "import_from_linkedin":
-            body = run(lambda: WaalaxyClient.build_import_body(
-                kind, url, prospect_list_id, quantity=quantity, campaign_id=campaign_id,
-                can_create_duplicates=allow_duplicates,
-                move_duplicates_to_other_list=move_duplicates))
-            if dry_run:
-                return preview(body, current_import=_v1(lambda: c().get_current_import()))
-            return _v1(lambda: c().start_prospect_import(
-                kind, url, prospect_list_id, quantity=quantity, campaign_id=campaign_id,
-                can_create_duplicates=allow_duplicates,
-                move_duplicates_to_other_list=move_duplicates))
-        if op == "cancel_import":
-            need(import_id, "import_id")
-            _v1(lambda: c().cancel_import(import_id))
-            return {"cancelled": True, "import_id": import_id}
-        if op == "replace_working_settings":
-            body = run(lambda: WaalaxyClient.build_working_settings_body(timezone, days))
-            if dry_run:
-                return preview(body, current=_v1(lambda: c().get_working_settings()))
-            return _v1(lambda: c().update_working_settings(timezone, days))
         raise bad(f"unknown op {op!r}")

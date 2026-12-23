@@ -6,19 +6,18 @@ keyed `api_key`, byo-only: a key is bound to ONE Waalaxy seat (its LinkedIn
 account), a platform key makes no sense.
 
 Two generations of Waalaxy's public API, two sets of tools:
-- **`/v1`** (Advanced plan) → the read/act pair `waalaxy` + `waalaxy_act`
-  (`tools/waalaxy_v1.py`): lists, prospects, campaigns, stats, templates,
-  imports, settings, billing. `waalaxy(op="lists"|"campaigns")` and
-  `waalaxy_act(op="import_prospects")` fall back to the deprecated routes when
-  the plan is below Advanced.
+- **`/v1`** (Advanced plan) → the reader `waalaxy` (`tools/waalaxy_v1.py`):
+  lists, prospects, campaigns, stats, templates, imports, settings, billing.
+  `waalaxy(op="lists"|"campaigns")` falls back to the deprecated routes when the
+  plan is below Advanced.
 - **the deprecated routes** (any plan with an API key) → the three historical
-  tools, unchanged and still served for saved tool lists and recipes that name
+  tools, still served for saved tool lists and recipes that name
   them: `waalaxy_prospect_list` (op=list), `waalaxy_campaign` (op=list,
   running/paused only), `waalaxy_prospect` (op=add, import into a list ±
   campaign, dry_run).
 
-⚠️ Importing answers HTTP 200 even when every item failed: both import paths
-read the per-item codes and return a lean receipt (the raw response embeds the
+⚠️ Importing answers HTTP 200 even when every item failed: `waalaxy_prospect`
+reads the per-item codes and returns a lean receipt (the raw response embeds the
 full prospect object per item, ~2 KB each).
 """
 from __future__ import annotations
@@ -51,8 +50,16 @@ def _detail(e) -> str:
     return str(body)
 
 
-def _upstream_message(e) -> str:
+def _maybe_written(cause: str) -> str:
+    """A write whose answer was lost: it may have gone through."""
+    return (f"Waalaxy: {cause}, so this write may have gone through. Check in Waalaxy before "
+            "calling again.")
+
+
+def _upstream_message(e, *, writes: bool = False) -> str:
     status = e.status_code
+    if writes and (status < 300 or status >= 500):
+        return _maybe_written(f"no usable answer (HTTP {status})")
     from oto.tools.waalaxy.client import problem_code
     code = problem_code(e)
     if code == "PLAN_UPGRADE_REQUIRED":
@@ -72,8 +79,7 @@ def _upstream_message(e) -> str:
     if status == 429:
         wait = f" in {int(e.retry_after)} s" if getattr(e, "retry_after", None) else " in a moment"
         return (f"Waalaxy: rate limit reached (429) — retry{wait}. Limits per account: 60 "
-                "requests/min, bulk writes 30/hour, 20 campaigns and 20 imports a day, email "
-                "finder 20/min and 300/day.")
+                "requests/min, bulk writes 30/hour.")
     if status in (500, 502, 503, 504):
         return f"Waalaxy is temporarily unavailable (HTTP {status}) — retry later."
     return f"Waalaxy refused the request (HTTP {status}): {e.body}"
@@ -149,14 +155,16 @@ def register(mcp: FastMCP) -> None:
         key, _ = access.resolve_api_key("waalaxy")
         return WaalaxyClient(api_key=key)
 
-    def _run(fn):
+    def _run(fn, *, writes: bool = False):
         try:
             return fn()
         except ValueError as e:
             raise _bad(str(e))
         except UpstreamHTTPError as e:
-            raise _bad(_upstream_message(e))
+            raise _bad(_upstream_message(e, writes=writes))
         except (requests.ConnectionError, requests.Timeout) as e:
+            if writes:
+                raise _bad(_maybe_written(f"no answer (network/timeout, {type(e).__name__})"))
             raise _bad(f"Waalaxy unreachable (network/timeout) — retry later. {e}")
 
     waalaxy_v1.mount(mcp, _client, _run, _bad)
@@ -174,8 +182,7 @@ def register(mcp: FastMCP) -> None:
         (no pagination: every list comes back).
         """
         if op != "list":
-            raise _bad("unknown op — only op='list' exists here; lists are created with "
-                       "waalaxy_act(op='create_list')")
+            raise _bad("unknown op — only op='list' exists (lists are created in Waalaxy)")
         return _run(lambda: _client().list_prospect_lists())
 
     @mcp.tool()
@@ -192,8 +199,8 @@ def register(mcp: FastMCP) -> None:
         `cant_add_prospect_campaign_is_archived`.
         """
         if op != "list":
-            raise _bad("unknown op — only op='list' exists here; campaigns are created, paused "
-                       "and followed with waalaxy / waalaxy_act")
+            raise _bad("unknown op — only op='list' exists here; waalaxy(op='campaign') follows "
+                       "one (campaigns are created and started in Waalaxy)")
         return _run(lambda: _client().list_campaigns())
 
     @mcp.tool()
@@ -215,8 +222,8 @@ def register(mcp: FastMCP) -> None:
         (`campaign_id`, from `waalaxy_campaign`), through Waalaxy's legacy
         import route, which works on any plan and keeps fields the newer route
         drops (phoneNumbers, region, birthday, overwrite/add-existing flags).
-        Every other read or change of prospects/campaigns is `waalaxy` /
-        `waalaxy_act` (Advanced plan).
+        The ONLY write of this connector; reading prospects and campaigns is
+        `waalaxy` (Advanced plan).
 
         Exactly one of `prospect` (one → direct receipt) or `prospects`
         (many, max 100 per call → same receipt over the batch; ONE HTTP call
@@ -258,7 +265,7 @@ def register(mcp: FastMCP) -> None:
         that would be POSTed, without calling Waalaxy.
         """
         if op != "add":
-            raise _bad("unknown op — only op='add' exists here; every other change is waalaxy_act")
+            raise _bad("unknown op — only op='add' exists here (reading is `waalaxy`)")
         if (prospect is None) == (prospects is None):
             raise _bad("pass exactly one of `prospect` (a single one) or `prospects` (list)")
         batch = [prospect] if prospect is not None else list(prospects or [])
@@ -287,5 +294,6 @@ def register(mcp: FastMCP) -> None:
             batch, prospect_list_id, origin=origin, **flags))
         if dry_run:
             return {"dry_run": True, "total": len(batch), "would_post": body}
-        raw = _run(lambda: _client().add_prospects(batch, prospect_list_id, origin=origin, **flags))
+        raw = _run(lambda: _client().add_prospects(batch, prospect_list_id, origin=origin, **flags),
+                   writes=True)
         return _receipt(raw, batch, campaign_id)

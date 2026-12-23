@@ -1,5 +1,5 @@
 """Connecteur Waalaxy — prospection LinkedIn (developers.waalaxy.com) : les trois
-outils historiques sur les routes dépréciées (la paire `/v1` est dans
+outils historiques sur les routes dépréciées (le lecteur `/v1` est dans
 `test_waalaxy_v1.py`).
 
 Verrouille : l'entrée de registre (keyed byo-only, catégorie Prospection), la
@@ -18,8 +18,7 @@ from oto_mcp.connectors import verify as connector_verify
 from oto_mcp.tool_visibility import namespace_of
 from oto_mcp.tools import waalaxy
 
-EXPECTED_TOOLS = {"waalaxy_prospect_list", "waalaxy_campaign", "waalaxy_prospect", "waalaxy",
-                  "waalaxy_act"}
+EXPECTED_TOOLS = {"waalaxy_prospect_list", "waalaxy_campaign", "waalaxy_prospect", "waalaxy"}
 URL = "https://www.linkedin.com/in/jane-doe"
 
 
@@ -219,5 +218,26 @@ def test_add_receipt_edge_cases():
         cls.return_value.add_prospects.return_value = True
         out = fn(prospect_list_id="l1", prospect={"url": URL})
         assert out["imported"] == 0 and out["failed"][0]["code"] == "unexpected_response"
+    finally:
+        patcher.stop()
+
+
+@pytest.mark.parametrize("cut", ["timeout", "connection", 500, 503, 200])
+def test_a_write_without_an_answer_says_it_may_have_gone_through(cut):
+    import requests
+    from oto.tools.common.errors import UpstreamHTTPError
+    error = {"timeout": requests.Timeout("t"), "connection": requests.ConnectionError("c")}.get(
+        cut) or UpstreamHTTPError(cut, {}, service="waalaxy")
+    m, cls, patcher = _fn_with_mock_client()
+    try:
+        cls.return_value.add_prospects.side_effect = error
+        with pytest.raises(McpError, match="may have gone through. Check in Waalaxy") as ei:
+            asyncio.run(m.get_tool("waalaxy_prospect")).fn(prospect_list_id="l1",
+                                                           prospect={"url": URL})
+        assert "retry" not in str(ei.value)
+        if cut != 200:
+            cls.return_value.list_campaigns.side_effect = error
+            with pytest.raises(McpError, match="retry later"):
+                asyncio.run(m.get_tool("waalaxy_campaign")).fn()
     finally:
         patcher.stop()

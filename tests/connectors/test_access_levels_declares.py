@@ -41,7 +41,8 @@ def _population(montes: dict) -> dict[str, list[str]]:
 def test_il_y_a_des_connecteurs_a_niveaux(montes):
     assert set(_population(montes)) == set(al.DECLARED) == {"zoho", "zohodesk", "payfit", "zohosign", "silae", "supabase",
                                                          "google_search_console", "search_console",
-                                                         "google_docs", "google_drive", "google_slides"}
+                                                         "google_docs", "google_drive", "google_slides",
+                                                         "linkedin_ads"}
 
 
 def test_tout_outil_servi_a_sa_declaration(montes):

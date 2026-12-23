@@ -150,7 +150,7 @@ def test_a_la_reprise_le_pret_ne_suit_pas(live, pg_module_dsn):
                       granted_by="proprio")
     db.poser_pret_du_forfait(t["id"], org, "proprio", "sub:sonnet")
     db.update_trigger(t["id"], org, {"input": "x"}, par="membre")
-    repris, ancien, _ = db.reprendre_trigger(t["id"], org, "nouveau")
+    repris, ancien, _ = db.reprendre_trigger(t["id"], org, "nouveau", eteindre=False)
     assert (ancien, repris["sub"]) == ("proprio", "nouveau")
     assert repris["subscription_lent"] is False, "le prêt de l'ancien s'efface"
     assert repris["updated_by"] is None, "un transfert n'est pas une retouche"
@@ -237,6 +237,6 @@ def test_les_outils_plateforme_ne_valent_que_pour_l_agent_au_seul_proprietaire(l
         db.enqueue_job(ORG, "start", {}, sub="proprio")["id"]) == [], "enfilé à la main"
     assert db.outils_plateforme_du_travail(-1) == [], "introuvable"
 
-    repris = db.reprendre_trigger(seul["id"], ORG, "nouveau")
+    repris = db.reprendre_trigger(seul["id"], ORG, "nouveau", eteindre=False)
     assert repris[0]["platform_tools"] == [], "la liste ne suit pas l'agent"
     assert db.outils_plateforme_du_travail(travail(seul, sub="nouveau")) == []

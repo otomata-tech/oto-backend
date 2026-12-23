@@ -35,7 +35,7 @@ from starlette.concurrency import run_in_threadpool
 from . import (_abonnement, _acces_agent, _cle_exigee, _declencheur_recette, _instruction,
                _limites_du_run,
                _modele, _porte_du_hook, _procedure_du_travail, _projet_de_l_agent,
-               _secret_par_lien, _source_du_hook, runner_jobs)
+               _secret_par_lien, _source_du_hook, runner_don_prevenu, runner_jobs)
 from .. import (db, deprecations, org_store, outils_du_travail, ownership,
                 procedure_retiree, roles, runner_hook, runner_models, runner_tick,
                 session_visibility, signature_hmac, tool_alias, tool_registry,
@@ -571,6 +571,12 @@ class Trigger(BaseModel):
     #: avec_visibilites`) : `{"org": "editor"|"viewer"|null, "people": n}`.
     #: `org=null, people=0` = privé. Absent = backend plus ancien.
     visibility: Optional[AgentVisibility] = None
+    #: L'agent vient d'être DONNÉ (`op=give`) et son nouveau propriétaire ne l'a pas encore
+    #: allumé : lui seul le peut, cette première fois. `can_enable` = l'appelant peut
+    #: l'allumer maintenant — ce que l'interrupteur d'un écran lit. L'éteindre suit
+    #: `my_access`, comme toujours.
+    awaiting_owner: Optional[bool] = None
+    can_enable: Optional[bool] = None
 
 
 class RunnerArme(BaseModel):
@@ -788,8 +794,10 @@ class TriggerOut(BaseModel):
     connected: Optional[list[dict]] = None
     disconnected: Optional[list[dict]] = None
     remote_cleanup_failed: Optional[list[dict]] = None
-    #: `take_over` seulement : qui possédait l'agent avant la reprise, et combien
-    #: de travaux en attente sont passés au nouveau propriétaire.
+    #: `take_over` / `give` : qui possédait l'agent avant, et combien de travaux en
+    #: attente sont passés au nouveau propriétaire. Pour `give`, ce sont les événements
+    #: RETENUS d'un webhook, qui partent quand il l'allume ; 0 pour un agent programmé,
+    #: dont les occurrences en attente ont périmé.
     previous_owner: Optional[str] = None
     jobs_moved: Optional[int] = None
     #: `give` seulement (`_apres_le_don`) : l'ancien propriétaire gardé en éditeur
@@ -801,6 +809,8 @@ class TriggerOut(BaseModel):
         "Kept for the clients that still read it; removed once none does."))
     lend_ended: Optional[bool] = None
     handover_note: Optional[str] = None
+    #: `give` : l'e-mail au nouveau propriétaire est parti (`runner_don_prevenu`).
+    notified: Optional[bool] = None
     #: `shares` / `share` / `unshare` : avec qui l'agent est partagé.
     shares: Optional[list[AgentShare]] = None
 
@@ -2263,7 +2273,14 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
                 "son propriétaire est toujours membre de l'org : un agent ne se reprend "
                 "qu'à un membre parti. Pour le modifier, demande-lui de te le partager "
                 "en éditeur (`op=share`).")
-        return _transferer(ctx, t, ctx.sub, "REPRIS")
+        # Un agent ALLUMÉ sur un abonnement partirait dès l'occurrence suivante sur
+        # celui du repreneur : même garde qu'une pose, jugée sur LUI — refusée, rien
+        # n'est écrit. Éteint, il se reprend librement : le rallumage rejuge le
+        # propriétaire stocké.
+        famille = runner_models.famille(t.get("model"))
+        if t.get("enabled") and _abonnement.est_abonnement(famille):
+            _abonnement.exiger_a_la_pose(ctx.sub, None, famille, org_id=ctx.org_id)
+        return _transferer(ctx, t, ctx.sub, "REPRIS", eteindre=False)
 
     if inp.op == "give":
         # ⚠️ Le PROPRIÉTAIRE seul, et vers un membre RÉEL de l'org : un admin
@@ -2290,10 +2307,15 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
                     "previous_owner": ctx.sub, "jobs_moved": 0}
         # Lu AVANT le transfert, qui l'efface (`db.reprendre_trigger`).
         pret_avant = bool(t.get("subscription_lent"))
-        donne = _transferer(ctx, t, destinataire, "DONNÉ")
+        # ⚠️ ÉTEINT (22/12/2026) : l'agent agit désormais avec les comptes du
+        # destinataire, c'est à lui de l'allumer. D'où aucune garde d'abonnement ici :
+        # elle se juge quand il l'allume (`op=update enabled=true`).
+        donne = _transferer(ctx, t, destinataire, "DONNÉ", eteindre=True)
         return {**donne, **_apres_le_don(ctx, donne["trigger"],
                                          garder=inp.keep_previous_owner is not False,
-                                         pret_avant=pret_avant)}
+                                         pret_avant=pret_avant,
+                                         retenus=db.file_du_declencheur(
+                                             int(t["id"]), ctx.org_id)["held"])}
 
     if inp.op in ("shares", "share", "unshare"):
         return _partager(ctx, inp)
@@ -2486,6 +2508,7 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         # opposés pour la même org, et celui qu'on retirerait est le seul qui dit
         # quoi faire.
         actuel = _actuel()
+        _exiger_le_premier_allumage(ctx, actuel)
         recette_rallumee = _declencheur_recette.est_recette(actuel)
         # La famille EFFECTIVE de ce rallumage : celle posée DANS cet appel s'il
         # y en a une, sinon celle déjà en base — c'est elle, et seulement elle,
@@ -2651,6 +2674,8 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         lu.pop("juge", None)
         lu.pop("prete", None)
         if _actuel():
+            if champs.get("enabled") is True:
+                _exiger_le_premier_allumage(ctx, _actuel())
             _juger(_actuel(), stockee=True)
         raise AuthzDenied(404, "trigger_not_found", "automatisation inconnue")
     if a_ranger:
@@ -2665,6 +2690,18 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
                                  runner_hook.nouvelle_adresse())
         t = db.get_trigger(inp.trigger_id, ctx.org_id) or t
     return {"trigger": _avec_hook(ctx.org_id, t), **_a_ajouter(a_ajouter)}
+
+
+def _exiger_le_premier_allumage(ctx: ResolvedCtx, agent: Optional[dict]) -> None:
+    """Un agent DONNÉ s'allume la première fois par son nouveau propriétaire, et par lui
+    seul : il agit avec ses comptes. Allumé une fois, les droits ordinaires reprennent.
+    L'écriture le juge aussi (`db.update_trigger`)."""
+    if agent and agent.get("awaiting_owner") and agent.get("sub") != ctx.sub:
+        raise AuthzDenied(
+            403, "trigger_awaiting_owner",
+            "cet agent vient d'être donné et son nouveau propriétaire ne l'a pas encore "
+            "allumé : lui seul peut le faire cette première fois. Ensuite, ceux qui "
+            "peuvent le modifier peuvent l'allumer et l'éteindre.")
 
 
 def _a_ajouter(outils: list[str]) -> dict:
@@ -2698,20 +2735,17 @@ def _destinataire_du_don(ctx: ResolvedCtx, inp: TriggerInput) -> str:
     return membres[0]
 
 
-def _transferer(ctx: ResolvedCtx, t: dict, nouveau_sub: str, geste: str) -> dict:
-    """`take_over` et `give` : `nouveau_sub` devient le propriétaire de l'agent.
+def _transferer(ctx: ResolvedCtx, t: dict, nouveau_sub: str, geste: str, *,
+                eteindre: bool) -> dict:
+    """`take_over` et `give` : `nouveau_sub` devient le propriétaire de l'agent, éteint
+    s'il le REÇOIT (`eteindre`, voir `db.reprendre_trigger`), dans son état s'il le
+    reprend lui-même.
 
-    Un agent ALLUMÉ sur un abonnement partirait dès l'occurrence suivante sur celui
-    du nouveau propriétaire : même garde qu'une pose, jugée sur LUI — refusée, rien
-    n'est écrit, et l'agent reste à son propriétaire ; éteint, il se transfère
-    librement, le rallumage rejugeant le propriétaire stocké. Les partages restent
-    en place, mais ceux de l'ancien propriétaire ne prêtent pas le forfait du
-    nouveau (`_forfait_prete` exige `granted_by` = propriétaire courant), et le prêt
-    de l'ancien s'efface (`db.reprendre_trigger`) : le nouveau prête le sien, ou pas."""
-    famille = runner_models.famille(t.get("model"))
-    if t.get("enabled") and _abonnement.est_abonnement(famille):
-        _abonnement.exiger_a_la_pose(nouveau_sub, None, famille, org_id=ctx.org_id)
-    transfere = db.reprendre_trigger(t["id"], ctx.org_id, nouveau_sub)
+    Les partages restent en place, mais ceux de l'ancien propriétaire ne prêtent pas le
+    forfait du nouveau (`_forfait_prete` exige `granted_by` = propriétaire courant), et
+    le prêt de l'ancien s'efface (`db.reprendre_trigger`) : le nouveau prête le sien, ou
+    pas."""
+    transfere = db.reprendre_trigger(t["id"], ctx.org_id, nouveau_sub, eteindre=eteindre)
     if transfere is None:
         raise AuthzDenied(404, "trigger_not_found", "automatisation inconnue")
     nouveau, ancien, deplaces = transfere
@@ -2722,7 +2756,8 @@ def _transferer(ctx: ResolvedCtx, t: dict, nouveau_sub: str, geste: str) -> dict
             "previous_owner": ancien, "jobs_moved": deplaces}
 
 
-def _apres_le_don(ctx: ResolvedCtx, t: dict, *, garder: bool, pret_avant: bool) -> dict:
+def _apres_le_don(ctx: ResolvedCtx, t: dict, *, garder: bool, pret_avant: bool,
+                  retenus: int) -> dict:
     """Ce que `give` fait APRÈS le transfert — et `take_over` jamais. Le transfert est
     écrit d'abord (`db.reprendre_trigger`, une transaction avec ses travaux) : ce qui
     suit n'OUVRE qu'un partage, jamais un prêt, et un échec à mi-chemin laisse l'agent
@@ -2735,6 +2770,9 @@ def _apres_le_don(ctx: ResolvedCtx, t: dict, *, garder: bool, pret_avant: bool) 
     dans une org qui sert la famille par son pool exclusif, il lui ouvre l'écriture
     (`db._partage_ouvrant_le_pool`). Rien n'est partagé à l'org : le nouveau propriétaire
     le partage lui-même (`op=share`).
+
+    Le nouveau propriétaire est prévenu par e-mail (`runner_don_prevenu`) : l'agent est
+    éteint, rien ne tourne tant qu'il ne l'allume pas.
 
     L'agent servi l'est du point de vue de l'appelant (`can_edit` dit s'il garde la
     main)."""
@@ -2752,19 +2790,22 @@ def _apres_le_don(ctx: ResolvedCtx, t: dict, *, garder: bool, pret_avant: bool) 
         ferme=_acces_agent.forfait_ferme(ctx.sub, lu))
     personnel = lu.get("model") in runner_models.MODELES_PERSONNELS
     pool = personnel and int(lu["id"]) in db.servis_par_le_pool([int(lu["id"])])
+    note = ("It is switched off: its new owner, and only they, switch it on the first "
+            "time. ")
     if not personnel:
-        note = "It runs on the org's key: whoever holds a write share can edit it."
+        note += "It runs on the org's key: whoever holds a write share can edit it."
     else:
-        note = ("Nothing is shared with the org or lent: it now runs on the new owner's "
-                "personal plan, so only they and the editors they name can change it; "
-                "others can pause it. They can share it and lend it (op=share, op=lend).")
+        note += ("Nothing is shared with the org or lent: it now runs on the new owner's "
+                 "personal plan, so only they and the editors they name can change it; "
+                 "others can pause it. They can share it and lend it (op=share, op=lend).")
     if garder and personnel and not pool:
         note += (" You stay a named editor, but on their plan you can only pause it "
                  "until they lend it.")
     elif garder:
         note += " You stay an editor and can keep changing it, until they remove you."
     return {"trigger": servi, "kept_previous_owner": garder, "lend_ended": pret_avant,
-            "handover_note": note}
+            "handover_note": note,
+            "notified": runner_don_prevenu.prevenir(ctx.sub, lu, retenus=retenus)}
 
 
 def _partager(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
@@ -3251,16 +3292,19 @@ async def _hook_auth(ctx: ResolvedCtx, inp: HookAuthInput) -> dict:
 
 
 def _sans_adresse_brute(rep: dict) -> dict:
-    """La SORTIE des deux capacités qui servent un agent : aucun `hook_slug` n'en
-    sort, quel que soit le chemin qui a fabriqué la réponse. `_avec_hook` le
-    retire déjà ; ceci tient même pour une réponse qui ne passerait pas par lui
-    — sans preuve (`none`), l'adresse EST le credential."""
+    """La SORTIE des deux capacités qui servent un agent : `can_enable` y est posé
+    (`_acces_agent.avec_allumage`), et aucun `hook_slug` n'en sort, quel que soit le
+    chemin qui a fabriqué la réponse. `_avec_hook` le retire déjà ; ceci tient même pour
+    une réponse qui ne passerait pas par lui — sans preuve (`none`), l'adresse EST le
+    credential."""
     for cle in ("trigger", "triggers"):
         v = rep.get(cle)
         if isinstance(v, dict):
-            rep[cle] = {k: x for k, x in v.items() if k != "hook_slug"}
+            rep[cle] = {k: x for k, x in _acces_agent.avec_allumage(v).items()
+                        if k != "hook_slug"}
         elif isinstance(v, list):
-            rep[cle] = [{k: x for k, x in t.items() if k != "hook_slug"}
+            rep[cle] = [{k: x for k, x in _acces_agent.avec_allumage(t).items()
+                         if k != "hook_slug"}
                         if isinstance(t, dict) else t for t in v]
     return rep
 
@@ -3393,6 +3437,10 @@ CAPABILITIES += [
             DeclaredError(400, "link_self", "`link` d'un agent vers lui-même"),
             DeclaredError(400, "keep_previous_owner_give_only",
                           "`keep_previous_owner` hors de `op=give`"),
+            DeclaredError(403, "trigger_awaiting_owner",
+                          "`update enabled=true` par un autre que le propriétaire, sur un "
+                          "agent donné que celui-ci n'a pas encore allumé (`can_enable` "
+                          "le dit)"),
             DeclaredError(403, "give_human_only",
                           "`op=give` depuis un agent hébergé (jeton de délégation)"),
             DeclaredError(400, "link_cycle",
@@ -3680,9 +3728,10 @@ CAPABILITIES += [
             "become the agent's owner — it then acts as YOU and, on a personal "
             "model subscription, runs on yours; its queued jobs move with it) / give "
             "(owner only: `share_with_email` or `share_with_sub` of a member of THIS "
-            "org becomes the owner — the agent then acts as THEM, and its queued jobs "
-            "move with it; an agent switched ON on your personal subscription is "
-            "refused unless they can run it — disable it first, they re-enable it. "
+            "org becomes the owner — the agent then acts as THEM, so it arrives "
+            "switched OFF and only they switch it on the first time (`awaiting_owner`, "
+            "`can_enable`; `trigger_awaiting_owner`); they are told by email. Queued "
+            "occurrences expire; a webhook's queued events are held until then. "
             "A person's gesture: refused to a hosted agent (`give_human_only`). "
             "You stay a named editor (`keep_previous_owner`, default true; `false` "
             "leaves nothing): that share never lends THEIR plan, but in an org that "

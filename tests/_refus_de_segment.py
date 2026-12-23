@@ -1,18 +1,17 @@
-"""Le refus d'identifiant d'oto-core, tel que la bibliothèque le lève, et des tests sans réseau.
-
-La version épinglée peut ne pas encore définir la classe : le double porte le même nom, le
-même module et les mêmes messages.
-"""
+"""Le refus d'identifiant d'oto-core, levé par la bibliothèque, et des tests sans réseau."""
 from __future__ import annotations
 
 import pytest
 
-PathSegmentRefused = type("PathSegmentRefused", (ValueError,),
-                          {"__module__": "oto.tools.common.path_segment"})
+from oto.tools.common.path_segment import PathSegmentRefused, path_segment
 
 
 def refus(argument: str = "object_id") -> Exception:
-    return PathSegmentRefused(f"{argument} must not hold a slash.")
+    try:
+        path_segment("a/b", argument)
+    except PathSegmentRefused as e:
+        return e
+    raise AssertionError("la bibliothèque a accepté l'identifiant")
 
 
 @pytest.fixture

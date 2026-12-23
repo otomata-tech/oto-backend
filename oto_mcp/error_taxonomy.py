@@ -28,6 +28,8 @@ from .mcp_errors import ErreurAmont, McpError
 from mcp.types import INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST
 from pydantic import ValidationError
 
+from oto.tools.common.path_segment import PathSegmentRefused
+
 # JSON-RPC codes for user INPUT/CONFIG errors (native counterpart of an upstream 4xx):
 # "set your key", "connect your account", invalid param/org. Raised
 # intentionally by the tools/capabilities, not backend bugs.
@@ -302,17 +304,12 @@ def _is_upstream_managed_error(exc) -> bool:
     return False
 
 
-#: oto-core's refusal of a value that is not one path segment, by module and class: the
-#: locked version may not define it yet.
-_PATH_REFUSAL = ("oto.tools.common.path_segment", "PathSegmentRefused")
-
-
 def _refused_identifier(exc) -> Optional[BaseException]:
     """The library's refusal of an identifier before sending, wherever it is in the chain,
     else None. Its message names the argument, never the value received. Any other
     `ValueError` stays what it was: possibly a bug of ours."""
     for e in _chain(exc):
-        if (type(e).__module__, type(e).__name__) == _PATH_REFUSAL:
+        if isinstance(e, PathSegmentRefused):
             return e
     return None
 

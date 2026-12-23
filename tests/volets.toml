@@ -208,6 +208,7 @@ chemins = [
   "oto_mcp/roles.py",
   "oto_mcp/ownership.py",
   "oto_mcp/verrou_org.py",
+  "oto_mcp/session_tableau_de_bord.py",  # la session d'une personne dans l'écran déclaré
   "oto_mcp/garde_admin.py",  # garde des rôles plateforme : session + MFA (CASA 3.3.1)
   "oto_mcp/outils_du_travail.py",  # liste d'outils du travail hébergé, tenue à chaque appel
   "oto_mcp/url_perimeter.py",

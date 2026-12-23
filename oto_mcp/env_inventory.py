@@ -843,6 +843,16 @@ _REGLAGES: tuple[Variable, ...] = (
              "lui seul. Vide = toute demande refusée (`403 client_forbidden`), la "
              "connexion par le navigateur est alors fermée.",
              ("oto_mcp/desktop_handoff.py:89",)),
+    Variable("OTO_DASHBOARD_CLIENT_IDS", Classe.REGLAGE, "",
+             "Ids d'application Logto (claim `azp`/`client_id` du JWT), séparés par des "
+             "virgules, du tableau de bord de l'instance — la même valeur que l'écran "
+             "reçoit à sa construction (`VITE_LOGTO_APP_ID`). Un id seul vaut chez "
+             "l'annuaire de l'instance (`LOGTO_ENDPOINT`) ; `<émetteur>#<id>` nomme l'écran "
+             "d'un tenant tiers qui a le sien. Publier un projet lisible sans compte n'est ouvert "
+             "qu'à une session de cette application. Vide = tout est refusé (`403 publication_reservee_a_l_humain`), "
+             "avec un avertissement au démarrage. Distinct de "
+             "`OTO_DESKTOP_HANDOFF_CLIENT_IDS`, qui ouvre un autre geste.",
+             ("oto_mcp/session_tableau_de_bord.py:42",)),
     Variable("OTO_ANON_RATE_PER_MIN", Classe.REGLAGE, "120",
              "Débit anonyme (req/min) par endpoint de projet publié.",
              ("oto_mcp/subdomain_project.py:132",)),

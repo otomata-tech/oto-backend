@@ -736,7 +736,7 @@ def unpublish_project_mcp(sub: str, project_id: int) -> dict:
     return _view(db.get_project_by_id(project_id), sub)
 
 
-def publish_project_mcp(sub: str, row: dict, *, access_mode: str,
+def publish_project_mcp(ctx: ResolvedCtx, row: dict, *, access_mode: str,
                         mcp_slug: Optional[str], mcp_tools: Optional[list[str]],
                         expose_datastore: Optional[bool] = None,
                         expose_datastore_write: Optional[bool] = None,
@@ -745,12 +745,18 @@ def publish_project_mcp(sub: str, row: dict, *, access_mode: str,
     """Cœur de la publication MCP d'un projet (ADR 0032) — partagé par la capacité
     `oto_project` et par le « Partager » unifié (`oto_resource` audience public/secret,
     ADR 0048 B3). Le caller a déjà gaté `can_govern` ; s'y ajoute ICI, pour tous les
-    chemins et tous les modes d'accès, l'appartenance au propriétaire (#1176,
-    `_publication.exiger_appartenance`) : un gérant extérieur ne publie pas ; et un mode
+    chemins, la session d'une personne pour un mode servi sans compte
+    (`_publication.reserver_a_une_personne`, sur `ctx`), l'appartenance au propriétaire
+    (#1176, `_publication.exiger_appartenance`) : un gérant extérieur ne publie pas ; et un mode
     en pause ne se publie par aucun chemin (`_publication.refuser_mode_en_pause`). Lève
     `AuthzDenied` sur entrée invalide (tools vide en public/org, slug manquant, slug pris)."""
-    project_id = int(row["id"])
+    sub, project_id = ctx.sub, int(row["id"])
     _publication.refuser_mode_en_pause(access_mode)
+    if access_mode != "org":
+        _publication.reserver_a_une_personne(
+            ctx, "this project and the tables linked to it"
+            if access_mode == "secret" and expose_datastore is not False else "this project",
+            "Publishing is done from the dashboard, on the project's page.")
     _publication.exiger_appartenance(sub, project_id)
     tools = [t for t in (mcp_tools or []) if t and t.strip()]
     # Un endpoint `anonymous`/`org` EST un preset d'outils figé → liste requise. Un lien
@@ -1570,18 +1576,8 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
                  "`mcp_access` requis : 'org' (les membres de l'org, avec leur compte) ou "
                  "'anonymous' (le web entier, et listé dans l'annuaire public). Il n'y "
                  "a pas de défaut raisonnable ici — le plus ouvert l'était.")
-        # Avant le refus fait à un agent, qui renvoie au dashboard : là non plus, un mode
-        # en pause ne se publie pas.
-        _publication.refuser_mode_en_pause(inp.mcp_access)
-        if inp.mcp_access in ("anonymous", "secret"):
-            quoi = "this project"
-            if inp.mcp_expose_datastore is not False:
-                quoi = "this project and the tables linked to it"
-            _publication.refuser_si_agent(
-                ctx, quoi,
-                "Publishing is done from the dashboard, on the project's page.")
         return publish_project_mcp(
-            sub, row, access_mode=inp.mcp_access, mcp_slug=inp.mcp_slug,
+            ctx, row, access_mode=inp.mcp_access, mcp_slug=inp.mcp_slug,
             mcp_tools=inp.mcp_tools, expose_datastore=inp.mcp_expose_datastore,
             expose_datastore_write=inp.mcp_expose_datastore_write,
             expose_docs=inp.mcp_expose_docs,
@@ -2050,7 +2046,9 @@ CAPABILITIES += [
             "anonymous/org (the datastore and the pages stay private). Publishing takes "
             "governing the project AND being a member of the org that owns it (the parent org "
             "of an owning team; the owner themself for a personal project) — a manager from outside is refused 403 "
-            "`publish_requires_membership`. unpublish_mcp removes it, open to whoever "
+            "`publish_requires_membership`. A mode without login is published by a person signed "
+            "in to the dashboard: refused to an agent and to an API token, 403 "
+            "`publication_reservee_a_l_humain`. unpublish_mcp removes it, open to whoever "
             "governs. get returns "
             "mcp_slug/mcp_access/mcp_tools/mcp_expose_datastore/mcp_url."
         ),
@@ -2059,6 +2057,7 @@ CAPABILITIES += [
                               "procédure liée, sans `confirm=true` — rien n'a été "
                               "archivé ; `details.unreachable` dit ce qui l'aurait été"),
                 _publication.REFUS_HORS_ORG,
+                _publication.REFUS_SANS_PERSONNE,
                 _publication.REFUS_MODE_EN_PAUSE,
                 DeclaredError(400, "name_too_long",
                               f"op=create, update ou copy avec un `name` de plus de "

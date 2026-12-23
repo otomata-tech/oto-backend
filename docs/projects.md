@@ -576,19 +576,22 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > d'Alexis après l'inventaire des chemins d'élargissement : « org = explicite, public =
 > interdit à l'agent ». `mcp_access` **n'a plus de défaut** (il valait `anonymous` — le
 > web entier, *et* listé dans l'annuaire public : publier sans rien préciser était le
-> geste le plus ouvert) ; et `anonymous`/`secret` sont refusés
-> (`publication_reservee_a_l_humain`, 403) quand l'appel vient de la face **MCP**, que
-> `ResolvedCtx.channel` nomme depuis les deux seuils (`_mcp_adapter`, `_rest_adapter`).
+> geste le plus ouvert) ; et un mode servi sans compte se publie depuis la **session d'une
+> personne**, reconnue positivement : le canal que pose l'adaptateur (`ResolvedCtx.channel ==
+> "rest"`) et la session du tableau de bord (`session_tableau_de_bord.ecart` : un JWT vérifié
+> dont l'application cliente et l'émetteur sont déclarés par `OTO_DASHBOARD_CLIENT_IDS`, hors
+> « en tant que »). Tout le reste est refusé (`publication_reservee_a_l_humain`, 403), origine
+> inconnue et réglage absent compris — le démarrage avertit d'un réglage absent.
+> La garde vit dans `publish_project_mcp` (`_publication.reserver_a_une_personne`), avant toute
+> écriture : `oto_project`, `oto_resource`, leurs routes et tout appelant à venir la traversent,
+> republier (changer la liste d'outils) compris. Le mode `org` n'est pas concerné.
 > L'asymétrie est délibérée : un contenu d'org reste dans une population nommée et se
 > reprend, un contenu servi sans login est indexable et ne se reprend pas.
-> ⚠️ **Ce n'est pas un contrôle d'accès mais un cran d'intention** : un porteur de jeton
-> peut toujours appeler la face REST. Il vise le geste non voulu, pas l'adversaire — le
-> nommer « sécurité » ferait croire le vrai contrôle posé. Même régime pour `oto_doc
-> op=set_public` (l'OUVERTURE seule : `public=false` reste permis, sinon un agent
-> constaterait une fuite sans pouvoir la refermer) et `oto_procedure op=publish`, dont
-> le `visibility` perd aussi son défaut `public`. Le canal se lit sur le MONTAGE
-> (`tests/test_canal_d_appel.py`) : non posé, toutes ces gardes seraient vertes et
-> inertes. **Sonde de
+> `oto_doc op=set_public` (l'OUVERTURE seule : `public=false` reste permis), le lien d'une
+> procédure et `oto_procedure op=publish` (dont le `visibility` n'a pas de défaut) ont leur
+> propre règle (`_publication.refuser_si_agent`) ; le canal se lit sur le MONTAGE
+> (`tests/test_canal_d_appel.py`). `tests/test_ouvertures_sans_compte.py` joue chaque voie qui
+> publie un projet. **Sonde de
 > publication NON bloquante** (`_mcp_unresolvable_tools`) : pour un preset sans login, les tools
 > **non credential-less** (`secret_kind≠none`) ou dont le connecteur n'a pas de clé résoluble pour
 > l'org propriétaire sont **publiés quand même** mais **échouent proprement à l'appel** (McpError,

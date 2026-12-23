@@ -394,6 +394,7 @@ REFUS: tuple[DeclaredError, ...] = (
     # #1176 — audience public/secret par un gérant qui n'est pas membre de l'org
     # propriétaire : levé par `publish_project_mcp`, la règle unique de publication.
     _publication.REFUS_HORS_ORG,
+    _publication.REFUS_SANS_PERSONNE,
     _publication.REFUS_MODE_EN_PAUSE,
     DeclaredError(403, "inherit_beyond_sharer_rights",
                   "`credentials='inherit'` demandé par qui n'est pas membre de l'org "

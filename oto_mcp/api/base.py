@@ -546,13 +546,15 @@ async def _authenticate(
     _EMAIL_VERIFIE.set((sub, email_verifie))
     # Les facteurs se lisent sous l'identité Logto VÉRIFIÉE (le `sub` du jeton, avant le
     # drain d'alias) : un ancien identifiant redirigé n'a plus de ligne sous le canonique.
-    porteur = garde_admin.Porteur(garde_admin.SESSION, sub,
-                                  sub_logto=access_token.claims.get("sub"))
-    garde_admin.poser(porteur)
     # L'application CLIENTE de la session, lue sur les claims VÉRIFIÉES seulement (jamais
     # un attribut posé par le vérificateur) : `azp`, à défaut `client_id`.
     client_id = (access_token.claims.get("azp") or access_token.claims.get("client_id")
                  or None)
+    porteur = garde_admin.Porteur(garde_admin.SESSION, sub,
+                                  sub_logto=access_token.claims.get("sub"),
+                                  client_id=client_id,
+                                  emetteur=access_token.claims.get("iss"))
+    garde_admin.poser(porteur)
     _memoriser_porteur(request, cle, sub, email_verified=email_verifie, porteur=porteur,
                        client_id=client_id)
     servi = _maybe_view_as(sub, apply_view_as)

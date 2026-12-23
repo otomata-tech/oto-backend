@@ -354,6 +354,19 @@ CLE_MAITRE_DE_BANC = "5" * 64
 
 
 @pytest.fixture
+def session_de_personne(monkeypatch) -> Iterator[None]:
+    """Ce que pose l'authentification REST pour une personne connectée au tableau de bord
+    (`session_tableau_de_bord`), pour les bancs qui appellent un handler sans la route."""
+    from oto_mcp import garde_admin
+    emetteur, client = "https://auth.exemple.test/oidc", "spa-tableau-de-bord"
+    monkeypatch.setenv("OTO_DASHBOARD_CLIENT_IDS", f"{emetteur}#{client}")
+    jeton = garde_admin.poser(garde_admin.Porteur(
+        garde_admin.SESSION, "u-session", client_id=client, emetteur=emetteur))
+    yield
+    garde_admin._PORTEUR_REST.reset(jeton)
+
+
+@pytest.fixture
 def cle_maitre(monkeypatch: pytest.MonkeyPatch) -> str:
     """Pose une clé maître de banc : publier une page ou une procédure scelle le jeton
     du lien, et sans clé, sceller lève (aucun lien en clair de repli)."""

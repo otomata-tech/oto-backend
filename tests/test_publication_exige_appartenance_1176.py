@@ -20,10 +20,13 @@ handler), pour CHAQUE chemin de publication :
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 # Publier scelle le jeton du lien (`db/jetons_de_lien.py`) : il faut la clé maître.
-pytestmark = pytest.mark.usefixtures("cle_maitre")
+# La règle d'appartenance se juge sur la session d'une personne.
+pytestmark = pytest.mark.usefixtures("cle_maitre", "session_de_personne")
 
 from oto_mcp import access, db, group_store, org_store, ownership
 from oto_mcp.capabilities import media_and_files as F
@@ -100,18 +103,19 @@ def _ressource(sub, surface=R, **args):
     """`oto_resource` (ou `_v2`) par le chemin servi : règle d'autz PUIS handler."""
     inp = (R.ResourceInput if surface is R else R2.ResourceInputV2)(**args)
     def _go():
-        ctx = RESOURCE_GOVERN()(RawCtx(sub=sub), inp)
+        ctx = replace(RESOURCE_GOVERN()(RawCtx(sub=sub), inp), channel="rest")
         return R._resources(ctx, inp)
     return _essai(_go)
 
 
 def _projet(sub, m, **args):
-    return _essai(lambda: P._project(ResolvedCtx(sub=sub, org_id=_org_de(sub, m)),
+    return _essai(lambda: P._project(ResolvedCtx(sub=sub, org_id=_org_de(sub, m),
+                                                 channel="rest"),
                                      P.ProjectInput(**args)))
 
 
 def _doc(sub, m, **args):
-    return _essai(lambda: D._doc(ResolvedCtx(sub=sub, org_id=_org_de(sub, m)),
+    return _essai(lambda: D._doc(ResolvedCtx(sub=sub, org_id=_org_de(sub, m), channel="rest"),
                                  D.DocInput(**args)))
 
 
@@ -167,7 +171,7 @@ def test_gerant_exterieur_ne_rend_pas_un_fichier_public(depublie, monkeypatch):
     monkeypatch.setattr(media_store, "presign_get", lambda key, **kw: "https://exemple.test/s")
     monkeypatch.setattr(access, "current_org", lambda sub: _org_de(sub, m))
     inp = F.ProjectFilePublicInput(project_id=m["org"], file_id=m["fichier"], public=True)
-    r = _essai(lambda: F._file_public(ResolvedCtx(sub=EXTERNE), inp))
+    r = _essai(lambda: F._file_public(ResolvedCtx(sub=EXTERNE, channel="rest"), inp))
     assert r == ("refus", 403, CODE)
     assert ouverts == []        # l'ACL n'a pas bougé
     # Refermer reste ouvert ; le membre ouvre.

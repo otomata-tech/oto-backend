@@ -119,6 +119,11 @@ class Porteur:
     # L'identifiant Logto du JWT vérifié (session seule) : c'est LUI dont on lit les
     # facteurs, pas le canonique — un ancien identifiant redirigé n'a plus de ligne.
     sub_logto: Optional[str] = None
+    # L'application OAuth CLIENTE et l'émetteur du JWT, lus sur ses claims VÉRIFIÉES
+    # (session REST seule) : un identifiant d'application ne vaut que chez son émetteur
+    # (`session_tableau_de_bord`).
+    client_id: Optional[str] = None
+    emetteur: Optional[str] = None
 
 
 @dataclass(frozen=True)

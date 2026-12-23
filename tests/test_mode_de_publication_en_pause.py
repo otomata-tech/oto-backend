@@ -23,7 +23,7 @@ from oto_mcp.db import projects as db_projects
 from _mcp_app import static_mcp
 from test_face_anonyme_un_registre import _ENTETES, _INIT, _Session
 
-pytestmark = pytest.mark.usefixtures("cle_maitre")
+pytestmark = pytest.mark.usefixtures("cle_maitre", "session_de_personne")
 
 CODE = "secret_link_paused"
 PROPRIO = "u-pause-proprio"
@@ -106,7 +106,8 @@ def test_une_publication_en_place_ne_bouge_pas(projet, voie):
 def test_le_coeur_commun_refuse_sans_passer_par_une_capacite(projet):
     _, pid = projet
     with pytest.raises(AuthzDenied) as e:
-        P.publish_project_mcp(PROPRIO, db.get_project_by_id(pid), access_mode="secret",
+        P.publish_project_mcp(ResolvedCtx(sub=PROPRIO, channel="rest"),
+                              db.get_project_by_id(pid), access_mode="secret",
                               mcp_slug=None, mcp_tools=OUTILS)
     assert e.value.code == CODE
 

@@ -1236,6 +1236,11 @@ def main():
     from . import egress
     egress.verifier_reglages()
 
+    # Le tableau de bord de l'instance (`OTO_DASHBOARD_CLIENT_IDS`) : non déclaré, les
+    # gestes qui lui sont réservés sont refusés — dit ici, au démarrage.
+    from . import session_tableau_de_bord
+    session_tableau_de_bord.avertir()
+
     # L'ancienne clé de signature (`OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS`), posée le temps
     # d'une rotation : égale à la clé courante, elle refuse le démarrage ici, jamais une
     # rotation qui n'en est pas une en silence. Cf. `cle_de_signature`.

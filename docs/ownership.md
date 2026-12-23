@@ -341,7 +341,9 @@ qui l'atteint :
   `public=true` (garde `write` d'abord).
 
 `op=update` ne publie pas (les champs de publication y sont refusés,
-`publication_field_on_update`) ; corriger `mcp_instructions_md` reste sous `can_govern`.
+`publication_field_on_update`) ; un projet publié sans compte demande en plus la session d'une
+personne dans le tableau de bord (`_publication.reserver_a_une_personne`,
+`docs/projects.md`) ; corriger `mcp_instructions_md` reste sous `can_govern`.
 
 **Ce qui reste ouvert au gérant extérieur** : dépublier (`audience=private`,
 `unpublish_mcp`, refermer une page ou un fichier — réduire la portée n'est jamais

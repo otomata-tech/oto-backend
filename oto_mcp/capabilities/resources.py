@@ -749,16 +749,18 @@ def _publish_audience(ctx: ResolvedCtx, inp: ResourceInput, rid: str,
     if inp.resource_type != "project":
         raise AuthzDenied(400, "publication_unsupported",
                           "La publication n'existe que pour les projets.")
-    # Mode en pause, puis #1176 — refusés ici, sur le chemin de cette capacité, avant toute
-    # lecture ; `publish_project_mcp` les re-garde pour tout appelant.
+    # Mode en pause, personne, puis #1176 — refusés ici, sur le chemin de cette capacité,
+    # avant toute lecture ; `publish_project_mcp` les re-garde pour tout appelant.
     _publication.refuser_mode_en_pause(access_mode)
+    _publication.reserver_a_une_personne(
+        ctx, "this project", "Publishing is done from the dashboard, on the project's page.")
     _publication.exiger_appartenance(ctx.sub, int(rid))
     row = db.get_project_by_id(int(rid))
     if not row:
         raise AuthzDenied(404, "not_found", "projet introuvable.")
     from . import projects as P
     tools = inp.mcp_tools or list(row.get("mcp_tools") or [])
-    return P.publish_project_mcp(ctx.sub, row, access_mode=access_mode,
+    return P.publish_project_mcp(ctx, row, access_mode=access_mode,
                                  mcp_slug=inp.mcp_slug, mcp_tools=tools)
 
 
@@ -1055,7 +1057,9 @@ PUBLICATION_DESCRIPTION = (
     "PUBLISHING (`public`) also takes being a member of the org that owns the "
     "project (the parent org of an owning team; the owner themself for a personal "
     "project): a manager from outside is refused 403 `publish_requires_membership` — "
-    "`private` (unpublish) stays open to whoever governs.")
+    "`private` (unpublish) stays open to whoever governs. Serving a project WITHOUT LOGIN is "
+    "done by a person signed in to the dashboard: refused to an agent and to an API token, "
+    "403 `publication_reservee_a_l_humain`.")
 
 PAUSE_DESCRIPTION = (
     "`secret` (unlisted link) is paused for now: refused 403 `secret_link_paused`, nothing "

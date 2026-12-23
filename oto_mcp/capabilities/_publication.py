@@ -25,6 +25,8 @@ faces et non sur la fonction qui le pose.
 """
 from __future__ import annotations
 
+from typing import Optional
+
 from .. import ownership
 from ..db import projects as db_projects
 from ._types import AuthzDenied, DeclaredError, ResolvedCtx
@@ -44,10 +46,15 @@ REFUS_MODE_EN_PAUSE = DeclaredError(
     "nommées, ou publier en mode `org`")
 
 
+def en_pause(access_mode: Optional[str]) -> bool:
+    """Ce mode de publication est-il en pause (`db.projects.MCP_ACCESS_EN_PAUSE`) ?"""
+    return access_mode in db_projects.MCP_ACCESS_EN_PAUSE
+
+
 def refuser_mode_en_pause(access_mode: str) -> None:
     """Refuse de publier dans un mode en pause (`db.projects.MCP_ACCESS_EN_PAUSE`), pour
     tout appelant et sans se rabattre sur un autre mode. Dépublier n'est pas concerné."""
-    if access_mode in db_projects.MCP_ACCESS_EN_PAUSE:
+    if en_pause(access_mode):
         raise AuthzDenied(
             403, "secret_link_paused",
             "Le partage par lien secret est arrêté pour l'instant : rien n'a été publié. "

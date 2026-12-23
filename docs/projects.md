@@ -494,7 +494,12 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > n'est écrit et aucun autre mode n'est pris à la place. Un projet encore dans ce mode n'est
 > plus servi : `get_project_by_mcp_slug` ne le rend pas, l'adresse répond comme un nom
 > inconnu, 404 sur tous les chemins, certificat et session déjà ouverte compris.
-> Dépublier reste possible ; désarchiver ne le ressert pas. À la place : partager à des
+> Dépublier reste possible ; désarchiver ne le ressert pas. Sa vue le dit « en pause »
+> (`visible_to`), sans nom ni adresse (`mcp_slug`, `mcp_url`, `share_url` nuls), et son
+> historique non plus ne sert pas le nom. **Un nom de ce mode ne ressert jamais** : publier en
+> `secret` en génère un neuf à chaque fois, et `set_project_mcp_publication` refuse à un autre
+> mode celui que porte la ligne, ou tout nom de cette forme (400 `bad_slug`). Un mode ne
+> rouvre que sur des projets republiés sous un nom neuf. À la place : partager à des
 > personnes nommées, ou publier en `org`. Les colonnes, le slug et l'interface navigable
 > décrits ci-dessous restent dans le code.
 
@@ -596,8 +601,7 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > - **`secret`** (**en pause**, ni publiable ni servi — voir plus haut) : **identique à `anonymous` côté serving** (même face anonyme du registre MCP — le même serveur monté sans auth, oto-backend#534 —, même
 >   résolution de credential, même allowlist), mais **non listé** dans l'annuaire (`list_published_mcp_projects`
 >   ne rend que `= 'anonymous'`) et **slug non devinable généré serveur** (`_gen_secret_slug` : préfixe
->   optionnel issu du slug saisi + suffixe `secrets.token_hex(6)`) → une **URL secrète**. Re-publier réutilise
->   le slug existant (ne casse pas l'URL déjà distribuée). Le dispatch traite `anonymous`/`secret` sur le même
+>   optionnel issu du slug saisi + suffixe `secrets.token_hex(16)`) → une **URL secrète**, neuve à chaque publication. Le dispatch traite `anonymous`/`secret` sur le même
 >   chemin (`access_mode in ("anonymous","secret")`).
 > - **`org`** : JWT Logto, **épingle l'org** ; le sous-domaine est enregistré comme **resource Logto**
 >   (`auth.annuaire.ensure_api_resource`) + verifier **multi-audience** + PRM **host-aware**.

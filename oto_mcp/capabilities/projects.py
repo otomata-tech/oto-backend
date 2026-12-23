@@ -308,7 +308,10 @@ def _visible_to(row: dict, partages: Optional[list[str]] = None,
     # La publication PRIME sur la propriété : dite en tête, avant tout le reste.
     pub = str(row.get("mcp_access") or "off")
     prefix = ""
-    if pub == "anonymous":
+    if _publication.en_pause(pub):
+        prefix = ("publication par lien secret en pause : ce lien n'est plus servi. "
+                  "Au-delà de ça : ")
+    elif pub == "anonymous":
         prefix = ("⚠️ N'IMPORTE QUI sur le web — ce projet est publié sans login et "
                   "listé dans l'annuaire public. Au-delà de ça : ")
     elif pub == "secret":
@@ -395,10 +398,20 @@ def _partages_vivants(project_id) -> list[str]:
             if not g.get("expired")]
 
 
+def _detail_d_activite(action: str, detail: Optional[str]) -> Optional[str]:
+    """Le détail d'un événement tel qu'il se sert : `project.publish_mcp` porte
+    `<mode>:<nom>`, et le nom d'un mode en pause ne se sert pas (`_view`)."""
+    mode = (detail or "").partition(":")[0]
+    return mode if action == "project.publish_mcp" and _publication.en_pause(mode) else detail
+
+
 def _view(row: dict, sub: Optional[str] = None, nb_partages: Optional[int] = None) -> dict:
     """`nb_partages` : le nombre de partages vivants, quand une LISTE l'a lu en une
     requête (`db.project_grant_counts`) — sinon le projet lit ses bénéficiaires, nommés."""
     partages = None if nb_partages is not None else _partages_vivants(row["id"])
+    if _publication.en_pause(row.get("mcp_access")):
+        # Une publication en pause ne s'annonce pas : ni nom, ni adresse.
+        row = {**row, "mcp_slug": None}
     return {
         "id": row["id"], "name": row["name"], "icon": row.get("icon"),
         "folder": row.get("folder"), "position": row.get("position"),
@@ -762,11 +775,11 @@ def publish_project_mcp(sub: str, row: dict, *, access_mode: str,
              "mcp_expose_docs ne s'applique pas à ce mode (un endpoint "
              "`anonymous` est public ; un endpoint `org` résout oto_doc via le "
              "membre authentifié).", 400)
-    # Slug effectif : `secret` → non devinable (réutilise l'existant pour ne pas casser
-    # l'URL déjà distribuée) ; anonymous/org → slug saisi requis.
+    # Slug effectif : `secret` → non devinable et NEUF à chaque publication (jamais celui
+    # que la ligne porte) ; anonymous/org → slug saisi requis, qu'un nom du mode `secret`
+    # ne peut pas être (`db.set_project_mcp_publication`).
     if access_mode == "secret":
-        slug = (row.get("mcp_slug") if row.get("mcp_access") == "secret" and row.get("mcp_slug")
-                else _gen_secret_slug(mcp_slug))
+        slug = _gen_secret_slug(mcp_slug)
     else:
         _require(bool(mcp_slug), "missing_slug", "`mcp_slug` requis.", 400)
         slug = mcp_slug
@@ -1065,7 +1078,8 @@ def _project(ctx: ResolvedCtx, inp: ProjectInput) -> dict:
         # → l'Historique dashboard affiche « par X » réel (refonte UX, ADR 0032).
         rows = db.list_project_activity(int(inp.project_id))
         activity = [{
-            "sub": r.get("sub"), "action": r["action"], "detail": r.get("detail"),
+            "sub": r.get("sub"), "action": r["action"],
+            "detail": _detail_d_activite(r["action"], r.get("detail")),
             "created_at": r.get("created_at"),
             "actor": ({"name": r.get("actor_name"), "email": r.get("actor_email")}
                       if r.get("actor_name") or r.get("actor_email") else None),

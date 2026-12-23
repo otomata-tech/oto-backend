@@ -71,9 +71,12 @@ _MCP_SLUG_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{1,}[a-z0-9])$")  # >=3 chars, pa
 # slug non devinable (URL secrète, généré serveur) ; org = JWT Logto + org épinglée.
 _MCP_ACCESS = ("off", "anonymous", "secret", "org")
 # Les modes en pause : ni publiables (`capabilities/_publication.refuser_mode_en_pause`),
-# ni servis (`get_project_by_mcp_slug`). La valeur reste valide en base ; vider ce tuple
-# rouvre le mode.
+# ni servis (`get_project_by_mcp_slug`). La valeur reste valide en base.
+# Un mode ne rouvre que sur des projets republiés sous un nom neuf.
 MCP_ACCESS_EN_PAUSE = ("secret",)
+# La forme des noms du mode `secret` (`capabilities/projects._gen_secret_slug`) : un suffixe
+# généré de 32 caractères hexadécimaux. Aucun autre mode ne la prend.
+_SLUG_SECRET_RE = re.compile(r"(?:^|-)[0-9a-f]{32}$")
 
 
 def create_project(owner_type: str, owner_id: str, name: str,
@@ -363,6 +366,8 @@ def set_project_mcp_publication(project_id: int, *, slug: Optional[str],
     endpoint `anonymous` est PUBLIC (annuaire) — n'y jamais exposer l'écriture du
     datastore d'une org ; un endpoint `org` a déjà un membre authentifié (sub) qui
     résout `data_*` nativement, l'opt-in y est sans objet.
+    Un nom du mode `secret` (celui que porte la ligne, ou sa forme) ne passe jamais à un
+    autre mode.
     `expose_datastore_write` = opt-in ADDITIONNEL (#193) pour l'écriture ; sans objet
     (forcé FALSE) si la lecture n'est pas exposée."""
     if access not in _MCP_ACCESS:
@@ -380,6 +385,14 @@ def set_project_mcp_publication(project_id: int, *, slug: Optional[str],
             raise ValueError(
                 "mcp_slug invalide: 3+ caractères [a-z0-9-], sans tiret en bordure")
     with _connect() as conn:
+        if access in ("anonymous", "org"):
+            ancien = conn.execute(
+                "SELECT 1 FROM projects WHERE id = %s AND mcp_access = 'secret' "
+                "AND mcp_slug = %s", (project_id, slug)).fetchone()
+            if ancien or _SLUG_SECRET_RE.search(slug):
+                raise ValueError(
+                    "mcp_slug invalide: c'est un nom du partage par lien secret, qui ne se "
+                    "réutilise pas — choisis un nom neuf")
         if slug is not None:
             taken = conn.execute(
                 "SELECT id FROM projects WHERE mcp_slug = %s AND id <> %s",

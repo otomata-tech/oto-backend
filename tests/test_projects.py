@@ -1240,7 +1240,7 @@ def test_un_projet_PUBLIE_ne_se_decrit_pas_par_son_owner():
     assert "TOUS les membres de l'org 35" in dit
 
 
-def test_un_partage_secret_dit_l_absence_d_expiration_et_les_tableaux():
+def test_un_partage_secret_dit_l_absence_d_expiration_et_les_tableaux(sans_mode_en_pause):
     """`secret` = URL non devinable (128 bits), mais permanente : ni TTL ni rotation.
     Et un partage `secret` expose les tableaux liés en lecture par DÉFAUT
     (`projects.py`, `mcp_expose_datastore`) — sur la même URL, sans login."""

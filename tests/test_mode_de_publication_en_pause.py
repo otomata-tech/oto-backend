@@ -18,6 +18,7 @@ from oto_mcp.capabilities import resources_v2 as R2
 from oto_mcp.capabilities._authz import RESOURCE_GOVERN
 from oto_mcp.capabilities._types import AuthzDenied, RawCtx, ResolvedCtx
 from oto_mcp.capabilities.registry import CAPABILITIES
+from oto_mcp.db import projects as db_projects
 
 from _mcp_app import static_mcp
 from test_face_anonyme_un_registre import _ENTETES, _INIT, _Session
@@ -164,7 +165,6 @@ def test_un_projet_en_pause_repond_comme_un_nom_inconnu(projet, client, domaine)
 
 
 def test_une_session_ouverte_avant_la_pause_n_est_plus_servie(projet, client, monkeypatch):
-    from oto_mcp.db import projects as db_projects
     _, pid = projet
     _poser(pid, "secret", "encore-la")
     with monkeypatch.context() as m:
@@ -220,3 +220,61 @@ def test_la_description_annonce_la_pause_et_le_refus_est_declare(outil):
     assert not any(t in cap.description for t in ("anonymous|secret", "`public`/`secret`",
                                                   "public/secret", "SECRET only"))
     assert (403, CODE) in {(e.status, e.code) for e in cap.errors}
+
+
+# ── Le nom d'un mode en pause ────────────────────────────────────────────────
+
+NOM = "acme-0123456789abcdef0123456789abcdef"
+
+
+def test_la_vue_dit_la_pause_sans_nom_ni_adresse(projet):
+    org, pid = projet
+    _poser(pid, "secret", NOM)
+    db.log_project_activity(pid, PROPRIO, "project.publish_mcp", f"secret:{NOM}")
+    ctx = ResolvedCtx(sub=PROPRIO, org_id=org)
+    vue = P._project(ctx, P.ProjectInput(op="get", project_id=pid))
+    assert vue["mcp_access"] == "secret" and "en pause" in vue["visible_to"]
+    assert "qui a l'URL" not in vue["visible_to"]
+    assert (vue["mcp_slug"], vue["mcp_url"], vue["share_url"]) == (None, None, None)
+    liste = P._project(ctx, P.ProjectInput(op="list"))
+    histoire = P._project(ctx, P.ProjectInput(op="activity", project_id=pid))
+    assert histoire["activity"][0]["detail"] == "secret"
+    assert str(pid) in str(liste) and NOM not in f"{vue}{liste}{histoire}"
+
+
+@pytest.mark.parametrize("mode", ["anonymous", "org"])
+@pytest.mark.parametrize("porte,nom", [
+    ("secret", "encore-la"), ("secret", NOM), ("off", NOM), ("off", "mcp-" + "0" * 32)])
+def test_un_autre_mode_ne_reprend_pas_un_nom_du_lien_secret(projet, mode, porte, nom):
+    org, pid = projet
+    if porte == "secret":
+        _poser(pid, "secret", nom)
+    avant = _publication(pid)
+    with pytest.raises(AuthzDenied) as e:
+        _par_projet("rest", org, pid, mode, mcp_slug=f" {nom.upper()} ")
+    assert (e.value.status, e.value.code) == (400, "bad_slug")
+    assert _publication(pid) == avant
+    assert _par_projet("rest", org, pid, mode, mcp_slug="nom-neuf")["mcp_slug"] == "nom-neuf"
+
+
+@pytest.mark.parametrize("mode", ["anonymous", "org"])
+@pytest.mark.parametrize("nom", [
+    "rapport-202612280930", "acme-0123456789ab", "acme-facade", "acme-" + "a" * 31,
+    "acme-" + "a" * 33])
+def test_un_nom_ordinaire_se_publie(projet, mode, nom):
+    org, pid = projet
+    assert _par_projet("rest", org, pid, mode, mcp_slug=nom)["mcp_slug"] == nom
+
+
+def test_un_nom_d_une_autre_forme_que_porte_la_ligne_ne_se_reprend_pas(projet):
+    org, pid = projet
+    _poser(pid, "secret", "acme-202612280930")
+    with pytest.raises(AuthzDenied) as e:
+        _par_projet("rest", org, pid, "org", mcp_slug="acme-202612280930")
+    assert (e.value.status, e.value.code) == (400, "bad_slug")
+
+
+def test_republier_en_secret_prend_un_nom_neuf(projet, sans_mode_en_pause):
+    org, pid = projet
+    noms = {_par_projet("rest", org, pid, "secret")["mcp_slug"] for _ in range(3)}
+    assert len(noms) == 3 and all(db_projects._SLUG_SECRET_RE.search(n) for n in noms)

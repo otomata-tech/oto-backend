@@ -653,6 +653,20 @@ class DatastorePg(SchemaOpsMixin, RegistreMixin, LectureMixin, EcritureMixin,
             out["_abandon_run"] = row["abandon_run"]
         return out
 
+    @staticmethod
+    def _cles_lues(fields: frozenset) -> list[str]:
+        """Les clés de `data` que `_row_to_dict` LIT sous la projection `fields` — ce que la
+        base doit rendre pour que la ligne servie soit la même que depuis `data` entière :
+
+        - la BASE de chaque nom (`email.comment` se fabrique depuis la cellule `email`) ;
+        - chaque nom TEL QUEL : une clé littérale pointée (relique d'avant la garde du
+          31/08/2026) n'est jamais servie sous projection, mais sa présence empêche la
+          complétion à `null` de la colonne déclarée du même nom.
+
+        ⚠️ Une lecture de plus d'une autre clé de `data` dans `_row_to_dict` s'ajoute ICI :
+        gardé par `tests/datastore/test_projection_en_base.py`."""
+        return sorted(_bases_projetees(fields)[0] | fields)
+
     # --- schéma v2 : validation d'écriture + cycle de vie (ADR 0046) ---------
 
     def _ns_of(self, ns_id: int) -> dict:

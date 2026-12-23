@@ -148,7 +148,7 @@ def test_une_branche_sans_clause_leve(monkeypatch):
     vrai = Q._ds_filter_clauses
     inerte = [{"field": "etat", "op": "eq", "value": "ouvert"}]
     monkeypatch.setattr(Q, "_ds_filter_clauses",
-                        lambda f: ([], []) if f == inerte else vrai(f))
+                        lambda f, *a: ([], []) if f == inerte else vrai(f, *a))
     ou = {"any": [inerte, [{"field": "nom", "op": "eq", "value": "b"}]]}
     with pytest.raises(ValueError, match="toutes les lignes"):
         vrai([ou])

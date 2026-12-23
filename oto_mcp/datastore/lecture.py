@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Optional
 
 from .. import db
-from ..db import valeurs_servies
+from ..db import agregats, valeurs_servies
 from . import acces_agent as aga
 from . import layers as dsl
 from . import versions as dsver
@@ -213,6 +213,24 @@ class LectureMixin:
 
         `group_by` accepte une LISTE de colonnes (oto#22) : leurs valeurs sont mises en
         commun, une ligne comptant une occurrence par colonne renseignée."""
+        ns_id, entree = self._entree_d_agregat(datastore, group_by, metrics, filter, q,
+                                               q_scope, filters)
+        return db.datastore_aggregate(ns_id, **entree)
+
+    def preparer_aggregate(self, datastore: str, *, group_by=None,
+                           metrics: Optional[list] = None, filter: Optional[dict] = None,
+                           q: Optional[str] = None, q_scope: Optional[str] = None,
+                           filters: Optional[list] = None) -> agregats.AgregatPret:
+        """`aggregate` jugé et construit, pas exécuté : la même résolution du tableau, les
+        mêmes gardes, les mêmes refus. Pour un lot qui réunit ensuite ceux qui lisent les
+        mêmes lignes (`db/agregats.executer_ensemble`)."""
+        ns_id, entree = self._entree_d_agregat(datastore, group_by, metrics, filter, q,
+                                               q_scope, filters)
+        return agregats.preparer(ns_id, **entree)
+
+    def _entree_d_agregat(self, datastore, group_by, metrics, filter, q, q_scope, filters
+                          ) -> tuple[int, dict]:
+        """Ce qu'un agrégat vérifie avant de lire, et ce que la base en reçoit."""
         cherche = valeurs_servies.resoudre(recherche(q, q_scope))
         ns_id = self._resolve(datastore)
         clauses = self._clauses(
@@ -220,8 +238,8 @@ class LectureMixin:
             *[m["where"] for m in metrics or []
               if isinstance(m, dict) and isinstance(m.get("where"), list)])
         _refuse_group_by_compose(group_by)
-        return db.datastore_aggregate(
-            ns_id, group_by=group_by, metrics=metrics, q=cherche, filters=clauses)
+        return ns_id, {"group_by": group_by, "metrics": metrics, "q": cherche,
+                       "filters": clauses}
 
     def count_by(self, datastore: str, fields: list, *, filter: Optional[dict] = None,
                  filters: Optional[list] = None, q: Optional[str] = None,
@@ -302,7 +320,9 @@ class LectureMixin:
         après coup : un ramassage complet du vivier par cette route coûtait
         ~10,5 s de calcul Python sur son aplatissement de couches (mesuré
         17/09/2026), pour un usage qui ne lit souvent que 3-4 colonnes.
-        Absent (ou `["*"]`) = même payload qu'avant ce lot.
+        Absent (ou `["*"]`) = même payload qu'avant ce lot. La projection DESCEND
+        jusqu'à la base : seules les clés que `_row_to_dict` lira (`_cles_lues`)
+        quittent PostgreSQL ; filtres, recherche et tri lisent toujours la ligne entière.
 
         `q`/`q_scope` (#307) : même recherche que `cursor_rows` ; sans `order_by`, les
         meilleures correspondances d'abord (`db.datastore_list_rows`).
@@ -325,6 +345,7 @@ class LectureMixin:
         cherche = valeurs_servies.resoudre(recherche(q, q_scope))
         ns_id = self._resolve(datastore)
         proj = None if not fields or "*" in fields else frozenset(fields)
+        reduite = {} if proj is None else {"cles_data": self._cles_lues(proj)}
         clauses = self._clauses(ns_id, filter, filters) or None
         sch = self._schema_of(ns_id)
         # Le tri honore le TYPE déclaré (#336) — résolu ICI, où le schéma est connu :
@@ -348,7 +369,7 @@ class LectureMixin:
         combined = None if secondaires else db.datastore_page_with_stats(
             ns_id, offset=offset, limit=limit, order_by=order_by,
             order_dir=order_dir, q=cherche, filters=clauses,
-            order_type=otype, order_options=oopts)
+            order_type=otype, order_options=oopts, **reduite)
         if combined is not None:
             rows, total, off_type, empty = combined
             health = ({"off_type": off_type, "empty": empty}
@@ -360,7 +381,7 @@ class LectureMixin:
             # exact par défaut, borné par `total_max`.
             rows = db.datastore_page_mince(
                 ns_id, offset=offset, limit=limit, order_by=order_by,
-                order_dir=order_dir, filters=clauses)
+                order_dir=order_dir, filters=clauses, **reduite)
             total = db.datastore_count_rows(
                 ns_id, filters=clauses,
                 jusqua=None if total_max is None else total_max + 1)
@@ -370,7 +391,7 @@ class LectureMixin:
                 ns_id, offset=offset, limit=limit, order_by=order_by,
                 order_dir=order_dir, q=cherche, filters=clauses,
                 order_type=otype, order_options=oopts,
-                **({"then_by": secondaires} if secondaires else {}))
+                **({"then_by": secondaires} if secondaires else {}), **reduite)
             total = db.datastore_count_rows(
                 ns_id, q=cherche, filters=clauses,
                 jusqua=None if total_max is None else total_max + 1)

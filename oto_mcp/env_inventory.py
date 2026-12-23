@@ -446,6 +446,13 @@ _REGLAGES: tuple[Variable, ...] = (
              "Absente, vide ou un non = l'hôte ne le gère pas. Toute autre valeur lève "
              "au démarrage.",
              ("oto_mcp/capabilities/apps.py:505",)),
+    Variable("OTO_APPS_LOT_SANS_FUSION", Classe.REGLAGE, "",
+             "Coupe la réunion des comptes d'un lot de lectures d'app (`docs/apps.md` "
+             "« Un lot de lectures ») : `1`, `true`, `yes`, `on` = chaque compte relit son "
+             "tableau, comme avant. Absente, vide ou un non = des comptes du même tableau "
+             "sous les mêmes filtres partagent une requête ; les réponses sont les "
+             "mêmes. Toute autre valeur lève au démarrage.",
+             ("oto_mcp/capabilities/apps_fusion.py:49",)),
     Variable("OTO_APPS_STANDARD_SECURITE_EXIGE", Classe.REGLAGE, "",
              "Le standard de sécurité des apps REFUSE sur CETTE instance (`docs/apps.md` "
              "§ App security standard) : une app exposée (partage Utiliser, prêt act_as, "

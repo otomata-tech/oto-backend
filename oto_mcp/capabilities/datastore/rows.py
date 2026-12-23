@@ -51,6 +51,7 @@ from ...datastore.core import (
     make_store,
 )
 from ...datastore.errors import RevisionConflict
+from ...db.agregats import AgregatPret
 from .._authz import SUB_ONLY
 from .._types import AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding
 from .common import EntreeDatastore, HORODATAGE, ns_not_found
@@ -686,19 +687,28 @@ def _list_rows(ctx: ResolvedCtx, inp: ListRowsInput) -> dict:
 def _aggregate(ctx: ResolvedCtx, inp: AggregateInput) -> dict:
     """Agrégat serveur (ADR 0046 b1 — compteurs du cockpit) : COUNT/SUM/AVG/…
     groupés par un champ JSONB, sans rapatrier les lignes."""
+    return {"groups": _agregat(ctx, inp, "aggregate")}
+
+
+def _preparer_aggregate(ctx: ResolvedCtx, inp: AggregateInput) -> AgregatPret:
+    """`_aggregate` jugé pour `ctx`, avec ses refus, sans rien lire des lignes : un lot de
+    lectures d'app l'exécute ensuite, seul ou avec d'autres (`apps_fusion`)."""
+    return _agregat(ctx, inp, "preparer_aggregate")
+
+
+def _agregat(ctx: ResolvedCtx, inp: AggregateInput, methode: str):
     ns, _ = _adresse(inp.datastore)
     metrics = _json_param(inp.metrics, "invalid_metrics")
     filter_eq = _json_param(inp.filter, "invalid_filter", expect=dict)
     filters = _json_param(inp.filters, "invalid_filters", expect=list)
     try:
-        groups = make_store(ctx.sub).aggregate(
+        return getattr(make_store(ctx.sub), methode)(
             ns, group_by=inp.group_by or None, metrics=metrics,
             filter=filter_eq, q=inp.q or None, q_scope=inp.q_scope, filters=filters)
     except DatastoreNotFound:
         raise ns_not_found(ctx.sub, ns)
     except ValueError as e:
         raise AuthzDenied(400, "invalid_aggregate", str(e))
-    return {"groups": groups}
 
 
 def _counts(ctx: ResolvedCtx, inp: CountsInput) -> dict:

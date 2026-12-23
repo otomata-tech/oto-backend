@@ -661,6 +661,19 @@ d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
   `{field, dir}` (`asc` par défaut) —, la première triant, les suivantes départageant
   (`page_rows(then_by=…)`, chacune triée par son type déclaré comme `order_by`, servie
   par le chemin historique de `datastore_list_rows`).
+- **Les colonnes d'UNE lecture** (`read_rows`, `options.fields`, seule ou dans un `batch`) :
+  une liste non vide de noms de colonnes ; les lignes ne portent alors qu'elles, plus
+  `_id`, `_revision`, `_created_at`, `_updated_at`. Absent (ou `null`) : rien ne change,
+  la lecture rend tout ce que le manifeste ouvre. Elle ne fait que RESSERRER : un champ
+  que le manifeste (et le rôle du lecteur) n'ouvre pas est refusé comme au filtre et au
+  tri (403 `undeclared_field`), une forme invalide — pas une liste, vide, un élément qui
+  n'est pas une chaîne non vide — est un 400 `invalid_fields`. Filtre, tri et périmètre
+  de lignes portent sur la ligne entière : un champ déclaré absent de `fields` y sert
+  toujours, et la règle de `q` (tableau déclaré sans liste de champs) ne bouge pas. La
+  projection descend jusqu'à PostgreSQL (`page_rows(fields=…)`, `cles_data`) : une
+  colonne lourde qu'un écran n'affiche pas ne quitte pas la base. Tableau déclaré sans
+  liste de champs : un nom qui n'est celui d'aucune colonne n'est pas refusé, il est
+  absent des lignes.
 - **`read_rows` : un total BORNÉ** (`page_rows(total_max=…)`) — une app pagine en boucle,
   et chaque page recomptait tout le jeu (avec `q`, le compte coûte autant que de lignes
   trouvées). Borne : `max(TOTAL_MAX_APP, offset + limit + 1)` (5 000 ;
@@ -712,6 +725,21 @@ d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
   connexion le temps de toutes ses lectures, l'une après l'autre : dix lectures lentes
   la tiennent dix fois plus longtemps qu'une. Gardé par
   `tests/test_apps_appel_lot.py`.
+- **Des comptes réunis dans un lot** (`capabilities/apps_fusion.py`) : un écran qui compte
+  six colonnes d'un tableau (« par état », « par pays »…) relisait le tableau six fois. Les
+  `read_aggregate` d'un lot qui lisent les MÊMES lignes partagent une requête : même
+  tableau (son numéro, quel que soit l'alias), même identité de lecture (lecteur ou
+  prêteur, org, accès par l'app), mêmes filtres tels que PostgreSQL les reçoit — le
+  périmètre de lignes en est —, regroupement par une colonne simple, et seulement `count`
+  ou `count_rows` sans champ. Tout le reste (une somme, une liste, une couche, un compte
+  sans `group_by`, un filtre écrit autrement) se lit seul. Chaque lecture est jugée AVANT,
+  par `_lire`, comme un appel seul : rien n'est partagé que la lecture des lignes, et la
+  réponse, l'ordre, la limite de 1 000 groupes, le débit et le journal sont les mêmes.
+  ⚠️ Coupée par `statement_timeout`, la requête réunie rend `read_timeout` à TOUTES ses
+  lectures, sans rien relancer ; une panne du serveur remonte ; un défaut de la requête
+  réunie est journalisé en erreur et chaque lecture est refaite seule. Interrupteur :
+  `OTO_APPS_LOT_SANS_FUSION` (`1`, `true`, `yes`, `on` = chaque compte relit son tableau, comme avant ;
+  absente = réunis ; illisible = refus au démarrage). Gardé par `tests/test_apps_fusion.py`.
 - **Journal** : l'appel est tracé comme toute requête REST (`tool_calls`, `kind=rest`),
   mais la route y est réduite (`/api/me/apps/:id/call`) : le numéro de l'app et le
   tableau lu n'y sont pas. Qui a lu quel tableau par quelle app se lit dans le **journal

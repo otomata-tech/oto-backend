@@ -1172,6 +1172,9 @@ def main():
     # Tours simultanés de l'agent intégré dans Slack : un réglage illisible refuse ici.
     from . import slack_copilot_places
     slack_copilot_places.verifier_configuration()
+    # Les comptes d'un lot d'app réunis (`OTO_APPS_LOT_SANS_FUSION`) : illisible, refus ici.
+    from .capabilities import apps_fusion
+    apps_fusion.verifier_reglages()
     # Exécutions simultanées du bac à sable (`functions/places.py`) : illisible, refus ici.
     from .functions import places
     places.verifier_configuration()

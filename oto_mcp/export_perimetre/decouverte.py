@@ -237,7 +237,7 @@ def _anomalies_table(t: str, entree: Table, schema: Schema,
     liens = vias(entree.regle)
     if entree.classe == INDIRECTE and (not liens or _a_une_regle_directe(entree.regle)):
         out.append(f"`{t}` (indirecte) : sa règle doit passer par son parent (`Via`) seulement")
-    for v in liens:
+    for v in (*liens, *(vias(entree.purge_seule) if entree.purge_seule else ())):
         out.extend(_anomalies_via(t, v, schema, classement))
     return out
 

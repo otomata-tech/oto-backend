@@ -280,9 +280,14 @@ def test_la_purge_efface_l_org_et_rien_d_autre(base):
         attendu = {"users", "orgs", "projects", "org_entitlements", "tenant_admins",
                    "tenants", "tenant_legal_docs", "connector_availability", "org_members",
                    "connector_instances"}
-        # Les partages en attente que bob a émis, acceptés ou refusés ; pas celui des autres.
-        assert ecrit["org_invitations"] == 3
-        assert reste.pop("org_invitations") == 1
+        # Les partages en attente que bob a émis, acceptés ou refusés, et ceux d'un objet de
+        # l'org, un par sorte, quel que soit l'émetteur. Restent celui des autres, et celui
+        # de l'objet personnel d'alice, qui garde son compte.
+        assert ecrit["org_invitations"] == 3 + 6
+        assert reste.pop("org_invitations") == 2
+        assert [r["resource_kind"] for r in c.execute(
+            "SELECT resource_kind FROM org_invitations WHERE resource_name = %s",
+            (f"objet {A}",))] == ["project"]
         assert set(reste) <= attendu, set(reste) - attendu
         # La règle posée sur le compte d'alice part, et avec elle ses DEUX événements : sa
         # pose, et la suppression que le déclencheur a écrite pendant la purge.

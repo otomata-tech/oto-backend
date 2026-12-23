@@ -20,6 +20,14 @@ from oto_mcp.db.runner_jobs import refus_passager
     "InternalServerError : HTTP 529 overloaded_error — Overloaded",
     "fin_anormale (server_error, HTTP 500 : API Error)",
     "APIStatusError : HTTP 503 — Service Unavailable",
+    # voie OpenAI-compatible (OpenRouter), motif réel du 09/12/2026 : trois tentatives en
+    # quatre minutes, toutes dans la même fenêtre de saturation de l'hôte
+    "RuntimeError : chat/completions → 429 : {'message': 'Provider returned error', "
+    "'code': 429, 'metadata': {'raw': 'deepseek/deepseek-v4-pro is temporarily "
+    "rate-limited upstream. Please retry shortly, or add your own provider key to use "
+    "your own limits: https://openrouter.ai/workspaces/default/byok', 'provider_name': "
+    "'Baidu', 'is_byok': False, 'provider_error_code': 'rpm_rate_limit_exceeded'",
+    "RuntimeError : chat/completions → 503 : no healthy upstream",
 ])
 def test_un_refus_passager_se_reconnait(motif):
     assert refus_passager(motif)
@@ -41,6 +49,12 @@ def test_un_refus_passager_se_reconnait(motif):
     # 501 / 505 : le fournisseur ne sait pas faire, il n'est pas indisponible
     "APIStatusError : HTTP 501 — Not Implemented",
     "APIStatusError : HTTP 505 — HTTP Version Not Supported",
+    # voie OpenAI-compatible : crédit épuisé, argument refusé (même s'il cite un mot passager)
+    "RuntimeError : chat/completions → 402 : Payment required",
+    "RuntimeError : chat/completions → 400 : server_error is not a valid role",
+    # un 429 de NOTRE backend (limite de dépense du jour) n'est pas celui du fournisseur
+    "RuntimeError : réservation du tour 4 refusé (/api/me/runner/jobs → 429 : "
+    "daily_spend_limit) : le déroulé s'arrête, l'appel sortirait du budget",
 ])
 def test_une_cle_refusee_ou_un_echec_ordinaire_n_en_est_pas_un(motif):
     """Attendre plus longtemps ne répare ni une clé refusée, ni un crédit épuisé."""

@@ -60,8 +60,12 @@ _BACKOFF_PASSAGER_MAX_S = 600
 # (voie abonnement) ou `RateLimitError : HTTP 429 rate_limit_error — …` (API directe).
 # ⚠️ 5xx = les seuls statuts d'indisponibilité (500, 502, 503, 504, 529) : un 501 ou un
 # 505 dit que le fournisseur ne sait pas faire, attendre n'y change rien.
+# Troisième écriture : `chat/completions → 429 : {…}` (voie OpenAI-compatible : OpenRouter,
+# Mistral). ⚠️ Ancrée sur `chat/completions` : `/api/me/runner/jobs → 429` est un refus de
+# NOTRE backend (limite de dépense du jour), pas du fournisseur du modèle.
 _REFUS_PASSAGER = re.compile(
-    r"\bHTTP (?:429|500|502|503|504|529)\b|\b(?:rate_limit|overloaded|server_error)",
+    r"\bHTTP (?:429|500|502|503|504|529)\b|\b(?:rate_limit|overloaded|server_error)"
+    r"|\bchat/completions → (?:429|500|502|503|504|529)\b",
     re.IGNORECASE)
 # ⚠️ Le motif porte aussi le CORPS de la réponse du fournisseur (`HTTP 429 : {…}`) : un
 # refus DÉFINITIF y passe sous un statut ou un mot passager — OpenAI rend le quota
@@ -70,7 +74,7 @@ _REFUS_PASSAGER = re.compile(
 # comme avant. Se tromper dans ce sens ne coûte que l'ancien recul ; dans l'autre, il
 # tiendrait une clé morte dix minutes de plus par tentative.
 _REFUS_DEFINITIF = re.compile(
-    r"\bHTTP (?:4(?:[0-1]\d|2[0-8]|[3-9]\d))\b"
+    r"(?:\bHTTP|\bchat/completions →) (?:4(?:[0-1]\d|2[0-8]|[3-9]\d))\b"
     r"|quota|credit|crédit|billing|insufficient|authenticat|permission|forbidden"
     r"|unauthori[sz]ed|invalid_request|invalid_api|invalid x-api-key|not_found"
     r"|cle_sans_workspace",

@@ -32,6 +32,7 @@ dans le datastore.
 """
 from __future__ import annotations
 
+from functools import partial
 from typing import Optional
 
 from pydantic import BaseModel, Field
@@ -39,6 +40,7 @@ from pydantic import BaseModel, Field
 from ... import db, group_store
 from ...datastore.identite import Adresse
 from ...datastore import journal as datastore_journal
+from ...datastore import acces_agent, regle_attendue
 from ...datastore import schema as dsv2
 from ...datastore.core import DatastoreNotFound, RowNotFound, make_store
 from ...db import historique
@@ -86,7 +88,8 @@ def _store(sub: Optional[str]):
 def _lecteur(ctx: ResolvedCtx, nsctx) -> Lecteur:
     """Qui lit ce tableau, sous quelle organisation, et s'il lit comme propriétaire. Un
     tableau d'équipe appartient à l'organisation de l'équipe ; un propriétaire inconnu ne
-    fait de personne un propriétaire."""
+    fait de personne un propriétaire. Un agent ne lit pas le nom d'une colonne que le
+    tableau lui masque ; à l'écran, une personne le lit."""
     possede = False
     if nsctx.owner_id is not None:
         if nsctx.owner_type == "user":
@@ -96,13 +99,14 @@ def _lecteur(ctx: ResolvedCtx, nsctx) -> Lecteur:
                    group_store.org_ids_of_groups([int(nsctx.owner_id)]).get(int(nsctx.owner_id))
                    if nsctx.owner_type == "group" else None)
             possede = org == int(ctx.org_id)
-    return Lecteur(sub=ctx.sub, org_id=ctx.org_id, proprietaire=possede)
+    return Lecteur(sub=ctx.sub, org_id=ctx.org_id, proprietaire=possede,
+                   regle=partial(regle_attendue.phrase, acces_agent.schema_servi(nsctx.schema)))
 
 
 def _taire_les_lignes_inconnues(ns_id: int, entries: list[dict]) -> None:
     """Un échec dont le message est tu cite la ligne telle que l'appel l'a tapée : elle
     n'est servie que si elle est de ce tableau."""
-    tus = [e for e in entries if e.get("error") == ECHEC and e.get("row_id")]
+    tus = [e for e in entries if str(e.get("error") or "").startswith(ECHEC) and e.get("row_id")]
     if not tus:
         return
     connues = db.datastore_rows_by_ids(int(ns_id), sorted({str(e["row_id"]) for e in tus}))
@@ -296,8 +300,9 @@ class ActivityEntry(BaseModel):
     ok: Optional[bool] = None
     error: Optional[str] = Field(default=None, description=(
         "Le message d'un geste en échec, servi à l'organisation qui l'a fait. Une autre "
-        f"organisation, propriétaire du tableau comprise, lit « {ECHEC} » : `fields` et "
-        "les états sont alors vides."))
+        f"organisation, propriétaire du tableau comprise, lit « {ECHEC} », suivi des "
+        "colonnes qui ont bloqué et de la règle attendue, telles que le schéma du tableau "
+        "les déclare : `fields` et les états sont alors vides."))
     error_code: Optional[str] = Field(default=None, description=(
         "La catégorie de l'erreur (`invalid_input`, `not_found`…), servie à tout lecteur "
         "du tableau. `null` sur un geste réussi."))

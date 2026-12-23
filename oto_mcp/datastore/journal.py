@@ -54,6 +54,8 @@ class NsContext:
     title_key: Optional[str] = None
     owner_type: Optional[str] = None
     owner_id: Optional[str] = None
+    #: Le schéma du tableau, sur le chemin de lecture seulement (`context`).
+    schema: Optional[dict] = None
 
 
 def from_trace(trace: dict, datastore: str) -> NsContext:
@@ -89,6 +91,7 @@ def context(store, datastore: str, ns_id: Optional[int] = None) -> NsContext:
             title_key=(dsv2.title_field(schema) or {}).get("key"),
             owner_type=ns.get("owner_type"),
             owner_id=(None if ns.get("owner_id") is None else str(ns.get("owner_id"))),
+            schema=schema,
         )
     except Exception:  # noqa: BLE001 — le journal ne décide pas de l'accès
         logger.debug("contexte de journal datastore indisponible (%s)", datastore, exc_info=True)

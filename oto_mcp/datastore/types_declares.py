@@ -44,6 +44,7 @@ from . import couches as dsl
 from . import liens
 from .couches import unwrap
 from . import charge_a_renvoyer as car
+from . import regle_attendue as ra
 from .trace import Faute, recu
 from .declaration import _fields
 from .phrases_de_refus import gabarit
@@ -141,7 +142,8 @@ def types_trahis(schema: Optional[dict], merged: dict, *,
         quoi = "; ".join(q for q in (_destination(f), _rien_trouve(cle)) if q)
         refus = f"`{cle}` is declared `{ftype}` and receives {valeur!r} — refused. To write: {quoi}"
         if written is None or cle in written:
-            out.append(Faute(refus, f"{cle}: expected {ftype}, got {recu(valeur)}"))
+            out.append(Faute(refus, f"{cle}: expected {ftype}, got {recu(valeur)}",
+                             colonne=cle, regle=ra.TYPE))
             car.noter(charge, car.champ(car.RACINE, cle), gabarit(f))
         elif gelees is not None:
             gelees.append({"champ": str(cle), "refus": refus})

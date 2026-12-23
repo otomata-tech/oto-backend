@@ -5,7 +5,8 @@ appliquées à la LECTURE : le journal n'est pas modifié, les lignes déjà éc
 
 - **Le message d'un geste en échec** va à l'organisation qui l'a fait, et à son auteur.
   Tout autre lecteur, propriétaire du tableau compris, lit `ECHEC` et le code de
-  l'erreur.
+  l'erreur, puis la colonne qui a bloqué et la règle attendue, dites par le schéma du
+  tableau (`datastore/regle_attendue.py`). Les lignes d'avant ce relevé n'en portent pas.
 - **Un refus qui nomme une autre organisation de l'auteur** (`datastore/hors_org.py`) ne
   va qu'à l'auteur : ses collègues ne sont pas forcément membres de cette organisation.
 - **Le run d'un geste** (identifiant, libellé, guide, issue), réussi ou non, va à
@@ -19,8 +20,10 @@ auteur. Sans lecteur nommé (`PERSONNE`), c'est la règle la plus stricte.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Optional
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
+
+from .journal_calls import ARGS_REFUSED_KEY
 
 #: Ce que lit d'un geste en échec qui n'est pas de l'organisation qui l'a fait.
 ECHEC = "écriture en échec"
@@ -39,11 +42,13 @@ def nomme_une_autre_org(message: Optional[str]) -> bool:
 @dataclass(frozen=True)
 class Lecteur:
     """Qui lit : son compte, l'organisation sous laquelle il lit, et s'il lit comme
-    propriétaire du tableau."""
+    propriétaire du tableau. `regle` dit, par le schéma du tableau lu, les colonnes d'un
+    relevé de refus."""
 
     sub: Optional[str] = None
     org_id: Optional[int] = None
     proprietaire: bool = False
+    regle: Callable[[Any], Optional[str]] = field(default=lambda _: None, compare=False)
 
     def est_l_auteur(self, geste: dict) -> bool:
         return self.sub is not None and geste.get("sub") == self.sub
@@ -74,11 +79,14 @@ def pour(lecteur: Lecteur, geste: dict, entree: dict[str, Any]) -> dict[str, Any
     """`entree` (l'entrée d'activité du `geste`) telle que `lecteur` la voit.
 
     Un geste en échec d'une autre organisation ne garde que l'heure, l'organisation, le
-    geste et le code : ce que l'appel portait (colonnes, états) n'a pas été
+    geste, le code et la colonne déclarée qui a bloqué : ce que l'appel portait (colonnes, états) n'a pas été
     écrit dans le tableau, et peut recopier une valeur refusée. La ligne visée est
     gardée ici ; la surface la retire si elle n'est pas de ce tableau."""
     if not geste.get("ok") and not lecteur.voit_le_message(geste):
-        entree.update(error=ECHEC, fields=[], from_status=None, to_status=None)
+        args = geste.get("args")
+        dite = lecteur.regle(args.get(ARGS_REFUSED_KEY)) if isinstance(args, dict) else None
+        entree.update(error=f"{ECHEC} : {dite}" if dite else ECHEC,
+                      fields=[], from_status=None, to_status=None)
     if not lecteur.voit_le_run(geste):
         entree.update(run_id=None, run_label=None, guide=None, outcome=None)
     if not lecteur.voit_l_auteur(geste):

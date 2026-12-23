@@ -29,7 +29,8 @@ from fastmcp.server.middleware import Middleware
 
 from . import error_taxonomy, fin_d_appel, geste, journal_secrets, limite_refus_top, session_org
 from .db._hors_boucle import HorsBoucle
-from .db.journal_calls import ARGS_CANCELLED_KEY, ARGS_CLIENT_KEY, ARGS_TRUNCATED_KEY
+from .db.journal_calls import (ARGS_CANCELLED_KEY, ARGS_CLIENT_KEY, ARGS_REFUSED_KEY,
+                               ARGS_TRUNCATED_KEY)
 
 
 
@@ -343,6 +344,20 @@ def _trace_d_un_refus(tool: Optional[str], e: BaseException,
     nature = next((type(x).__name__ for x in chaine
                    if not isinstance(x, (ToolError, ErreurAmont))), type(e).__name__)
     return f"withheld: {code or nature} (message withheld)"
+
+
+def poser_refus(row: dict, tool: Optional[str], e: Optional[BaseException],
+                arguments: Any = None) -> dict:
+    """Verse dans la ligne d'une écriture refusée les colonnes qui l'ont bloquée
+    (`colonnes_refusees` de l'exception), sous la clé réservée `args._refused` — rien pour
+    un appel dont le message ne se garde pas."""
+    if e is None or _cible_sensible(tool, arguments):
+        return row
+    from .error_taxonomy import _chain
+    colonnes = next((c for x in _chain(e) if (c := getattr(x, "colonnes_refusees", None))), None)
+    if colonnes:
+        row["args"] = {**(row.get("args") or {}), ARGS_REFUSED_KEY: colonnes}
+    return row
 
 
 #: La clé du relevé d'une cible d'`oto_call` qui porte ce qui se garde de son refus ; elle
@@ -778,6 +793,7 @@ class ToolCallLogger(Middleware):
             raise
         except Exception as e:
             fin_d_appel.noter_issue(e)
+            poser_refus(row, context.message.name, e, context.message.arguments)
             self._record({**row, "ok": False,
                           "error": erreur_journalisable(context.message.name, e,
                                                        context.message.arguments),

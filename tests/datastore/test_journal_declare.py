@@ -112,7 +112,8 @@ def test_la_surface_n_ajoute_aucune_cle(monkeypatch):
                         lambda store, ns, **kw: type("C", (), {
                             "owner_type": "org", "owner_id": "2", "ns_id": 160,
                             "status_key": "statut",
-                            "title_key": "societe", "name": ns})())
+                            "title_key": "societe", "name": ns,
+                            "schema": None})())
     monkeypatch.setattr(dsa.db, "datastore_row_activity",
                         lambda *a, **kw: [usage._ds_activity_entry(dict(LIGNE_SQL))])
     monkeypatch.setattr(dsa.db, "emails_by_subs", lambda subs: {})

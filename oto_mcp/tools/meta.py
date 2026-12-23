@@ -116,7 +116,8 @@ async def _trace_target_call(sub: Optional[str], name: str, args: dict, ok: bool
                              run_id: Optional[str] = None,
                              call_uid: Optional[str] = None,
                              error_kind: Optional[str] = None,
-                             annule: bool = False) -> None:
+                             annule: bool = False,
+                             echec: Optional[BaseException] = None) -> None:
     """Logs the dispatched call UNDER THE TARGET NAME (ADR 0036 §5 / 0017): without this
     only `oto_call` shows up in `tool_calls` and the usage inventory goes blind
     to the latent catalog. Best-effort — never blocking.
@@ -156,6 +157,7 @@ async def _trace_target_call(sub: Optional[str], name: str, args: dict, ok: bool
         # The declared issuer (client + named token), same rule as the envelope
         # row: without it, a dispatch's target would have no issuer.
         calllog.poser_emetteur(row)
+        calllog.poser_refus(row, name, echec, args)
         if annule:
             calllog.marquer_annule(row)
         # The same rule as the middleware sink: without it, a dispatch's target
@@ -277,7 +279,8 @@ async def _clore_cible(sub: Optional[str], name: str, args: dict, ok: bool,
                              # An `Exception` is classified as the middleware does; a
                              # cancellation is NAMED, not left NULL.
                              error_kind=_categorie_d_echec(echec),
-                             annule=annule and not isinstance(echec, asyncio.CancelledError))
+                             annule=annule and not isinstance(echec, asyncio.CancelledError),
+                             echec=echec)
 
 
 async def executer_cible(tool, sub: Optional[str], name: str, demande: str,

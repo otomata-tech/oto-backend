@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 from . import jetons
+from .regle_attendue import releve
 from .trace import traces
 
 
@@ -36,7 +37,9 @@ class RowValidationError(ValueError):
     reparser une phrase française, ce qui serait un contrat déguisé. La face MCP,
     elle, n'a pas d'enveloppe structurée : le message doit rester suffisant seul.
 
-    `trace_de_refus` = ce que le journal d'appels en garde (`datastore/trace.py`)."""
+    `trace_de_refus` = ce que le journal d'appels en garde (`datastore/trace.py`), et
+    `colonnes_refusees` ce qu'en liront les autres organisations du tableau
+    (`datastore/regle_attendue.py`)."""
 
     def __init__(self, errors: list[str], *, row: Optional[str] = None,
                  details: Optional[dict] = None):
@@ -47,6 +50,7 @@ class RowValidationError(ValueError):
         if row:
             tete += f" · {row}"
         self.trace_de_refus = "write refused by the schema: " + traces(errors)
+        self.colonnes_refusees = releve(errors)
         super().__init__(tete + ": " + "; ".join(errors))
 
 

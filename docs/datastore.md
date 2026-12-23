@@ -184,9 +184,15 @@ peuplé par aucun sink).
 | | l'organisation du geste | le propriétaire du tableau | une autre organisation |
 | --- | --- | --- | --- |
 | heure, `org_name`, `tool`, `ok`, `error_code` | oui | oui | oui |
-| `error`, et sur un échec `fields`, états | oui | « écriture en échec », vides | « écriture en échec », vides |
+| `error`, et sur un échec `fields`, états | oui | « écriture en échec » et la colonne, vides | « écriture en échec » et la colonne, vides |
 | `run_id` (révisions comprises), `run_label`, `guide`, `outcome` | oui | `null` | `null` |
 | `sub`, `email`, `acteur` | oui | oui | `null` |
+
+« La colonne » : celles que le schéma déclare et qui ont bloqué, avec la règle attendue
+(`écriture en échec : "montant" (type attendu : number)`), jamais la valeur, ni un nom que
+l'appelant a inventé, ni le texte du refus. Le journal garde le chemin de la colonne et un code
+(`args._refused`) ; la phrase se construit à la lecture depuis le schéma
+(`datastore/regle_attendue.py`). Une ligne écrite avant ce relevé garde la seule catégorie.
 
 L'auteur voit toujours tout de son geste. L'organisation du lecteur est celle sous laquelle
 il lit, même s'il est membre des deux ; un geste sans organisation n'est qu'à son auteur.

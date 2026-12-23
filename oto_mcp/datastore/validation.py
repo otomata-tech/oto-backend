@@ -29,6 +29,7 @@ from .motifs import _pattern_re
 from .declaration import (_fields, borne_du_motif, cle_d_element, max_length_of,
                           pattern_of, status_field, validation_active)
 from . import dates, liens, telephone
+from . import regle_attendue as ra
 from . import validation_complete as vc
 from .etats_declares import etats_trahis
 from .types_declares import types_trahis
@@ -48,7 +49,7 @@ def _type_attendu(path: str, attendu: str, value: Any) -> Faute:
     """« colonne : type attendu, type reçu » — la trace d'une faute de forme, et la phrase
     servie quand elle ne cite pas la valeur."""
     texte = f"{path}: expected {attendu}, got {recu(value)}"
-    return Faute(texte, texte)
+    return Faute(texte, texte, colonne=path, regle=ra.TYPE)
 
 
 def _conformite_scalaire(value: Any, ftype: Optional[str], path: str,
@@ -126,7 +127,8 @@ def _hors_options(value: Any, options: Optional[list], path: str,
     if hors is not None:
         hors.append({"champ": path, "valeur": value, "options": allowed})
     return [Faute(f"{path}: value {montrable(value)!r} not among the options ({', '.join(allowed)})",
-                  f"{path}: expected one of the declared options, got {recu(value)}")]
+                  f"{path}: expected one of the declared options, got {recu(value)}",
+                  colonne=path, regle=ra.CHOIX)]
 
 
 def elements_reecrits(apres: Any, en_place: Any, cle: Optional[str]) -> Optional[set]:
@@ -446,7 +448,8 @@ def _row_errors(fields: list, data: dict, path: str,
                                     + _clause_aiguillage(fields, rw)
                                     + (_clause_un_seul_appel(rw) if seul_appel else "")
                                     + _CLAUSE_VIDE_ASSUME,
-                                    f"{fpath}: required field missing"))
+                                    f"{fpath}: required field missing",
+                                    colonne=fpath, regle=ra.REQUIS))
                 if details is not None:
                     details.setdefault("expected_column", str(key))
                 attendu = gabarit(f)
@@ -524,7 +527,8 @@ def _row_errors(fields: list, data: dict, path: str,
             # liste déjà trop longue rendrait la ligne inécritable pour toujours, y
             # compris sur un champ sans rapport — le défaut que le type venait de
             # quitter, laissé sur son voisin immédiat.
-            trop = Faute(*[f"{fpath}: {len(value)} items, maximum {mi}"] * 2)
+            trop = Faute(*[f"{fpath}: {len(value)} items, maximum {mi}"] * 2, colonne=fpath,
+                         regle=ra.NOMBRE)
             # Pas de charge : dire QUELS éléments retirer demanderait de recopier la
             # liste, et c'est à l'agent de choisir.
             if pose:
@@ -538,7 +542,8 @@ def _row_errors(fields: list, data: dict, path: str,
             if n > ml:
                 # La longueur CONSTATÉE autant que la borne : un refus qui ne dit
                 # pas de combien on dépasse fait deviner (signal #383).
-                errors.append(Faute(*[f"{fpath}: {n} characters, maximum {ml}"] * 2))
+                errors.append(Faute(*[f"{fpath}: {n} characters, maximum {ml}"] * 2,
+                                    colonne=fpath, regle=ra.LONGUEUR))
                 car.noter(fcharge, fchemin, gabarit(f))
                 trop_long = True
         # #387 : la FORME, là où la taille ne sépare rien. Restreint aux clés que le
@@ -559,7 +564,8 @@ def _row_errors(fields: list, data: dict, path: str,
             if len(texte) > borne_du_motif(f):
                 errors.append(Faute(*[
                     f"{fpath}: {len(texte)} characters — a column with a pattern is read on "
-                    f"{borne_du_motif(f)} characters at most"] * 2))
+                    f"{borne_du_motif(f)} characters at most"] * 2,
+                    colonne=fpath, regle=ra.MOTIF))
                 car.noter(fcharge, fchemin, gabarit(f))
             elif not _pattern_re(motif).search(texte):
                 # La valeur CONSTATÉE autant que le motif attendu : sans le motif, le
@@ -567,7 +573,8 @@ def _row_errors(fields: list, data: dict, path: str,
                 # ligne pour savoir ce qui coince.
                 errors.append(Faute(
                     f"{fpath}: {texte!r} does not match the pattern `{motif}`",
-                    f"{fpath}: expected the declared pattern, got {recu(value)}"))
+                    f"{fpath}: expected the declared pattern, got {recu(value)}",
+                    colonne=fpath, regle=ra.MOTIF))
                 car.noter(fcharge, fchemin, gabarit(f))
     return errors
 
@@ -694,7 +701,8 @@ def validate_row(schema: Optional[dict], merged: dict, *,
                 inconnu = f"{key}: unknown state {new!r} (states: {sorted(states)})"
                 if pose_etat:
                     errors.append(Faute(inconnu, f"{key}: expected one of the declared states, "
-                                                 f"got {recu(new)}"))
+                                                 f"got {recu(new)}",
+                                        colonne=str(key), regle=ra.CHOIX))
                 elif gelees is not None:
                     gelees.append({"champ": str(key), "refus": inconnu})
             # L'état PRÉCÉDENT se déballe aussi : dès la deuxième écriture la ligne
@@ -715,7 +723,8 @@ def validate_row(schema: Optional[dict], merged: dict, *,
                     if str(new) not in allowed:
                         errors.append(Faute(refus_de_transition(
                             str(key), str(unwrap(prev_status)), str(new),
-                            sorted(allowed)), f"{key}: transition not allowed"))
+                            sorted(allowed)), f"{key}: transition not allowed",
+                            colonne=str(key), regle=ra.TRANSITION))
     if errors and charge:
         details.update(car.rendre(charge))
     return errors

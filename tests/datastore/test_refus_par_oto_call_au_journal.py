@@ -22,7 +22,8 @@ TRACE = "write refused by the schema: montant: expected number, got str"
 
 def _refus() -> RowValidationError:
     return RowValidationError([Faute(f"montant: expected number, got {VALEUR!r}",
-                                     "montant: expected number, got str")])
+                                     "montant: expected number, got str",
+                                     colonne="montant", regle="type")])
 
 
 @pytest.fixture()
@@ -91,6 +92,9 @@ def test_l_enveloppe_garde_la_trace_de_sa_cible(appeler):
     assert enveloppe["ok"] is False
     assert cible["error"] == enveloppe["error"] == TRACE
     assert VALEUR not in repr((cible, enveloppe))
+    # La colonne pour les autres organisations : sur la ligne de la cible, celle que lit
+    # l'activité du tableau.
+    assert cible["args"]["_refused"] == [{"column": "montant", "rule": "type"}]
 
 
 def test_une_cible_data_sans_trace_se_tait_aussi_sur_l_enveloppe(appeler, monkeypatch):

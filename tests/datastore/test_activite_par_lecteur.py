@@ -104,6 +104,46 @@ def test_le_message_reste_a_l_organisation_qui_a_fait_le_geste(monde):
                     _tu(vue[uid])
 
 
+def test_une_autre_organisation_lit_la_colonne_qui_bloque(monde):
+    m = monde
+    champs = dict(id=m.rid, fields=["valeur-refusee"], from_status="valeur-refusee")
+    refusee = _journaliser(m.ns, m.I, m.i, **champs, _refused=[
+        {"column": "montant", "rule": "type"}, {"column": "valeur-refusee", "rule": "type"}])
+    ailleurs = _journaliser(m.ns, m.I, m.i, id="valeur-refusee",
+                            _refused=[{"column": "montant", "rule": "type"}])
+    inventee = _journaliser(m.ns, m.I, m.i, **champs, _refused="montant")
+    for sub, org in ((m.P, m.p), (m.T, m.t)):
+        for vue in (_tableau(m.ns, sub, org), _ligne(m.ns, sub, org, m.rid)):
+            assert vue[refusee]["error"] == f'{ECHEC} : "montant" (type attendu : number)'
+            _tu({**vue[refusee], "error": ECHEC})
+            _tu(vue[inventee])
+        # Une ligne qui n'est pas du tableau reste tue quand la colonne est dite.
+        vue = _tableau(m.ns, sub, org)[ailleurs]
+        assert "montant" in vue["error"] and vue["row_id"] is None
+    assert _tableau(m.ns, m.I2, m.i)[refusee]["error"] == MESSAGE
+
+
+def test_la_colonne_masquee_aux_agents_n_est_nommee_qu_a_une_personne(monde):
+    m = monde
+    make_store(m.P).set_schema(str(m.ns), {"key": "nom", "fields": [
+        {"key": "nom", "type": "text"}, {"key": "montant", "type": "number"},
+        {"key": "marge", "type": "number", "agent_access": "none"}]})
+    seule = _journaliser(m.ns, m.I, m.i, id=m.rid, _refused=[{"column": "marge", "rule": "type"}])
+    deux = _journaliser(m.ns, m.I, m.i, id=m.rid, _refused=[
+        {"column": "marge", "rule": "type"}, {"column": "montant", "rule": "type"}])
+    montant = '"montant" (type attendu : number)'
+    for face, attendus in ((session_org.FACE_MCP, (ECHEC, f"{ECHEC} : {montant}")),
+                           (None, (f'{ECHEC} : "marge" (type attendu : number)',
+                                   f'{ECHEC} : "marge" (type attendu : number) ; {montant}'))):
+        jeton = session_org.set_call_face(face)
+        try:
+            for sub, org in ((m.P, m.p), (m.T, m.t)):
+                for vue in (_tableau(m.ns, sub, org), _ligne(m.ns, sub, org, m.rid)):
+                    assert (vue[seule]["error"], vue[deux]["error"]) == attendus
+        finally:
+            session_org.reset_call_face(jeton)
+
+
 def test_l_auteur_est_nomme_a_son_organisation_et_au_proprietaire(monde):
     m = monde
     reussi = _journaliser(m.ns, m.I, m.i, ok=True, id=m.rid)
@@ -270,7 +310,7 @@ def test_un_tableau_personnel_partage_a_une_personne(monde):
 
 
 def test_le_tableau_d_une_equipe_appartient_a_son_organisation():
-    ns = SimpleNamespace(owner_type="group", owner_id="7")
+    ns = SimpleNamespace(owner_type="group", owner_id="7", schema=None)
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(group_store, "org_ids_of_groups", lambda ids: {7: 35})
         assert activity._lecteur(ResolvedCtx(sub="u", org_id=35), ns).proprietaire
@@ -279,7 +319,7 @@ def test_le_tableau_d_une_equipe_appartient_a_son_organisation():
 
 @pytest.mark.parametrize("owner", [(None, None), ("org", None), ("autre", "35")])
 def test_un_proprietaire_inconnu_n_est_personne(owner):
-    ns = SimpleNamespace(owner_type=owner[0], owner_id=owner[1])
+    ns = SimpleNamespace(owner_type=owner[0], owner_id=owner[1], schema=None)
     assert not activity._lecteur(ResolvedCtx(sub=None, org_id=35), ns).proprietaire
 
 

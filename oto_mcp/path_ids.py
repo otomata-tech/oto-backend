@@ -1,7 +1,8 @@
 """An identifier an agent passes that goes into the PATH of an upstream call.
 
 One path segment, of a closed form, judged before a key is resolved. The form is a
-connector's own when its provider documents one; `OPAQUE` when it documents none.
+connector's own when its provider documents one; `OPAQUE` when it documents none, or
+`AS_GIVEN` for the id of a paid result.
 `written_in` reads one in the address of its page, which people paste as readily: what it
 reads is judged by `segment` like any other value.
 """

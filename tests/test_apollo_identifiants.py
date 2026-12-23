@@ -38,8 +38,10 @@ APPELS = [
     ("apollo_conversation", {"op": "export_status"}, "export_id", "GET", f"conversations/export/{ID}"),
 ]
 NOMS = [f"{a[0]}-{a[1].get('op', '')}" for a in APPELS]
-REFUSES = ["", "../x?", "../x#", "x%2f..", "../x", "..", ".", "x", f"{ID}/", f"{ID}?a=1",
-           f"{ID}#", f"{ID} x", f"{ID}/../x", f"{ID}%2f..", f"/{ID}", f"{ID};a", f"{ID}\\..", ID[:15]]
+REFUSES = ["", "../x?", "../x#", "x%2f..", "../x", "..", ".", f"{ID}/", f"{ID}?a=1",
+           f"{ID}#", f"{ID} x", f"{ID}/../x", f"{ID}%2f..", f"/{ID}", f"{ID}\\.."]
+#: Refusées aussi, sauf pour l'identifiant d'un export.
+REFUSES_COURTS = ["x", f"{ID};a", ID[:15]]
 
 
 APP = "https://app.apollo.io/#"
@@ -86,7 +88,7 @@ def test_un_identifiant_part_inchange(banc, nom, fixes, argument, methode, chemi
 
 @pytest.mark.parametrize("nom,fixes,argument,methode,chemin", APPELS, ids=NOMS)
 def test_toute_autre_valeur_est_refusee_avant_la_cle(banc, nom, fixes, argument, methode, chemin):
-    for valeur in REFUSES:
+    for valeur in REFUSES + (REFUSES_COURTS if argument != "export_id" else []):
         banc.cles = 0
         with pytest.raises(McpError, match=argument):
             _appeler(nom, **fixes, **{argument: valeur})
@@ -95,15 +97,17 @@ def test_toute_autre_valeur_est_refusee_avant_la_cle(banc, nom, fixes, argument,
         assert valeur == "" or banc.cles == 0, valeur
 
 
-@pytest.mark.parametrize("uuid", [UUID, UUID.upper()])
-def test_l_identifiant_d_un_export_peut_etre_un_uuid(banc, uuid):
-    _appeler("apollo_conversation", op="export_status", export_id=uuid)
-    assert banc.envois == [("GET", f"{API}/conversations/export/{uuid}")]
+@pytest.mark.parametrize("valeur", [UUID, UUID.upper(), "x", ID[:15], "exp_1.2:3", "a" * 512])
+def test_l_identifiant_d_un_export_est_admis_sous_toute_forme(banc, valeur):
+    """L'export est payé et Apollo ne dit pas la forme de son identifiant."""
+    _appeler("apollo_conversation", op="export_status", export_id=f" {valeur}\n")
+    assert banc.envois == [("GET", f"{API}/conversations/export/{valeur}")]
 
 
-@pytest.mark.parametrize("valeur", [UUID[:-1], f"{UUID}a", UUID.replace("-", "", 1), f"{UUID}?a=1", f"{UUID}/x",
-                                    f"{UUID}#", f"{UUID}%2f..", f"{UUID} x", f"../{UUID}", UUID.replace("0", "g", 1)])
-def test_un_uuid_d_export_est_entier(banc, valeur):
+@pytest.mark.parametrize("valeur", [f"{UUID}?a=1", f"{UUID}/x", f"{UUID}#", f"{UUID}%2f..", f"{UUID} x", f"../{UUID}",
+                                    f"{UUID}\\x", f"{UUID}\x00", f"{UUID}\u200b", "a" * 513, " .. ", "...",
+                                    f"https://app.apollo.io/api/v1/conversations/export/{ID}"])
+def test_l_identifiant_d_un_export_tient_en_un_segment(banc, valeur):
     with pytest.raises(McpError, match="`export_id`"):
         _appeler("apollo_conversation", op="export_status", export_id=valeur)
     assert banc.envois == [] and banc.cles == 0

@@ -2129,7 +2129,8 @@ def register(mcp: FastMCP) -> None:
         if op == "get" and conversation_id:
             conversation_id = _in_path("conversation_id", conversation_id)
         if op == "export_status" and export_id:
-            export_id = _in_path("export_id", export_id, form=path_ids.OPAQUE_OR_UUID)
+            # An export costs credits, and only its id reads it back.
+            export_id = _in_path("export_id", export_id, form=path_ids.AS_GIVEN)
 
         client = _client_byo()
         try:

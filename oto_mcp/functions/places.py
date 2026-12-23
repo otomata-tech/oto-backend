@@ -65,6 +65,12 @@ entre fils ni utilisable hors de sa boucle ; un verrou de fil l'est des deux cô
 n'est jamais tenu au-delà d'un compte (prendre, rendre, attribuer, sans attente ni E/S) :
 la boucle ne l'attend pas.
 
+**L'attente se mesure** (22/12/2026) : une acquisition qui a attendu plus de
+`SEUIL_ATTENTE_MS` écrit UNE ligne (`mesurer_attente`) — l'attente en ms, le lieu
+(`local` ici, `farm` pour la ferme de recettes, `distant.ouvrir`), le plafond qui a retenu
+(`person` | `server`), l'issue (`got` | `busy` | `cancelled`) et l'org. Jamais la personne.
+Sous le seuil, rien : le chemin servi tout de suite ne paie qu'une lecture d'horloge.
+
 ⚠️ **Le plafond est PAR PROCESSUS.** Pendant une bascule bleu/vert, deux couleurs
 tournent : le plafond effectif de la box double le temps de la bascule. Un compteur
 commun à la box est un autre chantier (le plan « recettes : file et capacité », phase 3).
@@ -109,6 +115,25 @@ ATTENTE_S = 10
 MARGE_ARRET_S = 5.0
 
 
+#: Au-delà, une acquisition qui a attendu écrit sa ligne de mesure (`mesurer_attente`).
+SEUIL_ATTENTE_MS = 100
+
+
+def mesurer_attente(debut: float, *, lieu: str, portee: Optional[str], issue: str,
+                    org_id: Optional[int]) -> int:
+    """L'attente d'une place depuis `debut` (`time.monotonic`), en ms ; au-delà de
+    `SEUIL_ATTENTE_MS`, UNE ligne structurée — `wait_ms`, `where` (`local` | `farm`),
+    `scope` (`person` | `server` : le plafond qui a retenu), `outcome` (`got` | `busy` |
+    `cancelled`), `org`. Jamais la personne (ni `sub`, ni adresse) : une org et des
+    nombres. Hors verrou, après coup : l'acquisition ne l'attend pas."""
+    ms = int((time.monotonic() - debut) * 1000)
+    if ms > SEUIL_ATTENTE_MS:
+        logger.info("sandbox_place_wait wait_ms=%d where=%s scope=%s outcome=%s org=%s",
+                    ms, lieu, portee or "unknown", issue,
+                    "none" if org_id is None else int(org_id))
+    return ms
+
+
 class ReglageInvalide(RuntimeError):
     """Un réglage des places illisible : levé au démarrage."""
 
@@ -116,9 +141,13 @@ class ReglageInvalide(RuntimeError):
 class BacASableOccupe(RuntimeError):
     """Pas de place dans le délai (le processus, ou ce compte) : rien n'est lancé."""
 
-    def __init__(self, message: str, retry_after: int = ATTENTE_S):
+    def __init__(self, message: str, retry_after: int = ATTENTE_S,
+                 portee: Optional[str] = None):
         super().__init__(message)
         self.retry_after = retry_after
+        #: Le plafond qui a refusé : `person` (sa part) ou `server` (le processus, la
+        #: ferme) ; None = non dit. Lu par la mesure de l'attente, jamais servi.
+        self.portee = portee
 
 
 def _entier(env: str, brut: Optional[str], defaut: int, minimum: int) -> int:
@@ -339,7 +368,7 @@ def _refus(cle: Compte, file_pleine: bool = False) -> BacASableOccupe:
                 f"sandbox_busy: this person already has {par_un} execution(s) running "
                 f"in the sandbox{depuis} — the per-person limit, all orgs together, which leaves "
                 f"{maximum - par_un} place(s) to others; retry in {attente} s, once one "
-                "has finished.", retry_after=attente)
+                "has finished.", retry_after=attente, portee="person")
         else:
             attente, depassees = _attente(list(_tenues.values()), maintenant)
             file = " and its waiting line is full" if file_pleine else ""
@@ -347,7 +376,7 @@ def _refus(cle: Compte, file_pleine: bool = False) -> BacASableOccupe:
                 f"sandbox_busy: the sandbox is running its maximum of {maximum} "
                 f"simultaneous executions{file} — the server-wide limit, shared by all "
                 f"accounts; retry in {attente} s, when the first of them is due to end.",
-                retry_after=attente)
+                retry_after=attente, portee="server")
     _signaler(depassees, maintenant)
     return refus
 
@@ -374,6 +403,14 @@ def _entrer(demande: _Demande, delai: float) -> str:
         if issue != _ATTEND:
             _file.remove(demande)
         return issue
+
+
+def _portee(cle: Compte) -> str:
+    """Le plafond qui retient `cle` : `person` s'il tient déjà sa part, sinon `server`.
+    Lu une fois quand une demande se met à attendre (jamais sur le chemin servi tout de
+    suite). Prend le verrou."""
+    with _verrou:
+        return "person" if _par_personne.get(cle[0], 0) >= par_compte() else "server"
 
 
 def _renoncer(demande: _Demande) -> None:
@@ -428,16 +465,22 @@ def place(sub: Optional[str], duree_max_s: Optional[float] = None,
         return
     demande = _Demande(cle, next(_rangs), duree_max_s, evenement=threading.Event())
     delai = _delai(attente_s)
+    debut = time.monotonic()
     issue = _entrer(demande, delai)
     if issue in (_REFUSEE, _FILE_PLEINE):
         raise _refus(cle, file_pleine=issue == _FILE_PLEINE)
     if issue == _ATTEND:
+        portee = _portee(cle)
         servie = demande.evenement.wait(delai)
         if not servie:
             _renoncer(demande)
             # Une place a pu arriver entre la fin de l'attente et le renoncement : rendue
             # par `_renoncer`, elle n'est pas prise ici, et le refus reste juste.
-            raise _refus(cle)
+            refus = _refus(cle)
+            mesurer_attente(debut, lieu="local", portee=refus.portee, issue="busy",
+                            org_id=org_id)
+            raise refus
+        mesurer_attente(debut, lieu="local", portee=portee, issue="got", org_id=org_id)
     try:
         yield
     finally:
@@ -459,19 +502,27 @@ async def place_async(sub: Optional[str], duree_max_s: Optional[float] = None,
     demande = _Demande(cle, next(_rangs), duree_max_s, futur=boucle.create_future(),
                        boucle=boucle)
     delai = _delai(attente_s)
+    debut = time.monotonic()
     issue = _entrer(demande, delai)
     if issue in (_REFUSEE, _FILE_PLEINE):
         raise _refus(cle, file_pleine=issue == _FILE_PLEINE)
     if issue == _ATTEND:
+        portee = _portee(cle)
         try:
             await asyncio.wait_for(asyncio.shield(demande.futur), delai)
         except asyncio.TimeoutError:
             _renoncer(demande)
-            raise _refus(cle) from None
+            refus = _refus(cle)
+            mesurer_attente(debut, lieu="local", portee=refus.portee, issue="busy",
+                            org_id=org_id)
+            raise refus from None
         except BaseException:
             # Annulation (ou toute autre sortie) pendant l'attente : rien ne fuit.
             _renoncer(demande)
+            mesurer_attente(debut, lieu="local", portee=portee, issue="cancelled",
+                            org_id=org_id)
             raise
+        mesurer_attente(debut, lieu="local", portee=portee, issue="got", org_id=org_id)
     jeton_ctx = _reservee.set(demande) if pour_le_fil else None
     try:
         yield

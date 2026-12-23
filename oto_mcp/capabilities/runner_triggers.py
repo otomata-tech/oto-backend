@@ -1701,7 +1701,7 @@ def _lancer_un_agent_recette(ctx: ResolvedCtx, inp: TriggerInput, t: dict) -> di
     exiger_un_lancement_sans_role_plateforme(ctx.org_id, t["id"], ctx.sub)
     res = db.enqueue_job(ctx.org_id, "start",
                          payload={k: v for k, v in charge.items() if v is not None},
-                         sub=ctx.sub, chaine=chaine)
+                         sub=ctx.sub, chaine=chaine, a_la_main=chaine is None)
     logger.info("agent-recette %s (org %s) : run lancé à la demande de %s — job %s",
                 t["id"], ctx.org_id, ctx.sub, res["id"])
     return {"ok": True,
@@ -1826,7 +1826,9 @@ def _relancer(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     charge["trigger_id"] = t["id"]
     charge[db.CHAMP_RELANCE] = int(inp.job_id)
     exiger_un_lancement_sans_role_plateforme(ctx.org_id, t["id"], ctx.sub)
-    res = db.enqueue_job(ctx.org_id, "start", payload=charge, sub=ctx.sub, chaine=None)
+    # `rerun` est un geste de personne (`rerun_human_only`) : lancé à la main.
+    res = db.enqueue_job(ctx.org_id, "start", payload=charge, sub=ctx.sub, chaine=None,
+                         a_la_main=True)
     logger.info("déclencheur %s (org %s) : run %s RELANCÉ à la demande de %s — job %s",
                 t["id"], ctx.org_id, inp.job_id, ctx.sub, res["id"])
     return {"ok": True,
@@ -2221,8 +2223,10 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         # que le parent n'exerce pas : l'enfant tourne sous le même porteur, avec les
         # `oto_admin_*` de SON agent (#1499).
         exiger_un_lancement_sans_role_plateforme(ctx.org_id, t["id"], ctx.sub)
+        # Sans lignée, l'appel vient d'une PERSONNE (`_maillon_suivant` : un agent
+        # hébergé a toujours la sienne, ou il est refusé) : lancé à la main.
         res = db.enqueue_job(ctx.org_id, "start", payload=charge, sub=ctx.sub,
-                             chaine=chaine)
+                             chaine=chaine, a_la_main=chaine is None)
         logger.info("déclencheur %s (org %s) : run lancé à la demande de %s — job %s%s",
                     inp.trigger_id, ctx.org_id, ctx.sub, res["id"],
                     f", maillon {chaine['depth']} après le job {chaine['parent_job']}"

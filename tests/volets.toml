@@ -897,6 +897,15 @@ tests = [
   "tests/**/test_reddit*.py",
   "tests/**/test_dropcontact*.py",
   "tests/**/test_fullenrich*.py",
+  "tests/**/test_hubspot*.py",
+]
+
+[[volet]]
+nom = "écriture interrompue"
+sources = ["oto_mcp/interrupted_write.py"]
+tests = [
+  "tests/**/test_interrupted_write.py",
+  "tests/**/test_hubspot*.py",
 ]
 
 [[volet]]

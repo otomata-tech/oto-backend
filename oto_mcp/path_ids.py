@@ -30,6 +30,9 @@ UUID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
 #: Either.
 OPAQUE_OR_UUID = re.compile(rf"{OPAQUE.pattern}|{UUID.pattern}")
 
+#: One word: letters, digits, `_` and `-` (a CRM's record ids and object type names).
+WORD = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
 
 def written_in(value: str, places: Mapping[str, re.Pattern]) -> str:
     """The identifier written in `value` when it is an address of one of `places`, else

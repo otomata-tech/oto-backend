@@ -96,6 +96,13 @@ porte que son appel au connecteur (`tools/lemlist_lignes.py`, `tools/hubspot_lig
 - **Une ligne se choisit une fois.** Par filtre, le lot ne retient que les lignes dont
   l'état est vide : rappeler avec le même filtre jusqu'à `remaining: 0`. Reprendre une
   ligne en échec = la nommer dans `row_ids`.
+- **Un lot interrompu rend son reçu.** Un identifiant HubSpot mal formé (`list_id`) refuse
+  l'appel avant la clé ; celui d'une ligne (le sien, ou celui à associer) la fait échouer
+  seule (`hubspot_id_malformed`, `hubspot_association_id_malformed`), sans rien envoyer pour
+  elle. Une coupure en cours de lot l'arrête : `stopped` en dit la raison, `remaining` compte
+  les lignes non tentées, et celle dont l'écriture n'a pas eu de réponse est en échec
+  `<connecteur>_unconfirmed` — à vérifier chez lui avant de la reprendre. Un enregistrement
+  créé dont l'association échoue garde son id sur la ligne.
 - **Le reçu ne porte que des comptes et des codes** — `errors: [{row_id, code}]`,
   l'identifiant de LIGNE, jamais une valeur lue. Un refus d'écriture en retour se
   réduit à son code : son texte pourrait citer la ligne.

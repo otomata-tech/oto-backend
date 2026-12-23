@@ -95,6 +95,7 @@ chemins = [
   "oto_mcp/calllog.py",
   "oto_mcp/client_disconnect_guard.py",
   "oto_mcp/client_trace.py",
+  "oto_mcp/fin_d_appel.py",
   "oto_mcp/deprecations.py",
   "oto_mcp/discovery.py",
   "oto_mcp/error_taxonomy.py",

@@ -41,6 +41,7 @@ from collections import deque
 from contextvars import ContextVar
 from typing import Optional
 
+import anyio
 import sentry_sdk
 from fastmcp.server.middleware import Middleware
 from sentry_sdk.integrations.logging import ignore_logger
@@ -475,8 +476,10 @@ class SentryToolErrorMiddleware(Middleware):
                         # Hors boucle : construction de l'event (pile, in-app,
                         # linecache) sur un thread du pool. L'id retourné (None si
                         # Sentry est off ou l'event droppé par `before_send`)
-                        # devient le lien journal → traceback.
-                        event_id = await run_in_threadpool(sentry_sdk.capture_exception, e)
+                        # devient le lien journal → traceback. À l'abri de l'annulation
+                        # de l'appel : elle prendrait ici la place de l'erreur de l'outil.
+                        with anyio.CancelScope(shield=True):
+                            event_id = await run_in_threadpool(sentry_sdk.capture_exception, e)
                         _LAST_EVENT_ID.set(event_id)
                 # noqa: SILENT — la capture ne doit jamais masquer l'erreur d'origine
                 except Exception:

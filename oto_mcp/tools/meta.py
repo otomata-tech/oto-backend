@@ -22,10 +22,10 @@ from mcp.types import ErrorData, INVALID_PARAMS
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .. import (access, call_axes, calllog, db, deprecations, error_taxonomy, geste,
-                guide_run, outils_du_travail, outils_retires, output_projection,
-                quota_dns, redaction, run_org, session_humaine, session_org, tool_alias,
-                verrou_org)
+from .. import (access, call_axes, calllog, deprecations, error_taxonomy,
+                fin_d_appel, geste, guide_run, limite_refus_top, outils_du_travail,
+                outils_retires, output_projection, quota_dns, redaction, run_org,
+                session_humaine, session_org, tool_alias, verrou_org)
 from ..access import credits as budget
 from ..auth.hooks import current_user_sub_from_token
 from ..connectors import access_level_gate, activation_gate
@@ -115,7 +115,8 @@ async def _trace_target_call(sub: Optional[str], name: str, args: dict, ok: bool
                              org_id: object = _UNSET,
                              run_id: Optional[str] = None,
                              call_uid: Optional[str] = None,
-                             error_kind: Optional[str] = None) -> None:
+                             error_kind: Optional[str] = None,
+                             annule: bool = False) -> None:
     """Logs the dispatched call UNDER THE TARGET NAME (ADR 0036 §5 / 0017): without this
     only `oto_call` shows up in `tool_calls` and the usage inventory goes blind
     to the latent catalog. Best-effort — never blocking.
@@ -155,6 +156,8 @@ async def _trace_target_call(sub: Optional[str], name: str, args: dict, ok: bool
         # The declared issuer (client + named token), same rule as the envelope
         # row: without it, a dispatch's target would have no issuer.
         calllog.poser_emetteur(row)
+        if annule:
+            calllog.marquer_annule(row)
         # The same rule as the middleware sink: without it, a dispatch's target
         # had neither `key_mode` nor `quantity` (nor `provider_credits`), hence was
         # never billed.
@@ -163,9 +166,10 @@ async def _trace_target_call(sub: Optional[str], name: str, args: dict, ok: bool
         # must not copy a second version of it).
         from .. import server as _server
         calllog.apply_call_trace(row, trace, _server._TRACED_ARGS)
-        await asyncio.to_thread(db.insert_tool_call, row)
+        await calllog.ecrire_ligne(row)
     except Exception:
-        logger.warning("tracing oto_call → %s failed (non-blocking)", name, exc_info=True)
+        logger.exception("journalisation tool_call en échec (%s)", name)
+        limite_refus_top.noter_ligne_perdue(name, time.time())
 
 
 def _refus_d_arguments(exc: BaseException, tool, demande: str) -> str:
@@ -245,6 +249,35 @@ def _compte_a_nommer(exc: BaseException, message: str) -> tuple[Optional[str], s
                 f"{message} Pass `_account=\"<name>\"` on this call with an account that "
                 "exists.")
     return None, message
+
+
+async def _clore_cible(sub: Optional[str], name: str, args: dict, ok: bool,
+                       err: Optional[str], echec: Optional[BaseException], trace: dict,
+                       call_uid: str, duration_ms: int, org_lue: list,
+                       annule: bool) -> None:
+    """The end of a target's call, under the target's context: what it noted on ITS record
+    is settled once (L8), success or not, then its row is written — even when the
+    settlement failed. `org_lue` receives the org the target resolved under; `annule`: the
+    call was cancelled, whatever its outcome."""
+    # Read under the target's axes: after their reset, `current_org` returns the caller's
+    # home org, not the one where the target resolved its credentials.
+    org: object = _UNSET
+    try:
+        org = await fin_d_appel.ecrire(access.current_org, sub)
+        org_lue.append(org)
+    # noqa: SILENT — best-effort: `_trace_target_call` falls back on its own read
+    except Exception:
+        pass
+    if echec is None:
+        await fin_d_appel.regler(name, access.regler_appel, sub, name, trace)
+    else:
+        await fin_d_appel.regler(name, access.regler_echec, sub, name, trace, echec)
+    await _trace_target_call(sub, name, args, ok, err, duration_ms, trace=trace, org_id=org,
+                             run_id=session_org.current_call_run(), call_uid=call_uid,
+                             # An `Exception` is classified as the middleware does; a
+                             # cancellation is NAMED, not left NULL.
+                             error_kind=_categorie_d_echec(echec),
+                             annule=annule and not isinstance(echec, asyncio.CancelledError))
 
 
 async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
@@ -392,38 +425,32 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
         return IssueCible(ok=False, message=message, code=code_compte or info.code,
                           retryable=bool(getattr(info, "retryable", False)))
     except asyncio.CancelledError as e:
-        # Annulé en vol (le pont qui ferme, un délai) : l'appel n'a pas abouti. Il
-        # n'est ni journalisé ni réglé comme un succès — `ok` restait vrai, et le
-        # `finally` le réglait par `regler_appel`.
-        ok, err, echec = False, "cancelled", e
+        # Annulé en vol (client, session fermée, pont qui ferme, délai) : issue inconnue,
+        # ni un succès ni un échec du fournisseur (`error_kind = cancelled`). Un outil allé
+        # au bout malgré l'annulation a rendu ou levé : sa ligne dit son issue réelle.
+        ok, err, echec = False, error_taxonomy.CANCELLED_TEXT, e
         raise
     finally:
+        # The target's settlement and its row: out of the cancelled scope (`fin_d_appel`),
+        # where every `await` below would raise again, and under a COPY of the target's
+        # context — its axes, `en_cours`, the record — reset here right after.
+        target_org: list = []
         try:
-            # The TARGET's org and run, read BEFORE undoing the axes: after the reset,
-            # `current_org` returns the caller's home org, not the one where the target
-            # resolved its credentials — the row went out under the wrong org.
-            target_org: object = _UNSET
-            try:
-                target_org = await run_in_threadpool(access.current_org, sub)
-            # noqa: SILENT — best-effort: `_trace_target_call` falls back on its own read
-            except Exception:
-                pass
+            await fin_d_appel.clore(_clore_cible(
+                sub, name, args, ok, err, echec, target_trace, cible_uid,
+                int((time.monotonic() - started) * 1000), target_org,
+                fin_d_appel.annule()), echec)
+        finally:
             # The context-reminder line (`middleware/rappel_contexte`) names the org the
             # TARGET resolved under, not the caller's default org: noted before the reset.
             from ..middleware.rappel_contexte import noter_org_cible
-            noter_org_cible(target_org)
-            target_run = session_org.current_call_run()
-            # The target's settlement (L8), under the target's context (its axes are undone
-            # below): what it noted on ITS record, settled once — its failure too.
-            if ok:
-                await run_in_threadpool(access.regler_appel, sub, name, target_trace)
-            elif echec is not None:
-                await run_in_threadpool(access.regler_echec, sub, name, target_trace, echec)
+            if target_org:
+                noter_org_cible(target_org[0])
             session_org.reset_call_trace(trace_tok)
             # The echo returned to the agent (`resolved_account`/`resolved_connector`, read by
             # `CallContextMiddleware` in the ENVELOPE record) must survive; only
             # the keys that bill stay on the target's row, and the keys of the settlement
-            # stay with the target, which has just settled them.
+            # stay with the target, which settles them.
             # `credential_row` also stays with the target: carried up into the envelope
             # record, it would make the envelope (which sees `oto_call`
             # succeed) CLEAR the "credits exhausted" mark the target just set.
@@ -434,15 +461,6 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
                                     and k != "credential_row"})
             for _reset, _tok in reversed(undo):
                 _reset(_tok)
-            await _trace_target_call(sub, name, args, ok, err,
-                                     int((time.monotonic() - started) * 1000),
-                                     trace=target_trace, org_id=target_org,
-                                     run_id=target_run, call_uid=cible_uid,
-                                     # An `Exception` is classified as the middleware
-                                     # does; a cancellation is NAMED, not left NULL.
-                                     error_kind=_categorie_d_echec(echec))
-        finally:
-            # Last: everything above (settlement, log) also ran under `en_cours`.
             taire.close()
 
     if refus_journal is not None:

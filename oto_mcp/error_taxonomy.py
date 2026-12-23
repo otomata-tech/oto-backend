@@ -35,9 +35,12 @@ _USER_INPUT_CODES = {INVALID_PARAMS, INVALID_REQUEST}
 
 #: The category of a call CANCELLED in flight (the bridge closing, a deadline). Never
 #: produced by `classify` and never served: a cancellation propagates, no agent reads a
-#: refusal. Written only as `error_kind` on the log row of an `oto_call` target
-#: (`tools/meta.executer_cible`), where NULL would read "failed, not classified".
+#: refusal. Written only as `error_kind` on the log row of a call (`calllog`, and
+#: `tools/meta.executer_cible` for an `oto_call` target), where NULL would read "failed,
+#: not classified".
 CANCELLED = "cancelled"
+#: The `error` of that row: the outcome is unknown, the provider may have acted.
+CANCELLED_TEXT = "cancelled in flight: may have completed"
 
 
 def _chain(exc) -> Iterator[BaseException]:

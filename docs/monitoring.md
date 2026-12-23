@@ -30,6 +30,37 @@ l'écriture**), `ok`, `error`, `error_kind`, `duration_ms`, `created_at`.
 `kind` discrimine l'événement (ADR 0017, « un seul flux ») : `mcp` = invocation d'outil
 (défaut), `rest` = appel `/api/*`, `connector` = échec de résolution de credential.
 
+**Un appel coupé en vol a sa ligne** (`oto_mcp/fin_d_appel.py`) : annulé par le client,
+session fermée, délai du processus, arrêt normal du serveur. Sous anyio l'annulation
+revient à chaque `await` ; le règlement et la ligne partent donc dans une tâche à part, sous
+une copie du contexte de l'appel (org, run, clé), que le lifespan attend à l'arrêt (30 s au
+plus). Leurs écritures passent par huit fils réservés, pas par ceux des outils synchrones :
+tous pris, un appel se règle quand même. Chacune est bornée à 10 s, l'attente d'un fil non
+comprise. La ligne dit `ok = false`, `error_kind = cancelled` et `cancelled in flight: may
+have completed` : l'issue est INCONNUE, le fournisseur a pu agir — ce n'est pas un échec, et
+un décompte d'erreurs qui veut les séparer lit `error_kind`. Un appel au-delà du délai du
+processus garde `tool_timeout`. L'arrêt brutal du processus, lui, ne laisse rien.
+
+**Un appel annulé mais allé au bout dit son issue réelle.** Un outil synchrone, ou
+dont le dernier travail tient dans un fil (`run_in_threadpool`), finit malgré
+l'annulation : sa ligne et son règlement sont ceux de ce qu'il a rendu ou
+levé (`ok`, `error`, `quantity`, `key_mode`), en direct comme par `oto_call`, dont la ligne
+d'enveloppe dit `cancelled`. La clé réservée `args._cancelled` = `true`, exclue des
+`arg_keys`, garde la trace de l'annulation.
+
+Un outil asynchrone qui résout une clé dans un fil prend `run_in_threadpool`, jamais
+`asyncio.to_thread` : l'annulation y attend la fin du fil, sinon le règlement lirait un
+relevé que le fil n'a pas encore rempli.
+
+**Une ligne ou un règlement qui ne s'écrit pas se voit** : dit au journal du service et
+compté au jour sous le limiteur `journal` de `rate_limit_top` (`oto_admin_monitoring
+op=transport`), par outil, `settlement:<outil>` pour un règlement. Ce compte s'écrit dans
+la même base : une base absente le perd aussi, reste le journal du service.
+
+**Un appel coupé en vol sous une clé partagée se compte** au même endroit, limiteur
+`cancelled` : des signaux, par connecteur et par organisation (`cle` = empreinte de
+`org:<id>`).
+
 ### `error_kind` — le résultat de la taxonomie, en colonne (oto#25 lot b1)
 
 `error` est un texte brut tronqué (`str(e)[:500]`) : lisible par un humain, pas

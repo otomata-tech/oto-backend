@@ -27,9 +27,9 @@ from typing import Any, Awaitable, Callable, Optional
 
 from fastmcp.server.middleware import Middleware
 
-from . import geste, journal_secrets, session_org
+from . import error_taxonomy, fin_d_appel, geste, journal_secrets, limite_refus_top, session_org
 from .db._hors_boucle import HorsBoucle
-from .db.journal_calls import ARGS_CLIENT_KEY, ARGS_TRUNCATED_KEY
+from .db.journal_calls import ARGS_CANCELLED_KEY, ARGS_CLIENT_KEY, ARGS_TRUNCATED_KEY
 
 
 
@@ -136,6 +136,13 @@ def poser_emetteur(row: dict) -> dict:
     return row
 
 
+def marquer_annule(row: dict) -> dict:
+    """Trace, sur la ligne d'un appel dont l'issue est connue, de son annulation par le
+    client : la clé réservée `args._cancelled` (exclue des `arg_keys`)."""
+    row["args"] = {**(row.get("args") or {}), ARGS_CANCELLED_KEY: True}
+    return row
+
+
 # Borne PAR VALEUR d'argument (oto-backend#413). Décision d'Alexis du 06/09/2026 : le
 # journal garde les arguments, et c'est l'ACCÈS qui se restreint (#563) — la coupe à
 # 300 caractères rendait un `data_write` refusé impossible à qualifier après coup.
@@ -161,8 +168,28 @@ MAX_MASK_DEPTH = 6
 
 Sink = Callable[[dict], Awaitable[None]]
 
-# Références fortes sur les écritures en tâche de fond (anti-GC asyncio).
-_PENDING: set = set()
+# Les lignes d'appel d'outil en cours d'écriture (`fin_d_appel`, vidées à l'arrêt).
+_PENDING = fin_d_appel.EN_COURS
+
+
+#: Les échelons d'une clé qui n'est ni à la personne, ni à son org (`key_mode`).
+CLES_PARTAGEES = frozenset({"tenant", "platform"})
+
+
+async def ecrire_ligne(row: dict) -> None:
+    """L'écriture d'une ligne d'appel d'outil, relevé versé : dans un fil réservé, bornée
+    (`fin_d_appel.ecrire`). LÈVE : l'appelant dit et compte la ligne perdue. Un appel annulé
+    sous une clé partagée se compte ici, par org et connecteur (`limite_refus_top`)."""
+    from . import db, providers
+    from .tool_visibility import namespace_of
+    if row.get("error_kind") == error_taxonomy.CANCELLED and row.get("key_mode") in CLES_PARTAGEES:
+        outil = row.get("tool") or "?"
+        con = providers.connector_for_namespace(namespace_of(outil))
+        org = row.get("org_id")
+        limite_refus_top.noter_appel_annule(
+            con.name if con is not None else outil,
+            f"org:{org}" if org is not None else f"user:{row.get('sub')}", time.time())
+    await fin_d_appel.ecrire(db.insert_tool_call, row)
 
 
 def _masque_en_profondeur(valeur: Any, caches, profondeur: int) -> Any:
@@ -452,13 +479,8 @@ def error_kind(exc: BaseException) -> Optional[str]:
     brut, comme Sentry). Public : la ligne de la cible d'`oto_call`
     (`tools/meta._trace_target_call`), écrite hors de ce middleware, prend la même
     catégorie par cette même fonction (oto-backend#2216).
-
-    Import local : `error_taxonomy` importe `mcp_errors`/`mcp.types`, et ce module
-    est chargé très tôt (identité/middleware) — éviter tout risque de cycle au
-    chargement.
     """
     try:
-        from . import error_taxonomy
         return error_taxonomy.classify(exc).code
     # noqa: SILENT — best-effort de journal, error_kind reste absent plutôt que de risquer l'appel
     except Exception:
@@ -691,7 +713,14 @@ class ToolCallLogger(Middleware):
         t0 = time.monotonic()
         try:
             result = await call_next(context)
+        except asyncio.CancelledError:
+            # Coupé en vol : l'issue est inconnue. Un outil allé au bout malgré
+            # l'annulation, lui, a rendu ou levé : sa ligne le dit, ci-dessous.
+            self._record({**row, "ok": False, "error": error_taxonomy.CANCELLED_TEXT,
+                          "error_kind": error_taxonomy.CANCELLED}, t0)
+            raise
         except Exception as e:
+            fin_d_appel.noter_issue(e)
             self._record({**row, "ok": False,
                           "error": erreur_journalisable(context.message.name, e,
                                                        context.message.arguments),
@@ -699,6 +728,7 @@ class ToolCallLogger(Middleware):
             raise
         finally:
             geste.retirer(jeton_geste)
+        fin_d_appel.noter_issue(None)
         ok, error = True, None
         if context.message.name == "oto_call":
             # `oto_call` (ADR 0036) ne lève JAMAIS sur l'échec de sa cible — il le
@@ -719,12 +749,13 @@ class ToolCallLogger(Middleware):
 
     def _record(self, row: dict, t0: float) -> None:
         row["duration_ms"] = int((time.monotonic() - t0) * 1000)
-        task = asyncio.create_task(self._insert(row))
-        _PENDING.add(task)
-        task.add_done_callback(_PENDING.discard)
+        if row.get("error_kind") != error_taxonomy.CANCELLED and fin_d_appel.annule():
+            marquer_annule(row)
+        fin_d_appel.lancer(self._insert(row))
 
     async def _insert(self, row: dict) -> None:
         try:
             await self.sink(row)
         except Exception:
             logger.exception("journalisation tool_call en échec (%s)", row.get("tool"))
+            limite_refus_top.noter_ligne_perdue(row.get("tool") or "?", time.time())

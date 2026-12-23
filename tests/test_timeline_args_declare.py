@@ -184,9 +184,10 @@ def test_aucune_ecriture_d_arguments_n_echappe_a_la_fabrique():
 
 def test_le_banc_distingue_bien_les_exceptions_du_reste():
     """Témoin des exceptions : une par forme nommée ci-dessus, sauf l'enrichissement
-    qui en compte DEUX — le sink (`server._calllog_sink`, entités résolues) et
+    qui en compte TROIS — le sink (`server._calllog_sink`, entités résolues),
     l'émetteur déclaré (`calllog.poser_emetteur`, otomata-tech/oto#187 : nom et
-    version du client lus sur la session, bornés, jamais une valeur de l'appelant).
+    version du client lus sur la session, bornés, jamais une valeur de l'appelant) et
+    la trace d'une annulation (`calllog.marquer_annule` : une constante, `true`).
     Élargie par inadvertance, n'importe laquelle laisserait passer une écriture
     directe."""
     modules = _modules_du_journal()
@@ -202,7 +203,7 @@ def test_le_banc_distingue_bien_les_exceptions_du_reste():
             elif _est_l_empreinte_de_route(valeur, arbre):
                 comptes["empreinte"] += 1
     assert comptes["handshake"] == 1, comptes
-    assert comptes["enrichissement"] == 2, comptes
+    assert comptes["enrichissement"] == 3, comptes
     assert comptes["empreinte"] == 1, comptes
     assert comptes["fabrique"] >= 3, (
         f"le banc ne voit plus les écritures MCP, REST et dispatchée : {comptes}")

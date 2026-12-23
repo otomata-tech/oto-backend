@@ -55,7 +55,6 @@ connector. What the description derives (pair, effects, batches, personal argume
 """
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import json
 import logging
@@ -67,6 +66,7 @@ from fastmcp.tools import Tool, ToolResult
 from jsonschema import Draft202012Validator
 from mcp.types import INVALID_PARAMS, ErrorData
 from pydantic import PrivateAttr
+from starlette.concurrency import run_in_threadpool
 
 from oto.connectors import cost, engine, serve
 
@@ -484,7 +484,9 @@ class OutilDecrit(Tool):
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         arguments, account = compte_de_l_appel(self._servi, arguments)
         f, args = self._servi.valider(self.name, self._ops, arguments)
-        return self.convert_result(await asyncio.to_thread(self._servi.appeler, f, args, account))
+        # `run_in_threadpool`, comme un outil synchrone : l'appel annulé attend la fin du
+        # fil, dont le règlement lit le relevé (`fin_d_appel`) ; `to_thread` l'abandonnerait.
+        return self.convert_result(await run_in_threadpool(self._servi.appeler, f, args, account))
 
 
 def monter(mcp: FastMCP, nom: str, description: dict, note: str = "", service: str = "") -> tuple[OutilDecrit, ...]:

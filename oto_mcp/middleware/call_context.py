@@ -1,6 +1,7 @@
 """`CallContextMiddleware` — les axes-contexte de l'appel (`_org=`, `_account=`, …)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Optional
 
@@ -8,8 +9,9 @@ from fastmcp.server.middleware import Middleware
 from mcp.types import ErrorData, INVALID_PARAMS
 from starlette.concurrency import run_in_threadpool
 
-from .. import (access, call_axes, guide_run, outils_du_travail, outils_retires, providers,
-               quota_dns, redaction, run_org, session_org, verrou_org)
+from .. import (access, call_axes, fin_d_appel, guide_run, outils_du_travail,
+               outils_retires, providers, quota_dns, redaction, run_org, session_org,
+               verrou_org)
 from ..mcp_errors import McpError
 from ..access import credits as budget
 from ..auth.hooks import current_user_sub_from_token
@@ -296,16 +298,24 @@ class CallContextMiddleware(Middleware):
             try:
                 with quota_dns.sous_la_cle(cle_dns, compte=compte_dns):
                     result = await call_next(context)
-            except Exception as e:
-                # L'échec se règle aussi (budget seulement) : un refus net libère, le
-                # reste se règle au montant réservé — puis l'erreur de l'appel repart.
-                await run_in_threadpool(access.regler_echec, current_user_sub_from_token(),
-                                        name, session_org.current_call_trace(), e)
+            except (Exception, asyncio.CancelledError) as e:
+                # L'échec se règle aussi (budget ; quota si l'appel est coupé en vol) : un
+                # refus net libère, le reste se règle au montant réservé — puis l'erreur, ou
+                # l'annulation, repart. Hors de la portée annulée (`fin_d_appel`). Annulé
+                # une fois l'outil allé au bout, l'appel se règle selon son issue réelle.
+                releve = session_org.current_call_trace()
+                issue = fin_d_appel.issue_reelle(releve, e)
+                sub = current_user_sub_from_token()
+                await fin_d_appel.clore(
+                    fin_d_appel.regler(name, access.regler_appel, sub, name, releve)
+                    if issue is None else
+                    fin_d_appel.regler(name, access.regler_echec, sub, name, releve, issue), e)
                 raise
             # Le règlement de l'appel (L8), tant que son contexte (org, équipe) est
             # encore posé — hors boucle : il écrit les compteurs.
-            await run_in_threadpool(access.regler_appel, current_user_sub_from_token(),
-                                    name, session_org.current_call_trace())
+            await fin_d_appel.clore(fin_d_appel.regler(
+                name, access.regler_appel, current_user_sub_from_token(), name,
+                session_org.current_call_trace()))
             return _echo_account(result, _cible(name, args),
                                  rappel=await _rappel_de_l_appel())
         finally:

@@ -50,10 +50,14 @@ ARGS_TRUNCATED_KEY = "_truncated"
 # `calllog.poser_emetteur`) : `{"name", "version"}` du logiciel client, tel que sa
 # session l'a déclaré à l'`initialize`. Pas un argument non plus : exclue des clés.
 ARGS_CLIENT_KEY = "_client"
+# La clé réservée qui dit qu'un appel dont la ligne porte l'issue réelle avait été annulé
+# par le client (`calllog.marquer_annule`) : `true`, ou absente. Exclue des clés.
+ARGS_CANCELLED_KEY = "_cancelled"
 ARG_KEYS_SQL = (
     "COALESCE((SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys("
     "CASE WHEN jsonb_typeof(l.args) = 'object' THEN l.args ELSE '{}'::jsonb END) k "
-    f"WHERE k NOT IN ('{ARGS_TRUNCATED_KEY}', '{ARGS_CLIENT_KEY}')), "
+    f"WHERE k NOT IN ('{ARGS_TRUNCATED_KEY}', '{ARGS_CLIENT_KEY}', "
+    f"'{ARGS_CANCELLED_KEY}')), "
     "ARRAY[]::text[])"
 )
 

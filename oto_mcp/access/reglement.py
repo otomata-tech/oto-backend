@@ -16,7 +16,10 @@ Rules:
 
 - `units` is the QUOTA axis, not `quantity` — the partner billing axis (provider
   credits, set on the call's own key too). The two differ on purpose on several tools.
-- The quota on success only: a call that raised debits no quota.
+- The quota on success only: a call that raised debits no quota — except a call CUT in
+  flight (cancelled, or past the process's deadline). Its outcome is unknown: once it has
+  resolved a shared key, it debits like a success, at least 1 unit when the tool had not
+  said how many yet; cut before that resolution, nothing.
 - The units budget (`access/credits.py`) on success AND on failure: a call that raised
   releases its hold on a net refusal, and settles it at the reserved amount otherwise
   (`regler_echec`).
@@ -29,9 +32,13 @@ Rules:
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from typing import Optional
 
+from .. import error_taxonomy, limite_refus_top
+from ..bornes_processus import DelaiOutilDepasse
 from . import credits, quotas, tenant_budget
 
 logger = logging.getLogger(__name__)
@@ -100,6 +107,14 @@ SANS_DEBIT = frozenset({
 })
 
 
+def _coupe_en_vol(exc: BaseException) -> bool:
+    """The call was cut in flight, its outcome unknown: cancelled, or past the process's
+    deadline — which reaches the edge under the error envelope, hence the chain. Only that
+    exact type is sought there: a provider's own timeout often hides a `CancelledError`."""
+    return isinstance(exc, asyncio.CancelledError) or any(
+        isinstance(e, DelaiOutilDepasse) for e in error_taxonomy._chain(exc))
+
+
 def regler_appel(sub: Optional[str], outil: str, releve: Optional[dict]) -> None:
     """Settles the call `outil` that SUCCEEDED, from its call record `releve`. Called by
     the three edges only, off the event loop (it writes), after the tool returned.
@@ -113,16 +128,22 @@ def regler_appel(sub: Optional[str], outil: str, releve: Optional[dict]) -> None
 
 def regler_echec(sub: Optional[str], outil: str, releve: Optional[dict],
                  exc: BaseException) -> None:
-    """Settles the call `outil` that RAISED `exc`: its units budget only — the quota
-    counts successes. Called by the three edges only, off the event loop.
+    """Settles the call `outil` that RAISED `exc`: its units budget, and its quota only
+    when it was cut in flight (`_coupe_en_vol`). Called by the three edges only, off the
+    event loop.
 
     Never raises: the edge re-raises the call's own error."""
     if not releve:
         return
+    if _coupe_en_vol(exc):
+        _debiter_le_quota(sub, outil, releve, minimum=1)
     _regler_le_budget(outil, releve, credits.solder_echec, releve, exc)
 
 
-def _debiter_le_quota(sub: Optional[str], outil: str, releve: dict) -> None:
+def _debiter_le_quota(sub: Optional[str], outil: str, releve: dict, *,
+                      minimum: Optional[int] = None) -> None:
+    """`minimum`: what a tool that is not declared free owes when it noted no `units`
+    (a call cut before it could say). None: the gap is journaled, nothing is debited."""
     try:
         aretes = releve.get("tenant_grant_ids")
         if aretes:
@@ -131,6 +152,8 @@ def _debiter_le_quota(sub: Optional[str], outil: str, releve: dict) -> None:
         if porteur is None:
             return
         unites = releve.get("units")
+        if unites is None and outil not in SANS_DEBIT:
+            unites = minimum
         if unites is None:
             if outil not in SANS_DEBIT:
                 logger.warning(
@@ -144,9 +167,10 @@ def _debiter_le_quota(sub: Optional[str], outil: str, releve: dict) -> None:
     except Exception:  # noqa: BLE001 — the call was served; the count is what is lost
         logger.warning(
             "règlement ÉCHOUÉ — outil=%s sub=%s porteur=%s units=%s arêtes tenant=%s "
-            "(l'appel a réussi, le compteur n'a PAS bougé)",
+            "(l'appel a eu lieu, le compteur n'a PAS bougé)",
             outil, sub, releve.get("platform_carrier"), releve.get("units"),
             releve.get("tenant_grant_ids"), exc_info=True)
+        limite_refus_top.noter_reglement_perdu(outil, time.time())
 
 
 def _regler_le_budget(outil: str, releve: dict, regle, *args) -> None:
@@ -158,3 +182,4 @@ def _regler_le_budget(outil: str, releve: dict, regle, *args) -> None:
             "règlement du budget ÉCHOUÉ — outil=%s réservation=%s (elle reste ouverte : "
             "son échéance la règle au montant réservé)", outil, appel.get("uid"),
             exc_info=True)
+        limite_refus_top.noter_reglement_perdu(outil, time.time())

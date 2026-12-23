@@ -285,7 +285,13 @@ tenant→org (son quota) est vérifiée d'abord : son refus ne laisse aucune ré
 - **Régler l'échec** : un refus NET libère — levé avant l'envoi, ou un 4xx du
   fournisseur autre que 408 et 429 (`error_taxonomy.upstream_status_in_chain`) ; tout
   autre échec se règle au montant réservé (`from: failure`).
-- **Le quota de L8 ne change pas** : il compte les réussites, à côté.
+- **Le quota de L8 ne change pas** : il compte les réussites, à côté — et les appels
+  coupés en vol (annulés, session fermée, délai du processus) qui avaient résolu une clé
+  partagée : leurs `units` dites, sinon 1 (rien pour un outil de `SANS_DEBIT`), et leurs
+  arêtes de tenant. Coupé avant cette résolution, rien. Annulé mais allé au bout, un
+  appel se règle comme tout autre, selon son issue.
+- **Un appel coupé en vol se règle une fois** : son règlement part hors de la portée
+  annulée (`fin_d_appel.py`), l'échéance d'une réservation déjà soldée n'y ajoute rien.
 - **Le relevé du jour** : le palmarès des limiteurs (`limite_refus_top`, table
   `limite_refus_jour`, lu par `oto_admin_monitoring op=transport`, champ
   `rate_limit_top`), sous le limiteur `credits`, clé = empreinte du payeur. Deux classes,

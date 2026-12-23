@@ -180,10 +180,29 @@ def test_une_suite_vide_lit_le_job(envois):
 @pytest.mark.parametrize("nom", ["firecrawl_crawl_status", "firecrawl_cancel_crawl",
                                  "firecrawl_extract_status"])
 @pytest.mark.parametrize("job_id", ["active", "j-1", "../map", JOB + "/errors", JOB + "?x=1",
-                                    JOB + "\n", " " + JOB, JOB[:-1], JOB.replace("-", "")])
+                                    JOB + " x", JOB[:-1], JOB.replace("-", ""),
+                                    f"{API}/crawl/{JOB}/errors", f"{API}/crawl/active", f"{API}/extract/{JOB}",
+                                    f"https://api.firecrawl.dev/v1/crawl/{JOB}", f"https://exemple.test/v2/crawl/{JOB}",
+                                    f"https://u@api.firecrawl.dev/v2/crawl/{JOB}"])
 def test_un_identifiant_d_une_autre_forme_est_refuse_avant_la_cle(envois, monkeypatch, nom,
                                                                  job_id):
     monkeypatch.setattr(access, "resolve_api_key", lambda *a, **k: pytest.fail("clé lue"))
     with pytest.raises(McpError, match="`job_id`"):
         _appeler(nom, job_id=job_id)
+    assert not envois
+
+
+@pytest.mark.parametrize("nom,methode", [("firecrawl_crawl_status", "GET"), ("firecrawl_cancel_crawl", "DELETE")])
+@pytest.mark.parametrize("job_id", [f" {JOB}\n", f"{API}/crawl/{JOB}", f"{API}/crawl/{JOB}/?skip=10",
+                                    f"api.firecrawl.dev/v2/crawl/{JOB}"])
+def test_un_crawl_se_lit_aussi_dans_son_adresse(envois, nom, methode, job_id):
+    _appeler(nom, job_id=job_id)
+    assert [(envoi[1].method, envoi[1].url) for envoi in envois] == [(methode, f"{API}/crawl/{JOB}")]
+
+
+def test_une_extraction_n_est_pas_un_crawl(envois):
+    _appeler("firecrawl_extract_status", job_id=f" {JOB} ")
+    assert envois.pop()[1].url == f"{API}/extract/{JOB}"
+    with pytest.raises(McpError, match="`job_id`"):
+        _appeler("firecrawl_extract_status", job_id=f"{API}/crawl/{JOB}")
     assert not envois

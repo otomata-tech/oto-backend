@@ -631,13 +631,37 @@ _ACTOR = re.compile(rf"{_ID}|{_USERNAME}[~/][A-Za-z0-9][A-Za-z0-9-]{{0,62}}")
 _DATASET = re.compile(rf"{_ID}|{_USERNAME}~[A-Za-z0-9_.-]{{1,63}}")
 
 
-def _actor_in_path(actor_id: str) -> None:
-    path_ids.segment("actor_id", actor_id, form=_ACTOR,
-                     source="`username/actor-name` as the Store shows it, or the actor's id")
+#: Where an address writes them: the page of an actor in the Store, the pages of the
+#: console (a run's `consoleUrl` among them), the calls of the API.
+_CONSOLE, _API = r"(?:/organization/[^/#]+)?", r"/v2"
+_ACTOR_PLACES = {
+    "apify.com": re.compile(r"/(?!store/)([^/#]+/[^/#]+)[/#]"),
+    "console.apify.com": re.compile(_CONSOLE + r"/actors/([^/#]+)[/#]"),
+    "api.apify.com": re.compile(_API + r"/act(?:or)?s/([^/#]+)[/#]")}
+_RUN_PLACES = {
+    "console.apify.com": re.compile(_CONSOLE + r"/(?:view|actors(?:/(?:tasks/)?[^/#]+)?)/runs/([^/#]+)[/#]"),
+    "api.apify.com": re.compile(_API + r"/(?:actor-runs|act(?:or)?s/[^/#]+/runs)/([^/#]+)[/#]")}
+_DATASET_PLACES = {
+    "console.apify.com": re.compile(_CONSOLE + r"/storage/datasets/([^/#]+)[/#]"),
+    "api.apify.com": re.compile(_API + r"/datasets/([^/#]+)[/#]")}
 
 
-def _run_in_path(run_id: str) -> None:
-    path_ids.segment("run_id", run_id, form=_RUN, source="the run id its launch returned")
+def _actor_in_path(actor_id: str) -> str:
+    return path_ids.segment("actor_id", path_ids.written_in(actor_id, _ACTOR_PLACES), form=_ACTOR,
+                            source="`username/actor-name` as the Store shows it, or the actor's id")
+
+
+def _run_in_path(run_id: str) -> str:
+    return path_ids.segment("run_id", path_ids.written_in(run_id, _RUN_PLACES), form=_RUN,
+                            source="the run id its launch returned")
+
+
+def _dataset_in_path(dataset_id: str) -> str:
+    """A dataset named `username/dataset-name` is written with a `~`, as the client does
+    for an actor."""
+    value = path_ids.written_in(dataset_id, _DATASET_PLACES)
+    return path_ids.segment("dataset_id", value.replace("/", "~"), form=_DATASET,
+                            source="the run's `defaultDatasetId`, or `username~dataset-name`")
 
 
 def _plafond_du_lancement(client: "ApifyClient", actor_id: str, max_items: Optional[int],
@@ -949,7 +973,7 @@ def lancer_acteur(
     # Not the synchronous endpoint: it answers with the items only — no run id,
     # no cost — so a run through it could never be billed. Start the run, wait
     # for it by slices, then read its dataset: the finished run carries its cost.
-    _actor_in_path(actor_id)
+    actor_id = _actor_in_path(actor_id)
     debut = _maintenant()
     client = _client()
     plafond = _plafond_du_lancement(client, actor_id, max_items, max_total_charge_usd)
@@ -1076,7 +1100,7 @@ def register(mcp: FastMCP) -> None:
         Args:
             actor_id: `username/actor-name` (as shown in the Store) or its id.
         """
-        _actor_in_path(actor_id)
+        actor_id = _actor_in_path(actor_id)
         with _upstream():
             out = _client().actor(actor_id)
         _gratuit()
@@ -1154,7 +1178,7 @@ def register(mcp: FastMCP) -> None:
             wait_for_finish: seconds to wait before returning (max 60) — enough to
                 catch a short run without polling.
         """
-        _actor_in_path(actor_id)
+        actor_id = _actor_in_path(actor_id)
         client = _client()
         plafond = _plafond_du_lancement(client, actor_id, max_items, max_total_charge_usd)
         with _upstream():
@@ -1182,7 +1206,7 @@ def register(mcp: FastMCP) -> None:
             (null while running or not final yet), `billing` who pays it — `credits`
             (billed on this call), `apify_account` (your own key), `pending`,
             `launching_org`."""
-        _run_in_path(run_id)
+        run_id = _run_in_path(run_id)
         with _upstream():
             client = _client()
             out = client.run_status(run_id, wait_for_finish=wait_for_finish)
@@ -1197,7 +1221,7 @@ def register(mcp: FastMCP) -> None:
             gracefully: let the actor finish its current item and flush its results
                 (a hard abort may lose what wasn't pushed yet).
         """
-        _run_in_path(run_id)
+        run_id = _run_in_path(run_id)
         with _upstream():
             out = _client().abort_run(run_id, gracefully=gracefully)
         # Aborting is free; the run's final cost is recorded by `apify_run_status`.
@@ -1225,8 +1249,7 @@ def register(mcp: FastMCP) -> None:
                 objects with dozens of fields per item.
             clean: skip empty/hidden items.
         """
-        path_ids.segment("dataset_id", dataset_id, form=_DATASET,
-                         source="the run's `defaultDatasetId`, or `username~dataset-name`")
+        dataset_id = _dataset_in_path(dataset_id)
         with _upstream():
             out = _client().dataset_items(
                 dataset_id, limit=limit, offset=offset, fields=fields,

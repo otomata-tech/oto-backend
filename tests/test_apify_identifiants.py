@@ -33,11 +33,41 @@ NOMS = [a[0] for a in APPELS]
 ACTEURS = {"compass/crawler-google-places": "compass~crawler-google-places",
            "compass~crawler-google-places": "compass~crawler-google-places",
            "curious_coder/linkedin-jobs-scraper": "curious_coder~linkedin-jobs-scraper",
-           "jane.doe-1/a": "jane.doe-1~a"}
-DATASETS = ["janedoe~ecommerce-scraping-results", "jane.doe~my_data.2026"]
-REFUSES = ["", "../x?", "../x#", "x%2f..", "../x", "..", ".", "x", "?a=1", f"{ID}/", f"{ID}?a=1", f"{ID}#", f"{ID}\n",
-           f" {ID}", f"{ID}/../x", f"{ID}%2f..", f"/{ID}", f"{ID};a", ID[:16], f"{ID}a", "~x", "apify~",
-           "apify~x?a=1", "apify~x#", "apify~x%2f..", "apify~x\n", "apify~x/../..", "apify/x/y", "../apify~x"]
+           "jane.doe-1/a": "jane.doe-1~a", " apify/web-scraper\n": "apify~web-scraper",
+           "https://apify.com/apify/web-scraper": "apify~web-scraper",
+           "apify.com/apify/web-scraper/api/python?fpr=x": "apify~web-scraper",
+           # un auteur peut porter ce nom : sans acteur derrière, ce n'est pas une adresse du Store
+           "apify.com/web-scraper": "apify.com~web-scraper",
+           f"https://console.apify.com/actors/{ID}": ID, f"https://console.apify.com/actors/{ID}/runs/{DATASET}#log": ID,
+           f"https://console.apify.com/organization/{DATASET}/actors/{ID}/input": ID,
+           f"https://api.apify.com/v2/acts/{ID}/runs?token=x": ID,
+           "https://api.apify.com/v2/actors/apify~web-scraper": "apify~web-scraper"}
+DATASETS = {"janedoe~ecommerce-scraping-results": "janedoe~ecommerce-scraping-results",
+            "jane.doe~my_data.2026": "jane.doe~my_data.2026", "jane.doe/my_data.2026": "jane.doe~my_data.2026",
+            f" {DATASET} ": DATASET, f"https://console.apify.com/storage/datasets/{DATASET}": DATASET,
+            f"https://console.apify.com/organization/{ID}/storage/datasets/{DATASET}?x=1": DATASET,
+            f"https://api.apify.com/v2/datasets/{DATASET}/items?format=json&token=x": DATASET,
+            "https://api.apify.com/v2/datasets/jane.doe~my_data/items": "jane.doe~my_data"}
+RUNS = [f" {ID}\n", f"https://console.apify.com/view/runs/{ID}", f"https://console.apify.com/actors/runs/{ID}#output",
+        f"https://console.apify.com/actors/{DATASET}/runs/{ID}", f"https://console.apify.com/actors/tasks/{DATASET}/runs/{ID}",
+        f"https://console.apify.com/organization/{DATASET}/actors/{DATASET}/runs/{ID}",
+        f"https://api.apify.com/v2/actor-runs/{ID}?waitForFinish=5", f"https://api.apify.com/v2/acts/apify~x/runs/{ID}"]
+#: Les adresses refusées, par argument : un autre hôte, une autre page, un autre objet.
+ADRESSES_REFUSEES = {
+    "actor_id": ["https://apify.com/apify", "https://apify.com/store/categories", "https://apify.com/apify/../x",
+                 "https://www.apify.com/apify/web-scraper", "https://exemple.test/apify/web-scraper",
+                 "https://apify.com@exemple.test/apify/web-scraper", "https://apify.com/apify/web%2fscraper",
+                 f"https://console.apify.com/actors/runs/{ID}", f"https://console.apify.com/actors/tasks/{ID}",
+                 f"https://console.apify.com/storage/datasets/{ID}", f"https://api.apify.com/v2/actor-runs/{ID}"],
+    "run_id": [f"https://console.apify.com/actors/{ID}", f"https://console.apify.com/storage/datasets/{ID}",
+               f"https://api.apify.com/v2/datasets/{ID}", f"https://apify.com/view/runs/{ID}", "https://apify.com/a/b",
+               f"https://console.apify.com/actors/{ID}/runs/last", f"https://exemple.test/view/runs/{ID}"],
+    "dataset_id": [f"https://console.apify.com/view/runs/{ID}", f"https://api.apify.com/v2/actor-runs/{ID}",
+                   f"https://console.apify.com/storage/key-value-stores/{ID}", "https://apify.com/apify/web-scraper", "apify/x/y",
+                   f"https://exemple.test/storage/datasets/{ID}", f"https://u@api.apify.com/v2/datasets/{ID}"]}
+REFUSES = ["", "../x?", "../x#", "x%2f..", "../x", "..", ".", "x", "?a=1", f"{ID}/", f"{ID}?a=1", f"{ID}#", f"{ID} x",
+           f"{ID}/../x", f"{ID}%2f..", f"/{ID}", f"{ID};a", ID[:16], f"{ID}a", "~x", "apify~",
+           "apify~x?a=1", "apify~x#", "apify~x%2f..", "apify~x y", "apify~x/../..", "apify/x/y", "../apify~x"]
 
 
 @pytest.fixture
@@ -84,7 +114,7 @@ def test_un_identifiant_part_inchange(banc, nom, argument, methode, chemin):
 
 @pytest.mark.parametrize("nom,argument,methode,chemin", APPELS, ids=NOMS)
 def test_toute_autre_valeur_est_refusee_avant_la_cle(banc, nom, argument, methode, chemin):
-    for valeur in REFUSES:
+    for valeur in REFUSES + ADRESSES_REFUSEES[argument]:
         with pytest.raises(McpError, match=f"`{argument}`.*not sent"):
             _appeler(nom, **{argument: valeur})
         assert banc == [] and banc.cles == 0, valeur
@@ -97,9 +127,9 @@ def test_un_acteur_s_ecrit_aussi_par_son_nom(banc, nom, argument, methode, chemi
     assert _premier(banc) == (methode, chemin.format(parti))
 
 
-@pytest.mark.parametrize("dataset", DATASETS)
-def test_un_dataset_s_ecrit_aussi_par_son_nom(banc, dataset):
-    assert _appeler("apify_dataset_items", dataset_id=dataset) == [{"a": 1}]
+@pytest.mark.parametrize("donne,dataset", DATASETS.items())
+def test_un_dataset_s_ecrit_aussi_par_son_nom(banc, donne, dataset):
+    assert _appeler("apify_dataset_items", dataset_id=donne) == [{"a": 1}]
     assert _premier(banc) == ("GET", f"datasets/{dataset}/items")
 
 
@@ -115,3 +145,10 @@ def test_les_acteurs_des_outils_dedies_ont_cette_forme():
     assert len(acteurs) >= 10
     for acteur in acteurs:
         apify._actor_in_path(acteur)
+
+
+@pytest.mark.parametrize("run_id", RUNS)
+@pytest.mark.parametrize("nom,argument,methode,chemin", APPELS[:2], ids=NOMS[:2])
+def test_un_run_se_lit_dans_son_adresse(banc, nom, argument, methode, chemin, run_id):
+    _appeler(nom, run_id=run_id)
+    assert _premier(banc) == (methode, chemin.format(ID))

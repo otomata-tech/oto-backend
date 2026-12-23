@@ -890,6 +890,7 @@ nom = "identifiants de chemin"
 sources = ["oto_mcp/path_ids.py"]
 tests = [
   "tests/**/test_path_ids.py",
+  "tests/**/test_firecrawl*.py",
   "tests/**/test_apollo*.py",
   "tests/**/test_apify*.py",
   "tests/**/test_reddit*.py",

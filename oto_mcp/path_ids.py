@@ -2,11 +2,16 @@
 
 One path segment, of a closed form, judged before a key is resolved. The form is a
 connector's own when its provider documents one; `OPAQUE` when it documents none.
+`written_in` reads one in the address of its page, which people paste as readily: what it
+reads is judged by `segment` like any other value.
 """
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from urllib.parse import urlsplit
 
+import requests
 from mcp.types import ErrorData, INVALID_PARAMS
 
 from .mcp_errors import McpError
@@ -19,12 +24,36 @@ UUID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
 OPAQUE_OR_UUID = re.compile(rf"{OPAQUE.pattern}|{UUID.pattern}")
 
 
-def segment(name: str, value: str, *, source: str, form: re.Pattern = OPAQUE) -> str:
+def written_in(value: str, places: Mapping[str, re.Pattern]) -> str:
+    """The identifier written in `value` when it is an address of one of `places`, else
+    `value`; the spaces around it dropped. Nothing is requested.
+
+    `places`: an EXACT host → where its addresses write the identifier, group 1 of a
+    pattern matched from the start of `<path>#<route>` (the route: the fragment, without
+    its own query). The address is judged as `requests` would send it, http or https,
+    without user name, port or backslash; the scheme may be missing. Any other address is
+    returned as it came, for `segment` to refuse."""
+    value = value.strip()
+    if re.search(r"[\s\\]", value):
+        return value
+    nu = re.split(r"[/?#]", value, maxsplit=1)[0].lower() in places
+    try:
+        sent = urlsplit(requests.Request("GET", f"https://{value}" if nu else value).prepare().url)
+    except (requests.RequestException, ValueError):
+        return value
+    if sent.scheme not in ("http", "https") or sent.netloc not in places:
+        return value
+    found = places[sent.netloc].match(f"{sent.path}#{sent.fragment.partition('?')[0]}")
+    return found[1] if found else value
+
+
+def segment(name: str, value: str, *, source: str, form: re.Pattern = OPAQUE,
+            hint: str = "") -> str:
     """`value` when it is entirely of the `form`, or a refusal naming the argument
-    (`name`) and where its value is read (`source`)."""
+    (`name`), where its value is read (`source`) and, if any, a `hint` of its own."""
     if not form.fullmatch(value):
         raise McpError(ErrorData(
             code=INVALID_PARAMS,
             message=f"`{name}`: not an identifier this API gives, not sent. "
-                    f"Pass {source}, unchanged."))
+                    f"Pass {source}, unchanged." + (f" {hint}" if hint else "")))
     return value

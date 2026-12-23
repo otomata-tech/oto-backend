@@ -76,18 +76,18 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool()
     def phantombuster_get_container(container_id: str) -> dict:
         """Get a container (run) status and metadata."""
-        return _client().get_container(container_id)
+        return _client().get_container(container_id.strip())
 
     @mcp.tool()
     def phantombuster_container_results(container_id: str) -> dict:
         """Get the parsed JSON results produced by a finished container."""
-        lu = _lire_lien(_client().get_container(container_id), "resultUrl")
+        lu = _lire_lien(_client().get_container(container_id.strip()), "resultUrl")
         return {"results": json.loads(lu[0]) if lu else None}
 
     @mcp.tool()
     def phantombuster_container_output(container_id: str) -> dict:
         """Get a container's output logs (text)."""
-        lu = _lire_lien(_client().get_container(container_id), "outputUrl")
+        lu = _lire_lien(_client().get_container(container_id.strip()), "outputUrl")
         if not lu:
             return {"output": ""}
         corps, reponse = lu

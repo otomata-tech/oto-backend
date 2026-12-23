@@ -41,14 +41,27 @@ def _verify(fields: dict, config: dict | None = None) -> None:
 #: A post's id: base 36, at most the thirteen digits of a 64-bit number.
 _POST_ID = re.compile(r"[0-9A-Za-z]{1,13}")
 
+_GALLERY = re.compile(r"/gallery/([^/#]+)/?#")
+#: Two other addresses of a post: its short link, and its gallery page.
+_PLACES = {"redd.it": re.compile(r"/([^/#]+)/?#"),
+           "reddit.com": _GALLERY, "www.reddit.com": _GALLERY}
+#: A share link: only Reddit knows which post it leads to.
+_SHARE_LINK = re.compile(r"(?:https?://)?[^/?#]*/(?:r|u|user)/[^/?#]+/s/", re.IGNORECASE)
+_SHARE_HINT = ("This is a share link, which does not carry the post's id: open it in a browser "
+               "and copy the /r/…/comments/… address it leads to.")
+
 
 def _post_id(url_or_id: str) -> str:
-    """The post's id, out of its address, its permalink or its fullname (`t3_…`)."""
-    value = url_or_id.strip()
-    if "/comments/" in value:
+    """The post's id, out of its address (permalink, `redd.it` short link, gallery) or its
+    fullname (`t3_…`)."""
+    value, hint = path_ids.written_in(url_or_id, _PLACES), ""
+    if _SHARE_LINK.match(value):
+        hint = _SHARE_HINT
+    elif "/comments/" in value:
         value = re.split(r"[/?#]", value.split("/comments/", 1)[1], maxsplit=1)[0]
     return path_ids.segment("url_or_id", value.removeprefix("t3_"), form=_POST_ID,
-                            source="the post's address, its /r/…/comments/… permalink, or its id")
+                            source="the post's address, its /r/…/comments/… permalink, or its id",
+                            hint=hint)
 
 
 def register(mcp: FastMCP) -> None:

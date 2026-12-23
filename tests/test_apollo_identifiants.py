@@ -39,7 +39,12 @@ APPELS = [
 ]
 NOMS = [f"{a[0]}-{a[1].get('op', '')}" for a in APPELS]
 REFUSES = ["", "../x?", "../x#", "x%2f..", "../x", "..", ".", "x", f"{ID}/", f"{ID}?a=1",
-           f"{ID}#", f"{ID}\n", f" {ID}", f"{ID}/../x", f"{ID}%2f..", f"/{ID}", f"{ID};a", f"{ID}\\..", ID[:15]]
+           f"{ID}#", f"{ID} x", f"{ID}/../x", f"{ID}%2f..", f"/{ID}", f"{ID};a", f"{ID}\\..", ID[:15]]
+
+
+APP = "https://app.apollo.io/#"
+#: La page qui porte l'identifiant d'un argument.
+PAGES = {"org_id": "organizations", "contact_id": "contacts", "sequence_id": "sequences"}
 
 
 @pytest.fixture
@@ -97,7 +102,7 @@ def test_l_identifiant_d_un_export_peut_etre_un_uuid(banc, uuid):
 
 
 @pytest.mark.parametrize("valeur", [UUID[:-1], f"{UUID}a", UUID.replace("-", "", 1), f"{UUID}?a=1", f"{UUID}/x",
-                                    f"{UUID}#", f"{UUID}%2f..", f"{UUID}\n", f"../{UUID}", UUID.replace("0", "g", 1)])
+                                    f"{UUID}#", f"{UUID}%2f..", f"{UUID} x", f"../{UUID}", UUID.replace("0", "g", 1)])
 def test_un_uuid_d_export_est_entier(banc, valeur):
     with pytest.raises(McpError, match="`export_id`"):
         _appeler("apollo_conversation", op="export_status", export_id=valeur)
@@ -127,3 +132,42 @@ def test_un_identifiant_du_corps_n_est_pas_juge_ici(banc):
     _appeler("apollo_sequence_contacts", op="activity", contact_id="c1", sequence_id="s1")
     assert [u for _, u in banc.envois] == [f"{API}/emailer_messages/email_send_status",
                                            f"{API}/emailer_campaigns/activity_feed"]
+
+
+@pytest.mark.parametrize("nom,fixes,argument,methode,chemin", APPELS, ids=NOMS)
+def test_un_identifiant_se_lit_dans_l_adresse_de_sa_page_seulement(banc, nom, fixes, argument, methode, chemin):
+    page = PAGES.get(argument)
+    lues = [f" {ID}\n"] + ([f"{APP}/{page}/{ID}", f"app.apollo.io/#/{page}/{ID}/x?a=1"] if page else [])
+    for valeur in lues:
+        banc.envois.clear()
+        _appeler(nom, **fixes, **{argument: valeur})
+        assert [(m, u.split("?")[0]) for m, u in banc.envois] == [(methode, f"{API}/{chemin}")], valeur
+    banc.envois.clear()
+    autres = [f"{APP}/{p}/{ID}" for p in (*PAGES.values(), "accounts", "people", "emails", "conversations") if p != page]
+    pieges = [f"https://exemple.test/#/{page}/{ID}", f"https://app.apollo.io@exemple.test/#/{page}/{ID}",
+              f"https://app.apollo.io/{page}/{ID}", f"{APP}/{page}/{ID}%2f..", f"{APP}/{page}/../{ID}"]
+    for valeur in autres + pieges:
+        with pytest.raises(McpError, match=f"`{argument}`.*not sent"):
+            _appeler(nom, **fixes, **{argument: valeur})
+        assert banc.envois == [], valeur
+
+
+@pytest.mark.parametrize("valeur,dit", [
+    (f"{APP}/accounts/{ID}", "your own record of a company"), (f"{APP}/accounts/{ID}/people", "your own record of a company"),
+    ("exemple.test", "From a domain, apollo_enrich_organization\\(domain=…\\)")])
+def test_le_refus_d_une_organisation_dit_ou_la_trouver(banc, valeur, dit):
+    with pytest.raises(McpError, match=dit) as refus:
+        _appeler("apollo_job_postings", org_id=valeur)
+    assert ID not in str(refus.value) and "exemple" not in str(refus.value)
+
+
+def test_le_refus_d_une_personne_dit_ou_trouver_le_contact(banc):
+    with pytest.raises(McpError, match='not of a contact: apollo_contact\\(op="search"\\)'):
+        _appeler("apollo_contact", op="get", contact_id=f"{APP}/people/{ID}")
+
+
+def test_un_refus_ordinaire_n_ajoute_rien(banc):
+    for nom, fixes, argument, valeur in (("apollo_job_postings", {}, "org_id", "x"), ("apollo_contact", {"op": "get"}, "contact_id", "x"),
+                                         ("apollo_contact", {"op": "get"}, "contact_id", "exemple.test")):
+        with pytest.raises(McpError, match="returned, unchanged\\.$"):
+            _appeler(nom, **fixes, **{argument: valeur})

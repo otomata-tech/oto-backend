@@ -30,7 +30,7 @@ from fastmcp import FastMCP
 from ..mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import access, egress, egress_transport, url_perimeter
+from .. import access, egress, egress_transport, path_ids, url_perimeter
 from ..connectors import verify as connector_verify
 
 
@@ -45,8 +45,13 @@ _JOB_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE
 _NEXT_PATH = re.compile(rf"/v2/crawl/(?i:{_JOB_ID.pattern})")
 
 
-def _job(job_id: str) -> str:
-    """`job_id`, which goes into the path of the call, or a refusal."""
+#: A crawl's address, the `url` its start returned: its id is the last segment.
+_CRAWL = {_HOST: re.compile(r"/v2/crawl/([^/#]+)/?#")}
+
+
+def _job(job_id: str, places=_CRAWL) -> str:
+    """The job's id, which goes into the path of the call, or a refusal."""
+    job_id = path_ids.written_in(job_id, places)
     if not _JOB_ID.fullmatch(job_id):
         raise _bad("`job_id`: not a Firecrawl job id (a UUID), not sent. Pass the `id` "
                    "the job's start returned, unchanged.")
@@ -308,7 +313,7 @@ def register(mcp: FastMCP) -> None:
         if next_url:
             next_url = _next_slice(next_url)
         elif job_id:
-            _job(job_id)
+            job_id = _job(job_id)
         with _upstream():
             result = _client().crawl_status(crawl_id=job_id, next_url=next_url)
         return url_perimeter.filter_results(result, url_perimeter.perimeter_of_call())
@@ -316,7 +321,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool()
     def firecrawl_cancel_crawl(job_id: str) -> dict:
         """Stop a running crawl — halts credit consumption immediately."""
-        _job(job_id)
+        job_id = _job(job_id)
         with _upstream():
             return _client().cancel_crawl(job_id)
 
@@ -356,6 +361,6 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool()
     def firecrawl_extract_status(job_id: str) -> Any:
         """Read an extraction job: `{success, status, data?, sources?}`."""
-        _job(job_id)
+        job_id = _job(job_id, places={})
         with _upstream():
             return _client().extract_status(job_id)

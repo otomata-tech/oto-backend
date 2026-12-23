@@ -166,6 +166,11 @@ def test_repli_personnel_plafond_futur(live):
     assert repli["reason"] == "paused_limit"
     assert repli["reset_at"] is not None
     assert _etat(jid)["status"] == "claimed"
+    from oto_mcp.db._conn import _connect
+    with _connect() as conn:
+        assert conn.execute("SELECT claimed_at IS NOT NULL AS note FROM runner_jobs "
+                            "WHERE id = %s", (jid,)).fetchone()["note"], \
+            "la prise d'un repli note l'instant de la réservation"
 
 
 def test_pas_de_repli_dans_une_org_ou_l_abonnement_n_est_pas_ouvert(live):

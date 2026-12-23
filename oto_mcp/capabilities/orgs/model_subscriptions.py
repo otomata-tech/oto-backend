@@ -66,6 +66,11 @@ class Preteur(BaseModel):
     gouverne le pool quelle part de chaque forfait les agents peuvent prendre ; un
     membre ne le lit pas."""
     sub: str
+    subscription_id: Optional[int] = Field(
+        default=None,
+        description=("Which of the lender's subscription accounts this is: a member may "
+                     "connect several per family and lend each, so the same `sub` can "
+                     "appear more than once."))
     usable_now: bool = Field(
         description=("Whether this subscription is usable right now (connected, or at a "
                      "cap that has already lifted). It does not promise the job queue "
@@ -295,7 +300,10 @@ def _servi(org_id: int, famille: str, admin: bool) -> dict:
     de_l_org = ligne["limite_pct"] if ligne else _abonnement.DEFAUT_LIMITE_PCT
     preteurs = []
     for p in org_subscription_pool.preteurs(org_id, famille):
-        entree = {"sub": p["sub"], "usable_now": bool(p["servable"])}
+        # Une entrée par COMPTE prêté (18/12/2026) : une personne qui en prête deux
+        # paraît deux fois, chacun avec son plafond.
+        entree = {"sub": p["sub"], "subscription_id": p["subscription_id"],
+                  "usable_now": bool(p["servable"])}
         if admin:
             # LA règle est `_abonnement.seuil` : le perso s'il est posé (borné), sinon
             # celui de l'org. Relue ici sur la ligne déjà lue, sans requête par prêteur.

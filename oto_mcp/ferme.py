@@ -62,9 +62,19 @@ def configuree() -> bool:
     return bool(url)
 
 
-def sandbox_de(sub: str) -> str:
-    """Le sandbox d'une personne : un nom stable, qui ne dit pas qui elle est."""
-    return "u" + hashlib.sha256(sub.encode()).hexdigest()[:20]
+def sandbox_de(sub: str, compte_id: Optional[int] = None) -> str:
+    """Le sandbox d'une personne : un nom stable, qui ne dit pas qui elle est.
+
+    `compte_id` : celui d'un COMPTE (une personne peut en connecter plusieurs par
+    famille, 18/12/2026) — un nom par compte, dérivé de `sub` et de l'identifiant du
+    compte. Sans lui, le nom d'avant les comptes multiples, que les comptes déjà
+    connectés gardent (leur `sandbox_id`, jamais recalculé).
+
+    ⚠️ 21 caractères, les deux formes : la ferme en fait l'utilisateur Unix
+    `sandbox-<nom>`, et un nom d'utilisateur ne dépasse pas 32 caractères (`useradd`) —
+    plus que la forme du nom elle-même (`SLUG` de la ferme, 31 au plus)."""
+    graine = sub if compte_id is None else f"{sub}#compte:{int(compte_id)}"
+    return "u" + hashlib.sha256(graine.encode()).hexdigest()[:20]
 
 
 def _appel(methode: str, chemin: str, corps: Optional[dict] = None, *,

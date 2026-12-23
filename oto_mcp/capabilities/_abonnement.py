@@ -125,14 +125,10 @@ def raison_de_l_attente(famille: str, statut: Optional[str], *, pool: bool = Fal
             "à la reconnexion (Réglages › Fournisseurs de modèles).")
 
 
-def _propre_sert(sub: Optional[str], famille: str, org_id: int, *, a_la_pose: bool) -> bool:
-    """L'abonnement de `sub` sert-il ses travaux dans cette org ? Ouvert ici
-    (`sert_dans`), ni à reconnecter ni déconnecté — et, hors pose, pas au plafond non
-    échu. À la pose, un plafond sert : il tombe à son échéance (même règle que
-    `servable`). La lecture Python de `org_subscription_pool.sql_propre_sert`."""
-    if not sub or not user_subscriptions.sert_dans(sub, famille, org_id):
-        return False
-    ligne = user_subscriptions.get_subscription(sub, famille) or {}
+def _ligne_sert(ligne: dict, *, a_la_pose: bool) -> bool:
+    """UN compte sert-il : ni à reconnecter ni déconnecté — et, hors pose, pas au
+    plafond non échu. À la pose, un plafond sert : il tombe à son échéance (même règle
+    que `servable`)."""
     statut = ligne.get("statut")
     if not statut or statut in (user_subscriptions.A_RECONNECTER,
                                 user_subscriptions.DECONNECTE):
@@ -141,6 +137,17 @@ def _propre_sert(sub: Optional[str], famille: str, org_id: int, *, a_la_pose: bo
         reset = echeance_utc(ligne.get("limit_reset_at"))
         return not (reset and reset > datetime.now(timezone.utc))
     return True
+
+
+def _propre_sert(sub: Optional[str], famille: str, org_id: int, *, a_la_pose: bool) -> bool:
+    """Un compte de `sub` sert-il ses travaux dans cette org ? Ouvert ici
+    (`comptes_ouverts_dans`) et servable (`_ligne_sert`) — un seul suffit (plusieurs
+    comptes par personne, 18/12/2026). La lecture Python de
+    `org_subscription_pool.sql_propre_sert`."""
+    if not sub:
+        return False
+    return any(_ligne_sert(l, a_la_pose=a_la_pose)
+               for l in user_subscriptions.comptes_ouverts_dans(sub, famille, org_id))
 
 
 def par_le_pool(org_id: Optional[int], famille: Optional[str], sub: Optional[str], *,
@@ -244,7 +251,18 @@ def servable(sub: Optional[str], famille: str) -> tuple[bool, Optional[str], Opt
     Deux juges du même plafond finiraient par se contredire — voir plus bas."""
     if not sub:
         return False, None, None
-    return servable_de_la_ligne(user_subscriptions.get_subscription(sub, famille) or {})
+    return servable_de_la_ligne(meilleur_compte(user_subscriptions.comptes(sub, famille)))
+
+
+def meilleur_compte(lignes: list[dict]) -> dict:
+    """Le compte qui DIT l'état d'une personne qui en a plusieurs (18/12/2026) : le
+    premier servable (`servable_de_la_ligne`), sinon un compte qui a déjà été connecté
+    (un sandbox posé), sinon le plus ancien ; `{}` sans compte."""
+    for ligne in lignes:
+        if servable_de_la_ligne(ligne)[0]:
+            return ligne
+    connus = [l for l in lignes if l.get("sandbox_id")]
+    return (connus or lignes or [{}])[0]
 
 
 def servable_de_la_ligne(ligne: dict) -> tuple[bool, Optional[str], Optional[str]]:
@@ -376,8 +394,10 @@ def exiger_a_la_pose(sub: str, proprietaire: Optional[str], famille: Optional[st
             "Réglages › Fournisseurs de modèles, puis pose l'agent : un agent posé "
             "sans connexion resterait programmé sans jamais tourner.")
     # Connectée, mais pas OUVERTE dans cette org (08/10/2026) : un abonnement sert
-    # les orgs où la personne l'a ouvert, une à une, jamais toutes par défaut.
-    if not user_subscriptions.sert_dans(sub, famille, org_id):
+    # les orgs où la personne l'a ouvert, une à une, jamais toutes par défaut. Avec
+    # plusieurs comptes (18/12/2026), il en faut UN servable ET ouvert ici.
+    if not any(servable_de_la_ligne(l)[0]
+               for l in user_subscriptions.comptes_ouverts_dans(sub, famille, org_id)):
         raise AuthzDenied(
             400, "subscription_not_used_here",
             f"ton abonnement `{famille}` est connecté, mais pas ouvert dans cette "
@@ -406,16 +426,19 @@ def exiger_limite_valide(limite_pct: Optional[int]) -> None:
             f"`limit_pct` doit être un entier de 1 à 100 (reçu {limite_pct}), ou null.")
 
 
-def seuil(sub: str, org_id: Optional[int], famille: str) -> float:
+def seuil(sub: str, org_id: Optional[int], famille: str,
+          compte_id: Optional[int] = None) -> float:
     """La part d'une fenêtre du forfait (0..1) au-delà de laquelle les travaux de
-    `sub` sur `famille`, lancés dans `org_id`, ATTENDENT la réinitialisation.
+    `sub` sur `famille`, lancés dans `org_id`, ATTENDENT la réinitialisation — pour le
+    compte `compte_id` (sinon le plus ancien) : le plafond perso est celui du COMPTE.
 
     **LA règle du plafond**, et elle n'est écrite qu'ici (le SQL de
     `db.runner_jobs._pause_pour_l_org` la relit) : le plafond PERSO de la personne
     s'il est posé — plus bas OU plus haut que celui de l'org, c'est son forfait —,
     borné à `user_subscriptions.LIMITE_PERSO_MAX` ; sinon le plafond de l'org
     (`DEFAUT_LIMITE_PCT` si elle n'a rien réglé)."""
-    perso = (user_subscriptions.get_subscription(sub, famille) or {}).get("limite_pct")
+    perso = (user_subscriptions.get_subscription(sub, famille, compte_id)
+             or {}).get("limite_pct")
     if perso is not None:
         return min(perso, user_subscriptions.LIMITE_PERSO_MAX) / 100
     reglee = org_subscription_limits.get_limite(org_id, famille) if org_id else None
@@ -490,23 +513,28 @@ def raison_de_peremption(sub: Optional[str], org_id: int,
     # soit son échéance (l'attente vit dans la réservation, pas dans cette
     # garde) : la réutiliser ici confondrait TOUT plafond avec une cause déjà
     # résolue. Le diagnostic lit donc la ligne lui-même.
-    ligne = user_subscriptions.get_subscription(sub, famille) or {}
-    statut = ligne.get("statut")
-    if statut in (user_subscriptions.A_RECONNECTER, user_subscriptions.DECONNECTE):
-        return (f"{base} L'abonnement `{famille}` de son propriétaire doit se "
-                "reconnecter (Réglages › Fournisseurs de modèles) — il repartira "
-                "tout seul.")
-    if statut == user_subscriptions.PLAFOND:
-        reset = echeance_utc(ligne.get("limit_reset_at"))
-        if reset and reset > datetime.now(timezone.utc):
+    # Plusieurs comptes (18/12/2026) : ceux ouverts ici disent l'état ; aucun ouvert,
+    # tous ses comptes (la cause est alors l'ouverture, plus bas). Un compte jamais
+    # connecté (aucun sandbox) ne dit rien tant qu'un autre l'a été.
+    ouverts = user_subscriptions.comptes_ouverts_dans(sub, famille, org_id)
+    lignes = ouverts or user_subscriptions.comptes(sub, famille)
+    lignes = [l for l in lignes if l.get("sandbox_id")] or lignes
+    if not any(_ligne_sert(l, a_la_pose=False) for l in lignes):
+        if lignes and all(l.get("statut") in (user_subscriptions.A_RECONNECTER,
+                                              user_subscriptions.DECONNECTE)
+                          for l in lignes):
+            return (f"{base} L'abonnement `{famille}` de son propriétaire doit se "
+                    "reconnecter (Réglages › Fournisseurs de modèles) — il repartira "
+                    "tout seul.")
+        if any(l.get("statut") == user_subscriptions.PLAFOND for l in lignes):
             return (f"{base} L'abonnement `{famille}` de son propriétaire avait "
                     "atteint son plafond de consommation.")
-        # Échéance passée (ou inconnue) : la pause a cédé, la réservation peut
-        # servir — ce qui reste est l'attente ordinaire ci-dessous.
+    # Un compte peut servir (ou une pause a cédé, échéance passée ou inconnue) : ce
+    # qui reste est l'attente ordinaire ci-dessous.
     # L'abonnement doit être OUVERT dans cette org (08/10/2026), sinon la réservation
-    # fait attendre le travail (`runner_jobs._ABONNEMENT_OUVERT_ICI`) : la cause que
-    # ce diagnostic ne nommait pas, et qui renvoie au propriétaire, pas à l'exploitant.
-    if not user_subscriptions.sert_dans(sub, famille, org_id):
+    # fait attendre le travail (`runner_jobs._ouvert_ici`) : la cause que ce
+    # diagnostic ne nommait pas, et qui renvoie au propriétaire, pas à l'exploitant.
+    if not ouverts:
         return (f"{base} L'abonnement `{famille}` de son propriétaire est connecté, "
                 "mais pas ouvert dans cette organisation : ouvre-le dans Réglages › "
                 "Fournisseurs de modèles — il repartira tout seul.")
@@ -618,6 +646,9 @@ def noter_rapport(conclu: dict, ok: bool, resultat: Optional[dict]) -> None:
     porteur = conclu.get("abonnement") or conclu.get("sub")
     if not est_abonnement(famille) or not porteur:
         return
+    # Le COMPTE qui a servi (18/12/2026) : celui que la réservation a écrit, le plus
+    # ancien du porteur pour un travail pris avant la clé (`porteur_et_famille`).
+    compte = conclu.get("abonnement_id")
     try:
         rapport = (resultat or {}).get("abonnement")
         if not isinstance(rapport, dict):
@@ -625,14 +656,16 @@ def noter_rapport(conclu: dict, ok: bool, resultat: Optional[dict]) -> None:
             if ok:
                 user_subscriptions.marquer_statut(
                     porteur, famille, user_subscriptions.CONNECTE, ok=True,
-                    observe=True)
+                    observe=True, compte_id=compte)
             return
         if rapport.get("deconnecte") is True:
             user_subscriptions.marquer_statut(
-                porteur, famille, user_subscriptions.A_RECONNECTER, observe=True)
+                porteur, famille, user_subscriptions.A_RECONNECTER, observe=True,
+                compte_id=compte)
             return
         fenetres = rapport.get("fenetres") or {}
-        plafond = seuil(porteur, conclu.get("org_id"), famille) if fenetres else None
+        plafond = (seuil(porteur, conclu.get("org_id"), famille, compte)
+                   if fenetres else None)
         # (échéance, fenêtre) : la fenêtre part avec la pause (`limit_fenetre`) — une
         # fenêtre propre à un modèle n'est ni revérifiée ni levée par la sonde d'un autre.
         echeances = [
@@ -675,18 +708,19 @@ def noter_rapport(conclu: dict, ok: bool, resultat: Optional[dict]) -> None:
             # (`limit_epuise`, `limit_utilisation`), qui ne dit ni l'état exact du
             # fournisseur ni la fenêtre qui a mordu — sans lui, une pause douteuse ne
             # se prouve pas.
-            logger.info("forfait en pause (famille %s, porteur %s) : etat=%r fenetre=%r "
-                        "seuil=%s fenetres=%s → jusqu'à %s", famille, porteur,
+            logger.info("forfait en pause (famille %s, porteur %s, compte %s) : etat=%r "
+                        "fenetre=%r seuil=%s fenetres=%s → jusqu'à %s", famille, porteur,
+                        compte,
                         rapport.get("etat"), rapport.get("fenetre"), plafond, fenetres,
                         quand)
             user_subscriptions.marquer_statut(
                 porteur, famille, user_subscriptions.PLAFOND, limit_reset_at=quand,
                 epuise=refuse, utilisation=max(charges) if charges else None,
-                fenetre=fenetre, observe=True)
+                fenetre=fenetre, observe=True, compte_id=compte)
             return
         user_subscriptions.marquer_statut(
             porteur, famille, user_subscriptions.CONNECTE, ok=bool(ok),
-            observe=True)
+            observe=True, compte_id=compte)
     except Exception:
         logger.warning("rapport d'abonnement illisible pour le travail conclu "
                        "(famille %s) — ignoré, la conclusion tient", famille,

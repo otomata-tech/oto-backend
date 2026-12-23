@@ -6,8 +6,9 @@ Deux tables (`db/schema/runs.py::MODEL_SUBSCRIPTION_POOL`) :
   (ou son seul repli API : `mode` NULL). Sans mode réglé, le pool COMPLÈTE :
   l'abonnement du demandeur sert s'il le peut, le pool sert les autres — cf.
   `sql_par_le_pool` ;
-- `user_model_subscription_loans` — une ligne par (personne, famille, org) : ce
-  membre prête son abonnement au pool de CETTE org. Opt-in, par org.
+- `user_model_subscription_loans` — une ligne par (COMPTE, org) : ce membre prête ce
+  compte au pool de CETTE org. Opt-in, par compte et par org. Chaque compte prêté est
+  un prêteur du pool : une personne qui en prête deux tient deux places.
 
 La réservation (`runner_jobs.claim_next_job`) lit les deux tables en SQL ; ce module
 porte les lectures et écritures des surfaces (réglage d'org, écran de la personne) et
@@ -24,7 +25,7 @@ from typing import Iterable, Optional
 
 from .. import interrupteurs
 from ._conn import _connect
-from .user_subscriptions import pause_en_vigueur
+from .user_subscriptions import _CIBLE, _cible, pause_en_vigueur
 
 PERSONNEL = "personnel"
 POOL = "pool"
@@ -43,11 +44,11 @@ def preteur_servable(sonde: bool = False) -> str:
 
 PRETEUR_SERVABLE = preteur_servable()
 
-# Le prêt `l` vaut : son abonnement existe, et son auteur est TOUJOURS membre de
+# Le prêt `l` vaut : son COMPTE existe, et son auteur est TOUJOURS membre de
 # l'org. Quitter l'org rend le prêt inerte sans qu'aucun chemin de départ n'ait à
 # penser à lui.
 PRET_VIVANT = (
-    "JOIN user_model_subscriptions ab ON ab.sub = l.sub AND ab.famille = l.famille "
+    "JOIN user_model_subscriptions ab ON ab.id = l.subscription_id "
     "JOIN org_members om ON om.org_id = l.org_id AND om.sub = l.sub")
 
 
@@ -87,17 +88,19 @@ PRET_POUR_UNE_FLOTTE = ("ab.sandbox_id IS NOT NULL "
                         "AND ab.statut IN ('connected', 'paused_limit')")
 
 
-def sql_propre_sert(sub: str, famille: str, ouvert_ici: str, sonde: bool = False) -> str:
-    """SQL : l'abonnement du demandeur `sub` peut-il servir ce travail — il existe,
-    ouvert dans son org (`ouvert_ici`, l'expression de `runner_jobs`), ni à
-    reconnecter, ni déconnecté, ni en pause qui freine (`pause_en_vigueur`, avec la
-    même `sonde` que la réservation) ? La négation de ce qui fait ATTENDRE un travail
-    sur la voie personnelle."""
-    return f"""({ouvert_ici} AND EXISTS (
+def sql_propre_sert(sub: str, famille: str, ouvert_ici, sonde: bool = False) -> str:
+    """SQL : un compte du demandeur `sub` peut-il servir ce travail — il existe,
+    ouvert dans son org (`ouvert_ici(alias)`, l'expression de `runner_jobs`, par
+    compte), ni à reconnecter, ni déconnecté, ni en pause qui freine
+    (`pause_en_vigueur`, avec la même `sonde` que la réservation) ? La négation de ce
+    qui fait ATTENDRE un travail sur la voie personnelle. Un compte occupé (un travail
+    en vol) SERT : il sera libre au travail suivant, le pool n'a pas à le remplacer."""
+    return f"""EXISTS (
                 SELECT 1 FROM user_model_subscriptions ab
                  WHERE ab.sub = {sub} AND ab.famille = {famille}
                    AND ab.statut NOT IN ('needs_login', 'disconnected')
-                   AND NOT {pause_en_vigueur('ab', sonde)}))"""
+                   AND NOT {pause_en_vigueur('ab', sonde)}
+                   AND {ouvert_ici('ab')})"""
 
 
 def sql_par_le_pool(org: str, famille: str, flotte: str, propre_sert: str,
@@ -376,7 +379,8 @@ def pool_au_plafond(org_id: int, famille: str, depot: Optional[str]) -> dict:
 
 
 def preteurs(org_id: int, famille: str) -> list[dict]:
-    """QUI prête un abonnement au pool de cette org — une ligne par prêteur, et
+    """QUI prête un abonnement au pool de cette org — une ligne par COMPTE prêté
+    (`subscription_id` ; une personne qui en prête deux paraît deux fois), et
     `servable` : la même clause que la réservation (`PRETEUR_SERVABLE`). Les prêts
     VIVANTS seulement (abonnement existant, auteur toujours membre), servables ou
     non. Ni palier, ni état, ni échéance : un abonnement appartient à qui le paie,
@@ -385,46 +389,64 @@ def preteurs(org_id: int, famille: str) -> list[dict]:
     tri se fait à la sortie (`model_subscriptions._servi`)."""
     with _connect() as conn:
         rows = conn.execute(
-            f"SELECT l.sub, ({PRETEUR_SERVABLE}) AS servable, ab.limite_pct "
+            f"SELECT l.sub, l.subscription_id, ({PRETEUR_SERVABLE}) AS servable, "
+            f"ab.limite_pct "
             f"FROM user_model_subscription_loans l {PRET_VIVANT} "
-            f"WHERE l.org_id = %s AND l.famille = %s ORDER BY l.sub",
+            f"WHERE l.org_id = %s AND l.famille = %s ORDER BY l.sub, l.subscription_id",
             (org_id, famille)).fetchall()
     return [dict(r) for r in rows]
 
 
-def orgs_pretees(sub: str, famille: str) -> list[int]:
-    """Les orgs au pool desquelles cette personne prête cet abonnement."""
+def orgs_pretees(sub: str, famille: str, compte_id: Optional[int] = None) -> list[int]:
+    """Les orgs au pool desquelles cette personne prête ce compte (`compte_id`, sinon
+    son plus ancien)."""
     with _connect() as conn:
         rows = conn.execute(
             "SELECT org_id FROM user_model_subscription_loans "
-            "WHERE sub = %s AND famille = %s ORDER BY org_id",
-            (sub, famille)).fetchall()
+            f"WHERE subscription_id = {_CIBLE} ORDER BY org_id",
+            _cible(sub, famille, compte_id)).fetchall()
     return [r["org_id"] for r in rows]
 
 
-def poser_prets(sub: str, famille: str, org_ids: Iterable[int]) -> list[int]:
-    """Remplace l'ensemble des orgs auxquelles l'abonnement est prêté. Un prêt
-    conservé garde son `servi_at` (sa place dans le tourniquet) ; un prêt retiré
-    part tout de suite — le travail SUIVANT ne le voit plus."""
+def poser_prets(sub: str, famille: str, org_ids: Iterable[int],
+                compte_id: Optional[int] = None) -> list[int]:
+    """Remplace l'ensemble des orgs auxquelles un compte (`compte_id`, sinon le plus
+    ancien) est prêté. Un prêt conservé garde son `servi_at` (sa place dans le
+    tourniquet) ; un prêt retiré part tout de suite — le travail SUIVANT ne le voit
+    plus. Sans compte, ne prête rien."""
     voulus = sorted({int(o) for o in org_ids})
     with _connect() as conn:
+        cible = conn.execute(f"SELECT {_CIBLE} AS id",
+                             _cible(sub, famille, compte_id)).fetchone()["id"]
+        if cible is None:
+            return []
         conn.execute(
             "DELETE FROM user_model_subscription_loans "
-            "WHERE sub = %s AND famille = %s AND NOT (org_id = ANY(%s))",
-            (sub, famille, voulus))
+            "WHERE subscription_id = %s AND NOT (org_id = ANY(%s))",
+            (cible, voulus))
         for org_id in voulus:
             conn.execute(
-                "INSERT INTO user_model_subscription_loans (sub, famille, org_id) "
-                "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
-                (sub, famille, org_id))
+                "INSERT INTO user_model_subscription_loans "
+                "(sub, famille, org_id, subscription_id) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (sub, famille, org_id, cible))
     return voulus
 
 
-def oublier_prets(sub: str, famille: str, conn=None) -> None:
-    """Retire tous les prêts de cet abonnement (le sandbox est effacé)."""
-    sql = "DELETE FROM user_model_subscription_loans WHERE sub = %s AND famille = %s"
+def oublier_prets(sub: str, famille: str, conn=None,
+                  compte_id: Optional[int] = None) -> None:
+    """Retire tous les prêts d'un compte (`compte_id`, sinon le plus ancien) : son
+    sandbox est effacé."""
+    # Un compte NOMMÉ se vise directement (borné à la personne) : `oublier` appelle ceci
+    # APRÈS avoir effacé la ligne du compte, que `_CIBLE` ne trouverait plus.
+    if compte_id is not None:
+        sql, args = ("DELETE FROM user_model_subscription_loans "
+                     "WHERE subscription_id = %s AND sub = %s", (int(compte_id), sub))
+    else:
+        sql = f"DELETE FROM user_model_subscription_loans WHERE subscription_id = {_CIBLE}"
+        args = _cible(sub, famille, None)
     if conn is not None:
-        conn.execute(sql, (sub, famille))
+        conn.execute(sql, args)
         return
     with _connect() as c:
-        c.execute(sql, (sub, famille))
+        c.execute(sql, args)

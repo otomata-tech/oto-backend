@@ -12,7 +12,10 @@ famille TEXT NOT NULL,
 org_id BIGINT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 servi_at TIMESTAMPTZ,
-PRIMARY KEY (sub, famille, org_id)
+subscription_id BIGINT NOT NULL,
+CONSTRAINT user_model_subscription_loans_compte_pkey PRIMARY KEY (subscription_id, org_id)
 );
 CREATE INDEX IF NOT EXISTS idx_user_model_subscription_loans_org
 ON user_model_subscription_loans(org_id, famille);
+CREATE INDEX IF NOT EXISTS idx_user_model_subscription_loans_sub
+ON user_model_subscription_loans(sub);

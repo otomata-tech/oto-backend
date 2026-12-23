@@ -52,6 +52,13 @@ DDL_COLONNE_HOOK_SOURCES = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXIS
 COLONNE_HOOK_AUTH_CONFIG = "hook_auth_config"
 DDL_COLONNE_HOOK_AUTH_CONFIG = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS "
                                 f"{COLONNE_HOOK_AUTH_CONFIG} JSONB")
+# Le FILTRE d'un webhook (`hook_filtre`) : les clauses qu'une livraison doit tenir pour
+# enfiler un run, jugées à la réception. Posée par la révision
+# `20261222_1500_hook_filter` ET par le démarrage, sous garde de catalogue — même DDL.
+# NULL = aucun filtre (l'état de tout agent d'avant : tout ce qui est reçu part).
+COLONNE_HOOK_FILTER = "hook_filter"
+DDL_COLONNE_HOOK_FILTER = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS "
+                           f"{COLONNE_HOOK_FILTER} JSONB")
 # L'effort de raisonnement que l'agent DÉCLARE (`runner_models.efforts_admis`), qui
 # l'emporte sur celui du catalogue : posée par la révision `20261209_0735_effort_agents`
 # ET par le démarrage, sous garde de catalogue — même DDL. NULL = celui du catalogue.
@@ -164,7 +171,7 @@ _COLS = ("id, org_id, sub, label, folder, "
          "max_tokens, max_run_seconds, model, effort, kind, payload_mode, payload_fields, max_per_hour, fraicheur_s, "
          "cron, tz, enabled, next_due, last_enqueued_at, created_at, updated_at, hook_auth, "
          "(hook_signing_secret_enc IS NOT NULL) AS signing_secret_set, "
-         "max_per_day, hook_slug, hook_sources, hook_auth_config, updated_by, "
+         "max_per_day, hook_slug, hook_sources, hook_auth_config, hook_filter, updated_by, "
          # Le prêt VIVANT, pas la colonne : un prêt caduc (modèle changé) se sert
          # `false`, comme aucun prêt.
          "(forfait_prete_model IS NOT NULL AND forfait_prete_model = model) "
@@ -198,6 +205,7 @@ def create_trigger(org_id: int, sub: str, *, procedure: str, tz: str,
                    max_per_hour: Optional[int] = None,
                    fraicheur_s: Optional[int] = None,
                    max_per_day: Optional[int] = None,
+                   hook_filter: Optional[Any] = None,
                    enabled: bool = True,
                    recipe: Optional[dict] = None) -> dict:
     """Pose un déclencheur — programmé (`cron` + `next_due`) ou par webhook.
@@ -213,9 +221,9 @@ def create_trigger(org_id: int, sub: str, *, procedure: str, tz: str,
                    (org_id, sub, label, procedure, project_id, tools, input,
                     max_steps, max_tokens, max_run_seconds, model, effort, kind, payload_mode,
                     payload_fields, max_per_hour, fraicheur_s, cron, tz, next_due,
-                    max_per_day, enabled, recipe)
+                    max_per_day, enabled, recipe, hook_filter)
             VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                    %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)
             RETURNING {_COLS}
             """,
             (org_id, sub, label, procedure, project_id,
@@ -223,7 +231,8 @@ def create_trigger(org_id: int, sub: str, *, procedure: str, tz: str,
              max_tokens, max_run_seconds, model, effort, kind, payload_mode,
              json.dumps(payload_fields, ensure_ascii=False) if payload_fields else None,
              max_per_hour, fraicheur_s, cron, tz, next_due, max_per_day, enabled,
-             json.dumps(recipe, ensure_ascii=False) if recipe else None),
+             json.dumps(recipe, ensure_ascii=False) if recipe else None,
+             json.dumps(hook_filter, ensure_ascii=False) if hook_filter else None),
         ).fetchone()
     return dict(row)
 
@@ -676,6 +685,8 @@ def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
                  # (`hook_slug`) n'y est PAS : elle se pose par son verbe,
                  # `poser_adresse_de_hook`, jamais par une retouche générique.
                  "max_per_day",
+                 # Le FILTRE des livraisons (`hook_filtre`), validé par la capacité.
+                 "hook_filter",
                  # La recette d'un agent-recette (slug, version épinglée, params,
                  # tableau), jugée par la capacité (`_declencheur_recette.valider`).
                  "recipe"}
@@ -691,6 +702,9 @@ def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
             vals.append(json.dumps(list(v), ensure_ascii=False))
         elif k == "recipe":
             sets.append("recipe = %s::jsonb")
+            vals.append(json.dumps(v, ensure_ascii=False) if v else None)
+        elif k == "hook_filter":
+            sets.append("hook_filter = %s::jsonb")
             vals.append(json.dumps(v, ensure_ascii=False) if v else None)
         elif k == "payload_fields":
             # Un dict nu ne s'adapte pas en jsonb (psycopg refuse `dict`) : le

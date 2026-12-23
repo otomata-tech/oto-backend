@@ -507,6 +507,9 @@ def test_toute_colonne_jsonb_est_triee_pour_la_fusion():
         # La configuration NON secrète de la porte d'un webhook : paramètres de
         # signature, nom d'en-tête, fin de la fenêtre d'installation — aucun sub.
         ("runner_triggers", "hook_auth_config"),
+        # Le filtre des livraisons d'un webhook : chemins dans le corps reçu et valeurs
+        # de la SOURCE (types d'événement, identifiants chez le tiers) — aucun sub.
+        ("runner_triggers", "hook_filter"),
         ("tenants", "brand"), ("tenants", "hosts"),
         ("tenants", "link_paths"), ("tenants", "logto_mgmt"),
         ("transcription_jobs", "result"), ("transcription_jobs", "transcript"),

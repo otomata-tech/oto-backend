@@ -40,6 +40,7 @@ from .. import (db, deprecations, org_store, outils_du_travail, ownership,
                 procedure_retiree, roles, runner_hook, runner_models, runner_tick,
                 session_visibility, signature_hmac, tool_alias, tool_registry,
                 verrou_org)
+from .. import hook_filtre
 from ..db import recipes as db_recipes
 from ..recipes import outils_cites
 from ..tools import catalogue as tool_catalogue
@@ -289,6 +290,20 @@ class TriggerInput(BaseModel):
             "Retry-After) and no run starts — the spending bound if the agent's "
             "credential leaks. Unlike `max_per_hour`, which only DELAYS, this "
             "REFUSES. `0` removes the limit (the default: none)."))
+    #: Le FILTRE des livraisons (`hook_filtre`) : absent = on ne touche à rien ;
+    #: `[]` ou `{}` = le retirer.
+    hook_filter: Optional[Any] = Field(
+        default=None,
+        description=(
+            "Webhook only, optional: which received events start a run, judged on "
+            "arrival, before any run (no model, no cost). A list of clauses that must "
+            "ALL hold, or {\"any_of\": [[clauses], ...]} (at least one group holds). A "
+            "clause is {path, op, value?, if_missing?}: `path` into the received body "
+            "(`type`, `data.id`); `op` eq|ne|in|not_in|gte|lte|prefix|exists; "
+            "`if_missing` pass (default) or cut — by default a MISSING field lets the "
+            "event through: only a present, contrary value cuts it. A cut event is "
+            "recorded (`filtered`, with the clause), answered 200, and starts nothing. "
+            "`[]` removes the filter."))
     #: L'adresse PRIVÉE : `true` en donne une à l'agent (et l'adresse numérique
     #: cesse d'ouvrir), `false` la retire. Absent = on ne touche à rien.
     private_address: Optional[bool] = Field(
@@ -537,6 +552,8 @@ class Trigger(BaseModel):
     setup_window_until: Optional[str] = None
     #: Le plafond journalier déclaré, `null` = aucun.
     max_per_day: Optional[int] = None
+    #: Le filtre des livraisons (`hook_filtre`), `null` = aucun.
+    hook_filter: Optional[Any] = None
     #: L'agent a-t-il une adresse privée ? (Elle est dans `hook_url`.)
     private_address: Optional[bool] = None
     #: Les webhooks qu'oto a inscrits chez la source (`connect_source`) :
@@ -667,7 +684,9 @@ class Delivery(BaseModel):
     #: exige n'a pas réussi aujourd'hui : l'échéance est sautée) | `refused_model_disabled`
     #: (un admin de l'org a éteint le modèle de l'agent : rien n'est enfilé) | `setup_ping`
     #: (l'essai d'une source pendant la fenêtre d'installation : 200, rien n'est
-    #: enfilé, ni accepté ni refusé). Un refus garde son MOTIF : c'est lui qui rend une
+    #: enfilé, ni accepté ni refusé) | `filtered` (écartée par le `hook_filter` de
+    #: l'agent : 200, rien d'enfilé, `reason` = la clause qui a coupé ; ni acceptée ni
+    #: refusée). Un refus garde son MOTIF : c'est lui qui rend une
     #: source mal branchée réparable plutôt que mystérieuse.
     #: ⚠️ Figé à la RÉCEPTION : `queued` = « acceptée, travail enfilé », jamais
     #: « encore en attente ». Ce que le travail est devenu depuis, c'est `job_status`.
@@ -846,7 +865,7 @@ def _corps_de_la_procedure(org: int, slug: str) -> str:
 
 
 _REGLAGES_WEBHOOK = ("payload_mode", "payload_fields", "max_per_hour",
-                     "freshness_seconds", "max_per_day", "private_address")
+                     "freshness_seconds", "max_per_day", "private_address", "hook_filter")
 
 
 def _exiger_projet_de_l_org(ctx: ResolvedCtx, project_id: Optional[int]) -> None:
@@ -1002,6 +1021,11 @@ def _valide_le_webhook(inp: TriggerInput, actuel: Optional[dict] = None) -> None
                               f"`{champ}`={valeur} : un débit se compte (≥ 1), une "
                               "fraîcheur est une durée (≥ 0, `0` = jamais), et un "
                               "plafond journalier se compte (≥ 0, `0` = aucun).")
+    if inp.hook_filter is not None:
+        try:
+            hook_filtre.valider(inp.hook_filter)
+        except hook_filtre.FiltreInvalide as e:
+            raise AuthzDenied(400, "invalid_hook_filter", str(e))
 
 
 #: Ce qui remplace l'adresse d'un agent SANS preuve dans toute lecture.
@@ -1663,6 +1687,8 @@ def _creer_un_agent_recette(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         project_id=inp.project_id, label=inp.label, model=None, kind=genre,
         payload_mode=runner_hook.IGNORE, max_per_hour=inp.max_per_hour,
         fraicheur_s=inp.freshness_seconds, max_per_day=inp.max_per_day or None,
+        hook_filter=(hook_filtre.valider(inp.hook_filter)
+                     if inp.hook_filter is not None else None),
         enabled=allume, recipe=recette)
     t = _acces_agent.avec_visibilites(ctx.org_id, [t])[0]
     if webhook:
@@ -2006,6 +2032,8 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
             fraicheur_s=inp.freshness_seconds,
             # `0` = aucun plafond : stocké NULL, comme un agent qui n'en a jamais eu.
             max_per_day=inp.max_per_day or None,
+            hook_filter=(hook_filtre.valider(inp.hook_filter)
+                         if inp.hook_filter is not None else None),
             # ⚠️ `enabled=false` à la création était IGNORÉ (feedback 1297) : l'agent
             # naissait allumé, et la seule façon de le poser éteint était un
             # `update` juste après — donc une fenêtre où il pouvait tourner.
@@ -2442,6 +2470,9 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
                 # `max_per_day=0` RETIRE le plafond : stocké NULL, pas 0 — un 0
                 # stocké se lirait « aucune livraison acceptée ».
                 champs[col] = (v or None) if c == "max_per_day" else v
+        if inp.hook_filter is not None:
+            # `[]` / `{}` RETIRENT le filtre : stocké NULL (tout ce qui est reçu part).
+            champs["hook_filter"] = hook_filtre.valider(inp.hook_filter)
         porte = runner_hook.prereglage(_actuel().get("hook_auth"))
         if champs.get("max_per_day", 1) is None and runner_hook.exige_un_plafond(
                 porte.nom, runner_hook.config_du_hook(_actuel()).get("params")):
@@ -3459,6 +3490,9 @@ CAPABILITIES += [
                           "l'org doit faire tourner ses agents sur SA clé de modèle "
                           "et ne l'a pas déposée : `create` et `update enabled=true` "
                           "sont refusés"),
+            DeclaredError(400, "invalid_hook_filter",
+                          "`hook_filter` mal formé (clause, opérateur, valeur ou "
+                          "bornes) : rien n'est écrit"),
             DeclaredError(400, "numeric_address_retired",
                           "`private_address=false` — l'adresse numérique d'un webhook "
                           "ne se choisit plus ; `rotate_address` pour en changer"),

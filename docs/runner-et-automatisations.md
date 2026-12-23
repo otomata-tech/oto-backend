@@ -1848,6 +1848,32 @@ capacité REST `runner.trigger.hook_auth`, et rangés — non secrets — dans
   `signing_secret_set`, `setup_window_until`) pour qu'un agent dise à la personne ce
   qui manque.
 
+#### Filtrer à la réception : ce qui ne mérite pas un run n'en coûte pas (22/12/2026)
+
+Une source envoie souvent bien plus d'événements qu'un agent n'en traite (chaque ligne
+coupée d'un numéroteur parallèle, chaque messagerie, chaque appel non décroché). La source
+ne sait filtrer que grossièrement (un type d'événement, une campagne) ; la consigne de
+l'agent écartait le reste en première étape, au prix d'un run entier par événement — de
+l'ordre de 9 runs sur 10 sans un seul outil sur un agent mesuré en prod.
+
+`hook_filter` (colonne `runner_triggers.hook_filter`, module `oto_mcp/hook_filtre.py`) :
+une liste de clauses `{path, op, value?, if_missing?}` toutes tenues, ou
+`{"any_of": [[…], […]]}`. Opérateurs : `eq ne in not_in gte lte prefix exists`, rien
+d'autre (pas de langage d'expression sur une donnée hostile). Jugé dans `enfiler`, après
+les gardes d'état (pause, suspension, procédure, modèle) et AVANT le verrou, la
+déduplication, le plafond et le lissage.
+
+- ⚠️ **Un champ ABSENT laisse passer** (défaut `if_missing: pass`) : le filtre ne coupe
+  que sur une valeur présente et contraire. Une source qui change la forme de son corps
+  coûte des runs en trop, jamais un événement perdu — la consigne refiltre derrière.
+  Un nombre attendu qui n'en est pas un passe aussi ; un filtre stocké illisible passe.
+- Une livraison écartée est ENREGISTRÉE (`outcome = filtered`, `reason` = la clause qui
+  a coupé, une par groupe), répond **200** (la source a bien fait, rien à retenter) et
+  n'enfile rien. Elle n'est ni acceptée (le plafond journalier ne la compte pas) ni
+  `refused%` (l'écran ne la compte pas en échec).
+- Pose à `create` et `update` (webhook seulement, sinon `not_a_webhook`), validée à la
+  pose (`invalid_hook_filter`, rien d'écrit) ; `[]` ou `{}` le retirent (NULL).
+
 #### Brancher une source : le serveur inscrit le webhook lui-même (20/10/2026)
 
 En `body_secret`, la source doit détenir le porteur `otoh_` de l'agent. Le donner

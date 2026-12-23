@@ -103,7 +103,17 @@ jusqu'au 01/09/2026 : c'est faux et constaté sur la machine), gaté par le cran
   la relance reste une tentative comptée dans `max_attempts`. ⚠️ Un marqueur DÉFINITIF
   dans le même motif l'emporte — autre 4xx, quota, crédit, facturation,
   authentification, permission, argument invalide (`insufficient_quota` arrive en
-  HTTP 429) — et garde le linéaire : attendre ne répare pas une clé refusée),
+  HTTP 429) — et garde le linéaire : attendre ne répare pas une clé refusée).
+  ⚠️ Un CRÉDIT ÉPUISÉ (`db.runner_jobs.credit_epuise` : `billing_error`, « credit
+  balance is too low », `insufficient_quota`, HTTP 402) n'est **pas rejoué du tout** :
+  `failed` à la première tentative, la raison écrite en tête du motif (22/12/2026 :
+  843 tentatives pour 281 travaux d'un agent sur une clé vide). Et une clé d'org connue
+  sans crédit (`cle_sans_credit` : un tel refus depuis moins de 6 h, aucun succès de la
+  même famille depuis) **ne paie plus le repli d'abonnement** — le travail attend son
+  forfait, comme dans une org sans clé — **sauf un travail lancé À LA MAIN** par une
+  personne (`run_now` hors chaîne, `rerun` ; marqueur serveur `CHAMP_A_LA_MAIN`) : il
+  tente la clé quand même, pour débloquer sans attendre après un rechargement ; réussi,
+  il rouvre la porte pour tous, refusé, il conclut une fois,
   `result` JSONB déclaré à la conclusion (usage_tokens, `tool_counts` — le
   « tour perdu », un agent qui analyse sans écrire, se lit au grain job),
   op=list org-scopé (surveillance dashboard `/automations`), **paginé et
@@ -2504,6 +2514,15 @@ ne compte pas comme en vol.
   sous-requête corrélée dans l'`ORDER BY` la recompterait pour chaque ligne éligible —
   quadratique en rafale. Garde : `tests/test_runner_jobs_index_vivant.py`, qui mesure le
   plan de la requête **émise** par `claim_next_job` (espion), pas une copie.
+- **La main d'abord, dans son rang de part (22/12/2026)** : à charge égale, un travail
+  **lancé à la main** par une personne (`run_now` hors chaîne, `rerun` — marqueur
+  `_lance_a_la_main`, posé par le serveur seul et retiré de toute charge reçue) passe
+  devant l'arriéré programmé, puis le plus ancien dû. Ordre :
+  `COALESCE(charge, 0), (marqueur) DESC, due_at`. La part reste la **première** clé : une
+  personne d'une org chargée ne double pas une org qui n'a rien en vol. Rien ne change
+  pour un abonnement déjà occupé (exclu par la clause d'abonnement avant le tri) ni pour
+  le verrou d'un travail par abonnement (`_deja_en_vol`). Coût mesuré : même coût de plan,
+  ~0,3 ms de plus sur 5 600 lignes vivantes, aucun index.
 
 ### Un worker peut ne servir que certaines orgs : `org_ids` (25/09/2026)
 

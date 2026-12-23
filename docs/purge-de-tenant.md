@@ -64,8 +64,10 @@ leur échéance.
 **Les demandes d'effacement d'org** (`org_erasures`). Une demande terminée (`done`) est la
 preuve de l'effacement : elle reste (`purge.CONSERVEES_SI`), sans nom, compte, adresse ni
 motif, retirés à sa clôture (`docs/effacement-d-org.md`, « Ce que garde une demande
-close »). Toute autre demande part : ce n'est pas une preuve, et une demande vivante ou en
-échec porte encore une adresse, un nom et des comptes.
+close ») ou, pour une demande close avant cette règle, par la révision
+`20261222_2335_effac_closes` : la jouer avant de purger un tenant. Toute autre demande
+part : ce n'est pas une preuve, et une demande vivante ou en échec porte encore une adresse,
+un nom et des comptes.
 
 **Les lignes sans org.** Une ligne dont `org_id` est vide est à son compte, et part avec
 lui (`ParSubSansOrg`) : appels, droits, conversations et pièces jointes de l'agent

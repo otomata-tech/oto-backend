@@ -45,8 +45,9 @@ de confirmation, le motif et le périmètre. Restent l'id de l'org, l'état, l'o
 (`via`), des dates, et des nombres (plan et reçu). `failed` n'est pas une clôture : la
 demande les garde, car la remise en file en a besoin. Elle les perd quand elle aboutit, ou
 quand une autre demande efface l'org : `terminer` retire la même chose des demandes closes
-et en échec de cette org. Le retrait se fait à la clôture : une ligne close avant cette
-règle n'est pas reprise, sauf par l'effacement de son org.
+et en échec de cette org. Le retrait se fait à la clôture ; les demandes closes avant cette
+règle le reçoivent de la révision `20261222_2335_effac_closes`, celles en échec seulement si
+leur org est effacée.
 
 Surfaces (REST seule — le jeton est un secret porteur, aucune face MCP ne le reçoit) :
 `POST /api/orgs/{id}/erasure` (`op=plan|request|cancel|status`),

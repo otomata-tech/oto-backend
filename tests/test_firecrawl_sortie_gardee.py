@@ -20,7 +20,8 @@ from oto_mcp.mcp_errors import McpError
 from oto_mcp.tools import firecrawl
 
 API = "https://api.firecrawl.dev/v2"
-SUITE = f"{API}/crawl/123-456-789?skip=10"
+JOB = "0f8fad5b-d9cb-469f-a165-70867728950e"
+SUITE = f"{API}/crawl/{JOB}?skip=10"
 
 #: Chaque outil : ses arguments, puis la méthode, l'adresse et le corps qui partent.
 APPELS = {
@@ -31,13 +32,13 @@ APPELS = {
     "firecrawl_search": ({"query": "acme"}, "POST", f"{API}/search", {"query": "acme"}),
     "firecrawl_crawl": ({"url": "https://acme.test", "limit": 2}, "POST", f"{API}/crawl",
                         {"url": "https://acme.test", "limit": 2}),
-    "firecrawl_crawl_status": ({"job_id": "123-456-789"}, "GET",
-                               f"{API}/crawl/123-456-789", None),
-    "firecrawl_cancel_crawl": ({"job_id": "123-456-789"}, "DELETE",
-                               f"{API}/crawl/123-456-789", None),
+    "firecrawl_crawl_status": ({"job_id": JOB}, "GET",
+                               f"{API}/crawl/{JOB}", None),
+    "firecrawl_cancel_crawl": ({"job_id": JOB}, "DELETE",
+                               f"{API}/crawl/{JOB}", None),
     "firecrawl_extract": ({"urls": ["https://acme.test/*"], "prompt": "prix"}, "POST",
                           f"{API}/extract", {"urls": ["https://acme.test/*"], "prompt": "prix"}),
-    "firecrawl_extract_status": ({"job_id": "j-1"}, "GET", f"{API}/extract/j-1", None),
+    "firecrawl_extract_status": ({"job_id": JOB}, "GET", f"{API}/extract/{JOB}", None),
 }
 
 
@@ -112,8 +113,8 @@ def test_la_sonde_sort_gardee(adresse_interne):
 
 @pytest.mark.parametrize("suite, partie", [
     (SUITE, SUITE),
-    (f"{API}/crawl/0f8fad5b-d9cb-469f-a165-70867728950e?skip=26&limit=5",) * 2,
-    ("HTTPS://API.firecrawl.dev/v2/crawl/123-456-789?skip=10", SUITE),
+    (f"{API}/crawl/{JOB.upper()}?skip=26&limit=5",) * 2,
+    (f"HTTPS://API.firecrawl.dev/v2/crawl/{JOB}?skip=10", SUITE),
     (f"  {SUITE}", SUITE),
 ])
 def test_la_suite_rendue_par_firecrawl_est_lue(envois, suite, partie):
@@ -123,27 +124,27 @@ def test_la_suite_rendue_par_firecrawl_est_lue(envois, suite, partie):
 
 
 @pytest.mark.parametrize("suite", [
-    "http://api.firecrawl.dev/v2/crawl/j",
-    "httpx://api.firecrawl.dev/v2/crawl/j",
-    "https://exemple.test/v2/crawl/j",
-    "https://api.firecrawl.dev.exemple.test/v2/crawl/j",
-    "https://autre.api.firecrawl.dev/v2/crawl/j",
-    "https://firecrawl.dev/v2/crawl/j",
-    "https://api.firecrawl.dev./v2/crawl/j",
-    "https://api.firecrawl.dev:443/v2/crawl/j",
-    "https://api.firecrawl.dev:8443/v2/crawl/j",
-    "https://u:p@api.firecrawl.dev/v2/crawl/j",
-    "https://api.firecrawl.dev@exemple.test/v2/crawl/j",
-    "https://api.firecrawl.dev\\@exemple.test/v2/crawl/j",
-    "https://exemple.test\\@api.firecrawl.dev/v2/crawl/j",
-    "https://exemple.test#@api.firecrawl.dev/v2/crawl/j",
-    "https://exemple.test?@api.firecrawl.dev/v2/crawl/j",
-    "https:/\\exemple.test/v2/crawl/j",
+    f"http://api.firecrawl.dev/v2/crawl/{JOB}",
+    f"httpx://api.firecrawl.dev/v2/crawl/{JOB}",
+    f"https://exemple.test/v2/crawl/{JOB}",
+    f"https://api.firecrawl.dev.exemple.test/v2/crawl/{JOB}",
+    f"https://autre.api.firecrawl.dev/v2/crawl/{JOB}",
+    f"https://firecrawl.dev/v2/crawl/{JOB}",
+    f"https://api.firecrawl.dev./v2/crawl/{JOB}",
+    f"https://api.firecrawl.dev:443/v2/crawl/{JOB}",
+    f"https://api.firecrawl.dev:8443/v2/crawl/{JOB}",
+    f"https://u:p@api.firecrawl.dev/v2/crawl/{JOB}",
+    f"https://api.firecrawl.dev@exemple.test/v2/crawl/{JOB}",
+    f"https://api.firecrawl.dev\\@exemple.test/v2/crawl/{JOB}",
+    f"https://exemple.test\\@api.firecrawl.dev/v2/crawl/{JOB}",
+    f"https://exemple.test#@api.firecrawl.dev/v2/crawl/{JOB}",
+    f"https://exemple.test?@api.firecrawl.dev/v2/crawl/{JOB}",
+    f"https:/\\exemple.test/v2/crawl/{JOB}",
     "https://api.firecrawl.dev/v2/map",
     "https://api.firecrawl.dev/v2/crawl",
     "https://api.firecrawl.dev/v2/crawl/",
-    "https://api.firecrawl.dev/V2/CRAWL/j",
-    "https://api.firecrawl.dev/v1/crawl/j",
+    f"https://api.firecrawl.dev/V2/CRAWL/{JOB}",
+    f"https://api.firecrawl.dev/v1/crawl/{JOB}",
     "https://api.firecrawl.dev/v2/crawl/../map",
     "https://api.firecrawl.dev/v2/crawl/..",
     "https://api.firecrawl.dev/v2/crawl/%2e%2e/map",
@@ -152,23 +153,37 @@ def test_la_suite_rendue_par_firecrawl_est_lue(envois, suite, partie):
     "https://api.firecrawl.dev/v2/crawl/..%2fmap",
     "https://api.firecrawl.dev/v2/crawl/..\\map",
     "https://api.firecrawl.dev/v2/crawl//exemple.test",
-    "https://api.firecrawl.dev//v2/crawl/j",
-    "https://api.firecrawl.dev/v2/crawl/j k",
-    "https://api.firecrawl.dev/v2/crawl/j\n",
-    "https://api.firecrawl.dev/v2/crawl/j#f",
-    "https://[api.firecrawl.dev/v2/crawl/j",
-    "//api.firecrawl.dev/v2/crawl/j",
-    "/v2/crawl/j",
-    "j",
+    f"https://api.firecrawl.dev//v2/crawl/{JOB}",
+    f"https://api.firecrawl.dev/v2/crawl/{JOB} k",
+    f"https://api.firecrawl.dev/v2/crawl/{JOB}\n",
+    f"https://api.firecrawl.dev/v2/crawl/{JOB}#f",
+    f"https://[api.firecrawl.dev/v2/crawl/{JOB}",
+    f"//api.firecrawl.dev/v2/crawl/{JOB}",
+    f"/v2/crawl/{JOB}",
+    "https://api.firecrawl.dev/v2/crawl/active",
+    f"https://api.firecrawl.dev/v2/crawl/{JOB}/errors",
+    JOB,
     " ",
 ])
 def test_une_autre_adresse_est_refusee_avant_la_cle(envois, monkeypatch, suite):
     monkeypatch.setattr(access, "resolve_api_key", lambda *a, **k: pytest.fail("clé lue"))
     with pytest.raises(McpError, match="`next_url`"):
-        _appeler("firecrawl_crawl_status", next_url=suite, job_id="j")
+        _appeler("firecrawl_crawl_status", next_url=suite, job_id=JOB)
     assert not envois
 
 
 def test_une_suite_vide_lit_le_job(envois):
-    _appeler("firecrawl_crawl_status", next_url="", job_id="j")
-    assert envois[0][1].url == f"{API}/crawl/j"
+    _appeler("firecrawl_crawl_status", next_url="", job_id=JOB)
+    assert envois[0][1].url == f"{API}/crawl/{JOB}"
+
+
+@pytest.mark.parametrize("nom", ["firecrawl_crawl_status", "firecrawl_cancel_crawl",
+                                 "firecrawl_extract_status"])
+@pytest.mark.parametrize("job_id", ["active", "j-1", "../map", JOB + "/errors", JOB + "?x=1",
+                                    JOB + "\n", " " + JOB, JOB[:-1], JOB.replace("-", "")])
+def test_un_identifiant_d_une_autre_forme_est_refuse_avant_la_cle(envois, monkeypatch, nom,
+                                                                 job_id):
+    monkeypatch.setattr(access, "resolve_api_key", lambda *a, **k: pytest.fail("clé lue"))
+    with pytest.raises(McpError, match="`job_id`"):
+        _appeler(nom, job_id=job_id)
+    assert not envois

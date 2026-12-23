@@ -273,7 +273,8 @@ def test_firecrawl_search_and_crawl_status_filter_pages(per):
             "status": "completed",
             "data": [{"markdown": "a", "metadata": {"sourceURL": PROFILE}},
                      {"markdown": "b", "metadata": {"sourceURL": COMPANY}}]}
-        st = _tool(firecrawl, "firecrawl_crawl_status")(job_id="j")
+        st = _tool(firecrawl, "firecrawl_crawl_status")(
+            job_id="0f8fad5b-d9cb-469f-a165-70867728950e")
         if per is not None:
             assert [p["metadata"]["sourceURL"] for p in st["data"]] == [COMPANY]
             assert st["excluded_by_perimeter"]["count"] == 1

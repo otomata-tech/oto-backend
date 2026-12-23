@@ -40,7 +40,17 @@ def _bad(msg: str) -> McpError:
 
 #: Where the rest of a crawl is read: the `next` of an answer, `/v2/crawl/<id>?skip=<n>`.
 _HOST = "api.firecrawl.dev"
-_NEXT_PATH = re.compile(r"/v2/crawl/[A-Za-z0-9_-]+")
+#: A job's id (crawl, extraction): a UUID, the format Firecrawl documents for each.
+_JOB_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+_NEXT_PATH = re.compile(rf"/v2/crawl/(?i:{_JOB_ID.pattern})")
+
+
+def _job(job_id: str) -> str:
+    """`job_id`, which goes into the path of the call, or a refusal."""
+    if not _JOB_ID.fullmatch(job_id):
+        raise _bad("`job_id`: not a Firecrawl job id (a UUID), not sent. Pass the `id` "
+                   "the job's start returned, unchanged.")
+    return job_id
 
 
 def _next_slice(next_url: str) -> str:
@@ -297,6 +307,8 @@ def register(mcp: FastMCP) -> None:
         """
         if next_url:
             next_url = _next_slice(next_url)
+        elif job_id:
+            _job(job_id)
         with _upstream():
             result = _client().crawl_status(crawl_id=job_id, next_url=next_url)
         return url_perimeter.filter_results(result, url_perimeter.perimeter_of_call())
@@ -304,6 +316,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool()
     def firecrawl_cancel_crawl(job_id: str) -> dict:
         """Stop a running crawl — halts credit consumption immediately."""
+        _job(job_id)
         with _upstream():
             return _client().cancel_crawl(job_id)
 
@@ -343,5 +356,6 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool()
     def firecrawl_extract_status(job_id: str) -> Any:
         """Read an extraction job: `{success, status, data?, sources?}`."""
+        _job(job_id)
         with _upstream():
             return _client().extract_status(job_id)

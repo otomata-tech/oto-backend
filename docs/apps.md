@@ -378,8 +378,13 @@ qui contient le champ du périmètre, ou aucune.
 - **Le HTML se LIT à l'écriture, sans refuser** (`capabilities/apps_html.py`) —
   `create`, `update`, `patch`, `restore` et `validate` (qui prend aussi `html`) rendent
   `warnings` : chaque appel `oto.rows` / `oto.aggregate` écrit en clair (le pont
-  sous un autre nom compris, `const T = window.oto`) qui trie, filtre, regroupe,
-  mesure ou cherche hors de ce que le manifeste déclare, avec sa ligne. Ce sont
+  sous un autre nom compris, `const T = window.oto`, et le nom sous lequel le produit de
+  l'org sert la plateforme : le préfixe d'outils que son tenant déclare, `apps._ponts`) qui trie, filtre, regroupe,
+  mesure ou cherche hors de ce que le manifeste déclare, avec sa ligne ; et chaque
+  `oto.set` / `update` / `add` / `upsert` qui écrit un champ hors de `set` / `add`, ou une
+  valeur littérale que `set` n'admet pas (la règle même du geste, `_valeur_permise`). La
+  clé d'un `upsert`, lue sur le schéma vivant, n'est pas connue de cette lecture : un seul
+  champ d'`add` absent de `set` peut être elle, rien n'est dit ; à partir de deux, si. Ce sont
   exactement les appels que l'app ouverte se verrait refuser (« An app can only sort
   on a field it declares. ») devant son premier lecteur : l'agent qui écrit les
   corrige tout de suite. Seul le contenu des `<script>` est lu, commentaires blanchis ;
@@ -388,6 +393,12 @@ qui contient le champ du périmètre, ou aucune.
   une exécution. Les avertissements se calculent AVANT l'écriture (un défaut du lecteur
   refuse sans rien écrire, jamais après une création commitée), et la lecture est
   bornée (`MAX_APPELS` appels examinés, `MAX_ARGS` caractères d'arguments par appel).
+- **Une page hors de la marque de l'org, dite à l'écriture** (`capabilities/apps_marque.py`)
+  — sur les mêmes gestes, `publish` compris. Quand l'org de l'APP a un guide `brand`
+  (portée org) qui pose une marque (`accent`, `hero`, `font` ou un logo), un HTML sans la
+  couleur `accent` ni `var(--brand-` rend un avertissement, avant ceux que la borne
+  `MAX_WARNINGS` peut couper. Il ne va qu'à qui écrit : l'écran qui ouvre l'app n'en dit
+  rien. Jamais un refus ; un guide illisible ne dit rien.
 - **Le standard de sécurité REFUSE l'app exposée qui ne le respecte pas, sur une
   instance qui l'exige** (sinon il avertit) — § App security standard, juste en dessous.
 - **`op=patch` édite le HTML sans le réémettre** (`capabilities/remplacements.py`,

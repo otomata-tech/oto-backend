@@ -20,7 +20,7 @@ import oto_mcp.capabilities.orgs.favoris  # noqa: F401 — org.favorites.{list,a
 import oto_mcp.capabilities.orgs.model_subscriptions  # noqa: F401 — org.model_subscriptions.{get,set,set_mode} (plafond, pool d'org)
 import oto_mcp.capabilities.orgs.model_regions  # noqa: F401 — org.model_regions.{get,set} (modèles qui tournent en Chine)
 import oto_mcp.capabilities.orgs.apps_act_as  # noqa: F401 — org.apps_act_as.{get,set} (apps qui prêtent l'accès d'une personne)
-import oto_mcp.capabilities.orgs.models  # noqa: F401 — org.models.{get,set} (modèles éteints par l'org)
+import oto_mcp.capabilities.orgs.models  # noqa: F401 — org.models.{get,set,claude_plans_only} (modèles éteints par l'org)
 from . import scheduled_emails  # noqa: F401 — org.scheduled_email.{list,cancel} (envoi différé)
 import oto_mcp.capabilities.orgs.invites  # noqa: F401 — org.invite.{create,list,revoke,accept}
 # Invitation PLATEFORME (feature cascade, sommet) — onboarding admin, org cible optionnelle.

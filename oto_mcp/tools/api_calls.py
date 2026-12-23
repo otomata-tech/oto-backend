@@ -209,7 +209,8 @@ def _set_app_definition(sub: str, rc, given: dict) -> dict:
     """The definition of a Custom API app: saved on the APP, for all its keys (the
     caller is an org admin — `_require_admin`)."""
     try:
-        clean = api_apps.valider_definition(given, rc.app["connection"] or {})
+        clean = api_apps.valider_definition(given, rc.app["connection"] or {},
+                                            saved=rc.app["definition"])
     except api_apps.AppRefused as e:
         raise _bad("definition refused: " + e.message)
     app = api_apps_store.modifier(int(rc.app["id"]), definition=clean, by=sub)

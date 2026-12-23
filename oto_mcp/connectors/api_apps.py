@@ -249,11 +249,13 @@ def valider_nom(account: str) -> str:
     return a
 
 
-def valider_definition(given: dict, connection: dict) -> dict:
+def valider_definition(given: dict, connection: dict, *, saved: Optional[dict]) -> dict:
+    """`saved` : la définition que celle-ci remplace (None à la création)."""
     auth_header = connection.get("header_name") if connection.get("auth_mode") == "header" \
         else None
     try:
-        return custom_ops_definition.validate_definition(given, auth_header=auth_header)
+        return custom_ops_definition.validate_definition(
+            given, auth_header=auth_header, saved=(saved or {}).get("operations") or [])
     except custom_ops.OperationsInvalid as e:
         raise AppRefused(400, "invalid_operations", f"{len(e.errors)} problem(s): {e}",
                          errors=list(e.errors))

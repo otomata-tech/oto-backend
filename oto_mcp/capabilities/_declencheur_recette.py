@@ -39,8 +39,12 @@ FAMILLE = runner_models.FAMILLE_RECETTE
 
 #: Les champs d'un agent à modèle, refusés sur un agent-recette (nommés dans le refus).
 CHAMPS_D_AGENT = ("procedure", "model", "input", "tools", "max_steps", "max_tokens",
-                  "max_run_seconds", "platform_tools", "payload_mode", "payload_fields",
-                  "effort", "temperature")
+                  "max_run_seconds", "platform_tools", "effort", "temperature")
+
+#: Le paramètre sous lequel un agent-recette WEBHOOK passe le corps reçu à sa recette
+#: (`payload_mode` inline | fields). Un seul nom, jamais étalé dans les params : un
+#: expéditeur ne peut pas réécrire un paramètre épinglé par le propriétaire.
+PARAM_EVENEMENT = "event"
 
 
 class RecipeSpec(BaseModel):
@@ -182,6 +186,34 @@ def valider(org_id: int, spec: dict, actuel: Optional[dict] = None, *,
             "params": params or None, "datastore": int(datastore) if datastore else None}
 
 
+def exiger_le_parametre_evenement(org_id: int, recette: dict, mode: Optional[str]) -> None:
+    """Un agent-recette webhook qui transmet le corps reçu (`payload_mode` inline |
+    fields) le passe sous `params.event` : la recette épinglée doit pouvoir le
+    recevoir. Refus nommés, à la pose et à chaque retouche :
+
+    - `recipe_event_param_missing` : la recette déclare des params, mais pas `event`
+      (`contrat.params_resolus` refuserait chaque livraison en `unknown param`) ;
+    - `recipe_event_param_pinned` : `event` épinglé dans `recipe.params` — la
+      livraison le remplacerait, l'épingle mentirait.
+
+    Un `event` REQUIS est déjà refusé à la pose (`recipe_missing_params` : ni la pose
+    ni `run_now` n'ont de corps). `ignore` (le défaut) ne transmet rien et n'exige rien."""
+    if (mode or "ignore") == "ignore":
+        return
+    if PARAM_EVENEMENT in (recette.get("params") or {}):
+        raise AuthzDenied(400, "recipe_event_param_pinned",
+                          f"`recipe.params.{PARAM_EVENEMENT}` is filled by each delivery "
+                          f"(payload_mode={mode}): do not pin it.")
+    _, v = _fiche_et_version(org_id, recette.get("slug") or "", recette.get("version"))
+    declares = (v.get("body") or {}).get("params") or {}
+    if declares and PARAM_EVENEMENT not in declares:
+        raise AuthzDenied(400, "recipe_event_param_missing",
+                          f"payload_mode={mode} passes the received body as "
+                          f"`params.{PARAM_EVENEMENT}`, and recipe `{recette.get('slug')}` "
+                          f"v{v.get('version')} does not declare `{PARAM_EVENEMENT}`. "
+                          "Declare it (not required) in a new version, then re-pin.")
+
+
 def motif_de_refus(t: dict) -> Optional[tuple[str, str]]:
     """Revérifié À L'ENFILAGE (tick, webhook, run_now) : la recette existe, la version
     épinglée est publiée, les params tiennent. `(code, message)` ou None. Le tableau se
@@ -215,14 +247,21 @@ def outils(org_id: int, r: dict) -> list[str]:
     return list(dict.fromkeys(["oto_recipe", *cites]))
 
 
-def charge(t: dict, origine: str, *, project_id: Optional[int]) -> dict:
+def charge(t: dict, origine: str, *, project_id: Optional[int],
+           evenement: Any = None) -> dict:
     """La charge du travail `start` d'un agent-recette — UNE définition pour l'horloge,
     le webhook et `run_now`. Aucune instruction, aucun modèle. `project_id` : celui que
-    l'appelant a résolu par `_projet_de_l_agent.de_l_agent`, la voie des trois."""
+    l'appelant a résolu par `_projet_de_l_agent.de_l_agent`, la voie des trois.
+    `evenement` : ce que le webhook transmet du corps reçu (`runner_hook.
+    evenement_de_recette`), posé sous `params.event` — une DONNÉE d'un tiers, que le
+    jeton délégué rejoue telle quelle (`recipes._exiger_la_recette_du_travail`)."""
     r = t["recipe"]
+    params = dict(r.get("params") or {})
+    if evenement is not None:
+        params[PARAM_EVENEMENT] = evenement
     return {
         "recipe": {"slug": r["slug"], "version": int(r["version"]), "scope": "org",
-                   "params": r.get("params") or {},
+                   "params": params,
                    **({"datastore": int(r["datastore"])} if r.get("datastore") else {})},
         "model_family": FAMILLE,
         "tools": outils(int(t["org_id"]), r),

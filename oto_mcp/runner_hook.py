@@ -739,6 +739,23 @@ def instruction_augmentee(instruction: str, corps: Any, mode: str,
             f"{_AVERTISSEMENT}" + (f"\n{_SANS_PREUVE}" if sans_preuve else ""))
 
 
+def evenement_de_recette(corps: Any, mode: str, champs: Optional[dict]) -> Any:
+    """Ce qu'un agent-RECETTE webhook passe à sa recette sous `params.event`, ou None.
+
+    Le pendant d'`instruction_augmentee` pour un agent sans modèle : rien à clôturer
+    dans une instruction, la recette reçoit une VALEUR. ⚠️ C'est une donnée d'un tiers,
+    non fiable (le code de la recette la valide) ; le corps est déjà amputé de son
+    secret (`corps_sans_secret`) et borné à `CORPS_MAX` octets à la réception.
+    `ignore` (le défaut) ne passe rien ; `fields` passe les seuls chemins nommés
+    (`{}` si aucun ne résout : la recette voit qu'il manque tout) ; `inline` le corps."""
+    if mode == FIELDS:
+        return {nom: v for nom, chemin in (champs or {}).items()
+                if (v := _extraire(corps, str(chemin))) is not None}
+    if mode == INLINE:
+        return corps
+    return None
+
+
 def noter_corps_trop_gros(trigger_id: int, secret: Optional[str],
                           source: Optional[str] = None) -> None:
     """Journalise un corps refusé pour sa TAILLE, si le secret est bon.
@@ -1336,10 +1353,14 @@ def enfiler(t: dict, externe: Optional[str], source: Optional[str], *,
                     outils = list(t.get("tools") or ())
                     outils += [o for o in outils_en_plus if o not in outils]
                     # Un AGENT-RECETTE : la MÊME charge que l'horloge et `run_now`,
-                    # marquée `hook`. Le corps reçu n'entre pas dans les params (v1) :
-                    # la recette tourne avec ceux qui sont épinglés.
+                    # marquée `hook`. Le corps reçu entre sous `params.event` selon
+                    # son `payload_mode` (`ignore` par défaut : rien), jamais étalé
+                    # sur les params épinglés.
                     charge = {**_declencheur_recette.charge(
-                        t, "webhook", project_id=projet.project_id),
+                        t, "webhook", project_id=projet.project_id,
+                        evenement=evenement_de_recette(
+                            corps, t.get("payload_mode") or IGNORE,
+                            t.get("payload_fields"))),
                         "hook": True} if recette else {
                         "procedure": t["procedure"],
                         "project_id": projet.project_id,

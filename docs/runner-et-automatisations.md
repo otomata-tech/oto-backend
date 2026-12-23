@@ -4120,7 +4120,7 @@ Module : `capabilities/_declencheur_recette.py`.
   `tools_human_only` (outils de la nouvelle recette hors du travail appelant ou de la liste
   déjà posée), tableau jugé écrivable pour le PROPRIÉTAIRE.
 - **Refus nommés.** `recipe_trigger_field` (un champ d'agent passé : `procedure`, `model`,
-  `input`, `tools`, `max_*`, `payload_mode`/`payload_fields`), `recipe_immutable` (un agent
+  `input`, `tools`, `max_*`), `recipe_immutable` (un agent
   ne devient pas, ni ne cesse d'être, un agent-recette), `unknown_recipe`,
   `recipe_not_published`, `recipe_version_unknown`, `recipe_missing_params`, refus du
   tableau (`datastore_*`), `recipe_worker_unavailable` (aucun worker `recette` vivant — jugé seulement quand le geste
@@ -4133,7 +4133,19 @@ Module : `capabilities/_declencheur_recette.py`.
   `details.reason`. Toute erreur imprévue de la vérification devient le refus
   `recipe_check_failed` : jamais une exception qui sortirait de `_tick` après la
   consommation de l'échéance. Le
-  tableau se juge à l'exécution. Le corps d'un webhook n'entre pas dans les params (v1).
+  tableau se juge à l'exécution.
+- **Corps d'un webhook → `params.event` (19/12/2026).** Un agent-recette webhook prend
+  `payload_mode` comme un agent : `ignore` (défaut) ne passe rien ; `inline` passe le corps
+  reçu, `fields` les seuls chemins de `payload_fields` (`runner_hook.evenement_de_recette`).
+  La valeur va sous UN paramètre, `event`, jamais étalée sur les params épinglés (un
+  expéditeur ne réécrit pas `q`). C'est une DONNÉE d'un tiers : amputée de son secret
+  (`corps_sans_secret`), bornée à `CORPS_MAX` (64 Ko) à la réception, que le code de la
+  recette valide. Elle voyage dans la charge (`recipe.params.event`), donc le jeton délégué
+  ne peut rejouer QUE ce corps-là (`delegation_recipe_mismatch`). Refus à la pose et à
+  chaque retouche, jugés sur l'état effectif (`exiger_le_parametre_evenement`) :
+  `recipe_event_param_missing` (la recette déclare des params sans `event`),
+  `recipe_event_param_pinned` (`event` épinglé), et un `event` REQUIS tombe sur
+  `recipe_missing_params` (ni la pose ni `run_now` n'ont de corps).
 - **Charge** (une définition, `_declencheur_recette.charge`) :
   `{recipe: {slug, version, scope: "org", params, datastore?}, model_family: "recette",
   tools: ["oto_recipe", …outils cités par la version], label, trigger_id, project_id}`.

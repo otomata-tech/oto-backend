@@ -21,6 +21,8 @@ from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
 ORG = 9733
 A = "sub-recette-a"
 SLUG = "veille-test"
+SLUG_EVT = "veille-evenement"
+SLUG_EVT_REQUIS = "veille-evenement-requis"
 CORPS = {"kind": "code",
          "sources": {"recipe.py": "async def run(oto, params):\n"
                                   "    await oto.call(\"fr_search\", {\"q\": params[\"q\"]})\n"
@@ -67,6 +69,12 @@ def _poser_la_recette():
     f = dbr.create_recipe(owner_type="org", owner_id=str(ORG), slug=SLUG, title="Veille",
                           description="", created_by=A, body=CORPS, note=None)
     dbr.decide_version(f["id"], 1, status="publiee", decided_by=A, test_report=None)
+    for slug, params in ((SLUG_EVT, {"q": {"required": True}, "event": {}}),
+                         (SLUG_EVT_REQUIS, {"event": {"required": True}})):
+        f = dbr.create_recipe(owner_type="org", owner_id=str(ORG), slug=slug, title=slug,
+                              description="", created_by=A,
+                              body={**CORPS, "params": params}, note=None)
+        dbr.decide_version(f["id"], 1, status="publiee", decided_by=A, test_report=None)
     dbr.create_recipe(owner_type="org", owner_id=str(ORG), slug="brouillon",
                       title="Brouillon", description="", created_by=A, body=CORPS,
                       note=None)
@@ -239,10 +247,89 @@ def test_le_webhook_enfile_la_charge_recette_marquee_hook(live):
     assert job["payload"]["recipe"]["slug"] == SLUG
 
 
-def test_un_webhook_recette_refuse_le_corps_transmis(live):
+def test_le_corps_transmis_exige_une_recette_qui_declare_event(live):
+    """`payload_mode` inline|fields passe le corps sous `params.event` : une recette qui
+    déclare des params sans `event` refuserait chaque livraison — refusé à la pose."""
     with pytest.raises(AuthzDenied) as e:
         _creer(kind="webhook", cron=None, payload_mode="inline")
-    assert e.value.code == "recipe_trigger_field"
+    assert e.value.code == "recipe_event_param_missing"
+
+
+@pytest.mark.parametrize("recette, code", [
+    # Requis : la pose le refuse déjà (aucun corps à la pose ni à `run_now`).
+    ({"slug": SLUG_EVT_REQUIS}, "recipe_missing_params"),
+    ({"slug": SLUG_EVT, "params": {"q": "x", "event": {"forge": 1}}},
+     "recipe_event_param_pinned"),
+])
+def test_event_ni_requis_ni_epingle(live, recette, code):
+    with pytest.raises(AuthzDenied) as e:
+        _creer(kind="webhook", cron=None, payload_mode="inline", recipe=recette)
+    assert e.value.code == code
+
+
+def test_le_webhook_passe_le_corps_sous_params_event_sans_toucher_l_epingle(live):
+    from oto_mcp import db, runner_hook
+    _vider()
+    t = _creer(kind="webhook", cron=None, payload_mode="inline",
+               recipe={"slug": SLUG_EVT, "params": {"q": "x"}})
+    # Le corps d'un tiers qui tente de réécrire un paramètre épinglé : il reste
+    # DANS `event`, jamais étalé sur `q`.
+    corps = {"q": "forge", "lead": {"id": 42}}
+    runner_hook.enfiler(db.get_trigger(t["id"], ORG), None, "test", corps=corps)
+    (job,) = _travaux(t["id"])
+    assert job["payload"]["recipe"]["params"] == {"q": "x", "event": corps}
+
+
+def test_le_mode_fields_ne_passe_que_les_chemins_nommes(live):
+    from oto_mcp import db, runner_hook
+    _vider()
+    t = _creer(kind="webhook", cron=None, payload_mode="fields",
+               payload_fields={"lead_id": "lead.id", "absent": "x.y"},
+               recipe={"slug": SLUG_EVT, "params": {"q": "x"}})
+    runner_hook.enfiler(db.get_trigger(t["id"], ORG), None, "test",
+                        corps={"lead": {"id": 42}, "secret_data": "non"})
+    (job,) = _travaux(t["id"])
+    assert job["payload"]["recipe"]["params"]["event"] == {"lead_id": "42"}
+
+
+def test_ignore_par_defaut_ne_passe_rien(live):
+    from oto_mcp import db, runner_hook
+    _vider()
+    t = _creer(kind="webhook", cron=None, recipe={"slug": SLUG_EVT, "params": {"q": "x"}})
+    runner_hook.enfiler(db.get_trigger(t["id"], ORG), None, "test", corps={"a": 1})
+    (job,) = _travaux(t["id"])
+    assert job["payload"]["recipe"]["params"] == {"q": "x"}
+
+
+def test_poser_le_mode_en_retouche_se_juge_sur_la_recette_epinglee(live):
+    t = _creer(kind="webhook", cron=None)
+    with pytest.raises(AuthzDenied) as e:
+        RT._triggers_sync(_ctx(), RT.TriggerInput(op="update", trigger_id=t["id"],
+                                                  payload_mode="inline"))
+    assert e.value.code == "recipe_event_param_missing"
+    # Re-épinglée sur une recette qui déclare `event`, dans le même geste : accepté.
+    out = RT._triggers_sync(_ctx(), RT.TriggerInput(
+        op="update", trigger_id=t["id"], payload_mode="inline",
+        recipe={"slug": SLUG_EVT, "params": {"q": "x"}}))["trigger"]
+    assert out["payload_mode"] == "inline"
+
+
+def test_le_jeton_delegue_rejoue_le_corps_du_travail_et_rien_d_autre(live):
+    from oto_mcp import db, runner_hook
+    from oto_mcp.capabilities import recipes as cap
+    _vider()
+    t = _creer(kind="webhook", cron=None, payload_mode="inline",
+               recipe={"slug": SLUG_EVT, "params": {"q": "x"}})
+    runner_hook.enfiler(db.get_trigger(t["id"], ORG), None, "test", corps={"a": 1})
+    (job,) = _travaux(t["id"])
+    bon = cap.RecipeInput(op="run", slug=SLUG_EVT, scope="org",
+                          version=t["recipe"]["version"],
+                          params={"q": "x", "event": {"a": 1}})
+    cap._exiger_la_recette_du_travail(bon, job["id"])
+    with pytest.raises(AuthzDenied) as e:
+        cap._exiger_la_recette_du_travail(
+            bon.model_copy(update={"params": {"q": "x", "event": {"a": 2}}}), job["id"])
+    assert e.value.code == "delegation_recipe_mismatch"
 
 
 # ── La réservation ────────────────────────────────────────────────────────────

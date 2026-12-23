@@ -49,6 +49,11 @@ et en échec de cette org. Le retrait se fait à la clôture ; les demandes clos
 règle le reçoivent de la révision `20261222_2335_effac_closes`, celles en échec seulement si
 leur org est effacée.
 
+⚠️ **Demande faite par un opérateur** (`via=operator`) : garder l'ordre ÉCRIT du client
+(sa date, qui l'a donné) dans le dossier de la demande, hors de la base, avant `op=request`.
+La clôture efface qui a demandé et pourquoi (`requested_by`, `reason`) : la base prouve
+ensuite que l'org a été effacée et quand, plus sur l'ordre de qui.
+
 Surfaces (REST seule — le jeton est un secret porteur, aucune face MCP ne le reçoit) :
 `POST /api/orgs/{id}/erasure` (`op=plan|request|cancel|status`),
 `POST /api/org-erasures/confirmation` (`op=preview|confirm`, jeton dans le CORPS),

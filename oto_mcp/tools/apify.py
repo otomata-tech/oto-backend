@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import time
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional
@@ -39,7 +40,7 @@ from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 from oto.tools.common.errors import UpstreamHTTPError
 
-from .. import access, session_org
+from .. import access, path_ids, session_org
 from ..connectors import verify as connector_verify
 from . import apify_recu
 from .lecture import LECTURE
@@ -619,6 +620,26 @@ def _plafond(usd: float, borne: Optional[_Borne] = None) -> float:
     return usd
 
 
+#: What Apify puts in a path (`APIFY_ID_REGEX`, `USERNAME`, `ACTOR_NAME` of its public
+#: package @apify/consts): a run by its id; an actor or a dataset by its id, or by its
+#: owner's username and its name, `username~name`. An actor also comes as the Store shows
+#: it, `username/actor-name`, which the client writes with a `~`.
+_ID = r"[A-Za-z0-9]{17}"
+_USERNAME = r"[A-Za-z0-9_.-]{3,30}"
+_RUN = re.compile(_ID)
+_ACTOR = re.compile(rf"{_ID}|{_USERNAME}[~/][A-Za-z0-9][A-Za-z0-9-]{{0,62}}")
+_DATASET = re.compile(rf"{_ID}|{_USERNAME}~[A-Za-z0-9_.-]{{1,63}}")
+
+
+def _actor_in_path(actor_id: str) -> None:
+    path_ids.segment("actor_id", actor_id, form=_ACTOR,
+                     source="`username/actor-name` as the Store shows it, or the actor's id")
+
+
+def _run_in_path(run_id: str) -> None:
+    path_ids.segment("run_id", run_id, form=_RUN, source="the run id its launch returned")
+
+
 def _plafond_du_lancement(client: "ApifyClient", actor_id: str, max_items: Optional[int],
                           demande: Optional[float]) -> float:
     """The `max_total_charge_usd` a run starts with: the caller's (refused above the
@@ -928,6 +949,7 @@ def lancer_acteur(
     # Not the synchronous endpoint: it answers with the items only — no run id,
     # no cost — so a run through it could never be billed. Start the run, wait
     # for it by slices, then read its dataset: the finished run carries its cost.
+    _actor_in_path(actor_id)
     debut = _maintenant()
     client = _client()
     plafond = _plafond_du_lancement(client, actor_id, max_items, max_total_charge_usd)
@@ -1054,6 +1076,7 @@ def register(mcp: FastMCP) -> None:
         Args:
             actor_id: `username/actor-name` (as shown in the Store) or its id.
         """
+        _actor_in_path(actor_id)
         with _upstream():
             out = _client().actor(actor_id)
         _gratuit()
@@ -1131,6 +1154,7 @@ def register(mcp: FastMCP) -> None:
             wait_for_finish: seconds to wait before returning (max 60) — enough to
                 catch a short run without polling.
         """
+        _actor_in_path(actor_id)
         client = _client()
         plafond = _plafond_du_lancement(client, actor_id, max_items, max_total_charge_usd)
         with _upstream():
@@ -1158,6 +1182,7 @@ def register(mcp: FastMCP) -> None:
             (null while running or not final yet), `billing` who pays it — `credits`
             (billed on this call), `apify_account` (your own key), `pending`,
             `launching_org`."""
+        _run_in_path(run_id)
         with _upstream():
             client = _client()
             out = client.run_status(run_id, wait_for_finish=wait_for_finish)
@@ -1172,6 +1197,7 @@ def register(mcp: FastMCP) -> None:
             gracefully: let the actor finish its current item and flush its results
                 (a hard abort may lose what wasn't pushed yet).
         """
+        _run_in_path(run_id)
         with _upstream():
             out = _client().abort_run(run_id, gracefully=gracefully)
         # Aborting is free; the run's final cost is recorded by `apify_run_status`.
@@ -1199,6 +1225,8 @@ def register(mcp: FastMCP) -> None:
                 objects with dozens of fields per item.
             clean: skip empty/hidden items.
         """
+        path_ids.segment("dataset_id", dataset_id, form=_DATASET,
+                         source="the run's `defaultDatasetId`, or `username~dataset-name`")
         with _upstream():
             out = _client().dataset_items(
                 dataset_id, limit=limit, offset=offset, fields=fields,

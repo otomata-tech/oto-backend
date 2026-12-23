@@ -216,6 +216,12 @@ def return_url(app: Optional[str], suffix: str, *, org: Optional[int] = None) ->
         base = base.rstrip("/")
         path_tmpl = _DEFAULT_RETURN_PATH
     path = path_tmpl.format(org=org if org is not None else "")
+    if org is not None and "{org}" not in path_tmpl and suffix.startswith("?"):
+        # A path without the org (the default `/connectors`): the org rides in the
+        # query, FIRST so the connector's own suffix keeps ending the URL. Without it
+        # the front falls back on the person's HOME org — an administrator approving
+        # from org B landed on the connectors of org A.
+        suffix = f"?orgId={org}&{suffix[1:]}"
     return f"{base}{path}{suffix}"
 
 

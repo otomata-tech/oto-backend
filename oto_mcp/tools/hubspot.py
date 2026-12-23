@@ -88,6 +88,9 @@ from .hubspot_scopes import (measure_scopes, missing_scopes_refusal, report_from
 #: of the client's shape in this repo, and the refusal below rests on it.
 _CLES_ENVELOPPE = ("results", "missing_ids")
 
+#: The ops that send `object_id` as it is given (`merge` judges its own).
+_RECORD_OPS = ("get", "update", "delete", "associations", "add_note")
+
 
 def _batch_read_envelope(lecture) -> tuple:
     """Open the ENVELOPE of `batch_read_objects` — a mapping, not a list.
@@ -532,6 +535,8 @@ def register(mcp: FastMCP) -> None:
         """
         # Judged before the key is resolved: a merge is irreversible, and the v4
         # association paths are built here.
+        if op in _RECORD_OPS and object_id is not None:
+            object_id = hubspot_associate.record_id("object_id", object_id)
         fusion = (hubspot_merge.validate(object_type, object_id, merge_ids)
                   if op == "merge" else None)
         targets = None
@@ -541,8 +546,9 @@ def register(mcp: FastMCP) -> None:
             except ValueError as e:
                 raise _bad(str(e)) from None
             hubspot_associate.judge(
-                _need(object_type, "object_type", op), _need(object_id, "object_id", op),
+                _need(object_type, "object_type", op),
                 _need(to_object_type, "to_object_type", op), [i for i, _ in targets])
+            _need(object_id, "object_id", op)
         c = _client()
         ordre = _sorts(sorts, op)
         # Read on another op they would be dropped without a word — and a

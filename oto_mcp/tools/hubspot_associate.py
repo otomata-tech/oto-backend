@@ -38,6 +38,9 @@ from typing import Any
 from .. import interrupted_write, path_ids
 
 MAX_TARGETS = 100
+#: What to pass instead of the address of a record's page.
+NOT_AN_ADDRESS = ("Not the address of its page: the number alone, the one after the object "
+                  "type in it, of a record of the connected account.")
 
 
 def parse(value: Any) -> list[tuple[str, list | None]]:
@@ -65,19 +68,26 @@ def parse(value: Any) -> list[tuple[str, list | None]]:
             raise ValueError(
                 "association `types` = non-empty list of {\"associationCategory\": …, "
                 "\"associationTypeId\": …}, or omit it for the default association")
-        out.append((str(to_id), types))
+        out.append((str(to_id).strip(), types))
     return out
 
 
-def judge(object_type: str, object_id: str, to_object_type: str, to_ids: list[str]) -> None:
-    """Refuse, naming the argument, any type or id that is not one word."""
-    a_type = "an object type (`contacts`, `companies`, `deals`, `tickets`, or `2-<number>`)"
-    an_id = "the record's `id`, as hubspot_object returns it"
-    for name, value, source in [
-            ("object_type", object_type, a_type), ("object_id", object_id, an_id),
-            ("to_object_type", to_object_type, a_type),
-            *(("associations.to.id", i, an_id) for i in to_ids)]:
-        path_ids.segment(name, str(value), form=path_ids.WORD, source=source)
+def record_id(name: str, value: Any) -> str:
+    """The id of a record, without the spaces around it, or a refusal naming the argument.
+    The address of a record's page is never read: it carries an account's number, and the
+    same id names another record in the connected account."""
+    return path_ids.segment(
+        name, str(value).strip(), form=path_ids.WORD,
+        source="the record's `id`, as hubspot_object returns it", hint=NOT_AN_ADDRESS)
+
+
+def judge(object_type: str, to_object_type: str, to_ids: list[str]) -> None:
+    """Refuse, naming the argument, any type or target id that is not one word."""
+    for name, value in (("object_type", object_type), ("to_object_type", to_object_type)):
+        path_ids.segment(name, str(value), form=path_ids.WORD, source=(
+            "an object type (`contacts`, `companies`, `deals`, `tickets`, or `2-<number>`)"))
+    for i in to_ids:
+        record_id("associations.to.id", i)
 
 
 def associate(c, object_type: str, object_id: str, to_object_type: str,

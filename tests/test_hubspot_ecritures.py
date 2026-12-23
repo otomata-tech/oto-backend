@@ -2,6 +2,8 @@
 interrompu après une écriture (fait, échoué, non tenté)."""
 from __future__ import annotations
 
+import json
+
 import pytest
 import requests
 
@@ -12,7 +14,15 @@ from tests.test_hubspot_merge import FakeHub, _http, _rec, hub  # noqa: F401
 from tests.test_hubspot_push_rows import _MAPPING, _ligne, _table, banc  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("sans_reseau")
-MAL_FORMES = ["a/b", "..", "a b", "1?x=1", "1%2F2", "é", "1\n"]
+FICHE = "https://app.hubspot.com/contacts/77/record/0-1/12"
+#: Une adresse n'est jamais lue, celle d'une fiche du bon type comprise.
+ADRESSES = [FICHE, f" {FICHE}/ ", f"{FICHE}?a=1#b", FICHE.removeprefix("https://"), FICHE.replace("app.", "app-eu1."),
+            FICHE.replace("0-1", "0-2")]
+MAL_FORMES = ["a/b", "..", "a b", "1?x=1", "1%2F2", "é", "", *ADRESSES]
+#: Un type d'objet, lui, ne perd pas ses espaces.
+MAL_FORMES_DU_TYPE = [*MAL_FORMES, "1\n"]
+COLLES = [" 12", "12\n", "\t12\u00a0"]
+QUOI_FAIRE = "the number alone, the one after the object type in it, of a record of the connected account"
 COUPURE = requests.ConnectionError("reset")
 
 
@@ -25,7 +35,7 @@ def _cle_interdite(monkeypatch):
 
 # --- fusion --------------------------------------------------------------------------
 
-@pytest.mark.parametrize("mal_forme", MAL_FORMES[:-1])
+@pytest.mark.parametrize("mal_forme", [m for m in MAL_FORMES if m])
 @pytest.mark.parametrize("primaire", [True, False])
 def test_fusion_un_identifiant_mal_forme_arrete_tout_avant_la_cle(
         hub, monkeypatch, mal_forme, primaire):
@@ -35,7 +45,15 @@ def test_fusion_un_identifiant_mal_forme_arrete_tout_avant_la_cle(
     with pytest.raises(McpError) as e:
         hub(c, op="merge", object_type="companies", object_id=ids[0], merge_ids=ids[1])
     assert f"`{'object_id' if primaire else 'merge_ids'}`" in str(e.value)
-    assert mal_forme not in str(e.value) and c.posts == []
+    assert mal_forme not in str(e.value) and c.posts == [] and QUOI_FAIRE in str(e.value)
+
+
+@pytest.mark.parametrize("colle", COLLES)
+def test_fusion_les_espaces_autour_d_un_identifiant_tombent(hub, colle):
+    for primaire, perdant in ((colle, "2"), ("2", colle)):
+        out = hub(FakeHub({"12": _rec("12"), "2": _rec("2")}), op="merge", object_type="companies",
+                  object_id=primaire, merge_ids=[perdant], dry_run=True)
+        assert {out["primary"]["id"], out["results"][0]["id"]} == {"12", "2"}
 
 
 def test_fusion_interrompue_pendant_un_envoi_rend_le_recu(hub):
@@ -90,9 +108,10 @@ def _vers(*ids):
     return [{"to": {"id": i}} for i in ids]
 
 
-@pytest.mark.parametrize("mal_forme", MAL_FORMES)
-@pytest.mark.parametrize("argument", ["object_type", "object_id", "to_object_type",
-                                      "associations.to.id"])
+@pytest.mark.parametrize("argument, mal_forme", [
+    *((a, m) for a in ("object_type", "to_object_type") for m in MAL_FORMES_DU_TYPE),
+    ("object_id", " "), ("associations.to.id", " "),
+    *((a, m) for a in ("object_id", "associations.to.id") for m in MAL_FORMES if m)])
 def test_association_mal_formee_refusee_avant_la_cle_et_avant_la_mise_a_jour(
         hub, monkeypatch, argument, mal_forme):
     _cle_interdite(monkeypatch)
@@ -103,7 +122,9 @@ def test_association_mal_formee_refusee_avant_la_cle_et_avant_la_mise_a_jour(
         appel[argument] = mal_forme
     with pytest.raises(McpError) as e:
         hub(c, op="update", properties={"a": "b"}, associations=_vers(*ids), **appel)
-    assert f"`{argument}`" in str(e.value) and mal_forme not in str(e.value)
+    assert f"`{argument}`" in str(e.value)
+    assert not mal_forme.strip() or mal_forme not in str(e.value)
+    assert (QUOI_FAIRE in str(e.value)) == argument.endswith("id")
     assert c.puts == c.patchs == []
 
 
@@ -115,6 +136,94 @@ def test_association_bien_formee_part_au_meme_chemin(hub, otype):
     assert c.puts == [f"/crm/v4/objects/{otype}/12/associations/default/companies/34"]
     assert out["associations"] == {"to_object_type": "companies", "failed": [],
                                    "applied": [{"to_id": "34", "types": "default"}]}
+
+
+@pytest.mark.parametrize("colle", COLLES)
+def test_association_les_espaces_autour_d_un_identifiant_tombent(hub, colle):
+    c = Fiches()
+    hub(c, op="update", object_type="contacts", object_id=colle, properties={"a": "b"},
+        to_object_type="companies", associations=_vers(colle))
+    assert c.patchs == [("contacts", "12", {"a": "b"})]
+    assert c.puts == ["/crm/v4/objects/contacts/12/associations/default/companies/12"]
+
+
+# --- l'adresse d'une fiche --------------------------------------------------------------
+
+#: Chaque geste qui vise une fiche, `{}` à la place de son identifiant.
+GESTES = {
+    "lire": {"op": "get", "object_id": "{}"},
+    "lire ses associations": {"op": "associations", "object_id": "{}", "to_object_type": "companies"},
+    "modifier": {"op": "update", "object_id": "{}", "properties": {"a": "b"}},
+    "associer": {"op": "update", "object_id": "{}", "to_object_type": "companies", "associations": _vers("2")},
+    "associer à": {"op": "update", "object_id": "1", "to_object_type": "contacts", "associations": _vers("{}")},
+    "annoter": {"op": "add_note", "object_id": "{}", "body": "n"},
+    "supprimer": {"op": "delete", "object_id": "{}"},
+    "fusionner": {"op": "merge", "object_id": "{}", "merge_ids": ["2"]},
+    "fusionner, à blanc": {"op": "merge", "object_id": "{}", "merge_ids": ["2"], "dry_run": True},
+    "fusionner, le perdant": {"op": "merge", "object_id": "1", "merge_ids": ["2", "{}"]},
+}
+
+
+def _avec(geste: str, identifiant: str) -> dict:
+    remplir = {"{}": identifiant}
+    return {k: ([{"to": {"id": remplir.get(i["to"]["id"], i["to"]["id"])}} for i in v] if k == "associations"
+                else [remplir.get(i, i) for i in v] if k == "merge_ids"
+                else remplir.get(v, v) if isinstance(v, str) else v) for k, v in GESTES[geste].items()}
+
+
+def _chemin(url: str) -> str:
+    return url.partition("?")[0]
+
+
+@pytest.fixture
+def partis(monkeypatch):
+    """`hubspot_object` avec le VRAI client, et les adresses qu'il envoie."""
+    import asyncio
+
+    from fastmcp import FastMCP
+
+    from oto_mcp.tools import hubspot as H
+    partis = []
+
+    def envoyer(self, demande, **kw):
+        partis.append(demande.url)
+        r = requests.Response()
+        r.status_code, r.url, r.request = 200, demande.url, demande
+        # La fiche demandée, sous son propre numéro : une fusion le relit.
+        r._content = json.dumps({"id": _chemin(demande.url).rsplit("/", 1)[-1]}).encode()
+        return r
+    monkeypatch.undo()
+    monkeypatch.setattr(requests.Session, "send", envoyer)
+    monkeypatch.setattr("oto_mcp.auth.hubspot.bearer", lambda *a, **k: "k")
+    m = FastMCP("t")
+    H.register(m)
+    return partis, asyncio.run(m.get_tool("hubspot_object")).fn
+
+
+@pytest.mark.parametrize("adresse", ADRESSES)
+@pytest.mark.parametrize("geste", GESTES)
+def test_l_adresse_d_une_fiche_n_atteint_jamais_le_reseau(partis, geste, adresse):
+    envoyees, fn = partis
+    with pytest.raises(McpError) as e:
+        fn(object_type="contacts", **_avec(geste, adresse))
+    assert QUOI_FAIRE in str(e.value) and "hubspot.com" not in str(e.value)
+    assert envoyees == []
+
+
+@pytest.mark.parametrize("geste", GESTES)
+def test_le_numero_seul_part_sans_ses_espaces(partis, geste):
+    envoyees, fn = partis
+    fn(object_type="contacts", **_avec(geste, " 12\n"))
+    chemins = [_chemin(a) for a in envoyees]
+    assert chemins and not any("%" in c or " " in c for c in chemins)
+    # Une note se crée, et porte sa fiche dans le corps.
+    assert geste == "annoter" or any("12" in c.split("/") for c in chemins)
+
+
+def test_un_identifiant_dont_l_operation_ne_se_sert_pas_ne_la_refuse_pas(partis):
+    envoyees, fn = partis
+    fn(op="list", object_type="contacts", object_id="")
+    assert len(envoyees) == 1
 
 
 def test_association_interrompue_rend_fait_echoue_non_tente(hub):
@@ -190,7 +299,7 @@ def _pousser(fn, lignes, **kw):
               **kw), ns, ids
 
 
-@pytest.mark.parametrize("mal_forme", ["4/2", "https://app.example.test/record/0-1/42", ".."])
+@pytest.mark.parametrize("mal_forme", ["4/2", FICHE, ".."])
 @pytest.mark.parametrize("colonne,code", [
     ("hubspot_id", "hubspot_id_malformed"), ("societe_id", "hubspot_association_id_malformed")])
 def test_une_ligne_mal_formee_echoue_seule_et_rien_ne_part_pour_elle(
@@ -203,16 +312,28 @@ def test_une_ligne_mal_formee_echoue_seule_et_rien_ne_part_pour_elle(
         associate_with="companies", associate_id_column="societe_id")
     assert out["created"] == 2 and out["failed"] == 1 and out["added_to_list"] == 2
     assert out["errors"] == [{"row_id": ids[1], "code": code}] and out["stopped"] is None
-    assert out["remaining"] == 0
+    assert out["remaining"] == 0 and QUOI_FAIRE in out["malformed_ids"]
     assert not client.update_object.called and not client._request.called
     ligne = _ligne(ns, ids[1])
     assert (ligne["hubspot_status"], ligne["hubspot_status.comment"]) == ("failed", code)
+
+
+def test_une_ligne_et_une_liste_perdent_les_espaces_autour_de_leur_identifiant(banc):
+    fn, client = banc
+    out, ns, ids = _pousser(
+        fn, [{**_LIGNES[0], "hubspot_id": " 42\n", "societe_id": "\t900 "}], on_existing="update",
+        list_id=" 9\n", associate_with="companies", associate_id_column="societe_id")
+    assert out["errors"] == [] and "malformed_ids" not in out
+    assert client.update_object.call_args[0][1] == "42"
+    assert client._request.call_args[0][1].endswith("/42/associations/default/companies/900")
+    assert client.add_list_memberships.call_args[0][0] == "9"
 
 
 def test_une_ligne_mal_formee_se_dit_a_blanc_sans_rien_ecrire(banc):
     fn, client = banc
     out, ns, ids = _pousser(fn, [{**_LIGNES[0], "hubspot_id": "4/2"}], dry_run=True)
     assert out["errors"] == [{"row_id": ids[0], "code": "hubspot_id_malformed"}]
+    assert QUOI_FAIRE in out["malformed_ids"]
     assert _ligne(ns, ids[0]).get("hubspot_status") is None
 
 

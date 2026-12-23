@@ -204,6 +204,16 @@ def test_par_filtre_le_lot_reprend_la_ou_il_s_est_arrete(banc):
 
 # ── 5. ce qui refuse avant tout envoi ───────────────────────────────────────
 
+def test_les_espaces_autour_de_la_campagne_tombent(banc):
+    from oto_mcp.mcp_errors import McpError
+    fn, client = banc
+    ns, ids = _table()
+    out = fn(datastore=ns, campaign_id=" cam_X\n", field_mapping=_MAPPING, row_ids=ids[:1])
+    assert out["campaign_id"] == "cam_X" and client.create_lead.call_args[0][0] == "cam_X"
+    with pytest.raises(McpError, match="`campaign_id`"):
+        fn(datastore=ns, campaign_id="cam_X Y", field_mapping=_MAPPING, row_ids=ids[:1])
+
+
 def test_une_colonne_inconnue_refuse_le_lot_entier(banc):
     from oto_mcp.mcp_errors import McpError
     fn, client = banc

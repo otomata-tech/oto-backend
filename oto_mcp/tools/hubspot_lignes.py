@@ -38,6 +38,7 @@ from ..connectors import health as connector_health
 from ..datastore import par_reference as pr
 from ..datastore.identite import AdresseJson as Adresse
 from ..auth import hubspot as hubspot_auth
+from . import hubspot_associate
 from .hubspot import _scope_refusal
 from .hubspot_scopes import unknown_properties
 
@@ -141,6 +142,14 @@ def _avis_existants(n: int, on_existing: str) -> dict:
         f"'{on_existing}'): their rows got status `exists` and their HubSpot id. "
         "To overwrite them with the row values, call again on those rows with "
         "on_existing='update'.")}
+
+
+def _avis_mal_formes(n: int) -> dict:
+    """What to write in the table instead of the ids refused. Nothing when none were."""
+    if not n:
+        return {}
+    return {"malformed_ids": (f"{n} row(s) hold a HubSpot id that is not one: nothing was sent "
+                              f"for them. {hubspot_associate.NOT_AN_ADDRESS}")}
 
 
 def register(mcp: FastMCP) -> None:
@@ -259,8 +268,8 @@ def register(mcp: FastMCP) -> None:
                            "`associate_with` and `associate_id_column` go together. "
                            "Nothing was sent.")
         if list_id is not None:
-            path_ids.segment("list_id", list_id, form=path_ids.WORD,
-                             source="the list's id, as hubspot_list returns it")
+            list_id = path_ids.segment("list_id", list_id.strip(), form=path_ids.WORD,
+                                       source="the list's id, as hubspot_list returns it")
         lot = pr.ouvrir(datastore, row_ids=row_ids, filter=filter,
                         colonne_etat=status_column, limite=batch_size)
         inconnues = pr.colonnes_inconnues(
@@ -293,8 +302,8 @@ def register(mcp: FastMCP) -> None:
                 recu.ecarter(rid, "missing_match_value")
                 continue
             vers_id = pr.valeur(ligne, associate_id_column) if associate_id_column else None
-            connu = str(connu) if connu is not None else None
-            vers_id = str(vers_id) if vers_id is not None else None
+            connu = str(connu).strip() if connu is not None else None
+            vers_id = str(vers_id).strip() if vers_id is not None else None
             code = _id_mal_forme(connu, vers_id)
             if code:
                 recu.echec(rid, code)
@@ -309,7 +318,8 @@ def register(mcp: FastMCP) -> None:
                                match_property=prop_cle,
                                written_back={"id_column": id_column,
                                              "status_column": status_column},
-                               **pr.colonnes_annoncees(declarees, dry_run=True))
+                               **pr.colonnes_annoncees(declarees, dry_run=True),
+                               **_avis_mal_formes(len(mal_formees)))
 
         # The list's client FIRST: a personal connection is refused before anything is
         # written, and `bearer()` (records) sets the call's default owner last. The two
@@ -465,6 +475,7 @@ def register(mcp: FastMCP) -> None:
                            written_back={"id_column": id_column,
                                          "status_column": status_column},
                            **pr.colonnes_annoncees(declarees, dry_run=dry_run),
+                           **_avis_mal_formes(len(mal_formees)),
                            **_avis_existants(recu.comptes.get(EXISTE, 0), on_existing),
                            **({"unknown_properties": proprietes_inconnues}
                               if proprietes_inconnues else {}))

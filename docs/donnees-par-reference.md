@@ -99,7 +99,9 @@ porte que son appel au connecteur (`tools/lemlist_lignes.py`, `tools/hubspot_lig
 - **Un lot interrompu rend son reçu.** Un identifiant HubSpot mal formé (`list_id`) refuse
   l'appel avant la clé ; celui d'une ligne (le sien, ou celui à associer) la fait échouer
   seule (`hubspot_id_malformed`, `hubspot_association_id_malformed`), sans rien envoyer pour
-  elle. Une coupure en cours de lot l'arrête : `stopped` en dit la raison, `remaining` compte
+  elle ; `malformed_ids` dit quoi écrire à la place. L'adresse d'une fiche n'est jamais lue : elle
+  porte le numéro d'un compte, et le même identifiant désigne une autre fiche dans le compte
+  connecté. Une coupure en cours de lot l'arrête : `stopped` en dit la raison, `remaining` compte
   les lignes non tentées, et celle dont l'écriture n'a pas eu de réponse est en échec
   `<connecteur>_unconfirmed` — à vérifier chez lui avant de la reprendre. Un enregistrement
   créé dont l'association échoue garde son id sur la ligne.

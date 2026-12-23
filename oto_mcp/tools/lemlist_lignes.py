@@ -119,6 +119,7 @@ def register(mcp: FastMCP) -> None:
             batch_size: rows per call with `filter` (1-50).
             dry_run: read and check only — no lemlist call, nothing written.
         """
+        campaign_id = campaign_id.strip()
         if not campaign_id.startswith("cam_"):
             raise pr.refus("lemlist_campaign_id_format",
                            "`campaign_id` must carry its `cam_` prefix, as "

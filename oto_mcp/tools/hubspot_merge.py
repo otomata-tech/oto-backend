@@ -38,8 +38,9 @@ from typing import Optional
 
 from mcp.types import INVALID_PARAMS, ErrorData
 
-from .. import interrupted_write, path_ids
+from .. import interrupted_write
 from ..mcp_errors import McpError
+from . import hubspot_associate
 
 #: The object types HubSpot's merge endpoint serves. Custom objects are refused: their
 #: merge semantics are not documented, and an irreversible write is not a guess.
@@ -91,8 +92,7 @@ def validate(object_type, object_id, merge_ids) -> tuple[str, str, list[str]]:
         raise _bad(f"op='merge' takes at most {MAX_LOSERS} merge_ids per call "
                    f"({len(losers)} given): split the batch")
     for name, rid in [("object_id", primary), *(("merge_ids", i) for i in losers)]:
-        path_ids.segment(name, rid, form=path_ids.WORD,
-                         source="the record's `id`, as hubspot_object returns it")
+        hubspot_associate.record_id(name, rid)
     if primary in losers:
         raise _bad(f"op='merge': the primary {primary} is also in merge_ids — a record "
                    "cannot be merged into itself")

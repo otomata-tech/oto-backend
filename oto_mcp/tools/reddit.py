@@ -9,11 +9,12 @@ key first, else the shared platform key (metered by daily quota).
 """
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from fastmcp import FastMCP
 
-from .. import access, session_org
+from .. import access, path_ids, session_org
 from ..connectors import verify as connector_verify
 
 
@@ -35,6 +36,19 @@ def _verify(fields: dict, config: dict | None = None) -> None:
     from oto.tools.reddit import RedditClient
 
     RedditClient(api_key=fields["key"]).search_subreddits("a", limit=1)
+
+
+#: A post's id: base 36, at most the thirteen digits of a 64-bit number.
+_POST_ID = re.compile(r"[0-9A-Za-z]{1,13}")
+
+
+def _post_id(url_or_id: str) -> str:
+    """The post's id, out of its address, its permalink or its fullname (`t3_…`)."""
+    value = url_or_id.strip()
+    if "/comments/" in value:
+        value = re.split(r"[/?#]", value.split("/comments/", 1)[1], maxsplit=1)[0]
+    return path_ids.segment("url_or_id", value.removeprefix("t3_"), form=_POST_ID,
+                            source="the post's address, its /r/…/comments/… permalink, or its id")
 
 
 def register(mcp: FastMCP) -> None:
@@ -127,8 +141,9 @@ def register(mcp: FastMCP) -> None:
             comment_limit: Max number of comments to return.
             depth: Max depth of the reply tree walked (0 = top-level comments only).
         """
+        post_id = _post_id(url_or_id)
         client, is_platform = _client()
-        result = client.post(url_or_id, comment_limit=comment_limit, depth=depth)
+        result = client.post(post_id, comment_limit=comment_limit, depth=depth)
         if is_platform:
             session_org.note_call_trace(units=1)
         return result

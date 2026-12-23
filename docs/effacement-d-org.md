@@ -116,6 +116,11 @@ avec son auteur (`created_by`), et ses lecteurs avec lui. Un partage en attente
 (`org_invitations` sans org) part avec le compte qui l'a émis, accepté ou refusé, et avec
 l'objet qu'il partage, quel que soit l'émetteur.
 
+⚠️ Un partage en attente REÇU d'un compte d'ailleurs, sans réponse, ne se rattache pas au
+partant : il ne porte que son adresse. Il part à son échéance (`config.invitation_ttl_hours`,
+7 jours par défaut) : le passage quotidien `oto-mcp maintenance invitations-echues` retire
+toute invitation sans org échue sans réponse, invitations plateforme comprises.
+
 ## La purge (`effacement/purge.py`, `effacement/travail.py`)
 
 **Sous le rôle applicatif** (`docs/role-applicatif.md`), comme le plan servi par

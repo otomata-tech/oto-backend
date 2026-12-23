@@ -142,7 +142,7 @@ PKG = pathlib.Path(org_store.__file__).parent
 # Les 9 coutures, dans l'ordre du graphe (feuilles d'abord).
 MODULES = ("orgs", "members", "vault", "settings", "instructions",
            "instructions_cycle", "instruction_ownership", "personal",
-           "invitations", "library", "essai")
+           "invitations", "library", "essai", "invitations_echues")
 
 # Arêtes ATTENDUES du graphe interne : module -> modules frères importés.
 EXPECTED_EDGES = {
@@ -157,6 +157,8 @@ EXPECTED_EDGES = {
     "library": {"instructions"},
     # La fin d'essai poussée par le commerce (16/10/2026) : une feuille.
     "essai": set(),
+    # Le retrait des invitations sans org échues (22/12/2026) : une feuille.
+    "invitations_echues": set(),
 }
 
 # ── la surface d'avant la découpe, relevée sur `main` (commit 3a40ee0) ───────

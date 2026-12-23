@@ -568,7 +568,7 @@ _LIGNE_JSON = (
     "'row_id', t.row_id, "
     f"'created_at', to_char(t.created_at, {_HORODATAGE}), "
     f"'updated_at', to_char(t.updated_at, {_HORODATAGE}), "
-    "'data', t.data, 'rev', t.rev, 'claimed_by', t.claimed_by, "
+    "'data', {data}, 'rev', t.rev, 'claimed_by', t.claimed_by, "
     f"'claimed_until', to_char(t.claimed_until, {_HORODATAGE}), "
     "'claimed_run', t.claimed_run, 'claims', t.claims, "
     "'abandon_reason', t.abandon_reason, 'abandon_run', t.abandon_run, "
@@ -576,15 +576,31 @@ _LIGNE_JSON = (
 )
 
 
-def _page_en_un_message(conn, sql: str, params: tuple, *, stats: str = "") -> dict:
+# `data` réduite aux clés demandées (`cles_data`) — UNE lecture de `data` par ligne, la forme
+# mesurée de `thin_read_cte_sql`. Une clé absente de la ligne reste absente ; l'ordre des
+# clés est celui de `jsonb`, comme sans réduction.
+_DATA_REDUITE = (
+    "(SELECT coalesce(jsonb_object_agg(e.key, e.value), '{}'::jsonb) "
+    "FROM jsonb_each(t.data) e WHERE e.key = ANY(%s))"
+)
+
+
+def _page_en_un_message(conn, sql: str, params: tuple, *, stats: str = "",
+                        cles_data: Optional[list[str]] = None) -> dict:
     """Les lignes de `sql` — qui porte les colonnes de `_LIGNE_JSON` et leur rang
     `rn` — lues en UN message, dans l'ordre de `rn`, sous `lignes`. Un rang nul
     (page vide sous une ligne de statistiques) n'est pas une ligne. `stats` : des
-    agrégats de plus sur les mêmes lignes, rendus à côté."""
+    agrégats de plus sur les mêmes lignes, rendus à côté.
+
+    `cles_data` : les seules clés de `data` qui sortent de la base (`None` = toutes). Posées
+    ICI, sur les lignes déjà coupées à la page : filtres, recherche et tri de `sql`
+    lisent `data` entière, une clé absente de `cles_data` les sert toujours."""
+    ligne = _LIGNE_JSON.replace("{data}", "t.data" if cles_data is None else _DATA_REDUITE)
     return conn.execute(
-        f"SELECT {stats}coalesce(json_agg({_LIGNE_JSON} ORDER BY t.rn) "
+        f"SELECT {stats}coalesce(json_agg({ligne} ORDER BY t.rn) "
         f"FILTER (WHERE t.rn IS NOT NULL), '[]') AS lignes FROM ({sql}) t",
-        params,
+        # La réduction s'écrit AVANT `sql` : son paramètre passe en tête.
+        params if cles_data is None else (list(cles_data), *params),
     ).fetchone()
 
 
@@ -620,7 +636,8 @@ def datastore_list_rows(ns_id: int, *, offset: int = 0, limit: Optional[int] = N
                         q: Optional["Recherche"] = None, filters: Optional[list] = None,
                         order_type: Optional[str] = None,
                         order_options: Optional[list] = None,
-                        then_by: Optional[list] = None) -> list[dict]:
+                        then_by: Optional[list] = None,
+                        cles_data: Optional[list[str]] = None) -> list[dict]:
     """Page de rows d'un namespace. `order_by` : `_created_at`/`_updated_at`/`_id`
     (colonnes méta) ou un nom de champ user → `data->>field`. `q` : la recherche
     validée (`datastore.recherche.Recherche`) — chaque mot par le sens OU par
@@ -636,6 +653,9 @@ def datastore_list_rows(ns_id: int, *, offset: int = 0, limit: Optional[int] = N
     (`number`/`enum`/`date`), résolu PAR LE STORE — cette couche ne connaît pas
     le schéma et ne doit pas le connaître, elle reçoit un type générique et
     construit l'expression (cf. `typed_order_sql`). None = tri textuel historique.
+
+    `cles_data` : les seules clés de `data` à rendre (`_page_en_un_message`) — une PAGE
+    seulement : sans `limit`, les lignes sortent entières.
 
     ⚠️ Un tri TYPÉ sur une colonne SIMPLE (et/ou des `filters` sur des colonnes
     SIMPLES) passe par `thin_read_cte_sql` (oto-backend#980) : `typed_order_sql`
@@ -695,7 +715,7 @@ def datastore_list_rows(ns_id: int, *, offset: int = 0, limit: Optional[int] = N
                 "ORDER BY p.rn")
             params_ = tuple(cte_params + p_params + tail_params + [ns_id])
             if limit is not None:
-                return _page_en_un_message(conn, sql, params_)["lignes"]
+                return _page_en_un_message(conn, sql, params_, cles_data=cles_data)["lignes"]
             return [{k: v for k, v in r.items() if k != "rn"}
                     for r in conn.execute(sql, params_).fetchall()]
     where, params = _ds_where(ns_id, q, filters)
@@ -748,7 +768,7 @@ def datastore_list_rows(ns_id: int, *, offset: int = 0, limit: Optional[int] = N
                 f"SELECT {cols}, row_number() OVER w AS rn "
                 f"FROM datastore_rows {where} WINDOW w AS (ORDER BY {order_sql}) "
                 f"ORDER BY rn{tail}",
-                tuple(params))["lignes"]
+                tuple(params), cles_data=cles_data)["lignes"]
         rows = conn.execute(
             f"SELECT {cols} FROM datastore_rows {where} ORDER BY {order_sql}",
             tuple(params),
@@ -786,7 +806,8 @@ def datastore_list_rows_after(ns_id: int, *, after_row_id: Optional[str] = None,
 
 def datastore_page_mince(ns_id: int, *, offset: int = 0, limit: int,
                          order_by: Optional[str] = None, order_dir: str = "desc",
-                         filters: Optional[list] = None) -> list[dict]:
+                         filters: Optional[list] = None,
+                         cles_data: Optional[list[str]] = None) -> list[dict]:
     """Une page triée sur une colonne MÉTA (`_created_at` par défaut, `_updated_at`,
     `_id`), sans recherche : `LIMIT`/`OFFSET` sur les seules clés, sans fonction de
     fenêtre. Mêmes lignes, même ordre, même forme que `datastore_list_rows`.
@@ -799,7 +820,9 @@ def datastore_page_mince(ns_id: int, *, offset: int = 0, limit: int,
     sur le tableau ordonné des clés, pas d'une fenêtre.
 
     `filters` sont posés tels quels (`_ds_where`) : des filtres AMINCISSABLES passent
-    par `datastore_page_with_stats`, qui ne relit `data` qu'une fois par ligne."""
+    par `datastore_page_with_stats`, qui ne relit `data` qu'une fois par ligne.
+
+    `cles_data` : les seules clés de `data` à rendre (`_page_en_un_message`)."""
     direction = "ASC" if str(order_dir).lower() == "asc" else "DESC"
     if order_by in (None, "", "_created_at"):
         order_sql = f"created_at {direction}, row_id {direction}"
@@ -823,7 +846,7 @@ def datastore_page_mince(ns_id: int, *, offset: int = 0, limit: int,
         "JOIN datastore_rows dr ON dr.row_id = p.row_id AND dr.ns_id = %s")
     with _connect() as conn:
         return _page_en_un_message(
-            conn, sql, tuple(params + [limit, offset, ns_id]))["lignes"]
+            conn, sql, tuple(params + [limit, offset, ns_id]), cles_data=cles_data)["lignes"]
 
 
 def datastore_mark_formula_dirty(ns_id: int) -> int:
@@ -973,7 +996,8 @@ def datastore_page_with_stats(ns_id: int, *, offset: int = 0, limit: Optional[in
                               order_by: Optional[str] = None, order_dir: str = "desc",
                               q: Optional["Recherche"] = None, filters: Optional[list] = None,
                               order_type: Optional[str] = None,
-                              order_options: Optional[list] = None
+                              order_options: Optional[list] = None,
+                              cles_data: Optional[list[str]] = None
                               ) -> Optional[tuple[list[dict], int, int, int]]:
     """Page + total + compteurs d'écart de tri (`off_type`/`empty`), en UNE SEULE
     requête — `None` quand la lecture n'est pas amincissable (`thin_read_cte_sql`),
@@ -993,7 +1017,10 @@ def datastore_page_with_stats(ns_id: int, *, offset: int = 0, limit: Optional[in
     UNE ligne (un `COUNT(*)` sans `GROUP BY` n'est jamais vide) : le combiné
     part donc de `agg LEFT JOIN p ON TRUE`, jamais l'inverse — la ligne de
     stats survit même quand la page est vide (`p.rn IS NULL` dans ce cas, geste
-    de lecture explicite ci-dessous plutôt que silencieux)."""
+    de lecture explicite ci-dessous plutôt que silencieux).
+
+    `cles_data` : les seules clés de `data` à rendre (`_page_en_un_message`) — une PAGE
+    seulement : sans `limit`, les lignes sortent entières."""
     direction = "ASC" if str(order_dir).lower() == "asc" else "DESC"
     order_simple = order_by not in (None, "", "_created_at", "_updated_at", "_id")
     typed = bool(order_type and order_simple)
@@ -1062,7 +1089,7 @@ def datastore_page_with_stats(ns_id: int, *, offset: int = 0, limit: Optional[in
         # identiques sur chaque ligne de `agg LEFT JOIN p`, donc lues par `max`.
         with _connect() as conn:
             r = _page_en_un_message(
-                conn, sql, tuple(params),
+                conn, sql, tuple(params), cles_data=cles_data,
                 stats="max(t.total) AS total, max(t.off_type) AS off_type, "
                       "max(t.empty) AS empty, ")
         return (r["lignes"], int(r["total"] or 0), int(r["off_type"] or 0),

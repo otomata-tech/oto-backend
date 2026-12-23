@@ -149,6 +149,14 @@ def test_pret_sert_les_lignes_au_lecteur_d_une_autre_org(monde):
     assert "secret" not in lu["rows"][0]
 
 
+def test_par_le_pret_une_lecture_resserre_ses_colonnes_sans_en_ouvrir(monde):
+    _preter(monde)
+    ligne = _lire(monde, fields=["name"])["rows"][0]
+    assert ligne["name"] == "Acme" and "status" not in ligne and "_revision" in ligne
+    e = _refus_de_lecture(monde, fields=["name", "secret"])
+    assert (e.status, e.code) == (403, "undeclared_field")
+
+
 def test_le_lecteur_qui_a_son_propre_acces_lit_avec_ses_droits(monde):
     """Le prêt ne s'applique qu'à qui n'a pas d'accès propre : celui qui en a lit comme
     avant, même sans prêt."""

@@ -661,6 +661,19 @@ d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
   `{field, dir}` (`asc` par défaut) —, la première triant, les suivantes départageant
   (`page_rows(then_by=…)`, chacune triée par son type déclaré comme `order_by`, servie
   par le chemin historique de `datastore_list_rows`).
+- **Les colonnes d'UNE lecture** (`read_rows`, `options.fields`, seule ou dans un `batch`) :
+  une liste non vide de noms de colonnes ; les lignes ne portent alors qu'elles, plus
+  `_id`, `_revision`, `_created_at`, `_updated_at`. Absent (ou `null`) : rien ne change,
+  la lecture rend tout ce que le manifeste ouvre. Elle ne fait que RESSERRER : un champ
+  que le manifeste (et le rôle du lecteur) n'ouvre pas est refusé comme au filtre et au
+  tri (403 `undeclared_field`), une forme invalide — pas une liste, vide, un élément qui
+  n'est pas une chaîne non vide — est un 400 `invalid_fields`. Filtre, tri et périmètre
+  de lignes portent sur la ligne entière : un champ déclaré absent de `fields` y sert
+  toujours, et la règle de `q` (tableau déclaré sans liste de champs) ne bouge pas. La
+  projection descend jusqu'à PostgreSQL (`page_rows(fields=…)`, `cles_data`) : une
+  colonne lourde qu'un écran n'affiche pas ne quitte pas la base. Tableau déclaré sans
+  liste de champs : un nom qui n'est celui d'aucune colonne n'est pas refusé, il est
+  absent des lignes.
 - **`read_rows` : un total BORNÉ** (`page_rows(total_max=…)`) — une app pagine en boucle,
   et chaque page recomptait tout le jeu (avec `q`, le compte coûte autant que de lignes
   trouvées). Borne : `max(TOTAL_MAX_APP, offset + limit + 1)` (5 000 ;

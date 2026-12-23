@@ -201,6 +201,26 @@ def test_le_lot_lit_chaque_lecture_dans_le_perimetre(monde):
     assert r["c"]["rows"] == []
 
 
+def test_demander_ses_colonnes_n_elargit_ni_les_lignes_ni_le_role(monde):
+    """`options.fields` : le périmètre filtre sur une colonne que la lecture ne demande
+    pas, et un champ que le RÔLE cache se refuse, app et lot."""
+    m = monde
+    out = _lire(m, m["p1"], options={"fields": ["name"]})
+    assert [r["name"] for r in out["rows"]] == ["Alpha"] and out["total"] == 1
+    assert "partner_id" not in out["rows"][0]
+    _apps(m, m["auteur"], op="set_scope", principal_type="user", principal_id=m["p1"])
+    _apps(m, m["auteur"], op="set_role", principal_type="user", principal_id=m["p1"],
+          role="aveugle")
+    assert _refus(_lire, m, m["p1"], options={"fields": ["status", "name"]}).code \
+        == "undeclared_field"
+    lu = _appel(m, m["p1"], action="batch", reads=[
+        {"id": "a", "action": "read_rows", "table": "fiches", "options": {"fields": ["name"]}},
+        {"id": "b", "action": "read_rows", "table": "fiches", "options": {"fields": ["status"]}}])
+    a, b = lu["results"]
+    assert (a["ok"], a["code"]) == (False, "undeclared_field")
+    assert b["ok"] and all("status" in r and "partner_id" not in r for r in b["rows"])
+
+
 def test_la_recherche_reste_dans_le_perimetre(monde):
     m = monde
     assert _noms(m, m["p1"], options={"q": "Beta"}) == []

@@ -297,10 +297,16 @@ def erreur_journalisable(tool: Optional[str], e: BaseException,
     écriture attribuée à un outil servi sans conservation, dont le
     journal ne garde que la NATURE de l'erreur (son code nommé, ou le type de
     l'exception) : le message d'un amont peut recopier le contenu d'un dossier ou le nom
-    d'une personne."""
+    d'une personne.
+
+    Un refus d'ÉCRITURE dans un tableau garde sa trace (`datastore/trace.py` : la colonne,
+    l'attendu, le type reçu), pas son message, qui cite la valeur refusée."""
     sensible = _cible_sensible(tool, arguments)
     code = _code_nomme(e, sensible=sensible)
     if not sensible:
+        refus = _trace_d_un_refus(_outil_vise(tool, arguments), e, code)
+        if refus is not None:
+            return refus[:MAX_ERROR_CHARS]
         texte = str(e)
         # Un refus NOMMÉ garde son code en tête : son message seul ne permet pas de dire
         # lequel (`invalid_params`, `recipe_timeout`… d'une capacité, #2218). EN TÊTE, et
@@ -311,6 +317,57 @@ def erreur_journalisable(tool: Optional[str], e: BaseException,
             texte = f"{code}: {texte}"
         return texte[:MAX_ERROR_CHARS]
     return f"{_nature_tue(tool, arguments)}: {code or type(e).__name__} (message withheld)"
+
+
+def _est_un_outil_de_tableau(tool: Optional[str]) -> bool:
+    return bool(tool) and str(tool).startswith("data_")
+
+
+def _trace_d_un_refus(tool: Optional[str], e: BaseException,
+                      code: Optional[str]) -> Optional[str]:
+    """Ce qui se garde d'un refus de tableau : la trace que l'exception porte
+    (`trace_de_refus`), quel que soit l'outil qui écrivait. Un outil `data_*` dont le refus
+    n'en porte pas ne garde que son code, ou le type de l'exception d'origine. None : le
+    message se garde comme celui de tout autre outil."""
+    from .error_taxonomy import _chain
+    chaine = list(_chain(e))
+    trace = next((t for x in chaine
+                  if isinstance(t := getattr(x, "trace_de_refus", None), str)), None)
+    if trace is not None:
+        return trace if not code or trace.startswith(code) else f"{code}: {trace}"
+    if not _est_un_outil_de_tableau(tool):
+        return None
+    from fastmcp.exceptions import ToolError
+
+    from .mcp_errors import ErreurAmont
+    nature = next((type(x).__name__ for x in chaine
+                   if not isinstance(x, (ToolError, ErreurAmont))), type(e).__name__)
+    return f"withheld: {code or nature} (message withheld)"
+
+
+#: La clé du relevé d'une cible d'`oto_call` qui porte ce qui se garde de son refus ; elle
+#: remonte au relevé de l'enveloppe, et n'est jamais versée au journal sous ce nom.
+_REFUS_DE_LA_CIBLE = "refus_de_la_cible"
+
+
+def noter_refus_de_la_cible(releve: dict, tool: str, e: BaseException) -> None:
+    """La cible d'un `oto_call` a échoué sur `e` : sa réponse, que l'enveloppe relit, cite
+    la valeur refusée. L'enveloppe gardera la trace que garde la ligne de la cible (None :
+    ce n'est pas un refus de tableau, le message se garde)."""
+    releve[_REFUS_DE_LA_CIBLE] = _trace_d_un_refus(tool, e, _code_nomme(e, sensible=False))
+
+
+def _erreur_de_l_enveloppe(error: str, arguments: Any) -> str:
+    """Ce que la ligne d'enveloppe garde de l'échec que sa cible a rendu en donnée."""
+    if _cible_sensible("oto_call", arguments):
+        # La cible tait ses erreurs : son message ne se garde pas.
+        return f"{_nature_tue('oto_call', arguments)}: target error (message withheld)"
+    refus = (session_org.current_call_trace() or {}).get(_REFUS_DE_LA_CIBLE)
+    if refus:
+        return refus[:MAX_ERROR_CHARS]
+    if _est_un_outil_de_tableau(_outil_vise("oto_call", arguments)):
+        return "withheld: target error (message withheld)"
+    return error
 
 
 #: La forme d'un code nommé : un jeton court, jamais une phrase.
@@ -738,10 +795,8 @@ class ToolCallLogger(Middleware):
             # l'échec relayé (oto-backend#784). `ok` suit désormais la cible : c'est
             # la lecture qu'un lecteur du journal suppose.
             ok, error = _oto_call_outcome(result)
-            if error and _cible_sensible("oto_call", context.message.arguments):
-                # La cible tait ses erreurs : son message ne se garde pas.
-                error = (f"{_nature_tue('oto_call', context.message.arguments)}: "
-                         "target error (message withheld)")
+            if error:
+                error = _erreur_de_l_enveloppe(error, context.message.arguments)
         self._record({**row, "ok": ok, "error": error,
                       "result_size": taille_servie(result),
                       "result_shape": forme_servie(result)}, t0)

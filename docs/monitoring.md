@@ -75,7 +75,16 @@ seule l'origine reste, suivie du masque (`https://hote/…#3f7a…`) — un acc�
 par le chemin ou par une clé de requête ordinaire échappe à la reconnaissance par la
 forme (oto-backend#1301). `calllog.truncated_args` l'applique avant de mettre les
 arguments en texte, la structure étant ce qui reconnaît une source. Sentry
-applique le même masque aux messages d'exception (`_before_send`). `error_kind` porte le `.code` que rend `error_taxonomy.classify(exc)` sur
+applique le même masque aux messages d'exception (`_before_send`).
+
+**Un refus d'écriture dans un tableau ne garde pas la valeur refusée**
+(`datastore/trace.py`). Le message rendu à l'appelant la cite ; `error` garde la colonne,
+l'attendu et le type reçu (`montant: expected number, got str`), écrits là où la faute est
+jugée et portés par l'exception (`trace_de_refus`). Un refus `data_*` qui ne déclare rien ne
+garde que son code ou son type (`withheld: … (message withheld)`). La ligne d'enveloppe d'un
+`oto_call` garde la même trace que celle de sa cible. Banc : `tests/datastore/test_refus_sans_valeur_au_journal.py`.
+
+`error_kind` porte le `.code` que rend `error_taxonomy.classify(exc)` sur
 l'exception CAPTURÉE (ex. `not_authorized` sur un 401/403 amont, `upstream_timeout`,
 `internal`…) — écrit par `calllog._record` (via `calllog._error_kind`) sur un échec,
 `NULL` sur un succès et sur tout l'historique antérieur à ce lot (non

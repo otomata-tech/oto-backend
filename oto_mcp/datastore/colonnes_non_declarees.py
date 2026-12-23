@@ -32,9 +32,12 @@ from typing import Any, Iterable, Optional
 from .couches import split_layer
 from .declaration import _fields
 from .errors import ColonneNonDeclaree
+from .trace import Faute
 
 #: Ce qu'un refus cite avant d'abréger.
 _CITEES = 8
+#: Ce que le journal garde du refus : le nom refusé vient de l'appelant.
+_TRACE = "undeclared column"
 _REFERENTIEL_CITE = 15
 
 
@@ -133,11 +136,11 @@ def refus(schema: Optional[dict], colonnes: list[str], *,
         k, col, couche = couches[0]
         details["expected_column"] = f"{col}.{couche}"
         return ColonneNonDeclaree(
-            [f"{_noms(colonnes)}: nothing was written. ⚠️ This is not an unknown "
+            [Faute(f"{_noms(colonnes)}: nothing was written. ⚠️ This is not an unknown "
              f"column, it is a LAYER whose name is written with a DOT — "
              + " ; ".join(f"`{a}` → `{b}.{c}`" for a, b, c in couches)
              + f". `{{\"{col}\": {{\"{couche}\": …}}}}` writes the same thing, and it is "
-             f"the form `layers=\"nested\"` returns to you on read."],
+             f"the form `layers=\"nested\"` returns to you on read.", _TRACE)],
             details=details)
     if connues:
         cite = ", ".join(f"`{k}`" for k in connues[:_REFERENTIEL_CITE])
@@ -149,12 +152,12 @@ def refus(schema: Optional[dict], colonnes: list[str], *,
     pluriel = len(colonnes) > 1
     portee = "this batch is refused ENTIRELY, " if lot else ""
     return ColonneNonDeclaree(
-        [f"{_noms(colonnes)}: column{'s' if pluriel else ''} not "
+        [Faute(f"{_noms(colonnes)}: column{'s' if pluriel else ''} not "
          f"declared — {portee}nothing was written. Writing to a column does not "
          f"create it, on any table. "
          f"{referentiel} Write under a declared name; or, if the column is intended, "
          f"{_geste(colonnes)}. ⚠️ Do not retry under a variant of the same name: "
-         f"it would be refused the same way."],
+         f"it would be refused the same way.", _TRACE)],
         details=details)
 
 

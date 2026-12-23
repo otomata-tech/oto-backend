@@ -31,6 +31,7 @@ from .couches import (_is_empty, LAYER_KEYS, names_layers, ORIGIN_LAYER, split_l
 from . import charge_a_renvoyer as car
 from .declaration import _fields, _walk_fields, cle_d_element
 from .phrases_de_refus import gabarit
+from .trace import Faute
 
 # ── les couches EXIGÉES (oto#75, barreau 1) ──────────────────────────────────
 #
@@ -211,7 +212,8 @@ def _couches_exigees_errors(fields: list, data: dict, path: str,
             posees = brut if isinstance(brut, dict) else {}
             manquantes = tuple(c for c in exigees if _is_empty(posees.get(c)))
             if manquantes:
-                errors.append(_refus_de_couche(fpath, key, manquantes, exigees))
+                errors.append(Faute(_refus_de_couche(fpath, key, manquantes, exigees),
+                                    f"{fpath}: value set without its required layers"))
                 car.noter(charge, car.champ(chemin, key),
                           {"valeur": gabarit(f),
                            **{c: gabarit_de_couche(c) for c in manquantes}})

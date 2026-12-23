@@ -414,6 +414,9 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
         # agent, whereas the same tool called normally sees its message
         # scrubbed (oto-backend#566).
         ok, err, echec = False, calllog.erreur_journalisable(name, e, args), e
+        # The envelope's row reads the served message back: it keeps the target's trace,
+        # carried up below with the rest of the record.
+        calllog.noter_refus_de_la_cible(target_trace, name, e)
         info = error_taxonomy.classify(e)
         code_compte, message = _compte_a_nommer(e, info.message)
         # Same health tracking as the envelope (`ErrorEnvelopeMiddleware`), which this

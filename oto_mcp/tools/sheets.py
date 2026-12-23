@@ -29,6 +29,7 @@ from typing import Any, Literal, Optional
 
 from fastmcp import FastMCP
 from ..mcp_errors import McpError
+from ..path_ids import absent_if_blank, refuse_blank
 from mcp.types import ErrorData, INTERNAL_ERROR, INVALID_PARAMS
 
 from .. import access
@@ -382,6 +383,10 @@ def register(mcp: FastMCP) -> None:
             except SheetsClientError as e:
                 raise _bad(str(e)) from None
 
+        to_spreadsheet_id = absent_if_blank(to_spreadsheet_id)
+        if op == "find_replace":
+            refuse_blank("range", range, given="the range to change (`Sheet!A1:C10`)",
+                         left_out="replace in EVERY tab")
         if op in _STRUCTURAL:
             fn = getattr(client, _STRUCTURAL[op][0])
             return await asyncio.to_thread(

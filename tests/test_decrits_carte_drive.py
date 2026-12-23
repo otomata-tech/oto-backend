@@ -438,17 +438,12 @@ def test_a_path_that_does_not_start_with_a_slash_is_refused_at_mount():
 
 @pytest.mark.parametrize("valeur", ["@autre.hote/x", "//autre.hote/x", "x/../../@autre.hote"])
 def test_a_path_argument_never_changes_the_host(docs, vendeur, valeur):
-    """Refused by the op's schema before anything is sent; and, the schema set aside, the engine encodes the argument
-    whole: the address called stays docs.googleapis.com."""
+    """Refused by the op's schema before anything is sent; and, the schema set aside, by the engine itself."""
     assert "Nothing was done." in _refus(docs["google_docs"], op="get_document", document_id=valeur)
-    assert vendeur.requests == []
-    vendeur.answers.append((200, {"documentId": "x"}))
     servi = docs["google_docs"].servi
-    servi.appeler(servi.fonctions["get_document"], {"document_id": valeur})
-    envoyee = _envoyee(vendeur)
-    assert envoyee["url"].startswith("https://docs.googleapis.com/v1/documents/")
-    assert "/" not in envoyee["path"].removeprefix("/v1/documents/") and "@" not in envoyee["path"]
-    assert envoyee["headers"]["authorization"] == "Bearer AT-a"
+    with pytest.raises(McpError, match="document_id must not hold a slash"):
+        servi.appeler(servi.fonctions["get_document"], {"document_id": valeur})
+    assert vendeur.requests == []
 
 
 @pytest.mark.parametrize("nom", EMPRUNTEURS)

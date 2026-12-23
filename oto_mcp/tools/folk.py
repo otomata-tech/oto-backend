@@ -101,7 +101,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from oto.tools.common.errors import UpstreamHTTPError
 
-from .. import access, interrupted_write, quota_dns
+from .. import access, interrupted_write, quota_dns, refused_identifier
 
 
 def _bad(msg: str) -> McpError:
@@ -780,7 +780,8 @@ def _envoyer_lot(appel, prets: list[tuple[int, dict]], failed: list,
     except Exception as e:
         if _bulk_fatal(e):
             raise
-        failed.extend({"index": i, **erreur_extra(i), "error": str(e)} for i, _ in prets)
+        failed.extend({"index": i, **erreur_extra(i), "error": refused_identifier.said(e)}
+                      for i, _ in prets)
         return []
     reussis = []
     for k, (i, _) in enumerate(prets):

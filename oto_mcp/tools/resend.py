@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Literal, Optional
 import requests
 from fastmcp import FastMCP
 
-from .. import interrupted_write
+from .. import interrupted_write, refused_identifier
 from .resend_socle import (_bad, _client, bad_op, key_refused, need, page_out,
                            props, run, slim, slim_contact, upstream_message)
 
@@ -115,7 +115,8 @@ def _upsert_many(c, items: Any, segment_ids: Optional[List[str]], dry_run: bool)
                            "error": upstream_message(e)})
             continue
         except ValueError as e:
-            failed.append({"index": i, "email": item["email"], "error": str(e)})
+            failed.append({"index": i, "email": item["email"],
+                           "error": refused_identifier.said(e)})
             continue
         if r["action"] == "would_update":
             buckets["would_update"].append({k: r[k] for k in (

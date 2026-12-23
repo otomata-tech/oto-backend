@@ -22,7 +22,7 @@ from difflib import get_close_matches
 from typing import Iterator, Optional
 
 from fastmcp.exceptions import NotFoundError
-from . import outils_retires
+from . import outils_retires, refused_identifier
 from .bornes_processus import DelaiOutilDepasse
 from .mcp_errors import ErreurAmont, McpError
 from mcp.types import INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST
@@ -646,6 +646,11 @@ def classify(exc, parametres: Optional[list] = None) -> ErrorInfo:
         if isinstance(e, ErreurAmont):
             jcode = getattr(e.error, "code", None)
             msg = (getattr(e.error, "message", None) or "").strip()
+            # A tool that repeats the library's refusal of an identifier repeats the name
+            # the LIBRARY gives the argument: said on the tool's own.
+            refuse = _refused_identifier(exc)
+            if refuse is not None:
+                msg = msg.replace(str(refuse), refused_identifier.sentence(refuse))
             # A named refusal that declares a SERVER-SIDE reference status (a capability's
             # 502 `sandbox_failed`, 504 `recipe_timeout`: `data.status`) is a failure, not
             # a bad call: before this, it read `invalid_input` — "fix your call" on a call
@@ -665,7 +670,8 @@ def classify(exc, parametres: Optional[list] = None) -> ErrorInfo:
     refuse = _refused_identifier(exc)
     if refuse is not None:
         return ErrorInfo(
-            "invalid_input", False, f"{refuse} This request was not sent.",
+            "invalid_input", False,
+            f"{refused_identifier.sentence(refuse)} This request was not sent.",
             "pass the identifier alone, unchanged, as the tool that lists or reads the "
             "object returns it (not the address of its page)")
 

@@ -889,8 +889,14 @@ tests = ["tests/**/test_apollo*.py"]
 
 [[volet]]
 nom = "identifiants de chemin"
-sources = ["oto_mcp/path_ids.py"]
+sources = ["oto_mcp/path_ids.py", "oto_mcp/refused_identifier.py"]
 tests = [
+  "tests/**/test_refused_identifier.py",
+  "tests/**/test_valeurs_vides.py",
+  "tests/**/test_error_taxonomy_identifiant.py",
+  "tests/**/test_oto_call_dispatch.py",
+  "tests/**/test_folk*.py",
+  "tests/**/test_resend*.py",
   "tests/**/test_path_ids.py",
   "tests/**/test_firecrawl*.py",
   "tests/**/test_apollo*.py",

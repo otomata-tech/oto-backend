@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from typing import Optional
 from urllib.parse import urlsplit
 
 import requests
@@ -32,6 +33,25 @@ OPAQUE_OR_UUID = re.compile(rf"{OPAQUE.pattern}|{UUID.pattern}")
 
 #: One word: letters, digits, `_` and `-` (a CRM's record ids and object type names).
 WORD = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+def absent_if_blank(value: Optional[str]) -> Optional[str]:
+    """An optional identifier an agent fills with `""` or spaces instead of leaving it
+    out: absent. The library refuses it. Only where the tool documents what an absent
+    one does, and that reaches nothing wider than what the caller named; elsewhere the
+    refusal stays."""
+    return value if value and value.strip() else None
+
+
+def refuse_blank(name: str, value: Optional[str], *, given: str, left_out: str) -> None:
+    """Refuses `""` or spaces for an optional identifier whose absence reaches WIDER than
+    a value would: nothing says which the caller meant. `given` is what to pass,
+    `left_out` what the call does without the argument."""
+    if value is not None and not value.strip():
+        raise McpError(ErrorData(
+            code=INVALID_PARAMS,
+            message=f"`{name}` is empty. Pass {given}, or leave `{name}` out to "
+                    f"{left_out}. Nothing was done."))
 
 
 def written_in(value: str, places: Mapping[str, re.Pattern]) -> str:

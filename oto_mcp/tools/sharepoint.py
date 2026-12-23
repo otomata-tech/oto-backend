@@ -37,6 +37,7 @@ from urllib.parse import urlsplit
 from fastmcp import FastMCP
 
 from .. import access, file_source
+from ..path_ids import absent_if_blank
 from ._microsoft_graph import bad as _bad, need as _need, raw as _brut
 from ._microsoft_graph import refuse_ignored as _refuse_ignored
 from ._microsoft_graph import client_for, raise_refusal, run
@@ -381,14 +382,16 @@ def register(mcp: FastMCP) -> None:
             mime = mimetypes.guess_type(fichier)[0] or mime_source or (
                 "text/plain; charset=utf-8" if content_text is not None
                 else "application/octet-stream")
-            return vue(_run(lambda: c.upload(drive, fichier, data, parent_id=item_id,
+            dossier = absent_if_blank(item_id)
+            return vue(_run(lambda: c.upload(drive, fichier, data, parent_id=dossier,
                                                parent_path=path, conflict=conflict,
                                                content_type=mime)))
 
         if op == "create_folder":
             _refuse_ignored(op, query=query)
+            dossier = absent_if_blank(item_id)
             return vue(_run(lambda: c.create_folder(drive, _need(name, "name", op),
-                                                      parent_id=item_id, parent_path=path,
+                                                      parent_id=dossier, parent_path=path,
                                                       conflict=conflict)))
 
         raise _bad("op must be 'list', 'get', 'search', 'download', 'upload' or "

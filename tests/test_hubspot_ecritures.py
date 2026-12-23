@@ -71,7 +71,7 @@ def test_fusion_interrompue_pendant_une_lecture_rend_le_recu(hub):
               merge_ids=["2", "3", "4"])
     assert [r["status"] for r in out["results"]] == ["merged", "error", "not_attempted"]
     assert out["stopped"] == "invalid_input"
-    assert out["results"][1]["message"].startswith("object_id must not hold a slash.")
+    assert out["results"][1]["message"].startswith("object_id must not hold a slash")
 
 
 def test_fusion_dont_le_premier_envoi_est_coupe_le_dit_non_confirme(hub):

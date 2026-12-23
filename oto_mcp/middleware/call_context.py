@@ -10,8 +10,8 @@ from mcp.types import ErrorData, INVALID_PARAMS
 from starlette.concurrency import run_in_threadpool
 
 from .. import (access, call_axes, fin_d_appel, guide_run, outils_du_travail,
-               outils_retires, providers, quota_dns, redaction, run_org, session_org,
-               verrou_org)
+               outils_retires, providers, quota_dns, redaction, refused_identifier, run_org,
+               session_org, verrou_org)
 from ..mcp_errors import McpError
 from ..access import credits as budget
 from ..auth.hooks import current_user_sub_from_token
@@ -199,6 +199,9 @@ class CallContextMiddleware(Middleware):
             # garde le rôle de son porteur que pendant l'un des `oto_admin_*` que son
             # agent nomme (`verrou_org.outils_permis`). `oto_call` repose sa cible.
             undo.append((verrou_org.lever_outil, verrou_org.poser_outil(name)))
+            # The arguments, for the refusal of an identifier to name the tool's own
+            # (`refused_identifier`) in the error envelope, which is inside this one.
+            undo.append((refused_identifier.forget, refused_identifier.note(args)))
             # Relevé de résolution : posé EN PREMIER (donc reset EN DERNIER, LIFO) pour
             # que les seams l'aient pendant tout le handler ET que le calllog le relise
             # après. Inerte si rien ne le remplit — un dict vide n'ajoute aucune ligne.

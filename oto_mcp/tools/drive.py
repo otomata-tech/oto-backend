@@ -46,6 +46,7 @@ from typing import Literal, Optional, Union
 
 from fastmcp import FastMCP
 from ..mcp_errors import McpError
+from ..path_ids import absent_if_blank
 from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access, file_content, interrupted_write
@@ -427,14 +428,14 @@ def register(mcp: FastMCP) -> None:
             try:
                 return await asyncio.to_thread(
                     client.upload_bytes, rf.data, name or rf.filename, rf.mime,
-                    parent_folder_id, convert)
+                    absent_if_blank(parent_folder_id), convert)
             except DriveClientError as e:
                 raise _bad(str(e)) from None
 
         if op == "create_folder":
             return await asyncio.to_thread(client.create_folder,
                                            _need(name, "name", op),
-                                           parent_folder_id)
+                                           absent_if_blank(parent_folder_id))
 
         if op == "update":
             fid = _need(file_id, "file_id", op)

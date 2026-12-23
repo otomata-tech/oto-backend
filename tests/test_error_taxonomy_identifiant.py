@@ -20,7 +20,8 @@ def _enveloppe(cause: Exception) -> ToolError:
 def test_le_refus_nomme_l_argument_et_dit_quoi_donner(e):
     info = error_taxonomy.classify(e)
     assert (info.code, info.retryable) == ("invalid_input", False)
-    assert info.message == "object_id must not hold a slash. This request was not sent."
+    assert info.message == f"{refus()} This request was not sent."
+    assert info.message.startswith("object_id must not hold a slash")
     assert "as the tool that lists or reads" in info.hint
     assert error_taxonomy.jsonrpc_code(info) == INVALID_PARAMS
 
@@ -29,7 +30,7 @@ def test_le_refus_nomme_l_argument_et_dit_quoi_donner(e):
 def test_il_est_attendu_et_le_journal_le_range_en_entree_invalide(e):
     assert error_taxonomy._is_expected_error(e)
     assert calllog.error_kind(e) == "invalid_input"
-    assert "object_id must not hold a slash." in calllog.erreur_journalisable("x", e)
+    assert str(refus()) in calllog.erreur_journalisable("x", e)
 
 
 @pytest.mark.parametrize("autre", [

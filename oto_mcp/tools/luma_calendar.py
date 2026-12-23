@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from fastmcp import FastMCP
 
+from ..path_ids import refuse_blank
 from .luma_socle import (CALENDAR_ROW_OMITTED, COUPON_ROW_OMITTED,
                          IMAGE_ROW_OMITTED, CONTACT_ROW_OMITTED, TIER_ROW_OMITTED, WEBHOOK_SECRET,
                          WEBHOOK_SECRET_HOW, _client, _slim, bad_op,
@@ -112,12 +113,18 @@ def register(mcp: FastMCP) -> None:
         if op == "create_coupon":
             need(code, "code", op)
             need(discount, "discount", op)
+            refuse_blank("event_id", event_id, given="the event's id (`evt-…`)",
+                         left_out="create a coupon for the WHOLE calendar")
+            refuse_blank("ticket_type_id", ticket_type_id, given="the ticket type's id",
+                         left_out="let the coupon apply to EVERY ticket type of the event")
             return run(lambda: c.create_coupon(
                 code, discount, event_id=event_id, ticket_type_id=ticket_type_id,
                 remaining_count=remaining_count, valid_start_at=valid_start_at,
                 valid_end_at=valid_end_at))
         if op == "update_coupon":
             need(code, "code", op)
+            refuse_blank("event_id", event_id, given="the event's id (`evt-…`)",
+                         left_out="change the coupon of the WHOLE calendar")
             return run(lambda: c.update_coupon(
                 code, event_id=event_id, remaining_count=remaining_count,
                 valid_start_at=valid_start_at, valid_end_at=valid_end_at))

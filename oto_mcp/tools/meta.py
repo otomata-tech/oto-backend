@@ -24,8 +24,8 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import (access, call_axes, calllog, deprecations, error_taxonomy,
                 fin_d_appel, geste, guide_run, limite_refus_top, outils_du_travail,
-                outils_retires, output_projection, quota_dns, redaction, run_org,
-                session_humaine, session_org, tool_alias, verrou_org)
+                outils_retires, output_projection, quota_dns, redaction, refused_identifier,
+                run_org, session_humaine, session_org, tool_alias, verrou_org)
 from ..access import credits as budget
 from ..auth.hooks import current_user_sub_from_token
 from ..connectors import access_level_gate, activation_gate
@@ -311,6 +311,9 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
         for axis in await run_in_threadpool(call_axes.axes_for_call, name):
             if axis.param in args:
                 undo.extend(await axis.pin_for(args.pop(axis.param), name))
+        # What an identifier the library refuses is called in THIS tool's arguments, the
+        # axes taken off (`refused_identifier`), over those of the tool that dispatches.
+        undo.append((refused_identifier.forget, refused_identifier.note(args)))
         # The RUN's org (#639), after the axes — same rule as the middleware:
         # without `_org=`, the target resolves in the run's org, membership guarded.
         undo.extend(await run_org.pin_for_call())

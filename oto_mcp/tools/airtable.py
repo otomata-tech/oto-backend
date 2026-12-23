@@ -62,6 +62,8 @@ from fastmcp import FastMCP
 from ..mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
+from oto.tools.common.path_segment import PathSegmentRefused
+
 from .. import access, interrupted_write
 from ..connectors import verify as connector_verify
 
@@ -225,6 +227,9 @@ def register(mcp: FastMCP) -> None:
         """Translate an Airtable refusal (or a client guard) into an actionable error."""
         try:
             return fn()
+        except PathSegmentRefused as e:
+            raise _bad(f"{e} Ids: airtable_base(op='list') for a base, "
+                       "airtable_table(op='schema') for its tables and fields.")
         except ValueError as e:
             raise _bad(str(e))
         except UpstreamHTTPError as e:

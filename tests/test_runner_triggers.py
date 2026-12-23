@@ -382,7 +382,7 @@ def test_ranger_en_lot_chaque_agent_comme_seul(monkeypatch):
     # `create` et `list` passent AVANT la branche du lot : sans refus en amont, ils
     # ignoraient `trigger_ids` sans rien dire.
     ({"op": "create", "trigger_ids": [3], "folder": "A"}, "bulk_unsupported"),
-    ({"op": "list", "trigger_ids": [3], "folder": "A"}, "bulk_unsupported"),
+    ({"op": "delete", "trigger_ids": [3], "folder": "A"}, "bulk_unsupported"),
     ({"trigger_id": 3, "trigger_ids": [4], "folder": "A"}, "ambiguous_target"),
     ({"trigger_ids": [3]}, "bulk_folder_only"),
     ({"trigger_ids": [3], "folder": "A", "label": "x"}, "bulk_folder_only"),
@@ -1245,3 +1245,91 @@ def test_sans_handoff_un_run_en_file_refuse_toujours(agent_lancable, monkeypatch
         file.lance(77, 5, handoff=None)
     assert (e.value.status, e.value.code) == (409, "run_already_queued")
     assert file.de(5) == [78], "rien n'est enfilé"
+
+
+# ── la liste se LIT par pages (feedback 2568) ─────────────────────────────────
+# Un run hébergé lit ~120 000 caractères d'un tool result : la liste de l'org 196
+# (~420 000) arrivait coupée, le superviseur ne voyait que les agents jusqu'à l'id 142.
+
+def _liste_d_org(monkeypatch, n=7):
+    agents = [{"id": i, "org_id": 2, "sub": "alexis", "label": f"agent {i}",
+               "procedure": "p", "enabled": i % 2 == 0, "cron": "0 8 * * *",
+               "tz": "Europe/Paris", "model": "claude-sonnet-5", "kind": "schedule",
+               "input": "x" * 3000, "tools": ["oto_doc"] * 20,
+               "recipe": ({"slug": "r", "version": 2, "params": {"gros": "y" * 500}}
+                          if i == 4 else None)}
+              for i in range(n, 0, -1)]   # dans le désordre : la page trie par id
+    lus = []
+    monkeypatch.setattr(RT.db, "list_triggers", lambda org: [dict(t) for t in agents])
+    # Le titre de la recette se lit ailleurs (`_declencheur_recette`) : hors sujet ici.
+    monkeypatch.setattr(RT._declencheur_recette, "lecture", lambda org, ts: ts)
+    monkeypatch.setattr(RT.db, "runner_arme",
+                        lambda org: {"armed": True, "workers": 1, "last_seen": None})
+    monkeypatch.setattr(RT.db, "comptages_perimes",
+                        lambda org, ids: lus.append(list(ids)) or
+                        {int(i): {"expired_count": 0} for i in ids})
+    monkeypatch.setattr(RT.db, "derniers_travaux", lambda org, ids: {
+        int(i): {"last_run": {"status": "done", "due_at": "d", "finished_at": "f"},
+                 "last_done_at": "f"} for i in ids})
+    return lus
+
+
+def test_liste_sans_pagination_inchangee(monkeypatch):
+    _liste_d_org(monkeypatch)
+    out = _appel(_ctx(), op="list")
+    assert len(out["triggers"]) == 7
+    assert "total" not in out and "next_offset" not in out and "projection" not in out
+    assert "input" in out["triggers"][0]
+
+
+def test_liste_par_pages_dans_l_ordre_des_ids(monkeypatch):
+    lus = _liste_d_org(monkeypatch)
+    p1 = _appel(_ctx(), op="list", limit=3)
+    assert [t["id"] for t in p1["triggers"]] == [1, 2, 3]
+    assert (p1["total"], p1["next_offset"]) == (7, 3)
+    # Les lectures par agent ne paient que la page.
+    assert lus[-1] == [1, 2, 3]
+    p3 = _appel(_ctx(), op="list", limit=3, offset=6)
+    assert [t["id"] for t in p3["triggers"]] == [7]
+    assert p3["total"] == 7 and "next_offset" not in p3
+
+
+def test_liste_filtree_par_enabled_et_trigger_ids(monkeypatch):
+    _liste_d_org(monkeypatch)
+    out = _appel(_ctx(), op="list", enabled=True, limit=2)
+    assert [t["id"] for t in out["triggers"]] == [2, 4]
+    assert (out["total"], out["next_offset"]) == (3, 2)
+    out = _appel(_ctx(), op="list", enabled=False)
+    assert sorted(t["id"] for t in out["triggers"]) == [1, 3, 5, 7]
+    out = _appel(_ctx(), op="list", trigger_ids=[5, 2, 99])
+    assert sorted(t["id"] for t in out["triggers"]) == [2, 5]
+
+
+def test_liste_compacte_une_carte_par_agent(monkeypatch):
+    _liste_d_org(monkeypatch)
+    plein = _appel(_ctx(), op="list")
+    out = _appel(_ctx(), op="list", view="compact", enabled=True, limit=100)
+    cartes = {t["id"]: t for t in out["triggers"]}
+    assert set(cartes) == {2, 4, 6}
+    for t in cartes.values():
+        assert set(t) <= set(RT.CARTE_AGENT)
+        assert "input" not in t and "tools" not in t and "tool_warnings" not in t
+        assert t["last_run"]["status"] == "done" and t["my_access"] == "owner"
+    # La recette garde son slug et sa version, jamais ses paramètres.
+    assert cartes[4]["recipe"] == {"slug": "r", "version": 2}
+    assert "input" in out["projection"]["omitted"] and "op=get" in out["projection"]["hint"]
+    # Mesuré : une carte pèse une fraction de l'agent complet.
+    assert len(str(out["triggers"])) * 10 < len(str(plein["triggers"]))
+
+
+@pytest.mark.parametrize("kw, code", [
+    ({"op": "list", "limit": 0}, "invalid_paging"),
+    ({"op": "list", "limit": RT.LISTE_PAGE_MAX + 1}, "invalid_paging"),
+    ({"op": "get", "trigger_id": 3, "view": "compact"}, "list_only"),
+    ({"op": "deliveries", "trigger_id": 3, "offset": 5}, "list_only"),
+])
+def test_liste_pagination_refusee_nommement(monkeypatch, kw, code):
+    _liste_d_org(monkeypatch)
+    with pytest.raises(AuthzDenied) as e:
+        _appel(_ctx(), **kw)
+    assert (e.value.status, e.value.code) == (400, code)

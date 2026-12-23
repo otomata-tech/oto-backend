@@ -1193,14 +1193,20 @@ _REGLAGES: tuple[Variable, ...] = (
              "Ouvre le travail `unipile-orphelins` (#2211) : suppression chez unipile "
              "des comptes de la clé plateforme qu'aucune ligne `unipile_accounts` ne "
              "rattache, créés depuis plus d'1 h (plus la marge d'horloge) et après "
-             "`OTO_UNIPILE_ORPHELINS_DEPUIS`. Absente : le travail journalise ce qu'il "
-             "supprimerait, ne supprime rien.", ("oto_mcp/maintenance.py:743",)),
+             "`OTO_UNIPILE_ORPHELINS_DEPUIS`. Sans effet sans `OTO_UNIPILE_CLE_EXCLUSIVE`. "
+             "Absente : le travail journalise ce qu'il supprimerait, ne supprime rien.",
+             ("oto_mcp/maintenance.py:795",)),
+    Variable("OTO_UNIPILE_CLE_EXCLUSIVE", Classe.REGLAGE, "",
+             "Déclare que la clé plateforme unipile ne sert que cette instance. À ne "
+             "jamais poser si un autre produit y branche des comptes : le travail "
+             "`unipile-orphelins` les prendrait pour des orphelins et les supprimerait. "
+             "Absente : ce travail reste à blanc.", ("oto_mcp/maintenance.py:800",)),
     Variable("OTO_UNIPILE_ORPHELINS_DEPUIS", Classe.REGLAGE, None,
              "Borne de mise en service du travail `unipile-orphelins`, en ISO 8601 "
              "(`AAAA-MM-JJ` ou `AAAA-MM-JJThh:mm:ss`, UTC si sans fuseau) : un compte "
              "créé chez unipile avant elle n'est jamais touché. Sans défaut : absente "
              "ou illisible, le travail lève dès qu'une clé plateforme unipile existe, "
-             "à blanc compris.", ("oto_mcp/maintenance.py:751",)),
+             "à blanc compris.", ("oto_mcp/maintenance.py:808",)),
     # -- secrets / URLs optionnels (absence = dégradation propre) -------------
     Variable("OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS", Classe.REGLAGE, None,
              "Ancienne valeur de `OTO_MCP_OAUTH_STATE_SECRET`, posée le temps d'une rotation "

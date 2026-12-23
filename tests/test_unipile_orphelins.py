@@ -47,8 +47,9 @@ def _ligne(aid: str, *, disconnected_at=None) -> dict:
 
 @pytest.fixture()
 def banc(monkeypatch):
-    """Drapeau ouvert, borne posée ; chaque test dit ce que l'instance liste et rattache."""
+    """Drapeau ouvert, clé exclusive, borne posée ; chaque test dit ce que l'instance liste et rattache."""
     monkeypatch.setenv("OTO_UNIPILE_ORPHELINS", "1")
+    monkeypatch.setenv("OTO_UNIPILE_CLE_EXCLUSIVE", "1")
     monkeypatch.setenv("OTO_UNIPILE_ORPHELINS_DEPUIS", BORNE)
 
     def poser(comptes: list[dict], lignes: list[dict] | None = None) -> FauxUnipile:
@@ -126,6 +127,21 @@ def test_drapeau_ferme_le_travail_ne_supprime_rien(banc, monkeypatch):
     assert instance.supprimes == []
     assert out["actif"] is False and out["a_blanc"] is True
     assert "OTO_UNIPILE_ORPHELINS" in out["note"]
+
+
+@pytest.mark.parametrize("valeur", [None, "", "0"])
+def test_une_cle_partagee_ne_supprime_rien(banc, monkeypatch, valeur):
+    """Le compte d'un autre produit sur la même clé n'a aucune ligne ici : drapeau ouvert
+    ou non, il n'est jamais supprimé tant que la clé n'est pas déclarée exclusive."""
+    instance = banc([_compte("acc_autre_produit", timedelta(hours=3))])
+    if valeur is None:
+        monkeypatch.delenv("OTO_UNIPILE_CLE_EXCLUSIVE")
+    else:
+        monkeypatch.setenv("OTO_UNIPILE_CLE_EXCLUSIVE", valeur)
+    out = M.unipile_orphelins()
+    assert instance.supprimes == []
+    assert (out["actif"], out["cle_exclusive"], out["a_blanc"]) == (True, False, True)
+    assert "OTO_UNIPILE_CLE_EXCLUSIVE" in out["note"]
 
 
 @pytest.mark.parametrize("valeur", [None, "", "  ", "pas-une-date"])

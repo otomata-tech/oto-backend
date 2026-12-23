@@ -728,6 +728,12 @@ exige une ligne du réclamant, ou une création postérieure à une demande enco
   `unipile_seats.liberer`, le geste de `release`. Chaque suppression est journalisée.
 - ⚠️ **Fermé par défaut** : sans `OTO_UNIPILE_ORPHELINS=1`, le passage journalise ce qu'il
   supprimerait et ne supprime rien.
+- ⚠️ **Clé partagée : rien n'est supprimé.** Une clé plateforme qui sert aussi un autre
+  produit liste SES comptes, et aucune ligne ne les nomme ici : ils ont l'air orphelins
+  alors qu'ils sont en service là-bas. La suppression exige donc aussi
+  `OTO_UNIPILE_CLE_EXCLUSIVE=1`, qui déclare que la clé ne sert que cette instance ; à ne
+  poser qu'une fois les clés séparées. Même raison à la console : `release` refuse un
+  `orphan` (409 `seat_unclaimed`) sans `confirm_unclaimed=true`.
 - ⚠️ **Borne de mise en service** : `OTO_UNIPILE_ORPHELINS_DEPUIS` (ISO 8601, UTC si sans
   fuseau). Un compte créé avant elle n'est jamais touché : les sièges plus anciens restent
   à la console. Sans défaut : absente ou illisible, le travail lève dès qu'une clé

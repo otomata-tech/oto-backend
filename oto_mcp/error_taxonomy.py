@@ -302,6 +302,21 @@ def _is_upstream_managed_error(exc) -> bool:
     return False
 
 
+#: oto-core's refusal of a value that is not one path segment, by module and class: the
+#: locked version may not define it yet.
+_PATH_REFUSAL = ("oto.tools.common.path_segment", "PathSegmentRefused")
+
+
+def _refused_identifier(exc) -> Optional[BaseException]:
+    """The library's refusal of an identifier before sending, wherever it is in the chain,
+    else None. Its message names the argument, never the value received. Any other
+    `ValueError` stays what it was: possibly a bug of ours."""
+    for e in _chain(exc):
+        if (type(e).__module__, type(e).__name__) == _PATH_REFUSAL:
+            return e
+    return None
+
+
 # CLIENT disconnect while we were replying. The MCP client closes the POST
 # (tab closed, conversation abandoned, timeout on the claude.ai side) and the server writes
 # into an already-dead stream. Nothing went wrong ON OUR SIDE: there is no one left at the
@@ -420,14 +435,15 @@ def _refus_nomme_d_un_403(exc):
 
 def _is_expected_error(exc) -> bool:
     """Handled error, NOT to be reported to Sentry: upstream 4xx OR user input/config
-    refusal OR rejected args OR OAuth exchange refusal OR unmounted tool (toolbox
-    condition, not a bug).
+    refusal OR rejected args OR identifier refused before sending OR OAuth exchange
+    refusal OR unmounted tool (toolbox condition, not a bug).
     Real code exceptions (5xx, KeyError, InvalidTag…) stay reported."""
     return (_is_managed_connector_error(exc)
             or _is_user_input_error(exc)
             or _is_arg_validation_error(exc)
             or _is_upstream_managed_error(exc)
             or _is_oauth_exchange_refused(exc)
+            or _refused_identifier(exc) is not None
             or _refus_nomme_hors_http(exc) is not None
             or _unknown_tool_name(exc) is not None)
 
@@ -646,6 +662,15 @@ def classify(exc, parametres: Optional[list] = None) -> ErrorInfo:
             # McpError raised with another code (rare): we keep the curated text,
             # treated as internal non-retryable.
             return ErrorInfo("internal", False, msg or "Internal server error.")
+
+    # (1b) An identifier the library refused before sending: its message is ours and names
+    # the argument. The value received is in neither, so the call log keeps none.
+    refuse = _refused_identifier(exc)
+    if refuse is not None:
+        return ErrorInfo(
+            "invalid_input", False, f"{refuse} This request was not sent.",
+            "pass the identifier alone, unchanged, as the tool that lists or reads the "
+            "object returns it (not the address of its page)")
 
     # (2) Rejected arguments (the LLM passed bad parameters) — NAMING the key. An op
     # that moved to `<ns>_act` names its new call (`outils_retires.OPS_DEPLACEES`).

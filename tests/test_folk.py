@@ -871,3 +871,54 @@ def test_update_member_dry_run_shows_diff(client_cls):
     inst.update_group_member.assert_not_called()
     assert r == {"dry_run": True, "user_id": "usr_1",
                  "changes": {"role": {"from": "reader", "to": "admin"}}}
+
+
+# --- a batch cut short after a write ---------------------------------------------------
+
+def _echoue_a(n, erreur):
+    """`create_note` : the item of content `n` waits for the first, then raises."""
+    import threading
+    premiere = threading.Event()
+
+    def creer(entity_id, content, **k):
+        if content == n:
+            premiere.wait(5)
+            raise erreur
+        premiere.set()
+        return {"id": f"nte_{content}"}
+    return creer
+
+
+@pytest.mark.parametrize("statut", [401, None])
+def test_bulk_cut_short_after_a_write_returns_the_receipt(client_cls, statut):
+    import requests
+    from oto.tools.common.errors import UpstreamHTTPError
+    erreur = (UpstreamHTTPError(statut, {"message": "bad key"}, service="folk")
+              if statut else requests.ConnectionError("c"))
+    _instance(client_cls).create_note.side_effect = _echoue_a("1", erreur)
+    r = _register_and_call("folk_record", op="create", entity="note", items=[
+        {"entity_id": "per_1", "content": str(i)} for i in range(30)])
+    assert "1" in [str(f["index"]) for f in r["failed"]] and r["stopped"]
+    assert r["succeeded"] == len(r["created"]) >= 1
+    assert r["unconfirmed"] == ([] if statut else [1])
+    vus = [c["index"] for c in r["created"] + r["failed"]] + r["not_attempted"]
+    assert sorted(vus) == list(range(30)), "chaque élément est dit une fois"
+
+
+def test_bulk_delete_cut_short_counts_only_what_was_done(client_cls):
+    import requests
+    inst = _instance(client_cls)
+    inst.delete_person.side_effect = [None, requests.ConnectionError("c")] + [None] * 48
+    r = _register_and_call("folk_record", op="delete", entity="person",
+                           ids=[f"per_{i}" for i in range(50)])
+    assert r["succeeded"] + len(r["failed"]) + len(r["not_attempted"]) == 50
+    assert r["succeeded"] < 50 and r["stopped"] == "upstream_unreachable"
+
+
+def test_bulk_dry_run_cut_short_raises(client_cls):
+    import requests
+    inst = _instance(client_cls)
+    inst.get_person.side_effect = [{"id": "per_0"}, requests.ConnectionError("c")]
+    with pytest.raises(requests.ConnectionError):
+        _register_and_call("folk_record", op="delete", entity="person",
+                           ids=["per_0", "per_1"], dry_run=True)

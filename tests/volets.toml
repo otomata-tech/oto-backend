@@ -898,6 +898,7 @@ tests = [
   "tests/**/test_dropcontact*.py",
   "tests/**/test_fullenrich*.py",
   "tests/**/test_hubspot*.py",
+  "tests/**/test_lemlist_push_rows.py",
 ]
 
 [[volet]]
@@ -906,6 +907,13 @@ sources = ["oto_mcp/interrupted_write.py"]
 tests = [
   "tests/**/test_interrupted_write.py",
   "tests/**/test_hubspot*.py",
+  "tests/**/test_lemlist_push_rows.py",
+  "tests/**/test_folk*.py",
+  "tests/**/test_airtable*.py",
+  "tests/**/test_resend*.py",
+  "tests/**/test_affinity*.py",
+  "tests/**/test_drive_op_dispatch.py",
+  "tests/**/test_wordpress*.py",
 ]
 
 [[volet]]

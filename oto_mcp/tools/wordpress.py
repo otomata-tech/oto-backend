@@ -37,7 +37,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from oto.tools.common.errors import UpstreamHTTPError
 
-from .. import access, egress, egress_transport
+from .. import access, egress, egress_transport, interrupted_write
 from ..connectors import verify as connector_verify
 from ..mcp_errors import ErreurAmont, McpError
 from . import wordpress_blocks
@@ -328,13 +328,14 @@ def _seo_meta(plan: dict, seo: dict) -> dict:
 
 # --- terms by name -------------------------------------------------------------
 
-def _resolve_terms(c, route: str, values: list, *,
-                   create: bool) -> tuple[list, list, list]:
-    """Names or ids → `(ids, to create, created)`. An integer is an id, a string is
+def _resolve_terms(c, route: str, values: list, *, create: bool,
+                   made: list) -> tuple[list, list]:
+    """Names or ids → `(ids, to create)`; a term created is added to `made` at once, so
+    that a failure on a later one does not lose it. An integer is an id, a string is
     ALWAYS a name ("2026" is a tag, not term no. 2026). A missing name
     is created (`create=True`); in dry_run it is only announced. `term_exists`
     (race, case) returns the existing id."""
-    ids, to_create, created = [], [], []
+    ids, to_create = [], []
     for v in values or []:
         if isinstance(v, int) and not isinstance(v, bool):
             ids.append(v)
@@ -354,14 +355,14 @@ def _resolve_terms(c, route: str, values: list, *,
         try:
             new_id = c.create(route, {"name": name})["id"]
             ids.append(new_id)
-            created.append({"name": name, "id": new_id})
+            made.append({"name": name, "id": new_id})
         except UpstreamHTTPError as e:
             existing = (e.body.get("data") or {}).get("term_id") if isinstance(e.body, dict) else None
             if _wp_code(e) == "term_exists" and existing:
                 ids.append(int(existing))
             else:
                 raise _translate(e) from e
-    return ids, to_create, created
+    return ids, to_create
 
 
 def _upload(c, source: Union[str, dict], *, filename: Optional[str] = None,
@@ -759,49 +760,53 @@ def register(mcp: FastMCP) -> None:
                     raise _bad(f"type \"{type}\" has no {label} on this site "
                                f"(taxonomies: {accepted}) — use `wordpress_terms` and "
                                "`wordpress_content data=` for a taxonomy specific to the type.")
-        cat_ids, cat_new, cat_made = _resolve_terms(
-            c, _tax_route(c, "category"), categories or [], create=not dry_run)
-        tag_ids, tag_new, tag_made = _resolve_terms(
-            c, _tax_route(c, "post_tag"), tags or [], create=not dry_run)
-        if categories:
-            body["categories"] = cat_ids
-        if tags:
-            body["tags"] = tag_ids
-
-        seo_in = {"title": seo_title, "description": seo_description,
-                  "focus_keyword": focus_keyword}
-        seo_wanted = any(v is not None for v in seo_in.values())
-        plan = _seo_plan(c, route, (_run(c.index).get("namespaces") or [])) if seo_wanted else None
-        if plan:
-            meta = _seo_meta(plan, seo_in)
-            if meta:
-                body["meta"] = meta
-
-        if dry_run:
-            return {"dry_run": True, "would": "update" if id else "create", "id": id,
-                    "route": route, "body": body,
-                    "terms_to_create": {"categories": cat_new, "tags": tag_new},
-                    "featured_image": featured_image, "seo": plan}
-
+        made: list = []
         media = None
         try:
+            cat_ids, cat_new = _resolve_terms(
+                c, _tax_route(c, "category"), categories or [], create=not dry_run, made=made)
+            tag_ids, tag_new = _resolve_terms(
+                c, _tax_route(c, "post_tag"), tags or [], create=not dry_run, made=made)
+            if categories:
+                body["categories"] = cat_ids
+            if tags:
+                body["tags"] = tag_ids
+
+            seo_in = {"title": seo_title, "description": seo_description,
+                      "focus_keyword": focus_keyword}
+            seo_wanted = any(v is not None for v in seo_in.values())
+            plan = (_seo_plan(c, route, (_run(c.index).get("namespaces") or []))
+                    if seo_wanted else None)
+            if plan:
+                meta = _seo_meta(plan, seo_in)
+                if meta:
+                    body["meta"] = meta
+
+            if dry_run:
+                return {"dry_run": True, "would": "update" if id else "create", "id": id,
+                        "route": route, "body": body,
+                        "terms_to_create": {"categories": cat_new, "tags": tag_new},
+                        "featured_image": featured_image, "seo": plan}
+
             if featured_image:
                 media = _upload(c, featured_image, alt_text=featured_image_alt)
                 body["featured_media"] = media.get("id")
             post = _run(lambda: c.update(route, id, body) if id else c.create(route, body))
-        except ErreurAmont as e:
+        except Exception as e:  # noqa: BLE001 — raised again, naming what is left
             # Terms and image are created BEFORE the post: a failure here leaves them
             # in place. We name them — never orphaned objects nobody knows about.
             left = []
-            if cat_made or tag_made:
+            if made:
                 left.append("terms created: " + ", ".join(
-                    f"{t['name']} (id {t['id']})" for t in cat_made + tag_made))
+                    f"{t['name']} (id {t['id']})" for t in made))
             if media:
                 left.append(f"image uploaded: media id {media.get('id')} "
                             f"({media.get('source_url')}, already public)")
             if not left:
                 raise
-            raise _bad(f"{e.error.message} — the post was not written. Left on the "
+            said = (e.error.message if isinstance(e, ErreurAmont)
+                    else interrupted_write.read(e).message)
+            raise _bad(f"{said} — the post was not written. Left on the "
                        f"site: {' ; '.join(left)}. A new attempt finds the terms "
                        "by name; the media can be attached (`wordpress_content op=update "
                        "data={featured_media: id}`) or deleted (`wordpress_media "

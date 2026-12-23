@@ -57,11 +57,12 @@ from __future__ import annotations
 import time
 from typing import Any, Literal, Optional, get_args
 
+import requests
 from fastmcp import FastMCP
 from ..mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import access
+from .. import access, interrupted_write
 from ..connectors import verify as connector_verify
 
 # The ops of each object, reads → writes. Single source: the MCP SCHEMA
@@ -238,8 +239,9 @@ def register(mcp: FastMCP) -> None:
         worked" or raise, without ever being able to say "30 written out of 50".
 
         `call(chunk)` makes ONE request. Three failure regimes, deliberately distinct:
-        - **401/403** → the key is wrong for everything that follows: raise right away
-          rather than repeat the same refusal N times.
+        - **401/403**, or no answer (connection lost) → everything that follows would
+          fail the same way: stop. Nothing written yet: raise. Otherwise the receipt
+          says `stopped`, which items failed and which were not attempted.
         - **429** → we STOP (Airtable wants 30 s, the invoke budget is 45 s) and
           return the partial receipt: the caller knows exactly where to resume.
         - **other 4xx** → the failure is specific to this batch: record it and carry on.
@@ -252,6 +254,7 @@ def register(mcp: FastMCP) -> None:
         extra: dict[str, list] = {k: [] for k in also}
         failed: list[dict] = []
         aborted: Optional[str] = None
+        cut: dict = {}
         chunks = _chunks(items, _BATCH_SIZE)
         for n, chunk in enumerate(chunks):
             if n:
@@ -259,9 +262,20 @@ def register(mcp: FastMCP) -> None:
             first = n * _BATCH_SIZE
             try:
                 result = call(chunk) or {}
-            except UpstreamHTTPError as e:
-                if e.status_code in (401, 403):
-                    raise _bad(_upstream_message(e))
+            except (UpstreamHTTPError, requests.RequestException) as e:
+                refused = isinstance(e, UpstreamHTTPError)
+                if not refused or e.status_code in (401, 403):
+                    said = _upstream_message(e) if refused else None
+                    if not done:
+                        if refused:
+                            raise _bad(said)
+                        raise
+                    read = interrupted_write.read(e, said=said)
+                    failed.append(read.failure(items=[first, first + len(chunk) - 1]))
+                    cut = read.receipt()
+                    if first + len(chunk) < len(items):
+                        cut["not_attempted"] = [first + len(chunk), len(items) - 1]
+                    break
                 if e.status_code == 429:
                     aborted = "rate_limit"
                     failed.append({"items": [first, first + len(chunk) - 1],
@@ -285,6 +299,7 @@ def register(mcp: FastMCP) -> None:
             key: done,
         }
         receipt.update({k: v for k, v in extra.items() if v})
+        receipt.update(cut)
         if aborted:
             receipt["aborted"] = aborted
             receipt["resume_hint"] = (
@@ -372,8 +387,9 @@ def register(mcp: FastMCP) -> None:
           Irreversible.
 
         Writes go 10 rows per request with a courtesy delay, capped at 200 rows per
-        call. If Airtable rate-limits mid-batch the call stops and returns a receipt
-        naming what was written — it never silently half-succeeds.
+        call. If Airtable rate-limits, refuses the key or no longer answers mid-batch,
+        the call stops and returns a receipt naming what was written, what failed and
+        what was not attempted — it never silently half-succeeds.
 
         Args:
             base_id: the base, `appXXXXXXXX`.

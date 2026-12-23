@@ -10,7 +10,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
-from ...connectors import api_apps
+from ...connectors import adresse_de_carte, api_apps
 from ... import providers, credentials_store, group_store
 from .._authz import GROUP_ADMIN_OF
 from .._refus_de_pose import REFUS_DE_VERIFICATION, refus_de_pose
@@ -74,6 +74,8 @@ class GroupSecretSet(BaseModel):
     ok: bool
     group_id: int
     provider: str
+    # Une partie de la saisie enregistrée ne servira pas (jamais un refus). Absent = rien.
+    notice: Optional[str] = None
 
 
 class GroupSecretDeleted(BaseModel):
@@ -128,7 +130,9 @@ def _set_secret(ctx: ResolvedCtx, inp: SetGroupSecretInput) -> dict:
         raise AuthzDenied(400, "single_account_connector", str(e))
     group_store.set_group_secret(inp.group_id, inp.provider, secret, set_by=ctx.sub,
                                  meta={**(meta or {}), **meta_champs, **lien_app} or None, account=account)
-    return {"ok": True, "group_id": inp.group_id, "provider": inp.provider}
+    return {"ok": True, "group_id": inp.group_id, "provider": inp.provider,
+            **adresse_de_carte.avis_de_pose(
+                inp.provider, credentials_store.unpack_secret(inp.provider, secret))}
 
 
 def _delete_secret(ctx: ResolvedCtx, inp: DeleteGroupSecretInput) -> dict:

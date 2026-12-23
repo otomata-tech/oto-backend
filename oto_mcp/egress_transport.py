@@ -55,12 +55,14 @@ from __future__ import annotations
 import os
 import socket
 import sys
+import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
+from requests.auth import HTTPBasicAuth
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 from urllib3.exceptions import (ConnectTimeoutError, NameResolutionError,
@@ -232,6 +234,61 @@ def session(*, connector: str, field: str = "url",
     """Une session `requests` neuve, gardée (`harden`), au nom de `titulaire`."""
     return harden(requests.Session(), connector=connector, field=field,
                   titulaire=titulaire)
+
+
+#: Ce qu'une lecture rend à la place des identifiants d'une adresse
+#: (`connectors/adresse_de_carte`) : jamais une valeur à envoyer.
+MASQUE = "***"
+
+
+class IdentifiantsDeCarte(HTTPBasicAuth):
+    """Les identifiants de l'adresse d'une carte, envoyés à l'origine de cette carte
+    (schéma, hôte, port) et à aucune autre."""
+
+    def __init__(self, compte: str, mot_de_passe: str, origine: tuple):
+        super().__init__(compte, mot_de_passe)
+        self._origine = origine
+
+    def __call__(self, r):
+        return super().__call__(r) if origine(r.url) == self._origine else r
+
+
+def origine(url: str) -> tuple:
+    """`(schéma, hôte, port)` d'une adresse, lus comme la connexion. Lève
+    `egress.EgressRefused` sur une adresse que la garde refuserait de lire."""
+    return (urlsplit(url).scheme, *egress.destination(url, connector="carte", field="url"))
+
+
+def sans_identifiants(url: str, *, connector: str,
+                      field: str) -> tuple[str, IdentifiantsDeCarte | None]:
+    """`(adresse, authentification)` de l'adresse d'une CARTE, à appeler AVANT la garde
+    et tout envoi : l'adresse sans ses identifiants, qui ne paraissent donc dans aucune
+    erreur, aucun journal ni aucun saut, et l'`auth` à poser sur la session qui sert cette
+    carte (None sans identifiants). Lus comme `requests` les lit (`get_auth_from_url`).
+
+    Un seul `@` devant l'hôte et pas de masque, sinon refus. Une adresse illisible est
+    rendue telle quelle : la garde la refuse."""
+    url = (url or "").strip()
+    try:
+        morceaux = urlsplit(url)
+    except ValueError:
+        return url, None
+    devant, arobase, hote = morceaux.netloc.partition("@")
+    illisible = "\\" in url or any(unicodedata.category(c) == "Cc" for c in url)
+    if not arobase or illisible:
+        return url, None
+    if not devant or "@" in hote:
+        raise egress.EgressRefused(
+            f"connecteur `{connector}` : `{field}` porte devant l'hôte des identifiants "
+            "illisibles : attendu `compte:mot de passe@hôte`, un `@` du mot de passe "
+            "écrit `%40`.")
+    nue = morceaux._replace(netloc=hote).geturl()
+    if MASQUE in unquote(devant).split(":"):
+        raise egress.EgressRefused(
+            f"connecteur `{connector}` : `{field}` porte `{MASQUE}` à la place de ses "
+            "identifiants : les saisir à nouveau sur la carte.")
+    paire = requests.utils.get_auth_from_url(url)
+    return nue, IdentifiantsDeCarte(*paire, origine(nue)) if any(paire) else None
 
 
 def pinned(client, *, connector: str, field: str = "base_url", titulaire: tuple):

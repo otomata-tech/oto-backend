@@ -254,12 +254,16 @@ def client_for(fields: dict, headers: dict | None = None, *,
     if not base_url or not mode:
         raise ValueError("`api` connector not configured: `base_url` and `auth_mode` "
                          "are required on the Custom API card")
-    egress.check_url(base_url, connector="api", field="base_url",
-                     titulaire=titulaire)
-    token_url = (fields.get("token_url") or "").strip()
+    # Identifiers leave the address before anything reads its host; the session sends
+    # them, to that origin only.
+    base_url, auth = api_session.without_identifiers(fields, "base_url")
+    egress.check_url(base_url, connector="api", field="base_url", titulaire=titulaire)
+    token_url, token_auth = api_session.without_identifiers(fields, "token_url")
+    sent = fields        # what the client reads; `fields` stays the card's own
     if mode.lower() in ("oauth2", "oauth2_user") and token_url:
         egress.check_url(token_url, connector="api", field="token_url",
                          titulaire=titulaire)
+        sent = {**fields, "token_url": token_url}
     if mode.lower() == "oauth2_user":
         # Per-member sign-in (`auth/api_oauth.py`): the HOST turns the person's refresh
         # token into an access token, and oto-core calls as a plain `bearer`.
@@ -283,9 +287,10 @@ def client_for(fields: dict, headers: dict | None = None, *,
         session = {"guard": api_session.guard(base_url, titulaire=titulaire),
                    "jar": api_session.read_jar(row, fields),
                    "on_jar": api_session.jar_writer(row, fields)}
-    client = HttpConnectorClient(base_url, mode, fields, timeout=TIMEOUT,
-                                 session=_session("base_url", titulaire),
-                                 token_session=_session("token_url", titulaire), **session)
+    calls, tokens = _session("base_url", titulaire), _session("token_url", titulaire)
+    calls.auth, tokens.auth = auth, token_auth
+    client = HttpConnectorClient(base_url, mode, sent, timeout=TIMEOUT, session=calls,
+                                 token_session=tokens, **session)
     return api_operations.with_constant_headers(client, headers)
 
 

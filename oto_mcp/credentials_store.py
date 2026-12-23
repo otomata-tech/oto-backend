@@ -901,6 +901,13 @@ def _public_meta(meta: Optional[dict]) -> dict:
     return {k: v for k, v in (meta or {}).items() if k not in _SECRET_META_KEYS}
 
 
+def _meta_lue(meta: Optional[dict]) -> dict:
+    """`_public_meta` d'une ligne LISTÉE : l'adresse qu'elle porte y est rendue sans ses
+    identifiants (`connectors/adresse_de_carte`)."""
+    from .connectors import adresse_de_carte
+    return adresse_de_carte.masquer_meta(_public_meta(meta))
+
+
 def public_meta(meta: Optional[dict]) -> dict:
     """Wrapper public de `_public_meta` — `meta` sans les bearers secrets, pour la
     résolution de config non-secrète (endpoint/host : dsn, base_url…)."""
@@ -1140,13 +1147,19 @@ def merge_with_existing(entity_type: str, entity_id: str, connector: str,
     repointer une `base_url` sans détenir le bearer — le piège à perte de données que
     formait « lecture impossible + écriture par remplacement total ».
 
+    Une adresse reposée avec ses identifiants masqués (`***@`) garde ceux du coffre ;
+    des identifiants nouveaux ne se posent que par une personne
+    (`connectors/adresse_de_carte.reprendre`, qui lève `CredentialFieldsInvalid`).
+
     Un existant ILLISIBLE (ligne écrite sous une clé de chiffrement périmée, ou blob
     qui ne se relit pas au format du connecteur) n'est pas
     une erreur ici : on rend la saisie telle quelle, et la validation nommera ce qui
     manque. Une repose complète doit rester possible quand le coffre ne se relit plus."""
     c = providers.REGISTRY.get(connector)
     declared = {f.name for f in (c.secret_fields if c is not None else ())}
-    if len(declared) < 2 or declared <= set(provided):
+    from .connectors import adresse_de_carte
+    adresse = adresse_de_carte.a_reprendre(connector, provided)
+    if not adresse and (len(declared) < 2 or declared <= set(provided)):
         return dict(provided)          # mono-champ, ou saisie déjà complète
     try:
         ligne = get_credential_with_meta(entity_type, entity_id, connector, account)
@@ -1160,7 +1173,9 @@ def merge_with_existing(entity_type: str, entity_id: str, connector: str,
         logger.warning("merge credential : coffre illisible pour %s/%s/%s (account=%r) "
                        "— saisie prise telle quelle",
                        entity_type, entity_id, connector, account, exc_info=True)
-        return dict(provided)
+        prior = None
+    if adresse:
+        provided = adresse_de_carte.reprendre(connector, provided, prior or {})
     if prior is None:
         return dict(provided)
     # Le chiffré ET les champs `in_meta` de la même ligne : un champ rangé dans `meta` se
@@ -1508,7 +1523,7 @@ def list_accounts(entity_type: str, entity_id: str, connector: str) -> list[dict
             "WHERE entity_type=%s AND entity_id=%s AND connector=%s ORDER BY account",
             (entity_type, entity_id, connector),
         ).fetchall()
-    return [{"account": r["account"], "meta": _public_meta(r["meta"]), "set_at": r["set_at"]} for r in rows]
+    return [{"account": r["account"], "meta": _meta_lue(r["meta"]), "set_at": r["set_at"]} for r in rows]
 
 
 def slack_workspace_installs(team_id: str, app_id: str) -> list[dict]:
@@ -1547,7 +1562,7 @@ def credential_status(entity_type: str, entity_id: str, connector: str,
         ).fetchone()
     if not row:
         return None
-    return {"set_at": row["set_at"], "meta": _public_meta(row["meta"])}
+    return {"set_at": row["set_at"], "meta": _meta_lue(row["meta"])}
 
 
 def statuts_mono_compte(entity_type: str, entity_id: str) -> dict[str, dict]:
@@ -1946,7 +1961,7 @@ def list_credentials(entity_type: str, entity_id: str) -> list[dict]:
     orphelins.signaler("connector_credentials",
                        (r["connector"] for r in rows
                         if not (r["meta"] or {}).get("base_url")))
-    return [{**dict(r), "meta": _public_meta(r["meta"])} for r in rows]
+    return [{**dict(r), "meta": _meta_lue(r["meta"])} for r in rows]
 
 
 @lecture_d_appel
@@ -1976,7 +1991,7 @@ def list_credentials_many(entity_type: str, entity_ids: Sequence[str]) -> dict[s
     out: dict[str, list[dict]] = {}
     for r in rows:
         ligne = {k: v for k, v in dict(r).items() if k != "entity_id"}
-        out.setdefault(r["entity_id"], []).append({**ligne, "meta": _public_meta(r["meta"])})
+        out.setdefault(r["entity_id"], []).append({**ligne, "meta": _meta_lue(r["meta"])})
     return out
 
 

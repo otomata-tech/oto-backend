@@ -47,6 +47,7 @@ from typing import Callable
 import psycopg
 from psycopg.rows import tuple_row
 
+from ..connectors import adresse_de_carte
 from ..crypto import trousseau
 
 from .classement import (CLASSEMENT, EXCLUE, EXPORTEES, INSTANCE, JOURNAL, RAISON_JOURNAL,
@@ -396,6 +397,7 @@ def _ecrire(conn, f, lu: Lecture, recoder, base_publique: str) -> tuple[dict, se
     for t in ordre:
         n = 0
         for ligne in lu.lignes(conn, t):
+            ligne = adresse_de_carte.ligne_exportee(t, ligne)
             if recoder is not None:
                 ligne = recoder(t, ligne)
             cles |= cles_dans(ligne, base_publique)

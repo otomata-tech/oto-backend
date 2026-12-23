@@ -564,7 +564,7 @@ def test_une_region_ecartee_entre_la_lecture_et_la_prise_gagne(live):
     _attend(jid)
 
 
-@pytest.mark.parametrize("cause", ["region", "eteint"])
+@pytest.mark.parametrize("cause", ["region", "eteint", "retire"])
 @pytest.mark.parametrize("payeur", ["org", "plateforme"])
 def test_un_modele_refuse_apres_la_prise_se_defait_au_lieu_d_arreter(
         cle_de_plateforme, monkeypatch, cause, payeur):
@@ -581,8 +581,12 @@ def test_un_modele_refuse_apres_la_prise_se_defait_au_lieu_d_arreter(
         pris = vraie(*a, **k)
         if cause == "region":
             _ecarter_la_chine(oid)
-        else:
+        elif cause == "eteint":
             modeles_eteints.poser(oid, _SONNET, allume=False)
+        else:
+            monkeypatch.delitem(runner_models._PAR_ID, _SONNET)
+            monkeypatch.setattr(runner_models, "MODELES_DE_REPLI_AU_CHOIX", tuple(
+                m for m in runner_models.MODELES_DE_REPLI_AU_CHOIX if m != _SONNET))
         return pris
     monkeypatch.setattr(db, "repli_disponible", puis_ecarte)
     assert _reserver([oid]) is None
@@ -593,7 +597,8 @@ def test_un_modele_refuse_apres_la_prise_se_defait_au_lieu_d_arreter(
     defait = apres.pop("_plateforme")["repli_defait"]
     avant.pop("_plateforme", None)
     assert apres == avant, "la charge d'avant, `providers` compris"
-    assert ("model_region_blocked" if cause == "region" else "model_disabled") in defait["raison"]
+    assert {"region": "model_region_blocked", "eteint": "model_disabled",
+            "retire": "inconnu du catalogue"}[cause] in defait["raison"]
     _maintenant(jid)
     assert _reserver([oid]) is None
     _attend(jid)

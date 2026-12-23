@@ -11,7 +11,7 @@ import pytest
 
 from oto_mcp import apps_standard_compte as K
 from oto_mcp.capabilities import apps as A
-from oto_mcp.capabilities._types import AuthzDenied
+from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
 
 # Écrit sans rôles : hors standard.
 HORS = {"tables": {"leads": {"table": "12", "fields": ["name"], "add": ["name"]}}}
@@ -92,11 +92,13 @@ def honorer(monkeypatch):
     monkeypatch.setattr(ownership, "can_govern", lambda *a: True)
     monkeypatch.setattr(db.apps, "get", lambda i: {"id": i, "manifest": etat["manifest"]})
     monkeypatch.setattr(db.apps, "app_role_grants", lambda rid: [])
+    monkeypatch.setattr(db.apps, "expired_app_grants", lambda rid: [])
+    monkeypatch.setattr(A, "exposition", lambda row: [])
 
     def _connect():
         raise _Consomme
     monkeypatch.setattr(P, "_connect", _connect)
-    monkeypatch.setattr(P, "prevenir_l_emetteur", lambda inv: True)
+    monkeypatch.setattr(P, "prevenir_l_emetteur", lambda inv, **k: True)
     inv = {"id": 1, "resource_kind": "app", "resource_id": "5",
            "resource_role": "contributor", "invited_by": "u1"}
     return P, inv, etat
@@ -346,14 +348,16 @@ def test_l_invite_d_un_partage_retenu_recoit_un_code_a_lui(monkeypatch):
     inv = {"id": 1, "resource_kind": "app", "resource_id": "5",
            "resource_role": "contributor", "invited_by": "u1"}
     monkeypatch.setattr(org_store, "get_invitation_by_token", lambda t: inv)
-    monkeypatch.setattr(P, "prevenir_l_emetteur", lambda inv: True)
-    monkeypatch.setattr(P, "_app_hors_standard", lambda kind, rid, role: True)
+    monkeypatch.setattr(P, "prevenir_l_emetteur", lambda inv, **k: True)
+    monkeypatch.setattr(P, "_reprise", lambda inv, sub: None)
+    ctx = ResolvedCtx(sub="u9", org_id=None)
+    monkeypatch.setattr(P, "_hors_standard", lambda inv, sub, reprise: sub == "u9")
     with pytest.raises(AuthzDenied) as e:
-        invites._garde_partage_d_app_retenu("jeton")
+        invites._garde_partage_d_app_retenu(ctx, "jeton")
     assert (e.value.status, e.value.code) == (409, "app_pending_security_fix")
     assert "5" not in e.value.message
-    monkeypatch.setattr(P, "_app_hors_standard", lambda kind, rid, role: False)
-    invites._garde_partage_d_app_retenu("jeton")
+    monkeypatch.setattr(P, "_hors_standard", lambda inv, sub, reprise: False)
+    invites._garde_partage_d_app_retenu(ctx, "jeton")
 
 
 def test_restreindre_compare_aussi_le_type_des_valeurs():
@@ -396,7 +400,9 @@ def test_le_courriel_a_l_emetteur_ne_dit_rien_des_regles_violees(monkeypatch):
     monkeypatch.setattr(E, "_send", lambda to, subject, html, **k:
                         envois.append(subject + html) or True)
     for locale in ("fr", "en"):
-        assert T.send_app_share_on_hold_email("x@example.test", name="T",
-                                              invitee="n@example.test",
-                                              app_url="https://u", locale=locale)
+        for reprise in (False, True):
+            assert T.send_app_share_on_hold_email("x@example.test", name="T",
+                                                  invitee="n@example.test", reopens=reprise,
+                                                  app_url="https://u", locale=locale)
+    assert ["échéance" in x or "expired" in x for x in envois] == [False, True] * 2
     assert all("n@example.test" in x and "writes_without_roles" not in x for x in envois)

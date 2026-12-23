@@ -264,6 +264,7 @@ la CONSERVE (`disposition.EXCEPTIONS`) : c'est la preuve de qui a lu quel dossie
 suit sa purge datée — et le déclencheur refuserait de toute façon son DELETE. La table de
 conservation est conservée aussi : sans sa durée, les lignes gardées ne seraient plus
 jamais purgées.
+La purge d'un tenant parti (`docs/purge-de-tenant.md`) garde les deux tables de même.
 
 **Export de périmètre.** Les deux tables sont `possedee(ParOrg())` : le journal part avec
 l'org. `xact_id` part VIDE (`transformation.DERIVEES`) : un xid n'a de sens que dans son

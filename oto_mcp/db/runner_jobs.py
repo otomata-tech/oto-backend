@@ -2461,7 +2461,8 @@ def modele_du_run(run_id: str, org_id: int) -> dict:
     faisait lever toute reprise d'un run Medium (relevé en revue le 14/09/2026).
     `providers` (22/12/2026) suit la même règle : sans les hôtes épinglés, la reprise d'un
     run OpenRouter partait chez n'importe quel hôte, à n'importe quel prix. Ceux du premier
-    travail : des hôtes changés au catalogue ne sont pas des modèles contradictoires.
+    travail : des hôtes changés au catalogue ne sont pas des modèles contradictoires. À la
+    réservation, ceux du catalogue du jour les remplacent (`runner_jobs._charge_servie`).
 
     ⚠️ Un run CLOS est détaché de son travail à la reprise (`claim_next_job`) : son
     `run_id` n'y figure plus. À défaut d'association courante — qui prime, comme

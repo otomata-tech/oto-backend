@@ -573,6 +573,7 @@ def grant_resource(
     resource_type: str, resource_id: str, principal_type: str, principal_id: str,
     permission: Optional[str] = None, granted_by: Optional[str] = None,
     role: Optional[str] = None, ttl_days: Optional[int] = None,
+    clear_expiry: bool = False,
 ) -> Optional[object]:
     """Accorde (ou met à jour) un RÔLE à un principal sur une ressource (ADR 0048).
     `role` ∈ {viewer, editor, manager} prime ; à défaut `permission` read/write est mappé
@@ -583,14 +584,19 @@ def grant_resource(
     L'échéance (otomata-tech/oto#39) : `ttl_days` (entier ≥ 1) la pose à `NOW() + N
     jours`. Omis, un partage VIVANT garde la sienne — un re-partage qui ne change qu'un
     rôle ne retire pas une échéance en silence — et un partage neuf ou ÉCHU n'en a pas :
-    re-partager ce qui a expiré le rouvre, sans le laisser mort-né. Rend l'échéance
-    ÉCRITE (None = sans échéance), pour que la réponse décrive la base.
+    re-partager ce qui a expiré le rouvre, sans le laisser mort-né. `clear_expiry`
+    retire celle d'un partage vivant, sur la même ligne (tout le reste du partage est
+    gardé) ; jamais avec `ttl_days`. Rend l'échéance ÉCRITE (None = sans échéance), pour
+    que la réponse décrive la base.
 
     L'IDENTITÉ du partage (`share_id`, `docs/apps.md` § Accès par l'app) : un partage
     VIVANT la garde (changer son rôle, Voir → Utiliser, ou son échéance ne le remplace
-    pas) ; un partage neuf ou repris ÉCHU en tire une neuve, et repart du rôle d'app par
-    défaut (`app_role` NULL), comme un partage neuf. Ce qui avait été ouvert sous
-    l'ancien (`app_table_access`) ne revit pas sous lui."""
+    pas) ; un partage neuf ou repris ÉCHU en tire une neuve : ce qui avait été ouvert
+    sous l'ancien (`app_table_access`) ne revit pas sous lui. Ce qui BORNE un partage
+    d'app — son rôle d'app (`app_role`) et son périmètre de lignes (`app_scope`) — reste
+    dans tous les cas, échu compris : seul un retrait l'efface."""
+    if ttl_days is not None and clear_expiry:
+        raise ValueError("ttl_days et clear_expiry s'excluent : poser une échéance, ou la retirer")
     if ttl_days is not None and (isinstance(ttl_days, bool) or int(ttl_days) < 1):
         raise ValueError(f"ttl_days doit être un entier ≥ 1 (reçu {ttl_days!r})")
     eff_role = _normalize_role(role, permission)
@@ -609,21 +615,20 @@ def grant_resource(
             "DO UPDATE SET permission = EXCLUDED.permission, role = EXCLUDED.role, "
             "granted_by = EXCLUDED.granted_by, "
             "expires_at = CASE WHEN %(ttl)s::int IS NOT NULL THEN EXCLUDED.expires_at "
-            f"                 WHEN {vivant} "
+            f"                 WHEN NOT %(clear)s::boolean AND {vivant} "
             "                 THEN resource_grants.expires_at END, "
             # À droite, `resource_grants` est la ligne d'AVANT : vivante, elle garde son
-            # identité (numérotée si elle n'en avait pas) et son rôle d'app ; échue, la
-            # pose est un partage neuf. Le PÉRIMÈTRE DE LIGNES (`app_scope`) reste, lui,
-            # dans les deux cas : il ne fait que restreindre, et le perdre élargirait ce
-            # que ce lecteur voit (`docs/apps.md` § Périmètre de lignes).
+            # identité (numérotée si elle n'en avait pas) ; échue, elle en tire une neuve.
+            # `app_role` et `app_scope` ne sont pas écrits ici, donc gardés dans les deux
+            # cas : les perdre changerait en silence ce que ce lecteur voit
+            # (`docs/apps.md` § Rôles d'une app, § Périmètre de lignes).
             f"share_id = CASE WHEN {vivant} "
             "                THEN COALESCE(resource_grants.share_id, EXCLUDED.share_id) "
-            "                ELSE EXCLUDED.share_id END, "
-            f"app_role = CASE WHEN {vivant} THEN resource_grants.app_role END "
+            "                ELSE EXCLUDED.share_id END "
             "RETURNING expires_at",
             {"rt": resource_type, "rid": resource_id, "pt": principal_type,
              "pid": principal_id, "perm": eff_perm, "role": eff_role, "by": granted_by,
-             "ttl": ttl},
+             "ttl": ttl, "clear": clear_expiry},
         ).fetchone()
     return row["expires_at"] if row else None
 
@@ -739,10 +744,11 @@ def list_resource_grants(resource_type: str, resource_id: str) -> list[dict]:
     """Bénéficiaires d'une ressource (principal + permission + email si user), pour
     l'UI de gestion du partage.
 
-    ⚠️ La SEULE lecture qui rend les partages ÉCHUS (otomata-tech/oto#39), marqués
-    `expired` : comme un jeton expiré, que son propriétaire doit pouvoir constater
-    expiré plutôt que le voir disparaître. Elle ne donne aucun accès — elle répond à
-    « à qui l'ai-je partagé, et jusqu'à quand ? »."""
+    ⚠️ Rend les partages ÉCHUS (otomata-tech/oto#39), marqués `expired` — seule avec
+    `db.apps.expired_app_grants` (`oto_apps op=roles`) à les lire : comme un jeton expiré,
+    que son propriétaire doit pouvoir constater expiré plutôt que le voir disparaître.
+    Elle ne donne aucun accès — elle répond à « à qui l'ai-je partagé, et jusqu'à
+    quand ? »."""
     with _connect() as conn:
         rows = conn.execute(
             "SELECT g.principal_type, g.principal_id, g.permission, g.role, g.granted_at, "

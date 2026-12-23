@@ -258,6 +258,12 @@ class ResourceShared(_Avertissement):
     credentials: Optional[Literal["own", "inherit"]] = None
     # otomata-tech/oto#39 — l'échéance ÉCRITE en base (null = sans échéance).
     expires_at: Optional[str] = None
+    # Partage d'APP échu et repris, seulement : `reopened`, avec le rôle d'app (null = le
+    # rôle par défaut) et le périmètre de lignes (null = aucun) qu'il retrouve, sous les
+    # noms d'`oto_apps op=roles`. Absents de tout autre partage.
+    reopened: Optional[Literal[True]] = None
+    app_role: Optional[str] = None
+    scope: Optional[dict] = None
     cascade: Optional[list[CascadeEntry]] = None
     notified: Optional[bool] = None
     # Partage EN ATTENTE vers une adresse sans compte (29/09/2026) : l'accès à CET
@@ -373,6 +379,12 @@ REFUS: tuple[DeclaredError, ...] = (
     DeclaredError(400, "ttl_days_grant_only",
                   "`ttl_days` hors du partage d'une ressource à une personne, une équipe "
                   "ou une org (autre op, ou audience public/secret/private)"),
+    DeclaredError(400, "clear_expiry_grant_only",
+                  "`clear_expiry` hors du partage d'une ressource à une personne, une "
+                  "équipe ou une org (autre op, ou audience public/secret/private)"),
+    DeclaredError(400, "ttl_days_and_clear_expiry",
+                  "`ttl_days` et `clear_expiry` ensemble : poser une échéance, ou la "
+                  "retirer — rien n'est écrit"),
     DeclaredError(400, "publication_unsupported",
                   "audience `public`/`secret`/`private` sur autre chose qu'un "
                   "projet — seul un projet se publie"),
@@ -399,8 +411,9 @@ REFUS: tuple[DeclaredError, ...] = (
                   "`sub` — un partage par `email` sans compte devient un partage EN "
                   "ATTENTE"),
     DeclaredError(400, "pending_share_plain_only",
-                  "partage en attente (adresse sans compte) avec `cascade` ou "
-                  "`credentials='inherit'` : à refaire une fois la personne inscrite"),
+                  "partage en attente (adresse sans compte) avec `cascade`, "
+                  "`credentials='inherit'` ou `clear_expiry` : à refaire une fois la "
+                  "personne inscrite"),
     DeclaredError(404, "unknown_org", "org destinataire inconnue"),
     DeclaredError(404, "unknown_group", "groupe destinataire inconnu"),
     DeclaredError(409, "confirm_loss_of_control",

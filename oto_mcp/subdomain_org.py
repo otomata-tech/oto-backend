@@ -1,8 +1,8 @@
 """Endpoint scopé par org — `<slug>--mcp.oto.ninja` épingle l'org de la connexion.
 
 Middleware ASGI **brut** (n'altère pas le streaming `/mcp` — lit le `Host`, pas le
-body) : résout le slug → org et l'enregistre pour la requête (contextvar + dict
-keyé par `mcp-session-id`, cf. session_org). La GARDE d'appartenance est appliquée
+body) : résout le slug → org et l'enregistre pour la requête (contextvar, cf.
+session_org). La GARDE d'appartenance est appliquée
 en aval par `access.current_org` (un non-membre retombe sur son org maison → zéro
 fuite). Host canonique (`mcp.oto.ninja`) ou slug inconnu → pass-through total.
 
@@ -90,9 +90,6 @@ class SubdomainOrgMiddleware:
             return await self.app(scope, receive, send)
         from . import session_org
         token = session_org.set_subdomain_cv(org_id)
-        sid = request.headers.get("mcp-session-id")
-        if sid:
-            session_org.store_subdomain_org(sid, org_id)
         try:
             return await self.app(scope, receive, send)
         finally:

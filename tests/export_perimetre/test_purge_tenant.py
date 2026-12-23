@@ -11,6 +11,9 @@ voisin qu'avant.
 Le voisin B porte les cas croisés : un appel de support (administrateur hors tenant) dans
 l'org de A, et le même administrateur dans l'org de B ; un appel dans l'org de B dont le
 compte effectif est un compte de A ; un appel d'un compte de A dans l'org de B.
+
+La purge se joue sous le RÔLE APPLICATIF (`dsn_role_applicatif`), celui du lanceur de
+prod ; le propriétaire ne sert qu'à semer et à chercher les marqueurs.
 """
 from __future__ import annotations
 
@@ -24,7 +27,7 @@ from psycopg.rows import dict_row  # noqa: E402
 
 from oto_mcp.export_perimetre import purge  # noqa: E402
 from oto_mcp.export_perimetre.perimetre import ComptesHorsTenant, ComptesPartages  # noqa: E402
-from perimetre_banc import A, B, membre, semer  # noqa: E402
+from perimetre_banc import A, B, membre, semer, semer_cas_du_role  # noqa: E402
 
 C, D = "C5e2a", "D8b4f"
 SUPPORT = "support-admin-banc"
@@ -37,7 +40,7 @@ def _appel(c, sub, org, effectif=None, args=None):
 
 
 @pytest.fixture(scope="module")
-def base(live, pg_module_dsn):
+def base(dsn_role_applicatif, pg_module_dsn):
     with psycopg.connect(pg_module_dsn, autocommit=True, row_factory=dict_row) as c:
         semes = {m: semer(c, m) for m in (A, B, C, D)}
         a, b = semes[A], semes[B]
@@ -55,7 +58,14 @@ def base(live, pg_module_dsn):
         # Un ancien membre de A, sans appartenance : il est du périmètre.
         c.execute("INSERT INTO users (sub, email) VALUES (%s, %s)",
                   (f"{a['slug']}:{A}-ancien", f"ancien-{A}@exemple.test"))
-        yield {"dsn": pg_module_dsn, **semes}
+        for m in (A, B):
+            semer_cas_du_role(c, semes[m], m)
+            # Un effacement d'org terminé (une preuve), et une demande annulée.
+            for etat, nom in (("done", None), ("cancelled", f"org {m}")):
+                c.execute("INSERT INTO org_erasures (org_id, state, via, requested_by, "
+                          "org_name) VALUES (%s, %s, 'owner', %s, %s)",
+                          (semes[m]["org"], etat, semes[m]["alice"], nom))
+        yield {"dsn": dsn_role_applicatif, "proprietaire": pg_module_dsn, **semes}
 
 
 def _connexion(base):
@@ -68,18 +78,25 @@ def _lecture(base):
         yield c
 
 
-def _marques(c, m: str) -> dict[str, int]:
-    """Par table, les lignes dont le texte porte le marqueur `m` — hors règles."""
-    tables = [r["t"] for r in c.execute(
-        "SELECT table_name AS t FROM information_schema.tables "
-        "WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")]
+def _marques(base, m: str) -> dict[str, int]:
+    """Par table, les lignes dont le texte porte le marqueur `m` — hors règles, sous le
+    propriétaire."""
     out = {}
-    for t in tables:
-        n = c.execute(f"SELECT count(*) AS n FROM {t} x WHERE row_to_json(x)::text LIKE %s",
-                      (f"%{m}%",)).fetchone()["n"]
-        if n:
-            out[t] = n
+    with psycopg.connect(base["proprietaire"], autocommit=True, row_factory=dict_row) as c:
+        for r in c.execute("SELECT table_name AS t FROM information_schema.tables "
+                           "WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
+                           ).fetchall():
+            n = c.execute(f"SELECT count(*) AS n FROM {r['t']} x "
+                          "WHERE row_to_json(x)::text LIKE %s", (f"%{m}%",)).fetchone()["n"]
+            if n:
+                out[r["t"]] = n
     return out
+
+
+def test_le_banc_joue_sous_le_role_applicatif(base):
+    from oto_mcp import role_applicatif
+    with _lecture(base) as c:
+        role_applicatif.verifier_le_role(c, c.execute("SELECT current_user AS u").fetchone()["u"])
 
 
 def test_a_blanc_ne_peut_pas_ecrire(base):
@@ -186,13 +203,18 @@ def test_appliquer_vide_le_tenant_garde_le_voisin_puis_ne_fait_plus_rien(base):
     a = base[A]
     with _connexion(base) as c:
         c.execute("DELETE FROM billing_contracts WHERE org_id = %s", (a["org"],))
-        voisin, avant = _marques(c, B), _marques(c, A)
+        voisin, avant = _marques(base, B), _marques(base, A)
     conserve = {t: n for t, n in avant.items() if t in purge.CONSERVEES}
+    # Le journal des lectures sensibles et sa durée restent, comme à l'effacement d'une
+    # org ; des deux demandes d'effacement, la preuve (`done`) reste, l'autre part.
+    assert conserve["lectures_sensibles"] == conserve["lectures_sensibles_conservation"] == 1
+    assert conserve["org_erasures"] == 2
+    conserve["org_erasures"] = 1
     with _lecture(base) as c:
         plan = purge.a_blanc(c, a["slug"])
         fige = purge.lire(c, a["slug"]).perimetre
     with _connexion(base) as c:
-        assert _marques(c, A) == avant                     # à blanc : rien d'écrit
+        assert _marques(base, A) == avant                     # à blanc : rien d'écrit
     assert plan.id_tenant == a["tenant"]
     assert len(plan.orgs) == 2                             # l'org et l'org d'inscription
     assert plan.comptes == 3                               # alice, bob, l'ancien membre
@@ -201,6 +223,13 @@ def test_appliquer_vide_le_tenant_garde_le_voisin_puis_ne_fait_plus_rien(base):
               "blocks", "tool_calls", "resource_grants", "connector_availability"):
         assert plan.supprimer[t] >= 1, t
     assert plan.supprimer["users"] == 3 and plan.supprimer["tenants"] == 1
+    assert plan.supprimer["org_erasures"] == plan.conserver["org_erasures"] == 1
+    # Les lignes sans org d'un compte du tenant sont à lui.
+    for t in ("copilot_threads", "copilot_attachments", "apify_runs", "higgsfield_jobs"):
+        assert plan.supprimer[t] == 1, t
+    # Le compte de départ ; la suppression de la règle en écrira un second.
+    assert plan.supprimer["connector_account_rules"] == 1
+    assert plan.supprimer["connector_account_share_events"] == 1
     assert plan.appels_de_support == 1
     assert set(plan.conserver) == set(purge.CONSERVEES)
     with _lecture(base) as c:
@@ -213,7 +242,7 @@ def test_appliquer_vide_le_tenant_garde_le_voisin_puis_ne_fait_plus_rien(base):
                   (str(a["projet"]), base[B]["bob"], a["alice"]))
         with pytest.raises(purge.PurgeRefusee):
             purge.appliquer(c, fige)
-        assert _marques(c, A)["tool_calls"] == avant["tool_calls"]
+        assert _marques(base, A)["tool_calls"] == avant["tool_calls"]
         c.execute("DELETE FROM resource_grants WHERE principal_id = %s", (base[B]["bob"],))
 
     # La base (tout sauf le journal), puis le journal par tranches de 2 ids.
@@ -229,8 +258,8 @@ def test_appliquer_vide_le_tenant_garde_le_voisin_puis_ne_fait_plus_rien(base):
     with _connexion(base) as c:
         # Rien du tenant ne reste, hors nos pièces et les appels du voisin qui le citent ;
         # le voisin est intact, ligne pour ligne.
-        assert _marques(c, A) == {**conserve, "tool_calls": 2}
-        assert _marques(c, B) == voisin
+        assert _marques(base, A) == {**conserve, "tool_calls": 2}
+        assert _marques(base, B) == voisin
         assert c.execute("SELECT count(*) AS n FROM tool_calls WHERE sub = %s",
                          (SUPPORT,)).fetchone()["n"] == 1             # celui dans B
     # Idempotent : rejoué, le geste ne trouve plus rien.

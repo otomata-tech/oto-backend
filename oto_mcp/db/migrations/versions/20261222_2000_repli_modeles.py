@@ -1,11 +1,12 @@
 """VERS QUEL MODÈLE chaque modèle d'abonnement se replie : le réglage de l'org
 (`org_model_subscription_modes.repli_modeles`, qui l'a posé et quand).
 
-⚠️ **ELLE SE JOUE AVANT LA FUSION**, après la révision qui la précède. Le code neuf lit ses
+⚠️ **ELLE SE JOUE AVANT LE TAG** qui porte ce code, après la révision qui la précède. Le code neuf lit ses
 trois colonnes à CHAQUE lecture du réglage d'une org (`db/org_subscription_pool.py:62`,
 `get_mode`), interrupteur `OTO_REPLI_CLE_PLATEFORME_PERMIS` éteint compris : servi sans
 elles, il répondrait `UndefinedColumn` sur les abonnements de toutes les orgs. L'ancien code
-les ignore : prod et préprod partagent la base, la jouer d'abord est sûr.
+les ignore : la jouer d'abord est sûr. Une instance cible la joue à sa montée, avant de
+démarrer le code neuf.
 
 Des colonnes NEUVES sur une table déjà posée — le DDL est le fragment
 `db/schema/runs.py::MODEL_SUBSCRIPTION_REPLI_MODELES`, exécuté tel quel

@@ -220,6 +220,13 @@ class InvitationAccepted(BaseModel):
     # membre, sinon son org active (un objet partagé à une personne se lit par son
     # numéro, d'où qu'elle soit). Null quand aucune n'est connue.
     resource_org_id: Optional[int] = None
+    # Partage d'app qui REPREND un partage échu de ce compte (22/12/2026) : `reopened`,
+    # le rôle d'app qu'il garde (null = celui par défaut) et les tableaux de l'app où un
+    # périmètre borne ses lignes (null = aucun : pas de périmètre, ou il modifie l'app).
+    # Absents de toute autre acceptation, et de la répétition d'une acceptation déjà faite.
+    reopened: Optional[Literal[True]] = None
+    app_role: Optional[str] = None
+    scoped_tables: Optional[list[str]] = None
 
 
 # --- Inputs -----------------------------------------------------------------
@@ -362,7 +369,7 @@ def _invite_accept(ctx: ResolvedCtx, inp: InviteAcceptInput) -> dict:
     _garde_org_suspendue(inp.token)
     _garde_invitation_plateforme(inp.token)
     _garde_partage_d_app(ctx, inp.token)
-    _garde_partage_d_app_retenu(inp.token)
+    _garde_partage_d_app_retenu(ctx, inp.token)
     res = org_store.accept_invitation(inp.token, ctx.sub)
     if not res:
         raise AuthzDenied(410, "invalid_or_expired", "Invitation invalide, expirée ou déjà utilisée.")
@@ -450,6 +457,8 @@ def _accepted(ctx: ResolvedCtx, res: dict) -> dict:
                 "resource_org_id": _org_ou_l_ouvrir(ctx.sub, res["resource_type"],
                                                     res.get("resource_id")),
                 "name": res.get("resource_name"),
+                **{k: res[k] for k in ("reopened", "app_role", "scoped_tables")
+                   if k in res},
                 "active_org": org_store.get_active_org(ctx.sub)}
     org = org_store.get_org(res["org_id"]) if res.get("org_id") else None
     if res.get("org_id"):
@@ -488,16 +497,17 @@ def _garde_partage_d_app(ctx: ResolvedCtx, token: str) -> None:
             "l'app avec la tienne.")
 
 
-def _garde_partage_d_app_retenu(token: str) -> None:
+def _garde_partage_d_app_retenu(ctx: ResolvedCtx, token: str) -> None:
     """Le partage en attente d'une app que l'instance retient (`partage_en_attente.
-    retenu`, standard de sécurité exigé et app hors standard) : il reste en attente, et
+    retenu`, standard de sécurité exigé et app hors standard, avec le périmètre que ce
+    compte reprendrait) : il reste en attente, et
     l'invité l'apprend par un code à lui, sans détail sur l'app — pas par le 410 d'une
     invitation morte. Il s'honorera une fois l'app corrigée. Seule une invitation EN
     ATTENTE se juge (`get_invitation_by_token` ne rend qu'elle) : consommée, échue ou
     retirée, elle garde le 410 de l'acceptation."""
     from ... import partage_en_attente
     inv = org_store.get_invitation_by_token(token)
-    if inv and inv.get("resource_kind") and partage_en_attente.retenu(inv):
+    if inv and inv.get("resource_kind") and partage_en_attente.retenu(inv, ctx.sub):
         raise AuthzDenied(409, "app_pending_security_fix",
                           "Ce partage d'app n'est pas encore disponible : réessaie plus tard.")
 
@@ -608,7 +618,10 @@ CAPABILITIES += [
                      "joins the org; a pending SHARE of one resource (`resource_type` "
                      "in the answer) gives access to that resource only, and joins "
                      "nothing. A pending share of an APP is accepted only by the "
-                     "account whose address it was sent to."),
+                     "account whose address it was sent to; if that account's earlier "
+                     "share of the app had expired, it is reopened (`reopened: true`) "
+                     "with the `app_role` and row scope it had (`scoped_tables`: the "
+                     "tables where only part of the rows is theirs)."),
         rest=RestBinding("POST", "/api/me/invitations/accept"),
         errors=(DeclaredError(403, "org_suspended",
                               "l'org de l'invitation est suspendue : on ne la rejoint pas"),

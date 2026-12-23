@@ -658,6 +658,11 @@ def classify(exc, parametres: Optional[list] = None) -> ErrorInfo:
     # installing the connector. Without this: "Internal server error".
     name = _unknown_tool_name(exc)
     if name:
+        # On the anonymous face, no route below exists (no account, no toolbox), and a tool
+        # outside the project's list answers as a name that never existed.
+        from .anon_visibility import sur_la_face_anonyme
+        if sur_la_face_anonyme():
+            return ErrorInfo("unknown_tool", False, f"Unknown tool `{name}`.")
         # A name DELIBERATELY REMOVED (`outils_retires`): its refusal is WRITTEN and names the
         # gesture that works — which neither the derived siblings below (~60 `oto_*` for
         # `oto_kb`) nor "unknown" can say. Consulted BEFORE them: a removal is not

@@ -491,12 +491,234 @@ def test_echeance_puis_repartage_ne_rouvre_rien(monde):
     _refus(_lire, m, m["partenaire"])
     par_partage, tableau = _par_l_app_liste(m)
     assert par_partage[m["partenaire"]] == [] and tableau == []
-    # Partage neuf : le rôle d'app posé sur l'ancien n'a pas suivi non plus.
-    roles = _apps(m, m["auteur"], op="roles")
-    assert {g["principal_id"]: g["app_role"] for g in roles["grants"]}[m["partenaire"]] is None
-    # Rouvert sous le partage neuf : il vaut de nouveau.
+    # Rouvert sous le partage repris : il vaut de nouveau, borné par le rôle d'app gardé.
     _ouvrir(m)
-    assert _lire(m, m["partenaire"])["rows"]
+    rows = _lire(m, m["partenaire"])["rows"]
+    assert set(rows[0]) & {"name", "status", "notes"} == {"name"}
+
+
+def _ligne_du_partage(m, ptype="user", pid=None):
+    from oto_mcp import db
+    with db._connect() as conn:
+        return dict(conn.execute(
+            "SELECT role, app_role, app_scope, share_id, expires_at, granted_at "
+            "FROM resource_grants WHERE resource_type = 'app' AND resource_id = %s "
+            "AND principal_type = %s AND principal_id = %s",
+            (str(m["app"]), ptype, str(pid or m["partenaire"]))).fetchone())
+
+
+def _partage_liste(m, pid):
+    [g] = [g for g in _apps(m, m["auteur"], op="roles")["grants"]
+           if g["principal_id"] == str(pid)]
+    return g
+
+
+def _principal_de_type(m, type_):
+    """Le partage du partenaire, à sa personne, à une équipe à lui ou à son org ; rend
+    `(type, id, destinataire d'op=share)`."""
+    from oto_mcp import group_store
+    if type_ == "user":
+        return "user", m["partenaire"], {"email": f"{m['partenaire']}@example.test"}
+    if type_ == "org":
+        return "org", str(m["org_p"]), {"org_id": m["org_p"]}
+    g = group_store.create_group(m["org_p"], f"eq_{uuid.uuid4().hex[:6]}",
+                                 created_by=m["partenaire"])
+    group_store.add_group_member(g, m["partenaire"])
+    # Partager à une équipe exige d'être de son org.
+    from oto_mcp import org_store
+    org_store.add_org_member(m["org_p"], m["auteur"])
+    return "group", str(g), {"group_id": g}
+
+
+def _poser_le_partage(m, dest, **kw):
+    from oto_mcp.capabilities import resources as R
+    from oto_mcp.capabilities.resources_v2 import ResourceInputV2
+    return R._resources(_ctx(m, m["auteur"]), ResourceInputV2(
+        op="share", resource_type="app", resource_id=str(m["app"]), role="contributor",
+        **dest, **kw))
+
+
+def _borner(m, ptype, pid):
+    """Rôle d'app, périmètre de lignes et tableau ouvert par l'app, sur ce partage."""
+    qui = {"principal_type": ptype, "principal_id": pid}
+    _apps(m, m["auteur"], op="set_role", role="reader", **qui)
+    _apps(m, m["auteur"], op="set_scope", scope={"fiches": {"name": "Acme"}}, **qui)
+    _apps(m, m["auteur"], op="grant_through_app", **qui)
+
+
+@pytest.mark.parametrize("type_", ("user", "group", "org"))
+def test_retirer_l_echeance_garde_tout_le_partage(monde, type_):
+    """`clear_expiry` : la même ligne, l'échéance en moins — identité, rôle d'app,
+    périmètre et accès par l'app restent."""
+    from oto_mcp import ownership
+    m = monde
+    ownership.revoke("app", str(m["app"]), "user", m["partenaire"])
+    ptype, pid, dest = _principal_de_type(m, type_)
+    assert _poser_le_partage(m, dest, ttl_days=5)["expires_at"] is not None
+    _borner(m, ptype, pid)
+    avant, liste = _ligne_du_partage(m, ptype, pid), _partage_liste(m, pid)
+    out = _poser_le_partage(m, dest, clear_expiry=True)
+    assert out["expires_at"] is None and not REPRISE & set(out)
+    assert _ligne_du_partage(m, ptype, pid) == {**avant, "expires_at": None}
+    assert _partage_liste(m, pid) == {**liste, "expires_at": None}
+    assert liste["through_app"] == [{"table": "fiches", "permission": "write"}]
+    rows = _lire(m, m["partenaire"])["rows"]
+    assert [r["name"] for r in rows] == ["Acme"] and "status" not in rows[0]
+
+
+@pytest.mark.parametrize("type_", ("user", "group", "org"))
+@pytest.mark.parametrize("kw", [{}, {"ttl_days": 5}, {"clear_expiry": True}])
+def test_reprendre_un_partage_echu_garde_son_role_et_son_perimetre(monde, type_, kw):
+    """La même ligne, sous une identité neuve : ce qui BORNE le partage reste ; ce qui
+    avait été ouvert par l'app se rouvre."""
+    from oto_mcp import ownership
+    m = monde
+    ownership.revoke("app", str(m["app"]), "user", m["partenaire"])
+    ptype, pid, dest = _principal_de_type(m, type_)
+    _poser_le_partage(m, dest)
+    _borner(m, ptype, pid)
+    avant = _ligne_du_partage(m, ptype, pid)
+    _echoir(m, ptype, pid)
+    out = _poser_le_partage(m, dest, **kw)
+    assert (out["expires_at"] is not None) == ("ttl_days" in kw)
+    assert (out["reopened"], out["app_role"], out["scope"]) == (
+        True, "reader", {"fiches": {"name": "Acme"}})
+    apres = _ligne_du_partage(m, ptype, pid)
+    assert {**apres, "share_id": 0, "expires_at": None} == {**avant, "share_id": 0,
+                                                            "expires_at": None}
+    assert apres["share_id"] != avant["share_id"]
+    g = _partage_liste(m, pid)
+    assert (g["app_role"], g["scope"], g["through_app"]) == (
+        "reader", {"fiches": {"name": "Acme"}}, [])
+    _refus(_lire, m, m["partenaire"])
+
+
+#: Ce que la réponse d'`op=share` ne porte qu'à la reprise d'un partage d'app échu.
+REPRISE = {"reopened", "app_role", "scope"}
+
+
+def test_la_reponse_d_op_share_ne_dit_une_reprise_que_pour_un_partage_echu(monde):
+    from oto_mcp import ownership
+    from oto_mcp.capabilities.resources_contract import ResourceShared
+    m = monde
+    assert REPRISE <= set(ResourceShared.model_fields)
+    dest = {"email": f"{m['partenaire']}@example.test"}
+    assert not REPRISE & set(_poser_le_partage(m, dest))             # vivant
+    ownership.revoke("app", str(m["app"]), "user", m["partenaire"])
+    assert not REPRISE & set(_poser_le_partage(m, dest))             # neuf
+    _echoir(m, "user", m["gerant"])                                  # l'échu d'un autre
+    assert not REPRISE & set(_poser_le_partage(m, dest))
+    # Repris sans rôle d'app ni périmètre : dit aussi, à null.
+    _echoir(m, "user", m["partenaire"])
+    out = _poser_le_partage(m, dest)
+    assert {k: out[k] for k in REPRISE} == {"reopened": True, "app_role": None, "scope": None}
+
+
+def _ecrire_le_manifeste(m, manifest):
+    import json
+
+    from oto_mcp import db
+    with db._connect() as conn:
+        conn.execute("UPDATE apps SET manifest = %s::jsonb WHERE id = %s",
+                     (json.dumps(manifest), m["app"]))
+
+
+def test_reprendre_en_utiliser_juge_le_perimetre_retrouve(monde, monkeypatch):
+    """Le standard de sécurité, exigé, porte sur les périmètres vivants et celui que la
+    reprise retrouve : la version en ligne laisse `partner` écrire la colonne qui le borne."""
+    from copy import deepcopy
+
+    from oto_mcp import db
+    from oto_mcp.capabilities import apps as A
+    monkeypatch.setenv(A.ENV_STANDARD_EXIGE, "1")
+    m = monde
+    qui = {"principal_type": "user", "principal_id": m["partenaire"]}
+    _apps(m, m["auteur"], op="set_scope", scope={"fiches": {"notes": "secret"}}, **qui)
+    _echoir(m, "user", m["partenaire"])
+    avant = _ligne_du_partage(m)
+    conforme = db.apps.get(m["app"])["manifest"]
+    change = deepcopy(conforme)
+    change["tables"]["fiches"]["set"]["notes"] = ["a", "b"]
+    change["roles"]["partner"]["tables"]["fiches"]["fields"] = ["name", "status", "notes"]
+    _ecrire_le_manifeste(m, change)
+    # Aucun périmètre vivant : partager à quelqu'un d'autre passe.
+    _poser_le_partage(m, {"org_id": m["org_p"]})
+    dest = {"email": f"{m['partenaire']}@example.test"}
+    for kw in ({}, {"ttl_days": 5}):
+        e = _refus(_poser_le_partage, m, dest, **kw)
+        assert (e.status, e.code) == (400, "app_security_standard")
+        assert [(v["rule"], v["field"]) for v in e.details["violations"]] == [
+            ("scope_field_write", "notes")]
+    assert _ligne_du_partage(m) == avant
+    # La version en ligne remise au standard, la reprise passe et retrouve son périmètre.
+    _ecrire_le_manifeste(m, conforme)
+    out = _poser_le_partage(m, dest)
+    assert (out["reopened"], out["app_role"], out["scope"]) == (
+        True, "partner", {"fiches": {"notes": "secret"}})
+
+
+def test_retirer_l_echeance_sans_dire_le_role_garde_utiliser(monde):
+    """Par l'outil hérité, dont `role` n'a pas `contributor` : omis, il reste."""
+    from oto_mcp.capabilities import resources as R
+    m = monde
+    _borner(m, "user", m["partenaire"])
+    _partager(m, m["partenaire"], ttl_days=5)
+    avant = _ligne_du_partage(m)
+    out = R._resources(_ctx(m, m["auteur"]), R.ResourceInput(
+        op="share", resource_type="app", resource_id=str(m["app"]),
+        email=f"{m['partenaire']}@example.test", clear_expiry=True))
+    assert (out["role"], out["permission"]) == ("contributor", "read")
+    assert _ligne_du_partage(m) == {**avant, "expires_at": None}
+
+
+def test_un_partage_retire_puis_repose_est_neuf(monde):
+    from oto_mcp import ownership
+    m = monde
+    _borner(m, "user", m["partenaire"])
+    ownership.revoke("app", str(m["app"]), "user", m["partenaire"])
+    _partager(m, m["partenaire"])
+    g = _partage_liste(m, m["partenaire"])
+    assert (g["app_role"], g["scope"], g["through_app"]) == (None, None, [])
+
+
+def test_op_roles_range_les_partages_echus_hors_de_grants(monde):
+    """`grants` ne change pas quand un partage échu existe : les vivants, dans la même
+    forme ; l'échu est dans `expired_grants`, et ne reçoit aucun droit."""
+    from oto_mcp import db, ownership
+    m = monde
+    ownership.revoke("app", str(m["app"]), "user", m["partenaire"])
+    sans = _apps(m, m["auteur"], op="roles")
+    assert [g["principal_id"] for g in sans["grants"]] == [m["gerant"]]
+    assert set(sans["grants"][0]) == {"principal_type", "principal_id", "share_role",
+                                      "app_role", "scope", "expires_at", "through_app"}
+    assert sans["expired_grants"] == []
+    _partager(m, m["partenaire"])
+    _borner(m, "user", m["partenaire"])
+    vivant = _partage_liste(m, m["partenaire"])
+    _echoir(m, "user", m["partenaire"])
+    avec = _apps(m, m["auteur"], op="roles")
+    [echu] = avec["expired_grants"]
+    assert {**avec, "expired_grants": []} == sans
+    assert echu["expires_at"] is not None
+    assert echu == {**vivant, "expires_at": echu["expires_at"], "through_app": []}
+    assert (echu["share_role"], echu["app_role"], echu["scope"]) == (
+        "contributor", "reader", {"fiches": {"name": "Acme"}})
+    # Aucun droit : ni l'app, ni son tableau, ni les gestes qui jugent un partage vivant.
+    assert not ownership.can_access(m["partenaire"], "app", str(m["app"]), "read")
+    _refus(_lire, m, m["partenaire"])
+    _refus(_apps, m, m["partenaire"], op="get")
+    assert m["partenaire"] not in {x["principal_id"]
+                                   for x in db.apps.app_role_grants(str(m["app"]))}
+    for op, kw in (("set_role", {"role": "partner"}), ("grant_through_app", {}),
+                   ("set_scope", {"scope": {"fiches": {"name": "Beta"}}})):
+        e = _refus(_apps, m, m["auteur"], op=op, principal_type="user",
+                   principal_id=m["partenaire"], **kw)
+        assert (e.status, e.code) == (404, "not_shared")
+
+
+def test_qui_ne_gouverne_pas_l_app_ne_lit_pas_ses_partages(monde):
+    e = _refus(_apps, monde, monde["partenaire"], op="roles")
+    assert (e.status, e.code) == (403, "forbidden")
 
 
 def test_changer_le_role_du_partage_vivant_garde_l_acces(monde):

@@ -104,14 +104,26 @@ qu'un rôle existe. Chaque rôle **resserre** le manifeste, jamais plus :
 GOUVERNE l'app (`oto_apps op=set_role`, `principal_type`, `principal_id`, `role` ;
 sans `role` = retour au défaut ; 404 `not_shared` sans partage, 400 `unknown_role` pour
 un rôle que ni l'app publiée ni son brouillon ne déclare), lu par `op=roles`. Il part
-avec le partage (retrait, échéance) et suit la fusion de comptes comme lui ; un partage
-échu puis repris est un partage NEUF et repart du `default_role` (`db.grant_resource`),
-comme après un retrait — ni plus étroit ni plus large par principe : ce que choisit qui
-repartage, pas un reste. Changer le rôle de PARTAGE (Voir → Utiliser) ou l'échéance
-d'un partage vivant le garde. Un rôle ne se pose que sur un partage vivant. Nominatif
-d'abord, puis équipe, puis org ; à type égal, le premier dans l'ordre du manifeste.
-Sans rôle posé, ou un rôle que le manifeste ne déclare plus : `default_role` — jamais
-le manifeste entier. **Qui peut modifier l'app n'est borné par aucun rôle** (il
+avec le partage (retrait) et suit la fusion de comptes comme lui. Un partage ÉCHU ne
+donne plus rien ; `op=roles` le liste à part (`expired_grants`, de même forme que
+`grants`, qui ne porte que les vivants). Repris, il garde son rôle et son périmètre de
+lignes (`db.grant_resource`), et la réponse d'`op=share` le dit : `reopened: true`,
+`app_role`, `scope`, absents de tout autre partage. Une reprise se juge et se dit de la
+même façon quel que soit le chemin — `op=share`, ou l'acceptation d'un partage en
+attente par un compte dont le partage a échu (`capabilities/apps_reprise.py`). **Jugée** :
+en Utiliser, le standard de sécurité porte sur les périmètres vivants et celui que la
+reprise retrouve ; sous tout autre rôle de partage, un périmètre retrouvé se juge comme
+`op=set_scope` le poserait (sur une app exposée, refusé pour ce qu'il ajoute). **Dite** :
+qui gouverne l'app lit le rôle et le périmètre dans la réponse d'`op=share` et dans
+`op=roles` (`grants`, dès l'acceptation) ; la personne qui accepte reçoit
+`reopened: true`, `app_role` et `scoped_tables`, les tableaux que l'app lui montre et
+dont elle n'a qu'une partie des lignes — ni colonne ni valeur du périmètre. Changer
+le rôle de PARTAGE (Voir → Utiliser) ou l'échéance d'un partage vivant (la poser, la
+repousser, la retirer par `clear_expiry`) garde le rôle d'app. Un rôle ne se pose que
+sur un partage vivant. Nominatif d'abord, puis équipe, puis org ; à type égal, le
+premier dans l'ordre du manifeste. Sans rôle posé, ou un rôle que le manifeste ne
+déclare plus : `default_role` — jamais le manifeste entier.
+**Qui peut modifier l'app n'est borné par aucun rôle** (il
 réécrirait le manifeste) ; il l'essaie sous un rôle par `as_role` sur l'appel
 (403 `as_role_editors_only` sinon). Une app possédée par une org est modifiable par
 tous ses membres : pour des rôles entre collègues, la garder possédée par une personne
@@ -434,7 +446,8 @@ exposées hors standard (`oto-mcp maintenance apps-standard`, lecture seule,
 `docs/commands.md`) : celles-là cessent de s'écrire au premier geste.
 
 **Allumé, cinq gestes de plus** :
-- un partage Utiliser EN ATTENTE d'une app hors standard en ligne n'est pas honoré
+- un partage EN ATTENTE que le standard refuserait à `op=share` (Utiliser d'une app hors
+  standard en ligne, ou reprise d'un périmètre qui l'en sort) n'est pas honoré
   (`partage_en_attente.retenu`) : ni consommé ni accordé, il reste en attente
   (journalisé avec l'identifiant du partage et de l'app) et s'honore une fois l'app
   corrigée. L'invité qui l'accepte reçoit 409 `app_pending_security_fix`, sans détail

@@ -871,8 +871,8 @@ def set_app_scope(app_id: str, principal_type: str, principal_id: str,
 def set_app_role(app_id: str, principal_type: str, principal_id: str,
                  role: Optional[str]) -> bool:
     """Pose (ou retire, `role` None) le rôle d'app du partage VIVANT de ce principal.
-    Faux = ce principal n'en a aucun : un rôle ne se pose que sur un partage vivant (un
-    partage échu repris repart du rôle par défaut, `db.grant_resource`)."""
+    Faux = ce principal n'en a aucun : un rôle ne se pose que sur un partage vivant (celui
+    d'un partage échu reste, et vaut de nouveau s'il est repris, `db.grant_resource`)."""
     from ._partage_vivant import PARTAGE_VIVANT
 
     with _connect() as conn:
@@ -894,6 +894,20 @@ def app_role_grants(app_id: str) -> list[dict]:
             "SELECT principal_type, principal_id, role, app_role, app_scope, expires_at "
             "FROM resource_grants WHERE resource_type = 'app' AND resource_id = %s "
             f"AND {PARTAGE_VIVANT} ORDER BY principal_type, principal_id", (str(app_id),),
+        ).fetchall()
+
+
+def expired_app_grants(app_id: str) -> list[dict]:
+    """Les partages ÉCHUS de l'app, avec leur rôle d'app et leur périmètre : la liste
+    d'administration `expired_grants` d'`op=roles`, et rien d'autre. Un partage échu ne
+    donne aucun droit : tout ce qui juge un partage lit `app_role_grants` (les vivants)."""
+    from ._partage_vivant import PARTAGE_VIVANT
+
+    with _connect() as conn:
+        return conn.execute(
+            "SELECT principal_type, principal_id, role, app_role, app_scope, expires_at "
+            "FROM resource_grants WHERE resource_type = 'app' AND resource_id = %s "
+            f"AND NOT {PARTAGE_VIVANT} ORDER BY principal_type, principal_id", (str(app_id),),
         ).fetchall()
 
 

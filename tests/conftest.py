@@ -834,6 +834,48 @@ def live(pg_module_dsn):
             os.environ["DATABASE_URL"] = url_avant
 
 
+@pytest.fixture(scope="module")
+def dsn_role_applicatif(live, pg_module_dsn: str, pg_dsn: str) -> Iterator[str]:
+    """La base de `live`, jointe comme le service la joint en régime de rôle applicatif
+    (`docs/role-applicatif.md`) — rend le DSN du rôle, et y pointe `DATABASE_URL`.
+
+    `live` se connecte sous le propriétaire, superutilisateur du serveur de test : un banc
+    qui ne connaît que lui ne voit ni un droit manquant, ni ce qu'`information_schema`
+    cache à un rôle. Ici, la table des droits est accordée par le geste de la livraison
+    (`role_applicatif.appliquer`). `pg_module_dsn` reste celui du propriétaire, pour semer
+    et pour lire ce que le rôle ne lit pas."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from oto_mcp import role_applicatif
+    from oto_mcp.db import _conn as dbconn
+
+    role, passe = "oto_test_app_" + uuid.uuid4().hex[:8], uuid.uuid4().hex
+    with psycopg.connect(pg_dsn, autocommit=True) as root:
+        root.execute(f"CREATE ROLE {role} LOGIN PASSWORD '{passe}'")
+    dsn = f"postgresql://{role}:{passe}@" + pg_module_dsn.split("@", 1)[1]
+
+    def _pool_neuf() -> None:
+        if dbconn._pool is not None:
+            dbconn._pool.close()
+        dbconn._pool = None
+
+    url_avant = os.environ["DATABASE_URL"]
+    try:
+        with psycopg.connect(pg_module_dsn, row_factory=dict_row) as proprio:
+            role_applicatif.appliquer(proprio, role)
+        _pool_neuf()
+        os.environ["DATABASE_URL"] = dsn
+        yield dsn
+    finally:
+        os.environ["DATABASE_URL"] = url_avant
+        _pool_neuf()
+        with psycopg.connect(pg_module_dsn, autocommit=True) as proprio:
+            proprio.execute(f"DROP OWNED BY {role}")
+        with psycopg.connect(pg_dsn, autocommit=True) as root:
+            root.execute(f"DROP ROLE IF EXISTS {role}")
+
+
 @pytest.fixture
 def connecteurs_tous_disponibles(monkeypatch):
     """Aucun connecteur coupé, sans lire la base : pour les bancs SANS base qui

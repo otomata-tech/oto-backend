@@ -303,6 +303,8 @@ class AppOut(BaseModel):
     # roles : chaque nom de tableau du manifeste → son numéro.
     tables: Optional[dict] = None
     grants: Optional[list[dict]] = None
+    # roles : les partages ÉCHUS, de même forme, hors de `grants` : ils ne donnent rien.
+    expired_grants: Optional[list[dict]] = None
     # grant_through_app : les tableaux de l'app qu'on n'a pas pu ouvrir (pas gérant).
     skipped: Optional[list[dict]] = None
     # reads : le journal des lectures (`app_reads`), une ligne par app, tableau,
@@ -675,6 +677,15 @@ def exposition(row: Optional[dict]) -> list[str]:
     return out
 
 
+def perimetre_servi(manifest: Optional[dict], scope: Optional[dict]) -> Optional[dict]:
+    """Un périmètre de lignes (`app_scope`, rangé par NUMÉRO de tableau) tel qu'on le sert :
+    par nom de tableau du manifeste, le numéro si le manifeste ne le déclare plus. None =
+    aucun périmètre."""
+    alias_de = {str(t.get("table")): a
+                for a, t in ((manifest or {}).get("tables") or {}).items()}
+    return {alias_de.get(ns, ns): v for ns, v in (scope or {}).items()} or None
+
+
 def portees(row: Optional[dict], sauf: Optional[tuple] = None) -> list[dict]:
     """Les périmètres de lignes posés par `set_scope` sur les partages vivants de l'app
     (`{numéro: {champ: valeur}}` chacun) : leurs colonnes bornent des lignes, le standard
@@ -731,7 +742,7 @@ def exiger_le_standard_de_l_app(row: dict, geste: str, en_plus: Optional[str] = 
     exposition (partage Utiliser, prêt, rôle ou périmètre d'un partage) : `en_plus` =
     ce que le geste ajoute à l'exposition, `scopes` = les périmètres des partages que le
     geste laisse (par défaut ceux en place). `avant` : les violations tolérées, seules
-    celles qui n'y sont pas refusent (`_poser_perimetre`)."""
+    celles qui n'y sont pas refusent (`juger_un_perimetre`)."""
     expose = exposition(row) + ([en_plus] if en_plus else [])
     exiger_le_standard(row.get("manifest"), expose, geste,
                        portees(row) if scopes is None else scopes, avant)
@@ -745,6 +756,26 @@ def _restreint(ancien: dict, neuf: dict) -> bool:
         return type(x) is type(v) and x == v
     return all(garde((neuf.get(ns) or {}).get(c, _ABSENT), v)
                for ns, champs in (ancien or {}).items() for c, v in (champs or {}).items())
+
+
+def juger_un_perimetre(row: dict, geste: str, qui: tuple[str, str], ancien: dict,
+                       neuf: dict) -> None:
+    """Poser, changer ou lever le périmètre du partage `qui` change les colonnes qui
+    bornent des lignes : le standard se juge sur les périmètres que le geste LAISSE
+    (`op=set_scope`, et un partage échu repris avec le sien, `apps_reprise.juger`). Un
+    geste qui élargit (lever, changer une valeur, retirer un champ) se juge entier. Un
+    geste qui ne fait que RESTREINDRE ne refuse que ce qu'il ajoute : aux violations des
+    périmètres en place, et à celles de l'app sans périmètre pour SON périmètre (une
+    colonne déjà bornée par un autre partage ne l'excuse pas)."""
+    from . import apps_garde_fous as G
+    laisse = portees(row, sauf=qui) + ([neuf] if neuf else [])
+    avant = None
+    if _restreint(ancien, neuf):
+        m = row.get("manifest") or {}
+        nu = G.violations(m, [])
+        propres = [v for v in G.violations(m, [neuf]) if v not in nu] if neuf else []
+        avant = [v for v in G.violations(m, portees(row)) if v not in propres]
+    exiger_le_standard_de_l_app(row, geste, scopes=laisse, avant=avant)
 
 
 _ABSENT = object()
@@ -1518,6 +1549,13 @@ def _roles(sub: str, row: dict, inp: AppInput) -> dict:
         par_l_app.setdefault((a["principal_type"], a["principal_id"]), []).append(
             {"table": alias_de.get(str(a["ns_id"]), str(a["ns_id"])),
              "permission": a["permission"]})
+
+    def _partage(g: dict) -> dict:
+        qui = (g["principal_type"], g["principal_id"])
+        return {"principal_type": qui[0], "principal_id": qui[1],
+                "share_role": g["role"], "app_role": g["app_role"],
+                "scope": perimetre_servi(manifest, g.get("app_scope")),
+                "expires_at": g["expires_at"], "through_app": par_l_app.get(qui, [])}
     return {**({"skipped": skipped} if skipped is not None else {}),
             # Pour l'écran de partage : ce que chaque rôle borne par lignes (`rows`, par
             # nom de tableau : `$share` = la valeur à poser sur le partage, `$email` =
@@ -1527,13 +1565,9 @@ def _roles(sub: str, row: dict, inp: AppInput) -> dict:
                        "sections": roles[k].get("sections")} for k in ordre(manifest)],
             "tables": {a: str(t.get("table")) for a, t in (manifest.get("tables") or {}).items()},
             "default_role": manifest.get("default_role"),
-            "grants": [{"principal_type": g["principal_type"], "principal_id": g["principal_id"],
-                        "share_role": g["role"], "app_role": g["app_role"],
-                        "scope": {alias_de.get(ns, ns): v
-                                  for ns, v in (g.get("app_scope") or {}).items()} or None,
-                        "expires_at": g["expires_at"],
-                        "through_app": par_l_app.get((g["principal_type"], g["principal_id"]), [])}
-                       for g in db.apps.app_role_grants(str(row["id"]))]}
+            "grants": [_partage(g) for g in db.apps.app_role_grants(str(row["id"]))],
+            "expired_grants": [_partage(g)
+                               for g in db.apps.expired_app_grants(str(row["id"]))]}
 
 
 def _poser_perimetre(sub: str, row: dict, inp: AppInput) -> None:
@@ -1589,22 +1623,8 @@ def _poser_perimetre(sub: str, row: dict, inp: AppInput) -> None:
     _require(all(ownership.can_govern(sub, ownership.TYPE_RESSOURCE_DATASTORE, ns)
                  for ns in touches), "forbidden",
              "Only who can share these tables chooses which of their rows someone sees.", 403)
-    # Poser, changer ou lever un périmètre change les colonnes qui bornent des lignes :
-    # le standard se juge sur les périmètres que le geste LAISSE. Un geste qui élargit
-    # (lever, changer une valeur, retirer un champ) se juge entier. Un geste qui ne fait
-    # que RESTREINDRE ne refuse que ce qu'il ajoute : aux violations des périmètres en
-    # place, et à celles de l'app sans périmètre pour SON périmètre (une colonne déjà
-    # bornée par un autre partage ne l'excuse pas).
-    from . import apps_garde_fous as G
-    qui = (inp.principal_type, str(inp.principal_id))
-    laisse = portees(row, sauf=qui) + ([neuf] if neuf else [])
-    avant = None
-    if _restreint(ancien, neuf):
-        m = row.get("manifest") or {}
-        nu = G.violations(m, [])
-        propres = [v for v in G.violations(m, [neuf]) if v not in nu] if neuf else []
-        avant = [v for v in G.violations(m, portees(row)) if v not in propres]
-    exiger_le_standard_de_l_app(row, "op=set_scope", scopes=laisse, avant=avant)
+    juger_un_perimetre(row, "op=set_scope", (inp.principal_type, str(inp.principal_id)),
+                       ancien, neuf)
     _require(db.apps.set_app_scope(str(row["id"]), inp.principal_type, str(inp.principal_id),
                                    neuf or None),
              "not_shared", "This app isn't shared with them: share it first.", 404)
@@ -1900,7 +1920,8 @@ def description_app(liens: bool, standard: bool) -> str:
             "required `default_role`; each role only NARROWS the manifest (a key it omits "
             "keeps the manifest's). A viewer who can't edit the app gets the role set on "
             "their share (op=set_role `app_id`, `principal_type`, `principal_id`, `role`; "
-            "op=roles lists roles and shares; managers only), else `default_role` — enforced "
+            "op=roles lists roles and active shares (`grants`), and apart, in `expired_grants`, "
+            "the expired ones, which give nothing; managers only), else `default_role` — enforced "
             "on every app call; op=get returns the role's narrowed manifest and `access` {role, "
             "sections}. Sections: mark markup with `data-oto-section=\"name\"` (several "
             "names, space-separated: shown if the role opens any); op=get REMOVES every "

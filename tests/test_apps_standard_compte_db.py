@@ -98,12 +98,13 @@ def test_une_invitation_qui_n_est_plus_en_attente_garde_son_410(live, monkeypatc
     invitation consommée, échue ou révoquée sur une app hors standard reste un 410."""
     from oto_mcp import db, org_store, partage_en_attente
     from oto_mcp.capabilities import apps as A
-    from oto_mcp.capabilities._types import AuthzDenied
+    from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
     from oto_mcp.capabilities.orgs import invites
     monkeypatch.setenv(A.ENV_STANDARD_EXIGE, "1")
     u = uuid.uuid4().hex[:8]
-    auteur = f"auteur_{u}"
-    db.upsert_user(auteur, email=f"{auteur}@example.test")
+    auteur, invite = f"auteur_{u}", f"n_{u}"
+    for s in (auteur, invite):
+        db.upsert_user(s, email=f"{s}@example.test")
     org = org_store.create_org(f"o_{u}", created_by=auteur)
     app = int(db.apps.create(("user", auteur), org, title=f"A {u}", manifest={}, html="",
                              thumbnail=None, by=auteur)["id"])
@@ -113,8 +114,9 @@ def test_une_invitation_qui_n_est_plus_en_attente_garde_son_410(live, monkeypatc
     inv = partage_en_attente.creer(resource_type="app", kind="app", resource_id=str(app),
                                    email=f"n_{u}@example.test", role="contributor",
                                    ttl_days=None, invited_by=auteur, nom="x")
+    ctx = ResolvedCtx(sub=invite, org_id=None)
     with pytest.raises(AuthzDenied) as e:           # en attente : retenu
-        invites._garde_partage_d_app_retenu(inv["token"])
+        invites._garde_partage_d_app_retenu(ctx, inv["token"])
     assert e.value.code == "app_pending_security_fix"
     with db._connect() as conn:
         conn.execute({
@@ -122,9 +124,7 @@ def test_une_invitation_qui_n_est_plus_en_attente_garde_son_410(live, monkeypatc
             "echu": "UPDATE org_invitations SET expires_at = now() - interval '1 hour' "
                     "WHERE id = %s",
             "revoque": "DELETE FROM org_invitations WHERE id = %s"}[etat], (inv["id"],))
-    invites._garde_partage_d_app_retenu(inv["token"])   # plus en attente : rien ici
-    from oto_mcp.capabilities._types import ResolvedCtx
+    invites._garde_partage_d_app_retenu(ctx, inv["token"])   # plus en attente : rien ici
     with pytest.raises(AuthzDenied) as e:
-        invites._invite_accept(ResolvedCtx(sub=auteur, org_id=None),
-                        invites.InviteAcceptInput(token=inv["token"]))
+        invites._invite_accept(ctx, invites.InviteAcceptInput(token=inv["token"]))
     assert (e.value.status, e.value.code) == (410, "invalid_or_expired")

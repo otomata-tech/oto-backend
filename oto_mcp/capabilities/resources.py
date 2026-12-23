@@ -123,6 +123,14 @@ class ResourceInput(BaseModel):
         "Share only (person/team/org): the share EXPIRES after this many days (integer "
         "≥ 1) — past it, the recipient loses access. Omitted: an active share keeps its "
         "expiry, a new or expired one has none. Nobody is reminded before it expires."))
+    # Retirer l'échéance d'un partage en place, sans le retirer lui : un `unshare` puis
+    # `share` perdrait ce qu'il porte (rôle d'app, périmètre, accès par l'app). Le nom
+    # suit `clear_position`, `clear_footer` : `clear_*` efface une valeur, jamais avec
+    # celle qui la pose.
+    clear_expiry: bool = Field(default=False, description=(
+        "Share only (person/team/org): `true` removes the share's expiry and keeps the "
+        "rest of it, its role included when `role` is omitted: pass `role` to change it "
+        "(`permission` alone does not reduce it). Not together with `ttl_days`."))
     confirm_transfer: bool = False          # transfer : lever la confirmation anti-lockout (perte de contrôle assumée)
 
     # L'avis de l'alias daté qui a servi l'appel (`deprecations.VALEURS`), ou None.
@@ -549,24 +557,11 @@ def _share_credentials(sub: str, inp: ResourceInput, rid: str) -> Optional[str]:
     return inp.credentials
 
 
-def _standard_d_app(inp: ResourceInput, rid: str, role: str,
-                    principal: Optional[tuple[str, str]]) -> None:
-    """Partager une app en Utiliser l'EXPOSE (on écrit par elle sans la modifier) : son
-    manifeste en ligne doit respecter le standard de sécurité des apps
-    (`apps.exiger_le_standard_de_l_app`, `docs/apps.md` § App security standard), sinon
-    400 `app_security_standard`, avant tout partage ou invitation. Voir n'écrit rien
-    par l'app (`app_view_only`) ; Modifier / Gérer réécrit le manifeste, aucun rôle ne
-    le borne ; un partage à qui possède déjà l'app n'expose rien de plus."""
-    from . import apps
-    if inp.resource_type != "app" or role not in apps.ROLES_QUI_ECRIVENT_PAR_L_APP:
-        return
-    row = db.apps.get(int(rid))
-    if row is None:
-        return
-    if principal is not None and principal == (row.get("owner_type"), str(row.get("owner_id"))):
-        return
-    apps.exiger_le_standard_de_l_app(row, "op=share",
-                                     f"would be shared as Use ({role})")
+def _role_en_place(kind: str, rid: str, principal: tuple[str, str]) -> str:
+    """Le rôle du partage VIVANT de ce principal, lecteur s'il n'en a pas : ce qu'écrit un
+    partage qui ne dit pas de rôle et ne doit pas en changer (`clear_expiry`)."""
+    en_place = db.get_resource_grant(kind, rid, principal[0], str(principal[1]))
+    return en_place["role"] if en_place else "viewer"
 
 
 def _creer_en_attente(ctx: ResolvedCtx, inp: ResourceInput, rid: str, kind: str,
@@ -575,16 +570,18 @@ def _creer_en_attente(ctx: ResolvedCtx, inp: ResourceInput, rid: str, kind: str,
 
     Il ne porte que CET objet et son rôle — un mail avec un lien d'invitation, et
     l'accès à l'inscription (`partage_en_attente`), jamais une adhésion à l'org.
-    Refusé avec `cascade` ou un prêt de clés : ce sont des gestes sur un compte
-    existant, à refaire une fois la personne inscrite. Un deuxième partage vers la
-    même adresse rend le premier, sans second lien ni second mail. Écrit seulement :
-    le courriel part ensuite (`_share_pending`), hors du verrou de l'app."""
-    if inp.cascade or inp.credentials not in (None, heritage.OWN):
+    Refusé avec `cascade`, un prêt de clés ou `clear_expiry` : ce sont des gestes sur un
+    compte ou un partage existant, à refaire une fois la personne inscrite. Un deuxième
+    partage vers la même adresse rend le premier, sans second lien ni second mail. Écrit
+    seulement : le courriel part ensuite (`_share_pending`), hors du verrou de l'app."""
+    if inp.cascade or inp.clear_expiry or inp.credentials not in (None, heritage.OWN):
         raise AuthzDenied(
             400, "pending_share_plain_only",
             f"{inp.email} n'a pas encore de compte oto : le partage reste en attente et ne "
-            "porte que CET objet et son rôle. `cascade` et `credentials='inherit'` se "
-            "posent une fois la personne inscrite — repartage alors.")
+            "porte que CET objet et son rôle. `cascade`, `credentials='inherit'` et "
+            "`clear_expiry` se posent une fois la personne inscrite — repartage alors."
+            + (" Pour retirer la durée d'un partage déjà en attente : op=unshare avec la "
+               "même adresse, puis op=share sans `ttl_days`." if inp.clear_expiry else ""))
     nom = _resource_name(inp.resource_type, rid)
     return partage_en_attente.creer(
         resource_type=inp.resource_type, kind=kind, resource_id=rid, email=inp.email,
@@ -642,7 +639,10 @@ PENDING_DESCRIPTION = (
     "and NOTHING else — they never join your org. op=share returns `pending: true` and "
     "`pending_note`; sharing again to the same address reuses it (`already_pending`). "
     "op=get lists it in `grants` with `pending: true`; op=unshare with the same `email` "
-    "withdraws it. Refused with cascade=true or credentials='inherit' "
+    "withdraws it. An app share accepted by an account whose earlier share of it had "
+    "expired reopens that one, with its app role and row scope: once accepted, oto_apps "
+    "op=roles shows both in `grants`. "
+    "Refused with cascade=true, credentials='inherit' or clear_expiry=true "
     "(`pending_share_plain_only`): share again once they have an account. To give "
     "someone ONE resource, share it — never invite them into your org, which opens "
     "everything the org owns.")
@@ -650,10 +650,11 @@ PENDING_DESCRIPTION = (
 
 def _cascade_project(sub: str, project_id: int, op: str, *,
                      principal: Optional[tuple[str, str]] = None,
-                     role: str = "viewer",
+                     role: Optional[str] = "viewer",
                      new_owner: Optional[tuple[str, str]] = None,
                      credentials: str = heritage.OWN,
-                     ttl_days: Optional[int] = None) -> list[dict]:
+                     ttl_days: Optional[int] = None,
+                     clear_expiry: bool = False) -> list[dict]:
     """Livraison d'un projet COMPLET (#52) : répercute le geste (share/transfer) sur
     les entités liées (`project_links`). Par entité gouvernée par l'acteur :
     - `tableau`  → même geste (grant au même principal — user/org/groupe, `can_access`
@@ -668,7 +669,10 @@ def _cascade_project(sub: str, project_id: int, op: str, *,
       #480) ;
     - `doc` → page Documents = contenu interne à SON projet propriétaire (partager CE
       projet la propage) ; hors périmètre du geste ici → `skipped`.
-    L'échéance du partage (`ttl_days`, oto#39) voyage avec lui sur chaque grant posé.
+    L'échéance du partage (`ttl_days`, oto#39), ou son retrait (`clear_expiry`), voyage
+    avec lui sur chaque grant posé, absent ou échu compris. `role` None (un retrait
+    d'échéance qui ne dit pas de rôle) : chaque partage lié vivant garde le SIEN, les
+    autres sont posés en lecteur.
     Les docs/fichiers du projet suivent d'office (ils héritent de son accès).
     Ne lève jamais : chaque entité rapporte `status` (le geste principal a réussi)."""
     report: list[dict] = []
@@ -681,11 +685,13 @@ def _cascade_project(sub: str, project_id: int, op: str, *,
                     entry["status"] = "skipped"
                     entry["reason"] = "not_governed"
                 elif op == "share":
+                    pose = role or _role_en_place("datastore_namespace", ref, principal)
                     ownership.grant("datastore_namespace", ref, principal[0], principal[1],
-                                    role=role, granted_by=sub, ttl_days=ttl_days)
+                                    role=pose, granted_by=sub, ttl_days=ttl_days,
+                                    clear_expiry=clear_expiry)
                     entry["status"] = "shared"
-                    entry["role"] = role
-                    entry["permission"] = _PERMISSION_OF_ROLE.get(role, "write")
+                    entry["role"] = pose
+                    entry["permission"] = _PERMISSION_OF_ROLE.get(pose, "write")
                 else:
                     ownership.transfer("datastore_namespace", ref, new_owner[0], new_owner[1])
                     entry["status"] = "transferred"
@@ -694,13 +700,17 @@ def _cascade_project(sub: str, project_id: int, op: str, *,
                     entry["status"] = "skipped"
                     entry["reason"] = "not_governed"
                 elif op == "share":
-                    # LECTEUR toujours : le partagé consomme la procédure, il n'édite pas
-                    # le master (modèle licence — oto garde la main et pousse les màj).
+                    # LECTEUR : le partagé consomme la procédure, il n'édite pas le master
+                    # (modèle licence — oto garde la main et pousse les màj). Seul un
+                    # partage déjà en place garde le sien, quand le geste ne dit pas de rôle.
+                    pose = ("viewer" if role is not None
+                            else _role_en_place(KIND_OF["procedure"], ref, principal))
                     ownership.grant(KIND_OF["procedure"], ref, principal[0], principal[1],
-                                    role="viewer", granted_by=sub, ttl_days=ttl_days)
+                                    role=pose, granted_by=sub, ttl_days=ttl_days,
+                                    clear_expiry=clear_expiry)
                     entry["status"] = "shared"
-                    entry["role"] = "viewer"
-                    entry["permission"] = "read"
+                    entry["role"] = pose
+                    entry["permission"] = _PERMISSION_OF_ROLE.get(pose, "write")
                 else:
                     # Les trois paliers d'un nouveau propriétaire (org, équipe, personne)
                     # sont ceux d'une procédure depuis l'ADR 0068 : la copie vaut pour
@@ -784,8 +794,20 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
     # appel à `ownership` passe par lui, jamais par `inp.resource_type`.
     kind = KIND_OF[inp.resource_type]
 
-    if inp.ttl_days is not None and (inp.op != "share"
-                                     or inp.audience in (*_PUBLICATION_AUDIENCE, "private")):
+    a_un_principal = (inp.op == "share"
+                      and inp.audience not in (*_PUBLICATION_AUDIENCE, "private"))
+    if inp.clear_expiry and not a_un_principal:
+        raise AuthzDenied(
+            400, "clear_expiry_grant_only",
+            "`clear_expiry` ne se déclare que sur le partage d'une ressource à une "
+            "personne, une équipe ou une org (op=share, audience person/team/org) : il "
+            "retire l'échéance de CE partage.")
+    if inp.clear_expiry and inp.ttl_days is not None:
+        raise AuthzDenied(
+            400, "ttl_days_and_clear_expiry",
+            "Passe `ttl_days` OU `clear_expiry`, pas les deux : l'un pose une échéance, "
+            "l'autre la retire. Rien n'a été écrit.")
+    if inp.ttl_days is not None and not a_un_principal:
         raise AuthzDenied(
             400, "ttl_days_grant_only",
             "`ttl_days` ne se déclare que sur le partage d'une ressource à une personne, "
@@ -924,26 +946,35 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
         # Le partage d'une app se juge (standard de sécurité) puis s'écrit sous le verrou
         # de l'app (`apps_verrou`) : une écriture simultanée du manifeste attend. Le
         # courriel d'un partage en attente part APRÈS, verrou rendu.
-        from . import apps_verrou
-        attente = None
+        from . import apps_reprise, apps_verrou
+        attente = reprise = None
+        # Rôle omis (`permission` au défaut : la face MCP ne distingue pas un défaut d'une
+        # valeur passée) : retirer l'échéance ne change le rôle d'aucun partage vivant.
+        garde_les_roles = (inp.clear_expiry and inp.role is None
+                           and inp.permission == "read")
         with apps_verrou.tenir(rid if inp.resource_type == "app" else None):
             try:
                 ptype, pid, plabel = _share_principal(ctx.sub, inp)
             except AuthzDenied as e:
                 if e.code != "unknown_user" or not inp.email or inp.sub:
                     raise
-                _standard_d_app(inp, rid, role, None)
+                apps_reprise.juger(kind, rid, role, None, None)
                 attente = _creer_en_attente(ctx, inp, rid, kind, role)
             if attente is None:
-                _standard_d_app(inp, rid, role, (ptype, str(pid)))
+                if garde_les_roles:
+                    role = _role_en_place(kind, rid, (ptype, pid))
+                    perm = _PERMISSION_OF_ROLE[role]
+                reprise = apps_reprise.ranime(kind, rid, (ptype, str(pid)))
+                apps_reprise.juger(kind, rid, role, (ptype, str(pid)), reprise)
                 creds = _share_credentials(ctx.sub, inp, rid)
                 expires_at = ownership.grant(kind, rid, ptype, pid, role=role,
-                                             granted_by=ctx.sub, ttl_days=inp.ttl_days)
+                                             granted_by=ctx.sub, ttl_days=inp.ttl_days,
+                                             clear_expiry=inp.clear_expiry)
         if attente is not None:
             return _share_pending(ctx, inp, rid, role, perm, attente)
         out = {"ok": True, "resource_id": rid, "shared_with": plabel,
                "principal_type": ptype, "role": role, "permission": perm,
-               "expires_at": expires_at}
+               "expires_at": expires_at, **apps_reprise.dite_a_qui_partage(rid, reprise)}
         if creds is not None:
             heritage.declarer(int(rid), ptype, pid, creds, ctx.sub)
             out["credentials"] = creds
@@ -955,9 +986,10 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
                          **(page.portee(rid) if inp.resource_type == "doc" else {}))
         if inp.cascade and inp.resource_type == "project":
             out["cascade"] = _cascade_project(
-                ctx.sub, int(rid), "share", principal=(ptype, pid), role=role,
+                ctx.sub, int(rid), "share", principal=(ptype, pid),
+                role=None if garde_les_roles else role,
                 credentials=creds or heritage.mode_de(int(rid), ptype, pid),
-                ttl_days=inp.ttl_days)
+                ttl_days=inp.ttl_days, clear_expiry=inp.clear_expiry)
             db.log_project_activity(int(rid), ctx.sub, "project.deliver",
                                     f"share → {plabel}")
         # Notifier le bénéficiaire (best-effort). UNE fois, au niveau capability —
@@ -1039,8 +1071,17 @@ EXPIRY_DESCRIPTION = (
     "`ttl_days_grant_only` elsewhere): the share expires after N days — past it the "
     "recipient loses access (content, listings, lent keys), with NO reminder before. "
     "Omitted on a re-share: an active share keeps its expiry, an expired one is reopened "
-    "without one; to remove an expiry, unshare then share. With cascade=true the linked "
-    "tableaux/procedures get the same expiry. op=share returns `expires_at` (null = none); "
+    "without one. `clear_expiry=true` removes the expiry of the share in place and keeps "
+    "the rest of it — never unshare to do that. Its role is kept when `role` is omitted: "
+    "pass `role` to change it (`permission` alone does not reduce it). Refused with "
+    "`ttl_days` (`ttl_days_and_clear_expiry`) and outside such a share "
+    "(`clear_expiry_grant_only`). An app share reopened after it expired keeps its app "
+    "role and row scope — op=share then returns `reopened: true`, `app_role` and `scope` — "
+    "but tables opened through the app must be opened again (oto_apps "
+    "op=grant_through_app). With cascade=true the linked tableaux/procedures get the same "
+    "expiry, or lose it; with `clear_expiry` and no `role`, each active linked share keeps "
+    "its own role, a missing or expired one is set to viewer. "
+    "op=share returns `expires_at` (null = none); "
     "op=get lists each grant's `expires_at` and `expired` — an expired share stays "
     "listed, marked, until unshared.")
 

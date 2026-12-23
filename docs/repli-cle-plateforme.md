@@ -318,23 +318,25 @@ worker `openrouter` qui serve l'org, ces travaux-là attendent.
 
 - la cible est ÉTEINTE par l'org (`orgs.disabled_models`) : ce modèle-là attend, les autres
   se replient ;
-- l'org a ÉCARTÉ sa région (`orgs.allow_cn_models`). ⚠️ Toutes les cibles d'aujourd'hui
-  portent l'hébergement `cn` au catalogue : une org qui refuse la Chine n'a de repli que
-  pour les modèles restés au même palier ;
-- la cible n'est plus au catalogue. Elle reste écrite et servie telle quelle, et l'org en
-  choisit une autre.
+- l'org a ÉCARTÉ sa région (`orgs.allow_cn_models`). ⚠️ Les deux DeepSeek portent
+  l'hébergement `cn` au catalogue, MiniMax M3 non (`runner_models.MODELES_EN_CHINE`) : une
+  org qui refuse la Chine n'a de repli que vers MiniMax M3, ou au même palier ;
+- la cible n'est plus au catalogue. Elle reste écrite et rendue telle quelle par la lecture
+  du réglage ; aucun travail n'y part, et l'org en choisit une autre.
 
 L'écriture ne refuse ni une cible éteinte ni une région écartée : c'est jugé travail par
-travail. Éteinte ou écartée entre la prise et la remise, le repli est DÉFAIT (la charge
+travail. Éteinte, écartée ou retirée entre la prise et la remise, le repli est DÉFAIT (la charge
 d'avant, à l'octet, hôtes épinglés `providers` compris), jamais arrêté. Un repli au même
 palier dont le modèle s'éteint à cet instant garde l'arrêt d'avant.
 
 ### Un run commencé attend Claude
 
 Le repli vers un modèle choisi ne prend que les travaux qui n'ont
-**rien commencé**. Il ne refait donc jamais une action. Un run a commencé dès un appel
-d'outil, ou un tour où le modèle a rendu quelque chose. Le travail qui DÉCOUVRE le plafond
-porte déjà un run, mais n'a rien fait : il se replie.
+**rien commencé** : au moment de la prise, il n'y a aucune action à refaire. ⚠️ Ce n'est pas
+une garantie pour la suite : un run commencé sur le modèle de repli peut être défait en plein
+run, et l'ordre rejoué au retour de Claude (« Une nouvelle tentative suit le choix courant »).
+Un run a commencé dès un appel d'outil, ou un tour où le modèle a rendu quelque chose. Le
+travail qui DÉCOUVRE le plafond porte déjà un run, mais n'a rien fait : il se replie.
 
 La règle (`db.runner_jobs._rien_commence`) se lit de ce que le serveur a enregistré, avant
 la limite des candidats et de nouveau à la prise. Chaque run du travail, détachés compris,
@@ -378,12 +380,19 @@ Un travail replié qui échoue revient en file, encore replié. À chaque remise
 l'org se relit (`_choix_du_repli_change`) : cible changée, `repli_api` refermé, clé de
 plateforme retirée, ou interrupteur d'instance éteint, le repli est DÉFAIT et le travail
 attend son abonnement, ou repart vers la nouvelle cible s'il n'a rien commencé. Commencé sur
-le modèle de repli, il y reste tant que l'org ne change rien ; défait, il attend Claude. Un repli au même palier garde la
-règle d'avant.
+le modèle de repli, il y reste tant que l'org ne change rien ET que ce qui le paie tient.
+Un repli au même palier garde la règle d'avant.
+
+⚠️ **Sur la clé de plateforme, l'org n'a pas besoin de changer quoi que ce soit** : le quota
+du jour de l'accord, la limite de dépense du jour ou l'accord lui-même peuvent tomber en plein
+run. Le travail est alors rendu à la file et son repli DÉFAIT ; commencé, il attend Claude,
+et l'ordre repart de zéro à son retour, dans un run neuf. Les actions déjà faites sur le modèle
+de repli peuvent donc l'être une seconde fois.
 
 ### « Continuer » un run replié
 
-C'est un travail neuf, sans le stamp du repli, sur le modèle et les hôtes du run. Il garde
+C'est un travail neuf, sans le stamp du repli, sur le modèle du run et
+les hôtes que le catalogue du jour donne à ce modèle (`_charge_servie`). Il garde
 les deux règles du repli (`db.suite_de_repli`) : le plafond de jetons du run, que la demande
 peut baisser et jamais élargir ; et une clé que l'org a choisie, la sienne ou celle de
 plateforme si `repli_cle_plateforme` est ouvert. Sans l'une ni l'autre, il s'arrête, raison
@@ -427,7 +436,7 @@ dépôt de la cible, et dit quand elle ne peut pas prendre le relais.
 ### Schéma
 
 Fragment `db/schema/runs.py::MODEL_SUBSCRIPTION_REPLI_MODELES`. **La révision se joue
-AVANT LA FUSION** : `get_mode` nomme les colonnes, interrupteur allumé ou non ; l'ancien code les
+AVANT LE TAG** : `get_mode` nomme les colonnes, interrupteur allumé ou non ; l'ancien code les
 ignore.
 
 ## Questions ouvertes

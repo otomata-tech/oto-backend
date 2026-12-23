@@ -600,11 +600,15 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > text/html`) → **landing HTML** rendue **live depuis la ligne projet** (`anon_landing.render`, name/brief_md/
 > mcp_tools) ; Claude/Mistral (`POST`) → MCP (rewrite path `/`→`/mcp`, `_root_to_mcp` — Claude tape la racine).
 > Fichiers : `subdomain_project.py` (routing + rate-limit + `/api/mcp/tls-check` + `/api/public/mcp-projects`),
-> `anon_visibility.py` (allowlist fail-closed), `auth/anon.py` (shim OAuth **auto-approve**, `.well-known/*`
+> `anon_visibility.py` (allowlist fail-closed, relue à **chaque requête** : une transformation du
+> registre que consultent le listage et l'appel ; ni ressource ni prompt ; `oto_call` et
+> `oto_tool_schema` exigent un compte), `auth/anon.py` (shim OAuth **auto-approve**, `.well-known/*`
 > + `/register` + `/authorize`→302 sans login + `/token`→`anon-…`), `anon_landing.py` (HTML charté).
 > **Infra** : **wildcard** `*.mcp.oto.cx` (CF-proxied) + Caddy **on-demand TLS** gaté par `/api/mcp/tls-check`
 > (200 uniquement pour un slug **publié** → borne l'émission de certs). `publish_mcp` est la **seule** action
-> par projet — **zéro DNS** à chaque publication. **Surface web** : annuaire public **oto.ninja/apps**
+> par projet — **zéro DNS** à chaque publication. **Une session MCP ne sert que l'endpoint de projet
+> qui l'a ouverte** (tous modes, `HostDispatch._http`) : présentée ailleurs, y compris sur l'adresse
+> principale, ou après dépublication, elle reçoit le `404 Session not found` d'une session inconnue. **Surface web** : annuaire public **oto.ninja/apps**
 > (`web/AppsView.vue`) via `GET /api/public/mcp-projects` (CORS `*`, liste les projets `anonymous` publiés).
 
 > **Corriger l'instruction servie sans republier (oto-backend#597, 24/09/2026).**

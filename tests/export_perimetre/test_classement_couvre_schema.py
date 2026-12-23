@@ -11,6 +11,7 @@ Chaque refus est prouvé en lui PRÉSENTANT l'anomalie qu'il prétend attraper.
 from __future__ import annotations
 
 import dataclasses
+import re
 
 import pytest
 
@@ -46,6 +47,44 @@ def test_le_classement_couvre_le_schema_reel(schema):
     assert len(schema.colonnes) > 90, "le schéma lu n'est pas celui du démarrage"
     resolu = verifier_classement(schema, cl.CLASSEMENT)
     assert set(resolu) == set(schema.colonnes)
+
+
+def test_le_schema_se_lit_pareil_sous_le_role_applicatif(schema, dsn_role_applicatif):
+    """Le rôle du service n'a aucun droit sur `alembic_version` : une lecture qui dépend
+    des droits (`information_schema`) la perdrait, et le classement serait refusé."""
+    with psycopg.connect(dsn_role_applicatif, row_factory=dict_row) as c:
+        assert lire_schema(c) == schema
+    assert "alembic_version" in schema.colonnes
+
+
+def test_sous_le_role_une_table_inconnue_sans_droits_est_refusee(conn, dsn_role_applicatif):
+    """La garde ne dépend pas des droits : une table que le rôle ne peut pas lire et que
+    personne n'a classée refuse, au lieu de passer inaperçue."""
+    conn.execute("CREATE TABLE table_sans_droits (id BIGSERIAL PRIMARY KEY, org_id BIGINT)")
+    try:
+        with psycopg.connect(dsn_role_applicatif, row_factory=dict_row) as c:
+            message = _refus(lire_schema(c), cl.CLASSEMENT)
+    finally:
+        conn.execute("DROP TABLE table_sans_droits")
+    assert "table `table_sans_droits` non classée" in message
+
+
+def test_les_tables_qu_un_declencheur_nourrit_sont_declarees(conn):
+    """Un déclencheur de suppression qui ÉCRIT ailleurs change ce que les purges comptent
+    et l'ordre où elles vident : chacun est déclaré, lu dans les déclencheurs réels."""
+    reels = {}
+    for r in conn.execute(
+            "SELECT DISTINCT t.tgrelid::regclass::text AS source, p.prosrc AS corps "
+            "FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid "
+            "JOIN pg_class c ON c.oid = t.tgrelid "
+            "WHERE NOT t.tgisinternal AND (t.tgtype & 8) <> 0 "       # DELETE
+            "AND c.relnamespace = 'public'::regnamespace"):
+        for nourrie in re.findall(r"INSERT INTO\s+(\w+)", r["corps"]):
+            reels[nourrie] = r["source"]
+    # L'attribution d'une case partage sa fonction entre les trois gestes : son DELETE
+    # retire la ligne, seules ses branches d'écriture insèrent.
+    assert reels.pop("datastore_cell_sources") == "datastore_rows"
+    assert reels == cl.NOURRIES_PAR_DECLENCHEUR
 
 
 def test_une_entree_qui_nomme_une_vue_classe_sa_table(schema):

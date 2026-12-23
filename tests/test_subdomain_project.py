@@ -1,7 +1,10 @@
 """Endpoint MCP par projet (`<slug>.mcp.oto.cx`, ADR 0032) — parsing, contexte
 anonyme, résolution de credential sans sub, visibilité allowlist, dispatch par Host.
 """
+import asyncio
+
 import pytest
+from fastmcp.server.transforms.visibility import is_enabled
 
 from oto_mcp import access, anon_visibility as av, providers, db, org_store
 from oto_mcp import subdomain_project as sp
@@ -163,70 +166,32 @@ def test_anon_resolver_fail_closed(monkeypatch):
 
 
 # ── Visibilité allowlist (fail-closed) ───────────────────────────────────────
-class _Tool:
-    def __init__(self, name): self.name = name
+def _servis(noms, allow, **opt_ins):
+    """Les outils que `VisibiliteAnonyme` laisse à un projet, parmi `noms`."""
+    from fastmcp.tools.base import Tool
 
-
-class _FakeFastMCP:
-    def __init__(self, names): self._names = names
-    async def list_tools(self, run_middleware=False):
-        return [_Tool(n) for n in self._names]
-
-
-class _FakeCtx:
-    def __init__(self, names): self.fastmcp = _FakeFastMCP(names)
-
-
-class _FakeMwCtx:
-    def __init__(self, names): self.fastmcp_context = _FakeCtx(names)
-
-
-@pytest.mark.asyncio
-async def test_anon_visibility_allowlist(monkeypatch):
-    hidden = {}
-
-    async def _fake_disable(ctx, names, components):
-        hidden["names"] = set(names)
-
-    monkeypatch.setattr(av, "disable_components", _fake_disable)
-    allow = frozenset({"frenchtech_search_annuaire", "frenchtech_evenements"})
-    monkeypatch.setattr(sp, "_CTX", sp._CTX)  # no-op, lisibilité
-    tok = sp._CTX.set(sp.AnonContext(1, 2, allow))
+    def _corps() -> str: return ""
+    outils = [Tool.from_function(_corps, name=n) for n in noms]
+    tok = sp._CTX.set(sp.AnonContext(1, 99, frozenset(allow), **opt_ins))
     try:
-        mw = av.AnonymousVisibilityMiddleware()
-        all_names = ["frenchtech_search_annuaire", "frenchtech_evenements",
-                     "serper_search", "oto_project", "data_write"]
-        await mw.on_initialize(_FakeMwCtx(all_names), lambda c: _async_none())
+        return {t.name for t in asyncio.run(av.VisibiliteAnonyme().list_tools(outils))
+                if is_enabled(t)}
     finally:
         sp._CTX.reset(tok)
+
+
+def test_anon_visibility_allowlist():
     # seuls les hors-preset sont masqués ; le preset reste visible
-    assert hidden["names"] == {"serper_search", "oto_project", "data_write"}
+    preset = {"frenchtech_search_annuaire", "frenchtech_evenements"}
+    assert _servis([*preset, "serper_search", "oto_project", "data_write"], preset) == preset
 
 
-@pytest.mark.asyncio
-async def test_anon_visibility_exposes_datastore_read(monkeypatch):
-    # datastore exposé (lecture) → data_list_datastores/data_rows VISIBLES au handshake
-    # (le bug #193 : le flag rendait résolvable mais laissait masqué). data_write reste
-    # masqué sans opt-in write.
-    hidden = {}
-
-    async def _fake_disable(ctx, names, components):
-        hidden["names"] = set(names)
-
-    monkeypatch.setattr(av, "disable_components", _fake_disable)
-    tok = sp._CTX.set(sp.AnonContext(1, 99, frozenset({"fr_search"}), datastore_exposed=True))
-    try:
-        mw = av.AnonymousVisibilityMiddleware()
-        all_names = ["fr_search", "data_list_datastores", "data_rows",
-                     "data_write", "serper_search"]
-        await mw.on_initialize(_FakeMwCtx(all_names), lambda c: _async_none())
-    finally:
-        sp._CTX.reset(tok)
-    assert hidden["names"] == {"data_write", "serper_search"}
-
-
-async def _async_none():
-    return None
+def test_anon_visibility_exposes_datastore_read():
+    # datastore exposé (lecture) → data_list_datastores/data_rows VISIBLES (#193) ;
+    # data_write reste masqué sans opt-in write.
+    noms = ["fr_search", "data_list_datastores", "data_rows", "data_write", "serper_search"]
+    assert _servis(noms, {"fr_search"}, datastore_exposed=True) == {
+        "fr_search", "data_list_datastores", "data_rows"}
 
 
 # ── Dispatch par Host ────────────────────────────────────────────────────────

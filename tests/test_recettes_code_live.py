@@ -199,13 +199,29 @@ def test_le_recu_reste_des_comptes(capa):
         appeler(op="publish", slug=slug, version=1, params={"company": "acme"})
     assert _code(e) == "test_failed" and "receipt_too_large" in str(e.value)
     plateforme["oui"] = False
-    # Trop gros selon les paramètres : l'exécution rend un échec, pas les données.
+
+
+def test_un_recu_trop_long_ne_fait_pas_echouer_une_execution(capa):
+    """Trop long selon les paramètres : les lignes sont écrites, l'exécution le dit."""
+    appeler, plateforme = capa
     source = ("async def run(oto, params):\n"
-              "    return 'x' * (10000 if params['company'] == 'big' else 1)\n")
+              "    gros = params['company'] == 'big'\n"
+              "    try:\n"
+              "        await oto.call('data_write', {'rows': [{'slug': 'a', 'name': 'É'}],\n"
+              "                                      'key': 'slug'})\n"
+              "    except oto.ToolError:\n"
+              "        pass\n"
+              "    return {'ecrites': 1, 'domaines': ['é%d.test' % i\n"
+              "                                       for i in range(2000 if gros else 1)]}\n")
     slug = _publiee(appeler, plateforme, _corps(source))
-    run = appeler(op="run", slug=slug, params={"company": "big"})["receipt"]
-    assert run["ok"] is False and "receipt_too_large" in run["error"]
-    assert "result" not in run
+    ns = _table()
+    run = appeler(op="run", slug=slug, params={"company": "big"}, datastore=ns)["receipt"]
+    assert run["ok"] is True and run["done"] is True and "error" not in run
+    assert run["result"]["ecrites"] == 1
+    garde = run["result"]["domaines"]
+    assert garde[0] == "é0.test"
+    assert run["receipt_truncated"]["omitted_items"] == {"domaines": 2000 - len(garde)}
+    assert [r["name"] for r in _lignes(ns)] == ["É"]
 
 
 def test_le_contrat_d_une_recette_code(capa):

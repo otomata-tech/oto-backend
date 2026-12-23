@@ -666,8 +666,8 @@ oto_profile	get update	bcb6908e4296dc31
 oto_project	activity archive copy create get handoff inventory link lint list list_templates publish_mcp rank_link runs unarchive unlink unpublish_mcp update	b3d696cca2f91c04
 oto_project_files	delete get list	dda9ed5f5f94085d
 oto_recipe	create describe get list propose publish run sample test versions	ede9e37c55ae35be
-oto_resource	get list share transfer unshare	40a9d7eaa2b6e5f8
-oto_resource_v2	get list share transfer unshare	2f58c80585346ce6
+oto_resource	get list share transfer unshare	c7cf2bc99d561e48
+oto_resource_v2	get list share transfer unshare	8f946d5b62f6eb06
 oto_run_thread	append read	44bbcd76833e2fd0
 oto_scheduled_emails	cancel list	8667993dedb8c784
 oto_search	-	bc9ec7089f5b4e82

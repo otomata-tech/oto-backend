@@ -936,16 +936,18 @@ def grant(
     resource_type: str, resource_id: str, principal_type: str, principal_id: str,
     permission: Optional[str] = None, *, role: Optional[str] = None,
     granted_by: Optional[str] = None, ttl_days: Optional[int] = None,
+    clear_expiry: bool = False,
 ):
     """Accorde un RÔLE (ADR 0048) à un principal. `role` ∈ {viewer, editor, manager}
     prime ; à défaut `permission` read/write est mappé (rétro-compat). `ttl_days` pose
-    l'échéance (otomata-tech/oto#39, règle d'omission : `db.grant_resource`). Rend
-    l'échéance écrite, None = sans échéance. Un partage à une PERSONNE lui garantit
-    d'abord sa maison (`maison_du_partage`)."""
+    l'échéance (otomata-tech/oto#39, règle d'omission : `db.grant_resource`),
+    `clear_expiry` retire celle du partage en place. Rend l'échéance écrite, None = sans
+    échéance. Un partage à une PERSONNE lui garantit d'abord sa maison
+    (`maison_du_partage`)."""
     maison_du_partage(resource_type, principal_type, principal_id)
     return db.grant_resource(resource_type, resource_id, principal_type, principal_id,
                              permission=permission, granted_by=granted_by, role=role,
-                             ttl_days=ttl_days)
+                             ttl_days=ttl_days, clear_expiry=clear_expiry)
 
 
 def revoke(resource_type: str, resource_id: str, principal_type: str, principal_id: str) -> bool:

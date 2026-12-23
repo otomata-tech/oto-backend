@@ -140,7 +140,8 @@ def test_allume_une_org_sans_ligne_lit_le_meme_palier_et_ce_qui_se_propose(monte
         "china_hosting": {
             "models": {m.id: [h["name"] for h in runner_models.hebergement(m.id)["hosts"]
                               if h["region"] == "cn"]
-                       for m in runner_models.MODELES if m.family == "openrouter"},
+                       for m in runner_models.MODELES if m.family == "openrouter"
+                       and m.id in runner_models.MODELES_EN_CHINE},
             "allowed": True,
             "setting": f'PUT /api/orgs/{org["id"]}/model-regions {{"allow_cn": false}}'}}
     assert P.get_mode(org["id"], _F) is None, "lire n'écrit rien"

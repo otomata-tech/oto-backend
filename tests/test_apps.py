@@ -75,6 +75,7 @@ def seams(monkeypatch):
     # aucun par défaut.
     rec["vivants"] = []
     monkeypatch.setattr(db.apps, "app_role_grants", lambda rid: rec["vivants"])
+    monkeypatch.setattr(db.apps, "expired_app_grants", lambda rid: [])
     rec["en_attente"] = []
     from oto_mcp import partage_en_attente
     monkeypatch.setattr(partage_en_attente, "lister", lambda kind, rid: rec["en_attente"])
@@ -801,19 +802,18 @@ def test_poser_un_role_que_le_brouillon_corrige_passe(seams, monkeypatch):
 
 
 def test_partager_en_utiliser_une_app_hors_standard_est_refuse(seams, exige, monkeypatch):
-    from oto_mcp.capabilities import resources
+    from oto_mcp.capabilities import apps_reprise
     monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, manifest=GOOD) if i == 5
                         else None)
-    inp = resources.ResourceInput(op="share", resource_type="app", resource_id="5")
-    e = _hors_standard(lambda: resources._standard_d_app(inp, "5", "contributor",
-                                                         ("user", "u2")))
+    e = _hors_standard(lambda: apps_reprise.juger("app", "5", "contributor", ("user", "u2"),
+                                                  None))
     assert "would be shared as Use" in e.message
-    _hors_standard(lambda: resources._standard_d_app(inp, "5", "contributor", None))
-    resources._standard_d_app(inp, "5", "viewer", ("user", "u2"))  # Voir : n'écrit rien
-    resources._standard_d_app(inp, "5", "editor", ("user", "u2"))  # Modifier : réécrit
-    resources._standard_d_app(inp, "5", "contributor", ("user", "u1"))  # à qui la possède
+    _hors_standard(lambda: apps_reprise.juger("app", "5", "contributor", None, None))
+    apps_reprise.juger("app", "5", "viewer", ("user", "u2"), None)  # Voir : n'écrit rien
+    apps_reprise.juger("app", "5", "editor", ("user", "u2"), None)  # Modifier : réécrit
+    apps_reprise.juger("app", "5", "contributor", ("user", "u1"), None)  # à qui la possède
     monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, manifest=CONFORME))
-    resources._standard_d_app(inp, "5", "contributor", ("user", "u2"))
+    apps_reprise.juger("app", "5", "contributor", ("user", "u2"), None)
 
 
 
@@ -1046,7 +1046,7 @@ def test_eteint_la_creation_partagee_par_defaut_passe_avertie(seams):
 
 def test_eteint_preter_poser_un_role_et_partager_passent(seams, monkeypatch):
     from oto_mcp import roles
-    from oto_mcp.capabilities import apps_appel, resources
+    from oto_mcp.capabilities import apps_appel, apps_reprise
     monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, manifest=GOOD) if i == 5
                         else None)
     monkeypatch.setattr(ownership, "can_govern", lambda *a: True)
@@ -1060,8 +1060,7 @@ def test_eteint_preter_poser_un_role_et_partager_passent(seams, monkeypatch):
     monkeypatch.setattr(db.apps, "set_acts_as", preter)
     with pytest.raises(Prete):
         A._app(CTX, A.AppInput(op="act_as", app_id=5, enabled=True, expected_rev="abc"))
-    inp = resources.ResourceInput(op="share", resource_type="app", resource_id="5")
-    resources._standard_d_app(inp, "5", "contributor", ("user", "u2"))
+    apps_reprise.juger("app", "5", "contributor", ("user", "u2"), None)
 
 
 def test_un_brouillon_prive_reglage_eteint_ne_dit_pas_qu_il_serait_refuse_ici(seams):

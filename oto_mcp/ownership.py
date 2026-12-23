@@ -516,6 +516,12 @@ class ResourceKind:
     # rid -> org de RANGEMENT d'une ressource perso (`projects.context_org_id`) ; None si
     # le kind ne l'enregistre pas. Sert `resource_org` (org_origin, ADR 0071).
     context_org: Optional[Callable[[str], Optional[int]]] = None
+    # Une ressource PERSO de ce kind se gouverne aussi par les admins de l'org où elle
+    # est rangée (`context_org`) — re-partager / révoquer, JAMAIS transférer. Les apps
+    # seulement : une app perso d'un membre, partagée à son org, se gérait par son seul
+    # propriétaire, et un admin de l'org ne pouvait même pas lire qui y a accès
+    # (retour HiPay, 15/12/2026, app « Base agentique »).
+    org_admin_governs_personal: bool = False
 
 
 #: Le type de ressource d'un tableau du datastore, **tel qu'il est ÉCRIT EN BASE**
@@ -794,6 +800,18 @@ def _gouverne(owner: Optional[tuple], transfere: Callable[[], bool],
     return owner is not None and (transfere() or gerant())
 
 
+def _admin_de_l_org_de_rangement(sub: str, k: Optional[ResourceKind],
+                                 owner: Optional[tuple], resource_id: str) -> bool:
+    """Un admin de l'org où est RANGÉE une ressource perso d'un kind qui l'accepte
+    (`org_admin_governs_personal`, les apps) la gouverne. Le transfert, lui, reste au
+    propriétaire (`can_transfer`) : l'admin partage, il ne s'approprie pas."""
+    if (k is None or not k.org_admin_governs_personal or k.context_org is None
+            or owner is None or owner[0] != "user"):
+        return False
+    org = k.context_org(str(resource_id))
+    return org is not None and roles.is_org_admin(sub, int(org))
+
+
 def can_govern(sub: str, resource_type: str, resource_id: str) -> bool:
     """Plan GOUVERNANCE (ADR 0048) : re-partager / révoquer / supprimer / publier, SANS
     lire le contenu. **Grantable** = owner ∪ **grant `gérant`** ∪ escalade `roles.py`. Le
@@ -801,9 +819,11 @@ def can_govern(sub: str, resource_type: str, resource_id: str) -> bool:
     le propriétaire est déjà lu : `can_govern_many`, même règle (`_gouverne`)."""
     if (k := RESOURCE_KINDS.get(resource_type)) and k.governed_by:  # une page → son projet
         return (cible := k.governed_by(resource_id)) is not None and can_govern(sub, *cible)
-    return _gouverne(owner_of(resource_type, resource_id),
-                     lambda: can_transfer(sub, resource_type, resource_id),
-                     lambda: _has_manager_grant(sub, resource_type, resource_id))
+    owner = owner_of(resource_type, resource_id)
+    return (_gouverne(owner,
+                      lambda: can_transfer(sub, resource_type, resource_id),
+                      lambda: _has_manager_grant(sub, resource_type, resource_id))
+            or _admin_de_l_org_de_rangement(sub, k, owner, resource_id))
 
 
 def can_govern_many(sub: str, resource_type: str,
@@ -839,8 +859,9 @@ def can_govern_many(sub: str, resource_type: str,
     gerants = (db.manager_resource_grants(resource_type, a_lire,
                                           accessor_scope(sub).principal_pairs())
                if a_lire else set())
-    return {str(rid): _gouverne(o, lambda o=o: transfere(o),
-                                lambda rid=rid: str(rid) in gerants)
+    return {str(rid): (_gouverne(o, lambda o=o: transfere(o),
+                                 lambda rid=rid: str(rid) in gerants)
+                       or _admin_de_l_org_de_rangement(sub, k, o, str(rid)))
             for rid, o in owners.items()}
 
 

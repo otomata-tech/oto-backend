@@ -24,6 +24,7 @@ les échéances : une seule vérité.
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import logging
 import types
@@ -395,8 +396,8 @@ class TriggerInput(BaseModel):
         "`input`, `tools`, `max_steps`, `max_tokens`, `max_run_seconds`, "
         "`payload_mode`/`payload_fields` are refused (`recipe_trigger_field`). Set at "
         "create only: an agent never becomes, or stops being, a recipe agent "
-        "(`recipe_immutable`). The run is the owner's (or, with run_now, the "
-        "caller's): their rights on the table, their connectors. update is partial (an "
+        "(`recipe_immutable`). The run is always the owner's: "
+        "their rights on the table, their connectors. update is partial (an "
         "omitted key is kept, `datastore: null` clears it) and reserved to the owner or "
         "an org admin (`recipe_owner_only`)."))
 
@@ -563,9 +564,12 @@ class Trigger(BaseModel):
     queue_held: Optional[int] = None
     #: Ce que l'APPELANT peut faire de cet agent (`_acces_agent`) : `owner`, `admin`,
     #: `editor` ou `viewer`. `can_edit` / `can_share` en sont la projection, pour
-    #: qu'un écran grise ses boutons sans re-déduire la règle.
+    #: qu'un écran grise ses boutons sans re-déduire la règle. `can_run` = peut le LANCER
+    #: à la main (`run_now`, `rerun`) : comme `can_edit`, sauf l'agent Slack de l'org, que
+    #: son propriétaire seul lance. Le run agit toujours avec les comptes du propriétaire.
     my_access: Optional[str] = None
     can_edit: Optional[bool] = None
+    can_run: Optional[bool] = None
     can_share: Optional[bool] = None
     #: Qui le VOIT au-delà de son propriétaire et des admins (`_acces_agent.
     #: avec_visibilites`) : `{"org": "editor"|"viewer"|null, "people": n}`.
@@ -1675,12 +1679,137 @@ def _creer_un_agent_recette(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     return {"trigger": _avec_hook(ctx.org_id, t)}
 
 
-def _lancer_un_agent_recette(ctx: ResolvedCtx, inp: TriggerInput, t: dict) -> dict:
+def _porteur_du_run(ctx: ResolvedCtx, t: Optional[dict], *,
+                    au_nom_de_l_appelant: bool = False
+                    ) -> tuple[ResolvedCtx, Optional[str]]:
+    """Sous QUI part un run lancé à la main, et qui l'a lancé : `(contexte du porteur,
+    `lance_par`)`, après avoir jugé le droit de lancer l'agent tel qu'il est aujourd'hui :
+    le niveau d'accès (`_acces_agent.lancable`), puis le forfait (`_exiger_le_forfait`, sur
+    le modèle de l'agent). `run_now` et `rerun` passent tous deux par ici : relancer demande
+    les mêmes droits que lancer, et `can_run` en est la projection.
+
+    ⚠️ Le porteur est le PROPRIÉTAIRE de l'agent (22/12/2026), comme à l'heure prévue : le
+    même agent donne le même résultat, avec les mêmes comptes, quel que soit celui qui
+    clique. Celui qui a cliqué reste écrit sur le travail (`db.CHAMP_LANCE_PAR`, servi
+    `launched_by`).
+
+    Deux appels gardent l'identité de l'APPELANT, et le droit de modifier l'agent qu'ils
+    demandaient déjà — ils ne sont pas un lancement à la main :
+    - l'ENCHAÎNEMENT : un agent hébergé lance le suivant, qui part sous le porteur du
+      travail appelant (`_maillon_suivant`). L'agent Slack de l'org fait exception : son
+      propriétaire seul le lance, d'où que vienne l'appel ;
+    - une APP (`au_nom_de_l_appelant`, `lancer_pour_une_app`) : son lecteur a consenti à
+      un run en son nom, et c'est lui qui en lit le résultat et les fichiers."""
+    enchaine = verrou_org.travail_de_la_requete() is not None
+    niveau = _acces_agent.exiger(ctx, t, _acces_agent.ECRIRE + (
+        () if au_nom_de_l_appelant or enchaine else ("viewer",)))
+    if au_nom_de_l_appelant:
+        return ctx, None
+    if not _acces_agent.lancable(t, niveau):
+        raise AuthzDenied(
+            403, "trigger_run_forbidden",
+            "cet agent répond dans le Slack de l'org : seul son propriétaire le lance ou "
+            "le relance à la main. Les membres lui écrivent dans Slack."
+            if niveau in _acces_agent.ECRIRE else
+            f"tu as accès à cet agent en {niveau} : le lancer est réservé à son "
+            "propriétaire, aux personnes avec qui il est partagé en écriture, et aux "
+            "admins de l'org.")
+    if enchaine:
+        return ctx, None
+    _exiger_le_forfait(ctx, t, t.get("model"))
+    return dataclasses.replace(ctx, sub=t["sub"]), ctx.sub
+
+
+def _exiger_le_forfait(ctx: ResolvedCtx, t: dict, modele: Optional[str]) -> None:
+    """Un run qui consommera l'abonnement personnel du PROPRIÉTAIRE ne se lance que par
+    lui, ou par qui il le prête pour cet agent : la règle d'une retouche
+    (`_abonnement.exiger_le_droit_de_modifier`). Jugée sur le modèle de l'agent
+    (`_porteur_du_run`), et pour `rerun` sur celui du run rejoué aussi : c'est lui qui part."""
+    if t["sub"] == ctx.sub:
+        return
+    prete = _acces_agent.prete(ctx.sub, t)
+    _abonnement.exiger_le_droit_de_modifier(
+        ctx.sub, t, runner_models.famille(modele), {"model": modele}, prete=prete,
+        collectif=prete and not _acces_agent.prete_nommement(ctx.sub, t))
+
+
+def lancer_pour_une_app(ctx: ResolvedCtx, trigger_id: int,
+                        handoff: Optional[str]) -> dict:
+    """Le run qu'une APP lance pour son lecteur (`apps_appel`, action `start_agent`) : au
+    nom du LECTEUR (`ctx.sub`), qui y a consenti, avec le droit de modifier l'agent."""
+    inp = TriggerInput(op="run_now", trigger_id=trigger_id, handoff=handoff)
+    return _lancer_maintenant(ctx, _noms_canoniques(ctx, inp), au_nom_de_l_appelant=True)
+
+
+def _lancer_maintenant(ctx: ResolvedCtx, inp: TriggerInput, *,
+                       au_nom_de_l_appelant: bool = False) -> dict:
+    """`op=run_now` : UN run tout de suite, sous l'identité que dit `_porteur_du_run`."""
+    # Gardé sur le RUNNER, pas sur `enabled` (`_exiger_lancable`).
+    t = db.get_trigger(inp.trigger_id, ctx.org_id)
+    porteur, lance_par = _porteur_du_run(ctx, t, au_nom_de_l_appelant=au_nom_de_l_appelant)
+    if _declencheur_recette.est_recette(t):
+        return _lancer_un_agent_recette(ctx, inp, t, porteur, lance_par)
+    _exiger_lancable(ctx, t, t.get("procedure"), t.get("model"))
+    # Un travail de cet agent attend déjà un worker : un second ne partirait pas
+    # plus tôt, il doublerait le run. Le prédicat est celui de `clear_queue`.
+    # ⚠️ Sauf un ENCHAÎNEMENT qui passe un `handoff` : il n'en double aucun autre
+    # (une flotte de A qui passe chacun son résultat à B, un éventail A → B → D et
+    # A → C → D), et la chaîne le borne (`chain_*`, dont le budget par départ). Une
+    # personne n'a pas cette borne : avec ou sans `handoff`, un seul run en attente.
+    chaine = _maillon_suivant(ctx.org_id, inp.trigger_id)
+    en_attente = (0 if chaine and inp.handoff
+                  else db.file_du_declencheur(t["id"], ctx.org_id)["pending"])
+    if en_attente:
+        raise AuthzDenied(409, "run_already_queued",
+                          f"une exécution de cet agent est déjà en file ({en_attente} "
+                          "en attente) : elle partira dès qu'une place se libère. "
+                          "Suis-la dans l'historique de l'agent, ou vide la file "
+                          "(`op=clear_queue`) avant d'en relancer une.")
+    # La MÊME charge que l'horloge (`runner_tick.charge_du_declencheur`), datée
+    # de maintenant. Puis le chemin d'un enfilage à la main
+    # (`runner_jobs.charge_et_modele`) : outils au canonique, famille
+    # redéduite, garde d'abonnement — tout cela jugé sur le PORTEUR du run
+    # (`_porteur_du_run`), pas sur celui qui a cliqué.
+    charge = runner_tick.charge_du_declencheur(
+        {**t, "tz": t.get("tz") or _TZ_DEFAUT},
+        datetime.datetime.now(datetime.timezone.utc),
+        origine="enchaîné" if chaine else "à la demande",
+        relais=runner_tick.cibles_du_relais({**t, "org_id": ctx.org_id}),
+        sub=porteur.sub)
+    if inp.handoff:
+        charge["input"] = _instruction.transmise(
+            charge["input"], inp.handoff,
+            depuis=(f"the agent “{chaine['parent_label']}” (job {chaine['parent_job']})"
+                    if chaine and chaine.get("parent_label")
+                    else f"hosted job {chaine['parent_job']}" if chaine else None))
+    charge = runner_jobs.charge_et_modele(porteur, runner_jobs.JobsInput(
+        op="enqueue", kind="start",
+        payload={k: v for k, v in charge.items() if v is not None}))
+    # Depuis un agent hébergé, l'enfant tourne avec SA liste, même plus fournie que
+    # celle du parent (relais, en attendant #1499) — mais pas avec un rôle plateforme
+    # que le parent n'exerce pas : l'enfant tourne sous le même porteur, avec les
+    # `oto_admin_*` de SON agent (#1499).
+    exiger_un_lancement_sans_role_plateforme(ctx.org_id, t["id"], porteur.sub)
+    res = db.enqueue_job(ctx.org_id, "start", payload=charge, sub=porteur.sub,
+                         chaine=chaine, lance_par=lance_par)
+    logger.info("déclencheur %s (org %s) : run lancé à la demande de %s — job %s%s",
+                inp.trigger_id, ctx.org_id, ctx.sub, res["id"],
+                f", maillon {chaine['depth']} après le job {chaine['parent_job']}"
+                if chaine else "")
+    return {"ok": True,
+            "job": {"id": res["id"], "status": res["status"],
+                    "due_at": str(res["due_at"]),
+                    **({"chain": chaine} if chaine else {})},
+            "trigger": _avec_hook(ctx.org_id, t)}
+
+
+def _lancer_un_agent_recette(ctx: ResolvedCtx, inp: TriggerInput, t: dict,
+                             porteur: ResolvedCtx, lance_par: Optional[str]) -> dict:
     """`op=run_now` d'un agent-recette : la recette épinglée revérifiée, un worker
     `recette` vivant, la même borne de file qu'un agent, puis la charge de
-    l'horloge (`_declencheur_recette.charge`) sous l'identité de l'APPELANT. Un
-    `handoff` n'a nulle part où aller (aucune instruction) : il est écarté, et la
-    réponse le dit (`handoff_ignored`)."""
+    l'horloge (`_declencheur_recette.charge`) sous l'identité du PORTEUR
+    (`_porteur_du_run`). Un `handoff` n'a nulle part où aller (aucune instruction) : il
+    est écarté, et la réponse le dit (`handoff_ignored`)."""
     refus = _declencheur_recette.motif_de_refus(t)
     if refus is not None:
         raise AuthzDenied(409, "trigger_recipe_unavailable",
@@ -1697,11 +1826,11 @@ def _lancer_un_agent_recette(ctx: ResolvedCtx, inp: TriggerInput, t: dict) -> di
     chaine = _maillon_suivant(ctx.org_id, inp.trigger_id)
     charge = _declencheur_recette.charge(
         t, "enchaîné" if chaine else "à la demande",
-        project_id=_projet_de_l_agent.de_l_agent(t, ctx.sub).project_id)
-    exiger_un_lancement_sans_role_plateforme(ctx.org_id, t["id"], ctx.sub)
+        project_id=_projet_de_l_agent.de_l_agent(t, porteur.sub).project_id)
+    exiger_un_lancement_sans_role_plateforme(ctx.org_id, t["id"], porteur.sub)
     res = db.enqueue_job(ctx.org_id, "start",
                          payload={k: v for k, v in charge.items() if v is not None},
-                         sub=ctx.sub, chaine=chaine)
+                         sub=porteur.sub, chaine=chaine, lance_par=lance_par)
     logger.info("agent-recette %s (org %s) : run lancé à la demande de %s — job %s",
                 t["id"], ctx.org_id, ctx.sub, res["id"])
     return {"ok": True,
@@ -1772,9 +1901,10 @@ def _relancer(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     rejouer CE run-là — même procédure (#1502 : un travail ne lit que
     `payload.procedure`), même instruction (datée de l'occurrence d'origine), même
     liste d'outils. Puis le chemin d'un enfilage à la main (`runner_jobs.charge_et_modele`) :
-    outils au canonique, famille redéduite, garde d'abonnement sur l'APPELANT. Les champs
-    que le serveur seul écrit (`_plateforme`, `_perime_apres_s`, la lignée) sont retirés
-    par `enqueue_job` : une relance n'est le maillon d'aucune chaîne.
+    outils au canonique, famille redéduite, garde d'abonnement sur le PROPRIÉTAIRE. Les
+    champs que le serveur seul écrit (`_plateforme`, `_perime_apres_s`, la lignée, qui
+    l'avait lancé) sont retirés par `enqueue_job` : une relance n'est le maillon d'aucune
+    chaîne.
 
     ⚠️ **Une PERSONNE seule** : la liste d'outils d'origine peut être plus large que celle
     de l'agent aujourd'hui, et c'est elle que le run exercera (`outils_du_travail`). Sous
@@ -1782,10 +1912,14 @@ def _relancer(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     propriétaire a réduite depuis — l'élargissement que `tools_human_only` refuse. Un
     agent hébergé a `run_now`, qui part de la configuration du moment.
 
-    ⚠️ L'identité est l'APPELANT (`ctx.sub`), comme `run_now` : un run lancé à la main
-    tourne en ton nom. Pas bornée par `run_already_queued` (relancer UNE occurrence n'en
-    double aucune autre), mais par ses propres relances : une relance du même travail
-    encore en vol refuse la suivante (`rerun_already_queued`)."""
+    ⚠️ L'identité est le PROPRIÉTAIRE, comme `run_now`, et relancer demande les mêmes
+    droits que lancer l'agent tel qu'il est aujourd'hui (`_porteur_du_run`). En plus, seul un
+    run qui tournait DÉJÀ sous lui se relance (`rerun_other_identity`) : rejouer un run,
+    c'est rejouer sa consigne avec les mêmes comptes. Un run d'avant un don, d'un membre
+    qui a écrit à l'agent Slack ou d'un enchaînement ne se rejoue donc pas. Pas bornée
+    par `run_already_queued` (relancer UNE occurrence n'en double aucune autre), mais par
+    ses propres relances : une relance du même travail encore en vol refuse la suivante
+    (`rerun_already_queued`)."""
     if verrou_org.travail_de_la_requete() is not None:
         raise AuthzDenied(403, "rerun_human_only",
                           "op=rerun replays a past run with the tools it had then: a person "
@@ -1794,7 +1928,7 @@ def _relancer(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     if inp.job_id is None:
         raise AuthzDenied(400, "missing_fields", "rerun exige `job_id`")
     t = db.get_trigger(inp.trigger_id, ctx.org_id)
-    _acces_agent.exiger(ctx, t, _acces_agent.ECRIRE)
+    porteur, lance_par = _porteur_du_run(ctx, t)
     job = db.get_job(int(inp.job_id), ctx.org_id)
     charge_d_origine = (job or {}).get("payload") or {}
     # ⚠️ Comparés en TEXTE : la base les joint ainsi (`t.id::text = payload->>'trigger_id'`).
@@ -1802,6 +1936,11 @@ def _relancer(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     if not job or str(charge_d_origine.get("trigger_id")) != str(t["id"]):
         raise AuthzDenied(404, "job_not_found",
                           f"aucun run {inp.job_id} de cet agent dans l'org")
+    if job.get("sub") != t["sub"]:
+        raise AuthzDenied(409, "rerun_other_identity",
+                          f"le run {inp.job_id} n'a pas tourné sous le propriétaire actuel "
+                          "de l'agent : il ne se relance pas, pour personne. Lance l'agent "
+                          "(`op=run_now`).")
     if job.get("kind") != "start" or not charge_d_origine.get("procedure"):
         raise AuthzDenied(400, "job_not_rerunnable",
                           f"le travail {inp.job_id} est une reprise de fil (`continue`), "
@@ -1813,6 +1952,7 @@ def _relancer(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         raise AuthzDenied(409, "job_not_finished",
                           f"le run {inp.job_id} n'est pas fini (`{job.get('status')}`) : "
                           "il se relance une fois terminé.")
+    _exiger_le_forfait(ctx, t, charge_d_origine.get("model"))
     _exiger_lancable(ctx, t, charge_d_origine.get("procedure"),
                      charge_d_origine.get("model"))
     en_vol = db.relances_en_vol(int(inp.job_id), t["id"], ctx.org_id)
@@ -1820,13 +1960,14 @@ def _relancer(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         raise AuthzDenied(409, "rerun_already_queued",
                           f"une relance du run {inp.job_id} attend ou tourne encore : "
                           "suis-la dans l'historique de l'agent.")
-    charge = runner_jobs.charge_et_modele(ctx, runner_jobs.JobsInput(
+    charge = runner_jobs.charge_et_modele(porteur, runner_jobs.JobsInput(
         op="enqueue", kind="start",
         payload={k: v for k, v in charge_d_origine.items() if v is not None}))
     charge["trigger_id"] = t["id"]
     charge[db.CHAMP_RELANCE] = int(inp.job_id)
-    exiger_un_lancement_sans_role_plateforme(ctx.org_id, t["id"], ctx.sub)
-    res = db.enqueue_job(ctx.org_id, "start", payload=charge, sub=ctx.sub, chaine=None)
+    exiger_un_lancement_sans_role_plateforme(ctx.org_id, t["id"], porteur.sub)
+    res = db.enqueue_job(ctx.org_id, "start", payload=charge, sub=porteur.sub,
+                         chaine=None, lance_par=lance_par)
     logger.info("déclencheur %s (org %s) : run %s RELANCÉ à la demande de %s — job %s",
                 t["id"], ctx.org_id, inp.job_id, ctx.sub, res["id"])
     return {"ok": True,
@@ -2174,64 +2315,7 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         return _relancer(ctx, inp)
 
     if inp.op == "run_now":
-        # Gardé sur le RUNNER, pas sur `enabled` (`_exiger_lancable`).
-        t = db.get_trigger(inp.trigger_id, ctx.org_id)
-        _acces_agent.exiger(ctx, t, _acces_agent.ECRIRE)
-        if _declencheur_recette.est_recette(t):
-            return _lancer_un_agent_recette(ctx, inp, t)
-        _exiger_lancable(ctx, t, t.get("procedure"), t.get("model"))
-        # Un travail de cet agent attend déjà un worker : un second ne partirait pas
-        # plus tôt, il doublerait le run. Le prédicat est celui de `clear_queue`.
-        # ⚠️ Sans `handoff` seulement : un run qui reçoit un contexte n'en double aucun
-        # autre (une flotte de A qui passe chacun son résultat à B, un éventail
-        # A → B → D et A → C → D). Ceux-là sont bornés par la chaîne (`chain_*`, dont
-        # le budget par départ), pas par la file.
-        en_attente = (0 if inp.handoff
-                      else db.file_du_declencheur(t["id"], ctx.org_id)["pending"])
-        if en_attente:
-            raise AuthzDenied(409, "run_already_queued",
-                              f"une exécution de cet agent est déjà en file ({en_attente} "
-                              "en attente) : elle partira dès qu'une place se libère. "
-                              "Suis-la dans l'historique de l'agent, ou vide la file "
-                              "(`op=clear_queue`) avant d'en relancer une.")
-        # La MÊME charge que l'horloge (`runner_tick.charge_du_declencheur`), datée
-        # de maintenant. Puis le chemin d'un enfilage à la main
-        # (`runner_jobs.charge_et_modele`) : outils au canonique, famille
-        # redéduite, garde d'abonnement sur l'appelant.
-        # ⚠️ L'identité est l'APPELANT (`ctx.sub`), pas le propriétaire : un run
-        # lancé à la main tourne en ton nom — comme le bouton de l'écran.
-        chaine = _maillon_suivant(ctx.org_id, inp.trigger_id)
-        charge = runner_tick.charge_du_declencheur(
-            {**t, "tz": t.get("tz") or _TZ_DEFAUT},
-            datetime.datetime.now(datetime.timezone.utc),
-            origine="enchaîné" if chaine else "à la demande",
-            relais=runner_tick.cibles_du_relais({**t, "org_id": ctx.org_id}),
-            sub=ctx.sub)
-        if inp.handoff:
-            charge["input"] = _instruction.transmise(
-                charge["input"], inp.handoff,
-                depuis=(f"the agent “{chaine['parent_label']}” (job {chaine['parent_job']})"
-                        if chaine and chaine.get("parent_label")
-                        else f"hosted job {chaine['parent_job']}" if chaine else None))
-        charge = runner_jobs.charge_et_modele(ctx, runner_jobs.JobsInput(
-            op="enqueue", kind="start",
-            payload={k: v for k, v in charge.items() if v is not None}))
-        # Depuis un agent hébergé, l'enfant tourne avec SA liste, même plus fournie que
-        # celle du parent (relais, en attendant #1499) — mais pas avec un rôle plateforme
-        # que le parent n'exerce pas : l'enfant tourne sous le même porteur, avec les
-        # `oto_admin_*` de SON agent (#1499).
-        exiger_un_lancement_sans_role_plateforme(ctx.org_id, t["id"], ctx.sub)
-        res = db.enqueue_job(ctx.org_id, "start", payload=charge, sub=ctx.sub,
-                             chaine=chaine)
-        logger.info("déclencheur %s (org %s) : run lancé à la demande de %s — job %s%s",
-                    inp.trigger_id, ctx.org_id, ctx.sub, res["id"],
-                    f", maillon {chaine['depth']} après le job {chaine['parent_job']}"
-                    if chaine else "")
-        return {"ok": True,
-                "job": {"id": res["id"], "status": res["status"],
-                        "due_at": str(res["due_at"]),
-                        **({"chain": chaine} if chaine else {})},
-                "trigger": _avec_hook(ctx.org_id, t)}
+        return _lancer_maintenant(ctx, inp)
 
     if inp.op == "take_over":
         # ⚠️ ADMIN d'org seulement, et seulement l'agent d'un membre PARTI : c'est
@@ -2746,10 +2830,10 @@ def _apres_le_don(ctx: ResolvedCtx, t: dict, *, garder: bool, pret_avant: bool) 
         # Transféré à l'instant, introuvable ensuite : supprimé entre-temps. Rien à
         # servir — le dire plutôt que rendre l'agent d'avant le don.
         raise AuthzDenied(404, "trigger_not_found", "automatisation inconnue")
+    niveau = _acces_agent.niveau(ctx.sub, ctx.org_id, lu)
     servi = _acces_agent.avec_acces(
         _acces_agent.avec_visibilites(ctx.org_id, [_avec_hook(ctx.org_id, lu)])[0],
-        _acces_agent.niveau(ctx.sub, ctx.org_id, lu),
-        ferme=_acces_agent.forfait_ferme(ctx.sub, lu))
+        niveau, ferme=_acces_agent.forfait_ferme(ctx.sub, lu))
     personnel = lu.get("model") in runner_models.MODELES_PERSONNELS
     pool = personnel and int(lu["id"]) in db.servis_par_le_pool([int(lu["id"])])
     if not personnel:
@@ -3282,13 +3366,13 @@ async def _ajouter_tool_warnings(ctx: ResolvedCtx, rep: dict) -> dict:
 
 
 def _avec_mon_acces(ctx: ResolvedCtx, rep: dict) -> dict:
-    """Pose `my_access`/`can_edit`/`can_share` sur LE déclencheur d'une réponse qui ne
+    """Pose `my_access`/`can_edit`/`can_run`/`can_share` sur LE déclencheur d'une réponse qui ne
     l'a pas déjà (create, update, rotations, reprise…) — une règle, un endroit."""
     t = rep.get("trigger")
     if t and "my_access" not in t:
+        niveau = _acces_agent.niveau(ctx.sub, ctx.org_id, t)
         rep["trigger"] = _acces_agent.avec_acces(
-            t, _acces_agent.niveau(ctx.sub, ctx.org_id, t),
-            ferme=_acces_agent.forfait_ferme(ctx.sub, t))
+            t, niveau, ferme=_acces_agent.forfait_ferme(ctx.sub, t))
     return rep
 
 
@@ -3531,6 +3615,9 @@ CAPABILITIES += [
             DeclaredError(404, "job_not_found",
                           "`rerun` d'un travail inconnu dans l'org, ou qui n'est pas un "
                           "run de cet agent (même 404, sans oracle)"),
+            DeclaredError(409, "rerun_other_identity",
+                          "`rerun` d'un run qui n'a pas tourné sous le propriétaire actuel "
+                          "de l'agent (son `sub` n'est pas celui de l'agent) : `run_now`"),
             DeclaredError(400, "job_not_rerunnable",
                           "`rerun` d'une reprise de fil (`continue`), ou d'un travail "
                           "sans procédure"),
@@ -3541,8 +3628,8 @@ CAPABILITIES += [
                           "`rerun` alors qu'une relance du même travail attend ou tourne "
                           "encore"),
             DeclaredError(409, "run_already_queued",
-                          "`run_now` sans `handoff` alors qu'une exécution de cet "
-                          "agent est déjà en file (`pending`)"),
+                          "`run_now` alors qu'une exécution de cet agent est déjà en file "
+                          "(`pending`), sauf un enchaînement qui passe un `handoff`"),
             DeclaredError(403, "org_admin_required",
                           "`take_over` par quelqu'un qui n'est pas admin de l'org"),
             DeclaredError(403, "owner_still_member",
@@ -3592,6 +3679,10 @@ CAPABILITIES += [
             DeclaredError(403, "trigger_edit_forbidden",
                           "l'agent est visible mais pas à toi de le modifier (partagé en "
                           "lecture), ou de le supprimer/partager (propriétaire et admins)"),
+            DeclaredError(403, "trigger_run_forbidden",
+                          "`run_now`/`rerun` d'un agent visible que l'appelant ne peut pas "
+                          "lancer : partagé en lecture seule, ou l'agent Slack de l'org, "
+                          "que son propriétaire seul lance (`can_run` le dit)"),
             DeclaredError(404, "share_not_org_member",
                           "`share` vers quelqu'un qui n'est pas membre de l'org de l'agent"),
             DeclaredError(400, "share_target_required",
@@ -3642,17 +3733,21 @@ CAPABILITIES += [
             "agents under, \"\" clears it — `trigger_ids=[…]` instead of `trigger_id` "
             "files up to 100 agents in one call, `folder` only) / delete / run_now (start "
             "ONE run now, without waiting for the clock — same payload as a scheduled "
-            "occurrence, stamped with the current time; works on a paused agent; needs "
-            "edit access; the run acts as YOU, the caller, and is filed under the "
-            "agent's own history; returns `job` {id, status, due_at} — the call does "
+            "occurrence, stamped with the current time; works on a paused agent; the run "
+            "acts as the agent's OWNER, with their accounts, whoever starts it: only the "
+            "owner, org admins and people it is shared with as editor may "
+            "(the org's Slack agent: its owner alone) "
+            "(`can_run`, else `trigger_run_forbidden`); filed under the agent's own "
+            "history with who started it; returns `job` {id, status, due_at} — the call does "
             "not wait for the run; refused like `create` when nothing serves the "
             "agent's model, `trigger_no_model` when it declares no catalogued model, "
-            "`run_already_queued` while one of its runs still waits for a worker (unless "
-            "you pass a `handoff`) / rerun (`job_id` = a FINISHED run of this agent: "
+            "`run_already_queued` while one of its runs still waits for a worker (except a "
+            "chained run with a `handoff`) / rerun (`job_id` = a FINISHED run of this agent: "
             "runs it again with that run's own payload — same procedure, instruction "
-            "and tools, not today's config — filed under the agent like run_now, acting "
-            "as YOU; people only (`rerun_human_only`); `job_not_found` if it is not a "
-            "run of this agent, `job_not_finished` while it waits or runs, "
+            "and tools, not today's config — same rights and identity as run_now; people "
+            "only (`rerun_human_only`); `job_not_found` if it is not a run of this agent, "
+            "`rerun_other_identity` if it did not run as the agent's current owner, "
+            "`job_not_finished` while it waits or runs, "
             "`rerun_already_queued` while a rerun of it is still live; returns `job` "
             "and `rerun_of`). "
             "CHAINING: a hosted agent with `oto_trigger` in its tools calls "
@@ -3730,8 +3825,8 @@ CAPABILITIES += [
             "`agent_default_sharing_removed`). list/get only "
             "return agents you own, that are shared with you, or all of them for an "
             "org admin; each carries `my_access` (owner/admin/editor/viewer), "
-            "`can_edit`, `can_share`, and `visibility` ({org: editor|viewer|null, "
-            "people: n}; org null and people 0 = private). op=share (owner or org admin; `share_with_email` "
+            "`can_edit`, `can_run`, `can_share`, and `visibility` "
+            "({org: editor|viewer|null, people: n}; org null and people 0 = private). op=share (owner or org admin; `share_with_email` "
             "or `share_with_sub` of a member of THIS org, `share_with_group` (a team of it), "
             "or `everyone=true`; `role` "
             "editor|viewer) / unshare / shares. An editor may update, enable, disable "

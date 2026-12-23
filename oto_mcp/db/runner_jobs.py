@@ -136,6 +136,12 @@ CHAMP_CHAINE = "_chaine"
 #: (`relances_en_vol`) et à relier les deux dans l'historique de l'agent.
 CHAMP_RELANCE = "rerun_of"
 
+#: QUI a lancé ce travail à la main (`runner.triggers op=run_now|rerun`) : le compte de
+#: la personne, quand le travail, lui, porte l'identité du propriétaire de l'agent
+#: (`runner_jobs.sub`). Écrit par le serveur seul, comme `_chaine`. Absent = lancé par
+#: l'horloge, un webhook, un autre agent. Servi en `launched_by` (`runner.jobs`).
+CHAMP_LANCE_PAR = "_lance_par"
+
 # L'entrée ajoutée à la trace — SQL évalué dans l'UPDATE de la réservation, donc sur
 # les valeurs d'AVANT (`j.run_id`, `j.attempts`). Un run déjà tracé ne l'est pas deux fois.
 _TRACE_RUN_CLOS = f"""
@@ -307,7 +313,8 @@ def enqueue_job(org_id: int, kind: str, payload: Optional[dict] = None,
                 perime_apres_s: Optional[int] = None,
                 conn=None,
                 seulement_si_servable: bool = False,
-                chaine: Optional[dict] = None) -> Optional[dict]:
+                chaine: Optional[dict] = None,
+                lance_par: Optional[str] = None) -> Optional[dict]:
     """Enfile un travail, éventuellement rattaché à une FLOTTE.
 
     ⚠️ `sub` = **l'identité que l'agent portera en exécutant ce travail**, pas
@@ -373,10 +380,16 @@ def enqueue_job(org_id: int, kind: str, payload: Optional[dict] = None,
     `chaine` : la lignée d'un travail lancé par un autre (`CHAMP_CHAINE`). Seul ce
     paramètre l'écrit — retirée de la charge reçue pour la même raison que les deux
     autres champs du serveur.
+
+    `lance_par` : la personne qui l'a lancé à la main (`CHAMP_LANCE_PAR`), même règle. Une
+    TRACE, jamais un droit : le droit de lancer un agent se juge dans
+    `runner.triggers`, avant d'arriver ici. La réparation des agents
+    (`medecin_agents.relancer`) remet en file sans passer par lui.
     """
     if payload is not None:
         payload = {k: v for k, v in payload.items()
-                  if k not in (_CHAMP_PLATEFORME, "_perime_apres_s", CHAMP_CHAINE)}
+                  if k not in (_CHAMP_PLATEFORME, "_perime_apres_s", CHAMP_CHAINE,
+                               CHAMP_LANCE_PAR)}
     charge = dict(payload) if payload is not None else None
     # Un travail de RECETTE ne se rejoue jamais (ses écritures ont pu être faites) :
     # UNE tentative. Sans ça, un échec repartait en file avec backoff, le worker le
@@ -391,6 +404,9 @@ def enqueue_job(org_id: int, kind: str, payload: Optional[dict] = None,
     if chaine:
         charge = charge or {}
         charge[CHAMP_CHAINE] = dict(chaine)
+    if lance_par:
+        charge = charge or {}
+        charge[CHAMP_LANCE_PAR] = lance_par
 
     def _poser(c):
         return c.execute(

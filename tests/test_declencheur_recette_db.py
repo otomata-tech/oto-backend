@@ -204,12 +204,13 @@ def test_une_recette_devenue_indisponible_saute_l_occurrence_avec_son_motif(live
     assert issue["reason"].startswith("recipe_version_unknown: ")
 
 
-def test_run_now_enfile_la_meme_charge_au_nom_de_l_appelant(live):
+def test_run_now_enfile_la_meme_charge_sous_le_proprietaire(live):
     _vider()
     t = _creer()
     rep = RT._triggers_sync(_ctx(), RT.TriggerInput(op="run_now", trigger_id=t["id"]))
     (job,) = _travaux(t["id"])
     assert rep["job"]["id"] == job["id"] and job["payload"]["model_family"] == "recette"
+    assert (job["sub"], job["payload"]["_lance_par"]) == (t["sub"], A)
     with pytest.raises(AuthzDenied) as e:
         RT._triggers_sync(_ctx(), RT.TriggerInput(op="run_now", trigger_id=t["id"]))
     assert e.value.code == "run_already_queued"

@@ -127,10 +127,10 @@ def _phrase(target: str, a: dict) -> tuple[str, list, bool]:
     if target == "oto_trigger":
         qui = f"agent #{a['trigger_id']}" if a.get("trigger_id") is not None else "the agent"
         if op == "run_now":
-            return t(f"Run {qui} now. It acts as you.", ["handoff"])
+            return t(f"Run {qui} now. It acts as its owner, with their accounts.", ["handoff"])
         if op == "rerun":
             return t(f"Run {qui} again with the brief of its run #{a.get('job_id')}. "
-                     "It acts as you.", ["job_id"])
+                     "It acts as its owner, with their accounts.", ["job_id"])
         if op == "update":
             parts = []
             if a.get("enabled") is False:

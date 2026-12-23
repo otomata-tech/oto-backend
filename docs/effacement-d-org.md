@@ -45,8 +45,14 @@ de confirmation, le motif et le périmètre. Restent l'id de l'org, l'état, l'o
 (`via`), des dates, et des nombres (plan et reçu). `failed` n'est pas une clôture : la
 demande les garde, car la remise en file en a besoin. Elle les perd quand elle aboutit, ou
 quand une autre demande efface l'org : `terminer` retire la même chose des demandes closes
-et en échec de cette org. Le retrait se fait à la clôture : une ligne close avant cette
-règle n'est pas reprise, sauf par l'effacement de son org.
+et en échec de cette org. Le retrait se fait à la clôture ; les demandes closes avant cette
+règle le reçoivent de la révision `20261222_2335_effac_closes`, celles en échec seulement si
+leur org est effacée.
+
+⚠️ **Demande faite par un opérateur** (`via=operator`) : garder l'ordre ÉCRIT du client
+(sa date, qui l'a donné) dans le dossier de la demande, hors de la base, avant `op=request`.
+La clôture efface qui a demandé et pourquoi (`requested_by`, `reason`) : la base prouve
+ensuite que l'org a été effacée et quand, plus sur l'ordre de qui.
 
 Surfaces (REST seule — le jeton est un secret porteur, aucune face MCP ne le reçoit) :
 `POST /api/orgs/{id}/erasure` (`op=plan|request|cancel|status`),
@@ -92,7 +98,9 @@ Ce qui reste, à dessein :
 - **pièces comptables** (`org_subscriptions`, `billing_*`) : 10 ans (Code de commerce
   L123-22). Elles désignent l'org par clé étrangère, d'où la **pierre tombale** : la ligne
   `orgs` reste, renommée `org effacée`, toute colonne hors `PIERRE_TOMBALE_GARDE` remise à
-  son défaut (une colonne ajoutée demain est vidée sans y penser), archivée, suspendue ;
+  son défaut (une colonne ajoutée demain est vidée sans y penser), archivée, suspendue. De
+  la suspension restent la date et le motif technique, pas le compte qui l'a posée
+  (`suspended_by`) ;
 - **preuve d'acceptation de nos CGU** (`legal_acceptance_events`) : la ligne reste sous
   le seul identifiant du compte, **sans IP ni navigateur** (prescription, 5 ans) ;
 - **écritures du budget d'unités** (`credit_balances`, `credit_movements`) : sous un
@@ -110,7 +118,13 @@ de l'org — l'export exige les deux.
 Une ligne dont `org_id` est vide est à son compte (`ParSubSansOrg`) : elle part avec un
 partant, et reste à un restant. Le lien d'une procédure personnelle (`process_shares`) part
 avec son auteur (`created_by`), et ses lecteurs avec lui. Un partage en attente
-(`org_invitations` sans org) part avec le compte qui l'a émis, accepté ou refusé.
+(`org_invitations` sans org) part avec le compte qui l'a émis, accepté ou refusé, et avec
+l'objet qu'il partage, quel que soit l'émetteur.
+
+⚠️ Un partage en attente REÇU d'un compte d'ailleurs, sans réponse, ne se rattache pas au
+partant : il ne porte que son adresse. Il part à son échéance (`config.invitation_ttl_hours`,
+7 jours par défaut) : le passage quotidien `oto-mcp maintenance invitations-echues` retire
+toute invitation sans org échue sans réponse, invitations plateforme comprises.
 
 ## La purge (`effacement/purge.py`, `effacement/travail.py`)
 

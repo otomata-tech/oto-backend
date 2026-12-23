@@ -127,6 +127,19 @@ _APPS = Via("apps", ("app_id",))
 _PROJETS = Via("projects", ("project_id",))
 _TABLEAUX = Via("user_datastores", ("ns_id",))
 
+
+def _par_ressource(colonne_type: str) -> Ou:
+    """La ligne suit la RESSOURCE qu'elle désigne par (type, `resource_id`), au vocabulaire
+    écrit en base (`ownership.RESOURCE_KINDS`)."""
+    return Ou(tuple(Via(table, ("resource_id",), fk=False, texte=True,
+                        quand=(colonne_type, type_))
+                    for table, type_ in (("user_datastores", TYPE_RESSOURCE_DATASTORE),
+                                         ("projects", "project"),
+                                         ("org_instructions", TYPE_RESSOURCE_PROCEDURE),
+                                         ("docs", "doc"), ("apps", "app"),
+                                         ("runner_triggers", "runner_trigger"))))
+
+
 CLASSEMENT: dict[str, Table] = {
     # ── identité, orgs, équipes ────────────────────────────────────────────────
     "users": possedee(ParSub(), hors_base=("avatar_url",)),
@@ -141,10 +154,11 @@ CLASSEMENT: dict[str, Table] = {
                                    "(#1188) : un secret émis ne voyage pas, la cible en "
                                    "émet de nouvelles"),
     # Un partage en attente (`partage_en_attente.py`) n'a pas d'org : il part avec qui l'a
-    # émis, et avec qui y a répondu (son compte et son adresse y sont).
+    # émis, avec qui y a répondu (son compte et son adresse y sont), et avec son objet,
+    # quel que soit l'émetteur (le nom de l'objet y est).
     "org_invitations": possedee(ParOrg(), purge_seule=Ou((
         ParSubSansOrg("invited_by"), ParSubSansOrg("accepted_sub"),
-        ParSubSansOrg("declined_sub")))),
+        ParSubSansOrg("declined_sub"), _par_ressource("resource_kind")))),
     "org_groups": possedee(ParOrg()),
     "org_group_members": indirecte(Via("org_groups", ("group_id",))),
     "org_disabled_tools": possedee(ParOrg()),
@@ -222,18 +236,7 @@ CLASSEMENT: dict[str, Table] = {
     "recipes": possedee(ParEntite()),
     "recipe_versions": indirecte(Via("recipes", ("recipe_id",))),
     "resource_grants": indirecte(
-        Ou((Via("user_datastores", ("resource_id",), fk=False, texte=True,
-                quand=("resource_type", TYPE_RESSOURCE_DATASTORE)),
-            Via("projects", ("resource_id",), fk=False, texte=True,
-                quand=("resource_type", "project")),
-            Via("org_instructions", ("resource_id",), fk=False, texte=True,
-                quand=("resource_type", TYPE_RESSOURCE_PROCEDURE)),
-            Via("docs", ("resource_id",), fk=False, texte=True,
-                quand=("resource_type", "doc")),
-            Via("apps", ("resource_id",), fk=False, texte=True,
-                quand=("resource_type", "app")),
-            Via("runner_triggers", ("resource_id",), fk=False, texte=True,
-                quand=("resource_type", "runner_trigger")))),
+        _par_ressource("resource_type"),
         "un partage part avec sa RESSOURCE, si son principal est du périmètre",
         destinataire=ParEntite("principal_type", "principal_id")),
     # ── connecteurs et coffre ──────────────────────────────────────────────────

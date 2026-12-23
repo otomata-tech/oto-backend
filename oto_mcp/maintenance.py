@@ -44,6 +44,9 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                           rattrape à la main (scripts/rattraper_journal_jour.py)
     oto-mcp maintenance slack-agent-posts  retire les messages Slack notés sous un agent
                                           au-delà de trente jours
+    oto-mcp maintenance invitations-echues  retire les invitations sans org (plateforme,
+                                          partage en attente d'un objet) restées sans
+                                          réponse à leur échéance
     oto-mcp maintenance copilot       purge des conversations de l'agent intégré sans vie
                                           depuis 30 jours (leurs annulations avec) et de
                                           ses jours de dépense de plus de 30 jours
@@ -971,6 +974,16 @@ def slack_agent_posts(*, dry_run: bool = False) -> dict:
     return {"purged": db_posts.purger()}
 
 
+def invitations_echues(*, dry_run: bool = False) -> dict:
+    """Retire les invitations SANS org restées sans réponse à leur échéance : invitations
+    plateforme et partages en attente d'un objet. Elles portent l'adresse de l'invité, et
+    aucun effacement ne les relie à lui (`docs/effacement-d-org.md`). Timer quotidien."""
+    from . import org_store
+    if dry_run:
+        return {"purgeables": org_store.compter_echues_sans_org()}
+    return {"purged": org_store.retirer_echues_sans_org()}
+
+
 def lectures_sensibles(*, dry_run: bool = False) -> dict:
     """Purge le journal des lectures sensibles (#2029, `docs/lectures-sensibles.md`) au-delà
     de la durée posée pour CHAQUE org, ou d'un an sans durée posée — la seule suppression
@@ -1186,6 +1199,7 @@ _TRAVAUX: dict[str, Callable[..., dict]] = {
     "app-files": app_files,
     "app-reads": app_reads,
     "slack-agent-posts": slack_agent_posts,
+    "invitations-echues": invitations_echues,
     "higgsfield-jobs": higgsfield_jobs,
     "effacements": effacements,
     "lectures-sensibles": lectures_sensibles,
@@ -1219,7 +1233,8 @@ _ACTES = ("journal-tokens", "residu-projete", "cles-plateforme-au-format",
 _ALL = ("journal-jour", "retention", "revisions", "blocks", "key-indexes", "alertes-credential",
         "instagram-tokens", "unipile-fin-de-droit", "unipile-orphelins", "apollo-phones",
         "activation", "digest-lecteurs", "copilot",
-        "app-files", "app-reads", "slack-agent-posts", "higgsfield-jobs", "effacements",
+        "app-files", "app-reads", "slack-agent-posts", "invitations-echues",
+        "higgsfield-jobs", "effacements",
         "lectures-sensibles", "role-applicatif")
 
 

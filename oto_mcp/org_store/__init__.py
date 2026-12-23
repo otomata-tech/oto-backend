@@ -11,6 +11,7 @@ près, et aucun appelant n'a bougé.
     settings      les réglages en colonne JSONB : redaction, email, MFA
     personal      l'org perso (`personal_of`) + le rattrapage de boot
     invitations   plateforme / org / équipe : émission, listing, acceptation
+    invitations_echues  celles sans org, sans réponse à leur échéance : leur retrait
     instructions  les procédures (`org_instructions`) versionnées — plan CONTENU
     instruction_ownership  les mêmes, plan GOUVERNANCE (ADR 0030) : identité par
                   `id` surrogate, copie, déplacement, inventaires
@@ -70,6 +71,7 @@ from . import (  # noqa: F401  (ré-exportés en masse ci-dessous)
     instructions,
     instructions_cycle,
     invitations,
+    invitations_echues,
     library,
     members,
     orgs,
@@ -82,8 +84,8 @@ from . import (  # noqa: F401  (ré-exportés en masse ci-dessous)
 # `_connect`, importé par les 8). Sert au ré-export ET au report d'écriture.
 _OWNERS: dict = {}
 _g = globals()
-for _mod in (orgs, members, vault, settings, personal, invitations, instructions,
-             instructions_cycle, instruction_ownership, library, essai):
+for _mod in (orgs, members, vault, settings, personal, invitations, invitations_echues,
+             instructions, instructions_cycle, instruction_ownership, library, essai):
     for _name in dir(_mod):
         if not _name.startswith("__"):
             _g[_name] = getattr(_mod, _name)

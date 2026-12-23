@@ -76,6 +76,22 @@ def test_une_regle_de_purge_qui_vise_une_colonne_absente_est_refusee(schema):
         verifier_classement(schema, {**cl.CLASSEMENT, "process_shares": entree})
 
 
+def test_une_regle_de_purge_qui_herite_d_une_table_qui_ne_part_pas_est_refusee(schema):
+    entree = dataclasses.replace(cl.CLASSEMENT["process_shares"], purge_seule=Via(
+        "alembic_version", ("instruction_id",), fk=False))
+    with pytest.raises(ClassementIncomplet, match="hérite de `alembic_version`"):
+        verifier_classement(schema, {**cl.CLASSEMENT, "process_shares": entree})
+
+
+def test_un_partage_en_attente_suit_toute_sorte_d_objet_partageable():
+    """Une sorte d'objet qu'`oto_resource` apprendrait à partager sans que la règle la
+    connaisse laisserait ses partages en attente derrière l'objet effacé."""
+    from oto_mcp.capabilities.resources_contract import KIND_OF
+    from oto_mcp.export_perimetre.regles import vias
+    connues = {v.quand for v in vias(cl.CLASSEMENT["org_invitations"].purge_seule)}
+    assert {("resource_kind", k) for k in KIND_OF.values()} <= connues
+
+
 def test_une_regle_de_purge_ne_change_pas_l_export(schema):
     """`purge_seule` ne sert qu'aux purges : l'export compile le même prédicat sans elle."""
     from oto_mcp.export_perimetre.extraction import compilateur

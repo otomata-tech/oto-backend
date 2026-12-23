@@ -76,10 +76,11 @@ _ETAT_DE_TRAVAIL = "état de travail de l'org : il part avec elle"
 
 # La ligne `orgs` : gardée (les pièces comptables la désignent), vidée de tout le reste.
 # Toute colonne ABSENTE d'ici est remise à son défaut (`SET col = DEFAULT`, NULL sans
-# défaut) : une colonne ajoutée demain est vidée sans que personne ait à y penser.
+# défaut) : une colonne ajoutée demain est vidée sans que personne ait à y penser. De la
+# suspension restent la date et le motif technique, pas le compte qui l'a posée.
 PIERRE_TOMBALE_GARDE = frozenset({
     "id", "created_at", "tenant_id", "archived_at", "auto_created",
-    "suspended_at", "suspended_by", "suspended_reason", "suspended_tenant_id",
+    "suspended_at", "suspended_reason", "suspended_tenant_id",
     "front_base_url", "front_brand",
 })
 PIERRE_TOMBALE_NOM = "org effacée"

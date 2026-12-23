@@ -24,6 +24,7 @@ import pytest
 from oto_mcp import credentials_store, runner_hook, transcription_worker
 from oto_mcp.db import jetons_de_lien
 from oto_mcp.crypto import encrypt_with_key
+from oto_mcp.ownership import TYPE_RESSOURCE_DATASTORE, TYPE_RESSOURCE_PROCEDURE
 
 A, B = "A7d1e", "B9f3c"
 SECRET = "clair-{}-{}"
@@ -239,6 +240,29 @@ def semer_cas_du_role(c, s: dict, m: str) -> dict:
                   "accepted_sub, declined_sub, expires_at) "
                   "VALUES (NULL, 'invite@exemple.test', %s, %s, %s, %s, NOW())",
                   (f"invitation-{m}-{n}", emis, accepte, refuse))
+    # Des partages en attente d'un compte qui n'est PAS du périmètre, un par sorte d'objet
+    # de l'org : chacun suit son objet. Et un, du même compte, sur un objet personnel
+    # d'alice : il suit l'objet d'alice.
+    c.execute("INSERT INTO apps (project_id, title, owner_type, owner_id) "
+              "VALUES (%s, %s, 'org', %s)", (s["projet"], f"app {m}", str(o)))
+    c.execute("INSERT INTO runner_triggers (org_id, sub, label, procedure, kind, tools) "
+              "VALUES (%s, %s, %s, 'p', 'schedule', '[]')", (o, alice, f"agent {m}"))
+    for sorte, table, cond, qui in (
+            ("project", "projects", "owner_type = 'org' AND owner_id = %s", str(o)),
+            ("doc", "docs", "parent_id IS NULL AND project_id = %s", s["projet"]),
+            (TYPE_RESSOURCE_DATASTORE, "user_datastores",
+             "owner_type = 'org' AND owner_id = %s", str(o)),
+            (TYPE_RESSOURCE_PROCEDURE, "org_instructions", "org_id = %s", o),
+            ("app", "apps", "owner_type = 'org' AND owner_id = %s", str(o)),
+            ("runner_trigger", "runner_triggers", "label = %s", f"agent {m}"),
+            ("project", "projects", "owner_type = 'user' AND owner_id = %s", alice)):
+        assert c.execute(
+            "INSERT INTO org_invitations (org_id, email, token_hash, invited_by, "
+            "resource_type, resource_kind, resource_id, resource_role, resource_name, "
+            f"expires_at) SELECT NULL, 'attendu@exemple.test', %s || id, %s, %s, %s, id::text, "
+            f"'viewer', %s, NOW() + interval '7 days' FROM {table} WHERE {cond}",
+            (f"attente-{m}-{sorte}-", INVITANT, sorte, sorte, f"objet {m}", qui)
+        ).rowcount == 1, sorte
     return {"instance": instance}
 
 

@@ -120,6 +120,9 @@ def base(dsn_role_applicatif, pg_module_dsn):
         for m, s in ((A, a), (B, b)):
             semer_cas_du_role(c, s, m)
         _sans_org(c, a["alice"])
+        # La suspension que pose la confirmation, au nom d'un compte d'ailleurs.
+        c.execute("UPDATE orgs SET suspended_at = NOW(), suspended_by = 'operateur-du-banc', "
+                  "suspended_reason = 'motif technique' WHERE id = %s", (a["org"],))
         avant_b = _marquees(pg_module_dsn, B)
         yield {"dsn": dsn_role_applicatif, "proprietaire": pg_module_dsn, A: a, B: b, "carol": carol, "avant_b": avant_b,
                "derive": derive}
@@ -277,9 +280,14 @@ def test_la_purge_efface_l_org_et_rien_d_autre(base):
         attendu = {"users", "orgs", "projects", "org_entitlements", "tenant_admins",
                    "tenants", "tenant_legal_docs", "connector_availability", "org_members",
                    "connector_instances"}
-        # Les partages en attente que bob a émis, acceptés ou refusés ; pas celui des autres.
-        assert ecrit["org_invitations"] == 3
-        assert reste.pop("org_invitations") == 1
+        # Les partages en attente que bob a émis, acceptés ou refusés, et ceux d'un objet de
+        # l'org, un par sorte, quel que soit l'émetteur. Restent celui des autres, et celui
+        # de l'objet personnel d'alice, qui garde son compte.
+        assert ecrit["org_invitations"] == 3 + 6
+        assert reste.pop("org_invitations") == 2
+        assert [r["resource_kind"] for r in c.execute(
+            "SELECT resource_kind FROM org_invitations WHERE resource_name = %s",
+            (f"objet {A}",))] == ["project"]
         assert set(reste) <= attendu, set(reste) - attendu
         # La règle posée sur le compte d'alice part, et avec elle ses DEUX événements : sa
         # pose, et la suppression que le déclencheur a écrite pendant la purge.
@@ -321,6 +329,8 @@ def test_la_pierre_tombale_ne_garde_rien_de_personnel(base):
     assert r["name"] == dp.PIERRE_TOMBALE_NOM
     assert r["logo_url"] is None and r["created_by"] is None
     assert r["archived_at"] is not None and r["suspended_at"] is not None
+    # De la suspension posée par la confirmation : le motif, pas qui l'a posée.
+    assert r["suspended_by"] is None and r["suspended_reason"] == "motif technique"
     assert A not in json.dumps(r, default=str)
 
 

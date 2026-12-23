@@ -110,8 +110,9 @@ def test_la_route_et_les_parametres(appels, kw, path, params):
 
 
 def test_un_identifiant_ne_change_pas_de_route(appels):
-    _appel(op="get_medicine", cis="../finess/1")
-    assert appels[0][0] == "/api/sante/medicaments/..%2Ffiness%2F1"
+    with pytest.raises(McpError, match="`cis`"):
+        _appel(op="get_medicine", cis="../finess/1")
+    assert appels == []
 
 
 def test_un_identifiant_inconnu_le_dit(appels):

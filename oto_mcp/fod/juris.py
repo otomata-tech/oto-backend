@@ -15,6 +15,8 @@ from typing import Any, Optional
 
 import httpx
 
+from .segment import segment as _segment
+
 _BASE = os.environ.get("FOD_BASE_URL")
 _TOKEN = os.environ.get("FOD_API_TOKEN")
 _TIMEOUT = httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=5.0)
@@ -56,6 +58,7 @@ def search(query: str, *, fond: Optional[str] = None,
 
 def decision(decision_id: str) -> dict[str, Any]:
     """Texte intégral d'une décision (JURITEXT/CETATEXT/CONSTEXT/CNILTEXT…)."""
-    r = _c().get(f"/api/juris/decision/{decision_id}")
+    ident = _segment("decision_id", decision_id, source="the decision id a search returns")
+    r = _c().get(f"/api/juris/decision/{ident}")
     r.raise_for_status()
     return r.json()

@@ -5,6 +5,7 @@ jev is a **TypeSafe** model served by **OpenRouter**: the key is an [OpenRouter 
 - a key set on an organization, team or person is **not** used and shadows the shared one: the tool refuses it and names who must remove it
 - no key, no call — there is no free tier
 - the state goes to a **third party** (OpenRouter, then TypeSafe), as a subprocessor of whoever set the key (the tenant, or the instance for a platform key)
+- every call only admits TypeSafe's **zero-data-retention** endpoint: when a model has none, OpenRouter refuses the call (404), it is never sent elsewhere. `typesafe/jev-router` and `~typesafe/jev-latest` may be refused for that reason: name a version, or leave `model` empty
 
 ## usage — triage a batch with one rubric
 

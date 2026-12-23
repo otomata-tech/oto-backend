@@ -163,6 +163,9 @@ tous les NIR.
   remplace, écarte un passage absent du texte et ne prend qu'un mot entier. Point
   d'accès compatible OpenAI déclaré par l'instance (`scrub_model.py` :
   `OTO_SCRUB_MODEL_URL`, `OTO_SCRUB_MODEL`, `OTO_SCRUB_MODEL_KEY`, les trois ou aucune).
+  L'adresse est celle d'un seul hébergeur, dont on connaît la conservation : oto-core refuse
+  OpenRouter, faute d'exiger de lui un hébergeur choisi et la non-conservation, et ne suit pas
+  de redirection. Une adresse refusée **retient** la sortie des règles qui demandent le modèle.
   Sans modèle déclaré, une règle qui en demande un est **refusée à la pose**
   (`scrub_model_unconfigured`) ; déjà posée, elle **retient** la sortie — jamais une
   passe réduite aux formes.

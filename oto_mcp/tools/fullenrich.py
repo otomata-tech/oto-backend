@@ -57,6 +57,12 @@ _TERMINAUX = {
     "NOT_FOUND": ("fullenrich_job_not_found",
                   "FullEnrich does not know (or no longer knows) this job — wrong id or expired job."),
 }
+_REFUS_HTTP = {
+    401: "the API key was rejected — check the key configured on this connector",
+    402: "insufficient credits — top up at app.fullenrich.com",
+    403: "this API key may not read this job",
+    429: "too many requests — retry in a minute",
+}
 
 
 #: The kinds a submission may ask (`enrich_fields`), as the budget's units: what is
@@ -156,6 +162,15 @@ def _verify(fields: dict, config: dict | None = None) -> dict:
             "left). Top up the account at FullEnrich — reconnecting would "
             "change nothing.")
     return {"quota": {"restant": restant, "unite": "credits"}}
+
+
+def _refus_du_releve(e: Exception) -> str:
+    """The refusal of a result's read: its status and a known reason, never the body."""
+    if not isinstance(e, UpstreamHTTPError):
+        return str(e)
+    motif = _REFUS_HTTP.get(e.status_code) or (
+        "temporarily unavailable — retry in a while" if e.is_server_error else "request refused")
+    return f"FullEnrich HTTP {e.status_code}: {motif}."
 
 
 def register(mcp: FastMCP) -> None:
@@ -268,7 +283,7 @@ def register(mcp: FastMCP) -> None:
         except (UpstreamHTTPError, RuntimeError) as e:
             raise McpError(ErrorData(
                 code=INVALID_PARAMS,
-                message=f"Refusal `fullenrich_upstream_error`: {e}",
+                message=f"Refusal `fullenrich_upstream_error`: {_refus_du_releve(e)}",
                 data={"code": "fullenrich_upstream_error", "retryable": True}))
         status = res["status"]
         if status != "FINISHED":

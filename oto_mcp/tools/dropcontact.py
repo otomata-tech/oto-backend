@@ -29,8 +29,12 @@ def _bad(msg: str) -> McpError:
     return McpError(ErrorData(code=INVALID_PARAMS, message=msg))
 
 
-def _upstream_message(e) -> str:
-    status = e.status_code
+#: What Dropcontact documents for a batch still running, and what stands for anything else.
+_PENDING = "Request not ready yet, try again in 30 seconds"
+_UNDOCUMENTED = "not an answer Dropcontact documents"
+
+
+def _known_refusal(status: int) -> Optional[str]:
     if status == 401:
         return "Dropcontact rejected the API key (401) — check the key configured on this connector."
     if status == 403:
@@ -39,7 +43,18 @@ def _upstream_message(e) -> str:
         return "Dropcontact: too many requests (429, limit 60/s) — retry in a moment."
     if status in (500, 503, 504, 524):
         return f"Dropcontact is temporarily unavailable (HTTP {status}) — retry in a while."
-    return f"Dropcontact refused the request (HTTP {status}): {e.body}"
+    return None
+
+
+def _upstream_message(e) -> str:
+    return (_known_refusal(e.status_code)
+            or f"Dropcontact refused the request (HTTP {e.status_code}): {e.body}")
+
+
+def _result_message(status: int) -> str:
+    """The refusal of a result's read: its status and a known reason, never the body."""
+    said = _known_refusal(status) or f"Dropcontact refused the request (HTTP {status})"
+    return f"{said} — double-check `request_id`." if status in (400, 404, 422) else said
 
 
 def _verify(fields: dict, config: dict | None = None) -> None:  # noqa: ARG001
@@ -133,7 +148,7 @@ def register(mcp: FastMCP) -> None:
         try:
             res = client.fetch(request_id, force_results=force_results)
         except UpstreamHTTPError as e:
-            raise _bad(_upstream_message(e))
+            raise _bad(_result_message(e.status_code))
         if not res["done"]:
             next_step = (
                 "Still processing — call dropcontact_result again in ~20-30s."
@@ -143,7 +158,7 @@ def register(mcp: FastMCP) -> None:
             )
             return {
                 "done": False,
-                "reason": res.get("reason", ""),
+                "reason": _PENDING if res.get("pending") else _UNDOCUMENTED,
                 "next_step": next_step,
             }
         return {

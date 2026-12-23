@@ -25,6 +25,8 @@ _QUALIFY_FIELDS = {
 _QUALIFY_MIN_S = 5.0
 #: States per `jev_items` call (its own maximum, `tools/jev.MAX_ITEMS`).
 _JEV_CHUNK = 200
+#: The statuses of a pass that judged someone: `done` = everyone, `partial` = not all.
+JUDGED = ("done", "partial")
 
 
 def _qualify_args(qualify, qualify_min, show_unqualified: bool = False) -> Optional[dict]:
@@ -58,6 +60,8 @@ class _Tally:
     def __init__(self):
         self.reports: list[dict] = []
         self.rejected: list[dict] = []
+        #: Who no pass has judged (a later pass may): while any is left, never `done`.
+        self.unjudged: frozenset = frozenset()
 
     def seen(self) -> frozenset:
         return frozenset(_person_key(p) for p in self.rejected)
@@ -74,20 +78,26 @@ class _Tally:
 
     def add(self, attempt: Optional[dict], report: dict) -> None:
         self.rejected += report.pop("_rejected", [])
+        self.unjudged = ((self.unjudged - report.pop("_judged", frozenset()))
+                         | report.pop("_unjudged", frozenset()))
         self.reports.append(report)
-        if attempt is not None and report.get("status") == "done":
+        if attempt is not None and report.get("status") in JUDGED:
             attempt.update(qualified=report.get("qualified"),
                            not_qualified=report.get("not_qualified"))
 
     def receipt(self, qualify: dict) -> dict:
-        done = [r for r in self.reports if r.get("status") == "done"]
-        if not done:
-            return self.reports[-1]     # skipped: says why (no key, no time…)
-        out = {"tool": "jev_items", "status": "done", "model": done[-1].get("model"),
-               "calls": len(done),
-               "cost_usd": round(sum(r.get("cost_usd") or 0 for r in done), 8)}
-        if "qualified" in done[-1]:
+        judged = [r for r in self.reports if r.get("status") in JUDGED]
+        if not judged:
+            return self.reports[-1]     # nobody judged: says why (no key, no time…)
+        out = {"tool": "jev_items", "status": "done", "model": judged[-1].get("model"),
+               "calls": len(judged),
+               "cost_usd": round(sum(r.get("cost_usd") or 0 for r in judged), 8)}
+        if "qualified" in judged[-1]:
             out["not_qualified"] = len(self.rejected)
+        if self.unjudged:
+            why = next(r for r in reversed(self.reports) if r.get("status") != "done")
+            out.update(status="partial", not_judged=len(self.unjudged),
+                       code=why.get("code"), message=why.get("message"))
         return out
 
 
@@ -127,7 +137,9 @@ async def _qualify(mcp: FastMCP, sub, kind: str, found: dict, inputs: dict,
     (`qualification`), and with `min` the people below it are dropped. Jev's key is
     checked before the cascade (`_require_qualification`); what can still go wrong here
     — a refusal, no time left — never fails the lookup: the results come back
-    unqualified, and the receipt says why."""
+    unqualified, and the receipt says why. `done` only when EVERY record was judged:
+    `partial` when some were not (kept, without `qualification`), `failed` or `skipped`
+    when none was."""
     records = found["people"] if kind == "people" else [found]
     report: dict = {"tool": "jev_items"}
     if kind == "people" and seen_rejected:
@@ -140,7 +152,8 @@ async def _qualify(mcp: FastMCP, sub, kind: str, found: dict, inputs: dict,
             return found, report
     if time.monotonic() > deadline - _QUALIFY_MIN_S:
         report.update(status="skipped", code="deadline",
-                      message="no time left in this call to qualify the results")
+                      message="no time left in this call to qualify the results",
+                      _unjudged=frozenset(_person_key(r) for r in records))
         return found, report
     items = [{"key": str(i), "state": _qualify_state(kind, r, inputs)}
              for i, r in enumerate(records)]
@@ -151,25 +164,26 @@ async def _qualify(mcp: FastMCP, sub, kind: str, found: dict, inputs: dict,
         appel._call(mcp, sub, "jev_items", {"items": c, "questions": rubric["questions"],
                                             "parallel": min(50, max(10, len(c)))}, part)
         for c, part in zip(chunks, parts)))
-    by_index, model, cost = {}, None, 0.0
+    by_index, model, cost, refused = {}, None, 0.0, None
     for n, (issue, part) in enumerate(zip(issues, parts)):
         if issue is None or not appel._judge(issue, part):
-            if n == 0:
-                report.update(part)
-                return found, report
-            continue    # a later chunk refused: its people stay unjudged, kept
+            refused = refused or part
+            continue    # a chunk refused: its people stay unjudged, kept
         res = _payload(issue) or {}
         model = model or res.get("model")
         cost += (res.get("usage") or {}).get("cost") or 0
         for a in res.get("answers") or []:
             if isinstance(a, dict) and a.get("index") is not None:
                 by_index[a["index"] + n * _JEV_CHUNK] = a
-    kept, rejected, failed = [], [], 0
+    kept, rejected, unjudged = [], [], []
     for i, r in enumerate(records):
         a = by_index.get(i) or {}
         if "answers" not in a:
-            failed += 1     # no verdict is never a false one: kept, unqualified
+            # No verdict is never a false one: kept, unqualified.
+            unjudged.append(r)
             kept.append(r)
+            refused = refused or {"status": "failed", "code": "not_judged",
+                                  "message": str(a.get("error") or "no answer")[:300]}
             continue
         ok = _passes(a["answers"], rubric["questions"], rubric["min"])
         r = {**r, "qualification": {"answers": a["answers"], "model": model,
@@ -178,10 +192,18 @@ async def _qualify(mcp: FastMCP, sub, kind: str, found: dict, inputs: dict,
             rejected.append(r)
             continue
         kept.append(r)
-    report.update(status="done", model=model, failed=failed, cost_usd=cost,
+    report.update(status="done", model=model, cost_usd=cost,
+                  _judged=frozenset(_person_key(r) for r in records),
                   **({"calls": len(chunks)} if len(chunks) > 1 else {}))
+    if unjudged:
+        report.update(refused, not_judged=len(unjudged),
+                      _unjudged=frozenset(_person_key(r) for r in unjudged))
+        if len(unjudged) == len(records):
+            return found, report
+        report["status"] = "partial"
     if kind == "people":
-        report.update(qualified=len(kept), not_qualified=len(rejected), _rejected=rejected)
+        report.update(qualified=len(kept) - len(unjudged), not_qualified=len(rejected),
+                      _rejected=rejected)
         return {**found, "people": kept, "count": len(kept)}, report
     return kept[0], report
 

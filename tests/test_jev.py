@@ -302,6 +302,24 @@ def test_a_402_mid_batch_bills_what_was_already_paid(monte):
     assert "3 answer(s) already given and billed" in str(e.value)
 
 
+def test_a_model_not_offered_stops_the_batch(monte):
+    """A 404 is every item's answer (the model has no endpoint), not one state's error."""
+    from oto.tools.common.errors import UpstreamHTTPError
+    m, client, _, releve = monte
+
+    def decide(state, questions, model=None, **kw):
+        if state["n"] >= 1:
+            raise UpstreamHTTPError(404, {"message": "No endpoints found"}, service="jev")
+        return _answer(cost=1.0e-05)
+
+    client.decide.side_effect = decide
+    with pytest.raises(McpError) as e:
+        _fn(m, "jev_items")([{"n": i} for i in range(4)], {"q": NOUL}, parallel=1,
+                            model="typesafe/other")
+    assert "404" in str(e.value) and "1 answer(s) already given" in str(e.value)
+    assert releve["quantity"] == 10
+
+
 def test_unexpected_thread_exception_bills_then_raises(monte):
     m, client, _, releve = monte
 
@@ -707,6 +725,22 @@ def test_rows_key_failure_stops_and_bills_what_was_given(rows_env):
         _call(fn, parallel=1)
     assert "402" in str(e.value) and "2 row(s) already written" in str(e.value)
     assert releve["quantity"] == 96 and len(store.writes) == 2
+
+
+def test_rows_model_not_offered_stops_and_writes_nothing_more(rows_env):
+    from oto.tools.common.errors import UpstreamHTTPError
+    fn, client, store, _ = rows_env
+    client.decide.side_effect = UpstreamHTTPError(404, {"message": "No endpoints found"},
+                                                  service="jev")
+    with pytest.raises(McpError) as e:
+        _call(fn, model="typesafe/other")
+    assert "404" in str(e.value) and "Batch stopped" in str(e.value)
+    assert store.writes == []
+
+
+def test_rows_reply_carries_no_internal_key(rows_env):
+    fn, _, _, _ = rows_env
+    assert [k for k in _call(fn) if k.startswith("_")] == []
 
 
 #: Real upstream answers (typesafe/jev-1.13-20260917, a public trade-show exhibitor),

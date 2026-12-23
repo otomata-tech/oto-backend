@@ -163,7 +163,7 @@ def test_un_projet_en_pause_repond_comme_un_nom_inconnu(projet, client, domaine)
     assert _tls(f"encore-la.{domaine}.{_D}") == 404
 
 
-def test_une_session_ouverte_avant_la_pause_est_inconnue(projet, client, monkeypatch):
+def test_une_session_ouverte_avant_la_pause_n_est_plus_servie(projet, client, monkeypatch):
     from oto_mcp.db import projects as db_projects
     _, pid = projet
     _poser(pid, "secret", "encore-la")
@@ -172,7 +172,7 @@ def test_une_session_ouverte_avant_la_pause_est_inconnue(projet, client, monkeyp
         s = _Session(client, f"encore-la.share.{_D}")
         assert "fr_search" in s.outils()
     r = s._post({"jsonrpc": "2.0", "id": 9, "method": "tools/list", "params": {}})
-    assert r.status_code == 404 and "Session not found" in r.text
+    assert (r.status_code, r.json()["error"]) == (404, "not_found")
 
 
 @pytest.mark.parametrize("mode", ["anonymous", "org"])

@@ -181,7 +181,7 @@ def test_depublie_pendant_la_session(banc):
     s = _Session(client, HOTES["un"])
     del projets["un"]
     r = client.post("/mcp", headers=s._entetes(), json=_APPEL)
-    assert (r.status_code, r.json()) == (404, _INCONNUE)
+    assert (r.status_code, r.json()["error"]) == (404, "not_found")
     assert orgs == []
 
 

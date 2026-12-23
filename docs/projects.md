@@ -493,7 +493,7 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > `oto_resource_v2` audience `secret`, faces MCP et REST) : 403 `secret_link_paused`, rien
 > n'est écrit et aucun autre mode n'est pris à la place. Un projet encore dans ce mode n'est
 > plus servi : `get_project_by_mcp_slug` ne le rend pas, l'adresse répond comme un nom
-> inconnu (certificat compris) et une session déjà ouverte reçoit `404 Session not found`.
+> inconnu, 404 sur tous les chemins, certificat et session déjà ouverte compris.
 > Dépublier reste possible ; désarchiver ne le ressert pas. À la place : partager à des
 > personnes nommées, ou publier en `org`. Les colonnes, le slug et l'interface navigable
 > décrits ci-dessous restent dans le code.
@@ -618,7 +618,11 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > (200 uniquement pour un slug **publié** → borne l'émission de certs). `publish_mcp` est la **seule** action
 > par projet — **zéro DNS** à chaque publication. **Une session MCP ne sert que l'endpoint de projet
 > qui l'a ouverte** (tous modes, `HostDispatch._http`) : présentée ailleurs, y compris sur l'adresse
-> principale, ou après dépublication, elle reçoit le `404 Session not found` d'une session inconnue. **Surface web** : annuaire public **oto.ninja/apps**
+> principale, elle reçoit le `404 Session not found` d'une session inconnue. **Un nom sans projet
+> servi est refusé** : sous `*.mcp.<D>` et `*.share.<D>`, un nom inconnu, dépublié, archivé ou d'un
+> mode en pause reçoit le même `404 not_found` sur tous les chemins (`/mcp`, `/.well-known/*`,
+> `/api/*`), et une base illisible un `503` ; seul un projet `org` y atteint l'app authentifiée.
+> `tls-check` suit la même résolution : 404 ou 503, donc pas de certificat. **Surface web** : annuaire public **oto.ninja/apps**
 > (`web/AppsView.vue`) via `GET /api/public/mcp-projects` (CORS `*`, liste les projets `anonymous` publiés).
 
 > **Corriger l'instruction servie sans republier (oto-backend#597, 24/09/2026).**

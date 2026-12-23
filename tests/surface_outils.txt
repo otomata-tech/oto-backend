@@ -361,6 +361,8 @@ hubspot_owners	-	99334726611ccf58
 hubspot_pipeline	get list	040ec5ffc0b3e249
 hubspot_property	create delete get groups list update	ab96d7bc74dbf04f
 hubspot_push_rows	-	f42d369b1b1ba1b6
+hubspot_sequence	enrollment_status get list	f2cb00c225a7e2ac
+hubspot_sequence_enroll	-	f972f91986ba1c9d
 hubspot_visits	companies contacts event_types page_views	2171f4f72120422a
 hunter_domain_search	-	401adcea8eb89398
 hunter_email_finder	-	af18718078a5820e

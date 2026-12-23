@@ -24,6 +24,7 @@ in [hubspot](https://app.hubspot.com), open **development → keys → service k
 - `crm.schemas.contacts.read`, `crm.schemas.companies.read`, `crm.schemas.deals.read` (+ `crm.schemas.tickets.read` if offered) — to discover an object's properties
 - `crm.lists.read` + `crm.lists.write` — for **lists (= segments)**
 - `crm.objects.owners.read` — to list owners
+- `automation.sequences.read` + `automation.sequences.enrollments.write` — optional, only for **sales sequences** (`hubspot_sequence`, `hubspot_sequence_enroll`). ⚠️ hubspot serves sequences only to a key with **user-level access**, whose user holds a sales hub or service hub **professional/enterprise** seat: a key issued before these tools lacks the scopes and answers 403 until it is re-issued with them
 - `business-intelligence` — optional, only for the **pages a contact read** (`hubspot_visits`, op `page_views`). the connection test does not ask for it. ⚠️ it may not be enough: see *website visitors* below
 
 there is no `crm.objects.tickets` scope (without `.read`/`.write`): if a guide told you to tick it, tick `crm.objects.tickets.read` instead.
@@ -111,6 +112,14 @@ what hubspot does **not** expose: the pages a *company* read. the buyer intent c
 an empty op `companies` answer says why: its `diagnosis` counts the tracked companies — zero means tracking was never turned on, not that nobody came.
 
 to run it on a schedule ("new visitors since the last run"), pass `since` = the last run's time minus a few minutes, and deduplicate on the record id: hubspot's search index lags a few moments behind a write. a segment works too — a list filtered on **recent intent signals**, read with `hubspot_list` (op `members`, with `properties`), whose rows carry the date each company entered it.
+
+### sales sequences
+
+- "which sequences do we have?" → `hubspot_sequence` (op `list`) — id, name, folder, owner user; op `get` adds the steps (`steps_count`)
+- "is this contact already in a sequence?" → `hubspot_sequence` (op `enrollment_status`)
+- "put these 8 contacts in the outbound sequence, sent from my inbox" → `hubspot_sequence_enroll` (`sequence_id`, `contact_ids`, `sender_email` = an inbox connected to hubspot). **this sends emails**: it is its own tool, never an op of the reader
+
+each contact is checked first (this reads the contact, so enrolling also needs `crm.objects.contacts.read`) and skipped with its reason — no email, unsubscribed, hard-bounced, already enrolled, not found. `dry_run=true` runs those checks and enrolls nobody. at most **10 contacts per call**, enrolled one by one (hubspot has no bulk enrollment); a refused key, seat or quota stops the batch and returns the rest under `not_attempted`. hubspot caps enrollments at **1,000 per connected inbox per day**. `user_id` (a hubspot *user* id, not an owner id) selects hubspot's per-user path; without it the key's own path is used.
 
 ### searching: order and pages
 

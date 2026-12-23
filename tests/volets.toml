@@ -892,6 +892,7 @@ tests = [
   "tests/**/test_apollo*.py",
   "tests/**/test_apify*.py",
   "tests/**/test_reddit*.py",
+  "tests/**/test_dropcontact*.py",
 ]
 
 [[volet]]

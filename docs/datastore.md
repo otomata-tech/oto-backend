@@ -178,6 +178,21 @@ chemin chaud) ; colle datastore dans `datastore/journal.py`. Lectures : capacit�
 résolvent `sub → email` **à la lecture** (un lot par page : `tool_calls.email` n'est
 peuplé par aucun sink).
 
+**Ce que lit chaque organisation d'un tableau partagé** (`db/lecteur_activite.py`, appliqué
+à la lecture par `_ds_activity_entry`, donc aux lignes déjà écrites) :
+
+| | l'organisation du geste | le propriétaire du tableau | une autre organisation |
+| --- | --- | --- | --- |
+| heure, `org_name`, `tool`, `ok`, `error_code` | oui | oui | oui |
+| `error`, et sur un échec `fields`, états | oui | « écriture en échec », vides | « écriture en échec », vides |
+| `run_id` (révisions comprises), `run_label`, `guide`, `outcome` | oui | `null` | `null` |
+| `sub`, `email`, `acteur` | oui | oui | `null` |
+
+L'auteur voit toujours tout de son geste. L'organisation du lecteur est celle sous laquelle
+il lit, même s'il est membre des deux ; un geste sans organisation n'est qu'à son auteur.
+Un refus qui nomme une autre organisation de l'auteur (`datastore/hors_org.py`,
+`ns_not_found`) n'est montré qu'à lui. Banc : `tests/datastore/test_activite_par_lecteur.py`.
+
 ⚠️ **`from_status` vient de la MUTATION, pas d'une relecture.** Les mutations du store
 (`update_row`/`delete_row`/`append_row`/`force_release`) acceptent un **relevé** `trace`
 (dict mutable) qu'elles remplissent avec `ns_id`/`datastore`/`status_key`/`title_key`/

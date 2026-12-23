@@ -628,7 +628,7 @@ def test_datastore_lens_correlates_on_the_id_without_a_tenant_bound(monkeypatch)
     sql = sink["sql"]
     id_axis, name_axis = sql.split(" UNION ALL ")
     assert "l.args->>'ns_id' = %s" in id_axis
-    assert "org_id" not in id_axis                      # l'id ne se borne pas
+    assert "l.org_id = %s" not in id_axis                      # l'id ne se borne pas
     assert ("COALESCE(l.args->>'datastore', l.args->>'namespace') = ANY(%s) "
             "AND l.org_id = %s") in name_axis   # le nom, si
 

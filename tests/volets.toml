@@ -363,6 +363,7 @@ chemins = [
   "oto_mcp/db/google.py",
   "oto_mcp/db/grants.py",
   "oto_mcp/db/historique.py",
+  "oto_mcp/db/lecteur_activite.py",
   "oto_mcp/db/attribution_cellules.py",
   "oto_mcp/db/index_concurrent.py",
   "oto_mcp/db/index_releve.py",

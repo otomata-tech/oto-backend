@@ -31,6 +31,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from oto_mcp.db import _schema, usage
+from oto_mcp.db.lecteur_activite import Lecteur
 
 
 # ── Outillage ────────────────────────────────────────────────────────────────
@@ -47,9 +48,9 @@ def conn(pg_module_dsn, monkeypatch):
     psycopg = pytest.importorskip("psycopg")
     from psycopg.rows import dict_row
     with psycopg.connect(pg_module_dsn, row_factory=dict_row, autocommit=True) as c:
-        for t in ("runs", "tool_calls", "users"):
+        for t in ("runs", "tool_calls", "users", "orgs"):
             c.execute(f"DROP TABLE IF EXISTS {t}")
-        for t in ("users", "tool_calls", "runs"):
+        for t in ("orgs", "users", "tool_calls", "runs"):
             c.execute(_real_ddl(t))
 
         @contextmanager
@@ -160,15 +161,15 @@ def test_linertie_dune_procedure_se_juge_sur_le_journal(divergent):
 
 
 def test_lactivite_dun_tableau_sert_le_journal(divergent):
-    _fact(divergent, "r1", "data_write", {"ns_id": 160, "id": "row-1"}, ago=6.0)
-    (entry,) = usage.datastore_activity(160, "leads-clients")
+    _fact(divergent, "r1", "data_write", {"ns_id": 160, "id": "row-1"}, org_id=35, ago=6.0)
+    (entry,) = usage.datastore_activity(160, "leads-clients", lecteur=Lecteur(org_id=35))
     assert entry["outcome"] == "failed" and entry["run_label"] == "prospection été"
     assert entry["guide"] == "prospection-ete" and "doctrine" not in entry
 
 
 def test_lactivite_dune_ligne_sert_le_journal(divergent):
-    _fact(divergent, "r1", "data_write", {"ns_id": 160, "id": "row-1"}, ago=6.0)
-    (entry,) = usage.datastore_row_activity("row-1", ns_id=160)
+    _fact(divergent, "r1", "data_write", {"ns_id": 160, "id": "row-1"}, org_id=35, ago=6.0)
+    (entry,) = usage.datastore_row_activity("row-1", ns_id=160, lecteur=Lecteur(org_id=35))
     assert entry["outcome"] == "failed" and entry["run_label"] == "prospection été"
 
 

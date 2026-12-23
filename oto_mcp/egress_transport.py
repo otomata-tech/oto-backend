@@ -249,7 +249,16 @@ class LectureRefusee(ValueError):
 
 
 class HoteNonAdmis(LectureRefusee):
-    """L'adresse, ou un saut de redirection, vise un hôte hors de la liste admise."""
+    """L'adresse, ou un saut de redirection, vise un hôte hors de la liste admise.
+    `adresse` : l'adresse refusée, qui peut porter une signature ; elle ne se sert pas."""
+
+    def __init__(self, message: str, adresse: str) -> None:
+        super().__init__(message)
+        self.adresse = adresse
+
+
+class CorpsTropGros(LectureRefusee):
+    """Le corps dépasse le plafond."""
 
 
 #: Sauts de redirection suivis par `telecharger`.
@@ -283,7 +292,7 @@ def telecharger(url: str, *, connector: str, field: str, plafond: int,
                 raise LectureRefusee(f"`{field}`: not an https address, not read.")
             if hotes is not None and u.netloc not in hotes:
                 raise HoteNonAdmis(f"`{field}`: the host `{u.hostname}` is not one of "
-                                   f"{', '.join(sorted(hotes))}, not read.")
+                                   f"{', '.join(sorted(hotes))}, not read.", demande.url)
             with s.send(demande, stream=True, allow_redirects=False,
                         timeout=(10, 60)) as r:
                 r.raise_for_status()
@@ -301,5 +310,5 @@ def _lire_borne(r: requests.Response, plafond: int, field: str) -> bytes:
     for morceau in r.iter_content(64 * 1024):
         corps += morceau
         if len(corps) > plafond:
-            raise LectureRefusee(f"`{field}`: over {plafond // (1024 * 1024)} MB, not read.")
+            raise CorpsTropGros(f"`{field}`: over {plafond // (1024 * 1024)} MB, not read.")
     return bytes(corps)

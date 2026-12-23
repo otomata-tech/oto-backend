@@ -377,7 +377,7 @@ titulaire `egress.AGENT`, https seul, chaque saut de redirection rejugé avant s
 corps compté pendant la lecture. Un jeton n'y part que vers une liste EXACTE d'hôtes
 (`hotes`, obligatoire avec `jeton`). S'en servent les fichiers de Slack
 (`files.slack.com` ; un fichier que Slack n'héberge pas, `is_external`, est refusé sans
-requête) et les résultats et journaux de Phantombuster (`resultUrl`, `outputUrl`).
+requête, et le refus dit les appels qui le lisent : `tools/slack_fichiers.py`) et les résultats et journaux de Phantombuster (`resultUrl`, `outputUrl`).
 Banc : `tests/test_lecture_gardee.py`.
 
 ⚠️ **Ce qui reste sous le seul contrôle précoce** : un appel `requests.<verbe>` au niveau

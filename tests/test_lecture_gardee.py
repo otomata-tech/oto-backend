@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 
 import pytest
 import requests
@@ -186,11 +187,57 @@ def test_slack_un_fichier_externe_est_refuse_sans_requete(reseau, slack_fichier,
     assert reseau.parties == []
 
 
+@pytest.mark.parametrize("cible, dit, tait", [
+    ("https://acme.slack.com/?redir=%2Ffiles-pri%2FT1-F1", "`files:read`", "redir=|acme"),
+    ("https://slack.com/signin?x=SIGNATURE", "`files:read`", "SIGNATURE"),
+    ("https://slack-files.com/files-pri-safe/x?c=SIGNATURE",
+     "on slack-files.com, not followed. Open the file in Slack (`permalink`", "files:read|SIGNATURE|acme"),
+    ("https://files-origin.slack.com/x?s=SIGNATURE", "on files-origin.slack.com, not followed", "files:read|SIGNATURE"),
+    ("https://slack.com.exemple.test/signin?redir=x", "on slack.com.exemple.test, not followed", "files:read|redir"),
+])
+def test_slack_une_redirection_n_est_pas_suivie_et_se_dit(reseau, slack_fichier, cible, dit, tait):
+    """Un droit manquant ne se dit que vers la page de connexion ; sinon, l'hôte seul."""
+    telecharge, meta, _ = slack_fichier
+    meta.update({"url_private": FICHIER, "permalink": "https://acme.slack.com/files/U1/F1/a"})
+    reseau.pose(FICHIER, statut=302, Location=cible)
+    with pytest.raises(McpError) as refus:
+        telecharge(file_id="F1")
+    assert dit in str(refus.value) and not re.search(tait, str(refus.value))
+    assert [adresse for adresse, _ in reseau.parties] == [FICHIER]
+
+
+@pytest.mark.parametrize("taille, parties", [(100 * 1024 * 1024 + 1, []), (None, [(FICHIER, "Bearer xoxb-1")])])
+def test_slack_un_fichier_trop_gros_dit_ou_il_est(monkeypatch, reseau, slack_fichier, taille, parties):
+    """Refusé sur la taille que Slack annonce, sans requête ; sinon pendant la lecture."""
+    telecharge, meta, _ = slack_fichier
+    meta.update({"url_private": FICHIER, "name": "film.mp4", "permalink": "https://acme.slack.com/files/U1/F1/film.mp4"})
+    if taille:
+        meta["size"] = taille
+    else:
+        monkeypatch.setattr(slack, "_FICHIER_MAX_OCTETS", 2)
+    reseau.pose(FICHIER, b"trop")
+    with pytest.raises(McpError, match='"film.mp4".*`permalink`') as refus:
+        telecharge(file_id="F1")
+    assert "acme" not in str(refus.value)
+    assert reseau.parties == parties
+
+
+def test_slack_les_espaces_autour_de_l_identifiant_tombent(monkeypatch, reseau, slack_fichier):
+    from oto.tools.slack.client import SlackClient
+    telecharge, meta, _ = slack_fichier
+    meta.update({"url_private": FICHIER, "mimetype": "text/plain", "size": 100 * 1024 * 1024})
+    demandes = []
+    monkeypatch.setattr(SlackClient, "file_info", lambda self, i: demandes.append(i) or {"file": meta})
+    reseau.pose(FICHIER, b"x")
+    assert telecharge(file_id=" F1\n")["content"] == "x"
+    assert demandes == ["F1"]
+
+
 @pytest.mark.parametrize("champ", ["url_private_download", "url_private"])
 def test_slack_l_adresse_est_verifiee_quel_que_soit_son_champ(reseau, slack_fichier, champ):
     telecharge, meta, _ = slack_fichier
     meta[champ] = "https://exemple.test/f"
-    with pytest.raises(McpError, match="files.slack.com"):
+    with pytest.raises(McpError, match="on exemple.test, not followed"):
         telecharge(file_id="F1")
     assert reseau.parties == []
 

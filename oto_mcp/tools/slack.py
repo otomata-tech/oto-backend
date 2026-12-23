@@ -28,6 +28,7 @@ from .. import access, credentials_store, egress, egress_transport, file_content
 from ..mcp_errors import McpError
 from ..connectors import verify as connector_verify
 from ..auth import slack as _slack_auth  # noqa: F401 — declares the "Add to Slack" flow
+from . import slack_fichiers
 from .lecture import ACTE, LECTURE
 
 logger = logging.getLogger(__name__)
@@ -151,14 +152,12 @@ _FICHIER_MAX_OCTETS = 100 * 1024 * 1024
 
 def _lire_fichier(meta: dict, jeton: str) -> bytes:
     """The bytes of the file `meta` describes (`files.info`), through the guarded client.
-    A file Slack does not store (`is_external`: a Google Drive document…) is refused
-    without a request: its address is its source's, and is read there."""
+    A file Slack does not store (`is_external`: a Google Drive document…), or over the
+    ceiling, is refused without a request; `slack_fichiers` says where it is read."""
     if meta.get("is_external") or meta.get("mode") == "external":
-        source = meta.get("external_type") or "an external service"
-        raise _refus_entree(
-            f"This file is not stored by Slack: it is a link to {source}. Its address is "
-            "`url_private` in the message's `files[]` — read it with that service's own "
-            "connector.")
+        raise _refus_entree(slack_fichiers.ailleurs(meta))
+    if (meta.get("size") or 0) > _FICHIER_MAX_OCTETS:
+        raise _refus_entree(slack_fichiers.trop_gros(meta, _FICHIER_MAX_OCTETS))
     url = meta.get("url_private_download") or meta.get("url_private")
     if not url:
         raise _refus_entree("Slack gives no download address for this file (deleted, or "
@@ -168,9 +167,9 @@ def _lire_fichier(meta: dict, jeton: str) -> bytes:
             url, connector="slack", field="url_private", plafond=_FICHIER_MAX_OCTETS,
             jeton=jeton, hotes=_HOTES_DE_FICHIERS)
     except egress_transport.HoteNonAdmis as e:
-        raise _refus_entree(
-            f"Slack file not downloaded — {e} Slack redirects to its sign-in page when "
-            "the token lacks `files:read`: grant it at " + _OU_DONNER_UN_DROIT + ".") from e
+        raise _refus_entree(slack_fichiers.renvoye(e.adresse, _OU_DONNER_UN_DROIT)) from None
+    except egress_transport.CorpsTropGros:
+        raise _refus_entree(slack_fichiers.trop_gros(meta, _FICHIER_MAX_OCTETS)) from None
     except (egress_transport.LectureRefusee, egress.EgressRefused) as e:
         raise _refus_entree(f"Slack file not downloaded — {e}") from e
     return corps
@@ -786,7 +785,7 @@ def register(mcp: FastMCP) -> None:
         sub = access.current_user_sub_or_raise()
         client, is_platform = _client()
         with _traduit():
-            meta = client.file_info(file_id).get("file") or {}
+            meta = client.file_info(file_id.strip()).get("file") or {}
         data = _lire_fichier(meta, client.user_token or client.bot_token)
         try:
             out = file_content.render_for_agent(

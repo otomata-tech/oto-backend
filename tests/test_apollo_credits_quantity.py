@@ -322,7 +322,7 @@ def test_a_failed_search_traces_nothing(apollo):
 
 @pytest.mark.parametrize("nom,methode,kwargs", [
     ("apollo_search_people", "search_people", {"domains": ["acme.test"]}),
-    ("apollo_job_postings", "get_job_postings", {"org_id": "o1"}),
+    ("apollo_job_postings", "get_job_postings", {"org_id": "5e66b6381e05b4008c8331b8"}),
 ])
 def test_a_people_search_or_job_postings_traces_no_quantity(apollo, nom, methode, kwargs):
     """Même quand l'amont glisserait un `credits_consumed` : ces outils restent hors

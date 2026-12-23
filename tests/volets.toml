@@ -885,6 +885,11 @@ sources = ["oto_mcp/apollo_receiver.py", "oto_mcp/apollo_releve.py", "oto_mcp/db
 tests = ["tests/**/test_apollo*.py"]
 
 [[volet]]
+nom = "identifiants de chemin"
+sources = ["oto_mcp/path_ids.py"]
+tests = ["tests/**/test_path_ids.py", "tests/**/test_apollo*.py"]
+
+[[volet]]
 nom = "pipecorn (receveur des imports)"
 sources = ["oto_mcp/pipecorn_receiver.py"]
 tests = ["tests/**/test_pipecorn*.py"]

@@ -83,7 +83,8 @@ from fastmcp import FastMCP
 from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import access, apollo_receiver, apollo_releve, output_projection, session_org
+from .. import (access, apollo_receiver, apollo_releve, output_projection, path_ids,
+                session_org)
 from .lecture import ACTE, LECTURE
 from ..datastore.identite import AdresseJson as Adresse
 
@@ -123,6 +124,13 @@ def verifier_reglages() -> None:
 
 def _bad(msg: str) -> McpError:
     return McpError(ErrorData(code=INVALID_PARAMS, message=msg))
+
+
+def _in_path(form=path_ids.OPAQUE, **ids: str) -> None:
+    """Judges the identifiers a call puts in its path. Apollo states no format for
+    them: `path_ids.OPAQUE`, or the `form` given."""
+    for name, value in ids.items():
+        path_ids.segment(name, value, form=form, source="the `id` Apollo returned")
 
 
 def register(mcp: FastMCP) -> None:
@@ -1088,6 +1096,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(annotations=LECTURE)
     def apollo_job_postings(org_id: str) -> dict:
         """List active job postings for an Apollo organization id (hiring signal)."""
+        _in_path(org_id=org_id)
         client, _ = _client()
         return client.get_job_postings(org_id)
 
@@ -1484,6 +1493,7 @@ def register(mcp: FastMCP) -> None:
 
         if not contact_id:
             raise _bad(f"contact_id required for op={op}")
+        _in_path(contact_id=contact_id)
 
         if op == "get":
             return _contact_run(lambda: _client_byo().get_contact(contact_id))
@@ -1746,6 +1756,8 @@ def register(mcp: FastMCP) -> None:
         if op not in ("search", "create", "update", "activate", "deactivate", "archive"):
             raise _bad(f'unknown op "{op}" — expected: search, create, update, activate, '
                        'deactivate, archive')
+        if op not in ("search", "create") and sequence_id:
+            _in_path(sequence_id=sequence_id)
 
         client = _client_byo()
         if op == "search":
@@ -1853,6 +1865,8 @@ def register(mcp: FastMCP) -> None:
             except ValueError as e:
                 raise _bad(str(e))
 
+        if op == "add" and sequence_id:
+            _in_path(sequence_id=sequence_id)
         client = _client_byo()
         try:
             if op == "add":
@@ -1944,6 +1958,8 @@ def register(mcp: FastMCP) -> None:
         if op not in ("draft", "status", "search", "content", "stats"):
             raise _bad(f'unknown op "{op}" — expected: draft, status, search, content, '
                        'stats (sending is apollo_act)')
+        if op == "stats" and message_id:
+            _in_path(message_id=message_id)
 
         client = _client_byo()
         try:
@@ -2045,6 +2061,7 @@ def register(mcp: FastMCP) -> None:
                                 priority, title, note, dry_run)
         if not message_id:
             raise _bad("op='send_email': message_id required")
+        _in_path(message_id=message_id)
         if dry_run:
             return {"dry_run": True, "action": "send_email", "message_id": message_id}
         return _client_byo().send_email_now(message_id, surface=surface)
@@ -2091,6 +2108,10 @@ def register(mcp: FastMCP) -> None:
         """
         if op not in ("search", "get", "export", "export_status"):
             raise _bad(f'unknown op "{op}" — expected: search, get, export, export_status')
+        if op == "get" and conversation_id:
+            _in_path(conversation_id=conversation_id)
+        if op == "export_status" and export_id:
+            _in_path(export_id=export_id, form=path_ids.OPAQUE_OR_UUID)
 
         client = _client_byo()
         try:

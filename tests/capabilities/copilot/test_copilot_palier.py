@@ -7,7 +7,8 @@ import asyncio
 
 import pytest
 
-from oto_mcp.capabilities.copilot import boucle, cle, depense, modele, palier
+from oto_mcp.capabilities.copilot import (boucle, cle, depense, historique, modele,
+                                               palier)
 from oto_mcp.capabilities.copilot.outils import Boite, a_la_demande
 
 OFFERTS = [{"name": n, "description": n, "input_schema": {"type": "object"}}
@@ -43,8 +44,8 @@ def test_a_la_demande_garde_le_socle_devant_et_differe_le_reste():
 
 
 def test_la_recherche_d_outils_part_en_tete_seulement_quand_un_outil_est_differe():
-    corps = modele.corps_de_requete("s", a_la_demande(OFFERTS), [], "claude-sonnet-5-5")
-    assert corps["model"] == "claude-sonnet-5-5"
+    corps = modele.corps_de_requete("s", a_la_demande(OFFERTS), [], "claude-sonnet-5-6")
+    assert corps["model"] == "claude-sonnet-5-6"
     assert corps["tools"][0] == modele.RECHERCHE_D_OUTILS
     corps = modele.corps_de_requete("s", OFFERTS, [])
     assert corps["model"] == modele.MODELE
@@ -70,9 +71,9 @@ def test_une_conversation_neuve_differe_ses_outils():
 def test_le_defaut_et_le_fort_se_reglent(monkeypatch):
     monkeypatch.delenv("OTO_COPILOT_MODEL", raising=False)
     monkeypatch.delenv("OTO_COPILOT_MODEL_UP", raising=False)
-    assert (palier.defaut(), palier.fort()) == ("claude-sonnet-5-5", "claude-opus-5-5")
-    monkeypatch.setenv("OTO_COPILOT_MODEL", "claude-opus-5-5")
-    assert palier.defaut() == "claude-opus-5-5"
+    assert (palier.defaut(), palier.fort()) == ("claude-sonnet-5-6", "claude-opus-5-6")
+    monkeypatch.setenv("OTO_COPILOT_MODEL", "claude-opus-5-6")
+    assert palier.defaut() == "claude-opus-5-6"
 
 
 @pytest.mark.parametrize("env", ["OTO_COPILOT_MODEL", "OTO_COPILOT_MODEL_UP"])
@@ -95,6 +96,22 @@ def test_monter_est_sans_retour():
     fil = _fil()
     assert palier.monter(fil, "test") and fil["model"] == palier.FORT
     assert not palier.monter(fil, "test") and fil["model"] == palier.FORT
+
+
+def test_une_conversation_de_la_5_5_monte_une_fois_au_plus(monkeypatch):
+    """Started on Sonnet 5.5, it moves up to the current stronger model; already up on Opus
+    5.5, it stays. An instance whose DEFAULT is Opus 5.5 still moves up."""
+    fil = _fil(model="claude-sonnet-5-5")
+    assert palier.modele_du_fil(fil) == "claude-sonnet-5-5"
+    assert palier.monter(fil, "test") and fil["model"] == palier.FORT
+    deja = _fil(model="claude-opus-5-5")
+    assert not palier.monter(deja, "test") and deja["model"] == "claude-opus-5-5"
+    monkeypatch.setenv("OTO_COPILOT_MODEL", "claude-opus-5-5")
+    assert palier.monter(deja, "test") and deja["model"] == palier.FORT
+
+
+def test_les_modeles_d_avant_gardent_leur_prix():
+    assert {"claude-sonnet-5-5", "claude-opus-5-5"} <= set(depense.PRIX_PAR_MTOK)
 
 
 def test_signes_du_travail_difficile():
@@ -238,3 +255,44 @@ def test_une_conversation_d_avant_ne_change_jamais_de_modele(monkeypatch):
     evs = _jouer(fil, b)
     assert appels == [palier.HERITE]
     assert any(e["type"] == "error" for e in evs)
+
+
+@pytest.mark.parametrize("fin,mot", [
+    ("model_context_window_exceeded", boucle.TROP_LONGUE), ("fin_jamais_vue", boucle.FIN_INCONNUE)])
+def test_une_fin_anormale_est_dite_et_aucun_appel_ne_part(monkeypatch, fin, mot):
+    b = Boite(frozenset({"data_rows"}), {"data_rows": object()}, [{"name": "data_rows"}])
+    _boucle(monkeypatch, [{"content": [_appel("data_rows", datastore=1)], "stop_reason": fin}])
+
+    async def lancer(*a):
+        pytest.fail("un appel d'un message coupé ne s'exécute pas")
+        yield
+    monkeypatch.setattr(boucle, "_lancer_outil", lancer)
+    fil = _fil(messages=[{"role": "user", "content": "q"}])
+    evs = _jouer(fil, b)
+    assert [e["type"] for e in evs] == ["error", "done"] and evs[0]["message"] == mot
+    assert fil["messages"][-1]["content"][0]["tool_use_id"] == "tu_data_rows"
+
+
+def test_un_tour_mixte_repond_par_les_seuls_resultats(monkeypatch):
+    """Tool search and one of our tools in the same message: the search waits, and the
+    reply holds nothing but our results; its result comes at the head of the next answer."""
+    b = Boite(frozenset({"data_rows"}), {"data_rows": object()}, [{"name": "data_rows"}])
+    recherche = {"type": "server_tool_use", "id": "srv_1", "name": "tool_search_tool_bm25",
+                 "input": {"query": "x"}}
+    _boucle(monkeypatch, [
+        {"content": [recherche, _appel("data_rows", datastore=1)], "stop_reason": "tool_use"},
+        {"content": [{"type": "tool_search_tool_result", "tool_use_id": "srv_1", "content": {}},
+                     {"type": "text", "text": "ok"}], "stop_reason": "end_turn"}])
+
+    async def lancer(fil, b_, bloc):
+        fil["queue"].pop(0)
+        fil["results"].append(boucle._resultat(bloc["id"], "[]", False))
+        return
+        yield
+    monkeypatch.setattr(boucle, "_lancer_outil", lancer)
+    fil = _fil(messages=[{"role": "user", "content": "q"}])
+    assert _jouer(fil, b)[-1]["type"] == "done"
+    assert [x["type"] for x in fil["messages"][2]["content"]] == ["tool_result"]
+    avant = repr(fil["messages"])
+    assert historique.regler_recherches_en_attente(fil["messages"]) == 0
+    assert repr(fil["messages"]) == avant, "answered in the NEXT message: untouched"

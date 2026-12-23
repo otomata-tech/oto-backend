@@ -582,7 +582,7 @@ _REGLAGES: tuple[Variable, ...] = (
              "quatre routes `/api/copilot/*` répondent 403 `copilot_not_enabled`. `*` = "
              "tout compte (session console, membre de l'org, jamais en « voir en tant "
              "que »). Lu à chaque requête.",
-             ("oto_mcp/capabilities/copilot/routes.py:61",)),
+             ("oto_mcp/capabilities/copilot/routes.py:68",)),
     Variable("OTO_COPILOT_DAILY_CAP_USD", Classe.REGLAGE, "20",
              "L'agent intégré à l'application : plafond de dépense au modèle PAR COMPTE ET "
              "PAR JOUR UTC, en dollars (prix publics du fournisseur × jetons rapportés, "
@@ -590,7 +590,7 @@ _REGLAGES: tuple[Variable, ...] = (
              "`OTO_CREDITS_MODE`. Atteint : 429 `copilot_daily_cap` avant le flux, refus "
              "nommé dans le flux avant l'appel suivant. Lu à chaque appel ; une valeur "
              "qui n'est pas un montant positif lève (jamais le défaut en silence).",
-             ("oto_mcp/capabilities/copilot/depense.py:65",)),
+             ("oto_mcp/capabilities/copilot/depense.py:79",)),
     Variable("OTO_SLACK_COPILOT_MAX_SIMULTANES", Classe.REGLAGE, "8",
              "L'agent intégré à l'application, dans Slack : tours SIMULTANÉS dans le "
              "processus (`slack_copilot_places.py`), en plus d'un seul par compte. Un "
@@ -599,7 +599,7 @@ _REGLAGES: tuple[Variable, ...] = (
              "nouvel essai. PAR PROCESSUS : double pendant une bascule bleu/vert. Lu au "
              "démarrage ; une valeur qui n'est pas un entier ≥ 1 refuse de démarrer.",
              ("oto_mcp/slack_copilot_places.py:48",)),
-    Variable("OTO_COPILOT_MODEL", Classe.REGLAGE, "claude-sonnet-5-5",
+    Variable("OTO_COPILOT_MODEL", Classe.REGLAGE, "claude-sonnet-5-6",
              "L'agent intégré à l'application : le modèle sur lequel une conversation "
              "COMMENCE (`capabilities/copilot/palier.py`, docs/copilot.md §Quel modèle "
              "répond). Un modèle sans prix connu (`copilot/depense.py::PRIX_PAR_MTOK`), vide "
@@ -608,14 +608,14 @@ _REGLAGES: tuple[Variable, ...] = (
              "conversation garde le sien. ⚠️ Sur une clé refacturée, le "
              "barème du commerce doit porter ce modèle, sinon chaque appel est refusé "
              "(`credits_unpriced`).",
-             ("oto_mcp/capabilities/copilot/palier.py:53",)),
-    Variable("OTO_COPILOT_MODEL_UP", Classe.REGLAGE, "claude-opus-5-5",
+             ("oto_mcp/capabilities/copilot/palier.py:61",)),
+    Variable("OTO_COPILOT_MODEL_UP", Classe.REGLAGE, "claude-opus-5-6",
              "L'agent intégré à l'application : le modèle sur lequel une conversation PASSE "
              "quand le travail est difficile (agents, processus, consignes, refus, échecs "
              "répétés, carte refusée — `capabilities/copilot/palier.py`). Sans retour : "
              "elle y reste. Même refus au démarrage et même ⚠️ de barème que "
              "`OTO_COPILOT_MODEL`.",
-             ("oto_mcp/capabilities/copilot/palier.py:53",)),
+             ("oto_mcp/capabilities/copilot/palier.py:61",)),
     Variable("OTO_COPILOT_VOICE_ID", Classe.REGLAGE, "EXAVITQu4vr4xnSDxMaL",
              "L'agent intégré à l'application : la voix ElevenLabs qui lit ses réponses "
              "quand le panneau demande `speak` (`capabilities/copilot/voix.py`, modèle "

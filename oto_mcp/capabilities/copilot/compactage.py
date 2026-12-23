@@ -10,7 +10,9 @@ copilot's own `classement`): what a write answered (an id created, what changed)
 record of an act, which calling again would repeat; it stays whole.
 
 Done once, in place, on the stored messages: the history is then stable again and the
-cache reads it back. Never in the middle of a tool loop, and never on a warm cache —
+cache reads it back. The model's thinking leaves with them, all of it: each block is bound
+to the messages before it, and the 5.6 models refuse one whose past changed
+(`historique.retirer_reflexion`). Never in the middle of a tool loop, and never on a warm cache —
 rewriting the prefix of a warm cache would cost a full re-write for nothing.
 """
 from __future__ import annotations
@@ -18,7 +20,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
-from . import classement
+from . import classement, historique
 
 #: The cache's default lifetime: past it, the history is re-written whatever we do.
 FROID_S = 300
@@ -65,8 +67,9 @@ def est_froid(inactif_s: Optional[float]) -> bool:
 def compacter(messages: list, annotations: Callable[[str], Any]) -> int:
     """Replaces, in place, the long results of READS that come before the last message of
     the person; `annotations(target)` gives a tool's declared annotations, as the loop
-    classes its calls (`Boite.annotations`). Returns the characters freed; 0 and no
-    change under `GAIN_MIN`."""
+    classes its calls (`Boite.annotations`). An edit also removes every thinking block
+    (module docstring). Returns the characters of results freed; 0 and no change under
+    `GAIN_MIN`."""
     humains = [i for i, m in enumerate(messages) if isinstance(m, dict) and _humain(m)]
     if not humains:
         return 0
@@ -100,4 +103,5 @@ def compacter(messages: list, annotations: Callable[[str], Any]) -> int:
         b["content"] = (f"[Result of `{nom}` ({n} characters) {_MARQUE}; "
                         "call the tool again if you still need it.]")
         libre += n - len(b["content"])
+    historique.retirer_reflexion(messages)
     return libre

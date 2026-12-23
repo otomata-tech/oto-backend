@@ -38,7 +38,20 @@ CODE = "copilot_daily_cap"
 #: The provider's list price per million tokens, in dollars, per model and unit (the
 #: four units of `access/credits_tours.UNITES_DU_MODELE`). Cache writes are 5-minute
 #: ones (1.25 × input): the only TTL the loop asks for.
+#: The 5.5 lines stay for the conversations stored on a 5.5 model.
 PRIX_PAR_MTOK: dict[str, dict[str, Decimal]] = {
+    "claude-opus-5-6": {
+        "input_tokens": Decimal("4"),
+        "output_tokens": Decimal("20"),
+        "cache_creation_input_tokens": Decimal("5"),
+        "cache_read_input_tokens": Decimal("0.20"),
+    },
+    "claude-sonnet-5-6": {
+        "input_tokens": Decimal("2"),
+        "output_tokens": Decimal("10"),
+        "cache_creation_input_tokens": Decimal("2.50"),
+        "cache_read_input_tokens": Decimal("0.10"),
+    },
     "claude-opus-5-5": {
         "input_tokens": Decimal("4"),
         "output_tokens": Decimal("20"),

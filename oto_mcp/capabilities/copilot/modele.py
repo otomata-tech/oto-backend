@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections import Counter
 from typing import AsyncIterator, Optional
 
 import httpx
@@ -26,8 +27,16 @@ MODELE = "claude-opus-5-5"
 EFFORT = "medium"
 #: Output bound of one call — also what a turn on a re-billed key reserves.
 MAX_TOKENS = 32_000
-#: Between-tool progress notes come back as `thinking` text under this beta.
-BETAS = ("thinking-display-updates-2026-08-18",)
+#: Between-tool progress notes come back as `thinking` text under the first beta; the
+#: second carries `LIAISON` and the list of what it dropped (`input_transformations`).
+BETAS = ("thinking-display-updates-2026-08-18", "thinking-binding-controls-2026-08-01")
+#: A thinking block whose past changed is DROPPED by the API, not refused (a 400 on every
+#: later call, by default on the 5.6 models). Sent on every call, because a conversation's
+#: past does change here by design: the page's tools follow the page, an attachment
+#: becomes a line at the next turn, a result served without retention is a marker once
+#: stored, the toolbox follows the person's rights and each deployment. `compactage`, which
+#: knows it edits, removes the thinking itself. Every drop is logged (`flux`).
+LIAISON = {"prefix_mismatch_behavior": "drop_block"}
 #: The hard bound of ONE model call, at its own level (a stream that stalls between two
 #: events is cut by the read timeout; one that trickles forever, by this).
 DUREE_MAX_S = 600
@@ -76,7 +85,7 @@ def corps_de_requete(system: str, outils: list[dict], messages: list[dict],
     """The request body: prompt caching on the system prompt, on the tools (the
     breakpoint the caller put on the last core tool it sends up front) and on the last
     message (the history, `_messages_en_cache`) — three of the API's four breakpoints —,
-    adaptive thinking with progress notes, effort set explicitly (it keeps the request
+    adaptive thinking with progress notes and `LIAISON`, effort set explicitly (it keeps the request
     stable across model defaults). When a tool is sent with `defer_loading`, the tool
     search goes first: it is part of the cached prefix, the deferred ones are not."""
     if any(o.get("defer_loading") for o in outils):
@@ -88,7 +97,8 @@ def corps_de_requete(system: str, outils: list[dict], messages: list[dict],
         "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
         "tools": outils,
         "messages": _messages_en_cache(messages),
-        "thinking": {"type": "adaptive", "display": "updates"},
+        "thinking": {"type": "adaptive", "display": "updates",
+                     "block_binding": dict(LIAISON)},
         "output_config": {"effort": EFFORT},
     }
 
@@ -120,11 +130,18 @@ class Assembleur:
         self._json: dict[int, str] = {}
         self.stop_reason: Optional[str] = None
         self.usage: dict = {}
+        #: What the API did to the history it was sent (`input_transformations`).
+        self.transformations: list = []
+
+    def _relever(self, objet: dict) -> None:
+        if isinstance(objet.get("input_transformations"), list):
+            self.transformations = objet["input_transformations"]
 
     def nourrir(self, ev: dict) -> list[tuple]:
         t = ev.get("type")
         if t == "message_start":
             self.usage.update((ev.get("message") or {}).get("usage") or {})
+            self._relever(ev.get("message") or {})
         elif t == "content_block_start":
             i = int(ev.get("index", len(self.blocs)))
             bloc = dict(ev.get("content_block") or {})
@@ -162,6 +179,7 @@ class Assembleur:
             if d.get("stop_reason"):
                 self.stop_reason = d["stop_reason"]
             self.usage.update(ev.get("usage") or {})
+            self._relever(ev)
         elif t == "error":
             err = ev.get("error") or {}
             raise ErreurModele(f"The model stream failed: {str(err.get('message') or '')[:300]}")
@@ -170,6 +188,17 @@ class Assembleur:
     def message(self) -> dict:
         return {"content": [self.blocs[i] for i in sorted(self.blocs)],
                 "stop_reason": self.stop_reason, "usage": dict(self.usage)}
+
+
+def _journaliser_transformations(modele: Optional[str], entrees: list) -> None:
+    """Says which thinking blocks the API dropped, by reason: counts and the first path,
+    never a content."""
+    comptes = Counter(f"{e.get('type')}/{e.get('reason')}" for e in entrees
+                      if isinstance(e, dict))
+    if comptes:
+        premier = next(e.get("path") for e in entrees if isinstance(e, dict))
+        logger.info("copilot : réflexion écartée par le fournisseur — %s, %s, à partir de "
+                    "%s", modele, dict(comptes), premier)
 
 
 async def flux(cle: str, workspace: Optional[str], corps: dict,
@@ -212,4 +241,5 @@ async def flux(cle: str, workspace: Optional[str], corps: dict,
     except httpx.HTTPError as e:
         logger.warning("copilot : appel au modèle en échec (%s)", type(e).__name__)
         raise ErreurModele(f"The model could not be reached ({type(e).__name__}).") from None
+    _journaliser_transformations(corps.get("model"), assembleur.transformations)
     yield ("end", assembleur.message())

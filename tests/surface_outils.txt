@@ -733,7 +733,8 @@ phantombuster_get_agent	-	ef021fb0626cc983
 phantombuster_get_container	-	d900635d07049ed7
 phantombuster_launch_agent	-	7efac513cae85503
 phantombuster_list_containers	-	19046b8b7a940da8
-pipecorn	account companies companies_preview companies_result company credits enrich jobs people people_preview people_result person result stack	1a40299d6a8d9792
+pipecorn	account companies companies_preview companies_result company credits enrich jobs lists people people_preview people_result person persona personas result searches stack	aa2bc64ba42e8cbc
+pipecorn_act	create_list create_persona create_search delete_persona delete_search update_lead_status update_list update_persona	374b8a50fb1e2adf
 pipedrive_lead	create list	6b2132020484ef40
 pipedrive_note	create list	6c24afb0f03b5eef
 pipedrive_record	create delete fields get list update	4eddcb29af15677e

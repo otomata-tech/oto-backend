@@ -15,33 +15,68 @@ The column is born in `CREATE TABLE orgs` (`db/schema/orgs.py`); an existing bas
 it from the revision `20261115_2100_disabled_models` or from the boot, same DDL
 (`DDL_COLONNE`), in either order.
 
+**Claude on members' accounts only** — column `orgs.claude_plans_only`, FALSE by default
+(22/12/2026). True, every paid Claude model (`runner_models.FAMILLE_CLAUDE_PAYANT`) is off,
+those added to the catalogue later included, exactly as if an admin had turned each one
+off. `disabled_models` is not touched: setting it back to False gives every switch its
+position back. The family is judged at read time, no id is ever stored.
+
+Two readings, never to be mixed up: `eteints` = what an admin turned off one by one (what
+the settings show); `est_eteint` / `ids_eteints` = what is off in the end (what every guard
+reads).
+
 Not flattened into `db.*` — callers write `db.modeles_eteints.<fn>`.
 """
 from __future__ import annotations
 
 from typing import Optional
 
+from .. import runner_models
 from ._conn import _connect
 
 COLONNE = "disabled_models"
 DDL_COLONNE = (f"ALTER TABLE orgs ADD COLUMN IF NOT EXISTS {COLONNE} "
                "TEXT[] NOT NULL DEFAULT '{}'")
 
+COLONNE_COMPTES_SEULS = "claude_plans_only"
+DDL_COMPTES_SEULS = (f"ALTER TABLE orgs ADD COLUMN IF NOT EXISTS {COLONNE_COMPTES_SEULS} "
+                     "BOOLEAN NOT NULL DEFAULT FALSE")
+
+
+def lire(org_id: int) -> Optional[dict]:
+    """Both settings in one read: `disabled` (sorted ids) and `claude_plans_only`. None
+    when the org does not exist."""
+    with _connect() as conn:
+        row = conn.execute(
+            f"SELECT {COLONNE} AS v, {COLONNE_COMPTES_SEULS} AS seuls FROM orgs "
+            "WHERE id = %s", (int(org_id),)).fetchone()
+    return None if row is None else {"disabled": sorted(row["v"] or []),
+                                     "claude_plans_only": bool(row["seuls"])}
+
 
 def eteints(org_id: int) -> Optional[list[str]]:
-    """The ids of the models the org turned off, sorted. None when the org does not
-    exist."""
-    with _connect() as conn:
-        row = conn.execute(f"SELECT {COLONNE} AS v FROM orgs WHERE id = %s",
-                           (int(org_id),)).fetchone()
-    return None if row is None else sorted(row["v"] or [])
+    """The ids of the models an admin turned off one by one, sorted. None when the org
+    does not exist. A guard reads `est_eteint`, never this."""
+    reglage = lire(org_id)
+    return None if reglage is None else reglage["disabled"]
+
+
+def ids_eteints(org_id: int) -> set[str]:
+    """The ids of every catalogue model that is off in the end: one by one, or because
+    Claude runs on members' accounts only. An unknown org: none."""
+    reglage = lire(org_id)
+    if reglage is None:
+        return set()
+    return set(reglage["disabled"]) | (set(runner_models.claude_payants())
+                                       if reglage["claude_plans_only"] else set())
 
 
 def est_eteint(org_id: Optional[int], model: Optional[str]) -> bool:
-    """Has the org turned this model off? An unknown org or no model: False."""
+    """Is this model off for the org, whatever the reason? An unknown org or no model:
+    False."""
     if not org_id or not model:
         return False
-    return model in (eteints(int(org_id)) or [])
+    return model in ids_eteints(int(org_id))
 
 
 def poser(org_id: int, model: str, allume: bool) -> bool:
@@ -57,11 +92,20 @@ def poser(org_id: int, model: str, allume: bool) -> bool:
     return row is not None
 
 
-def agents_sur(org_id: int, model: str) -> list[int]:
-    """The ids of the org's agents (`runner_triggers`) set on this model, paused ones
-    included: switched back on, they would hit the same stop. Sorted."""
+def poser_comptes_seuls(org_id: int, actif: bool) -> bool:
+    """Runs Claude on members' accounts only, or not. `disabled_models` is left alone.
+    False if the org does not exist."""
+    with _connect() as conn:
+        row = conn.execute(f"UPDATE orgs SET {COLONNE_COMPTES_SEULS} = %s WHERE id = %s "
+                           "RETURNING id", (bool(actif), int(org_id))).fetchone()
+    return row is not None
+
+
+def agents_sur(org_id: int, *models: str) -> list[int]:
+    """The ids of the org's agents (`runner_triggers`) set on one of these models, paused
+    ones included: switched back on, they would hit the same stop. Sorted."""
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT id FROM runner_triggers WHERE org_id = %s AND model = %s ORDER BY id",
-            (int(org_id), model)).fetchall()
+            "SELECT id FROM runner_triggers WHERE org_id = %s AND model = ANY(%s) ORDER BY id",
+            (int(org_id), list(models))).fetchall()
     return [int(r["id"]) for r in rows]

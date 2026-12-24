@@ -494,6 +494,42 @@ def test_un_modele_eteint_ne_se_replie_jamais(quand, eteint):
     assert _servi(_reserver([oid]), jid, "cle_org"), "rallumé, il se replie"
 
 
+def test_claude_sur_les_comptes_seulement_attend_au_lieu_de_se_replier():
+    """`orgs.claude_plans_only` : le même palier payé à l'usage est éteint, donc le travail
+    attend ; à la lecture des candidats comme à la prise. Rouvert, il se replie."""
+    from oto_mcp.db import modeles_eteints
+    n = _nom()
+    oid = _org(n, f"{n}-dem")
+    _abonne(f"{n}-dem", "needs_login")
+    jid = _travail(oid, f"{n}-dem")
+    assert [c["id"] for c in _candidat(oid)] == [jid]
+    assert modeles_eteints.poser_comptes_seuls(oid, True)
+
+    assert _candidat(oid) == []
+    assert _prendre(jid, "cle_org") is None, "posé entre la lecture et la prise, il gagne"
+    assert _reserver([oid]) is None
+    _attend(jid)
+
+    assert modeles_eteints.poser_comptes_seuls(oid, False)
+    assert _servi(_reserver([oid]), jid, "cle_org")
+
+
+def test_claude_sur_les_comptes_laisse_passer_un_modele_d_un_autre_fabricant():
+    """Le fragment SQL seul : une arrivée hors de Claude n'est pas éteinte."""
+    from oto_mcp.db import modeles_eteints, runner_jobs
+    from oto_mcp.db._conn import _connect
+    n = _nom()
+    oid = _org(n, f"{n}-dem")
+    jid = _travail(oid, f"{n}-dem")
+    assert modeles_eteints.poser_comptes_seuls(oid, True)
+    with _connect() as conn:
+        for vers, passe in (("deepseek/deepseek-v4-pro", True), ("claude-opus-5-5", False)):
+            ligne = conn.execute(
+                "SELECT rj.id FROM runner_jobs rj WHERE rj.id = %s AND "
+                + runner_jobs._modeles_allumes("%s::text"), (jid, vers)).fetchone()
+            assert (ligne is not None) is passe, vers
+
+
 def test_des_travaux_au_modele_eteint_ne_cachent_pas_une_org_qui_peut_replier():
     """Filtré AVANT la limite des candidats : trente travaux plus anciens d'une org dont
     le modèle d'arrivée est éteint ne cachent pas celui d'une org qui peut replier."""

@@ -18,5 +18,6 @@ default_sharing JSONB,
 auto_created BOOLEAN NOT NULL DEFAULT FALSE,
 slack_mention_only BOOLEAN NOT NULL DEFAULT TRUE,
 allow_cn_models BOOLEAN NOT NULL DEFAULT TRUE,
-disabled_models TEXT[] NOT NULL DEFAULT '{}'
+disabled_models TEXT[] NOT NULL DEFAULT '{}',
+claude_plans_only BOOLEAN NOT NULL DEFAULT FALSE
 );

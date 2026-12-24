@@ -118,12 +118,14 @@ CODE_MODELE_ETEINT = "model_disabled"
 #: au lancement et à la réservation. Aucun repli sur un autre modèle : le run s'arrête.
 RAISON_MODELE_ETEINT = (
     "un admin de l'organisation a éteint ce modèle pour ses agents "
-    "(`oto_org_settings domain=models`). Choisis un autre modèle, ou demande à un admin "
+    "(`oto_org_settings domain=models`), seul ou avec tous les modèles Claude payés à "
+    "l'usage. Choisis un autre modèle, ou demande à un admin "
     "de le rallumer.")
 
 
 def modele_eteint(org_id: Optional[int], model: Optional[str]) -> bool:
-    """L'org a-t-elle éteint ce modèle (`orgs.disabled_models`) ? Une org inconnue ou
+    """L'org a-t-elle éteint ce modèle, seul (`orgs.disabled_models`) ou avec tout Claude
+    payé à l'usage (`orgs.claude_plans_only`) ? Une org inconnue ou
     aucun modèle n'éteignent rien."""
     return db.modeles_eteints.est_eteint(org_id, model)
 
@@ -215,8 +217,12 @@ def _defaut_du_pool(org_id: Optional[int], familles: list, modeles: list[dict],
     (`taille_du_pool_a_la_pose`, sinon `subscription_pool_empty` — un prêteur au
     plafond compte, comme à la pose). Proposé ainsi, le défaut n'est jamais un refus.
 
-    Sans `sub` (une lecture qui ne sert pas de proposition à une personne, comme la
-    garde `model_is_default` des modèles éteints), rien ne change."""
+    La garde `model_is_default` des modèles éteints (`orgs/models.basculer`) lit le même
+    défaut, avec l'admin qui bascule : en pool, aucun modèle de clé n'est le défaut, donc
+    tous s'éteignent.
+
+    Sans `sub` (une lecture qui ne sert pas de proposition à une personne), rien ne
+    change."""
     if org_id is None or not sub:
         return None
     for famille in sorted(set(familles) & runner_models.FAMILLES_PERSONNELLES):
@@ -263,10 +269,11 @@ def etat_servi(etat: dict, org_id: Optional[int] = None, sub: Optional[str] = No
                 if (m.get("hosting") or {}).get("region") == "cn":
                     m["allowed"], m["default"] = False, False
                     ecartes = True
-    # Les modèles ÉTEINTS un par un par un admin (`orgs.disabled_models`). Lus seulement
+    # Les modèles ÉTEINTS par un admin : un par un (`orgs.disabled_models`), ou tout
+    # Claude payé à l'usage d'un coup (`orgs.claude_plans_only`). Lus seulement
     # quand une famille est servie : sans elle, rien n'est proposé, rien à éteindre.
     if org_id is not None and familles:
-        eteints = set(db.modeles_eteints.eteints(int(org_id)) or ())
+        eteints = db.modeles_eteints.ids_eteints(int(org_id))
         for m in modeles:
             if m["id"] in eteints:
                 m["allowed"], m["disabled"], m["default"] = False, True, False
@@ -275,6 +282,8 @@ def etat_servi(etat: dict, org_id: Optional[int] = None, sub: Optional[str] = No
         # ⚠️ Le défaut se REDÉRIVE : le premier modèle proposable (servi, payable, pas un
         # abonnement — la règle de `runner_models.catalogue`) que l'org n'a pas écarté.
         # Éteindre Sonnet ne doit pas laisser l'org sans modèle proposé quand Opus est là.
+        # Tous éteints (une org en pool le peut) : AUCUN défaut ici, jamais un éteint —
+        # `_defaut_du_pool` propose l'abonnement tant que le pool a un prêteur.
         proposables = (set(familles) - set(sans_cle)
                        - runner_models.FAMILLES_PERSONNELLES)
         defaut = next((m["id"] for m in modeles

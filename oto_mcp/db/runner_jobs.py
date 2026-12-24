@@ -1436,11 +1436,19 @@ def _modeles_allumes(vers: str) -> str:
     ⚠️ Lu seulement sous l'interrupteur d'instance (`repli_cle_plateforme_permis`) :
     éteint, le repli est celui d'avant, à l'identique (décision du 15/12/2026). Lu AVANT
     la limite des candidats, comme le reste de ce qui décide : trente travaux d'une org
-    au modèle d'arrivée éteint cacheraient sinon ceux d'une org qui peut replier."""
+    au modèle d'arrivée éteint cacheraient sinon ceux d'une org qui peut replier.
+
+    `orgs.claude_plans_only` éteint tout Claude payé à l'usage : un repli au même palier
+    attend, un repli vers un modèle d'un autre fabricant passe. Les ids sont écrits en
+    toutes lettres (constantes du catalogue) et `vers` n'apparaît qu'UNE fois : la prise le
+    passe en paramètre (`%s`)."""
+    payants = ", ".join(f"'{i}'" for i in runner_models.claude_payants())
+    eteints = (f"(o_et.disabled_models || CASE WHEN o_et.claude_plans_only "
+               f"THEN ARRAY[{payants}]::text[] ELSE ARRAY[]::text[] END)")
     return f"""NOT EXISTS (SELECT 1 FROM orgs o_et
                       WHERE o_et.id = rj.org_id
-                        AND (rj.payload->>'model' = ANY(o_et.disabled_models)
-                             OR {vers} = ANY(o_et.disabled_models)))"""
+                        AND (rj.payload->>'model' = ANY({eteints})
+                             OR {vers} = ANY({eteints})))"""
 
 
 def _modeles_d_arrivee() -> str:

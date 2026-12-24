@@ -10,7 +10,7 @@ Ce que ces bancs tiennent :
 1. **en pool, avec un prêteur, le chemin ouvert** : le défaut est `sub:sonnet` ;
 2. **partout ailleurs, rien ne change** : mode personnel ou non choisi, pool vide,
    chemin fermé au demandeur, famille d'abonnement non servie, lecture sans
-   personne (la garde `model_is_default`) ;
+   personne ;
 3. **la capacité** passe bien le demandeur : `op=list` propose l'abonnement en pool.
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ def org(monkeypatch):
     et chemin ouvert se règlent par banc."""
     reglage = {"mode": org_subscription_pool.POOL, "taille": 1, "ouvert": True}
     monkeypatch.setattr(_modele._cle_exigee, "manquantes", lambda *a, **k: [])
-    monkeypatch.setattr(_modele.db.modeles_eteints, "eteints", lambda org_id: ())
+    monkeypatch.setattr(_modele.db.modeles_eteints, "ids_eteints", lambda org_id: set())
     monkeypatch.setattr(_modele.org_subscription_pool, "mode_regle",
                         lambda org_id, famille: reglage["mode"])
     monkeypatch.setattr(_modele.org_subscription_pool, "taille_du_pool_a_la_pose",
@@ -86,7 +86,7 @@ def test_un_chemin_ferme_au_demandeur_ne_propose_pas_l_abonnement(org):
 
 
 def test_sans_personne_le_pool_n_est_pas_lu(org, monkeypatch):
-    """La garde `model_is_default` (modèles éteints) lit sans personne : rien ne change."""
+    """Une lecture qui ne propose rien à personne garde le défaut du catalogue."""
     monkeypatch.setattr(_modele.org_subscription_pool, "mode_regle",
                         lambda *a: pytest.fail("pool lu sans personne"))
     assert _defaut(_modele.etat_servi(dict(_ETAT), 42)["models"]) == "claude-sonnet-5-5"

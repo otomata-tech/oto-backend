@@ -80,6 +80,15 @@ def _overtime(c, collaborator_id: str, date: Optional[str]) -> dict:
         if ex.ok:
             row["lines"] = [l if brute else {k: v for k, v in l.items() if k != "line"}
                             for l in payfit_bulletin.overtime_lines(ex.text)]
+            if ex.tronque:
+                row["truncated"] = (f"only the beginning of this payslip was read "
+                                    f"({ex.detail}): lines may be missing. Open the payslip "
+                                    "before drawing a total for this month.")
+        elif ex.status == file_extract.BUSY:
+            row["lines"] = []
+            row["unreadable"] = (f"{ex.status} : not read, other files are being read. Run "
+                                 "the same call again in a few seconds before drawing a "
+                                 "total.")
         else:
             row["lines"] = []
             row["unreadable"] = f"{ex.status} : {ex.detail}"

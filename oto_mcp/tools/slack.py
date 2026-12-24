@@ -748,6 +748,7 @@ def register(mcp: FastMCP) -> None:
         return {"channel": info, "joined": True, "already_member": False}
 
     @mcp.tool()
+    @file_content.fichier_tenu(100 * 1024 * 1024)      # its ceiling, whatever its size
     def slack_download_file(file_id: str, sheet: Optional[Union[int, str]] = None,
                             max_rows: Optional[int] = None) -> dict:
         """Download a file attached to a Slack message, by its file id.

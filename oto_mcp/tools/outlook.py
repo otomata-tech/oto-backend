@@ -557,20 +557,23 @@ def register(mcp: FastMCP) -> None:
             if (attachment_id is None) == (filename is None):
                 raise bad("op='attachment' requires `attachment_id` OR `filename` "
                           "(only one) — both come from op='get'.")
-            piece, data = _lire(lambda c: attachment(
-                c, mid, attachment_id=attachment_id, filename=filename,
-                max_bytes=EXCHANGE_ATTACHMENT_MAX, label=_LABEL, mailbox=mailbox))
-            aid = piece["id"]
-            sub = access.current_user_sub_or_raise()
-            try:
-                out = file_content.render_attachment_for_agent(
-                    data, piece.get("name") or aid,
-                    piece.get("contentType") or "application/octet-stream",
-                    sub=sub, prefix="outlook-attachments", sheet=sheet, max_rows=max_rows,
-                    lien=True)
-            except (file_content.MediaUnavailable, file_content.SpreadsheetError) as e:
-                raise bad(str(e)) from None
-            return _avec_source(out, mid, aid, mailbox)
+            @file_content.fichier_tenu()
+            def _piece_lue():
+                piece, data = _lire(lambda c: attachment(
+                    c, mid, attachment_id=attachment_id, filename=filename,
+                    max_bytes=EXCHANGE_ATTACHMENT_MAX, label=_LABEL, mailbox=mailbox))
+                aid = piece["id"]
+                sub = access.current_user_sub_or_raise()
+                try:
+                    out = file_content.render_attachment_for_agent(
+                        data, piece.get("name") or aid,
+                        piece.get("contentType") or "application/octet-stream",
+                        sub=sub, prefix="outlook-attachments", sheet=sheet, max_rows=max_rows,
+                        lien=True)
+                except (file_content.MediaUnavailable, file_content.SpreadsheetError) as e:
+                    raise bad(str(e)) from None
+                return _avec_source(out, mid, aid, mailbox)
+            return _piece_lue()
 
         # Structurally unreachable (input guard above).
         raise bad(_ops_error(_OPS))

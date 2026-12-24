@@ -208,6 +208,11 @@ def register(mcp: FastMCP) -> None:
         except UpstreamHTTPError as e:
             raise _bad(_upstream_message(e))
 
+    @file_content.fichier_tenu(50 * 1024 * 1024)      # the library's ceiling
+    def _file(binder: str, res_id: int, version: str) -> dict:
+        f = _run(lambda: _client().download_document(binder, res_id, version=version))
+        return _render(f["content"], f["filename"], f["content_type"])
+
     @mcp.tool(name="zeendoc", annotations=LECTURE)
     def zeendoc(
         op: Literal[_OPS] = "binders",
@@ -306,5 +311,4 @@ def register(mcp: FastMCP) -> None:
             # Judged again: a text received in cp1252 grows once in UTF-8.
             _run(lambda: juger(len(text), ZEENDOC_TEXTE_MAX, nom=name, sinon=instead))
             return _render(text, name, "text/plain; charset=utf-8")
-        f = _run(lambda: _client().download_document(binder, res_id, version=version or "pdf"))
-        return _render(f["content"], f["filename"], f["content_type"])
+        return _file(binder, res_id, version or "pdf")

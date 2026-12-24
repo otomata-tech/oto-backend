@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import places
+from . import memoire, places
 
 logger = logging.getLogger(__name__)
 
@@ -64,12 +64,12 @@ def _trop_lent() -> LectureIllisible:
 
 def lire(operation: str, data: bytes, *, compte: str, **arguments: Any) -> Any:
     """La réponse du fils pour `operation` (`fils.OPERATIONS`) sur ce fichier, lu pour
-    `compte` (`places.py`)."""
+    `compte` (`places.py`, `memoire.py`)."""
     if len(data) > ENTREE_MAX:
         raise LectureIllisible(f"il pèse {len(data) // 1048576} Mo et la lecture s'arrête "
                                f"à {ENTREE_MAX // 1048576} Mo")
     demande = json.dumps({"operation": operation, "arguments": arguments}).encode()
-    with places.place(compte, len(data)):
+    with memoire.fichier(compte, len(data)), places.place(compte):
         code, sortie = _jouer(demande, data)
     if code:
         raise _mort(code)
@@ -90,9 +90,10 @@ def _mort(code: int) -> RuntimeError:
     return LecteurEnEchec(f"lecteur arrêté (code {code})")
 
 
-def _jouer(demande: bytes, data: bytes) -> tuple[int, bytes]:
+def _jouer(demande: bytes, data: bytes) -> tuple[int, bytearray]:
     """Un fils, du lancement à l'arrêt : `(code de sortie, réponse)`. Il ne survit jamais
-    à cet appel."""
+    à cet appel. La copie du fichier qu'il reçoit disparaît dès qu'il l'a lue : elle ne
+    s'ajoute pas à la mémoire que sa lecture prend ensuite."""
     entree = os.memfd_create("lecture-de-fichier")
     try:
         with open(entree, "wb", buffering=0, closefd=False) as f:
@@ -119,7 +120,7 @@ def _jouer(demande: bytes, data: bytes) -> tuple[int, bytes]:
             proc.kill()
 
 
-def _lire_sortie(fd: int, echeance: float) -> bytes:
+def _lire_sortie(fd: int, echeance: float) -> bytearray:
     """Ce que le fils écrit, jusqu'à sa fin : borné en taille et par l'échéance."""
     sortie = bytearray()
     guet = select.poll()
@@ -127,7 +128,7 @@ def _lire_sortie(fd: int, echeance: float) -> bytes:
     while guet.poll(max(echeance - time.monotonic(), 0) * 1000):
         bloc = os.read(fd, _BLOC)
         if not bloc:
-            return bytes(sortie)
+            return sortie
         sortie += bloc
         if len(sortie) > SORTIE_MAX:
             raise LectureIllisible("son contenu est trop volumineux")

@@ -149,7 +149,9 @@ def _slim_template(t: dict, detail: bool) -> dict:
     return out
 
 
-def _render_file(blob: dict) -> dict:
+@file_content.fichier_tenu(file_content.FICHIER_SANS_TAILLE)
+def _render_file(fetch) -> dict:
+    blob = _run(fetch)
     sub = access.current_user_sub_or_raise()
     try:
         return file_content.render_for_agent(blob["content"], blob["filename"],
@@ -267,16 +269,16 @@ def register(mcp: FastMCP) -> None:
             return {"request": req if full else _slim_request(req)}
         _hors_op(op, full=full)
         if op == "download_pdf":
-            return _render_file(_run(lambda: sous_plafond(
+            return _render_file(lambda: sous_plafond(
                 lambda: _client().download_pdf(
                     request_id, with_coc=bool(with_certificate), merge=bool(merge),
                     max_bytes=ZOHOSIGN_DOCUMENT_MAX),
-                sinon="Download it in Zoho Sign.")))
+                sinon="Download it in Zoho Sign."))
         if op == "download_certificate":
-            return _render_file(_run(lambda: sous_plafond(
+            return _render_file(lambda: sous_plafond(
                 lambda: _client().download_completion_certificate(
                     request_id, max_bytes=ZOHOSIGN_DOCUMENT_MAX),
-                sinon="Download it in Zoho Sign.")))
+                sinon="Download it in Zoho Sign."))
         raise _bad(f"unknown op: {op!r}")
 
     @mcp.tool(annotations=ACTE)

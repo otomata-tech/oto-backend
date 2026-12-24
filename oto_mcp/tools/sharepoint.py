@@ -357,30 +357,35 @@ def register(mcp: FastMCP) -> None:
             nom = meta.get("name") or meta["id"]
             ext = nom.rsplit(".", 1)[-1].lower() if "." in nom else ""
             pdf = as_pdf if as_pdf is not None else ext in _CONVERTIS
-            if pdf:
-                # The source is judged above; the converted document can weigh more.
-                data = _run(lambda: sous_plafond(
-                    lambda: c.download(drive, item_id=meta["id"], format="pdf",
-                                       max_bytes=SHAREPOINT_PDF_MAX),
-                    nom=f"{nom} (as PDF)", lien=meta.get("webUrl")))
-            else:
-                data = _run(lambda: sous_plafond(
-                    lambda: c.download(drive, item_id=meta["id"], format=None,
-                                       max_bytes=SHAREPOINT_FICHIER_MAX),
-                    nom=nom, lien=meta.get("webUrl")))
-            if pdf:
-                nom, mime = f"{nom.rsplit('.', 1)[0]}.pdf", "application/pdf"
-            else:
-                mime = ((meta.get("file") or {}).get("mimeType")
-                        or mimetypes.guess_type(nom)[0] or "application/octet-stream")
-            sub = access.current_user_sub_or_raise()
-            try:
-                out = file_content.render_for_agent(
-                    data, nom, mime, sub=sub, prefix="sharepoint-files",
-                    sheet=sheet, max_rows=max_rows)
-            except (file_content.MediaUnavailable, file_content.SpreadsheetError) as e:
-                raise _bad(str(e)) from None
-            return {**out, "item": vue(meta), **({"converted_from": ext} if pdf else {})}
+            poids = meta.get("size") or SHAREPOINT_FICHIER_MAX
+            if pdf:     # the size of the converted document is not announced
+                poids = max(poids, file_content.FICHIER_SANS_TAILLE)
+
+            @file_content.fichier_tenu(poids)
+            def _fichier():
+                if pdf:
+                    # The source is judged above; the converted document can weigh more.
+                    data = _run(lambda: sous_plafond(
+                        lambda: c.download(drive, item_id=meta["id"], format="pdf",
+                                           max_bytes=SHAREPOINT_PDF_MAX),
+                        nom=f"{nom} (as PDF)", lien=meta.get("webUrl")))
+                    titre, mime = f"{nom.rsplit('.', 1)[0]}.pdf", "application/pdf"
+                else:
+                    data = _run(lambda: sous_plafond(
+                        lambda: c.download(drive, item_id=meta["id"], format=None,
+                                           max_bytes=SHAREPOINT_FICHIER_MAX),
+                        nom=nom, lien=meta.get("webUrl")))
+                    titre, mime = nom, ((meta.get("file") or {}).get("mimeType")
+                                        or mimetypes.guess_type(nom)[0] or "application/octet-stream")
+                sub = access.current_user_sub_or_raise()
+                try:
+                    out = file_content.render_for_agent(
+                        data, titre, mime, sub=sub, prefix="sharepoint-files",
+                        sheet=sheet, max_rows=max_rows)
+                except (file_content.MediaUnavailable, file_content.SpreadsheetError) as e:
+                    raise _bad(str(e)) from None
+                return {**out, "item": vue(meta), **({"converted_from": ext} if pdf else {})}
+            return _fichier()
 
         if op == "upload":
             _refuse_ignored(op, query=query)

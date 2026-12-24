@@ -74,7 +74,7 @@ def depot(monkeypatch):
 def sans_place(monkeypatch):
     """Toutes les places prises, et une attente courte."""
     monkeypatch.setattr(places, "ATTENTE_S", 0.05)
-    with places.place("x", 1), places.place("y", 1):
+    with places.place("x"), places.place("y"):
         yield
 
 
@@ -233,7 +233,7 @@ PDF = pdf_texte(["une ligne de texte assez longue"])
 
 
 def test_un_compte_tient_sa_place_un_autre_passe():
-    with places.place("a", 1):
+    with places.place("a"):
         meme = _Lecture("a")
         assert meme.en_attente(), "le même compte attend son tour"
         assert fe.extract(PDF, "a.pdf", compte="b").ok, "un autre compte passe"

@@ -208,6 +208,52 @@ def _office_file_url(data: bytes, filename: str, sub: str, mime: str) -> dict:
             "encoding": "url", "url": url, "expires_in": media_store.presign_expiry()}
 
 
+@file_content.fichier_tenu()
+def _telecharger(client, file_id: str, *, sheet, max_rows) -> dict:
+    """op=download: the file, read then rendered. BLOCKING (`dans_un_fil`)."""
+    from ..lecture_fichiers import memoire
+    try:
+        # Over the ceiling, nothing is downloaded: the library refuses, with the link.
+        taille = int(client.get_file_metadata(file_id).get("size") or DRIVE_FICHIER_MAX)
+        if taille <= DRIVE_FICHIER_MAX:
+            memoire.annoncer(taille)
+        f = sous_plafond(
+            lambda: client.get_file_bytes(file_id, max_bytes=DRIVE_FICHIER_MAX),
+            sinon="Open it in Google Drive.")
+    except Exception as e:
+        raise _bad(str(e))
+    try:
+        return file_content.render_for_agent(
+            f["data"], f["filename"], f["mimeType"], sub=access.current_user_sub_or_raise(),
+            prefix="drive-files", sheet=sheet, max_rows=max_rows)
+    except (file_content.MediaUnavailable, file_content.SpreadsheetError) as e:
+        raise _bad(str(e))
+
+
+#: Google's own ceiling on an export.
+_EXPORT_MAX = 10 * 1024 * 1024
+
+
+@file_content.fichier_tenu(_EXPORT_MAX)
+def _exporter(client, file_id: str, mime: str) -> dict:
+    """op=export: the converted document. BLOCKING (`dans_un_fil`)."""
+    try:
+        f = client.export_file_bytes(file_id, mime)
+    except Exception as e:
+        raise _bad(str(e))
+    sub = access.current_user_sub_or_raise()
+    if mime in _OFFICE_EXT:
+        # The agent asked for a FILE to pass on (a workbook to send, a deck to
+        # build on), not for its content: the generic renderer would read an
+        # .xlsx back as CSV. Signed URL, with the extension the receiver expects.
+        return _office_file_url(f["data"], f["filename"], sub, mime)
+    try:
+        return file_content.render_for_agent(f["data"], f["filename"], mime,
+                                             sub=sub, prefix="drive-exports")
+    except file_content.MediaUnavailable as e:
+        raise _bad(str(e))
+
+
 def _resolve_upload(source: dict):
     """The bytes of an `op="upload"` source, resolved server-side (off the loop)."""
     from .. import file_source
@@ -377,22 +423,8 @@ def register(mcp: FastMCP) -> None:
                                            _need(file_id, "file_id", op))
 
         if op == "download":
-            fid = _need(file_id, "file_id", op)
-            try:
-                f = await asyncio.to_thread(
-                    sous_plafond,
-                    lambda: client.get_file_bytes(fid, max_bytes=DRIVE_FICHIER_MAX),
-                    sinon="Open it in Google Drive.")
-            except Exception as e:
-                raise _bad(str(e))
-            data, filename, mime = f["data"], f["filename"], f["mimeType"]
-            sub = access.current_user_sub_or_raise()
-            try:
-                return await dans_un_fil(
-                    file_content.render_for_agent, data, filename, mime,
-                    sub=sub, prefix="drive-files", sheet=sheet, max_rows=max_rows)
-            except (file_content.MediaUnavailable, file_content.SpreadsheetError) as e:
-                raise _bad(str(e))
+            return await dans_un_fil(_telecharger, client, _need(file_id, "file_id", op),
+                                     sheet=sheet, max_rows=max_rows)
 
         if op == "export":
             fid = _need(file_id, "file_id", op)
@@ -409,23 +441,7 @@ def register(mcp: FastMCP) -> None:
                     raise _bad(f"\"{meta.get('name') or fid}\" is not a native Google "
                                f"document (mimeType {src or 'unknown'}): its content "
                                f"is read with op='download', not op='export'.")
-            try:
-                f = await asyncio.to_thread(client.export_file_bytes, fid, mime)
-            except Exception as e:
-                raise _bad(str(e))
-            sub = access.current_user_sub_or_raise()
-            if mime in _OFFICE_EXT:
-                # The agent asked for a FILE to pass on (a workbook to send, a deck to
-                # build on), not for its content: the generic renderer would read an
-                # .xlsx back as CSV. Signed URL, with the extension the receiver expects.
-                return await asyncio.to_thread(_office_file_url, f["data"], f["filename"],
-                                               sub, mime)
-            try:
-                return await dans_un_fil(
-                    file_content.render_for_agent, f["data"], f["filename"], mime,
-                    sub=sub, prefix="drive-exports")
-            except file_content.MediaUnavailable as e:
-                raise _bad(str(e))
+            return await dans_un_fil(_exporter, client, fid, mime)
 
         if op == "upload":
             rf = await asyncio.to_thread(_resolve_upload, _need(source, "source", op))

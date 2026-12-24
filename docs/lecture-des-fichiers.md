@@ -26,19 +26,52 @@ description: >-
 | feuilles nommées d'un classeur | 200, avec le total (`sheet_count`) | `file_extract.SHEET_NAMES_MAX` |
 | lectures à la fois | 2 pour le serveur, 1 par compte | `places.SIMULTANEES` |
 | attente d'une place | 10 s, 12 demandes au plus | `places.ATTENTE_S`, `places.FILE_MAX` |
-| attente d'un compte | 4 demandes, 50 Mo de fichiers ensemble (la lecture en cours ne compte pas) | `places.ATTENTES_PAR_COMPTE`, `places.OCTETS_EN_ATTENTE_PAR_COMPTE` |
+| attente d'un compte | 4 demandes, la lecture en cours non comprise | `places.ATTENTES_PAR_COMPTE` |
+| fichiers en mémoire | 256 Mo pour l'instance, 150 Mo par compte ; un fichier compte au moins 16 Mo | `memoire.TOTAL`, `memoire.PART_D_UN_COMPTE`, `memoire.PLANCHER` |
+| attente de la mémoire | 10 s ; 12 fichiers au plus, 8 par compte | `memoire.ATTENTE_S`, `memoire.FILE_MAX`, `memoire.ATTENTES_PAR_COMPTE` |
 
 Le **compte** est la personne pour qui on lit : `compte=` de la porte, `sub` de
 `file_content`. La boucle de fond (`file_extract_worker.py`) lit au nom de qui a déposé le
-fichier. Au-delà de l'une de ses deux limites, une demande est refusée tout de suite
+fichier. Au-delà de sa limite, une demande est refusée tout de suite
 (`busy`). Les comptes sont servis à tour de rôle : celui qui vient d'être servi repasse
-derrière ceux qui attendent. Un fichier de plus de 50 Mo se lit s'il n'a pas à attendre.
+derrière ceux qui attendent.
 
 **Les fils.** L'attente occupe le fil de l'appelant. Du code asynchrone passe par
-`lecture_fichiers/pool.dans_un_fil` (20 fils réservés, contexte de l'appel recopié), jamais
-par `asyncio.to_thread`, dont le pool sert beaucoup d'autres outils. Un outil synchrone, une
-route ou la boucle de fond s'exécutent dans le pool d'anyio (40 fils) : attentes et lectures
-en prennent 14 au plus.
+`lecture_fichiers/pool.dans_un_fil` (28 fils réservés, contexte de l'appel recopié), jamais
+par `asyncio.to_thread`, dont le pool sert beaucoup d'autres outils. Le fichier y passe en
+entier, du téléchargement au rendu : un appel annulé ne rend sa mémoire que quand son
+téléchargement s'arrête. Un outil synchrone, une
+route ou la boucle de fond s'exécutent dans le pool d'anyio (40 fils) : les fichiers tenus et
+ceux qui attendent en prennent 28 au plus.
+
+## La mémoire des fichiers en cours
+
+> **La règle** : qui télécharge un fichier pour le rendre ouvre d'abord un bloc
+> (`file_content.fichier_tenu`, ou `memoire.fichier` hors d'un outil). Le poids est retenu
+> avant le téléchargement et rendu à la fin du bloc, dépôt de l'original compris, quoi
+> qu'il arrive. Il n'est compté que là : une place (`places.py`) ne compte que des lectures.
+
+| source | poids retenu avant de télécharger |
+|---|---|
+| Drive, SharePoint, app, boucle de fond, Outlook par nom | la taille annoncée, sinon le plafond de la source ; 25 Mo au moins pour un document SharePoint converti en PDF |
+| export Drive, Zeendoc, CV, Outlook par identifiant, Slack | le plafond de la source |
+| Gmail | quatre fois la plus grosse pièce du message : elle arrive en base64 dans du JSON |
+| Teams (images), Zoho Sign, PayFit, Silae | 25 Mo (`file_content.FICHIER_SANS_TAILLE`) : leur bibliothèque n'annonce pas la taille |
+
+Le plafond de chaque source est dans `fichier_borne.py`, et la bibliothèque s'y arrête en
+lisant ; au-delà, le refus dit la taille, la limite et quoi faire à la place.
+
+Une fois le fichier là, le rendu ramène ce poids au poids réel. Pas assez de mémoire à temps :
+même réponse qu'une place (« relance »), rien n'a été téléchargé.
+
+Ne sont **pas** comptés : les fichiers qu'un outil ENVOIE (`file_source.resolve`), bornés un
+par un (25 Mo par défaut).
+
+**Le pire cas d'une instance**, au-delà de ce qu'elle occupe au repos : 256 Mo de fichiers,
+deux processus de 512 Mo, deux réponses de 16 Mo, soit 1,3 Go. La copie remise au processus
+n'y ajoute rien : il la vide dès qu'il l'a lue, avant de commencer.
+
+L'occupation est ainsi bornée dans les cas courants.
 
 L'environnement du processus est vide, le fichier lui arrive par un descripteur en mémoire
 (rien n'est écrit sur disque), et sa réponse est du JSON.
@@ -49,7 +82,12 @@ L'environnement du processus est vide, le fichier lui arrive par un descripteur 
 |---|---|---|
 | une borne dépassée, un fichier qui fait tomber son lecteur | `unreadable` | définitif : la boucle de fond ne le retente pas ; un agent reçoit le lien vers l'original et la raison (`text_unavailable`) |
 | pas de place à temps | `busy` | rien n'a été lu : erreur qui dit de relancer ; la boucle de fond laisse le fichier en file sans lui compter d'essai, et passe aux suivants avant d'y revenir ; un dépôt dans une app est refusé en 503 sans consommer le consentement |
-| processus arrêté du dehors, erreur sans nom | `failed` | reprenable, borné par `attempts` |
+| processus arrêté du dehors (mémoire de la machine ou du service), erreur sans nom | `failed` | reprenable, borné par `attempts` |
+
+Un service qui porte un plafond de mémoire (`MemoryMax=`) doit porter aussi
+`OOMPolicy=continue` : le noyau arrête alors le seul processus de lecture (il se désigne
+lui-même, `oom_score_adj`), et le serveur continue. Avec le réglage par défaut de systemd,
+le service entier s'arrêterait.
 
 Il n'y a **aucun repli** vers une lecture dans le serveur.
 

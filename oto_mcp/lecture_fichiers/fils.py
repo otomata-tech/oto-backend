@@ -63,8 +63,9 @@ OPERATIONS = {"texte": _texte, "tableur": _tableur, "images": _images}
 
 def _repondre(taille_demande: int) -> bytes:
     demande = json.loads(os.read(0, taille_demande))
-    with open(0, "rb", buffering=0) as f:
+    with open(0, "rb", buffering=0, closefd=False) as f:
         data = f.readall()
+    os.ftruncate(0, 0)      # la copie reçue est rendue avant que la lecture ne commence
     valeur = OPERATIONS[demande["operation"]](data, **demande["arguments"])
     return json.dumps({"valeur": valeur}, ensure_ascii=False).encode(
         "utf-8", "surrogatepass")

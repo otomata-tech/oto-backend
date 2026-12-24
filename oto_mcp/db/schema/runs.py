@@ -136,6 +136,9 @@ CREATE TABLE IF NOT EXISTS runner_fleets (
     -- L'effort de raisonnement DÉCLARÉ par le passage (`runner_models.efforts_admis`) :
     -- il l'emporte sur celui du catalogue. NULL = celui du catalogue.
     effort TEXT,
+    -- Le modèle d'avant une réécriture par révision (`db/runner_fleets.py`,
+    -- `COLONNE_MODELE_AVANT`). NULL = jamais réécrit, ou choisi depuis.
+    modele_avant JSONB,
     -- Ce que l'agent LIT des outils (oto#241) : {defaut, entieres}, figé comme le reste du
     -- contexte d'exécution. NULL = rien ne part, le worker garde son défaut.
     descriptions_outils JSONB,
@@ -338,6 +341,9 @@ CREATE TABLE IF NOT EXISTS runner_triggers (
     -- L'effort de raisonnement que l'agent DÉCLARE (`runner_models.efforts_admis`), qui
     -- l'emporte sur celui du catalogue. NULL = celui du catalogue.
     effort TEXT,
+    -- Le modèle d'avant une réécriture par révision (`db/runner_triggers.py`,
+    -- `COLONNE_MODELE_AVANT`). NULL = jamais réécrit, ou choisi depuis.
+    modele_avant JSONB,
     -- 12/09/2026 : CE QUI DÉCLENCHE. `schedule` = l'horloge (`cron`/`next_due`),
     -- `webhook` = un tiers qui POSTe. Le reste de la ligne — procédure, outils,
     -- modèle, identité — est le même objet : un agent ne change pas de nature

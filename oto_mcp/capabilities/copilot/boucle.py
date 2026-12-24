@@ -37,6 +37,12 @@ COUPE = ("Your output reached its length limit before this call was complete, so
 #: To the person, when the model was cut again — or mid-answer.
 COUPE_ECHEC = ("The assistant's reply was too long to finish. Ask for a smaller change, or "
                "split it into steps.")
+#: To the person, when the conversation no longer fits the model's context.
+TROP_LONGUE = "This conversation is too long to continue: start a new one."
+#: To the person, on an end this code does not know: nothing of it was run.
+FIN_INCONNUE = "The assistant stopped before finishing. Try again."
+#: The ends that mean "answered" (None: a stream without one, as before).
+_FINS_NORMALES = ("end_turn", "stop_sequence", "tool_use", None)
 REFUS = "The person declined this action. Do not retry it; ask what they want instead."
 
 
@@ -389,6 +395,18 @@ async def conduire(fil: dict, b: Boite, cle: cles.Cle) -> AsyncIterator[dict]:
                 regler_interrompus(fil, COUPE)
             await sauver(fil)
             yield ev("error", message=COUPE_ECHEC)
+            yield ev("done")
+            return
+        if message.get("stop_reason") not in _FINS_NORMALES:
+            # The context window is full, or an end newer than this code: the message may be
+            # cut anywhere, so none of its calls runs — each is settled —, and it is SAID.
+            fin = message.get("stop_reason")
+            logger.warning("copilot : fin %s (conversation %s, outils %s)", fin, fil["id"],
+                           [a.get("name") for a in appels])
+            regler_interrompus(fil, COUPE)
+            await sauver(fil)
+            yield ev("error", message=TROP_LONGUE if fin == "model_context_window_exceeded"
+                     else FIN_INCONNUE)
             yield ev("done")
             return
         if message.get("stop_reason") != "tool_use" or not appels:

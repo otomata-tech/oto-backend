@@ -446,3 +446,27 @@ def test_reponse_dite_par_le_chemin_normal_d_un_appel(monde, modele, monkeypatch
     assert row is not None, "the spoken answer must be journaled as an elevenlabs_act call"
     assert row["quantity"] == 7, "eleven_flash_v2_5: 13 characters → ceil(6.5) credits"
     assert row["org_id"] == monde["org"]
+
+
+def test_ecrire_devant_une_carte_ouverte_ne_laisse_pas_de_recherche_en_attente(monde, modele):
+    """The model searched for tools TOGETHER with a write: the search waits for our result.
+    The person writes instead of answering the card: what goes back holds no search without
+    a result (the API would refuse the conversation), and its thinking is intact."""
+    appel = _outil("tu_m", "data_create_datastore", {"datastore": "copilot-mixte"})
+    pensee = {"type": "thinking", "thinking": "", "signature": "sig"}
+    appel["content"] = [pensee, {"type": "server_tool_use", "id": "srv_1",
+                                 "name": "tool_search_tool_bm25", "input": {"query": "x"}},
+                        appel["content"][1]]
+    modele.script = [appel]
+    evs = _evs(_tour(monde, C, "create a table"))
+    assert evs[-1]["type"] == "approval_required"
+    modele.script = [_fin("Fine.")]
+    avant = len(modele.requetes)
+    evs = _evs(_tour(monde, C, "never mind", thread_id=evs[0]["thread_id"]))
+    assert evs[-1]["type"] == "done"
+    corps = modele.requetes[avant]
+    assert corps["model"] == "claude-sonnet-5-6"
+    assert corps["thinking"]["block_binding"] == {"prefix_mismatch_behavior": "drop_block"}
+    assistant = next(m for m in corps["messages"] if m["role"] == "assistant")
+    assert [b["type"] for b in assistant["content"]] == ["thinking", "tool_use"]
+    assert assistant["content"][0] == pensee

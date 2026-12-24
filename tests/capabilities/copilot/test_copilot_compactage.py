@@ -45,15 +45,37 @@ def test_sous_le_gain_minimum_rien_ne_bouge():
     assert compactage.compacter(m, _sans_annotation) == 0 and repr(m) == avant
 
 
-def test_idempotent_et_garde_erreur_reflexion_et_ids():
+def test_idempotent_et_garde_erreur_et_ids():
     m = _fil(30_000, 1_000, 10_000)
     m[2]["content"][0]["is_error"] = True
     compactage.compacter(m, _sans_annotation)
     une_fois = repr(m)
     assert compactage.compacter(m, _sans_annotation) == 0 and repr(m) == une_fois
     assert m[2]["content"][0]["is_error"] is True
-    assert m[1]["content"][0]["type"] == "thinking"             # blocks of the model untouched
-    assert m[1]["content"][1]["id"] == "tu0"
+    assert m[1]["content"] == [{"type": "tool_use", "id": "tu0", "name": "data_rows",
+                                "input": {}}]                   # the calls stay as they were
+
+
+def test_une_edition_retire_toute_la_reflexion_et_garde_les_paires():
+    """The thinking is bound to the messages before it: rewritten results take ALL of it
+    away, the last exchange's too. Every call keeps its answer; no message is left empty."""
+    m = _fil(30_000, 5_000, 10_000)
+    m[4]["content"].insert(0, {"type": "redacted_thinking", "data": "x"})
+    m.append({"role": "assistant", "content": [
+        {"type": "thinking", "thinking": "", "signature": "cut by max_tokens"}]})
+    assert compactage.compacter(m, _sans_annotation) > 0
+    blocs = [b for msg in m for b in msg["content"]]
+    assert not [b for b in blocs if "thinking" in b["type"]]
+    assert ([b["id"] for b in blocs if b["type"] == "tool_use"]
+            == [b["tool_use_id"] for b in blocs if b["type"] == "tool_result"]
+            == ["tu0", "tu1", "tu2"])
+    assert all(msg["content"] for msg in m) and m[-1]["role"] == "user"
+
+
+def test_sans_edition_la_reflexion_reste():
+    m = _fil(3_000, 4_000)
+    assert compactage.compacter(m, _sans_annotation) == 0
+    assert m[1]["content"][0] == {"type": "thinking", "thinking": "t", "signature": "s"}
 
 
 def test_nom_de_la_cible_derriere_oto_call():

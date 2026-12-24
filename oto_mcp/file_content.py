@@ -170,8 +170,8 @@ def render_for_agent(data: bytes, filename: str, mime: str, *, sub: str, prefix:
 
     `deja_lu` : l'extraction d'un PDF que l'appelant vient de faire — il n'est pas relu.
     `prefix` = préfixe de clé S3 (`gmail-attachments`, `drive-files`,
-    `slack-files`…) ; `sub` = propriétaire du dépôt. **Appel BLOQUANT** (I/O S3) :
-    invoquer depuis un handler sync (threadpool) ou via `asyncio.to_thread`.
+    `slack-files`…) ; `sub` = propriétaire du dépôt, et compte pour qui le document
+    se lit (`lecture_fichiers/places.py`). **Appel BLOQUANT** (I/O S3) : invoquer depuis un handler sync (threadpool) ou via `asyncio.to_thread`.
     Lève `MediaUnavailable` si le stockage est absent (S3 non configuré) ou s'il n'y a
     pas de place pour lire le document (message : relancer), et
     `SpreadsheetError` (statut nommé) sur un tableur trop gros, forgé ou illisible.
@@ -179,7 +179,7 @@ def render_for_agent(data: bytes, filename: str, mime: str, *, sub: str, prefix:
     out = {"filename": filename, "mimeType": mime, "size": len(data)}
     if is_spreadsheet(filename, mime):
         try:
-            r = render_xlsx_csv(data, sheet=sheet,
+            r = render_xlsx_csv(data, compte=sub, sheet=sheet,
                                 max_rows=DEFAULT_SHEET_ROWS if max_rows is None else max_rows,
                                 max_chars=INLINE_TEXT_CAP)
         except SpreadsheetError as e:
@@ -204,7 +204,7 @@ def render_for_agent(data: bytes, filename: str, mime: str, *, sub: str, prefix:
             f"({mime or 'type inconnu'}) n'en est pas un : relance sans ces paramètres.")
     pdf = file_extract.is_pdf(filename, mime)
     if pdf:
-        ex = deja_lu or file_extract.extract(data, filename, mime)
+        ex = deja_lu or file_extract.extract(data, filename, mime, compte=sub)
         _exiger_une_lecture(ex.status, ex.detail)
         if ex.ok:
             out.update(encoding="text", format="pdf-text",
@@ -298,9 +298,9 @@ def render_attachment_for_agent(data: bytes, filename: str, mime: str, *, sub: s
             raison = (f"image of {len(data)} bytes, over the "
                       f"{INLINE_IMAGE_CAP // 1_000_000} MB served as image content")
         elif file_extract.is_pdf(filename, mime):
-            ex = file_extract.extract(data, filename, mime)
+            ex = file_extract.extract(data, filename, mime, compte=sub)
             if ex.status == file_extract.EMPTY:
-                images, raison = _images_des_pages(data)
+                images, raison = _images_des_pages(data, sub)
                 if images is not None:
                     return _en_images(
                         filename, mime, len(data),
@@ -317,9 +317,9 @@ def render_attachment_for_agent(data: bytes, filename: str, mime: str, *, sub: s
     return out
 
 
-def _images_des_pages(data: bytes) -> tuple[Optional[list], Optional[str]]:
+def _images_des_pages(data: bytes, sub: str) -> tuple[Optional[list], Optional[str]]:
     try:
-        return file_extract.page_images(data, max_pages=SCAN_PAGES_CAP,
+        return file_extract.page_images(data, compte=sub, max_pages=SCAN_PAGES_CAP,
                                         max_bytes=INLINE_IMAGE_CAP)
     except LectureOccupee as e:
         raise MediaUnavailable(f"Fichier non lu : {e}.") from None

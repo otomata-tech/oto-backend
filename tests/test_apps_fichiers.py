@@ -136,7 +136,7 @@ def test_sans_place_pour_lire_le_depot_se_refait_tel_quel(s, monkeypatch):
         "name": "a.pdf", "size": len(PDF), "media_type": "application/pdf"}))["consent"]
     with monkeypatch.context() as m:
         m.setattr(file_extract, "extract",
-                  lambda *a: file_extract.Extraction(file_extract.BUSY))
+                  lambda *a, **_: file_extract.Extraction(file_extract.BUSY))
         e = refus(C.deposer, CTX, 5, jeton, "a.pdf", "application/pdf", PDF)
         assert (e.status, e.code) == (503, "file_unavailable")
         assert s["files"] == {} and s["objects"] == {}
@@ -214,7 +214,7 @@ def test_le_jeton_d_un_depot_vaut_15_minutes(s):
 
 
 def test_le_run_recoit_le_texte_du_fichier(s, monkeypatch):
-    monkeypatch.setattr(file_extract, "extract", lambda data, name, mt: file_extract.Extraction(
+    monkeypatch.setattr(file_extract, "extract", lambda data, name, mt, **_: file_extract.Extraction(
         file_extract.OK, "Total: 1 200 € HT"))
     fid = deposer()["file"]["id"]
     args = dict(action="start_agent", agent="enrich", input="Extract the total", files=[fid])
@@ -228,14 +228,14 @@ def test_le_run_recoit_le_texte_du_fichier(s, monkeypatch):
 
 
 def test_le_texte_garde_est_borne(s, monkeypatch):
-    monkeypatch.setattr(file_extract, "extract", lambda data, name, mt: file_extract.Extraction(
+    monkeypatch.setattr(file_extract, "extract", lambda data, name, mt, **_: file_extract.Extraction(
         file_extract.OK, "y" * 1_000_000))
     fid = deposer()["file"]["id"]
     assert len(s["files"][fid]["text"]) == C.STORED_TEXT_CHARS
 
 
 def test_le_handoff_reste_borne(s, monkeypatch):
-    monkeypatch.setattr(file_extract, "extract", lambda data, name, mt: file_extract.Extraction(
+    monkeypatch.setattr(file_extract, "extract", lambda data, name, mt, **_: file_extract.Extraction(
         file_extract.OK, "x" * 100_000))
     ids = [deposer(name=f"f{i}.pdf")["file"]["id"] for i in range(5)]
     args = dict(action="start_agent", agent="enrich", input="go", files=ids)

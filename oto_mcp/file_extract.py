@@ -115,11 +115,11 @@ def _texte_brut(data: bytes) -> Extraction:
     return Extraction(OK, data.decode("utf-8", errors="replace"))
 
 
-def _document(data: bytes, ext: str) -> Extraction:
+def _document(data: bytes, ext: str, compte: str) -> Extraction:
     """Le texte d'un document, lu par le processus jetable : une borne dépassée est un
     verdict DÉFINITIF (`unreadable`), pas de place à temps ne l'est pas (`busy`)."""
     try:
-        return Extraction(**processus.lire("texte", data, extension=ext))
+        return Extraction(**processus.lire("texte", data, compte=compte, extension=ext))
     except processus.LectureIllisible as e:
         return Extraction(UNREADABLE, detail=str(e))
     except places.LectureOccupee as e:
@@ -187,10 +187,10 @@ class SpreadsheetRender:
     truncated: bool          # une feuille rendue incomplète, ou des feuilles omises
 
 
-def render_xlsx_csv(data: bytes, *, sheet=None, max_rows: int = DEFAULT_SHEET_ROWS,
+def render_xlsx_csv(data: bytes, *, compte: str, sheet=None, max_rows: int = DEFAULT_SHEET_ROWS,
                     max_chars: int = MAX_TEXT_CHARS) -> SpreadsheetRender:
     """Un `.xlsx` en CSV, une section par feuille — le rendu d'un tableur pour l'agent
-    (sa forme et ses bornes : `lecture_fichiers.lecteurs.rendre_en_csv`).
+    `compte` (sa forme et ses bornes : `lecture_fichiers.lecteurs.rendre_en_csv`).
 
     Lève `SpreadsheetError` (statut nommé) sur un fichier trop gros, refusé ou illisible,
     une feuille inconnue, une borne hors plage ou faute de place pour le lire — jamais
@@ -201,7 +201,7 @@ def render_xlsx_csv(data: bytes, *, sheet=None, max_rows: int = DEFAULT_SHEET_RO
             INVALID_ARGUMENT, f"max_rows doit être un entier entre 1 et {MAX_SHEET_ROWS} "
                               f"(reçu : {max_rows!r}).")
     try:
-        lu = processus.lire("tableur", data, sheet=sheet, max_rows=max_rows,
+        lu = processus.lire("tableur", data, compte=compte, sheet=sheet, max_rows=max_rows,
                             max_chars=max_chars)
     except processus.LectureIllisible as e:
         raise SpreadsheetError(UNREADABLE, str(e)) from None
@@ -218,13 +218,14 @@ def render_xlsx_csv(data: bytes, *, sheet=None, max_rows: int = DEFAULT_SHEET_RO
                              tuple(r["sheet_names"]), r["truncated"])
 
 
-def page_images(data: bytes, *, max_pages: int,
+def page_images(data: bytes, *, compte: str, max_pages: int,
                 max_bytes: int) -> tuple[Optional[list], Optional[str]]:
     """Les images JPEG des pages d'un PDF scanné : `(octets, None)`, ou `(None, raison)`
     (`lecture_fichiers.images_de_page`). Lève `places.LectureOccupee` faute de place."""
     from base64 import b64decode
     try:
-        lu = processus.lire("images", data, max_pages=max_pages, max_octets=max_bytes)
+        lu = processus.lire("images", data, compte=compte, max_pages=max_pages,
+                            max_octets=max_bytes)
     except (processus.LectureIllisible, processus.LecteurEnEchec) as e:
         return None, f"page images unreadable ({e})"
     if lu["images"] is None:
@@ -273,8 +274,11 @@ def is_pdf(filename: str, mime: str = "") -> bool:
     return _extension_of(filename, mime) == "pdf"
 
 
-def extract(data: bytes, filename: str, mime: str = "") -> Extraction:
+def extract(data: bytes, filename: str, mime: str = "", *, compte: str) -> Extraction:
     """Le texte d'un fichier, ou la raison nommée de son absence.
+
+    `compte` : la personne pour qui on lit (son `sub`). Un document prend SA place
+    (`lecture_fichiers/places.py`) ; un texte brut n'en prend pas.
 
     Ne lève JAMAIS : ce module est appelé par un worker de fond qui traite une file.
     Une exception qui remonte, c'est un fichier qui bloque la file ou un worker qui
@@ -286,7 +290,7 @@ def extract(data: bytes, filename: str, mime: str = "") -> Extraction:
     if ext not in supported_extensions():
         return Extraction(UNSUPPORTED, detail=f"format « {ext or 'inconnu'} » non supporté")
     try:
-        out = _document(data, ext) if ext in _DOCUMENTS else _texte_brut(data)
+        out = _document(data, ext, compte) if ext in _DOCUMENTS else _texte_brut(data)
     except Exception as e:                    # ceinture : un extracteur ne doit pas tuer la file
         log.warning("extraction %s a levé : %s", ext, type(e).__name__)
         return Extraction(FAILED, detail=type(e).__name__)

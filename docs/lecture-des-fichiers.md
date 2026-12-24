@@ -22,8 +22,13 @@ description: >-
 | pages d'un PDF | plus de page neuve après 12 s : le texte déjà lu est rendu, « tronqué à la page N » | `lecteurs.DUREE_DES_PAGES_S` |
 | fichier reçu | 150 Mo | `processus.ENTREE_MAX` |
 | réponse | 16 Mo | `processus.SORTIE_MAX` |
-| lectures à la fois | 2 pour le serveur | `places.SIMULTANEES` |
-| attente d'une place | 10 s, 12 demandes au plus | `places.ATTENTE_S`, `places.FILE_MAX` |
+| lectures à la fois | 2 pour le serveur, 1 par compte | `places.SIMULTANEES` |
+| attente d'une place | 10 s, 12 demandes au plus, 1 par compte | `places.ATTENTE_S`, `places.FILE_MAX` |
+
+Le **compte** est la personne pour qui on lit : `compte=` de la porte, `sub` de
+`file_content`. La boucle de fond (`file_extract_worker.py`) lit au nom de qui a déposé le
+fichier. Une troisième demande simultanée d'un même compte est refusée tout de suite
+(`busy`), et la place suivante reste libre pour un autre.
 
 L'environnement du processus est vide, le fichier lui arrive par un descripteur en mémoire
 (rien n'est écrit sur disque), et sa réponse est du JSON.
@@ -33,7 +38,7 @@ L'environnement du processus est vide, le fichier lui arrive par un descripteur 
 | cas | statut | suite |
 |---|---|---|
 | une borne dépassée, un fichier qui fait tomber son lecteur | `unreadable` | définitif : la boucle de fond ne le retente pas ; un agent reçoit le lien vers l'original et la raison (`text_unavailable`) |
-| pas de place à temps | `busy` | rien n'a été lu : erreur qui dit de relancer ; la boucle de fond laisse le fichier en file sans lui compter d'essai ; un dépôt dans une app est refusé en 503 sans consommer le consentement |
+| pas de place à temps | `busy` | rien n'a été lu : erreur qui dit de relancer ; la boucle de fond laisse le fichier en file sans lui compter d'essai, et passe aux suivants avant d'y revenir ; un dépôt dans une app est refusé en 503 sans consommer le consentement |
 | processus arrêté du dehors, erreur sans nom | `failed` | reprenable, borné par `attempts` |
 
 Il n'y a **aucun repli** vers une lecture dans le serveur.

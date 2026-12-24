@@ -25,13 +25,13 @@ from oto_mcp.lecture_fichiers import lecteurs, processus
 def test_plain_text_survives_a_bad_byte():
     """Un octet douteux au milieu d'un fichier ne doit pas rendre introuvable tout le
     reste — on remplace, on ne lève pas."""
-    out = fe.extract(b"bonjour \xff le monde entier", "notes.txt")
+    out = fe.extract(b"bonjour \xff le monde entier", "notes.txt", compte="s")
     assert out.ok and "bonjour" in out.text and "monde" in out.text
 
 
 def test_markdown_and_csv_are_text():
     for nom in ("brief.md", "export.csv", "data.json", "serveur.log"):
-        assert fe.extract(b"contenu suffisamment long pour passer", nom).ok, nom
+        assert fe.extract(b"contenu suffisamment long pour passer", nom, compte="s").ok, nom
 
 
 def test_a_real_pdf_yields_its_text():
@@ -43,7 +43,7 @@ def test_a_real_pdf_yields_its_text():
     buf = io.BytesIO()
     w.write(buf)
 
-    out = fe.extract(buf.getvalue(), "vide.pdf")
+    out = fe.extract(buf.getvalue(), "vide.pdf", compte="s")
     # Une page blanche n'a pas de texte : le cas attendu est EMPTY, nommé — pas `ok`
     # avec une chaîne vide, et surtout pas une exception.
     assert out.status == fe.EMPTY
@@ -63,7 +63,7 @@ def test_docx_reads_tables_not_only_paragraphs():
     buf = io.BytesIO()
     d.save(buf)
 
-    out = fe.extract(buf.getvalue(), "contrat.docx")
+    out = fe.extract(buf.getvalue(), "contrat.docx", compte="s")
     assert out.ok
     assert "paragraphe ordinaire" in out.text
     assert "quarante-deux jours" in out.text, "le contenu des tableaux doit être extrait"
@@ -79,7 +79,7 @@ def test_xlsx_reads_values_and_sheet_names():
     buf = io.BytesIO()
     wb.save(buf)
 
-    out = fe.extract(buf.getvalue(), "suivi.xlsx")
+    out = fe.extract(buf.getvalue(), "suivi.xlsx", compte="s")
     assert out.ok
     assert "Prospects" in out.text and "Sylvestre" in out.text
 
@@ -90,13 +90,13 @@ def test_an_image_is_unsupported_not_failed():
     """Pas d'OCR : lire une image est un autre métier et un autre coût. « Non
     supporté » est une réponse honnête, et surtout TERMINALE — la retenter serait
     payer pour toujours un travail qui n'existe pas."""
-    out = fe.extract(b"\x89PNG\r\n\x1a\n" + b"0" * 100, "capture.png")
+    out = fe.extract(b"\x89PNG\r\n\x1a\n" + b"0" * 100, "capture.png", compte="s")
     assert out.status == fe.UNSUPPORTED
     assert not fe.is_retryable(out.status)
 
 
 def test_an_empty_file_is_empty():
-    out = fe.extract(b"", "vide.txt")
+    out = fe.extract(b"", "vide.txt", compte="s")
     assert out.status == fe.EMPTY and not fe.is_retryable(out.status)
 
 
@@ -105,13 +105,13 @@ def test_a_scanned_pdf_is_empty_not_ok():
     rien, parce que le texte est une image. Le marquer `ok` avec un texte vide le
     rendrait indiscernable d'un vrai document — `empty` permet de retrouver
     exactement la population concernée le jour où l'OCR se décide."""
-    out = fe.extract(b"%PDF-1.4\n" + b"x" * 50, "scan.pdf")
+    out = fe.extract(b"%PDF-1.4\n" + b"x" * 50, "scan.pdf", compte="s")
     assert out.status in (fe.EMPTY, fe.FAILED)   # corrompu ou vide, jamais `ok`
     assert not out.ok
 
 
 def test_a_corrupted_pdf_fails_without_raising():
-    out = fe.extract(b"pas du tout un pdf", "menteur.pdf")
+    out = fe.extract(b"pas du tout un pdf", "mal-nomme.pdf", compte="s")
     assert out.status == fe.FAILED
     assert fe.is_retryable(out.status), "l'imprévu, lui, se retente"
 
@@ -122,7 +122,7 @@ def test_a_corrupted_docx_fails_without_raising():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("pas-un-docx.txt", "surprise")
-    out = fe.extract(buf.getvalue(), "faux.docx")
+    out = fe.extract(buf.getvalue(), "faux.docx", compte="s")
     assert out.status == fe.FAILED and not out.ok
 
 
@@ -131,7 +131,7 @@ def test_extract_never_raises_whatever_the_extractor_does(monkeypatch):
     def boum(*a, **k):
         raise RuntimeError("boum")
     monkeypatch.setattr(processus, "lire", boum)
-    out = fe.extract(b"%PDF-1.4 quoi que ce soit", "doc.pdf")
+    out = fe.extract(b"%PDF-1.4 quoi que ce soit", "doc.pdf", compte="s")
     assert out.status == fe.FAILED and out.detail == "RuntimeError"
 
 
@@ -140,7 +140,7 @@ def test_extract_never_raises_whatever_the_extractor_does(monkeypatch):
 def test_a_pathological_file_is_truncated_not_refused():
     """Un export de log géant n'a pas à devenir une ligne de base — mais il reste
     cherchable sur son début, ce qui vaut mieux que pas du tout."""
-    out = fe.extract(b"a" * (fe.MAX_TEXT_CHARS + 5000), "enorme.txt")
+    out = fe.extract(b"a" * (fe.MAX_TEXT_CHARS + 5000), "enorme.txt", compte="s")
     assert out.ok
     assert len(out.text) == fe.MAX_TEXT_CHARS
     assert "tronqué" in out.detail
@@ -162,7 +162,7 @@ def test_a_zip_bomb_is_refused_before_being_opened():
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("word/document.xml", gros)
 
-    out = fe.extract(buf.getvalue(), "bombe.docx")
+    out = fe.extract(buf.getvalue(), "lourd.docx", compte="s")
 
     assert out.status == fe.TOO_LARGE
     assert not fe.is_retryable(out.status), "une archive énorme le restera"
@@ -209,7 +209,7 @@ def test_xml_entity_payloads_are_refused_before_parsing(charge, quoi, partie, no
     C'est aussi pourquoi il remplace `defusedxml` : la dépendance ne corrigeait rien
     de mesurable et ne couvrirait que le lecteur qui la consulte, là où cette garde
     couvre tout format ZIP+XML — celui qu'on ajoutera demain compris."""
-    out = fe.extract(_zip_avec(partie, charge), nom)
+    out = fe.extract(_zip_avec(partie, charge), nom, compte="s")
 
     assert out.status == fe.REJECTED_DTD, f"{quoi} non refusée sur {nom} : {out}"
     assert not fe.is_retryable(out.status), "un document forgé le restera"
@@ -226,13 +226,13 @@ def test_a_legitimate_document_carries_no_dtd():
     d.add_paragraph("un document parfaitement ordinaire")
     b1 = io.BytesIO()
     d.save(b1)
-    assert fe.extract(b1.getvalue(), "vrai.docx").ok
+    assert fe.extract(b1.getvalue(), "vrai.docx", compte="s").ok
 
     wb = openpyxl.Workbook()
     wb.active.append(["Société", "Statut"])
     b2 = io.BytesIO()
     wb.save(b2)
-    assert fe.extract(b2.getvalue(), "vrai.xlsx").ok
+    assert fe.extract(b2.getvalue(), "vrai.xlsx", compte="s").ok
 
 
 def test_the_size_guard_runs_before_the_entity_scan():
@@ -245,7 +245,7 @@ def test_the_size_guard_runs_before_the_entity_scan():
         z.writestr("word/document.xml",
                    b"<!DOCTYPE t []>" + b"a" * (lecteurs.MAX_UNCOMPRESSED_BYTES + 1024))
 
-    assert fe.extract(buf.getvalue(), "double.docx").status == fe.TOO_LARGE
+    assert fe.extract(buf.getvalue(), "double.docx", compte="s").status == fe.TOO_LARGE
 
 
 def test_the_same_guard_covers_spreadsheets():
@@ -254,7 +254,7 @@ def test_the_same_guard_covers_spreadsheets():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("xl/worksheets/sheet1.xml", "a" * (lecteurs.MAX_UNCOMPRESSED_BYTES + 1024))
-    assert fe.extract(buf.getvalue(), "bombe.xlsx").status == fe.TOO_LARGE
+    assert fe.extract(buf.getvalue(), "lourd.xlsx", compte="s").status == fe.TOO_LARGE
 
 
 def test_an_honest_document_still_passes_the_guard():
@@ -264,7 +264,7 @@ def test_an_honest_document_still_passes_the_guard():
     d.add_paragraph("un document ordinaire, de taille ordinaire")
     buf = io.BytesIO()
     d.save(buf)
-    assert fe.extract(buf.getvalue(), "normal.docx").ok
+    assert fe.extract(buf.getvalue(), "normal.docx", compte="s").ok
 
 
 def test_text_is_cut_during_accumulation_not_after():
@@ -289,7 +289,7 @@ def test_text_is_cut_during_accumulation_not_after():
 def test_a_few_characters_are_not_a_document():
     """Trois caractères de garde ne font pas un document extrait : les marquer `ok`
     peuplerait l'index de bruit et masquerait les vrais cas OCR."""
-    out = fe.extract(b"ok", "presque-vide.txt")
+    out = fe.extract(b"ok", "presque-vide.txt", compte="s")
     assert out.status == fe.EMPTY
 
 
@@ -301,11 +301,11 @@ def test_the_mime_is_a_fallback_never_the_authority():
     ne sert que si l'extension manque."""
     # Extension correcte, mime menteur → on suit l'extension.
     assert fe.extract(b"du texte bien assez long ici", "notes.txt",
-                      "application/octet-stream").ok
+                      "application/octet-stream", compte="s").ok
     # Pas d'extension, mime utile → on suit le mime.
-    assert fe.extract(b"du texte bien assez long ici", "blob", "text/plain").ok
+    assert fe.extract(b"du texte bien assez long ici", "blob", "text/plain", compte="s").ok
     # Ni l'un ni l'autre → non supporté, nommé.
-    assert fe.extract(b"du texte bien assez long ici", "blob").status == fe.UNSUPPORTED
+    assert fe.extract(b"du texte bien assez long ici", "blob", compte="s").status == fe.UNSUPPORTED
 
 
 def test_a_declared_mime_cannot_override_a_real_extension():
@@ -313,7 +313,7 @@ def test_a_declared_mime_cannot_override_a_real_extension():
     non supportée ne doit pas laisser le mime décider à sa place : sinon un `.png`
     déclaré `application/pdf` par un client qui se trompe — ou qui ment — part chez le
     lecteur PDF. Le mime comble un silence, il ne contredit jamais le fichier."""
-    out = fe.extract(b"\x89PNG\r\n\x1a\n" + b"0" * 100, "capture.png", "application/pdf")
+    out = fe.extract(b"\x89PNG\r\n\x1a\n" + b"0" * 100, "capture.png", "application/pdf", compte="s")
 
     assert out.status == fe.UNSUPPORTED
     assert "png" in out.detail

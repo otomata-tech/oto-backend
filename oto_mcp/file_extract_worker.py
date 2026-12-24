@@ -79,7 +79,10 @@ def _extract_one(f: dict) -> str:
         db.save_extracted_text(fid, status=file_extract.FAILED, detail=str(detail))
         return file_extract.FAILED
 
-    out = file_extract.extract(data, f.get("filename") or "", f.get("mime") or "")
+    # Lu au nom de qui l'a déposé : la file d'une personne ne prend pas la place des autres.
+    compte = f.get("created_by") or f"projet:{f['project_id']}"
+    out = file_extract.extract(data, f.get("filename") or "", f.get("mime") or "",
+                               compte=compte)
     if out.status == file_extract.BUSY:
         # Rien n'a été lu : ne rien écrire laisse le fichier en file, sans lui compter
         # une tentative.
@@ -132,18 +135,26 @@ def _traiter(f: dict) -> "str | None":
         return statut
 
 
-def _extract_batch() -> tuple:
+def _extract_batch(occupes: set[int]) -> tuple:
     """Un tour SYNC (exécuté en threadpool). Rend `(traités, extraits)`.
+
+    `occupes` : les fichiers restés sans place aux tours précédents, tenus par la boucle.
+    Ils passent APRÈS le reste de la file, qui sert les plus récents d'abord : sans cela,
+    les mêmes reviendraient en tête à chaque tour et retiendraient tous les suivants.
 
     `traités` compte tout ce qui a reçu une réponse — refus inclus, puisque c'est ce
     qui les fait sortir de la file ; un fichier qui n'a pas trouvé de place pour être lu
     (`busy`) y reste. `extraits` ne compte que les succès : c'est le
     chiffre qui dit si la recherche s'enrichit, et les distinguer évite de lire « 40
     fichiers traités » comme « 40 fichiers devenus cherchables »."""
-    lot = db.files_pending_extraction(limit=_BATCH)
+    lot = db.files_pending_extraction(limit=_BATCH, sauf=occupes)
+    if not lot and occupes:
+        occupes.clear()            # le reste est passé : leur tour revient
+        lot = db.files_pending_extraction(limit=_BATCH)
     if not lot:
         return 0, 0
     statuts = [_traiter(f) for f in lot]
+    occupes.update(int(f["id"]) for f, s in zip(lot, statuts) if s == file_extract.BUSY)
     return (sum(s != file_extract.BUSY for s in statuts),
             sum(s == file_extract.OK for s in statuts))
 
@@ -156,9 +167,10 @@ async def run_extract_loop(interval: int = _POLL_S) -> None:
     proprement et la file se borne d'elle-même (`attempts`), ce qui est plus honnête
     qu'un worker qui se tait."""
     logger.info("file_extract_worker: démarré (poll %ss, lot %s).", interval, _BATCH)
+    occupes: set[int] = set()
     while True:
         try:
-            traites, extraits = await run_in_threadpool(_extract_batch)
+            traites, extraits = await run_in_threadpool(_extract_batch, occupes)
             if traites:
                 logger.info("file_extract_worker: %d fichier(s) traité(s), "
                             "%d extrait(s).", traites, extraits)

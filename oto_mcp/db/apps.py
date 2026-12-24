@@ -703,6 +703,33 @@ def job_of_org(org_id: int, job_id: int) -> Optional[dict]:
         ).fetchone()
 
 
+def recipe_jobs_in_flight(org_id: int, app_id: int, alias: str, sub: str) -> int:
+    """Les lancements d'une recette d'app par CE lecteur qui attendent ou tournent encore
+    (`pending`, `held`, `claimed`) — un second clic ne double pas le run."""
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*)::int AS n FROM runner_jobs WHERE org_id = %s "
+            "AND status IN ('pending', 'held', 'claimed') AND sub = %s "
+            "AND payload->>'app_id' = %s AND payload->>'app_recipe' = %s",
+            (org_id, sub, str(int(app_id)), alias),
+        ).fetchone()
+    return int(row["n"]) if row else 0
+
+
+def app_recipe_job(org_id: int, job_id: int) -> Optional[dict]:
+    """Un travail de l'org lancé par une recette d'app : son app et son nom dans le
+    manifeste (posés par le serveur à l'enfilage, `start_recipe`), qui l'a lancé, et
+    ce que le worker a déclaré en le concluant (`result`, le reçu de la recette)."""
+    with _connect() as conn:
+        return conn.execute(
+            "SELECT id, status, run_id, sub, created_at, finished_at, last_error, result, "
+            "payload->>'app_id' AS app_id, payload->>'app_recipe' AS app_recipe "
+            "FROM runner_jobs WHERE id = %s AND org_id = %s "
+            "AND payload->>'app_recipe' IS NOT NULL",
+            (job_id, org_id),
+        ).fetchone()
+
+
 def run_results(run_ids: Iterable[str]) -> dict[str, dict]:
     """`{run_id: {outcome, note}}` — ce que l'agent a conclu (`run_finish`), en une
     requête sur la clé primaire."""

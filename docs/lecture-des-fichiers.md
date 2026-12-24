@@ -11,7 +11,7 @@ description: >-
 > **La règle** : un PDF, un `.docx` ou un `.xlsx` ne s'ouvre jamais dans le serveur. La
 > porte est `oto_mcp/file_extract.py` (`extract`, `render_xlsx_csv`, `page_images`) ; elle
 > lance un processus (`oto_mcp/lecture_fichiers/`) qui lit UN fichier et disparaît. Un
-> texte brut (`txt`, `md`, `csv`, `json`…) se décode sur place.
+> texte brut (`txt`, `md`, `csv`, `json`…) se décode sur place, dans la limite du texte retenu.
 
 ## Les bornes
 
@@ -22,6 +22,8 @@ description: >-
 | pages d'un PDF | plus de page neuve après 12 s : le texte déjà lu est rendu, « tronqué à la page N » | `lecteurs.DUREE_DES_PAGES_S` |
 | fichier reçu | 150 Mo | `processus.ENTREE_MAX` |
 | réponse | 16 Mo | `processus.SORTIE_MAX` |
+| texte brut décodé | 8 Mo, soit 2 M de caractères ; au-delà, « tronqué » | `file_extract._TEXTE_LU` |
+| feuilles nommées d'un classeur | 200, avec le total (`sheet_count`) | `file_extract.SHEET_NAMES_MAX` |
 | lectures à la fois | 2 pour le serveur, 1 par compte | `places.SIMULTANEES` |
 | attente d'une place | 10 s, 12 demandes au plus, 1 par compte | `places.ATTENTE_S`, `places.FILE_MAX` |
 
@@ -42,6 +44,9 @@ L'environnement du processus est vide, le fichier lui arrive par un descripteur 
 | processus arrêté du dehors, erreur sans nom | `failed` | reprenable, borné par `attempts` |
 
 Il n'y a **aucun repli** vers une lecture dans le serveur.
+
+**Ce que ce processus protège** : le serveur, d'une panne (mémoire, durée, arrêt brutal du
+lecteur). Il n'isole pas d'un code malveillant ; ce n'est pas son rôle.
 
 ## Ajouter un format
 

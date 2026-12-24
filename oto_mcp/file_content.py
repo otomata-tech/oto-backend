@@ -150,7 +150,8 @@ def render_for_agent(data: bytes, filename: str, mime: str, *, sub: str, prefix:
     - binaire ou volumineux → dépôt privé S3 + **URL signée temporaire**
       `{encoding: "url", url, expires_in}` (`media_store.upload_private`) ;
     - tableur `.xlsx` → INLINE en CSV par feuille : `{encoding: "text",
-      format: "csv", content, sheets, sheet_names, truncated}`, restreint à la
+      format: "csv", content, sheets, sheet_names, sheet_count, truncated}`
+      (`sheet_names` : 200 au plus, `sheet_count` : toutes), restreint à la
       feuille `sheet` (nom ou index) et borné à `max_rows` lignes par feuille et à
       `INLINE_TEXT_CAP` caractères. `sheet`/`max_rows` sur un autre format lèvent
       `SpreadsheetError` (`not_a_spreadsheet`) : jamais ignorés en silence.
@@ -192,7 +193,8 @@ def render_for_agent(data: bytes, filename: str, mime: str, *, sub: str, prefix:
                    sheets=[{"index": s.index, "name": s.name, "rows_total": s.rows_total,
                             "rows_rendered": s.rows_rendered, "truncated": s.truncated}
                            for s in r.sheets],
-                   sheet_names=list(r.sheet_names), truncated=r.truncated)
+                   sheet_names=list(r.sheet_names), sheet_count=r.sheet_count,
+                   truncated=r.truncated)
         # ALWAYS the original, truncated or not (#1347): the CSV loses formats,
         # widths and types — a workbook to edit and send back needs its bytes.
         _joindre_le_brut(out, data, filename, mime, sub=sub, prefix=prefix)
@@ -214,9 +216,10 @@ def render_for_agent(data: bytes, filename: str, mime: str, *, sub: str, prefix:
             return out
         out["text_unavailable"] = f"{ex.status} : {ex.detail}"
     # Un PDF sans texte extractible part en URL : ses octets, même décodables, ne
-    # sont pas un texte à lire.
-    text = None if pdf else as_text(data, mime)
-    if text is not None and len(data) <= INLINE_TEXT_CAP:
+    # sont pas un texte à lire. La taille se juge AVANT de décoder : un gros fichier n'est
+    # pas rendu en ligne, quel que soit son contenu.
+    text = None if pdf or len(data) > INLINE_TEXT_CAP else as_text(data, mime)
+    if text is not None:
         out.update(encoding="text", content=text)
         return out
     return _en_url(out, data, filename, mime, sub=sub, prefix=prefix)

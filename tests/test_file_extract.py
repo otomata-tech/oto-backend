@@ -146,6 +146,31 @@ def test_a_pathological_file_is_truncated_not_refused():
     assert "tronqué" in out.detail
 
 
+@pytest.mark.parametrize("texte", ["é" * 50, "a" + "é" * 50, "😀" * 30, "a😀" * 20,
+                                   "abc" * 100], ids=["deux", "decale", "quatre", "mele", "ascii"])
+def test_un_texte_long_ne_decode_que_son_debut_sans_couper_un_caractere(monkeypatch, texte):
+    """Quatre octets par caractère retenu : le début rendu est celui du texte entier."""
+    for retenus in range(16, 25):
+        monkeypatch.setattr(fe, "MAX_TEXT_CHARS", retenus)
+        monkeypatch.setattr(fe, "_TEXTE_LU", 4 * retenus)
+        out = fe.extract(texte.encode(), "long.txt", compte="s")
+        assert out.text == texte[:retenus] and out.tronque
+        entier = fe.extract(texte[:retenus].encode(), "court.txt", compte="s")
+        assert entier.text == texte[:retenus] and not entier.tronque
+
+
+def test_la_memoire_d_un_long_texte_suit_le_texte_retenu():
+    import tracemalloc
+    data = b"une ligne\n" * 10_000_000
+    tracemalloc.start()
+    try:
+        assert fe.extract(data, "long.txt", compte="s").tronque
+        pic = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert pic < len(data) / 2
+
+
 def test_a_zip_bomb_is_refused_before_being_opened():
     """⚠️ **La garde de sécurité du module.** Un `.docx`/`.xlsx` est une archive ZIP :
     la taille du fichier REÇU ne dit rien de ce qu'il pèse une fois ouvert.

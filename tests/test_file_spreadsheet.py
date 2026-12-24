@@ -262,6 +262,36 @@ def test_render_for_agent_ne_masque_pas_un_tableur_corrompu(monkeypatch):
                                       sub="s", prefix="p")
 
 
+@pytest.fixture(scope="module")
+def classeur_de_300_feuilles():
+    wb = openpyxl.Workbook()
+    wb.active.title = "f0"
+    for i in range(1, 300):
+        wb.create_sheet(f"f{i}")
+    wb["f299"].append(["la dernière"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_les_noms_de_feuilles_sont_bornes_et_leur_total_dit(
+        monkeypatch, classeur_de_300_feuilles):
+    _s3_qui_note(monkeypatch)
+    out = file_content.render_for_agent(classeur_de_300_feuilles, "a.xlsx", MIME, sub="s",
+                                        prefix="p", sheet=299)
+    assert out["sheet_names"] == [f"f{i}" for i in range(200)] and out["sheet_count"] == 300
+    assert "la dernière" in out["content"], "une feuille non nommée se lit par son index"
+    out = file_content.render_for_agent(XLSX, "a.xlsx", MIME, sub="s", prefix="p")
+    assert out["sheet_count"] == len(out["sheet_names"]) == 3
+
+
+def test_feuille_introuvable_nomme_200_feuilles_et_le_total(classeur_de_300_feuilles):
+    with pytest.raises(fe.SpreadsheetError) as e:
+        fe.render_xlsx_csv(classeur_de_300_feuilles, sheet="absente", compte="s")
+    assert '199: "f199"' in e.value.detail and '"f200"' not in e.value.detail
+    assert "200 nommées sur 300" in e.value.detail and "0 à 299" in e.value.detail
+
+
 # ── l'index de recherche des fichiers de projet : même lecture, même forme ────
 
 def test_l_index_garde_une_cellule_par_ligne_mais_lit_les_valeurs_calculees():

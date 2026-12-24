@@ -14,6 +14,8 @@ import threading
 from collections import deque
 from dataclasses import dataclass
 
+from .releve import relevee
+
 SIMULTANEES = 2
 ATTENTE_S = 10
 FILE_MAX = 12
@@ -26,6 +28,13 @@ class LectureOccupee(RuntimeError):
 
     def __init__(self, raison: str = "d'autres fichiers sont en cours de lecture") -> None:
         super().__init__(f"{raison} : relance le même appel dans quelques secondes")
+
+
+def refuser_si_relevee() -> None:
+    """Une instance relevée par une autre (`releve.py`) finit ce qui est en cours et ne
+    commence plus rien."""
+    if relevee():
+        raise LectureOccupee("une mise à jour du service est en cours")
 
 
 @dataclass(eq=False)
@@ -88,6 +97,7 @@ def _rendre(compte: str) -> None:
 @contextlib.contextmanager
 def place(compte: str):
     """Tient la place de `compte` le temps du bloc, ou lève `LectureOccupee`."""
+    refuser_si_relevee()
     with _etat:
         if len(_servis) < SIMULTANEES and compte not in _servis:
             _servis.add(compte)

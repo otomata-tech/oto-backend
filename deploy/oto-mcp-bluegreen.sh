@@ -461,10 +461,24 @@ bg_propagate_start() {
   cp -a "$src" "$dst" && chmod 0755 "$dst"
 }
 
+# --- Le témoin de relève : un fichier dans l'arbre d'une couleur, qui lui dit qu'elle ne sert
+# --- plus. Elle finit ses requêtes, mais ne commence plus ni téléchargement ni lecture de
+# --- fichier (oto_mcp/lecture_fichiers/releve.py) : la mémoire des deux couleurs ne
+# --- s'additionne pas pendant la vidange. Un fichier et non un signal : un code plus ancien
+# --- l'ignore, là où un signal inconnu l'arrêterait. Ne pas pouvoir l'écrire se dit et
+# --- n'arrête rien. Non versionné (.gitignore) : il survit au `git reset --hard`, d'où son
+# --- retrait à chaque démarrage de la couleur, montée comme retour arrière.
+BG_TEMOIN=.oto-relevee
+bg_relever() {
+  echo "relevée" > "$(bg_tree "$1")/$BG_TEMOIN" \
+    || bg_log "témoin de relève non écrit pour $1 : elle continuera de lire des fichiers pendant sa vidange"
+}
+
 # --- démarrage + attente du 200 EN DIRECT sur le port de la couleur (pas via Caddy).
 bg_start_and_wait() {
   local color=$1 port; port=$(bg_port "$color")
   bg_log "démarrage ${BG_UNIT}@${color} sur :${port}"
+  rm -f "$(bg_tree "$color")/$BG_TEMOIN"
   systemctl start "${BG_UNIT}@${color}" || return 1
   local t0=$SECONDS
   for _ in $(seq 1 60); do
@@ -544,6 +558,7 @@ bg_public_ok() {
 # --- Une seule vidange en cours à la fois (cf. bg_run, qui attend la fin de la précédente).
 bg_schedule_drain() {
   local color=$1 port; port=$(bg_port "$color")
+  bg_relever "$color"
   local n; n=$(ss -Htn state established "( sport = :$port )" 2>/dev/null | wc -l)
   systemd-run --collect --quiet --unit="$BG_DRAIN_UNIT" \
     --description="Vidange de la couleur ${color} du backend oto ${BG_ENV}" \

@@ -204,8 +204,20 @@ _PARTIES_D_ADRESSE = frozenset({"http.query", "http.fragment", "url.query", "url
                                 "url.path"})
 
 
+# Les bibliothèques HTTP écrivent aussi une adresse sans son schéma, après une formule fixe :
+# un chemin nu (urllib3), un `repr` (requests, urllib, http.client ; sans sa fin si le texte
+# est coupé) ou une fin de ligne (httpx).
+_APRES_URL = re.compile(r"(?<=with url: )(?![a-z0-9+.-]+://)\S+", re.IGNORECASE)
+_APRES_REPR = re.compile(
+    r"(Invalid URL |unknown url type: |URL can't contain control characters\. )"
+    r"(?:'(?:[^'\\]|\\.)*|\"(?:[^\"\\]|\\.)*)['\"\\]?", re.DOTALL)
+_REDIRECTION = re.compile(r"(?<=Redirect location: )[^\n]+")
+_REPRISE = re.compile(r"(?<=after connection broken by )[^\n]+")
+RETIREE = "[redacted]"
+
+
 def _hote_seul(texte: str) -> str:
-    """`texte`, chaque adresse réduite à son schéma et son hôte."""
+    """`texte`, chaque adresse réduite à son schéma et son hôte ; sans schéma, retirée."""
     from urllib.parse import urlsplit
 
     def reduire(m):
@@ -213,8 +225,12 @@ def _hote_seul(texte: str) -> str:
             parts = urlsplit(m[0])
             return f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}"
         except ValueError:
-            return "[redacted]"
-    return _ADRESSE.sub(reduire, texte)
+            return RETIREE
+    texte = _APRES_REPR.sub(rf"\1{RETIREE}", texte)
+    texte = _ADRESSE.sub(reduire, texte)
+    texte = _APRES_URL.sub(RETIREE, texte)
+    texte = _REDIRECTION.sub(RETIREE, texte)
+    return _REPRISE.sub(lambda m: f"{m[0].rpartition(': ')[0]}: {RETIREE}", texte)
 
 
 def _sans_adresse(trace: dict) -> dict:
@@ -266,21 +282,17 @@ def _redact_urls_in_messages(event) -> None:
     """Le message d'une exception (et d'une ligne de journal relayée) peut recopier
     une URL avec sa clé — Playwright y écrit la `connectUrl` Browserbase
     `?apiKey=…` (F-049). Même masque que `tool_calls.error`
-    (`journal_secrets.masquer_urls`)."""
+    (`journal_secrets.masquer_urls`), puis l'hôte seul (`_hote_seul`)."""
     from .journal_secrets import masquer_urls
 
     if not isinstance(event, dict):
         return
-    for exc in ((event.get("exception") or {}).get("values") or []):
-        if isinstance(exc, dict) and isinstance(exc.get("value"), str):
-            exc["value"] = masquer_urls(exc["value"])
     logentry = event.get("logentry")
-    if isinstance(logentry, dict):
-        for champ in ("message", "formatted"):
-            if isinstance(logentry.get(champ), str):
-                logentry[champ] = masquer_urls(logentry[champ])
-    if isinstance(event.get("message"), str):
-        event["message"] = masquer_urls(event["message"])
+    textes = [(exc, "value") for exc in ((event.get("exception") or {}).get("values") or [])]
+    textes += [(logentry, "message"), (logentry, "formatted"), (event, "message")]
+    for porteur, champ in textes:
+        if isinstance(porteur, dict) and isinstance(porteur.get(champ), str):
+            porteur[champ] = _hote_seul(masquer_urls(porteur[champ]))
 
 
 def _retirer_le_contenu(event) -> None:

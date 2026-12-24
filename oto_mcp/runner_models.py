@@ -41,14 +41,11 @@ class Modele(NamedTuple):
     #: ⚠️ Un modèle qui RAISONNE (un effort autre que `none`) en déclare un : le worker
     #: lève sans lui (oto-runner `agent_llm_openai.plafond_de_sortie`).
     max_output_tokens: Optional[int] = None
-    #: Les hôtes OpenRouter AUTORISÉS pour ce modèle, dans l'ordre de préférence
-    #: (`provider.order` + `provider.only`, slugs d'endpoint OpenRouter : `deepinfra/fp8`).
-    #: Propriété du modèle comme l'effort : un même id est servi par des dizaines d'hôtes,
-    #: à des prix qui vont du simple au décuple et en quantifications différentes (fp4).
-    #: Les épingler rend le tour PRÉVISIBLE — même qualité, et un prix borné par le plus
-    #: cher de la liste (le tour est journalisé à SON coût réel, `tours_au_cout`).
-    #: OBLIGATOIRE pour une famille routée (`_exiger_des_hotes`) ; vide pour toute autre.
-    providers: tuple[str, ...] = ()
+    #: Le prix MAXIMUM accepté chez un hébergeur, $ par million de jetons (entrée, sortie) :
+    #: la seule règle de routage propre au modèle (`routage`). Il se pose au-dessus du tarif
+    #: standard des hébergeurs admis, et sous leurs paliers prioritaires.
+    #: OBLIGATOIRE pour une famille routée (`_exiger_une_route`) ; None pour toute autre.
+    prix_max: Optional[tuple[float, float]] = None
 
 
 #: ⚠️ L'ORDRE est la préférence : le modèle proposé par défaut est le premier
@@ -86,21 +83,9 @@ MODELES: tuple[Modele, ...] = (
     # même nom) : la voie bon marché des agents hébergés, en Chat Completions sur
     # `https://openrouter.ai/api/v1`. Placés APRÈS les familles d'avant : le défaut se dérive
     # du premier modèle servi, et un worker OpenRouter qui démarre ne le déplace pas.
-    # ⚠️ SEULS des hébergeurs qui DÉCLARENT ne pas conserver les prompts, deux conditions à
-    # la fois : l'endpoint figure pour ce modèle dans
-    # `GET https://openrouter.ai/api/v1/endpoints/zdr`, et la page
-    # `https://openrouter.ai/provider/<hôte>` porte `retainsPrompts: false` et
-    # `safetyRetention: false`. Une politique DÉCLARÉE : OpenRouter publie pour ces hôtes
-    # `verifiedZdr: false`, il ne l'a pas vérifiée.
-    # Hôtes épinglés en fp8, jamais fp4 ni alias `~`, un ou deux par modèle. Un tour sur la
-    # clé partagée est journalisé au coût qu'OpenRouter a rendu (`tours_au_cout`), aucune
-    # ligne de barème ne suit cette liste : le premier hôte fait le coût ordinaire d'un run,
-    # le plus cher en fait la borne. Le second est un secours : `order` ne l'atteint que si
-    # le premier refuse (429, panne). Il se choisit à un prix VOISIN (écart ≤ 11 %) ; un
-    # écart plus grand est une exception, écrite à côté du modèle.
-    # ⚠️ Un hôte peut cesser de servir un modèle, ou changer de politique, sans prévenir :
-    # `python -m scripts.hotes_openrouter` (chaque jour, `hotes-openrouter.yml`) dit
-    # lesquels ne remplissent plus ces conditions, et les prix.
+    # ⚠️ Aucun modèle ne nomme d'hébergeur : OpenRouter choisit, à chaque appel, parmi ceux
+    # que les RÈGLES admettent (`routage`, plus bas). Le prix maximum est la seule qui se
+    # déclare ici.
     # Le raisonnement partage le plafond de complétion avec la réponse : chacun déclare
     # le sien (`max_output_tokens`), comme les modèles Mistral qui raisonnent.
     #
@@ -108,25 +93,29 @@ MODELES: tuple[Modele, ...] = (
     # procédures, s'arrête sur une donnée manquante, ~×0,2 le coût de Claude. Contexte 1M.
     Modele("deepseek/deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash", "openrouter",
            effort="medium", max_output_tokens=16000,
-           # Relevé du 22/12/2026, $/M (entrée/sortie/cache lu) : 0,098/0,294/0,00294 et
-           # 0,30/1,20/0,006. EXCEPTION à l'écart de prix : le secours coûte trois à quatre
-           # fois plus en entrée et en sortie. Il n'est atteint que si le premier refuse, et
-           # reste au tarif d'entrée et de sortie de MiniMax M3.
-           providers=("deepinfra/fp8", "parasail/fp8")),
-    Modele("deepseek/deepseek-v4-pro", "DeepSeek V4 Pro", "openrouter",
+           # Serré à dessein : sans ordre, OpenRouter répartit entre TOUS les admis. Au
+           # 24/12/2026 il en reste cinq, de 0,051/0,25 à 0,15/0,60 ; ceux à 0,30/1,20
+           # coûteraient trois fois plus que DeepInfra (0,098/0,294).
+           prix_max=(0.16, 0.65)),
+    # DeepSeek V4 Pro (0813), la version finale. Au 24/12/2026, quatre hébergeurs remplissent
+    # les règles : DeepInfra (1,30/2,60), CoreWeave, Nebius et Parasail (≤ 1,32/3,96).
+    Modele("deepseek/deepseek-v4-pro-0813", "DeepSeek V4 Pro", "openrouter",
            effort="medium", max_output_tokens=16000,
-           # Relevé du 22/12/2026, $/M (entrée/sortie/cache lu) : 1,30/2,60/0,10. SANS
-           # secours : les deux autres hébergeurs qui déclarent ne pas conserver sont écartés,
-           # Relace (fp4) et Azure (quantification non déclarée, +47 % sur l'entrée).
-           providers=("deepinfra/fp8",)),
+           prix_max=(1.40, 4.10)),
+    # ⚠️ La version d'avant (0423) RESTE, servie et routée : la base la nomme tant que la
+    # révision `20261224_1230_deepseek_pro_0813` n'est pas jouée (après le tag qui porte
+    # ce catalogue), et les travaux enfilés comme les reprises de runs tournent sur elle.
+    Modele("deepseek/deepseek-v4-pro", "DeepSeek V4 Pro (0423)", "openrouter",
+           effort="medium", max_output_tokens=16000,
+           # ⚠️ Au 24/12/2026, un SEUL hébergeur remplit les règles : DeepInfra (1,30/2,60).
+           # Relace le sert en fp4, Azure sans déclarer sa quantification.
+           prix_max=(1.80, 3.80)),
     # GLM-5.3 (z-ai/glm-5.3) RETIRÉ le 12/11/2026 : sur un run long (60 tours), il conclut
     # par du texte après une écriture au lieu d'enchaîner (20 tours sur 60), ce qui
     # termine le travail dans la boucle. À ne remettre qu'après un run long qui enchaîne.
     Modele("minimax/minimax-m3", "MiniMax M3", "openrouter",
            effort="medium", max_output_tokens=16000,
-           # Relevé du 22/12/2026, $/M : 0,30/1,20/0,060 et 0,28/1,10/0,056. Les seuls hôtes
-           # fp8 admis au tarif standard.
-           providers=("parasail/fp8", "deepinfra/fp8")),
+           prix_max=(0.35, 1.30)),
     # ⚠️ Un modèle OUVERT servi par le GPU de L'INSTANCE (famille `self_hosted`) : un
     # serveur compatible Chat Completions (llama.cpp, vLLM) que l'opérateur fait tourner
     # lui-même. Aucun dépôt de clé, aucun connecteur : la réservation le remet sur la clé
@@ -204,14 +193,24 @@ def libelle_abonnement(famille: str, *, en: bool) -> str:
 #: d'outils). Une RÉGION par hôte : `us`, `eu`, `cn`. Source :
 #: `GET https://openrouter.ai/api/v1/providers` (`headquarters`, `datacenters`), lue le
 #: 12/11/2026 pour Anthropic (US) et Mistral (FR), le 22/12/2026 pour DeepInfra (US) et
-#: Parasail (US). ⚠️ Un hôte épinglé
-#: (`Modele.providers`) absent d'ici fait échouer un banc : un modèle ne se sert jamais
-#: sans dire où il tourne.
+#: Parasail (US), le 24/12/2026 pour les autres hébergeurs routés (`headquarters` : seul
+#: Nebius est aux Pays-Bas). ⚠️ DeepInfra, Parasail, Crusoe, Inference.net, Makora, Nebius et
+#: Mistral ne déclarent pas de `datacenters` : leur région est celle de leur SIÈGE.
+#: ⚠️ Un hébergeur admis (`HEBERGEURS`) absent d'ici fait échouer le chargement : un modèle
+#: ne se sert jamais sans dire où il tourne.
 HOTES: dict[str, tuple[str, str]] = {
     "anthropic": ("Anthropic", "us"),
     "mistral": ("Mistral AI", "eu"),
     "deepinfra": ("DeepInfra", "us"),
     "parasail": ("Parasail", "us"),
+    "coreweave": ("CoreWeave", "us"),
+    "crusoe": ("Crusoe", "us"),
+    "inference-net": ("Inference.net", "us"),
+    "krea": ("Krea", "us"),
+    "makora": ("Makora", "us"),
+    "nebius": ("Nebius", "eu"),
+    "tenstorrent": ("Tenstorrent", "us"),
+    "venice": ("Venice", "us"),
     #: Le GPU que l'instance fait tourner elle-même, dans sa région européenne.
     "self_hosted": ("Self-hosted", "eu"),
 }
@@ -231,16 +230,48 @@ FABRICANTS: dict[str, tuple[str, str]] = {
 ROUTEURS: dict[str, tuple[str, str]] = {"openrouter": ("OpenRouter", "us")}
 
 
-def _exiger_des_hotes(modeles: tuple[Modele, ...]) -> None:
-    """Refuse au CHARGEMENT un modèle routé sans hôte épinglé : le routeur choisirait
-    seul l'hébergeur, donc sa politique de conservation, sa région et son prix."""
+#: Les hébergeurs qu'OpenRouter peut choisir, pour TOUS les modèles ouverts : aux
+#: États-Unis ou en Europe, et dont la page `https://openrouter.ai/provider/<hôte>` porte
+#: `retainsPrompts: false` et `safetyRetention: false`. Une politique DÉCLARÉE : OpenRouter
+#: publie pour eux `verifiedZdr: false`, il ne l'a pas vérifiée. Ce n'est pas un ordre, ni
+#: la liste de ceux qui servent un modèle donné. Elle existe parce qu'OpenRouter ne filtre
+#: ni par pays, ni toujours la conservation « de sécurité » (`zdr: true` peut l'admettre).
+#: `python -m scripts.hotes_openrouter` relit chaque jour ces politiques et nomme les
+#: hébergeurs qui rempliraient les autres règles sans être admis ici.
+HEBERGEURS: tuple[str, ...] = (
+    "deepinfra", "parasail", "coreweave", "crusoe", "inference-net", "krea", "makora",
+    "mistral", "nebius", "tenstorrent", "venice")
+#: fp8 au minimum : ni fp4, ni une quantification que l'hébergeur ne déclare pas.
+QUANTIFICATIONS: tuple[str, ...] = ("fp8", "fp16", "bf16", "fp32")
+
+
+def _exiger_une_route(modeles: tuple[Modele, ...]) -> None:
+    """Refuse au CHARGEMENT un modèle routé sans prix maximum, ou un hébergeur admis dont
+    la région n'est pas dite."""
     for m in modeles:
-        if m.family in ROUTEURS and not m.providers:
-            raise ValueError(f"modèle `{m.id}` (famille `{m.family}`) sans hôte épinglé : "
-                             "déclare `providers`, des hébergeurs qui déclarent ne pas conserver")
+        if m.family in ROUTEURS and not m.prix_max:
+            raise ValueError(f"modèle `{m.id}` (famille `{m.family}`) sans `prix_max` : "
+                             "le routeur choisirait un hébergeur à n'importe quel prix")
+    if inconnus := [h for h in HEBERGEURS if h not in HOTES]:
+        raise ValueError(f"hébergeurs admis sans région dans `HOTES` : {inconnus}")
 
 
-_exiger_des_hotes(MODELES)
+_exiger_une_route(MODELES)
+
+
+def routage(model: Optional[str]) -> Optional[dict]:
+    """Les règles de routage OpenRouter d'un modèle, AUJOURD'HUI, à la forme de l'objet
+    `provider` d'OpenRouter ; None pour un modèle inconnu ou servi par son fournisseur.
+
+    Aucun ordre : parmi les hébergeurs admis, OpenRouter répartit selon le prix réel, les
+    429 et les pannes, et passe au suivant quand l'un refuse."""
+    m = _PAR_ID.get(model or "")
+    if not m or m.family not in ROUTEURS:
+        return None
+    entree, sortie = m.prix_max
+    return {"only": list(HEBERGEURS), "quantizations": list(QUANTIFICATIONS),
+            "max_price": {"prompt": entree, "completion": sortie}, "zdr": True}
+
 
 #: L'hôte d'une famille servie par le seul fournisseur du modèle.
 _HOTE_DE_LA_FAMILLE = {"anthropic": "anthropic", "claude_subscription": "anthropic",
@@ -251,27 +282,26 @@ _ORDRE_DES_REGIONS = ("cn", "us", "eu")
 
 def hebergement(model: Optional[str]) -> Optional[dict]:
     """Où tourne `model` : `{region, hosts: [{name, region, role}], maker: {name,
-    country}, router: {name, region} | None}`, None pour un modèle inconnu.
+    country}, router: {name, region} | None, routed}`, None pour un modèle inconnu.
 
-    `region` est la PIRE région de ses hôtes, routeur compris — `cn` dès qu'UN hôte de la
-    liste est en Chine, même en secours. `role` : `only` (un seul hôte), sinon `first`,
-    `backup`, et `last_backup` pour le dernier — l'ordre de `provider.order`.
-    Lève `KeyError` sur un hôte que `HOTES` ne connaît pas."""
+    `region` est la PIRE région de ses hôtes, routeur compris — `cn` dès qu'UN hôte admis
+    est en Chine. Un modèle routé rend `routed: True` : ses hôtes sont ceux que le routeur
+    PEUT choisir, sans ordre (tous `backup`), et tous ne servent pas ce modèle. Sinon un
+    seul hôte, `only`."""
     m = _PAR_ID.get(model or "")
     if not m:
         return None
-    slugs = ([p.split("/", 1)[0] for p in m.providers] if m.providers
-             else [_HOTE_DE_LA_FAMILLE[m.family]])
-    roles = (["only"] if len(slugs) == 1
-             else ["first"] + ["backup"] * (len(slugs) - 2) + ["last_backup"])
-    hosts = [{"name": HOTES[s][0], "region": HOTES[s][1], "role": r}
-             for s, r in zip(slugs, roles)]
+    route = m.family in ROUTEURS
+    slugs = HEBERGEURS if route else (_HOTE_DE_LA_FAMILLE[m.family],)
+    hosts = [{"name": HOTES[s][0], "region": HOTES[s][1],
+              "role": "backup" if route else "only"} for s in slugs]
     routeur = ROUTEURS.get(m.family)
     regions = {h["region"] for h in hosts} | ({routeur[1]} if routeur else set())
     cle = m.family if m.family in FABRICANTS else m.id.split("/", 1)[0]
     fabricant = FABRICANTS[cle]
     return {"region": next(r for r in _ORDRE_DES_REGIONS if r in regions),
-            "hosts": hosts, "maker": {"name": fabricant[0], "country": fabricant[1]},
+            "hosts": hosts, "routed": route,
+            "maker": {"name": fabricant[0], "country": fabricant[1]},
             "router": ({"name": routeur[0], "region": routeur[1]} if routeur else None)}
 
 
@@ -358,18 +388,19 @@ def valider_effort(effort: Optional[str], model: Optional[str] = None) -> Option
 
 
 def hotes(model: Optional[str]) -> list[str]:
-    """Les hôtes OpenRouter épinglés AUJOURD'HUI pour ce modèle, dans l'ordre de
-    préférence ; vide pour un modèle inconnu, ou servi par son seul fournisseur."""
-    m = _PAR_ID.get(model or "")
-    return list(m.providers) if m else []
+    """Les hébergeurs admis en slugs fp8 (`deepinfra/fp8`), pour un worker d'AVANT les
+    règles : il les envoie en `order` + `only`. Il garde ainsi les mêmes hébergeurs et la
+    quantification, pas le prix maximum. Un worker qui lit `routing` les ignore.
+    À retirer quand plus aucun worker d'avant ne tourne. Vide hors famille routée."""
+    return [f"{h}/fp8" for h in HEBERGEURS] if routage(model) else []
 
 
 def charge(model: Optional[str], effort: Optional[str] = None) -> dict:
     """Ce qu'un travail emporte de son modèle : `{model, model_family}`, plus
     `effort` et `max_output_tokens` (14/09/2026) SI le modèle catalogué les déclare —
     mistral-medium-2604 tourne en effort HAUT sous 16 000 jetons de complétion,
-    claude-haiku-4-5 sans effort — et `providers`, les hôtes OpenRouter épinglés. Une clé
-    que le modèle ne déclare pas ne part pas.
+    claude-haiku-4-5 sans effort — et, pour un modèle routé, `routing` (`routage`) et
+    `providers` (`hotes`). Une clé que le modèle ne déclare pas ne part pas.
 
     ⚠️ Un modèle que le catalogue ne connaît pas ne part PAS : sans famille, il
     atteindrait un worker quelconque qui tenterait de l'appeler chez un
@@ -394,7 +425,8 @@ def charge(model: Optional[str], effort: Optional[str] = None) -> dict:
         else:
             log.warning("effort déclaré %r écarté : le modèle %s ne l'admet pas, le travail "
                         "garde l'effort du catalogue (%r)", effort, model, m.effort)
-    if m.providers:
+    if regles := routage(model):
+        charge["routing"] = regles
         charge["providers"] = hotes(model)
     return charge
 

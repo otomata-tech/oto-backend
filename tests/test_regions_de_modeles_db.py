@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from _modele_en_chine import modele_en_chine
+from _modele_en_chine import hebergeur_en_chine
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def _reglage(op, org_id, **champs):
 def test_permise_par_defaut_puis_ecartee(org, monkeypatch):
     from oto_mcp.capabilities import _cle_exigee, _modele
     monkeypatch.setattr(_cle_exigee, "manquantes", lambda *a, **k: [])
-    modele_en_chine(monkeypatch, "deepseek/deepseek-v4.1-flash-1017")
+    hebergeur_en_chine(monkeypatch)
     assert _reglage("get", org) == {"org_id": org, "allow_cn": True}
     assert _reglage("set", org, allow_cn=False) == {"org_id": org, "allow_cn": False}
     etat = _modele.etat_servi({"families": ["openrouter"]}, org)

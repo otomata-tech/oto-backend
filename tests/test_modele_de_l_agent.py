@@ -345,6 +345,7 @@ def test_list_sert_le_catalogue_marque(monkeypatch):
                       "mistral-medium-2604": False, "mistral-small-2603": False,
                       # Les modèles ouverts d'OpenRouter : aucun worker ne les sert ici.
                       "deepseek/deepseek-v4.1-flash-1017": False,
+                      "deepseek/deepseek-v4-pro-0813": False,
                       "deepseek/deepseek-v4-pro": False,
                       "minimax/minimax-m3": False,
                       # L'abonnement personnel (OTO-130) est un dépôt comme un

@@ -1203,7 +1203,7 @@ payable, et `repli_api` envoie `sub:sonnet|opus|haiku` au modèle 5.5 du même t
 travail avec effort produit par un backend d'avant.
 
 
-### Les modèles ouverts via OpenRouter : une famille, des hôtes épinglés (12/11/2026)
+### Les modèles ouverts via OpenRouter : une famille, des règles de routage (24/12/2026)
 
 La famille `openrouter` (`runner_models`) sert des modèles ouverts — DeepSeek V4.1 Flash,
 DeepSeek V4 Pro, MiniMax M3 — par OpenRouter, en Chat Completions : un worker
@@ -1215,39 +1215,46 @@ JOURNALISÉ au coût qu'OpenRouter a rendu, sans tarif côté oto, et débité s
 jour de l'accord, en micro-dollars, qui refuse le tour suivant une fois atteint
 (`tours_au_cout`, `docs/credits-au-moment-de-l-appel.md`).
 
-Chaque modèle déclare, en plus de son effort et de son plafond de complétion, les hôtes
-OpenRouter AUTORISÉS (`Modele.providers`, slugs d'endpoint : `deepinfra/fp8`). Le travail
-les emporte (`charge` → `payload.providers`) et le worker les envoie en `provider.order` +
-`provider.only`, avec `data_collection: deny` : un même id est servi par des dizaines
-d'hôtes, à des prix qui vont du simple au décuple et en quantifications différentes —
-l'épingle rend le tour prévisible et borne son prix. Un modèle de cette famille sans hôte
-épinglé fait échouer le chargement du catalogue.
+Aucun modèle ne nomme d'hébergeur : OpenRouter choisit à chaque appel, selon le prix réel,
+les 429 et les pannes, et passe au suivant quand l'un refuse. Le catalogue ne pose que des
+RÈGLES (`runner_models.routage`), que le travail emporte (`payload.routing`) et que le worker
+envoie dans l'objet `provider`, avec `data_collection: deny` et `require_parameters` :
 
-⚠️ **Seuls des hébergeurs qui déclarent ne pas conserver les prompts s'épinglent**, à deux
-conditions : l'endpoint figure pour ce modèle dans la liste ZDR d'OpenRouter
-(`GET https://openrouter.ai/api/v1/endpoints/zdr`), et la page
-`https://openrouter.ai/provider/<hôte>` porte `retainsPrompts: false` et
-`safetyRetention: false`. C'est une politique DÉCLARÉE : OpenRouter publie pour les hôtes
-épinglés `verifiedZdr: false`, il ne l'a pas vérifiée.
+| Règle | Valeur | Pourquoi |
+|---|---|---|
+| `only` | `HEBERGEURS`, une liste pour tous les modèles | aux États-Unis ou en Europe, politique déclarée sans conservation : OpenRouter ne filtre pas par pays |
+| `quantizations` | fp8 et au-dessus | ni fp4, ni une quantification non déclarée |
+| `max_price` | `Modele.prix_max`, $ par million de jetons (entrée, sortie) | écarte les paliers prioritaires et, sans ordre, borne le coût de la répartition |
+| `zdr` | `true` | seulement des endpoints de la liste ZDR d'OpenRouter |
 
-⚠️ **Ordre de livraison d'un changement d'hôtes, pour chaque installation** : le catalogue du
-backend d'abord, en service, puis le runner. Pour un retour en arrière, l'inverse : le runner
-d'abord, puis le backend. Un runner qui exige la non-conservation (`zdr: true`) devant un
-ancien catalogue, dont les hôtes ne la déclarent pas, laisse un modèle sans hôte : ses tours
-échouent.
+Un modèle de cette famille sans `prix_max`, ou un hébergeur admis sans région dans `HOTES`,
+fait échouer le chargement du catalogue.
 
-Un hôte peut cesser de servir un modèle ou changer de politique :
-`python -m scripts.hotes_openrouter` (réseau, sans clé) vérifie que chaque hôte épinglé sert
-encore et remplit les deux conditions, et donne les prix. Il sort en erreur si un hôte y
-manque ou si une lecture échoue. Le workflow `hotes-openrouter.yml` le lance chaque jour ;
-rouge = un hôte à remplacer, ou une lecture à refaire. Hors CI ordinaire : il dépend du réseau.
-Plus aucun hôte épinglé disponible : le tour échoue et le run est clos en `failed` avec la
-réponse d'OpenRouter, sans passer à un hôte hors de la liste.
+⚠️ **Un hébergeur s'admet à deux conditions** : son siège est aux États-Unis ou dans l'UE, et
+sa page `https://openrouter.ai/provider/<hôte>` porte `retainsPrompts: false` et
+`safetyRetention: false` (`zdr: true` seul peut admettre une conservation « de sécurité »).
+C'est une politique DÉCLARÉE : OpenRouter publie pour eux `verifiedZdr: false`, il ne l'a pas
+vérifiée.
 
-La liste servie vient toujours du catalogue À LA RÉSERVATION
+⚠️ **Des règles ne créent pas d'hébergeur.** Au 24/12/2026, DeepSeek V4 Pro 0423 n'en a
+qu'un qui les remplit (DeepInfra) : s'il refuse, le tour échoue. C'est pourquoi les agents
+passent à la version finale, 0813 (révision `20261224_1230_deepseek_pro_0813`, à jouer
+APRÈS le tag), qui en a quatre. Flash en a cinq, MiniMax M3 deux.
+
+**Livraison** : l'ordre du backend et du runner est libre. Le travail porte aussi
+`payload.providers`, les mêmes hébergeurs en slugs fp8, qu'un worker d'avant les règles envoie
+en `order` + `only` (sans prix maximum). Un worker à jour ne le lit que si `routing` manque.
+
+`python -m scripts.hotes_openrouter` (réseau, sans clé) relit la politique de chaque hébergeur
+admis, dit lesquels servent chaque modèle dans les règles et à quel prix, signale un modèle à
+un seul hébergeur, et nomme ceux qui pourraient être admis. Il sort en erreur si une politique
+a changé, si un modèle n'a plus d'hébergeur ou si une lecture échoue. Le workflow
+`hotes-openrouter.yml` le lance chaque jour. Hors CI ordinaire : il dépend du réseau.
+
+Les règles servies viennent toujours du catalogue À LA RÉSERVATION
 (`capabilities/runner_jobs._charge_servie`) : un travail resté en file ou la suite d'un run
-(`continue`) partent avec les hôtes du jour, ceux sur lesquels la région du modèle est
-jugée. Un modèle OpenRouter sorti du catalogue est arrêté à la réservation, raison écrite.
+(`continue`) partent avec celles du jour, sur lesquelles la région du modèle est jugée. Un
+modèle OpenRouter sorti du catalogue est arrêté à la réservation, raison écrite.
 
 Les modèles
 ouverts sont placés APRÈS les familles d'avant : le défaut proposé ne bouge pas tant qu'une
@@ -1256,12 +1263,12 @@ famille antérieure est servie.
 ### Où tourne un modèle, et l'org qui écarte la Chine (12/11/2026)
 
 Chaque modèle du catalogue dit OÙ il tourne (`runner_models.hebergement`, servi par
-`runner.models[].hosting`) : ses hôtes dans l'ordre où ils sont essayés, chacun avec sa
-région (`us`, `eu`, `cn`), qui l'a construit, et le routeur entre les deux quand il y en a
+`runner.models[].hosting`) : son hôte ou, pour un modèle routé (`routed: true`), ceux que le
+routeur peut choisir, sans ordre et sans que tous servent ce modèle ; chacun avec sa région (`us`, `eu`, `cn`), qui l'a construit, et le routeur entre les deux quand il y en a
 un (OpenRouter). La région du modèle est la PIRE de ses hôtes : `cn` dès qu'un seul, un
 secours compris, est en Chine. Les régions des hôtes viennent de
 `GET https://openrouter.ai/api/v1/providers` (`headquarters`, `datacenters`), dates de
-lecture dans `runner_models.HOTES` ; un hôte épinglé sans région fait échouer un banc. Au
+lecture dans `runner_models.HOTES` ; un hébergeur admis sans région fait échouer le chargement. Au
 22/12/2026, aucun modèle du catalogue n'est en `cn` : le réglage ci-dessous n'écarte rien.
 Le worker rapporte l'hôte qui a servi chaque tour (`usage_host`), écrit au journal du tour
 au coût (`args.host`).

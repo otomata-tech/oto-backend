@@ -34,6 +34,7 @@ des erreurs.
 """
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import re
@@ -49,6 +50,7 @@ from sentry_sdk.integrations.logging import ignore_logger
 from sentry_sdk.integrations import DidNotEnable
 from starlette.concurrency import run_in_threadpool
 
+from . import config
 from .auth.hooks import current_client_id_from_token, current_user_sub_from_token
 
 # `MCPIntegration` du SDK se coupe (oto-backend#869, `init_sentry`). Sous mcp 2.x, le
@@ -184,6 +186,7 @@ def _before_send(event, hint):
     _redact_hook_request(event)
     _redact_urls_in_messages(event)
     _taire_lecture_sensible(event)
+    _reduire_les_partages(event)
     return event
 
 
@@ -215,8 +218,38 @@ _REPRISE = re.compile(r"(?<=after connection broken by )[^\n]+")
 RETIREE = "[redacted]"
 
 
+_FIN_D_HOTE = r"\s/\\?#@:'\"<>()\[\],;="
+
+
+@functools.lru_cache(maxsize=4)
+def _motif_de_partage(domaine: str) -> re.Pattern:
+    # Ancré au début de l'hôte : coût linéaire.
+    return re.compile(rf"(?<![^{_FIN_D_HOTE}])[^{_FIN_D_HOTE}]+"
+                      rf"(?=\.(?:mcp|share)\.{re.escape(domaine)}(?![\w-]|\.\w))", re.IGNORECASE)
+
+
+def _sans_partage(texte: str) -> str:
+    """`texte`, l'adresse d'un partage réduite à son domaine : `[redacted].share.<D>`,
+    `[redacted].mcp.<D>`. `<D>` est le domaine des projets publiés, celui que lit
+    `config.project_domain` ; sans lui, l'instance n'a pas de partage. À appliquer en
+    dernier : le résultat n'est plus une adresse lisible par `urlsplit`."""
+    if not os.environ.get("OTO_PROJECT_DOMAIN", "").strip():
+        return texte
+    return _motif_de_partage(config.project_domain()).sub(RETIREE, texte)
+
+
+def _reduire_les_partages(event) -> None:
+    """L'adresse reçue et le nom de la transaction ; les textes passent par `_hote_seul`."""
+    if not isinstance(event, dict):
+        return
+    for porteur, champ in ((event.get("request"), "url"), (event, "transaction")):
+        if isinstance(porteur, dict) and isinstance(porteur.get(champ), str):
+            porteur[champ] = _sans_partage(porteur[champ])
+
+
 def _hote_seul(texte: str) -> str:
-    """`texte`, chaque adresse réduite à son schéma et son hôte ; sans schéma, retirée."""
+    """`texte`, chaque adresse réduite à son schéma et son hôte ; sans schéma, retirée.
+    L'hôte d'un partage est réduit à son tour (`_sans_partage`)."""
     from urllib.parse import urlsplit
 
     def reduire(m):
@@ -229,7 +262,8 @@ def _hote_seul(texte: str) -> str:
     texte = _ADRESSE.sub(reduire, texte)
     texte = _APRES_URL.sub(RETIREE, texte)
     texte = _REDIRECTION.sub(RETIREE, texte)
-    return _REPRISE.sub(lambda m: f"{m[0].rpartition(': ')[0]}: {RETIREE}", texte)
+    texte = _REPRISE.sub(lambda m: f"{m[0].rpartition(': ')[0]}: {RETIREE}", texte)
+    return _sans_partage(texte)
 
 
 def _sans_adresse(trace: dict) -> dict:
@@ -312,6 +346,7 @@ def _before_send_transaction(event, hint):
         event["spans"] = [_sans_adresse(s) for s in event["spans"]]
     _redact_secret_path(event)
     _redact_hook_request(event)
+    _reduire_les_partages(event)
     return event
 
 

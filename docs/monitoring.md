@@ -179,8 +179,7 @@ branchement.
 Une route qui **reçoit un secret dans sa query** (protocole d'un tiers : le retour
 d'autorisation WordPress porte `password=`) se déclare dans
 `journal_secrets.routes_a_requete_secrete` : le même filtre remplace sa query par
-`[redacted]` au journal d'accès, et `sentry_setup` la retire des événements — une seule
-liste pour les deux canaux.
+`[redacted]` au journal d'accès.
 
 Cliquets : `tests/test_journal_secrets.py`, `tests/test_rest_call_logger.py`,
 `tests/test_journal_no_plaintext_secret.py`, `tests/test_journal_token_purge_558.py`.
@@ -1105,7 +1104,11 @@ le serveur boote sans). Deux captures : **500 des routes REST `/api/*`** via
 l'intégration Starlette (auto) ; **exceptions des tools MCP** via
 `SentryToolErrorMiddleware` (`sentry_setup.py`) — une erreur de tool est une erreur
 JSON-RPC en **HTTP 200**, invisible à l'intégration Starlette, donc capturée là où
-l'exception est vivante (vrai traceback, tag `mcp.tool` + `user.id=sub`). RGPD :
+l'exception est vivante (vrai traceback, tag `mcp.tool` + `user.id=sub`). **Ce qu'un
+rapport garde** (`sentry_setup`, pannes et mesures) : de la requête reçue, la méthode et
+l'adresse sans ses paramètres ; d'une ligne de log, son modèle et son texte ; d'une
+exception, son type, sa pile et son texte. Dans un texte, une miette ou un appel sortant,
+une adresse est réduite à son hôte, et l'hôte d'un projet publié à son domaine. RGPD :
 `send_default_pii=False` **et** `include_local_variables=False`. `before_send`
 **droppe les 4xx amont** (`HTTP 4xx` d'une API tierce = input rejeté, pas un bug
 backend). Release : `OTO_SENTRY_RELEASE` s'il est posé, sinon l'étiquette de la version

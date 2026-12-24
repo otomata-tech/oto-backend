@@ -484,8 +484,10 @@ _REGLAGES: tuple[Variable, ...] = (
              "la clé PARTAGÉE de la plateforme accordée à l'org, chaque appel refacturé à "
              "ses crédits (`1`, `true`, `yes`, `on`) ; et qu'une org choisisse de se "
              "replier AUSSI quand l'abonnement est déconnecté depuis dix minutes "
-             "(`repli_quand`). Absente, vide ou un non = rien de neuf n'est servi (ses "
-             "routes `…/platform-key-fallback` et `…/fallback-when` ne sont pas montées, "
+             "(`repli_quand`), et de choisir le modèle de repli de chaque modèle "
+             "(`repli_modeles`). Absente, vide ou un non = rien de neuf n'est servi (ses "
+             "routes `…/platform-key-fallback`, `…/fallback-when` et "
+             "`…/fallback-models` ne sont pas montées, "
              "lu au démarrage) et un réglage déjà posé est ignoré. À ne déclarer que sur "
              "une instance qui facture sa clé partagée. Toute autre valeur lève.",
              ("oto_mcp/db/org_subscription_pool.py:196",)),

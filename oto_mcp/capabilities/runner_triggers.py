@@ -1813,6 +1813,10 @@ def _relancer(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         raise AuthzDenied(409, "job_not_finished",
                           f"le run {inp.job_id} n'est pas fini (`{job.get('status')}`) : "
                           "il se relance une fois terminé.")
+    # Replié vers un modèle CHOISI par l'org, le travail d'origine porte le modèle de repli,
+    # et `enqueue_job` retire le stamp qui le dit : la relance repart du modèle demandé, et
+    # se repliera de nouveau s'il le faut, sous le choix d'aujourd'hui.
+    charge_d_origine = db.charge_sans_repli(charge_d_origine)
     _exiger_lancable(ctx, t, charge_d_origine.get("procedure"),
                      charge_d_origine.get("model"))
     en_vol = db.relances_en_vol(int(inp.job_id), t["id"], ctx.org_id)

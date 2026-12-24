@@ -712,6 +712,26 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
         # déclarée. La pose le refuse désormais (`_modele.exige_un_modele`) ; ceci
         # arrête ce qui a été posé avant, ou enfilé à la main, raison écrite.
         return _refuser_sans_cle(job, appelant, _SANS_MODELE)
+    repli = ((job.get("payload") or {}).get("_plateforme") or {}).get("repli")
+    paye_par = db.payeur_du_repli(repli)
+    if paye_par and repli.get("to_family") != runner_models.FAMILLE_DE_REPLI_PAR_DEFAUT:
+        # Un travail replié vers un modèle CHOISI par l'org (22/12/2026) suit son choix
+        # COURANT, à la prise comme à chaque nouvelle tentative : cible changée, repli
+        # refermé, payeur retiré, modèle sorti du catalogue, éteint ou d'une région
+        # écartée, il a de quoi attendre, son abonnement. DÉFAIT, jamais arrêté — et la
+        # prise ne le reprendra pas ainsi, elle lit les mêmes règles
+        # (`db.runner_jobs._ARRIVEE_PERMISE`). Un repli chez Anthropic garde ce qu'il
+        # avait : le payeur stampé, et l'arrêt d'en dessous.
+        if (raison := _choix_du_repli_change(job, repli, paye_par)) is not None:
+            return _defaire_a_la_remise(job, appelant, raison)
+        if motif := runner_models.motif_sans_famille((job.get("payload") or {}).get("model")):
+            return _defaire_a_la_remise(job, appelant, motif)
+        try:
+            _modele.exige_modele_permis(job["org_id"],
+                                        (job.get("payload") or {}).get("model"))
+        except AuthzDenied as e:
+            return _defaire_a_la_remise(
+                job, appelant, f"modèle de repli refusé à la remise ({e.code})")
     if famille in runner_models.ROUTEURS and (motif := runner_models.motif_sans_famille(
             (job.get("payload") or {}).get("model"))):
         # Un modèle ROUTÉ sorti du catalogue depuis la pose : plus d'hôtes épinglés ni de
@@ -753,8 +773,6 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
             return _refuser_sans_cle(job, appelant, _SANS_DEPOT)
         return job
     cle, workspace = _cle_de_modele(job["org_id"], depot)
-    paye_par = db.payeur_du_repli(
-        ((job.get("payload") or {}).get("_plateforme") or {}).get("repli"))
     if paye_par == db.PAYEUR_CLE_PLATEFORME:
         # Le repli que l'org a choisi de faire payer par la clé de PLATEFORME
         # (19/11/2026) : servi sur la clé partagée refacturée, ou DÉFAIT — jamais une
@@ -775,10 +793,19 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
         # ne l'avait jamais touché.
         return _defaire_a_la_remise(job, appelant,
                                     f"clé `{depot}` de l'org illisible à la remise")
+    # La SUITE d'un run replié vers un modèle choisi (« Continuer ») : un travail neuf, sans
+    # stamp, mais sous la règle du repli — la clé de l'org, ou la clé partagée si l'org l'a
+    # CHOISIE pour se replier. Sans l'une ni l'autre, arrêté : il n'a pas d'abonnement où
+    # attendre, son fil est au format du modèle de repli.
+    suite = (not cle and job.get("kind") == "continue" and bool(job.get("run_id"))
+             and depot == runner_models.FAMILLE_DE_REPLI_AU_CHOIX
+             and db.suite_de_repli(job["run_id"], job["org_id"]) is not None)
     payeur = None
     depose = _depot_pose(job["org_id"], depot) if not cle else True
     if depose is None:
         return _doute_du_coffre(job, appelant, depot)
+    if suite and not depose and not _repli_plateforme_choisi(job["org_id"]):
+        return _refuser_sans_cle(job, appelant, _SUITE_SANS_PAYEUR.format(depot=depot))
     if not cle and not depose:
         # LA CLÉ PARTAGÉE (18/10/2026) : l'org n'a rien déposé, mais une clé de
         # plateforme (ou de son tenant) lui est ACCORDÉE. Elle paie, et chaque appel
@@ -886,7 +913,7 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
             # clé, le travail tournerait sur la clé de l'ENVIRONNEMENT du worker :
             # payée par nous, mesurée nulle part. Arrêté, la raison dit les deux issues.
             return _refuser_sans_cle(job, appelant, _cle_exigee.raison_sans_acces(depot))
-    if not cle and depose and (org_key_only or _cle_exigee.cle_exigee(job["org_id"], depot)):
+    if not cle and depose and (org_key_only or suite or _cle_exigee.cle_exigee(job["org_id"], depot)):
         # ⚠️ DÉPOSÉE MAIS ILLISIBLE (21/10/2026) : la ligne du coffre existe, et sa
         # lecture n'a rien rendu. Les deux refus d'en dessous diraient « elle n'en a
         # pas déposé » — faux, et c'est l'org qu'on enverrait chercher une clé qu'elle
@@ -906,7 +933,7 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
         # un coffre qui ne rend pas la clé (`_cle_de_modele` rend None et le
         # journalise) laisserait sinon partir un travail « avec clé » qui tournerait
         # sur la nôtre. La lecture effective est la seule vérité ici.
-        if _cle_exigee.cle_exigee(job["org_id"], depot):
+        if suite or _cle_exigee.cle_exigee(job["org_id"], depot):
             return _refuser_sans_cle(job, appelant,
                                      _cle_exigee.raison_du_refus([depot]))
         return job
@@ -940,6 +967,36 @@ def _defaire_a_la_remise(job: dict, appelant: str, raison: str) -> None:
     return None
 
 
+_SUITE_SANS_PAYEUR = (
+    "ce run a tourné sur le modèle de repli d'un abonnement, et l'organisation n'a plus de "
+    "clé `{depot}` ni choisi de se replier sur la clé de plateforme. Travail non exécuté. "
+    "Déposez une clé (Connecteurs), ou relancez l'agent : il repartira sur son abonnement.")
+
+
+def _repli_plateforme_choisi(org_id: int) -> bool:
+    """L'org a-t-elle CHOISI de se replier sur la clé de plateforme, pour l'une de ses
+    familles d'abonnement dont le repli est ouvert, sur une instance qui le permet ?"""
+    return org_subscription_pool.repli_cle_plateforme_permis() and any(
+        (org_subscription_pool.get_mode(org_id, f) or {}).get("repli_cle_plateforme")
+        and org_subscription_pool.repli_api_actif(org_id, f)
+        for f in runner_models.FAMILLES_PERSONNELLES)
+
+
+def _choix_du_repli_change(job: dict, repli: dict, paye_par: str) -> Optional[str]:
+    """Pourquoi le repli vers un modèle choisi n'est PLUS ce que veut l'org (cible,
+    `repli_api`, payeur), ou None. L'instance qui referme son interrupteur ne lit plus
+    aucun choix (`modele_de_repli`) : la cible n'est plus la sienne."""
+    org, famille = job["org_id"], repli["from_family"]
+    if org_subscription_pool.modele_de_repli(org, famille, repli["from_model"]) != (
+            repli["to_model"]):
+        return "l'organisation a changé le modèle de repli"
+    if not org_subscription_pool.repli_api_actif(org, famille):
+        return "l'organisation a fermé le repli"
+    if paye_par == db.PAYEUR_CLE_PLATEFORME and not _repli_plateforme_choisi(org):
+        return "l'organisation a fermé le repli sur la clé de plateforme"
+    return None
+
+
 def _cle_de_plateforme_du_repli(org_id: int, sub: Optional[str], depot: str,
                                 model: Optional[str], *, metre: bool,
                                 ferme: bool) -> tuple[Any, str]:
@@ -960,7 +1017,9 @@ def _cle_de_plateforme_du_repli(org_id: int, sub: Optional[str], depot: str,
     worker qui MESURE chaque appel, hors ferme, sous la limite du jour et au-dessus du
     plancher de crédits, sur une instance qui facture ces appels (mode ≠ `off`, le
     modèle replié TARIFÉ au barème), au compte de l'ORG — jamais d'une org qui règle
-    les crédits de chaque personne, où le payeur serait le demandeur.
+    les crédits de chaque personne, où le payeur serait le demandeur. Un modèle
+    journalisé AU COÛT (22/12/2026) n'a ni barème, ni plancher, ni mode : à leur place,
+    le quota du jour de l'accord, atteint ou illisible = le travail attend.
     JAMAIS la clé d'environnement du worker (le `return job` sans clé de `_avec_cle`) :
     rien ne la mesure, la plateforme paierait sans que l'org soit facturée. Une org à
     qui la clé n'est pas accordée n'y gagne pas un accès : son travail attend.
@@ -980,14 +1039,13 @@ def _cle_de_plateforme_du_repli(org_id: int, sub: Optional[str], depot: str,
     if depose is not False:
         return None, (f"l'organisation a déposé sa clé `{depot}`" if depose else
                       f"coffre illisible pour la clé `{depot}` de l'organisation")
-    if tours_au_cout.au_cout(model):
-        # Les familles journalisées au coût ont leur propre quota d'accord : ce repli ne
-        # les connaît pas (aucun abonnement n'y mène aujourd'hui), il ne les sert pas.
-        return None, f"`{model}` se facture au coût, hors du repli sur la clé de plateforme"
-    if tours.mode_du_modele(model, "runner") == "off":
+    # Un modèle JOURNALISÉ AU COÛT (`tours_au_cout`, OpenRouter) ne passe pas par le budget
+    # d'unités : ni mode, ni barème, ni plancher — le quota du jour de l'accord, plus bas.
+    au_cout = tours_au_cout.au_cout(model)
+    if not au_cout and tours.mode_du_modele(model, "runner") == "off":
         return None, "les appels au modèle ne sont pas facturés sur cette instance"
     try:
-        tarife = tours.modele_tarife(model)
+        tarife = au_cout or tours.modele_tarife(model)
         paie = tours.payeur_du_travail(sub, org_id)
     except Exception:
         logger.warning("repli sur la clé de plateforme (org %s) : barème ou mode de "
@@ -1001,7 +1059,8 @@ def _cle_de_plateforme_du_repli(org_id: int, sub: Optional[str], depot: str,
     if paie != f"org:{org_id}":
         # ⚠️ Une org dont le payeur est la PERSONNE (`credit_payer_modes`) : le run
         # replié se réglerait sur le solde du DEMANDEUR, que le réglage d'un org_admin
-        # n'engage pas — le défaut même que `_cle_ok_pour_repli` ferme. Il attend.
+        # n'engage pas — le défaut même que `_cle_ok_pour_repli` ferme. Il attend. Au
+        # coût aussi : la ligne du journal nomme le demandeur, et c'est elle qui se facture.
         return None, ("l'organisation règle les crédits de chaque personne : le "
                       "réglage d'un org_admin n'engage pas le solde du demandeur")
     try:
@@ -1015,6 +1074,19 @@ def _cle_de_plateforme_du_repli(org_id: int, sub: Optional[str], depot: str,
         return None, f"la clé partagée `{depot}` qui sert l'organisation n'est pas refacturée"
     if limite_du_jour.refus(sub, org_id) is not None:
         return None, "limite de dépense du jour atteinte"
+    if au_cout:
+        # La branche au coût de `_avec_cle` : seule la clé de PLATEFORME porte un quota.
+        if palier == tours_au_cout.RANG_A_QUOTA:
+            try:
+                atteint = _cle_exigee.quota_partage_atteint(org_id, depot, sub)
+            except Exception:
+                logger.warning("repli sur la clé de plateforme (org %s) : quota de la clé "
+                               "partagée `%s` illisible — le travail attend", org_id, depot,
+                               exc_info=True)
+                return None, f"quota de la clé partagée `{depot}` illisible"
+            if atteint is not None:
+                return None, _cle_exigee.raison_quota_atteint(depot, atteint)
+        return partagee, palier
     manque = tours.sous_le_plancher(sub, org_id, model)
     if manque is not None:
         return None, ("solde de crédits illisible" if manque["code"] == budget.INDISPONIBLE
@@ -1842,6 +1914,15 @@ def charge_et_modele(ctx: ResolvedCtx, inp: JobsInput) -> Optional[dict]:
         charge["tools"] = tool_alias.canonical_names(charge["tools"], ctx.sub)
     if inp.kind == "continue":
         charge.update(db.modele_du_run(inp.run_id, ctx.org_id))
+        if (charge.get("model_family") == runner_models.FAMILLE_DE_REPLI_AU_CHOIX
+                and (suite := db.suite_de_repli(inp.run_id, ctx.org_id))):
+            # Un run REPLIÉ vers un modèle choisi par l'org garde son plafond de jetons :
+            # la demande peut le baisser, jamais l'élargir. Sa clé se juge à la remise.
+            demande = charge.get("max_tokens")
+            charge["max_tokens"] = (
+                min(demande, suite["max_tokens"])
+                if isinstance(demande, int) and not isinstance(demande, bool)
+                else suite["max_tokens"])
     else:
         model = (inp.payload or {}).get("model")
         if model is not None and not isinstance(model, str):

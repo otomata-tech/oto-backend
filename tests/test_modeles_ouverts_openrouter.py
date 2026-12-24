@@ -439,6 +439,7 @@ def test_les_hotes_ne_se_declarent_pas_a_l_enfilage(monkeypatch, chine, kind):
     monkeypatch.setattr(runner_jobs._abonnement, "exiger_a_la_pose", lambda *a, **k: None)
     monkeypatch.setattr(runner_jobs.db, "modele_du_run", lambda run, org: {
         "model": M3, "model_family": "openrouter"})
+    monkeypatch.setattr(runner_jobs.db, "suite_de_repli", lambda run, org: None)
     charge = runner_jobs.charge_et_modele(
         ResolvedCtx(sub="u-1", org_id=42),
         runner_jobs.JobsInput(op="enqueue", kind=kind, run_id="run-9",

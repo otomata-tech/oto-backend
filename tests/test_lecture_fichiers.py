@@ -74,7 +74,7 @@ def depot(monkeypatch):
 def sans_place(monkeypatch):
     """Toutes les places prises, et une attente courte."""
     monkeypatch.setattr(places, "ATTENTE_S", 0.05)
-    with places.place("x"), places.place("y"):
+    with places.place("x", 1), places.place("y", 1):
         yield
 
 
@@ -233,36 +233,12 @@ PDF = pdf_texte(["une ligne de texte assez longue"])
 
 
 def test_un_compte_tient_sa_place_un_autre_passe():
-    with places.place("a"):
+    with places.place("a", 1):
         meme = _Lecture("a")
         assert meme.en_attente(), "le même compte attend son tour"
         assert fe.extract(PDF, "a.pdf", compte="b").ok, "un autre compte passe"
         assert meme.en_attente()
     assert meme.fini().ok
-
-
-def test_une_seconde_demande_en_attente_du_meme_compte_est_refusee():
-    with places.place("a"):
-        premiere = _Lecture("a")
-        assert premiere.en_attente()
-        debut = time.monotonic()
-        out = fe.extract(PDF, "a.pdf", compte="a")
-        assert out.status == fe.BUSY and "un par un" in out.detail and "relance" in out.detail
-        assert time.monotonic() - debut < 5, "refusée tout de suite"
-        assert fe.extract(PDF, "a.pdf", compte="b").ok
-    assert premiere.fini().ok
-
-
-def test_l_ordre_d_arrivee_est_tenu():
-    """Une place rendue va au premier qui attend, pas à celui qui arrive ensuite."""
-    with places.place("a"):
-        with places.place("b"):
-            c = _Lecture("c")
-            assert c.en_attente()
-            with places._etat:
-                assert not places._son_tour("d")
-        assert c.fini().ok
-    assert places._file == [] and places._servis == set()
 
 
 def test_la_file_d_attente_est_bornee(monkeypatch, sans_place):

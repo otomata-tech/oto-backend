@@ -172,7 +172,8 @@ def render_for_agent(data: bytes, filename: str, mime: str, *, sub: str, prefix:
     `deja_lu` : l'extraction d'un PDF que l'appelant vient de faire — il n'est pas relu.
     `prefix` = préfixe de clé S3 (`gmail-attachments`, `drive-files`,
     `slack-files`…) ; `sub` = propriétaire du dépôt, et compte pour qui le document
-    se lit (`lecture_fichiers/places.py`). **Appel BLOQUANT** (I/O S3) : invoquer depuis un handler sync (threadpool) ou via `asyncio.to_thread`.
+    se lit (`lecture_fichiers/places.py`). **Appel BLOQUANT** (I/O S3) :
+    depuis un handler sync (threadpool), ou par `lecture_fichiers.pool.dans_un_fil`.
     Lève `MediaUnavailable` si le stockage est absent (S3 non configuré) ou s'il n'y a
     pas de place pour lire le document (message : relancer), et
     `SpreadsheetError` (statut nommé) sur un tableur trop gros, forgé ou illisible.

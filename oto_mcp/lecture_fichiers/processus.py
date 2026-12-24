@@ -69,7 +69,7 @@ def lire(operation: str, data: bytes, *, compte: str, **arguments: Any) -> Any:
         raise LectureIllisible(f"il pèse {len(data) // 1048576} Mo et la lecture s'arrête "
                                f"à {ENTREE_MAX // 1048576} Mo")
     demande = json.dumps({"operation": operation, "arguments": arguments}).encode()
-    with places.place(compte):
+    with places.place(compte, len(data)):
         code, sortie = _jouer(demande, data)
     if code:
         raise _mort(code)

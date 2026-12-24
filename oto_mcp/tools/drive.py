@@ -364,6 +364,7 @@ def register(mcp: FastMCP) -> None:
                        f".xlsx spreadsheet (received op='{op}').")
         if (source is not None or convert) and op != "upload":
             raise _bad(f"`source`/`convert` only apply to op='upload' (received op='{op}').")
+        from ..lecture_fichiers.pool import dans_un_fil
         client = await _client_for_user_async(account)
 
         if op == "list":
@@ -387,7 +388,7 @@ def register(mcp: FastMCP) -> None:
             data, filename, mime = f["data"], f["filename"], f["mimeType"]
             sub = access.current_user_sub_or_raise()
             try:
-                return await asyncio.to_thread(
+                return await dans_un_fil(
                     file_content.render_for_agent, data, filename, mime,
                     sub=sub, prefix="drive-files", sheet=sheet, max_rows=max_rows)
             except (file_content.MediaUnavailable, file_content.SpreadsheetError) as e:
@@ -420,7 +421,7 @@ def register(mcp: FastMCP) -> None:
                 return await asyncio.to_thread(_office_file_url, f["data"], f["filename"],
                                                sub, mime)
             try:
-                return await asyncio.to_thread(
+                return await dans_un_fil(
                     file_content.render_for_agent, f["data"], f["filename"], mime,
                     sub=sub, prefix="drive-exports")
             except file_content.MediaUnavailable as e:

@@ -42,6 +42,7 @@ from .lecture import ACTE, SIMULATION, documente
 from ..auth import google as google_oauth
 from ..fichier_borne import GMAIL_PIECE_MAX, sous_plafond
 from ..journal_erreurs import type_de
+from ..lecture_fichiers.pool import dans_un_fil
 
 logger = logging.getLogger(__name__)
 
@@ -604,7 +605,7 @@ def register(mcp: FastMCP) -> None:
             data, att_filename, mime = att["data"], att["filename"], att["mimeType"]
             sub = access.current_user_sub_or_raise()
             try:
-                return await asyncio.to_thread(
+                return await dans_un_fil(
                     file_content.render_attachment_for_agent, data, att_filename, mime,
                     sub=sub, prefix="gmail-attachments", sheet=sheet, max_rows=max_rows)
             except (file_content.MediaUnavailable, file_content.SpreadsheetError) as e:

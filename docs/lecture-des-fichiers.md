@@ -25,12 +25,20 @@ description: >-
 | texte brut décodé | 8 Mo, soit 2 M de caractères ; au-delà, « tronqué » | `file_extract._TEXTE_LU` |
 | feuilles nommées d'un classeur | 200, avec le total (`sheet_count`) | `file_extract.SHEET_NAMES_MAX` |
 | lectures à la fois | 2 pour le serveur, 1 par compte | `places.SIMULTANEES` |
-| attente d'une place | 10 s, 12 demandes au plus, 1 par compte | `places.ATTENTE_S`, `places.FILE_MAX` |
+| attente d'une place | 10 s, 12 demandes au plus | `places.ATTENTE_S`, `places.FILE_MAX` |
+| attente d'un compte | 4 demandes, 50 Mo de fichiers ensemble (la lecture en cours ne compte pas) | `places.ATTENTES_PAR_COMPTE`, `places.OCTETS_EN_ATTENTE_PAR_COMPTE` |
 
 Le **compte** est la personne pour qui on lit : `compte=` de la porte, `sub` de
 `file_content`. La boucle de fond (`file_extract_worker.py`) lit au nom de qui a déposé le
-fichier. Une troisième demande simultanée d'un même compte est refusée tout de suite
-(`busy`), et la place suivante reste libre pour un autre.
+fichier. Au-delà de l'une de ses deux limites, une demande est refusée tout de suite
+(`busy`). Les comptes sont servis à tour de rôle : celui qui vient d'être servi repasse
+derrière ceux qui attendent. Un fichier de plus de 50 Mo se lit s'il n'a pas à attendre.
+
+**Les fils.** L'attente occupe le fil de l'appelant. Du code asynchrone passe par
+`lecture_fichiers/pool.dans_un_fil` (20 fils réservés, contexte de l'appel recopié), jamais
+par `asyncio.to_thread`, dont le pool sert beaucoup d'autres outils. Un outil synchrone, une
+route ou la boucle de fond s'exécutent dans le pool d'anyio (40 fils) : attentes et lectures
+en prennent 14 au plus.
 
 L'environnement du processus est vide, le fichier lui arrive par un descripteur en mémoire
 (rien n'est écrit sur disque), et sa réponse est du JSON.

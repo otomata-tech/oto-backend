@@ -24,6 +24,8 @@ l'appel (`apps_appel.py`), la règle « droits = auteur ∩ lecteur » juge ce n
 `"text"` : un texte libre borné (`MAX_TEXTE_LIBRE`), ou un TYPE (`"number"`,
 `"boolean"`, `"date"`) : toute valeur de ce type, posée par `update_row` / `upsert_row`. `remove: true` laisse l'app supprimer une ligne qu'elle a montrée ;
 rangé seulement quand il est vrai — un manifeste sans suppression garde sa forme.
+Un tableau déclaré `files: true` garde des fichiers JOINTS à ses lignes (`upload_file`,
+`list_files`, `file_url`, `delete_file` avec `table` et `row_id`).
 """
 from __future__ import annotations
 
@@ -127,6 +129,14 @@ def forme(raw: Any) -> tuple[dict, list[str]]:
                 problems.append(f"{where}.remove must be true or false.")
             elif t["remove"]:
                 tables[alias]["remove"] = True
+        # `files: true` : des fichiers JOINTS aux lignes de ce tableau (`apps_appel`,
+        # « Des fichiers sur une ligne »). Posé seulement quand il l'est : le manifeste
+        # normalisé d'une app qui n'en déclare pas ne change pas.
+        if t.get("files") is not None:
+            if not isinstance(t["files"], bool):
+                problems.append(f"{where}.files must be true or false.")
+            elif t["files"]:
+                tables[alias]["files"] = True
     agents: dict[str, dict] = {}
     raw_agents = raw.get("agents") or {}
     if not isinstance(raw_agents, dict):

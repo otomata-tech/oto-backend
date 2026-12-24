@@ -828,3 +828,198 @@ def test_upsert_sans_cle_declaree_est_refuse(monde):
     e = _refus(_consentir, m, m["auteur"], action="upsert_row", table="fiches",
                values={"name": "Delta", "status": "won"})
     assert (e.status, e.code) == (400, "no_unique_key")
+
+
+# ── Les fichiers joints à une ligne : la même frontière que la ligne ─────────────
+
+PDF = b"%PDF-1.7\n" + b"x" * 200
+ANNONCE = {"name": "mandat.pdf", "size": len(PDF), "media_type": "application/pdf"}
+
+
+@pytest.fixture
+def dossiers(monde, monkeypatch):
+    """Le même monde, où l'app garde des fichiers sur `fiches` et n'y écrit rien d'autre :
+    l'accès par l'app se rouvre (il vaut `write` par `files` seul). Stockage remplacé."""
+    from oto_mcp import db, media_store
+    m = monde
+    objets = {}
+
+    def upload_object(prefix, owner, data, ct, name, *, max_bytes=None, propre_au_depot=False):
+        cle = f"{prefix}/{owner}/{uuid.uuid4().hex}/{name}"
+        objets[cle] = data
+        return cle
+    monkeypatch.setattr(media_store, "upload_object", upload_object)
+    monkeypatch.setattr(media_store, "delete_by_key", lambda cle: objets.pop(cle, None))
+    monkeypatch.setattr(media_store, "presign_get",
+                        lambda cle, expiry, download_as: f"https://objets.test/{cle}")
+    manifeste = db.apps.get_for_call(m["app"])["manifest"]
+    manifeste["tables"]["fiches"].update(set={}, add=[], files=True)
+    manifeste["tables"]["fiches"].pop("remove")
+    manifeste["roles"]["sans"] = {"tables": {"fiches": {"files": False}},
+                                  "rows": {"fiches": {"partner_id": "$share"}}}
+    _manifeste(m, manifeste)
+    for p in ("p1", "p2", "p3"):
+        for op in ("revoke_through_app", "grant_through_app"):
+            _apps(m, m["auteur"], op=op, principal_type="user", principal_id=m[p])
+    m["objets"], m["a"], m["b"] = objets, m["lignes"]["Alpha"]["_id"], m["lignes"]["Beta"]["_id"]
+    return m
+
+
+def _manifeste(m, manifeste):
+    import json
+
+    from oto_mcp import db
+    with db._connect() as conn:
+        conn.execute("UPDATE apps SET manifest = %s::jsonb WHERE id = %s",
+                     (json.dumps(manifeste), m["app"]))
+
+
+def _joindre(m, sub, row, table="fiches", **kw):
+    from oto_mcp.capabilities import apps_appel as C
+    with _comme(sub):
+        jeton = C._consent(_ctx(m, sub), C.AppCallInput(
+            app_id=m["app"], action="upload_file", table=table, row_id=row, file=ANNONCE,
+            **kw))["consent"]
+        return C.deposer(_ctx(m, sub), m["app"], jeton, ANNONCE["name"], "application/pdf",
+                         PDF, table=table, row_id=row, **kw)["file"]
+
+
+def _fichiers(m, sub, row, **kw):
+    return [f["id"] for f in _appel(m, sub, action="list_files", table="fiches", row_id=row,
+                                    **kw)["files"]]
+
+
+def _ferme(m, sub, row, fid, code="row_not_found", **kw):
+    """Aucune des quatre portes ne s'ouvre à `sub` sur cette ligne — même avec le numéro
+    d'un fichier qui y est ; rien n'est parti."""
+    vus = [_refus(_appel, m, sub, action="list_files", table="fiches", row_id=row, **kw),
+           _refus(_appel, m, sub, action="file_url", table="fiches", row_id=row, file_id=fid, **kw),
+           _refus(_consentir, m, sub, action="upload_file", table="fiches", row_id=row,
+                  file=ANNONCE, **kw),
+           _refus(_consentir, m, sub, action="delete_file", table="fiches", row_id=row,
+                  file_id=fid, **kw)]
+    assert {e.code for e in vus} == {code}
+    assert len(m["objets"]) >= 1
+
+
+def test_fichiers_chacun_sur_sa_ligne_par_l_app_seule(dossiers):
+    """Sans partage du tableau, l'accès par l'app et `files: true` seul suffisent à
+    joindre, lire et retirer sur SA ligne ; celle du voisin répond comme une absente."""
+    m = dossiers
+    a = _joindre(m, m["p1"], m["a"])
+    b = _joindre(m, m["p2"], m["b"])
+    assert (a["table"], a["row_id"], a["mine"]) == ("fiches", m["a"], True)
+    assert _fichiers(m, m["p1"], m["a"]) == [a["id"]]
+    _ferme(m, m["p1"], m["b"], b["id"])
+    # Le refus d'une ligne qui n'existe pas : le même.
+    _ferme(m, m["p1"], "absente", b["id"])
+    # Le numéro du voisin, sur sa propre ligne : inconnu.
+    for action, appel in (("file_url", _appel), ("delete_file", _consentir)):
+        e = _refus(appel, m, m["p1"], action=action, table="fiches", row_id=m["a"], file_id=b["id"])
+        assert (e.status, e.code) == (404, "unknown_file")
+    # Ni par les fichiers d'APP : ceux-là ne sont pas les siens.
+    e = _refus(_appel, m, m["p1"], action="file_url", file_id=a["id"])
+    assert (e.status, e.code) == (404, "unknown_file")
+    out = _geste(m, m["p1"], action="delete_file", table="fiches", row_id=m["a"], file_id=a["id"])
+    assert out["through_app"] is True and _fichiers(m, m["p1"], m["a"]) == []
+    # L'auteur, non borné, voit celui du voisin sans savoir qui l'a déposé.
+    vu = _appel(m, m["auteur"], action="list_files", table="fiches", row_id=m["b"])["files"]
+    assert [f["id"] for f in vu] == [b["id"]] and vu[0]["mine"] is False
+    assert not {"uploaded_by", "sub", "s3_key"} & set(vu[0])
+
+
+def test_fichiers_un_perimetre_non_resolu_n_ouvre_rien(dossiers):
+    """`$share` sans valeur, `$email` sans adresse vérifiée : aucune ligne, donc aucun
+    fichier — et l'adresse vérifiée rouvre la sienne seulement."""
+    m = dossiers
+    f = _joindre(m, m["p1"], m["a"])
+    _ferme(m, m["p3"], m["a"], f["id"])
+    _apps(m, m["auteur"], op="set_role", principal_type="user", principal_id=m["p1"], role="contact")
+    _apps(m, m["auteur"], op="set_scope", principal_type="user", principal_id=m["p1"])
+    _ferme(m, m["p1"], m["a"], f["id"])
+    with _verifie(m["p1"]):
+        assert _fichiers(m, m["p1"], m["a"]) == [f["id"]]
+        _ferme(m, m["p1"], m["b"], f["id"])
+
+
+def test_fichiers_une_ligne_sortie_du_perimetre_les_ferme_avec_le_jeton_en_main(dossiers):
+    """Le dépôt et le retrait rejugent la ligne : un jeton émis avant qu'elle change de
+    mains ne sert plus."""
+    from oto_mcp.capabilities import apps_appel as C
+    from oto_mcp.datastore.core import make_store
+    m = dossiers
+    f = _joindre(m, m["p1"], m["a"])
+    corps = dict(action="delete_file", table="fiches", row_id=m["a"], file_id=f["id"])
+    retrait = _consentir(m, m["p1"], **corps)["consent"]
+    depot = _consentir(m, m["p1"], action="upload_file", table="fiches", row_id=m["a"],
+                       file=ANNONCE)["consent"]
+    make_store(m["auteur"]).update_row(str(m["ns_id"]), m["a"], {"partner_id": "P-2"})
+    with _comme(m["p1"]):
+        assert _refus(_appel, m, m["p1"], consent=retrait, **corps).code == "row_not_found"
+        assert _refus(C.deposer, _ctx(m, m["p1"]), m["app"], depot, "mandat.pdf",
+                      "application/pdf", PDF, table="fiches", row_id=m["a"]).code == "row_not_found"
+    assert len(m["objets"]) == 1
+    assert _fichiers(m, m["p2"], m["a"]) == [f["id"]]
+
+
+def test_fichiers_un_role_les_ferme_et_l_editeur_l_essaie(dossiers):
+    """`roles.<r>.tables.<t>.files: false` : aucune porte, sur sa propre ligne même — et
+    l'accès par l'app retombe à la lecture."""
+    m = dossiers
+    f = _joindre(m, m["p1"], m["a"])
+    _apps(m, m["auteur"], op="set_role", principal_type="user", principal_id=m["p1"], role="sans")
+    assert _noms(m, m["p1"]) == ["Alpha"]
+    _ferme(m, m["p1"], m["a"], f["id"], code="files_not_allowed")
+    _ferme(m, m["auteur"], m["a"], f["id"], code="files_not_allowed", as_role="sans")
+    # Sous un rôle essayé à périmètre `$share` : l'éditeur n'a pas de valeur, aucune ligne.
+    _ferme(m, m["auteur"], m["a"], f["id"], as_role="partner")
+    # Le manifeste servi au lecteur dit la même chose à la page.
+    vu = _apps(m, m["p1"], op="get")["app"]["manifest"]["tables"]["fiches"]
+    assert not vu.get("files")
+    assert _apps(m, m["p2"], op="get")["app"]["manifest"]["tables"]["fiches"]["files"] is True
+
+
+def test_fichiers_un_partage_voir_les_lit_sans_en_joindre(dossiers):
+    from oto_mcp import db
+    m = dossiers
+    f = _joindre(m, m["p1"], m["a"])
+    db.grant_resource("app", str(m["app"]), "user", m["p1"], role="viewer", granted_by=m["auteur"])
+    assert _fichiers(m, m["p1"], m["a"]) == [f["id"]]
+    assert _appel(m, m["p1"], action="file_url", table="fiches", row_id=m["a"],
+                  file_id=f["id"])["url"].startswith("https://objets.test/")
+    e = _refus(_consentir, m, m["p1"], action="delete_file", table="fiches", row_id=m["a"],
+               file_id=f["id"])
+    assert e.code == "app_view_only"
+
+
+def test_fichiers_par_le_pret_restent_dans_le_perimetre(dossiers):
+    """Le prêt (`op=act_as`) change qui lit, jamais quelles lignes : ni leurs fichiers."""
+    from oto_mcp import db
+    m = dossiers
+    manifeste = db.apps.get_for_call(m["app"])["manifest"]
+    manifeste["tables"]["fiches"]["fields"] = ["name", "partner_id", "status"]
+    _manifeste(m, manifeste)
+    f = _joindre(m, m["p2"], m["b"])
+    for p in ("p1", "p2", "p3"):
+        _apps(m, m["auteur"], op="revoke_through_app", principal_type="user", principal_id=m[p])
+    _ferme(m, m["p2"], m["b"], f["id"], code="app_author_not_lending")
+    db.apps.poser_apps_act_as(m["org"], True)
+    rev = _apps(m, m["auteur"], op="get")["app"]["rev"]
+    _apps(m, m["auteur"], op="act_as", enabled=True, expected_rev=rev)
+    assert _fichiers(m, m["p2"], m["b"]) == [f["id"]]
+    a = _joindre(m, m["p1"], m["a"])
+    assert db.apps.row_file_of(m["ns_id"], m["a"], a["id"])["uploaded_by"] == m["p1"]
+    _ferme(m, m["p1"], m["b"], f["id"])
+
+
+def test_fichiers_sans_partage_vivant_ni_auteur_qui_partage_rien(dossiers):
+    """L'accès part avec le partage de l'app ; et une app dont l'auteur n'atteint plus le
+    tableau n'ouvre plus ses fichiers."""
+    from oto_mcp import db
+    m = dossiers
+    f = _joindre(m, m["p1"], m["a"])
+    db.revoke_resource_grant("app", str(m["app"]), "user", m["p1"])
+    _ferme(m, m["p1"], m["a"], f["id"], code="unknown_app")
+    with db._connect() as conn:
+        conn.execute("UPDATE apps SET updated_by = %s WHERE id = %s", (m["p3"], m["app"]))
+    _ferme(m, m["p2"], m["b"], f["id"], code="app_author_lost_access")

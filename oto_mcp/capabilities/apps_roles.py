@@ -7,9 +7,10 @@ colonnes ajoutables, agents, fichiers). Il peut en plus déclarer des **rôles**
 manifeste pour qui le tient, jamais plus :
 
 - `tables` : absent = tous les tableaux du manifeste ; présent = ceux-là SEULS, chacun
-  `true` (tel que déclaré) ou `{fields?, set?, add?, remove?}`, dont chaque clé ABSENTE
-  hérite du manifeste et chaque clé PRÉSENTE en est un sous-ensemble (`set: {}`,
-  `add: []`, `remove: false` : aucune écriture) ;
+  `true` (tel que déclaré) ou `{fields?, set?, add?, remove?, files?}`, dont chaque clé
+  ABSENTE hérite du manifeste et chaque clé PRÉSENTE en est un sous-ensemble (`set: {}`,
+  `add: []`, `remove: false` : aucune écriture ; `files: false` : aucun fichier joint aux
+  lignes, ni lu ni déposé) ;
 - `agents` : absent = ceux du manifeste ; présent = une liste de noms, ou
   `{nom: true | {run?, input?}}` (`run: false` : lire ses runs sans le lancer) ;
 - `files` : absent = comme le manifeste ; `false` = ni dépôt ni liste de fichiers ;
@@ -79,7 +80,7 @@ def _table_du_role(where: str, spec: Any, t: dict, problems: list[str]) -> Optio
     if spec is True:
         return {}
     if not isinstance(spec, dict):
-        problems.append(f"{where} must be true or an object with fields / set / add / remove.")
+        problems.append(f"{where} must be true or an object with fields / set / add / remove / files.")
         return None
     out: dict = {}
     if "fields" in spec:
@@ -141,7 +142,14 @@ def _table_du_role(where: str, spec: Any, t: dict, problems: list[str]) -> Optio
             problems.append(f"{where}.remove: the app can't remove rows from this table.")
         else:
             out["remove"] = spec["remove"]
-    inconnues = sorted(set(spec) - {"fields", "set", "add", "remove"})
+    if "files" in spec:
+        if not isinstance(spec["files"], bool):
+            problems.append(f"{where}.files must be true or false.")
+        elif spec["files"] and not t.get("files"):
+            problems.append(f"{where}.files: the app keeps no files on this table.")
+        else:
+            out["files"] = spec["files"]
+    inconnues = sorted(set(spec) - {"fields", "set", "add", "remove", "files"})
     if inconnues:
         problems.append(f"{where}: unknown keys: {', '.join(inconnues)}.")
     return out

@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 import requests
@@ -101,7 +102,7 @@ def test_toute_autre_valeur_est_refusee_avant_la_cle(banc, nom, fixes, argument,
 def test_l_identifiant_d_un_export_est_admis_sous_toute_forme(banc, valeur):
     """L'export est payé et Apollo ne dit pas la forme de son identifiant."""
     _appeler("apollo_conversation", op="export_status", export_id=f" {valeur}\n")
-    assert banc.envois == [("GET", f"{API}/conversations/export/{valeur}")]
+    assert banc.envois == [("GET", f"{API}/conversations/export/{quote(valeur, safe='')}")]
 
 
 @pytest.mark.parametrize("valeur", [f"{UUID}?a=1", f"{UUID}/x", f"{UUID}#", f"{UUID}%2f..", f"{UUID} x", f"../{UUID}",

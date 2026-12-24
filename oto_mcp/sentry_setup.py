@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 from collections import deque
 from contextvars import ContextVar
@@ -192,7 +193,41 @@ def _before_breadcrumb(crumb, hint):
     (`lectures_sensibles/garde.en_cours`) : l'URL d'une requête à l'amont peut porter une
     recherche par nom, et une miette reste sur la portée après l'appel."""
     from .lectures_sensibles import garde
-    return None if garde.outil_en_cours() is not None else crumb
+    return None if garde.outil_en_cours() is not None else _sans_adresse(crumb)
+
+
+# Une adresse va jusqu'au premier blanc : apostrophe, guillemet, chevron et parenthèse peuvent
+# en faire partie. Le schéma ne démarre qu'en tête d'une suite de ses caractères (coût linéaire).
+_ADRESSE = re.compile(r"(?<![a-z0-9+.-])[a-z0-9+.-]+://\S+", re.IGNORECASE)
+#: Les parties d'une adresse que le SDK range à part.
+_PARTIES_D_ADRESSE = frozenset({"http.query", "http.fragment", "url.query", "url.fragment",
+                                "url.path"})
+
+
+def _hote_seul(texte: str) -> str:
+    """`texte`, chaque adresse réduite à son schéma et son hôte."""
+    from urllib.parse import urlsplit
+
+    def reduire(m):
+        try:
+            parts = urlsplit(m[0])
+            return f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}"
+        except ValueError:
+            return "[redacted]"
+    return _ADRESSE.sub(reduire, texte)
+
+
+def _sans_adresse(trace: dict) -> dict:
+    """Une miette, ou un appel sortant d'une transaction, ne garde d'une adresse que son
+    hôte. Rend une copie : le SDK partage `data` entre les deux."""
+    trace = dict(trace)
+    for champ in ("message", "description"):
+        if isinstance(trace.get(champ), str):
+            trace[champ] = _hote_seul(trace[champ])
+    if isinstance(trace.get("data"), dict):
+        trace["data"] = {k: _hote_seul(v) if isinstance(v, str) else v
+                         for k, v in trace["data"].items() if k not in _PARTIES_D_ADRESSE}
+    return trace
 
 
 #: Ce qui remplace tout texte d'un événement né pendant une lecture sensible.
@@ -249,14 +284,19 @@ def _redact_urls_in_messages(event) -> None:
 
 
 def _retirer_le_contenu(event) -> None:
-    """Le contenu de la requête ne fait jamais partie d'un rapport."""
-    req = event.get("request") if isinstance(event, dict) else None
-    if isinstance(req, dict):
-        req.pop("data", None)
+    """Ni le contenu de la requête, ni les arguments d'une ligne de log ne font partie d'un
+    rapport : son modèle et son texte, dont les adresses sont masquées, y restent."""
+    if not isinstance(event, dict):
+        return
+    for partie, champ in (("request", "data"), ("logentry", "params")):
+        if isinstance(event.get(partie), dict):
+            event[partie].pop(champ, None)
 
 
 def _before_send_transaction(event, hint):
     _retirer_le_contenu(event)
+    if event.get("spans"):
+        event["spans"] = [_sans_adresse(s) for s in event["spans"]]
     _redact_sensitive_query(event)
     _redact_secret_path(event)
     _redact_hook_request(event)

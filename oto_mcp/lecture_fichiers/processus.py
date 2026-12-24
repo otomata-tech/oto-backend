@@ -62,13 +62,14 @@ def _trop_lent() -> LectureIllisible:
     return LectureIllisible(f"sa lecture dépasse {DUREE_MAX_S} s")
 
 
-def lire(operation: str, data: bytes, **arguments: Any) -> Any:
-    """La réponse du fils pour `operation` (`fils.OPERATIONS`) sur ce fichier."""
+def lire(operation: str, data: bytes, *, compte: str, **arguments: Any) -> Any:
+    """La réponse du fils pour `operation` (`fils.OPERATIONS`) sur ce fichier, lu pour
+    `compte` (`places.py`)."""
     if len(data) > ENTREE_MAX:
         raise LectureIllisible(f"il pèse {len(data) // 1048576} Mo et la lecture s'arrête "
                                f"à {ENTREE_MAX // 1048576} Mo")
     demande = json.dumps({"operation": operation, "arguments": arguments}).encode()
-    with places.place():
+    with places.place(compte):
         code, sortie = _jouer(demande, data)
     if code:
         raise _mort(code)

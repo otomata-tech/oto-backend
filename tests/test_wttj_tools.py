@@ -237,7 +237,7 @@ def cdn(monkeypatch):
                         or vus["reponse"])
     vus["extraction"] = file_extract.Extraction(file_extract.OK, text="Infirmière, 8 ans",
                                                 pages=2)
-    monkeypatch.setattr(file_extract, "extract", lambda data, filename, mime: vus[
+    monkeypatch.setattr(file_extract, "extract", lambda data, filename, mime, **_: vus[
         "extract"].append((data, filename, mime)) or vus["extraction"])
     return vus
 
@@ -268,7 +268,7 @@ def test_un_cv_scanne_dit_qu_il_n_a_pas_de_texte(client, appelant, cdn):
 @pytest.mark.parametrize("candidat,motif", [
     ({"reference": "C1", "resume_url": None}, "no resume"),
     ({"reference": "C1", "resume_url": "http://cdn.example.test/cv.pdf"}, "unusable")])
-def test_candidate_resume_refuse_sans_cv_utilisable(client, cdn, candidat, motif):
+def test_candidate_resume_refuse_sans_cv_utilisable(client, appelant, cdn, candidat, motif):
     client.get_candidate.return_value = candidat
     with pytest.raises(McpError, match=motif):
         _tool("wttj_candidate")(op="resume", candidate_reference="C1")

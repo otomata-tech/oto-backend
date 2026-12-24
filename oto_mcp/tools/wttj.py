@@ -343,7 +343,8 @@ def register(mcp: FastMCP) -> None:
             url = found.get("resume_url") if isinstance(found, dict) else None
             if not url:
                 raise _bad(f"candidate {ref} has no resume on file.")
-            lu = _run(lambda: wttj_resume.resume_text(url))
+            sub = access.current_user_sub_or_raise()
+            lu = _run(lambda: wttj_resume.resume_text(url, sub))
             link, = _with_resume_links([found])
             return {"candidate_reference": ref, "resume": lu,
                     "resume_link": link.get("resume_link")}

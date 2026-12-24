@@ -30,7 +30,7 @@ from typing import Literal, Optional
 
 from fastmcp import FastMCP
 
-from .. import file_extract
+from .. import access, file_extract
 from ..fichier_borne import PAYFIT_DOCUMENT_MAX, sous_plafond
 from . import payfit_brut as B
 from . import payfit_bulletin
@@ -56,6 +56,7 @@ def _overtime(c, collaborator_id: str, date: Optional[str]) -> dict:
     if date is not None and not re.fullmatch(r"\d{4}(0[1-9]|1[0-2])", date):
         raise _bad(f"PayFit: `date` is written `YYYYMM` (January = 01), got \"{date}\".")
     brute = documents_unlocked()
+    sub = access.current_user_sub_or_raise()
     env = run(lambda: c.list_payslips(collaborator_id))
     slips = [p for p in ((env or {}).get("payslips") or []) if isinstance(p, dict)]
     if date is not None:
@@ -72,7 +73,8 @@ def _overtime(c, collaborator_id: str, date: Optional[str]) -> dict:
             sinon="Open it in PayFit, and read the other months one by one (`date`)."))
         ex = file_extract.extract((blob or {}).get("data") or b"",
                                   (blob or {}).get("filename") or "bulletin.pdf",
-                                  (blob or {}).get("mimetype") or "application/pdf")
+                                  (blob or {}).get("mimetype") or "application/pdf",
+                                  compte=sub)
         row = {"year": p.get("year"), "month": p.get("month"),
                "contractId": p.get("contractId"), "payslipId": p.get("payslipId")}
         if ex.ok:

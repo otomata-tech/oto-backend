@@ -2111,8 +2111,9 @@ def get_project_file(file_id: int) -> Optional[dict]:
 MAX_EXTRACT_ATTEMPTS = 3
 
 
-def files_pending_extraction(limit: int = 20) -> list[dict]:
-    """Les fichiers à extraire, les plus récents d'abord.
+def files_pending_extraction(limit: int = 20, sauf: Iterable[int] = ()) -> list[dict]:
+    """Les fichiers à extraire, les plus récents d'abord, `sauf` ceux-là (que l'appelant
+    n'a pas pu lire cette fois). `created_by` : la personne qui a déposé le fichier.
 
     **L'absence de ligne EST la file** : un fichier sans texte extrait est un fichier
     à traiter. Pas de drapeau à poser à l'upload, donc pas d'état à réconcilier — et
@@ -2124,13 +2125,14 @@ def files_pending_extraction(limit: int = 20) -> list[dict]:
     """
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT f.id, f.project_id, f.s3_key, f.filename, f.mime, f.size_bytes "
-            "FROM project_files f "
+            "SELECT f.id, f.project_id, f.s3_key, f.filename, f.mime, f.size_bytes, "
+            "f.created_by FROM project_files f "
             "LEFT JOIN project_file_texts t ON t.file_id = f.id "
-            "WHERE t.file_id IS NULL "
-            "   OR (t.status = 'failed' AND t.attempts < %s) "
+            "WHERE (t.file_id IS NULL "
+            "   OR (t.status = 'failed' AND t.attempts < %s)) "
+            "AND f.id <> ALL(%s::bigint[]) "
             "ORDER BY f.created_at DESC LIMIT %s",
-            (MAX_EXTRACT_ATTEMPTS, limit),
+            (MAX_EXTRACT_ATTEMPTS, list(sauf), limit),
         ).fetchall()
         return [dict(r) for r in rows]
 

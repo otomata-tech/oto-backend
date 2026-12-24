@@ -74,7 +74,7 @@ def depot(monkeypatch):
 def sans_place(monkeypatch):
     """Toutes les places prises, et une attente courte."""
     monkeypatch.setattr(places, "ATTENTE_S", 0.05)
-    with places.place(), places.place():
+    with places.place("x"), places.place("y"):
         yield
 
 
@@ -88,18 +88,18 @@ def sans_place(monkeypatch):
     ("xlsx", _xlsx()),
 ], ids=["texte", "scan", "corrompu", "word", "excel"])
 def test_le_verdict_est_celui_du_lecteur(ext, data):
-    assert fe._document(data, ext) == lecteurs.LECTEURS[ext](data)
+    assert fe._document(data, ext, "s") == lecteurs.LECTEURS[ext](data)
 
 
 def test_le_rendu_d_un_tableur_est_celui_du_lecteur():
     data = _xlsx()
-    assert fe.render_xlsx_csv(data) == lecteurs.rendre_en_csv(
+    assert fe.render_xlsx_csv(data, compte="s") == lecteurs.rendre_en_csv(
         data, sheet=None, max_rows=fe.DEFAULT_SHEET_ROWS, max_chars=fe.MAX_TEXT_CHARS)
 
 
 def test_les_images_de_page_sont_celles_du_lecteur():
     data = pdf_scanne([("/DCTDecode", jpeg_minimal())])
-    assert fe.page_images(data, max_pages=5, max_bytes=1000) == \
+    assert fe.page_images(data, compte="s", max_pages=5, max_bytes=1000) == \
         images_de_page.jpeg_des_pages(data, max_pages=5, max_octets=1000) == \
         ([jpeg_minimal()], None)
 
@@ -107,8 +107,8 @@ def test_les_images_de_page_sont_celles_du_lecteur():
 def test_le_processus_n_herite_d_aucune_variable(fils, monkeypatch):
     monkeypatch.setenv("OTO_ESSAI_SECRET", "x")
     fils("import json, os; print(json.dumps({'valeur': sorted(os.environ)}))")
-    assert "OTO_ESSAI_SECRET" not in processus.lire("texte", b"x")
-    assert set(processus.lire("texte", b"x")) <= {"LC_CTYPE"}    # posée par Python
+    assert "OTO_ESSAI_SECRET" not in processus.lire("texte", b"x", compte="s")
+    assert set(processus.lire("texte", b"x", compte="s")) <= {"LC_CTYPE"}    # posée par Python
 
 
 # ── les bornes ───────────────────────────────────────────────────────────────
@@ -121,30 +121,30 @@ def _illisible(out: fe.Extraction, raison: str) -> None:
 
 def test_trop_de_memoire_est_un_verdict_definitif(monkeypatch):
     monkeypatch.setattr(processus, "MEMOIRE_MAX", 128 * 1024 * 1024)
-    _illisible(fe.extract(_docx(["mot " * 2_000_000] * 5), "long.docx"), "mémoire")
-    _illisible(fe.extract(_docx_aere(3_000_000), "aere.docx"), "mémoire")
+    _illisible(fe.extract(_docx(["mot " * 2_000_000] * 5), "long.docx", compte="s"), "mémoire")
+    _illisible(fe.extract(_docx_aere(3_000_000), "aere.docx", compte="s"), "mémoire")
     monkeypatch.undo()
-    assert fe.extract(_docx(["un document ordinaire"]), "suivant.docx").ok
+    assert fe.extract(_docx(["un document ordinaire"]), "suivant.docx", compte="s").ok
 
 
 def test_trop_long_est_un_verdict_definitif(fils, monkeypatch):
     monkeypatch.setattr(processus, "DUREE_MAX_S", 1)
     fils("import time; time.sleep(60)")
     debut = time.monotonic()
-    _illisible(fe.extract(b"%PDF", "lent.pdf"), "dépasse 1 s")
+    _illisible(fe.extract(b"%PDF", "lent.pdf", compte="s"), "dépasse 1 s")
     assert time.monotonic() - debut < 10
 
 
 def test_une_reponse_trop_grosse_est_refusee(fils, monkeypatch):
     monkeypatch.setattr(processus, "SORTIE_MAX", 1000)
     fils("print('x' * 100_000)")
-    _illisible(fe.extract(b"%PDF", "a.pdf"), "trop volumineux")
+    _illisible(fe.extract(b"%PDF", "a.pdf", compte="s"), "trop volumineux")
 
 
 def test_un_fichier_trop_lourd_n_est_pas_lance(fils, monkeypatch):
     monkeypatch.setattr(processus, "ENTREE_MAX", 1024 * 1024)
     fils("raise SystemExit(3)")
-    _illisible(fe.extract(b"x" * (2 * 1024 * 1024), "a.pdf"), "2 Mo")
+    _illisible(fe.extract(b"x" * (2 * 1024 * 1024), "a.pdf", compte="s"), "2 Mo")
 
 
 @pytest.mark.parametrize("signal,statut", [("SIGSEGV", fe.UNREADABLE),
@@ -152,10 +152,10 @@ def test_un_fichier_trop_lourd_n_est_pas_lance(fils, monkeypatch):
 def test_un_processus_arrete_rend_un_statut(fils, signal, statut):
     """Tombé sur le fichier : définitif. Arrêté du dehors : reprenable."""
     fils(f"import os, signal; os.kill(os.getpid(), signal.{signal})")
-    out = fe.extract(b"%PDF", "a.pdf")
+    out = fe.extract(b"%PDF", "a.pdf", compte="s")
     assert out.status == statut and out.detail and not out.text
     with pytest.raises(fe.SpreadsheetError) as e:
-        fe.render_xlsx_csv(b"PK")
+        fe.render_xlsx_csv(b"PK", compte="s")
     assert e.value.status == statut
 
 
@@ -189,39 +189,82 @@ def test_un_document_illisible_garde_son_lien(fils, depot):
 # ── les places ───────────────────────────────────────────────────────────────
 
 def test_sans_place_rien_n_est_lu_et_l_erreur_dit_de_relancer(sans_place, depot):
-    out = fe.extract(pdf_texte(["x"]), "a.pdf")
+    out = fe.extract(pdf_texte(["x"]), "a.pdf", compte="s")
     assert out.status == fe.BUSY and "relance" in out.detail and fe.is_retryable(out.status)
     for nom in ("a.pdf", "a.xlsx"):
         with pytest.raises(file_content.MediaUnavailable, match="relance"):
             file_content.render_for_agent(b"x", nom, "", sub="s", prefix="p")
-    assert fe.extract(b"un texte brut n'attend personne", "a.txt").ok
+    assert fe.extract(b"un texte brut n'attend personne", "a.txt", compte="s").ok
 
 
-def test_une_place_rendue_sert_a_celui_qui_attend():
-    lus = []
-    with places.place():
-        with places.place():
-            fil = threading.Thread(
-                target=lambda: lus.append(fe.extract(_docx(["qui attend son tour"]), "a.docx")))
-            fil.start()
-            time.sleep(0.2)
-            assert lus == []
-        fil.join(timeout=30)
-    assert lus[0].ok
+class _Lecture(threading.Thread):
+    """Une lecture dans son fil, comme un outil synchrone."""
+
+    def __init__(self, compte: str) -> None:
+        super().__init__()
+        self.compte, self.lu = compte, None
+        self.start()
+
+    def run(self) -> None:
+        self.lu = fe.extract(PDF, "a.pdf", compte=self.compte)
+
+    def en_attente(self) -> bool:
+        time.sleep(0.2)
+        return self.lu is None
+
+    def fini(self) -> fe.Extraction:
+        self.join(timeout=30)
+        return self.lu
+
+
+PDF = pdf_texte(["une ligne de texte assez longue"])
+
+
+def test_un_compte_tient_sa_place_un_autre_passe():
+    with places.place("a"):
+        meme = _Lecture("a")
+        assert meme.en_attente(), "le même compte attend son tour"
+        assert fe.extract(PDF, "a.pdf", compte="b").ok, "un autre compte passe"
+        assert meme.en_attente()
+    assert meme.fini().ok
+
+
+def test_une_seconde_demande_en_attente_du_meme_compte_est_refusee():
+    with places.place("a"):
+        premiere = _Lecture("a")
+        assert premiere.en_attente()
+        debut = time.monotonic()
+        out = fe.extract(PDF, "a.pdf", compte="a")
+        assert out.status == fe.BUSY and "un par un" in out.detail and "relance" in out.detail
+        assert time.monotonic() - debut < 5, "refusée tout de suite"
+        assert fe.extract(PDF, "a.pdf", compte="b").ok
+    assert premiere.fini().ok
+
+
+def test_l_ordre_d_arrivee_est_tenu():
+    """Une place rendue va au premier qui attend, pas à celui qui arrive ensuite."""
+    with places.place("a"):
+        with places.place("b"):
+            c = _Lecture("c")
+            assert c.en_attente()
+            with places._etat:
+                assert not places._son_tour("d")
+        assert c.fini().ok
+    assert places._file == [] and places._servis == set()
 
 
 def test_la_file_d_attente_est_bornee(monkeypatch, sans_place):
     monkeypatch.setattr(places, "ATTENTE_S", 30)
     monkeypatch.setattr(places, "FILE_MAX", 0)
     debut = time.monotonic()
-    assert fe.extract(b"%PDF", "a.pdf").status == fe.BUSY
+    assert fe.extract(b"%PDF", "a.pdf", compte="s").status == fe.BUSY
     assert time.monotonic() - debut < 5
 
 
 def test_un_echec_rend_sa_place(fils):
     fils("raise SystemExit(3)")
     for _ in range(places.SIMULTANEES + 1):
-        assert fe.extract(b"%PDF", "a.pdf").status == fe.FAILED
+        assert fe.extract(b"%PDF", "a.pdf", compte="s").status == fe.FAILED
 
 
 # ── la porte ─────────────────────────────────────────────────────────────────

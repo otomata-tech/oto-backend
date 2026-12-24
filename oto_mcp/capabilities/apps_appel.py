@@ -1951,7 +1951,7 @@ def deposer(ctx: ResolvedCtx, app_id: int, consent: Optional[str], name: str,
                      "`POST /api/me/apps/{app_id}/consent` with action upload_file first.")
     exiger_confirmation(app, {"action": inp.action}, confirmed)
     # Lu AVANT de brûler le consentement : faute de place, le même geste se refait tel quel.
-    lu = _texte_du_fichier(name, media_type, data)
+    lu = _texte_du_fichier(ctx.sub, name, media_type, data)
     g = geste.courant()
     if db.apps.consent_burn(int(app["id"]), ctx.sub, "upload_file", _empreinte(inp),
                             _hash_jeton(consent), g.geste_id if g else None) is None:
@@ -2001,13 +2001,14 @@ def _type_pris(data: bytes, declared_type: Optional[str]) -> str:
     return servi.content_type
 
 
-def _texte_du_fichier(name: str, media_type: str, data: bytes) -> tuple[Optional[str], str]:
+def _texte_du_fichier(sub: str, name: str, media_type: str,
+                      data: bytes) -> tuple[Optional[str], str]:
     """`(texte, statut)` du fichier, extrait UNE fois au dépôt (borné : il ne nourrit que
     l'extrait remis à un run). Faute de place pour le lire : 503, rien n'est rangé — un
     `busy` écrit sur la ligne y resterait."""
     from .. import file_extract
 
-    ex = file_extract.extract(data, name, media_type)
+    ex = file_extract.extract(data, name, media_type, compte=sub)
     if ex.status == file_extract.BUSY:
         raise _refus(503, "file_unavailable",
                      "Other files are being read: send this one again in a few seconds.")
@@ -2095,7 +2096,7 @@ def rendre(sub: str, app: dict, name: str, media_type: Optional[str], data: byte
     if pris in _TABLEURS:
         data = _tableur_neutralise(data, pris)
     return _ranger(app, sub, name.strip(), pris, data, "agent",
-                   _texte_du_fichier(name.strip(), pris, data))
+                   _texte_du_fichier(sub, name.strip(), pris, data))
 
 
 def _depuis_l_hote(ctx: ResolvedCtx) -> None:

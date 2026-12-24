@@ -76,6 +76,7 @@ def client(monkeypatch):
     monkeypatch.setattr("oto.tools.payfit.PayfitClient", lambda **kw: inst)
     monkeypatch.setattr("oto_mcp.access.resolve_api_key",
                         lambda provider, account=None: ("pf-test", False))
+    monkeypatch.setattr("oto_mcp.access.current_user_sub_or_raise", lambda: "s")
     inst.list_payslips.return_value = {"payslips": [
         {"year": 2026, "month": 1, "contractId": "c1", "payslipId": "p1"},
         {"year": 2026, "month": 2, "contractId": "c1", "payslipId": "p2"},

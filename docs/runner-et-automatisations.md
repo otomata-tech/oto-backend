@@ -1220,9 +1220,27 @@ OpenRouter AUTORISÉS (`Modele.providers`, slugs d'endpoint : `deepinfra/fp8`). 
 les emporte (`charge` → `payload.providers`) et le worker les envoie en `provider.order` +
 `provider.only`, avec `data_collection: deny` : un même id est servi par des dizaines
 d'hôtes, à des prix qui vont du simple au décuple et en quantifications différentes —
-l'épingle rend le tour prévisible et borne son prix. Un hôte peut cesser de servir un
-modèle : `python -m scripts.hotes_openrouter` (réseau, sans clé, hors CI) compare la liste
-épinglée à ce qu'OpenRouter sert, donne les prix, et sort en erreur si un hôte a disparu.
+l'épingle rend le tour prévisible et borne son prix. Un modèle de cette famille sans hôte
+épinglé fait échouer le chargement du catalogue.
+
+⚠️ **Seuls des hébergeurs qui déclarent ne pas conserver les prompts s'épinglent**, à deux
+conditions : l'endpoint figure pour ce modèle dans la liste ZDR d'OpenRouter
+(`GET https://openrouter.ai/api/v1/endpoints/zdr`), et la page
+`https://openrouter.ai/provider/<hôte>` porte `retainsPrompts: false` et
+`safetyRetention: false`. C'est une politique DÉCLARÉE : OpenRouter publie pour les hôtes
+épinglés `verifiedZdr: false`, il ne l'a pas vérifiée.
+
+⚠️ **Ordre de livraison d'un changement d'hôtes, pour chaque installation** : le catalogue du
+backend d'abord, en service, puis le runner. Pour un retour en arrière, l'inverse : le runner
+d'abord, puis le backend. Un runner qui exige la non-conservation (`zdr: true`) devant un
+ancien catalogue, dont les hôtes ne la déclarent pas, laisse un modèle sans hôte : ses tours
+échouent.
+
+Un hôte peut cesser de servir un modèle ou changer de politique :
+`python -m scripts.hotes_openrouter` (réseau, sans clé) vérifie que chaque hôte épinglé sert
+encore et remplit les deux conditions, et donne les prix. Il sort en erreur si un hôte y
+manque ou si une lecture échoue. Le workflow `hotes-openrouter.yml` le lance chaque jour ;
+rouge = un hôte à remplacer, ou une lecture à refaire. Hors CI ordinaire : il dépend du réseau.
 Plus aucun hôte épinglé disponible : le tour échoue et le run est clos en `failed` avec la
 réponse d'OpenRouter, sans passer à un hôte hors de la liste.
 
@@ -1242,10 +1260,11 @@ Chaque modèle du catalogue dit OÙ il tourne (`runner_models.hebergement`, serv
 région (`us`, `eu`, `cn`), qui l'a construit, et le routeur entre les deux quand il y en a
 un (OpenRouter). La région du modèle est la PIRE de ses hôtes : `cn` dès qu'un seul, un
 secours compris, est en Chine. Les régions des hôtes viennent de
-`GET https://openrouter.ai/api/v1/providers` (`headquarters`, `datacenters`) et des
-conditions des hôtes, lus le 12/11/2026 (`runner_models.HOTES`) ; un hôte épinglé sans
-région fait échouer un banc. Le worker rapporte l'hôte qui a servi chaque tour
-(`usage_host`), écrit au journal du tour au coût (`args.host`).
+`GET https://openrouter.ai/api/v1/providers` (`headquarters`, `datacenters`), dates de
+lecture dans `runner_models.HOTES` ; un hôte épinglé sans région fait échouer un banc. Au
+22/12/2026, aucun modèle du catalogue n'est en `cn` : le réglage ci-dessous n'écarte rien.
+Le worker rapporte l'hôte qui a servi chaque tour (`usage_host`), écrit au journal du tour
+au coût (`args.host`).
 
 Une org peut écarter les modèles qui tournent en Chine (`orgs.allow_cn_models`, TRUE par
 défaut ; `oto_org_settings domain=model_regions`, REST `/api/orgs/{id}/model-regions`,

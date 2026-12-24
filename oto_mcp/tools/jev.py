@@ -71,6 +71,9 @@ def _upstream_message(e) -> str:
     if status == 402:
         return ("OpenRouter credits exhausted (402): whoever set the shared Jev key "
                 "(tenant admin, or instance admin for a platform key) must top it up.")
+    if status == 404:
+        return ("Jev: this model is not offered without data retention (404). "
+                "Omit `model` to use the default one.")
     if status == 429:
         return "Jev: too many requests (429). Retry shortly."
     if status == 400:

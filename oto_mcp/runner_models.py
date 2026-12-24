@@ -46,8 +46,8 @@ class Modele(NamedTuple):
     #: Propriété du modèle comme l'effort : un même id est servi par des dizaines d'hôtes,
     #: à des prix qui vont du simple au décuple et en quantifications différentes (fp4).
     #: Les épingler rend le tour PRÉVISIBLE — même qualité, et un prix borné par le plus
-    #: cher de la liste (le tour est journalisé à SON coût réel, `tours_au_cout`). Vide =
-    #: le fournisseur route où il veut (toute autre famille).
+    #: cher de la liste (le tour est journalisé à SON coût réel, `tours_au_cout`).
+    #: OBLIGATOIRE pour une famille routée (`_exiger_des_hotes`) ; vide pour toute autre.
     providers: tuple[str, ...] = ()
 
 
@@ -86,14 +86,21 @@ MODELES: tuple[Modele, ...] = (
     # même nom) : la voie bon marché des agents hébergés, en Chat Completions sur
     # `https://openrouter.ai/api/v1`. Placés APRÈS les familles d'avant : le défaut se dérive
     # du premier modèle servi, et un worker OpenRouter qui démarre ne le déplace pas.
-    # Hôtes épinglés en fp8, jamais fp4 ni alias `~`, et de prix VOISINS (écart ≤ 11 %
-    # sur la liste du 12/11/2026) : un tour sur la clé partagée est journalisé au coût
-    # qu'OpenRouter a rendu (`tours_au_cout`), aucune ligne de barème ne suit cette
-    # liste ; la garder serrée garde le coût d'un run prévisible. Le DERNIER hôte d'une
-    # liste est un secours de capacité, moins cher que les autres sur l'entrée et la
-    # sortie : `order` ne l'atteint que si les précédents refusent (429, panne).
-    # ⚠️ Un hôte peut cesser de servir un modèle sans prévenir :
-    # `python -m scripts.hotes_openrouter` dit lesquels ont disparu, et les prix.
+    # ⚠️ SEULS des hébergeurs qui DÉCLARENT ne pas conserver les prompts, deux conditions à
+    # la fois : l'endpoint figure pour ce modèle dans
+    # `GET https://openrouter.ai/api/v1/endpoints/zdr`, et la page
+    # `https://openrouter.ai/provider/<hôte>` porte `retainsPrompts: false` et
+    # `safetyRetention: false`. Une politique DÉCLARÉE : OpenRouter publie pour ces hôtes
+    # `verifiedZdr: false`, il ne l'a pas vérifiée.
+    # Hôtes épinglés en fp8, jamais fp4 ni alias `~`, un ou deux par modèle. Un tour sur la
+    # clé partagée est journalisé au coût qu'OpenRouter a rendu (`tours_au_cout`), aucune
+    # ligne de barème ne suit cette liste : le premier hôte fait le coût ordinaire d'un run,
+    # le plus cher en fait la borne. Le second est un secours : `order` ne l'atteint que si
+    # le premier refuse (429, panne). Il se choisit à un prix VOISIN (écart ≤ 11 %) ; un
+    # écart plus grand est une exception, écrite à côté du modèle.
+    # ⚠️ Un hôte peut cesser de servir un modèle, ou changer de politique, sans prévenir :
+    # `python -m scripts.hotes_openrouter` (chaque jour, `hotes-openrouter.yml`) dit
+    # lesquels ne remplissent plus ces conditions, et les prix.
     # Le raisonnement partage le plafond de complétion avec la réponse : chacun déclare
     # le sien (`max_output_tokens`), comme les modèles Mistral qui raisonnent.
     #
@@ -101,22 +108,24 @@ MODELES: tuple[Modele, ...] = (
     # procédures, s'arrête sur une donnée manquante, ~×0,2 le coût de Claude. Contexte 1M.
     Modele("deepseek/deepseek-v4.1-flash-1017", "DeepSeek V4.1 Flash", "openrouter",
            effort="medium", max_output_tokens=16000,
-           providers=("stepfun/fp8", "streamlake/fp8", "deepinfra/fp8")),
+           # Relevé du 22/12/2026, $/M (entrée/sortie/cache lu) : 0,098/0,294/0,00294 et
+           # 0,30/1,20/0,006. EXCEPTION à l'écart de prix : le secours coûte trois à quatre
+           # fois plus en entrée et en sortie. Il n'est atteint que si le premier refuse, et
+           # reste au tarif d'entrée et de sortie de MiniMax M3.
+           providers=("deepinfra/fp8", "parasail/fp8")),
     Modele("deepseek/deepseek-v4-pro", "DeepSeek V4 Pro", "openrouter",
            effort="medium", max_output_tokens=16000,
-           # Relevé du 22/12/2026, $/M (entrée/sortie/cache lu) : 0,853/1,707/0,071 et
-           # 0,837/1,673/0,069. GMI Cloud ne le sert plus, et aucun autre hôte fp8 ne tient
-           # l'écart : SiliconFlow est à +15 % sur le cache lu, l'essentiel de l'entrée d'un
-           # run long ; DeepInfra à +55 % sur l'entrée.
-           providers=("streamlake/fp8", "baidu/fp8")),
+           # Relevé du 22/12/2026, $/M (entrée/sortie/cache lu) : 1,30/2,60/0,10. SANS
+           # secours : les deux autres hébergeurs qui déclarent ne pas conserver sont écartés,
+           # Relace (fp4) et Azure (quantification non déclarée, +47 % sur l'entrée).
+           providers=("deepinfra/fp8",)),
     # GLM-5.3 (z-ai/glm-5.3) RETIRÉ le 12/11/2026 : sur un run long (60 tours), il conclut
     # par du texte après une écriture au lieu d'enchaîner (20 tours sur 60), ce qui
     # termine le travail dans la boucle. À ne remettre qu'après un run long qui enchaîne.
     Modele("minimax/minimax-m3", "MiniMax M3", "openrouter",
            effort="medium", max_output_tokens=16000,
-           # Relevé du 22/12/2026, $/M : 0,30/1,20/0,060 et 0,28/1,10/0,056. StreamLake et
-           # GMI Cloud ne le servent plus ; ces deux-là sont les seuls hôtes fp8 au tarif
-           # standard.
+           # Relevé du 22/12/2026, $/M : 0,30/1,20/0,060 et 0,28/1,10/0,056. Les seuls hôtes
+           # fp8 admis au tarif standard.
            providers=("parasail/fp8", "deepinfra/fp8")),
     # ⚠️ Un modèle OUVERT servi par le GPU de L'INSTANCE (famille `self_hosted`) : un
     # serveur compatible Chat Completions (llama.cpp, vLLM) que l'opérateur fait tourner
@@ -192,19 +201,15 @@ def libelle_abonnement(famille: str, *, en: bool) -> str:
 
 #: OÙ TOURNE un modèle (12/11/2026) : ce que l'écran dit au client — le pays des
 #: serveurs qui reçoivent chaque tour (la consigne, les lignes lues, les résultats
-#: d'outils). Une RÉGION par hôte : `us`, `eu`, `cn`. Sources lues le 12/11/2026 :
-#: `GET https://openrouter.ai/api/v1/providers` (`headquarters`, `datacenters`) pour
-#: Anthropic (US), Mistral (FR), Baidu (CN), StreamLake (CN), DeepInfra (US) et
-#: Parasail (US) ; StepFun n'y a pas de siège : ses conditions (platform.stepfun.ai,
-#: « userservice ») relèvent du droit de Hong Kong, donc `cn`. ⚠️ Un hôte épinglé
+#: d'outils). Une RÉGION par hôte : `us`, `eu`, `cn`. Source :
+#: `GET https://openrouter.ai/api/v1/providers` (`headquarters`, `datacenters`), lue le
+#: 12/11/2026 pour Anthropic (US) et Mistral (FR), le 22/12/2026 pour DeepInfra (US) et
+#: Parasail (US). ⚠️ Un hôte épinglé
 #: (`Modele.providers`) absent d'ici fait échouer un banc : un modèle ne se sert jamais
 #: sans dire où il tourne.
 HOTES: dict[str, tuple[str, str]] = {
     "anthropic": ("Anthropic", "us"),
     "mistral": ("Mistral AI", "eu"),
-    "stepfun": ("StepFun", "cn"),
-    "streamlake": ("StreamLake", "cn"),
-    "baidu": ("Baidu", "cn"),
     "deepinfra": ("DeepInfra", "us"),
     "parasail": ("Parasail", "us"),
     #: Le GPU que l'instance fait tourner elle-même, dans sa région européenne.
@@ -224,6 +229,19 @@ FABRICANTS: dict[str, tuple[str, str]] = {
 #: Le routeur entre l'agent et l'hôte, quand il y en a un : il voit aussi chaque tour.
 #: OpenRouter, Inc. — New York (openrouter.ai/terms, lu le 12/11/2026).
 ROUTEURS: dict[str, tuple[str, str]] = {"openrouter": ("OpenRouter", "us")}
+
+
+def _exiger_des_hotes(modeles: tuple[Modele, ...]) -> None:
+    """Refuse au CHARGEMENT un modèle routé sans hôte épinglé : le routeur choisirait
+    seul l'hébergeur, donc sa politique de conservation, sa région et son prix."""
+    for m in modeles:
+        if m.family in ROUTEURS and not m.providers:
+            raise ValueError(f"modèle `{m.id}` (famille `{m.family}`) sans hôte épinglé : "
+                             "déclare `providers`, des hébergeurs qui déclarent ne pas conserver")
+
+
+_exiger_des_hotes(MODELES)
+
 #: L'hôte d'une famille servie par le seul fournisseur du modèle.
 _HOTE_DE_LA_FAMILLE = {"anthropic": "anthropic", "claude_subscription": "anthropic",
                        "mistral": "mistral", "self_hosted": "self_hosted"}

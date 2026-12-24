@@ -18,6 +18,7 @@ Ce que ces bancs tiennent :
 from __future__ import annotations
 
 import contextlib
+import pathlib
 
 import pytest
 
@@ -26,6 +27,7 @@ from oto_mcp.access import credits_tours as tours
 from oto_mcp.capabilities import _cle_exigee, _quota_d_octroi, runner_jobs
 from oto_mcp.capabilities._types import AuthzDenied
 from oto_mcp.db import usage as db_usage
+from _modele_en_chine import modele_en_chine
 
 FLASH = "deepseek/deepseek-v4.1-flash-1017"
 
@@ -61,8 +63,19 @@ def test_le_travail_emporte_les_hotes_epingles():
     c = runner_models.charge(FLASH)
     assert c["model_family"] == "openrouter" and c["effort"] == "medium"
     assert c["max_output_tokens"] == 16000
-    assert c["providers"] == ["stepfun/fp8", "streamlake/fp8", "deepinfra/fp8"]
+    assert c["providers"] == ["deepinfra/fp8", "parasail/fp8"]
     assert "providers" not in runner_models.charge("claude-sonnet-5")
+
+
+def test_un_modele_route_sans_hote_epingle_fait_echouer_le_chargement():
+    """Le module entier est rejoué avec une liste vidée : c'est l'import qui refuse."""
+    source = pathlib.Path(runner_models.__file__).read_text(encoding="utf-8")
+    hotes = 'providers=("parasail/fp8", "deepinfra/fp8")'
+    assert source.count(hotes) == 1
+    exec(compile(source, "catalogue", "exec"), {"__name__": "catalogue"})
+    with pytest.raises(ValueError, match="minimax/minimax-m3.*sans hôte épinglé"):
+        exec(compile(source.replace(hotes, "providers=()"), "catalogue", "exec"),
+             {"__name__": "catalogue"})
 
 
 # ── 2. le dépôt de clé ──────────────────────────────────────────────────────
@@ -274,9 +287,9 @@ def test_un_tour_sans_cout_declare_arrete_le_travail(tour_partage):
 
 
 def test_l_hote_qui_a_servi_le_tour_part_au_journal(tour_partage):
-    runner_jobs._regler_un_tour(_Ctx(), 7, 3, {**_USAGE, "usage_host": "StepFun"})
+    runner_jobs._regler_un_tour(_Ctx(), 7, 3, {**_USAGE, "usage_host": "DeepInfra"})
     (ligne,) = tour_partage["lignes"]
-    assert ligne["args"]["host"] == "StepFun"
+    assert ligne["args"]["host"] == "DeepInfra"
 
 
 # ── 4. où tourne un modèle ───────────────────────────────────────────────────
@@ -293,19 +306,20 @@ def test_la_region_d_un_modele_est_la_pire_de_ses_hotes(monkeypatch):
     assert runner_models.hebergement("claude-sonnet-5")["region"] == "us"
     assert runner_models.hebergement("mistral-large-2512")["region"] == "eu"
     flash = runner_models.hebergement(FLASH)
-    assert flash["region"] == "cn" and flash["router"] == {"name": "OpenRouter", "region": "us"}
+    assert flash["region"] == "us" and flash["router"] == {"name": "OpenRouter", "region": "us"}
     assert [(h["name"], h["region"], h["role"]) for h in flash["hosts"]] == [
-        ("StepFun", "cn", "first"), ("StreamLake", "cn", "backup"),
-        ("DeepInfra", "us", "last_backup")]
+        ("DeepInfra", "us", "first"), ("Parasail", "us", "last_backup")]
+    # DeepSeek V4 Pro : un seul hôte, sans secours.
+    assert [(h["name"], h["role"])
+            for h in runner_models.hebergement("deepseek/deepseek-v4-pro")["hosts"]] == [
+        ("DeepInfra", "only")]
     # MiniMax M3 : deux hôtes, tous aux US.
     minimax = runner_models.hebergement("minimax/minimax-m3")
     assert minimax["region"] == "us"
     assert [(h["name"], h["region"], h["role"]) for h in minimax["hosts"]] == [
         ("Parasail", "us", "first"), ("DeepInfra", "us", "last_backup")]
     # Premier hôte aux US, un secours en Chine : la Chine, dite.
-    m = runner_models._PAR_ID[FLASH]
-    monkeypatch.setitem(runner_models._PAR_ID, FLASH,
-                        m._replace(providers=("parasail/fp8", "streamlake/fp8")))
+    modele_en_chine(monkeypatch, FLASH)
     mixte = runner_models.hebergement(FLASH)
     assert mixte["hosts"][0]["region"] == "us" and mixte["region"] == "cn"
     assert runner_models.hebergement("inconnu") is None
@@ -319,10 +333,13 @@ def test_un_hote_inconnu_leve(monkeypatch):
 
 
 # ── 5. l'org qui écarte les modèles qui tournent en Chine ────────────────────
+# Aucun modèle du catalogue n'y tourne : ces bancs donnent à FLASH un secours fictif en
+# Chine (`tests/_modele_en_chine.py`).
 
 @pytest.fixture
 def chine(monkeypatch):
     from oto_mcp import db
+    modele_en_chine(monkeypatch, FLASH)
     vu = {"permise": True}
     from oto_mcp.capabilities import _cle_exigee
     monkeypatch.setattr(db.regions_de_modeles, "chine_permise", lambda org: vu["permise"])
@@ -365,7 +382,7 @@ def test_un_travail_deja_en_file_est_arrete_a_la_reservation(chine, monkeypatch)
 # ── 6. les hôtes servis viennent du catalogue, à la réservation ──────────────
 
 M3 = "minimax/minimax-m3"
-_ANCIENNE = ["parasail/fp8", "streamlake/fp8", "gmicloud/fp8"]
+_ANCIENNE = ["parasail/fp8", "autre/fp8", "ancien/fp8"]
 
 
 @pytest.fixture

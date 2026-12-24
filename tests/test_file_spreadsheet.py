@@ -21,6 +21,7 @@ import zipfile
 import pytest
 
 from oto_mcp import file_content, file_extract as fe, media_store
+from oto_mcp.lecture_fichiers import lecteurs
 
 openpyxl = pytest.importorskip("openpyxl")
 
@@ -166,7 +167,7 @@ def test_un_fichier_corrompu_leve_une_erreur_nommee():
 def test_une_archive_demesuree_est_refusee_avant_lecture():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("xl/gros.xml", "a" * (fe.MAX_UNCOMPRESSED_BYTES + 1024))
+        z.writestr("xl/gros.xml", "a" * (lecteurs.MAX_UNCOMPRESSED_BYTES + 1024))
     with pytest.raises(fe.SpreadsheetError) as e:
         fe.render_xlsx_csv(buf.getvalue())
     assert e.value.status == fe.TOO_LARGE

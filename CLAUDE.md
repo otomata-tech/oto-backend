@@ -305,6 +305,7 @@ sur un tiers (`boucles_de_fond.py`, `config.est_la_production()`) · **détails 
 - `usage-loop.md` — calllog, feedback, déroulés
 - `monitoring.md` — enquête, rétention, Sentry
 - `event-loop-perf.md` — les gels mono-loop, et la garde « pas de SQL dans la boucle » (`db/_hors_boucle.py`, stock gelé qui ne fait que rétrécir)
+- `lecture-des-fichiers.md` — PDF, Word et Excel se lisent dans un processus jetable, jamais dans le serveur : bornes, places, statuts `unreadable` (définitif) et `busy` (à relancer)
 - `silences-2026-08-27.md` — `except` muets, `# noqa: SILENT`
 - `lectures-sensibles.md` — un outil marqué lecture sensible : réservé à l'admin MEMBRE de l'org de
   l'appel (aucun passe-droit plateforme), appel direct seulement, une ligne par patient servi écrite

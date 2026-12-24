@@ -1,12 +1,15 @@
 """Les fils des rendus de fichiers appelés depuis du code asynchrone.
 
-Lire un document peut attendre une place (`places.py`). `asyncio.to_thread` prend le pool
-commun de Python, dont dépendent beaucoup d'outils : des attentes l'occuperaient. Un rendu
-passe donc par `dans_un_fil`, qui a son propre pool, assez grand pour toutes les attentes et
-les lectures à la fois, plus quelques dépôts d'originaux.
+Un fichier attend parfois que la mémoire le permette (`memoire.py`), puis une place pour
+être lu (`places.py`). `asyncio.to_thread` prend le pool commun de Python, dont dépendent
+beaucoup d'outils : des attentes l'occuperaient. Un fichier passe donc en entier, du
+téléchargement au rendu, par `dans_un_fil`, dont le pool contient tous les fichiers tenus et
+toutes les attentes à la fois. Un appel annulé finit dans son fil, et ne rend sa mémoire
+qu'à ce moment-là.
 
 Un outil synchrone ou une route n'en a pas besoin : le cadre l'exécute dans le pool d'anyio
-(40 fils), que les attentes ne peuvent pas remplir (`places.FILE_MAX`)."""
+(40 fils), que les attentes ne peuvent pas remplir (`memoire.FILE_MAX`,
+`places.FILE_MAX`)."""
 from __future__ import annotations
 
 import asyncio
@@ -15,9 +18,9 @@ import functools
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional
 
-from . import places
+from . import memoire
 
-FILS = places.FILE_MAX + places.SIMULTANEES + 6
+FILS = memoire.FICHIERS_MAX + memoire.FILE_MAX
 
 _pool: Optional[ThreadPoolExecutor] = None
 

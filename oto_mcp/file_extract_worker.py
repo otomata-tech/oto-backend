@@ -39,6 +39,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import db, file_extract
 from .journal_erreurs import type_de
+from .lecture_fichiers import memoire
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,8 @@ _BATCH = 5
 
 
 def _extract_one(f: dict) -> str:
-    """Un fichier : télécharger, extraire, enregistrer. Rend le statut obtenu.
+    """Un fichier : télécharger, extraire, enregistrer. Rend le statut obtenu ; `busy`, sans
+    rien écrire, quand il n'a pas eu la mémoire ou la place à temps.
 
     Une erreur de TÉLÉCHARGEMENT (stockage indisponible, clé absente) est un `failed`
     reprenable : contrairement à un format non supporté, elle peut disparaître
@@ -60,7 +62,7 @@ def _extract_one(f: dict) -> str:
     `_traiter` qui enregistre alors l'échec, sans quoi le fichier ne sortirait jamais
     de la file.
     """
-    from . import media_store, upload_tokens
+    from . import upload_tokens
 
     fid = int(f["id"])
     # Un gros fichier (une vidéo déposée par parties, `large_uploads`) dépasse ce que la
@@ -69,6 +71,20 @@ def _extract_one(f: dict) -> str:
         db.save_extracted_text(fid, status=file_extract.UNSUPPORTED,
                                detail="too large to read")
         return file_extract.UNSUPPORTED
+    # Lu au nom de qui l'a déposé : la file d'une personne ne prend pas la place des autres.
+    compte = f.get("created_by") or f"projet:{f['project_id']}"
+    try:
+        with memoire.fichier(compte, int(f.get("size_bytes") or upload_tokens.max_bytes())):
+            return _telecharger_et_extraire(f, compte)
+    # noqa: SILENT — rien n'a été téléchargé : le fichier reste en file, sans essai compté
+    except memoire.LectureOccupee:
+        return file_extract.BUSY
+
+
+def _telecharger_et_extraire(f: dict, compte: str) -> str:
+    from . import media_store, upload_tokens
+
+    fid = int(f["id"])
     try:
         # Le plafond d'un FICHIER DE PROJET (celui du dépôt) : sans lui, la lecture
         # retombe sur celui d'une image (2 Mo) et tout fichier plus gros échoue ici.
@@ -79,8 +95,6 @@ def _extract_one(f: dict) -> str:
         db.save_extracted_text(fid, status=file_extract.FAILED, detail=str(detail))
         return file_extract.FAILED
 
-    # Lu au nom de qui l'a déposé : la file d'une personne ne prend pas la place des autres.
-    compte = f.get("created_by") or f"projet:{f['project_id']}"
     out = file_extract.extract(data, f.get("filename") or "", f.get("mime") or "",
                                compte=compte)
     if out.status == file_extract.BUSY:

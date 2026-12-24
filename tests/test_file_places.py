@@ -13,9 +13,8 @@ import pytest
 
 from _pdf_texte import pdf_texte
 from oto_mcp import file_content, file_extract as fe
-from oto_mcp.lecture_fichiers import places, pool, processus
+from oto_mcp.lecture_fichiers import memoire, places, pool
 
-MO = 1024 * 1024
 PDF = pdf_texte(["une ligne de texte assez longue"])
 
 
@@ -43,14 +42,14 @@ def file():
     note son compte quand elle est servie. `finir()` attend tout le monde."""
     ordre, fils = [], []
 
-    def lire(compte, octets):
-        with places.place(compte, octets):
+    def lire(compte):
+        with places.place(compte):
             ordre.append(compte)
             time.sleep(0.01)
 
-    def demander(compte, octets=1):
+    def demander(compte):
         avant = _en_attente()
-        fil = threading.Thread(target=lire, args=(compte, octets))
+        fil = threading.Thread(target=lire, args=(compte,))
         fil.start()
         fils.append(fil)
         _attendre_que(lambda: _en_attente() == avant + 1)
@@ -72,7 +71,7 @@ def test_cinq_documents_demandes_ensemble_sont_tous_rendus():
 
 
 def test_un_sixieme_document_est_refuse_tout_de_suite(file):
-    with places.place("a", 1):
+    with places.place("a"):
         for _ in range(4):
             file("a")
         debut = time.monotonic()
@@ -84,8 +83,8 @@ def test_un_sixieme_document_est_refuse_tout_de_suite(file):
 
 
 def test_un_compte_qui_insiste_ne_retarde_pas_un_autre(file):
-    with places.place("x", 1):
-        with places.place("a", 1):
+    with places.place("x"):
+        with places.place("a"):
             for _ in range(4):
                 file("a")
             file("b")
@@ -95,64 +94,38 @@ def test_un_compte_qui_insiste_ne_retarde_pas_un_autre(file):
 
 
 def test_trois_comptes_sont_servis_a_tour_de_role(file):
-    with places.place("x", 1):
-        with places.place("y", 1):
+    with places.place("x"):
+        with places.place("y"):
             for compte in "aaabbbccc":
                 file(compte)
         _attendre_que(lambda: _en_attente() == 0)
     assert file.finir() == list("abcabcabc")
 
 
-# ── le poids des fichiers en attente ─────────────────────────────────────────
+# ── une place est rendue quoi qu'il arrive ───────────────────────────────────
 
-def test_au_dela_de_50_mo_en_attente_le_refus_est_immediat(file):
-    with places.place("a", 200 * MO):                   # la lecture en cours ne compte pas
-        file("a", 30 * MO)
-        file("a", 20 * MO)
-        debut = time.monotonic()
-        with pytest.raises(places.LectureOccupee, match="50 Mo.*relance"):
-            with places.place("a", 1):
-                pass
-        assert time.monotonic() - debut < 2
-        with places.place("b", 50 * MO):
-            pass
-    file.finir()
-
-
-def test_un_fichier_de_plus_de_50_mo_se_lit_s_il_n_attend_pas(monkeypatch):
-    lus = []
-    monkeypatch.setattr(processus, "_jouer", lambda demande, data: lus.append(
-        len(data)) or (0, b'{"valeur": {"status": "ok", "text": "un texte assez long"}}'))
-    gros = bytes(51 * MO)
-    assert fe.extract(gros, "a.pdf", compte="a").ok
-    with places.place("a", 1):
-        out = fe.extract(gros, "a.pdf", compte="a")
-        assert out.status == fe.BUSY and "50 Mo" in out.detail
-    assert lus == [51 * MO]
-
-
-def test_le_poids_est_rendu_apres_un_delai_depasse(monkeypatch, file):
+def test_l_attente_est_rendue_apres_un_delai_depasse(monkeypatch):
     monkeypatch.setattr(places, "ATTENTE_S", 0.05)
-    with places.place("a", 1):
-        for _ in range(3):                              # 3 fois 50 Mo, l'un après l'autre
+    with places.place("a"):
+        for _ in range(places.ATTENTES_PAR_COMPTE + 1):
             with pytest.raises(places.LectureOccupee, match="d'autres fichiers"):
-                with places.place("a", 50 * MO):
+                with places.place("a"):
                     pass
             assert _en_attente() == 0
 
 
-def test_le_poids_et_la_place_sont_rendus_apres_une_erreur(file):
+def test_la_place_est_rendue_apres_une_erreur(file):
     def echouer():
         with pytest.raises(ZeroDivisionError):
-            with places.place("a", 50 * MO):
+            with places.place("a"):
                 1 / 0
-    with places.place("a", 1):
+    with places.place("a"):
         fil = threading.Thread(target=echouer)
         fil.start()
         _attendre_que(lambda: _en_attente() == 1)
     fil.join(timeout=10)
-    with places.place("a", 1):
-        file("a", 50 * MO)
+    with places.place("a"):
+        file("a")
     file.finir()
 
 
@@ -169,7 +142,7 @@ def test_quatorze_demandes_laissent_passer_un_to_thread(monkeypatch, pool_ferme)
     libre = threading.Event()
 
     def lire(compte):
-        with places.place(compte, 1):
+        with places.place(compte):
             libre.wait(20)
 
     async def scene():
@@ -265,5 +238,6 @@ def test_aucun_rendu_ne_passe_par_un_autre_pool():
     assert [str(f) for f in racine.rglob("*.py") if motif.search(f.read_text("utf-8"))] == []
 
 
-def test_le_pool_contient_toutes_les_attentes_et_les_lectures():
-    assert pool.FILS >= places.FILE_MAX + places.SIMULTANEES >= 14
+def test_le_pool_contient_tous_les_fichiers_tenus_et_toutes_les_attentes():
+    assert pool.FILS >= memoire.TOTAL // memoire.PLANCHER + memoire.FILE_MAX
+    assert places.FILE_MAX + places.SIMULTANEES <= memoire.FICHIERS_MAX

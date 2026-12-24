@@ -19,11 +19,13 @@ une image, ou un PDF scanné dont les pages sont des JPEG, revient en BLOC IMAGE
 """
 from __future__ import annotations
 
-from typing import Optional, Union
+import functools
+from typing import Callable, Optional, Union
 
 from . import file_extract
 from .file_extract import (DEFAULT_SHEET_ROWS, NOT_A_SPREADSHEET, SpreadsheetError,
                            is_spreadsheet, render_xlsx_csv)
+from .lecture_fichiers import memoire
 from .lecture_fichiers.places import LectureOccupee
 
 # Au-delà de cette taille, même un contenu textuel part en URL signée plutôt que
@@ -138,6 +140,35 @@ def _exiger_une_lecture(statut: str, detail: str) -> None:
         raise MediaUnavailable(f"Fichier non lu : {detail}.")
 
 
+#: Le poids retenu quand la source n'annonce pas la taille (documents de paie, contrats
+#: signés, images d'une conversation) : l'occupation est bornée dans les cas courants.
+FICHIER_SANS_TAILLE = 25 * 1024 * 1024
+
+
+def fichier_tenu(octets: int = 0) -> Callable:
+    """Décore une fonction synchrone qui télécharge UN fichier pour la personne connectée et
+    le rend : son poids est retenu tout ce temps (`lecture_fichiers/memoire.py`).
+
+    `octets` : le poids à retenir quand la source ne l'annonce pas ; à 0, la fonction
+    l'annonce elle-même (`memoire.annoncer`) avant de télécharger. Le rendu le ramène au
+    poids réel. Pas de mémoire à temps : erreur MCP qui dit de relancer."""
+    def decorer(fonction: Callable) -> Callable:
+        @functools.wraps(fonction)
+        def tenue(*args, **kwargs):
+            from mcp.types import INVALID_PARAMS, ErrorData
+
+            from . import access
+            from .mcp_errors import McpError
+            try:
+                with memoire.fichier(access.current_user_sub_or_raise(), octets):
+                    return fonction(*args, **kwargs)
+            except LectureOccupee as e:
+                raise McpError(ErrorData(code=INVALID_PARAMS,
+                                         message=f"Fichier non lu : {e}.")) from None
+        return tenue
+    return decorer
+
+
 def render_for_agent(data: bytes, filename: str, mime: str, *, sub: str, prefix: str,
                      sheet: Optional[Union[int, str]] = None,
                      max_rows: Optional[int] = None,
@@ -178,6 +209,7 @@ def render_for_agent(data: bytes, filename: str, mime: str, *, sub: str, prefix:
     pas de place pour lire le document (message : relancer), et
     `SpreadsheetError` (statut nommé) sur un tableur trop gros, forgé ou illisible.
     """
+    memoire.ajuster(len(data))
     out = {"filename": filename, "mimeType": mime, "size": len(data)}
     if is_spreadsheet(filename, mime):
         try:
@@ -291,6 +323,7 @@ def render_attachment_for_agent(data: bytes, filename: str, mime: str, *, sub: s
     privé de `render_for_agent` (`_joindre_le_brut`, sous `tmp/`, purgé en un jour) —
     dans la ligne de texte d'une réponse en images, en `raw_url` d'un texte rendu en
     ligne. Un stockage absent le DIT (`raw_unavailable`), le rendu n'échoue pas."""
+    memoire.ajuster(len(data))
     raison = ex = None
     if sheet is None and max_rows is None and not is_spreadsheet(filename, mime):
         fmt = image_format(data)

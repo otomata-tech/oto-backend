@@ -198,6 +198,17 @@ RESUME_MAX_BYTES = 10 * 1024 * 1024
 
 
 def resume_text(url: str, sub: str) -> dict:
+    """`_resume_text`, the resume counted among the files the server holds
+    (`lecture_fichiers/memoire.py`)."""
+    from ..lecture_fichiers import memoire
+    try:
+        with memoire.fichier(sub, RESUME_MAX_BYTES):
+            return _resume_text(url, sub)
+    except memoire.LectureOccupee as e:
+        raise ValueError(f"resume not read: {e}") from None
+
+
+def _resume_text(url: str, sub: str) -> dict:
     """The TEXT of the resume at `url` (a `resume_url` WTTJ just signed), read in
     memory and dropped: nothing is stored, the file itself never leaves this call.
     `sub`: the person it is read for (`lecture_fichiers/places.py`).

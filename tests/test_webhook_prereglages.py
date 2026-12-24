@@ -465,7 +465,7 @@ def test_sentry_les_autres_routes_gardent_leur_adresse():
     from oto_mcp import sentry_setup
     ev = {"request": {"url": "https://mcp.example/api/me", "query_string": "a=1"}}
     sentry_setup._before_send_transaction(ev, {})
-    assert ev["request"] == {"url": "https://mcp.example/api/me", "query_string": "a=1"}
+    assert ev["request"] == {"url": "https://mcp.example/api/me"}
 
 
 # ── 7. `hook_slug` ne sort JAMAIS brut (un Output DÉCRIT, il ne filtre pas) ────

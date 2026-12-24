@@ -960,11 +960,6 @@ def test_une_panne_du_webhook_ne_porte_pas_le_corps(monde, sentry_reel, monkeypa
         _sans_identite(ev)
 
 
-def test_la_route_du_webhook_est_celle_que_sentry_epure():
-    from oto_mcp import sentry_setup
-    assert sentry_setup.WEBHOOK_LOGTO == logto_webhook.PATH
-
-
 # --- La lecture des facteurs chez Logto (Management API simulée) -----------------
 
 @pytest.fixture

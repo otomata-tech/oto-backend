@@ -180,7 +180,6 @@ def _before_send(event, hint):
     if exc_info and (_is_expected_error(exc_info[1]) or _is_client_disconnect(exc_info[1])):
         return None
     _retirer_le_contenu(event)
-    _redact_sensitive_query(event)
     _redact_secret_path(event)
     _redact_hook_request(event)
     _redact_urls_in_messages(event)
@@ -272,10 +271,6 @@ def _taire_lecture_sensible(event) -> None:
         event["message"] = TU
     event.pop("breadcrumbs", None)
     event.pop("extra", None)
-    req = event.get("request")
-    if isinstance(req, dict):
-        for champ in ("data", "query_string"):
-            req.pop(champ, None)
 
 
 def _redact_urls_in_messages(event) -> None:
@@ -296,20 +291,25 @@ def _redact_urls_in_messages(event) -> None:
 
 
 def _retirer_le_contenu(event) -> None:
-    """Ni le contenu de la requête, ni les arguments d'une ligne de log ne font partie d'un
-    rapport : son modèle et son texte, dont les adresses sont masquées, y restent."""
+    """D'une requête, un rapport ne garde que la méthode et l'adresse sans ses paramètres :
+    ni corps, ni en-tête, ni cookie. D'une ligne de log, son modèle et son texte, dont les
+    adresses sont masquées, sans ses arguments. Une partie illisible part vide."""
     if not isinstance(event, dict):
         return
-    for partie, champ in (("request", "data"), ("logentry", "params")):
-        if isinstance(event.get(partie), dict):
-            event[partie].pop(champ, None)
+    for partie, gardes in (("request", ("method", "url")), ("logentry", ("message", "formatted"))):
+        if partie in event:
+            lue = event[partie] if isinstance(event[partie], dict) else {}
+            event[partie] = {champ: lue[champ] for champ in gardes
+                             if isinstance(lue.get(champ), str)}
+    requete = event.get("request") or {}
+    if "url" in requete:
+        requete["url"] = re.split(r"[?#]", requete["url"], maxsplit=1)[0]
 
 
 def _before_send_transaction(event, hint):
     _retirer_le_contenu(event)
     if event.get("spans"):
         event["spans"] = [_sans_adresse(s) for s in event["spans"]]
-    _redact_sensitive_query(event)
     _redact_secret_path(event)
     _redact_hook_request(event)
     return event
@@ -337,51 +337,19 @@ def _redact_secret_path(event) -> None:
                                  parts.fragment))
 
 
-#: La route du webhook Logto (`api/logto_webhook.PATH`, figée par un test) : son corps
-#: ne part jamais chez Sentry.
-WEBHOOK_LOGTO = "/api/logto/webhook"
-
-
 def _redact_hook_request(event) -> None:
-    """Une requête de webhook ne part jamais entière vers Sentry : son ADRESSE
-    est le credential d'un agent sans preuve (`hook_auth=none`), et son CORPS
-    porte le porteur d'un agent `body_secret` (le secret renvoyé par la source).
-    Le chemin est masqué, le corps retiré — la pile suffit au diagnostic."""
+    """L'ADRESSE d'un webhook ne part jamais entière vers Sentry : elle est le credential
+    d'un agent sans preuve (`hook_auth=none`)."""
     from urllib.parse import urlsplit
 
     req = (event or {}).get("request") if isinstance(event, dict) else None
     if not isinstance(req, dict):
         return
-    url = str(req.get("url") or "")
-    parts = urlsplit(url)
-    if parts.path == WEBHOOK_LOGTO:
-        # Le corps du webhook Logto est l'entité utilisateur (adresse, téléphone) : lu
-        # par l'intégration Starlette AVANT le handler, il partirait sur toute erreur
-        # de la route. Le chemin, lui, ne porte rien.
-        req.pop("data", None)
-        return
+    parts = urlsplit(str(req.get("url") or ""))
     if not parts.path.startswith("/api/hooks/"):
         return
     req["url"] = f"{parts.scheme}://{parts.netloc}/api/hooks/[redacted]" if parts.netloc \
         else "/api/hooks/[redacted]"
-    req.pop("data", None)
-    req.pop("query_string", None)
-
-
-def _redact_sensitive_query(event) -> None:
-    """Retire la query string des routes qui REÇOIVENT un secret en query
-    (`journal_secrets.routes_a_requete_secrete`, la même liste que le journal
-    d'accès). `send_default_pii=False` ne couvre pas la query d'une requête."""
-    from urllib.parse import urlsplit
-
-    from .journal_secrets import requete_secrete
-    req = (event or {}).get("request") if isinstance(event, dict) else None
-    if not isinstance(req, dict):
-        return
-    url = str(req.get("url") or "")
-    if requete_secrete(urlsplit(url).path):
-        req["url"] = url.split("?", 1)[0]
-        req["query_string"] = "[redacted]"
 
 
 def _release() -> Optional[str]:

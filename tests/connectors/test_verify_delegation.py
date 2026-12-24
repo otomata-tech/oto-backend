@@ -102,8 +102,8 @@ def test_la_sante_s_ecrit_sous_le_porteur_pas_sous_le_canal(monkeypatch):
                             entity_type="member", entity_id="42:user-1", account=""))
     vu = {}
     monkeypatch.setattr(cv.credentials_store, "update_meta",
-                        lambda et, eid, conn, acct, patch: vu.update(
-                            connector=conn, patch=patch) or True)
+                        lambda et, eid, prov, acct, patch, **k: vu.update(
+                            connector=prov, patch=patch) or True)
     res = asyncio.run(cv._verify(cv.ResolvedCtx(sub="user-1", org_id=42),
                                  cv.VerifyInput(provider="linkedin_unipile")))
     assert res["ok"] is False

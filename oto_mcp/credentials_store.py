@@ -799,7 +799,7 @@ def clear_api_app_client(org_id: int, app_id: int) -> bool:
 #
 # L'app d'éditeur, sous la forme que prennent les connecteurs dont l'application est
 # celle de l'instance, sans région ni tenant (microsoft, jefacture, mento, instagram_meta,
-# hubspot, slack, linkedin_ads, meta_ads) : leurs secrets (`client_secret`,
+# hubspot, slack, linkedin_ads, meta_ads, stripe) : leurs secrets (`client_secret`,
 # `app_secret`, `user_client_secret`, `signing_secret`…) sont rangés ICI, chiffrés par
 # la clé maître ; leurs réglages publics (`client_id`, `app_id`, `config_id`) restent
 # dans `connector_settings`, qui refuse toute clé de forme secret
@@ -1326,6 +1326,24 @@ def get_credential_with_meta(entity_type: str, entity_id: str, connector: str,
         return None
     return {"secret": _reveal(row, entity_type, entity_id, connector, account),
             "meta": meta, "set_at": row["set_at"], "set_by": row["set_by"]}
+
+
+def get_credential_for_update(conn, entity_type: str, entity_id: str, connector: str,
+                              account: str = "") -> Optional[dict]:
+    """La ligne telle qu'elle est MAINTENANT, verrouillée (`FOR UPDATE`) jusqu'à la fin
+    de la transaction de `conn` : `{secret (déchiffré), meta, set_at, set_by}`, ou None
+    si elle n'existe pas (rien n'est alors verrouillé). Pour appliquer à une ligne le
+    résultat d'un appel distant : l'appelant compare `secret` à celui qu'il a envoyé,
+    puis écrit sur le même `conn`."""
+    row = conn.execute(
+        "SELECT secret_enc, meta, set_at, set_by FROM connector_credentials "
+        "WHERE entity_type = %s AND entity_id = %s AND connector = %s AND account = %s "
+        "FOR UPDATE",
+        (entity_type, entity_id, connector, account)).fetchone()
+    if not row:
+        return None
+    return {"secret": _reveal(row, entity_type, entity_id, connector, account),
+            "meta": row["meta"] or {}, "set_at": row["set_at"], "set_by": row["set_by"]}
 
 
 def instance_suspended(entity_type: str, entity_id: str, connector: str, account: str = "") -> bool:

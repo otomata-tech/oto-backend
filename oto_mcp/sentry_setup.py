@@ -178,6 +178,7 @@ def _before_send(event, hint):
     exc_info = (hint or {}).get("exc_info")
     if exc_info and (_is_expected_error(exc_info[1]) or _is_client_disconnect(exc_info[1])):
         return None
+    _retirer_le_contenu(event)
     _redact_sensitive_query(event)
     _redact_secret_path(event)
     _redact_hook_request(event)
@@ -247,7 +248,15 @@ def _redact_urls_in_messages(event) -> None:
         event["message"] = masquer_urls(event["message"])
 
 
+def _retirer_le_contenu(event) -> None:
+    """Le contenu de la requête ne fait jamais partie d'un rapport."""
+    req = event.get("request") if isinstance(event, dict) else None
+    if isinstance(req, dict):
+        req.pop("data", None)
+
+
 def _before_send_transaction(event, hint):
+    _retirer_le_contenu(event)
     _redact_sensitive_query(event)
     _redact_secret_path(event)
     _redact_hook_request(event)
@@ -360,6 +369,9 @@ def init_sentry() -> bool:
         release=_release(),
         # RGPD : pas d'IP / cookies / headers auto-collectés.
         send_default_pii=False,
+        # Le contenu des requêtes n'est jamais joint (`_retirer_le_contenu` : seconde
+        # barrière).
+        max_request_body_size="never",
         # ⚠️ NE PAS RETIRER — le défaut du SDK est `True` (vérifié sentry-sdk 2.63.0),
         # et `send_default_pii=False` ne couvre PAS le contenu des frames : chaque
         # exception repartait avec les variables locales de toute la pile, dont

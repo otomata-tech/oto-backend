@@ -461,11 +461,11 @@ def test_sentry_ne_recoit_ni_l_ADRESSE_ni_le_CORPS_d_un_webhook():
     assert ev["request"]["url"] == "https://mcp.example/api/hooks/[redacted]"
 
 
-def test_sentry_les_autres_routes_gardent_leur_requete():
+def test_sentry_les_autres_routes_gardent_leur_adresse():
     from oto_mcp import sentry_setup
-    ev = {"request": {"url": "https://mcp.example/api/me", "data": {"x": 1}}}
+    ev = {"request": {"url": "https://mcp.example/api/me", "query_string": "a=1"}}
     sentry_setup._before_send_transaction(ev, {})
-    assert ev["request"] == {"url": "https://mcp.example/api/me", "data": {"x": 1}}
+    assert ev["request"] == {"url": "https://mcp.example/api/me", "query_string": "a=1"}
 
 
 # ── 7. `hook_slug` ne sort JAMAIS brut (un Output DÉCRIT, il ne filtre pas) ────

@@ -352,13 +352,14 @@ def _ooxml(racine: str) -> Callable[[bytes], bool]:
 
 def _odf(ctype: str) -> Callable[[bytes], bool]:
     def juge(data: bytes) -> bool:
-        import io
         import zipfile
         import zlib
+
+        from . import archive_zip
         if not _zip(data):
             return False
         try:
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
+            with archive_zip.ouvrir(data) as z:
                 if "mimetype" not in z.namelist():
                     return False
                 # Lecture BORNÉE : une entrée `mimetype` gonflée ne se lit jamais en
@@ -373,12 +374,13 @@ def _odf(ctype: str) -> Callable[[bytes], bool]:
 
 
 def _noms_du_zip(data: bytes) -> list[str] | None:
-    import io
     import zipfile
+
+    from . import archive_zip
     if not _zip(data):
         return None
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
+        with archive_zip.ouvrir(data) as z:
             return z.namelist()
     except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, ValueError, OSError,
             RuntimeError, NotImplementedError):
@@ -601,6 +603,11 @@ def type_de_fichier_projet(data: bytes, declare: str | None,
             f"A project doesn't accept this file name's extension ({ext or 'none'}). "
             f"Accepted: {' '.join(sorted(PROJECT_FILE_EXTENSIONS))}. Nothing was written."))
     if not admis.octets(data):
+        from . import archive_zip
+        if archive_zip.sommaire_trop_long(data):
+            raise MediaError(415, "file_type", (
+                f"This {ext} file holds too many parts to be checked here: split it, or "
+                "save it again from its application. Nothing was written."))
         raise MediaError(415, "file_type", (
             f"The content of this file isn't a {ext} file (judged on its bytes): name it "
             "after what it is. Nothing was written."))

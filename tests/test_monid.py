@@ -767,11 +767,10 @@ def test_an_unknown_status_filter_is_refused_before_sending(fake, cle):
     assert fake.log == []
 
 
-def test_get_reads_one_run_escaped_in_the_path(fake, cle):
-    fake.routes[("GET", "/v1/runs/a%2Fb")] = [Resp(200, _run(runId="a/b"))]
-    out = _outil("monid_runs")(op="get", run_id="a/b")
-    assert out["done"] is True and out["run"]["runId"] == "a/b"
-    assert [e["path"] for e in fake.log] == ["/v1/runs/a%2Fb"]
+def test_get_refuses_a_slash_before_any_request(fake, cle):
+    with pytest.raises(McpError, match="run_id"):
+        _outil("monid_runs")(op="get", run_id="a/b")
+    assert fake.log == []
 
 
 def test_get_with_wait_polls_until_the_run_finishes(fake, cle, horloge):

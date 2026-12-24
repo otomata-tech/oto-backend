@@ -80,6 +80,10 @@ def _extract_one(f: dict) -> str:
         return file_extract.FAILED
 
     out = file_extract.extract(data, f.get("filename") or "", f.get("mime") or "")
+    if out.status == file_extract.BUSY:
+        # Rien n'a été lu : ne rien écrire laisse le fichier en file, sans lui compter
+        # une tentative.
+        return out.status
     db.save_extracted_text(fid, status=out.status, text=out.text,
                            pages=out.pages, detail=out.detail)
     return out.status
@@ -132,14 +136,16 @@ def _extract_batch() -> tuple:
     """Un tour SYNC (exécuté en threadpool). Rend `(traités, extraits)`.
 
     `traités` compte tout ce qui a reçu une réponse — refus inclus, puisque c'est ce
-    qui les fait sortir de la file. `extraits` ne compte que les succès : c'est le
+    qui les fait sortir de la file ; un fichier qui n'a pas trouvé de place pour être lu
+    (`busy`) y reste. `extraits` ne compte que les succès : c'est le
     chiffre qui dit si la recherche s'enrichit, et les distinguer évite de lire « 40
     fichiers traités » comme « 40 fichiers devenus cherchables »."""
     lot = db.files_pending_extraction(limit=_BATCH)
     if not lot:
         return 0, 0
-    extraits = sum(1 for f in lot if _traiter(f) == file_extract.OK)
-    return len(lot), extraits
+    statuts = [_traiter(f) for f in lot]
+    return (sum(s != file_extract.BUSY for s in statuts),
+            sum(s == file_extract.OK for s in statuts))
 
 
 async def run_extract_loop(interval: int = _POLL_S) -> None:

@@ -244,7 +244,7 @@ def resume_text(url: str) -> dict:
         return {"text_unavailable": f"{ex.status}: {ex.detail}"}
     return {"format": filename.rsplit(".", 1)[-1].lower() if "." in filename else mime,
             "text": ex.text[:INLINE_TEXT_CAP], "pages": ex.pages,
-            "truncated": len(ex.text) > INLINE_TEXT_CAP}
+            "truncated": ex.tronque or len(ex.text) > INLINE_TEXT_CAP}
 
 
 def journal_line(payload: dict, *, ok: bool, error: Optional[str], duration_ms: int,

@@ -17,6 +17,7 @@ import zipfile
 import pytest
 
 from oto_mcp import file_extract as fe
+from oto_mcp.lecture_fichiers import lecteurs, processus
 
 
 # ── ce qu'on sait lire ───────────────────────────────────────────────────────
@@ -126,9 +127,10 @@ def test_a_corrupted_docx_fails_without_raising():
 
 
 def test_extract_never_raises_whatever_the_extractor_does(monkeypatch):
-    """La ceinture : même si un extracteur se met à lever, la file avance."""
-    monkeypatch.setitem(fe._BY_EXT, "pdf",
-                        lambda data: (_ for _ in ()).throw(RuntimeError("boum")))
+    """La ceinture : même si la lecture se met à lever, la file avance."""
+    def boum(*a, **k):
+        raise RuntimeError("boum")
+    monkeypatch.setattr(processus, "lire", boum)
     out = fe.extract(b"%PDF-1.4 quoi que ce soit", "doc.pdf")
     assert out.status == fe.FAILED and out.detail == "RuntimeError"
 
@@ -155,7 +157,7 @@ def test_a_zip_bomb_is_refused_before_being_opened():
     sessions avec. Et le fichier vient d'un upload utilisateur.
 
     On refuse donc sur le CATALOGUE du zip, sans rien décompresser."""
-    gros = "a" * (fe.MAX_UNCOMPRESSED_BYTES + 1024)
+    gros = "a" * (lecteurs.MAX_UNCOMPRESSED_BYTES + 1024)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("word/document.xml", gros)
@@ -241,7 +243,7 @@ def test_the_size_guard_runs_before_the_entity_scan():
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         # Énorme ET porteur d'entités : c'est la borne de taille qui doit répondre.
         z.writestr("word/document.xml",
-                   b"<!DOCTYPE t []>" + b"a" * (fe.MAX_UNCOMPRESSED_BYTES + 1024))
+                   b"<!DOCTYPE t []>" + b"a" * (lecteurs.MAX_UNCOMPRESSED_BYTES + 1024))
 
     assert fe.extract(buf.getvalue(), "double.docx").status == fe.TOO_LARGE
 
@@ -251,7 +253,7 @@ def test_the_same_guard_covers_spreadsheets():
     exactement pareil."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("xl/worksheets/sheet1.xml", "a" * (fe.MAX_UNCOMPRESSED_BYTES + 1024))
+        z.writestr("xl/worksheets/sheet1.xml", "a" * (lecteurs.MAX_UNCOMPRESSED_BYTES + 1024))
     assert fe.extract(buf.getvalue(), "bombe.xlsx").status == fe.TOO_LARGE
 
 
@@ -277,7 +279,7 @@ def test_text_is_cut_during_accumulation_not_after():
             consommes.append(i)
             yield "x" * 1000
 
-    texte, tronque = fe._join_bounded(_morceaux())
+    texte, tronque = lecteurs._join_bounded(_morceaux())
 
     assert tronque and len(texte) == fe.MAX_TEXT_CHARS
     assert len(consommes) < 5000, (
@@ -319,7 +321,9 @@ def test_a_declared_mime_cannot_override_a_real_extension():
 
 def test_supported_extensions_are_derived_not_recopied():
     """Une liste en double finit par mentir : celle de la doc, celle du code, et la
-    vraie. `supported_extensions()` dérive du registre."""
+    vraie. `supported_extensions()` dérive du routage, et chaque document routé vers le
+    processus jetable y a son lecteur."""
     exts = fe.supported_extensions()
+    assert fe._DOCUMENTS == set(lecteurs.LECTEURS)
     assert {"pdf", "docx", "xlsx", "txt", "md", "csv"} <= exts
     assert "png" not in exts and "zip" not in exts

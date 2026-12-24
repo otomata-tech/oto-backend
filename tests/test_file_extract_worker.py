@@ -89,6 +89,23 @@ def test_refusals_are_written_too_or_the_file_never_leaves(store, monkeypatch):
     assert store.file == [], "même refusé, un fichier sort de la file"
 
 
+def test_un_fichier_sans_place_reste_en_file_sans_compter_d_essai(store, monkeypatch):
+    """`busy` : rien n'a été lu, donc rien ne s'écrit — le prochain tour le reprend."""
+    _octets(monkeypatch)
+    monkeypatch.setattr(w.file_extract, "extract",
+                        lambda *a: file_extract.Extraction(file_extract.BUSY))
+    assert w._extract_batch() == (0, 0)
+    assert store.ecrits == [] and len(store.file) == 3
+
+
+def test_un_fichier_illisible_sort_de_la_file(store, monkeypatch):
+    _octets(monkeypatch)
+    monkeypatch.setattr(w.file_extract, "extract",
+                        lambda *a: file_extract.Extraction(file_extract.UNREADABLE))
+    assert w._extract_batch() == (3, 0)
+    assert store.file == [] and not file_extract.is_retryable(file_extract.UNREADABLE)
+
+
 def test_extracted_count_is_not_the_processed_count(store, monkeypatch):
     """« 40 fichiers traités » ne veut pas dire « 40 fichiers devenus cherchables » —
     les deux chiffres sont distincts pour que le journal ne mente pas."""

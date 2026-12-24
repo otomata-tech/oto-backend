@@ -129,6 +129,19 @@ def test_deposer_un_pdf(s):
     assert list(s["objects"])[0].startswith("app-files/5/")
 
 
+def test_sans_place_pour_lire_le_depot_se_refait_tel_quel(s, monkeypatch):
+    """Rien n'est rangé et le consentement n'est pas consommé : le même geste repasse."""
+    jeton = C._consent(CTX, C.AppCallInput(app_id=5, action="upload_file", file={
+        "name": "a.pdf", "size": len(PDF), "media_type": "application/pdf"}))["consent"]
+    with monkeypatch.context() as m:
+        m.setattr(file_extract, "extract",
+                  lambda *a: file_extract.Extraction(file_extract.BUSY))
+        e = refus(C.deposer, CTX, 5, jeton, "a.pdf", "application/pdf", PDF)
+        assert (e.status, e.code) == (503, "file_unavailable")
+        assert s["files"] == {} and s["objects"] == {}
+    assert C.deposer(CTX, 5, jeton, "a.pdf", "application/pdf", PDF)["file"]["name"] == "a.pdf"
+
+
 def test_deposer_exige_le_consentement_et_le_fichier_annonce(s):
     assert refus(deposer, consent=False).code == "consent_required"
     jeton = C._consent(CTX, C.AppCallInput(app_id=5, action="upload_file",

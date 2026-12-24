@@ -215,8 +215,12 @@ def _defaut_du_pool(org_id: Optional[int], familles: list, modeles: list[dict],
     (`taille_du_pool_a_la_pose`, sinon `subscription_pool_empty` — un prêteur au
     plafond compte, comme à la pose). Proposé ainsi, le défaut n'est jamais un refus.
 
-    Sans `sub` (une lecture qui ne sert pas de proposition à une personne, comme la
-    garde `model_is_default` des modèles éteints), rien ne change."""
+    La garde `model_is_default` des modèles éteints (`orgs/models.basculer`) lit le même
+    défaut, avec l'admin qui bascule : en pool, aucun modèle de clé n'est le défaut, donc
+    tous s'éteignent.
+
+    Sans `sub` (une lecture qui ne sert pas de proposition à une personne), rien ne
+    change."""
     if org_id is None or not sub:
         return None
     for famille in sorted(set(familles) & runner_models.FAMILLES_PERSONNELLES):
@@ -275,6 +279,8 @@ def etat_servi(etat: dict, org_id: Optional[int] = None, sub: Optional[str] = No
         # ⚠️ Le défaut se REDÉRIVE : le premier modèle proposable (servi, payable, pas un
         # abonnement — la règle de `runner_models.catalogue`) que l'org n'a pas écarté.
         # Éteindre Sonnet ne doit pas laisser l'org sans modèle proposé quand Opus est là.
+        # Tous éteints (une org en pool le peut) : AUCUN défaut ici, jamais un éteint —
+        # `_defaut_du_pool` propose l'abonnement tant que le pool a un prêteur.
         proposables = (set(familles) - set(sans_cle)
                        - runner_models.FAMILLES_PERSONNELLES)
         defaut = next((m["id"] for m in modeles

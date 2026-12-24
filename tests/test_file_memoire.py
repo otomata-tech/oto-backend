@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from mcp.types import INVALID_PARAMS, ErrorData
 
 from _drive_http import client_drive
 from oto_mcp import access, file_content, file_extract as fe
@@ -210,6 +211,47 @@ def test_hors_d_un_bloc_annoncer_et_ajuster_sont_sans_effet():
     memoire.annoncer(100 * MO)
     memoire.ajuster(100 * MO)
     assert _tenus() == 0
+
+
+# ── un fichier déjà en mémoire ───────────────────────────────────────────────
+
+@pytest.mark.parametrize("tenus", [[("a", 140)], [("b", 150), ("c", 100)]])
+def test_un_fichier_present_qui_ne_tient_pas_est_refuse_sans_attendre(tenir, tenus):
+    for compte, mo in tenus:
+        tenir(compte, mo)
+    avant, debut = _tenus(), time.monotonic()
+    out = fe.extract(bytes(20 * MO), "a.pdf", compte="a")
+    assert out.status == fe.BUSY and "relance" in out.detail
+    assert time.monotonic() - debut < 2 and (_tenus(), _en_attente()) == (avant, 0)
+
+
+def test_des_depots_ensemble_sont_comptes_le_temps_de_leur_lecture(tenir):
+    with memoire.fichier_present("a", 20 * MO):
+        assert _tenus() == 20
+        tenir("b", 150)
+        tenir("c", 100)
+        assert _en_attente() == 1, "ce qui n'est pas téléchargé attend, lui"
+    _attendre_que(lambda: _en_attente() == 0)
+
+
+def test_slack_retient_sa_copie_et_se_telecharge_seul(monkeypatch, connecte):
+    from fastmcp import FastMCP
+
+    from oto_mcp.tools import slack
+    vus = []
+    m = FastMCP("t")
+    slack.register(m)
+    outil = asyncio.run(m.get_tool("slack_download_file")).fn
+
+    def client(*a, **k):
+        vus.append(_tenus())
+        raise McpError(ErrorData(code=INVALID_PARAMS, message="pas de client ici"))
+    for nom, valeur in vars(access).copy().items():
+        if nom.startswith("resolve") and callable(valeur):
+            monkeypatch.setattr(access, nom, client)
+    with pytest.raises(McpError, match="pas de client"):
+        outil("F1")
+    assert vus == [150] and 2 * vus[0] * MO > memoire.TOTAL
 
 
 # ── les appelants ────────────────────────────────────────────────────────────

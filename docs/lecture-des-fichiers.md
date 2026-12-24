@@ -54,7 +54,8 @@ ceux qui attendent en prennent 28 au plus.
 | source | poids retenu avant de télécharger |
 |---|---|
 | Drive, SharePoint, app, boucle de fond, Outlook par nom | la taille annoncée, sinon le plafond de la source ; 25 Mo au moins pour un document SharePoint converti en PDF |
-| export Drive, Zeendoc, CV, Outlook par identifiant, Slack | le plafond de la source |
+| export Drive, Zeendoc, CV, Outlook par identifiant | le plafond de la source |
+| Slack | 150 Mo : son plafond de 100 Mo et sa copie en fin de téléchargement ; un seul se télécharge à la fois |
 | Gmail | quatre fois la plus grosse pièce du message : elle arrive en base64 dans du JSON |
 | Teams (images), Zoho Sign, PayFit, Silae | 25 Mo (`file_content.FICHIER_SANS_TAILLE`) : leur bibliothèque n'annonce pas la taille |
 
@@ -64,11 +65,20 @@ lisant ; au-delà, le refus dit la taille, la limite et quoi faire à la place.
 Une fois le fichier là, le rendu ramène ce poids au poids réel. Pas assez de mémoire à temps :
 même réponse qu'une place (« relance »), rien n'a été téléchargé.
 
+Un fichier **déposé** dans une app est déjà en mémoire quand sa lecture commence. Il est
+compté à ce moment-là (`memoire.fichier_present`), sans attendre : s'il ne tient pas, le dépôt
+est refusé aussitôt, et son consentement reste valable. Tout appel à la lecture hors d'un bloc
+suit cette règle ; la boucle de fond et les outils ouvrent un bloc avant de télécharger, et
+attendent donc les mains vides.
+
 Ne sont **pas** comptés : les fichiers qu'un outil ENVOIE (`file_source.resolve`), bornés un
-par un (25 Mo par défaut).
+par un (25 Mo par défaut) ; un dépôt dans une app, pendant sa réception et son rangement
+(20 Mo au plus chacun).
 
 **Le pire cas d'une instance**, au-delà de ce qu'elle occupe au repos : 256 Mo de fichiers,
-deux processus de 512 Mo, deux réponses de 16 Mo, soit 1,3 Go. La copie remise au processus
+deux processus de 512 Mo, deux réponses de 16 Mo, soit 1 312 Mo. S'y ajoute un instant la
+copie que fait une bibliothèque en fin de téléchargement, une seule à la fois : 150 Mo au plus
+(une pièce Outlook de cette taille), soit 1 462 Mo. La copie remise au processus
 n'y ajoute rien : il la vide dès qu'il l'a lue, avant de commencer.
 
 L'occupation est ainsi bornée dans les cas courants.
@@ -96,10 +106,10 @@ sans effet s'il est plus ancien que le processus. Absent ou illisible, il ne blo
 | pas de place à temps | `busy` | rien n'a été lu : erreur qui dit de relancer ; la boucle de fond laisse le fichier en file sans lui compter d'essai, et passe aux suivants avant d'y revenir ; un dépôt dans une app est refusé en 503 sans consommer le consentement |
 | processus arrêté du dehors (mémoire de la machine ou du service), erreur sans nom | `failed` | reprenable, borné par `attempts` |
 
-Un service qui porte un plafond de mémoire (`MemoryMax=`) doit porter aussi
-`OOMPolicy=continue` : le noyau arrête alors le seul processus de lecture (il se désigne
-lui-même, `oom_score_adj`), et le serveur continue. Avec le réglage par défaut de systemd,
-le service entier s'arrêterait.
+L'unité du service porte `OOMPolicy=continue`, avec ou sans plafond de mémoire
+(`MemoryMax=`). Quand la mémoire manque, dans le service ou sur la machine entière, le noyau arrête alors le seul processus de lecture (il se désigne
+lui-même, `oom_score_adj`), et le serveur continue. Avec le réglage par défaut de systemd
+(`stop`), le service entier s'arrêterait.
 
 Il n'y a **aucun repli** vers une lecture dans le serveur.
 

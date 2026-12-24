@@ -34,6 +34,8 @@ from .api import routes as api_routes
 from .config import require_env, mcp_audience_alts
 from .tools import register_all
 from .journal_erreurs import type_de
+# Chargé au démarrage : il date le processus (un témoin de relève plus ancien ne vaut rien).
+from .lecture_fichiers import releve  # noqa: F401
 
 logger = logging.getLogger("oto_mcp")
 

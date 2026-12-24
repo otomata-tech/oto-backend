@@ -135,6 +135,18 @@ def test_trop_long_est_un_verdict_definitif(fils, monkeypatch):
     assert time.monotonic() - debut < 10
 
 
+def test_le_temps_de_calcul_epuise_se_dit_comme_une_lecture_trop_longue(fils):
+    """La limite souple arrête le processus par son propre signal, avant la dure."""
+    fils(f"""
+import resource, runpy
+borner = runpy.run_path({str(processus._FILS)!r})["_borner"]
+borner(512 * 1024 * 1024, 0)
+assert resource.getrlimit(resource.RLIMIT_CPU) == (1, 2)
+while True: pass
+""")
+    _illisible(fe.extract(b"%PDF", "a.pdf", compte="s"), "sa lecture dépasse")
+
+
 def test_une_reponse_trop_grosse_est_refusee(fils, monkeypatch):
     monkeypatch.setattr(processus, "SORTIE_MAX", 1000)
     fils("print('x' * 100_000)")

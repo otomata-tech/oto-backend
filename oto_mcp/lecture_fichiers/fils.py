@@ -16,14 +16,15 @@ _MEMOIRE = b'{"memoire": true}'
 
 def _borner(memoire: int, duree_s: int) -> None:
     """Les limites du processus, posées avant d'ouvrir quoi que ce soit. Le temps de
-    calcul double l'échéance du serveur : il vaut encore si le serveur disparaît."""
-    for borne, valeur in ((resource.RLIMIT_AS, memoire),
-                          (resource.RLIMIT_CPU, duree_s + 1),
-                          (resource.RLIMIT_CORE, 0)):
-        dure = resource.getrlimit(borne)[1]
-        if dure != resource.RLIM_INFINITY:
-            valeur = min(valeur, dure)
-        resource.setrlimit(borne, (valeur, valeur))
+    calcul double l'échéance du serveur : il vaut encore si le serveur disparaît. Sa limite
+    dure vient une seconde après la souple, dont le signal (`SIGXCPU`) nomme la cause."""
+    for borne, souple, dure in ((resource.RLIMIT_AS, memoire, memoire),
+                                (resource.RLIMIT_CPU, duree_s + 1, duree_s + 2),
+                                (resource.RLIMIT_CORE, 0, 0)):
+        heritee = resource.getrlimit(borne)[1]
+        if heritee != resource.RLIM_INFINITY:
+            souple, dure = min(souple, heritee), min(dure, heritee)
+        resource.setrlimit(borne, (souple, dure))
     # Si la MACHINE manque de mémoire, c'est ce processus que le noyau arrête, pas le
     # serveur.
     with open("/proc/self/oom_score_adj", "w") as f:

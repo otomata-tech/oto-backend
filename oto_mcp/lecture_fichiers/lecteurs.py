@@ -14,8 +14,8 @@ import time
 from typing import Optional
 
 from ..file_extract import (ENCRYPTED, FAILED, MAX_TEXT_CHARS, MIN_TEXT_CHARS, OK,
-                            REJECTED_DTD, SHEET_NOT_FOUND, TOO_LARGE, UNREADABLE, Extraction,
-                            SheetRender, SpreadsheetError, SpreadsheetRender)
+                            REJECTED_DTD, SHEET_NAMES_MAX, SHEET_NOT_FOUND, TOO_LARGE,
+                            UNREADABLE, Extraction, SheetRender, SpreadsheetError, SpreadsheetRender)
 from .processus import LectureIllisible
 
 #: Au-delà, un PDF n'ouvre plus de page neuve et rend le texte déjà lu, en disant où il
@@ -267,7 +267,9 @@ def _resolve_sheet(names: list, sheet) -> int:
     raise SpreadsheetError(
         SHEET_NOT_FOUND,
         f"feuille « {sheet} » introuvable — feuilles du classeur (index: nom) : "
-        + ", ".join(f'{i}: "{n}"' for i, n in enumerate(names)))
+        + ", ".join(f'{i}: "{n}"' for i, n in enumerate(names[:SHEET_NAMES_MAX]))
+        + (f" … {SHEET_NAMES_MAX} nommées sur {len(names)} : demande une autre par son index "
+           f"(0 à {len(names) - 1})" if len(names) > SHEET_NAMES_MAX else ""))
 
 
 def rendre_en_csv(data: bytes, *, sheet, max_rows: int, max_chars: int) -> SpreadsheetRender:
@@ -330,7 +332,8 @@ def rendre_en_csv(data: bytes, *, sheet, max_rows: int, max_chars: int) -> Sprea
                             f"ask one with sheet=<index or name>, see sheet_names")
     finally:
         wb.close()
-    return SpreadsheetRender("\n\n".join(sections), tuple(rendues), tuple(names),
+    return SpreadsheetRender("\n\n".join(sections), tuple(rendues),
+                             tuple(names[:SHEET_NAMES_MAX]), len(names),
                              bool(omises) or any(s.truncated for s in rendues))
 
 

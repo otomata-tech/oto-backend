@@ -42,6 +42,7 @@ processus séparé ajoute son démarrage à chaque lecture (`docs/lecture-des-fi
 """
 from __future__ import annotations
 
+import codecs
 import logging
 from dataclasses import dataclass
 from typing import Optional
@@ -103,16 +104,24 @@ def is_retryable(status: str) -> bool:
 # client, qui se trompe couramment (`application/octet-stream` sur un PDF parfaitement
 # valide). Le mime sert de repli quand l'extension manque.
 #
-# Un texte brut se décode sur place : aucun format à interpréter. Un DOCUMENT se lit
-# dans le processus jetable (`lecture_fichiers`).
+# Un texte brut se décode sur place, et seulement son début utile (`_TEXTE_LU`) : aucun
+# format à interpréter, mais il s'étend en mémoire au décodage. Un DOCUMENT se lit dans
+# le processus jetable (`lecture_fichiers`).
 _TEXTES = frozenset({"txt", "md", "markdown", "csv", "json", "log", "rst"})
 _DOCUMENTS = frozenset({"pdf", "docx", "xlsx"})
+#: Les octets décodés d'un texte brut : un caractère UTF-8 en prend quatre au plus.
+_TEXTE_LU = 4 * MAX_TEXT_CHARS
+_TRONQUE = f"tronqué à {MAX_TEXT_CHARS} caractères"
 
 
 def _texte_brut(data: bytes) -> Extraction:
     """`errors='replace'` plutôt que de lever : un octet douteux au milieu d'un fichier de
-    10 000 lignes ne doit pas rendre les 9 999 autres introuvables."""
-    return Extraction(OK, data.decode("utf-8", errors="replace"))
+    10 000 lignes ne doit pas rendre les 9 999 autres introuvables. Un caractère que la
+    coupe partage est laissé de côté."""
+    coupe = len(data) > _TEXTE_LU
+    lecteur = codecs.getincrementaldecoder("utf-8")("replace")
+    texte = lecteur.decode(data[:_TEXTE_LU], final=not coupe)
+    return Extraction(OK, texte, detail=_TRONQUE if coupe else "")
 
 
 def _document(data: bytes, ext: str, compte: str) -> Extraction:
@@ -143,6 +152,8 @@ def _document(data: bytes, ext: str, compte: str) -> Extraction:
 # caractères de l'appelant, qui coupe de toute façon à la ligne.
 DEFAULT_SHEET_ROWS = 200
 MAX_SHEET_ROWS = 5_000
+# Les noms de feuilles donnés au plus : au-delà, une feuille se demande par son index.
+SHEET_NAMES_MAX = 200
 
 SHEET_NOT_FOUND = "sheet_not_found"
 INVALID_ARGUMENT = "invalid_argument"
@@ -183,7 +194,8 @@ class SheetRender:
 class SpreadsheetRender:
     text: str
     sheets: tuple            # les feuilles RENDUES (SheetRender)
-    sheet_names: tuple       # toutes les feuilles du classeur, par index
+    sheet_names: tuple       # les feuilles du classeur, par index (SHEET_NAMES_MAX au plus)
+    sheet_count: int         # combien le classeur en a
     truncated: bool          # une feuille rendue incomplète, ou des feuilles omises
 
 
@@ -215,7 +227,7 @@ def render_xlsx_csv(data: bytes, *, compte: str, sheet=None, max_rows: int = DEF
         raise SpreadsheetError(*lu["refus"])
     r = lu["rendu"]
     return SpreadsheetRender(r["text"], tuple(SheetRender(**f) for f in r["sheets"]),
-                             tuple(r["sheet_names"]), r["truncated"])
+                             tuple(r["sheet_names"]), r["sheet_count"], r["truncated"])
 
 
 def page_images(data: bytes, *, compte: str, max_pages: int,
@@ -312,5 +324,5 @@ def extract(data: bytes, filename: str, mime: str = "", *, compte: str) -> Extra
     if len(text) > MAX_TEXT_CHARS:
         text = text[:MAX_TEXT_CHARS]
         return Extraction(OK, text, pages=out.pages,
-                          detail=f"tronqué à {MAX_TEXT_CHARS} caractères")
+                          detail=_TRONQUE)
     return Extraction(OK, text, pages=out.pages, detail=out.detail)

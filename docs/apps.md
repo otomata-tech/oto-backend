@@ -1220,6 +1220,34 @@ version ENTIÈRE (manifeste, HTML), aux éditeurs seuls — un HTML d'hier peut 
 qu'on en a retiré — pour la lire ou la comparer avant de la restaurer. Une révision dit
 quand son état a été REMPLACÉ (`created_at`), pas quand il a été écrit.
 
+## Rouvrir une app sans reprendre son HTML (`html_version`)
+
+Le HTML d'une grosse app (plus d'un million de caractères) voyage dans le JSON d'`op=get`,
+un POST que le navigateur ne met pas en cache : sans rien d'autre, il repart entier à
+chaque ouverture. `op=get` rend donc `html_version`, l'empreinte (sha256) du HTML servi.
+Un client qui garde ce HTML la renvoie à l'ouverture suivante (`html_version`, facultatif) :
+si c'est encore ce qu'il recevrait, la réponse porte `html_unchanged: true` et **pas de
+`html`**. Tout le reste (manifeste, `access`, `can_edit`, `can_use`, `acts_as`, titre,
+`rev`, brouillon) est relu et servi comme d'habitude. Sans le champ, la réponse porte le
+HTML, comme avant ; une empreinte inconnue ou périmée aussi.
+
+- **L'accès se juge à chaque ouverture, AVANT de comparer** : la comparaison est le
+  dernier geste d'`op=get` (`apps_versions.sans_html_deja_tenu`), après l'accès à l'app,
+  la suspension de l'org, le rôle, le refus du mode strict et le droit au brouillon. Un
+  accès retiré rend le même 404 avec ou sans empreinte, jamais « inchangé ».
+- **L'empreinte est celle du HTML SERVI, pas de la révision** : après le retrait des
+  sections, et du brouillon quand c'est lui qu'on ouvre. Un changement de rôle qui change
+  le HTML la change ; modifier une section qu'un lecteur ne voit pas ne la change PAS pour
+  lui — n'y ajouter ni `rev`, ni rôle, ni rien qui vienne du HTML stocké : elle dirait
+  alors qu'une section cachée existe. Découper une app en fichiers change son `rev`, pas
+  son HTML : l'empreinte reste. Restaurer une version rend l'empreinte qu'elle avait.
+- **Ce que ça n'épargne pas** : le HTML est encore lu en base, le `rev` se calcule dessus
+  (`db.apps.app_rev`) et les sections s'y retirent. Mesuré en local, 1,2 million de
+  caractères : lire et calculer le `rev`, 3,8 ms. S'en passer demande des empreintes
+  stockées, donc une migration.
+- **C'est au client de garder sa copie sûrement** : par compte, vidée à la déconnexion,
+  montrée seulement une fois la réponse reçue.
+
 ## Brouillon et publication
 
 Décidé le 12/11/2026 : une app peut passer par un **brouillon**, comme un dépôt passe par

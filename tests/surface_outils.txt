@@ -628,7 +628,7 @@ oto_admin_tenant	admin_add admin_remove admins disable enable get key_clear keys
 oto_admin_unipile_seat	list release	c3f70025b607665d
 oto_admin_user	get list set_role	fe90c33537874b74
 oto_admin_vault_health	-	fd3168d48576c83d
-oto_apps	act_as archive create delete_draft delete_source file files get grant_through_app join list move_source patch publish put_file put_source read_file reads restore revision revisions revoke_through_app roles set_drafts set_role set_scope source split unarchive unfile update validate	247aaac4f1afda35
+oto_apps	act_as archive create delete_draft delete_source file files get grant_through_app join list move_source patch publish put_file put_source read_file reads restore revision revisions revoke_through_app roles set_drafts set_role set_scope source split unarchive unfile update validate	cf84eb6ea314ddf7
 oto_call	-	6b4ca33383bb0eba
 oto_clear_group	-	fd3168d48576c83d
 oto_clear_org	-	fd3168d48576c83d

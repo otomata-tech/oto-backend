@@ -116,6 +116,10 @@ class AppInput(BaseModel):
         default=None, description="get: read the app's DRAFT (its manifest, HTML and "
         "rev) instead of its published version — editors only. source: true = the "
         "draft, false = the live text (default: the text a patch writes to).")
+    html_version: Optional[str] = Field(
+        default=None, description="get: the `html_version` of the HTML you already hold — "
+        "if it is still what you'd be served, the reply has `html_unchanged: true` and no "
+        "`html`.")
     lines: Optional[list[int]] = Field(
         default=None, description="source: [first, last] — those lines of the HTML, "
         "numbered (1-based).")
@@ -227,8 +231,13 @@ class AppCard(BaseModel):
 
 class AppView(AppCard):
     manifest: dict
-    html: str
+    # Absent seulement quand `html_unchanged` est vrai.
+    html: Optional[str] = None
     rev: str
+    # `op=get` : l'empreinte du HTML SERVI à cet appelant, et `true` quand c'est celle
+    # qu'il a nommée — `html` est alors omis (`apps_versions.sans_html_deja_tenu`).
+    html_version: Optional[str] = None
+    html_unchanged: Optional[bool] = None
     # Brouillon et versions (`apps_versions.py`) : l'app passe-t-elle par un
     # brouillon, et l'état servi est-il une version publiée, avec sa note.
     drafts_enabled: bool = False
@@ -1082,11 +1091,13 @@ def _app_sur_la_ligne(ctx: ResolvedCtx, inp: AppInput, row: dict) -> dict:
         view = _view(sub, row, inp.as_role)
         if inp.draft:
             lu, courant = V.lire(row, view["can_edit"])
-            return {"app": {**view, **{k: lu[k] for k in ("manifest", "html", "rev")}},
+            view = {**view, **{k: lu[k] for k in ("manifest", "html", "rev")}}
+            return {"app": V.sans_html_deja_tenu(view, inp.html_version),
                     "draft": V.resume(courant), "target": "draft"}
         # Le brouillon n'est NOMMÉ qu'à qui peut modifier l'app : un lecteur n'en sait rien.
         draft = V.resume(db.app_versions.draft(row["id"])) if view["can_edit"] else None
-        return {"app": view, **({"draft": draft} if draft else {})}
+        return {"app": V.sans_html_deja_tenu(view, inp.html_version),
+                **({"draft": draft} if draft else {})}
 
     if inp.op == "source":
         # Le texte qu'un `patch` écrirait, par défaut : pour un éditeur d'une app à

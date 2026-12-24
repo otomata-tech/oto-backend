@@ -8,6 +8,7 @@ __pycache__/
 # touche pas aux fichiers non suivis, donc elle survit exactement le temps que
 # l'arbre porte cette version — et un checkout local n'en fabrique jamais une.
 .oto-deploy.json
+.oto-relevee
 dist/
 build/
 .pytest_cache/

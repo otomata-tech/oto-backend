@@ -76,6 +76,18 @@ L'occupation est ainsi bornée dans les cas courants.
 L'environnement du processus est vide, le fichier lui arrive par un descripteur en mémoire
 (rien n'est écrit sur disque), et sa réponse est du JSON.
 
+## Pendant une mise en ligne
+
+L'ancienne instance finit ses requêtes à côté de la nouvelle, jusqu'à huit minutes, boucle de
+fond comprise. Le déploiement écrit dans son arbre un témoin (`.oto-relevee`) dès que la
+nouvelle est confirmée ; `releve.py` le regarde avant chaque téléchargement et chaque lecture.
+L'instance relevée finit ce qui est commencé, puis répond « relance » : l'appel suivant va à
+la nouvelle. Sa boucle de fond laisse ses fichiers en file, sans essai compté.
+
+Le témoin est écrit APRÈS la vérification du trafic public : une bascule qui échoue ne le pose
+que sur la couleur abandonnée. Il est retiré quand la couleur redémarre par le déploiement, et
+sans effet s'il est plus ancien que le processus. Absent ou illisible, il ne bloque rien.
+
 ## Ce que rend un échec
 
 | cas | statut | suite |

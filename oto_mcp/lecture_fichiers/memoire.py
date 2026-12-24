@@ -21,7 +21,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Optional
 
-from .places import LectureOccupee
+from .places import LectureOccupee, refuser_si_relevee
 
 _MO = 1024 * 1024
 TOTAL = 256 * _MO
@@ -69,6 +69,7 @@ def _distribuer() -> None:
 
 
 def _retenir(f: _Fichier, octets: int) -> None:
+    refuser_si_relevee()
     f.demande = min(max(octets, PLANCHER), PART_D_UN_COMPTE)
     with _etat:
         _attentes.append(f)

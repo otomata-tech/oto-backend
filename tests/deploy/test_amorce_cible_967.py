@@ -32,6 +32,8 @@ def test_naissance_d_un_role_sur_machine_nue(banc):
     unite = banc.lire("/etc/systemd/system/exemple-prod@.service")
     assert not re.search(r"@[A-Z_]+@", unite)
     assert "User=oto-exemple" in unite and "User=root" not in unite
+    # Un lecteur de fichier arrêté par le noyau n'arrête pas le service.
+    assert re.search(r"^OOMPolicy=continue$", unite, re.M)
     assert re.search(r"^TimeoutStopSec=150$", unite, re.M)  # le `drain_max` du rôle + la marge
     assert f"LoadCredential=scw:{banc.racine}/etc/exemple/scw.key" in unite
     assert (f"ExecStart={banc.racine}/opt/exemple/prod-%i/.venv/bin/python "

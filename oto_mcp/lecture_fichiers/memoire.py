@@ -7,7 +7,9 @@ servir : téléchargement, attente d'une place (`places.py`), lecture, dépôt d
 
 - `fichier(compte)` ouvre le bloc pendant lequel l'appel tient UN fichier ;
 - `annoncer(octets)`, avant le téléchargement, attend que ce poids tienne ;
-- `ajuster(octets)`, une fois le fichier là, remplace l'annonce par le poids réel.
+- `ajuster(octets)`, une fois le fichier là, remplace l'annonce par le poids réel ;
+- `fichier_present(compte, octets)`, pour un fichier reçu sans annonce (un dépôt) : il est
+  déjà en mémoire, l'attendre l'y garderait. Il est compté, ou refusé tout de suite.
 
 Hors d'un bloc `fichier`, `annoncer` et `ajuster` sont sans effet. Un bloc ouvert dans un
 autre est le même fichier. L'attente se fait dans le fil de l'appelant : elle est bornée en
@@ -19,7 +21,7 @@ import threading
 from collections import deque
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 from .places import LectureOccupee, refuser_si_relevee
 
@@ -106,6 +108,15 @@ def annoncer(octets: int) -> None:
         _retenir(f, octets)
 
 
+def _compter(f: _Fichier, octets: int) -> None:
+    with _etat:
+        f.octets = max(octets, PLANCHER)
+        if (_part(f.compte) + f.octets > PART_D_UN_COMPTE
+                or sum(t.octets for t in _tenus) + f.octets > TOTAL):
+            raise LectureOccupee("d'autres fichiers sont en cours de traitement")
+        _tenus.add(f)
+
+
 def ajuster(octets: int) -> None:
     """Le poids réel du fichier, en mémoire désormais : ne refuse et n'attend jamais."""
     f = _en_cours()
@@ -117,10 +128,20 @@ def ajuster(octets: int) -> None:
         _distribuer()
 
 
-@contextlib.contextmanager
 def fichier(compte: str, octets: int = 0):
     """Tient un fichier de `compte` en mémoire le temps du bloc ; avec `octets`, l'annonce
     est faite en entrant. Lève `LectureOccupee`."""
+    return _bloc(compte, octets, _retenir)
+
+
+def fichier_present(compte: str, octets: int):
+    """`fichier`, pour un fichier déjà en mémoire : compté sans attendre, ou
+    `LectureOccupee` aussitôt."""
+    return _bloc(compte, octets, _compter)
+
+
+@contextlib.contextmanager
+def _bloc(compte: str, octets: int, entrer: Callable[[_Fichier, int], None]):
     if _en_cours() is not None:
         if octets:
             ajuster(octets)
@@ -130,7 +151,7 @@ def fichier(compte: str, octets: int = 0):
     jeton = _courant.set(f)
     try:
         if octets:
-            annoncer(octets)
+            entrer(f, octets)
         yield
     finally:
         _courant.reset(jeton)

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -71,6 +73,16 @@ def test_la_boucle_de_fond_laisse_ses_fichiers_a_la_nouvelle_instance(temoin, mo
     f = {"id": 1, "project_id": 1, "s3_key": "k", "filename": "a.pdf", "size_bytes": 10}
     assert file_extract_worker._extract_one(f) == fe.BUSY
     assert (ecrits, lus) == ([], []), "ni téléchargé, ni essai compté"
+
+
+def test_le_serveur_seul_charge_le_module():
+    """Il date le processus à son import : il vient avec le serveur, nommé par lui, pas au
+    premier fichier lu."""
+    source = Path(fe.__file__).with_name("server.py").read_text("utf-8")
+    assert re.search(r"(?m)^from \.lecture_fichiers import releve\b", source)
+    subprocess.run([sys.executable, "-c", "import sys, oto_mcp.server; "
+                    "sys.exit('oto_mcp.lecture_fichiers.releve' not in sys.modules)"],
+                   check=True, timeout=120)
 
 
 def test_le_deploiement_ecrit_ce_nom_la_dans_l_arbre():

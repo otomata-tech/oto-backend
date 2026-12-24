@@ -5,6 +5,8 @@ qui a déposé lit (lui, et les runs qu'il lance), et un run reçoit le texte de
 fichiers qu'on lui remet, borné pour tenir dans son `handoff`. Stockage et base
 remplacés par des dictionnaires : on vérifie le jugement.
 """
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +17,7 @@ from oto_mcp.capabilities import apps as A
 from oto_mcp.capabilities import apps_appel as C
 from oto_mcp.capabilities import runner_triggers as T
 from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
+from oto_mcp.lecture_fichiers import memoire
 
 LECTEUR, AUTRE, AUTEUR = "lecteur", "collegue", "auteur"
 ORG = 42
@@ -140,6 +143,31 @@ def test_sans_place_pour_lire_le_depot_se_refait_tel_quel(s, monkeypatch):
         e = refus(C.deposer, CTX, 5, jeton, "a.pdf", "application/pdf", PDF)
         assert (e.status, e.code) == (503, "file_unavailable")
         assert s["files"] == {} and s["objects"] == {}
+    assert C.deposer(CTX, 5, jeton, "a.pdf", "application/pdf", PDF)["file"]["name"] == "a.pdf"
+
+
+def test_sans_memoire_le_depot_est_refuse_aussitot_et_se_refait(s):
+    """Le vrai comptage : la part du compte est prise par un autre appel, puis rendue."""
+    jeton = C._consent(CTX, C.AppCallInput(app_id=5, action="upload_file", file={
+        "name": "a.pdf", "size": len(PDF), "media_type": "application/pdf"}))["consent"]
+    pris, libre = threading.Event(), threading.Event()
+
+    def autre():
+        with memoire.fichier(CTX.sub, memoire.PART_D_UN_COMPTE):
+            pris.set()
+            libre.wait(20)
+    fil = threading.Thread(target=autre)
+    fil.start()
+    try:
+        assert pris.wait(10)
+        debut = time.monotonic()
+        e = refus(C.deposer, CTX, 5, jeton, "a.pdf", "application/pdf", PDF)
+        assert (e.status, e.code) == (503, "file_unavailable")
+        assert time.monotonic() - debut < 2
+        assert s["files"] == {} and s["objects"] == {}
+    finally:
+        libre.set()
+        fil.join(timeout=20)
     assert C.deposer(CTX, 5, jeton, "a.pdf", "application/pdf", PDF)["file"]["name"] == "a.pdf"
 
 

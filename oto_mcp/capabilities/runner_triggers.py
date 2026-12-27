@@ -628,7 +628,7 @@ class RunnerModel(BaseModel):
 
 
 class RunnerModelHost(BaseModel):
-    """Un serveur qui reçoit les tours d'un modèle, dans l'ordre où il est essayé."""
+    """Un serveur qui reçoit, ou peut recevoir (`routed`), les tours d'un modèle."""
     name: str
     region: Literal["us", "eu", "cn"]
     role: Literal["only", "first", "backup", "last_backup"]
@@ -649,6 +649,9 @@ class RunnerModelHosting(BaseModel):
     dès qu'un seul, même de secours, est en Chine."""
     region: Literal["us", "eu", "cn"]
     hosts: list[RunnerModelHost]
+    #: True = un routeur choisit à chaque tour parmi `hosts`, qui n'est alors ni un ordre
+    #: ni la liste de ceux qui servent ce modèle.
+    routed: bool = False
     maker: RunnerModelMaker
     router: Optional[RunnerModelRouter] = None
 

@@ -635,8 +635,8 @@ def _charge_servie(job: dict) -> dict:
     vécu du 04 au 06/09/2026, puis masqué par l'injection du texte dans le cadre
     (`system`, v1.244.0), retirée le 13/09/2026.
 
-    **Les hôtes épinglés du modèle** (`payload.providers`) : ceux du catalogue du JOUR
-    (`runner_models.hotes`), jamais ceux que la charge a gardés. `_avec_cle` juge la
+    **Les règles de routage du modèle** (`payload.routing`, et `payload.providers` pour un
+    worker d'avant) : celles du catalogue du JOUR, jamais celles que la charge a gardées. `_avec_cle` juge la
     région du modèle sur ce même catalogue : le contrôle et l'appel lisent une seule
     liste, pour un travail resté en file comme pour la suite d'un run.
 
@@ -654,8 +654,10 @@ def _charge_servie(job: dict) -> dict:
     if "tools" in p or p.get("procedure"):
         p["tools"] = outils_du_travail.outils_servis(p)
     p.pop("providers", None)
-    if hotes := runner_models.hotes(p.get("model")):
-        p["providers"] = hotes
+    p.pop("routing", None)
+    if regles := runner_models.routage(p.get("model")):
+        p["routing"] = regles
+        p["providers"] = runner_models.hotes(p["model"])
     return {**job, "payload": p}
 
 
@@ -1826,8 +1828,8 @@ def charge_et_modele(ctx: ResolvedCtx, inp: JobsInput) -> Optional[dict]:
     travail (`claim_next_job`) : une famille posée par l'appelant enverrait un
     modèle Mistral à un worker Anthropic, qui le recevrait comme une commande
     valide. Celle qui arrive dans la charge est donc retirée, et recalculée depuis
-    `model` — refusé s'il est hors catalogue. De même les hôtes épinglés (`providers`),
-    que le catalogue seul déclare.
+    `model` — refusé s'il est hors catalogue. De même les règles de routage
+    (`routing`, `providers`), que le catalogue seul déclare.
 
     ⚠️ **Un `continue` reprend le modèle de son run**, quel que soit celui qu'on lui
     passe : un fil ouvert sur une voie ne se poursuit pas sur une autre. Un run
@@ -1835,7 +1837,7 @@ def charge_et_modele(ctx: ResolvedCtx, inp: JobsInput) -> Optional[dict]:
     if inp.payload is None and inp.kind != "continue":
         return None
     charge = {k: v for k, v in (inp.payload or {}).items()
-              if k not in ("model", "model_family", "providers")}
+              if k not in ("model", "model_family", "providers", "routing")}
     # L'allowlist au canonique : c'est elle que le worker confronte, EXACTEMENT, au
     # `tools/list` qu'on lui sert en canonique (`tool_alias.prefix_for`).
     if "tools" in charge:

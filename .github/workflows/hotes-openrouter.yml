@@ -1,9 +1,10 @@
 name: Hôtes OpenRouter
 
-# Les hébergeurs épinglés au catalogue (`runner_models`) servent-ils encore leurs modèles,
-# et déclarent-ils toujours ne pas conserver les prompts ? Un hôte change sans prévenir.
-# Lecture publique : ni clé, ni secret, ni appel à un modèle. Rouge = un hôte à remplacer,
-# ou une lecture qui a échoué (le journal dit lequel). Il ne modifie rien.
+# Les règles de routage du catalogue (`runner_models.routage`) laissent-elles un hébergeur à
+# chaque modèle, et ceux qu'elles admettent déclarent-ils toujours ne pas conserver les
+# prompts ? Un hôte change sans prévenir. Lecture publique : ni clé, ni secret, ni appel à un
+# modèle. Rouge = une politique changée, un modèle sans hébergeur, ou une lecture qui a
+# échoué (le journal dit lequel). Il ne modifie rien.
 on:
   schedule:
     - cron: "37 5 * * *"   # tous les jours, 05:37 UTC
@@ -14,7 +15,7 @@ permissions:
 
 jobs:
   hotes:
-    name: Hébergeurs épinglés, politique déclarée
+    name: Règles de routage, politique déclarée
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -26,6 +27,6 @@ jobs:
         run: |
           set -o pipefail
           if ! python -m scripts.hotes_openrouter 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"; then
-            echo "::error title=Hôte OpenRouter à vérifier::Un hébergeur épinglé ne convient plus, ou une lecture a échoué. Détail : résumé du run ; liste : oto_mcp/runner_models.py."
+            echo "::error title=Hôte OpenRouter à vérifier::Un hébergeur admis ne convient plus, un modèle n'a plus d'hébergeur, ou une lecture a échoué. Détail : résumé du run ; règles : oto_mcp/runner_models.py."
             exit 1
           fi

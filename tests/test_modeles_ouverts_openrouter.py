@@ -4,7 +4,7 @@ Ce que ces bancs tiennent :
 
 1. **le catalogue** porte les modèles dans la famille `openrouter`, après les familles
    d'avant (le défaut proposé ne bouge pas), chacun avec son effort, son plafond de
-   complétion et ses hôtes épinglés — et le travail les emporte (`charge`) ;
+   complétion et son prix maximum — et le travail emporte les règles de routage (`charge`) ;
 2. **le dépôt de clé** `openrouter` est un porteur de clé (aucun outil), à clé de
    plateforme FERMÉE : c'est ce qui permet à la réservation de le remettre au worker ;
 3. **un tour sur la clé partagée** n'est ni réservé ni réglé au budget d'unités : il est
@@ -27,7 +27,7 @@ from oto_mcp.access import credits_tours as tours
 from oto_mcp.capabilities import _cle_exigee, _quota_d_octroi, runner_jobs
 from oto_mcp.capabilities._types import AuthzDenied
 from oto_mcp.db import usage as db_usage
-from _modele_en_chine import modele_en_chine
+from _modele_en_chine import hebergeur_en_chine
 
 FLASH = "deepseek/deepseek-v4.1-flash-1017"
 
@@ -42,14 +42,13 @@ def _propre(monkeypatch):
 
 def test_les_modeles_ouverts_sont_de_la_famille_openrouter_et_apres_les_autres():
     ouverts = [m for m in runner_models.MODELES if m.family == "openrouter"]
-    assert [m.id for m in ouverts] == [FLASH, "deepseek/deepseek-v4-pro",
+    assert [m.id for m in ouverts] == [FLASH, "deepseek/deepseek-v4-pro-0813",
+                                       "deepseek/deepseek-v4-pro",
                                        "minimax/minimax-m3"]
     ids = [m.id for m in runner_models.MODELES]
     assert ids.index(FLASH) > ids.index("mistral-small-2603")
     for m in ouverts:
-        assert m.providers and m.max_output_tokens and m.effort, m.id
-        # jamais fp4 ni un alias `~` : la liste borne le prix réglé et la quantification
-        assert all(p.endswith("/fp8") and not p.startswith("~") for p in m.providers), m.id
+        assert m.prix_max and m.max_output_tokens and m.effort, m.id
 
 
 def test_le_defaut_propose_ne_bouge_pas_quand_openrouter_est_servi():
@@ -59,22 +58,31 @@ def test_le_defaut_propose_ne_bouge_pas_quand_openrouter_est_servi():
     assert [m["id"] for m in seul if m["default"]] == [FLASH]
 
 
-def test_le_travail_emporte_les_hotes_epingles():
+def test_le_travail_emporte_les_regles_de_routage():
     c = runner_models.charge(FLASH)
     assert c["model_family"] == "openrouter" and c["effort"] == "medium"
     assert c["max_output_tokens"] == 16000
-    assert c["providers"] == ["deepinfra/fp8", "parasail/fp8"]
-    assert "providers" not in runner_models.charge("claude-sonnet-5")
+    assert c["routing"] == {
+        "only": list(runner_models.HEBERGEURS),
+        "quantizations": ["fp8", "fp16", "bf16", "fp32"],
+        "max_price": {"prompt": 0.16, "completion": 0.65}, "zdr": True}
+    # Un worker d'avant les règles : les mêmes hébergeurs, en fp8.
+    assert c["providers"] == [f"{h}/fp8" for h in runner_models.HEBERGEURS]
+    assert not {"routing", "providers"} & set(runner_models.charge("claude-sonnet-5"))
+    assert runner_models.routage("inconnu") is None
 
 
-def test_un_modele_route_sans_hote_epingle_fait_echouer_le_chargement():
-    """Le module entier est rejoué avec une liste vidée : c'est l'import qui refuse."""
+@pytest.mark.parametrize("avant, apres, motif", [
+    ("prix_max=(1.80, 3.80)", "prix_max=None", "deepseek-v4-pro.*sans `prix_max`"),
+    ('"mistral", "nebius", "tens', '"mistral", "sans-region", "tens', "sans-region"),
+])
+def test_un_catalogue_sans_prix_ou_sans_region_ne_se_charge_pas(avant, apres, motif):
+    """Le module entier est rejoué avec la valeur changée : c'est l'import qui refuse."""
     source = pathlib.Path(runner_models.__file__).read_text(encoding="utf-8")
-    hotes = 'providers=("parasail/fp8", "deepinfra/fp8")'
-    assert source.count(hotes) == 1
+    assert source.count(avant) == 1
     exec(compile(source, "catalogue", "exec"), {"__name__": "catalogue"})
-    with pytest.raises(ValueError, match="minimax/minimax-m3.*sans hôte épinglé"):
-        exec(compile(source.replace(hotes, "providers=()"), "catalogue", "exec"),
+    with pytest.raises(ValueError, match=motif):
+        exec(compile(source.replace(avant, apres), "catalogue", "exec"),
              {"__name__": "catalogue"})
 
 
@@ -294,52 +302,37 @@ def test_l_hote_qui_a_servi_le_tour_part_au_journal(tour_partage):
 
 # ── 4. où tourne un modèle ───────────────────────────────────────────────────
 
-def test_chaque_hote_epingle_dit_ou_il_tourne():
-    """Un hôte ajouté à une liste sans sa région ferait servir un modèle sans dire où il
-    tourne : `hebergement` lève, et ce banc le voit."""
+def test_chaque_modele_dit_ou_il_tourne():
     for m in runner_models.MODELES:
         h = runner_models.hebergement(m.id)
         assert h and h["region"] in ("us", "eu", "cn") and h["hosts"], m.id
 
 
 def test_la_region_d_un_modele_est_la_pire_de_ses_hotes(monkeypatch):
-    assert runner_models.hebergement("claude-sonnet-5")["region"] == "us"
+    sonnet = runner_models.hebergement("claude-sonnet-5")
+    assert sonnet["region"] == "us" and sonnet["routed"] is False
+    assert [h["role"] for h in sonnet["hosts"]] == ["only"]
     assert runner_models.hebergement("mistral-large-2512")["region"] == "eu"
     flash = runner_models.hebergement(FLASH)
     assert flash["region"] == "us" and flash["router"] == {"name": "OpenRouter", "region": "us"}
-    assert [(h["name"], h["region"], h["role"]) for h in flash["hosts"]] == [
-        ("DeepInfra", "us", "first"), ("Parasail", "us", "last_backup")]
-    # DeepSeek V4 Pro : un seul hôte, sans secours.
-    assert [(h["name"], h["role"])
-            for h in runner_models.hebergement("deepseek/deepseek-v4-pro")["hosts"]] == [
-        ("DeepInfra", "only")]
-    # MiniMax M3 : deux hôtes, tous aux US.
-    minimax = runner_models.hebergement("minimax/minimax-m3")
-    assert minimax["region"] == "us"
-    assert [(h["name"], h["region"], h["role"]) for h in minimax["hosts"]] == [
-        ("Parasail", "us", "first"), ("DeepInfra", "us", "last_backup")]
-    # Premier hôte aux US, un secours en Chine : la Chine, dite.
-    modele_en_chine(monkeypatch, FLASH)
-    mixte = runner_models.hebergement(FLASH)
-    assert mixte["hosts"][0]["region"] == "us" and mixte["region"] == "cn"
+    # Routé : les hébergeurs que le routeur peut choisir, sans ordre.
+    assert flash["routed"] is True and {h["role"] for h in flash["hosts"]} == {"backup"}
+    assert [h["name"] for h in flash["hosts"]] == [
+        runner_models.HOTES[h][0] for h in runner_models.HEBERGEURS]
+    # Un seul hébergeur admis en Chine : la Chine, dite.
+    hebergeur_en_chine(monkeypatch)
+    assert runner_models.hebergement(FLASH)["region"] == "cn"
     assert runner_models.hebergement("inconnu") is None
 
 
-def test_un_hote_inconnu_leve(monkeypatch):
-    m = runner_models._PAR_ID[FLASH]
-    monkeypatch.setitem(runner_models._PAR_ID, FLASH, m._replace(providers=("nouveau/fp8",)))
-    with pytest.raises(KeyError):
-        runner_models.hebergement(FLASH)
-
-
 # ── 5. l'org qui écarte les modèles qui tournent en Chine ────────────────────
-# Aucun modèle du catalogue n'y tourne : ces bancs donnent à FLASH un secours fictif en
-# Chine (`tests/_modele_en_chine.py`).
+# Aucun hébergeur admis n'y est : ces bancs en ajoutent un, fictif
+# (`tests/_modele_en_chine.py`).
 
 @pytest.fixture
 def chine(monkeypatch):
     from oto_mcp import db
-    modele_en_chine(monkeypatch, FLASH)
+    hebergeur_en_chine(monkeypatch)
     vu = {"permise": True}
     from oto_mcp.capabilities import _cle_exigee
     monkeypatch.setattr(db.regions_de_modeles, "chine_permise", lambda org: vu["permise"])
@@ -379,18 +372,25 @@ def test_un_travail_deja_en_file_est_arrete_a_la_reservation(chine, monkeypatch)
     assert out["delegation_refusee"] == arrete["raison"]
 
 
-# ── 6. les hôtes servis viennent du catalogue, à la réservation ──────────────
+# ── 6. les règles servies viennent du catalogue, à la réservation ────────────
 
 M3 = "minimax/minimax-m3"
 _ANCIENNE = ["parasail/fp8", "autre/fp8", "ancien/fp8"]
+_ANCIENNES_REGLES = {"only": ["autre"], "zdr": False}
+
+
+def _du_catalogue(payload, model) -> bool:
+    return (payload["routing"] == runner_models.routage(model)
+            and payload["providers"] == runner_models.hotes(model))
 
 
 @pytest.fixture
-def reserver(monkeypatch, chine):
+def reserver(monkeypatch):
     """Le `claim` d'un worker de plateforme, sur un travail tel que la file le garde."""
     from oto_mcp.capabilities import _modele
     from oto_mcp.capabilities._types import ResolvedCtx
     monkeypatch.setattr(_modele, "modele_eteint", lambda org, model: False)
+    monkeypatch.setattr(_modele, "region_bloquee", lambda org, model: False)
     monkeypatch.setattr(runner_jobs, "_delegue", lambda j, bail, sub: j)
     monkeypatch.setattr(runner_jobs, "_cle_de_modele", lambda org, depot: ("cle-org", None))
     monkeypatch.setattr(runner_jobs.db, "arreter_definitivement", lambda *a: True)
@@ -409,29 +409,17 @@ def _charge_en_file(model=M3, **kw):
             "max_output_tokens": 16000, **kw}
 
 
-def test_un_travail_reste_en_file_part_avec_les_hotes_du_jour(reserver):
-    en_file = _charge_en_file(providers=list(_ANCIENNE))
+def test_un_travail_reste_en_file_part_avec_les_regles_du_jour(reserver):
+    en_file = _charge_en_file(providers=list(_ANCIENNE), routing=dict(_ANCIENNES_REGLES))
     servi = reserver(en_file)
-    assert servi["model_key"] == "cle-org"
-    assert servi["payload"]["providers"] == runner_models.hotes(M3)
+    assert servi["model_key"] == "cle-org" and _du_catalogue(servi["payload"], M3)
     assert en_file["providers"] == _ANCIENNE, "le travail stocké ne change pas"
+    assert en_file["routing"] == _ANCIENNES_REGLES
 
 
-def test_la_suite_d_un_run_part_avec_les_hotes_du_jour(reserver):
-    """`modele_du_run` rend le modèle du run, pas ses hôtes : la réservation les pose."""
-    servi = reserver(_charge_en_file(FLASH), kind="continue")
-    assert servi["payload"]["providers"] == runner_models.hotes(FLASH)
-
-
-def test_chine_ecartee_seuls_les_hotes_du_catalogue_partent(reserver, chine):
-    """La région se juge et l'appel part sur la même liste."""
-    chine["permise"] = False
-    servi = reserver(_charge_en_file(providers=list(_ANCIENNE)))
-    assert "delegation_refusee" not in servi
-    regions = {runner_models.HOTES[p.split("/")[0]][1] for p in servi["payload"]["providers"]}
-    assert regions == {"us"}
-    arrete = reserver(_charge_en_file(FLASH, providers=["deepinfra/fp8"]))
-    assert "Chine" in arrete["delegation_refusee"] and "model_key" not in arrete
+def test_la_suite_d_un_run_part_avec_les_regles_du_jour(reserver):
+    """`modele_du_run` rend le modèle du run, pas ses règles : la réservation les pose."""
+    assert _du_catalogue(reserver(_charge_en_file(FLASH), kind="continue")["payload"], FLASH)
 
 
 def test_un_modele_sorti_du_catalogue_est_arrete_a_la_reservation(reserver):
@@ -440,24 +428,30 @@ def test_un_modele_sorti_du_catalogue_est_arrete_a_la_reservation(reserver):
     assert "model_key" not in arrete
 
 
-def test_un_modele_sans_hote_epingle_n_en_emporte_aucun():
+def test_un_modele_non_route_n_emporte_aucune_regle():
     servi = runner_jobs._charge_servie({"id": 5, "org_id": 42, "payload": {
         "model": "claude-sonnet-5", "model_family": "anthropic",
-        "providers": ["parasail/fp8"]}})
-    assert "providers" not in servi["payload"]
+        "providers": ["parasail/fp8"], "routing": _ANCIENNES_REGLES}})
+    assert not {"providers", "routing"} & set(servi["payload"])
 
 
 @pytest.mark.parametrize("kind", ["start", "continue"])
-def test_les_hotes_ne_se_declarent_pas_a_l_enfilage(monkeypatch, chine, kind):
+def test_les_regles_ne_se_declarent_pas_a_l_enfilage(monkeypatch, kind):
     """Comme la famille : retirés de la charge reçue, déduits du modèle."""
     from oto_mcp.capabilities import _modele
     from oto_mcp.capabilities._types import ResolvedCtx
     monkeypatch.setattr(_modele, "modele_eteint", lambda org, model: False)
+    monkeypatch.setattr(_modele, "region_bloquee", lambda org, model: False)
+    monkeypatch.setattr(_cle_exigee, "manquantes", lambda *a, **k: [])
     monkeypatch.setattr(runner_jobs._abonnement, "exiger_a_la_pose", lambda *a, **k: None)
     monkeypatch.setattr(runner_jobs.db, "modele_du_run", lambda run, org: {
         "model": M3, "model_family": "openrouter"})
     charge = runner_jobs.charge_et_modele(
         ResolvedCtx(sub="u-1", org_id=42),
         runner_jobs.JobsInput(op="enqueue", kind=kind, run_id="run-9",
-                              payload={"model": M3, "providers": ["autre/fp8"]}))
-    assert charge.get("providers") == (runner_models.hotes(M3) if kind == "start" else None)
+                              payload={"model": M3, "providers": ["autre/fp8"],
+                                       "routing": _ANCIENNES_REGLES}))
+    if kind == "start":
+        assert _du_catalogue(charge, M3)
+    else:
+        assert not {"providers", "routing"} & set(charge)

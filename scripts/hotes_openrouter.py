@@ -1,27 +1,28 @@
-"""Les hôtes OpenRouter épinglés servent-ils encore, et déclarent-ils ne pas conserver ?
+"""Les règles de routage OpenRouter (`runner_models.routage`) laissent-elles un hébergeur à
+chaque modèle, et ceux qu'elles admettent déclarent-ils toujours ne pas conserver ?
 
-Juge chaque hôte de `runner_models.Modele.providers` sur trois points :
+1. Chaque hébergeur de `runner_models.HEBERGEURS` : sa page (`/provider/<hôte>`) déclare
+   `retainsPrompts: false` et `safetyRetention: false`.
+2. Chaque modèle routé : ses endpoints (`/api/v1/models/<id>/endpoints`) passés aux règles
+   du catalogue (hébergeur admis, quantification, prix maximum) et à la liste ZDR
+   (`/api/v1/endpoints/zdr`). Aucun ne reste : erreur. Un seul hébergeur : signalé.
 
-1. il sert encore ce modèle (`/api/v1/models/<id>/endpoints`) ;
-2. son endpoint figure, pour ce modèle, dans la liste ZDR d'OpenRouter
-   (`/api/v1/endpoints/zdr`) ;
-3. sa page (`/provider/<hôte>`) déclare `retainsPrompts: false` et `safetyRetention: false`.
+Nomme aussi les hébergeurs qui rempliraient ces règles sans être admis au catalogue, et le
+prix de chacun ($ par million de jetons : entrée / sortie / cache lu).
 
 Il lit une politique DÉCLARÉE, il ne prouve rien de plus : `verifiedZdr`, que la page porte
 aussi, dit si OpenRouter l'a vérifiée.
-
-Donne aussi le prix de chacun ($ par million de jetons : entrée / sortie / cache lu).
 
 Lecture publique : ni clé, ni appel à un modèle. Elle dépend du réseau : jouée chaque jour
 par `.github/workflows/hotes-openrouter.yml`, jamais en CI ordinaire.
 
 Lancer :  PYTHONPATH=$PWD .venv/bin/python -m scripts.hotes_openrouter
-Code de sortie : 0 si tous les hôtes conviennent ; 1 si un hôte manque à l'un des trois
-points, ou si une lecture échoue (l'exception le dit) : ne pas savoir n'est pas un succès.
+Code de sortie : 1 si un hébergeur admis ne déclare plus sa politique, si un modèle n'a plus
+d'hébergeur, ou si une lecture échoue (l'exception le dit) : ne pas savoir n'est pas un
+succès. 0 sinon.
 """
 from __future__ import annotations
 
-import functools
 import json
 import re
 import sys
@@ -76,29 +77,47 @@ def _prix(endpoint: dict) -> str:
                       if endpoint["pricing"].get(cle) is not None else "?" for cle in _PRIX)
 
 
+def _hote(slug: str) -> str:
+    return slug.split("/", 1)[0]
+
+
+def conforme(endpoint: dict, regles: dict) -> bool:
+    """L'endpoint passe-t-il la quantification et le prix maximum des règles ? L'hébergeur
+    et la liste ZDR se jugent à part (`main`)."""
+    return (endpoint.get("quantization") in regles["quantizations"]
+            and all(round(float(endpoint["pricing"][cle]) * 1e6, 6) <= plafond
+                    for cle, plafond in regles["max_price"].items()))
+
+
 def main() -> int:
-    refuses = 0
+    erreurs = 0
+    print("Hébergeurs admis")
+    for hote in runner_models.HEBERGEURS:
+        defauts = conservations(hote)
+        erreurs += bool(defauts)
+        print(f"  {'✗' if defauts else '✓'} {hote}"
+              + (f" : {', '.join(defauts)} n'est pas `false`" if defauts else ""))
     zdr = liste_zdr()
-    politique = functools.cache(conservations)
     for m in runner_models.MODELES:
-        if not m.providers:
+        regles = runner_models.routage(m.id)
+        if not regles:
             continue
         print(m.id)
-        ici = servis(m.id)
-        for slug in m.providers:
-            defauts = [f"{cle} n'est pas `false`" for cle in politique(slug.split("/", 1)[0])]
-            if slug not in ici:
-                defauts.append("ne sert plus ce modèle")
-            if (m.id, slug) not in zdr:
-                defauts.append("absent de la liste ZDR")
-            if defauts:
-                refuses += 1
-                print(f"  ✗ {slug} : {', '.join(defauts)}")
-            else:
-                print(f"  ✓ {slug} : {_prix(ici[slug])}")
-    if refuses:
-        print(f"{refuses} hôte(s) épinglé(s) à remplacer dans oto_mcp/runner_models.py")
-    return 1 if refuses else 0
+        passent = {slug: e for slug, e in servis(m.id).items()
+                   if (m.id, slug) in zdr and conforme(e, regles)}
+        admis = {slug for slug in passent if _hote(slug) in regles["only"]}
+        for slug, e in sorted(passent.items()):
+            print(f"  {'✓' if slug in admis else '·'} {slug} : {_prix(e)}"
+                  + ("" if slug in admis else " (pas admis au catalogue)"))
+        hebergeurs = {_hote(slug) for slug in admis}
+        if not hebergeurs:
+            erreurs += 1
+            print("  ✗ aucun hébergeur ne remplit les règles : ses appels échouent")
+        elif len(hebergeurs) == 1:
+            print("  ⚠ un seul hébergeur : aucun secours s'il refuse")
+    if erreurs:
+        print(f"{erreurs} point(s) à corriger dans oto_mcp/runner_models.py")
+    return 1 if erreurs else 0
 
 
 if __name__ == "__main__":

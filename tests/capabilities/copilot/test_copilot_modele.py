@@ -72,7 +72,42 @@ def test_flux_assemble_le_message(monkeypatch):
     assert msg["content"][2]["input"] == {"datastore": 4}
     assert msg["usage"] == {"input_tokens": 10, "cache_read_input_tokens": 5,
                             "output_tokens": 30}
-    assert "thinking-display-updates-2026-08-18" in vus["h"]["anthropic-beta"]
+    assert vus["h"]["anthropic-beta"].split(",") == [
+        "thinking-display-updates-2026-08-18", "thinking-binding-controls-2026-08-01"]
+
+
+def test_une_reflexion_vide_garde_sa_signature():
+    """The usual thinking block of the 5.6 models has no text: it goes back as it came."""
+    a = modele.Assembleur()
+    for ev in (EVENTS[1], EVENTS[3], EVENTS[4]):
+        a.nourrir(ev)
+    assert a.message()["content"] == [{"type": "thinking", "thinking": "", "signature": "sig"}]
+
+
+@pytest.mark.parametrize("ou", ["message_start", "message_delta"])
+def test_les_reflexions_ecartees_sont_journalisees(monkeypatch, caplog, ou):
+    ecartees = [{"type": "thinking_dropped", "path": "messages.3.content.0",
+                 "reason": "prefix_binding_mismatch"},
+                {"type": "thinking_dropped", "path": "messages.5.content.0",
+                 "reason": "prefix_binding_mismatch"},
+                {"type": "un_type_neuf", "path": "messages.7.content.0"}]
+    events = json.loads(json.dumps(EVENTS))
+    if ou == "message_start":
+        events[0]["message"]["input_transformations"] = ecartees
+    else:
+        events[-2]["input_transformations"] = ecartees
+    _brancher(monkeypatch, lambda req: httpx.Response(200, content=_sse(events)))
+    with caplog.at_level("INFO", logger=modele.logger.name):
+        assert _jouer()[-1][0] == "end"
+    assert "'thinking_dropped/prefix_binding_mismatch': 2" in caplog.text
+    assert "messages.3.content.0" in caplog.text
+
+
+def test_rien_d_ecarte_rien_au_journal(monkeypatch, caplog):
+    _brancher(monkeypatch, lambda req: httpx.Response(200, content=_sse(EVENTS)))
+    with caplog.at_level("INFO", logger=modele.logger.name):
+        _jouer()
+    assert "écartée" not in caplog.text
 
 
 def test_erreur_du_fournisseur_sans_la_cle(monkeypatch):
@@ -86,8 +121,9 @@ def test_erreur_du_fournisseur_sans_la_cle(monkeypatch):
 
 def test_corps_de_requete():
     c = modele.corps_de_requete("sys", [{"name": "t"}], [{"role": "user", "content": "x"}])
-    assert c["thinking"] == {"type": "adaptive", "display": "updates"}
-    assert c["output_config"] == {"effort": "medium"} and c["model"] == "claude-opus-5-5"
+    assert c["thinking"] == {"type": "adaptive", "display": "updates",
+                             "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
+    assert c["output_config"] == {"effort": "medium"} and c["model"] == modele.MODELE
     assert c["system"][0]["cache_control"] == {"type": "ephemeral"}
     assert c["stream"] is True
 

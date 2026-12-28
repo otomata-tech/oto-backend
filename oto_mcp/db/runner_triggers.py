@@ -57,6 +57,14 @@ DDL_COLONNE_HOOK_AUTH_CONFIG = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT 
 # ET par le démarrage, sous garde de catalogue — même DDL. NULL = celui du catalogue.
 COLONNE_EFFORT = "effort"
 DDL_COLONNE_EFFORT = f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS {COLONNE_EFFORT} TEXT"
+# Ce que l'agent nommait AVANT qu'une révision réécrive son modèle, `{"model": …,
+# "forfait_prete_model": …}` : écrite par `20261222_1220_modeles_claude_56`, relue par son
+# seul retour arrière. Un modèle CHOISI l'efface (`update_trigger`) : le retour ne défait
+# jamais un choix. NULL = modèle jamais réécrit, ou choisi depuis. Posée par la révision
+# `20261222_1215_eteints_claude_56` ET par le démarrage, sous garde de catalogue — même DDL.
+COLONNE_MODELE_AVANT = "modele_avant"
+DDL_COLONNE_MODELE_AVANT = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS "
+                            f"{COLONNE_MODELE_AVANT} JSONB")
 # La date du dernier CHANGEMENT d'un agent — allumé, éteint, horaire, réglage, adresse,
 # propriétaire (docs/runner-et-automatisations.md §Dater un changement) : posée par la
 # révision `20261023_1033_trigger_updated_at` ET par le démarrage, sous garde de
@@ -700,6 +708,8 @@ def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
         else:
             sets.append(f"{k} = %s")
             vals.append(v)
+    if "model" in champs:
+        sets.append(f"{COLONNE_MODELE_AVANT} = NULL")
     sets.append(_CHANGEMENT_PAR)
     vals.append(par)
     with _connect() as conn:

@@ -1,7 +1,7 @@
 """Which model answers a conversation (`docs/copilot.md` §Quel modèle répond).
 
 A conversation starts on the instance's DEFAULT model (`OTO_COPILOT_MODEL`, Claude Sonnet
-5.5) and moves to its STRONGER one (`OTO_COPILOT_MODEL_UP`, Claude Opus 5.5) on a fixed
+5.6) and moves to its STRONGER one (`OTO_COPILOT_MODEL_UP`, Claude Opus 5.6) on a fixed
 list of signs that the work is hard — never by asking a model to judge itself:
 
 - it changes what makes other things run or behave later — an agent, a schedule, a fleet,
@@ -17,6 +17,10 @@ list of signs that the work is hard — never by asking a model to judge itself:
 the default again. Never down inside one: a switch restarts the provider's cache, and the
 stronger model reads the default one's thinking blocks, not the reverse.
 
+**A conversation stored on a 5.5 model keeps it** when the instance's models change: one
+started on Sonnet 5.5 moves up to the current stronger model (which reads its thinking
+blocks), one already up on Opus 5.5 stays there (`FORTS_D_AVANT`).
+
 **A conversation created before this existed has no model** (`model` NULL): it keeps the
 model and the tool list it was started with — changing either under it would invalidate
 its cache and, on these models, its earlier reasoning.
@@ -31,8 +35,12 @@ from .modele import MODELE
 
 logger = logging.getLogger(__name__)
 
-DEFAUT = "claude-sonnet-5-5"
-FORT = "claude-opus-5-5"
+DEFAUT = "claude-sonnet-5-6"
+FORT = "claude-opus-5-6"
+#: The stronger models of before: a conversation on one of them is already up. Moving it
+#: again would restart its cache for nothing, and Opus 5.6 answers 400 on the key of an org
+#: without 30-day data retention, where Opus 5.5 works.
+FORTS_D_AVANT = frozenset({"claude-opus-5-5"})
 #: What a conversation without a model ran on: the model of the first version.
 HERITE = MODELE
 #: Consecutive failed tool batches before the conversation moves up.
@@ -91,6 +99,8 @@ def monter(fil: dict, raison: str) -> bool:
         return False
     haut = fort()
     if fil["model"] == haut:
+        return False
+    if fil["model"] in FORTS_D_AVANT and fil["model"] != defaut():
         return False
     logger.info("copilot : conversation %s passe de %s à %s (%s)",
                 fil.get("id"), fil["model"], haut, raison)

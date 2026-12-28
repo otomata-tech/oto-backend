@@ -704,6 +704,12 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
         conn.execute(runner_triggers.DDL_COLONNE_EFFORT)
     if _colonne_absente(conn, "runner_fleets", runner_fleets.COLONNE_EFFORT):
         conn.execute(runner_fleets.DDL_COLONNE_EFFORT)
+    # Le modèle d'avant une réécriture par révision — les mêmes que pose la révision
+    # `20261222_1215_eteints_claude_56` : ordre indifférent entre elles.
+    if _colonne_absente(conn, "runner_triggers", runner_triggers.COLONNE_MODELE_AVANT):
+        conn.execute(runner_triggers.DDL_COLONNE_MODELE_AVANT)
+    if _colonne_absente(conn, "runner_fleets", runner_fleets.COLONNE_MODELE_AVANT):
+        conn.execute(runner_fleets.DDL_COLONNE_MODELE_AVANT)
     # La recette d'un agent sans modèle — la même que pose la révision
     # `20261216_1105_triggers_recette` : ordre indifférent entre elles.
     if _colonne_absente(conn, "runner_triggers", runner_triggers.COLONNE_RECETTE):

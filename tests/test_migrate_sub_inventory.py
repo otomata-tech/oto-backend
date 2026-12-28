@@ -504,6 +504,8 @@ def test_toute_colonne_jsonb_est_triee_pour_la_fusion():
         # La recette d'un agent-recette : slug, version épinglée, params, numéro de
         # tableau — aucun principal (le propriétaire est la colonne `sub`).
         ("runner_triggers", "recipe"),
+        # Le modèle nommé avant une réécriture par révision : des ids de modèles.
+        ("runner_triggers", "modele_avant"), ("runner_fleets", "modele_avant"),
         # La configuration NON secrète de la porte d'un webhook : paramètres de
         # signature, nom d'en-tête, fin de la fenêtre d'installation — aucun sub.
         ("runner_triggers", "hook_auth_config"),

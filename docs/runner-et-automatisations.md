@@ -1111,7 +1111,8 @@ travail que ce que le modèle déclare :
 
 | Modèle | `effort` | `max_output_tokens` |
 |---|---|---|
-| `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-haiku-5-5` | — (celui du worker) | — (celui du worker) |
+| `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-haiku-5-5` | — (celui du worker) | — (celui du worker) |
+| `claude-sonnet-5-5`, `claude-opus-5-5` | — (celui du worker) | — (celui du worker) |
 | `claude-sonnet-5`, `claude-opus-5` | — (celui du worker) | — (celui du worker) |
 | `claude-haiku-4-5` | `none` | — |
 | `mistral-large-2512` | — | 8 192 |
@@ -1147,7 +1148,7 @@ pour ce modèle** (`efforts_admis`) :
 
 | Famille / modèle | Efforts qu'un agent peut déclarer |
 |---|---|
-| `anthropic` (Claude 5 / 5.5) | `low` `medium` `high` `xhigh` `max` |
+| `anthropic` (Claude 5 / 5.5 / 5.6) | `low` `medium` `high` `xhigh` `max` |
 | `claude-haiku-4-5` | aucun (il refuse tout effort) |
 | `openrouter` | `none` `minimal` `low` `medium` `high` `xhigh` `max` |
 | `mistral-medium-2604`, `mistral-small-2603` | `none` `high` |
@@ -1197,6 +1198,108 @@ payable, et `repli_api` envoie `sub:sonnet|opus|haiku` au modèle 5.5 du même t
   (`docs/credits-au-moment-de-l-appel.md`) : sans elles, un tour sur clé refacturée est
   `credits_unpriced` — refusé en `enforce`, servi sans réservation en `report`. Celles des
   ids d'avant restent : travaux en vol et reprises se règlent sous elles.
+
+### La génération Claude 5.6 passe devant (22/12/2026)
+
+`claude-sonnet-5-6` et `claude-opus-5-6` sont EN TÊTE du catalogue, puis `claude-haiku-5-5`,
+le Haiku courant, puis les ids d'avant (5.5 et 5), servis et routés jusqu'à ce que plus aucun
+agent ne les nomme. Sonnet 5.6 est le défaut proposé, et `sub:sonnet|opus` se replient sur la
+5.6. Tarifs identiques à la 5.5. Ce qui change pour un agent :
+
+- **un effort par défaut plus bas pour Sonnet, sur la ferme seulement** : sans effort
+  déclaré, la ferme n'en passe aucun au CLI, et Anthropic sert Sonnet 5.6 en `medium`, là où
+  Sonnet 5.5 était en `high`. Un agent qui en a besoin le déclare. Sur le worker maison, rien
+  ne baisse : il envoie toujours un effort, celui du travail ou le sien (oto-runner,
+  `agent_llm.DEFAULT_EFFORT`, `medium`, ou `OTO_RUNNER_EFFORT`) ;
+- ⚠️ **Opus 5.6 exige 30 jours de conservation des données** chez Anthropic : sur la clé
+  d'une org en « zero data retention » qui n'y est pas admise, chaque tour répond 400.
+  Sonnet 5.6 n'exige rien. À vérifier AVANT de changer ses agents (« Repérer une org en
+  zero data retention », ci-dessous) ;
+- ⚠️ **une réflexion rejouée après une édition de l'historique est un 400** : le worker porte
+  sa propre garde AVANT le tag (préalables, ci-dessous).
+
+**Trois préalables, tous AVANT LE TAG** (seul un tag déploie la prod) : dès lui, la 5.6 est le
+modèle par défaut et l'arrivée du repli d'un abonnement, donc un run peut tourner dessus sans
+qu'aucun agent en place ait changé.
+
+- ⚠️ **oto-runner #66 est déployée** : la garde du worker sur la réflexion rejouée ;
+- ⚠️ **les lignes de barème de Sonnet 5.6 et d'Opus 5.6 sont posées**, comme celles de la 5.5
+  (ci-dessus, `docs/credits-au-moment-de-l-appel.md`) : sans elles, un tour sur clé refacturée
+  est `credits_unpriced`. Celles des ids d'avant restent ;
+- ⚠️ **la révision `20261222_1215_eteints_claude_56` est jouée** : une org qui a éteint une 5.5
+  (`orgs.disabled_models`) a aussi la 5.6 éteinte. La 5.5 reste dans la liste. Elle pose aussi
+  `modele_avant` sur `runner_triggers` et `runner_fleets`, que le code neuf écrit.
+
+**Les agents en place passent à la 5.6 par une révision à part**,
+`20261222_1220_modeles_claude_56`, jouée **après le tag** qui porte le catalogue : jouée avant,
+le code servi lirait des ids inconnus. La 5 ET la 5.5 passent à la 5.6, `claude-haiku-4-5` à
+`claude-haiku-5-5`, sur `runner_triggers.model`, `forfait_prete_model` et
+`runner_fleets.model`. `runner_jobs` n'est pas réécrit.
+
+- ⚠️ **claude-sandbox-manager #26 est déployée sur la ferme AVANT elle** : c'est la version du
+  CLI posée sur la box qui connaît la 5.6, et qui décide de ce que servent les alias `sonnet`,
+  `opus` et `haiku` des agents `sub:*`, que la révision ne touche pas.
+- **Aucun agent ne repart, aucun ne s'arrête** : une ligne n'est réécrite que si l'org a allumé
+  l'ancien ET le nouveau modèle, ou éteint les deux. Sinon elle garde son modèle.
+- **Retour arrière** : chaque ligne réécrite garde ce qu'elle nommait dans `modele_avant`, et le
+  retrouve (la 5 revient en 5, la 5.5 en 5.5), sous la même condition. Un modèle choisi à la
+  main, avant ou après, ne redescend pas : le choisir efface `modele_avant`. Il se joue avant
+  de ramener un code qui ne connaîtrait pas la 5.6.
+
+Comptage après la révision. Attendu : aucune ligne où `laisse_expres` est faux (vrai : l'org a
+allumé l'un des deux modèles et éteint l'autre, l'agent garde le sien) :
+
+```sql
+SELECT t.source, t.model, r.vers,
+       (t.model = ANY(o.disabled_models)) IS DISTINCT FROM (r.vers = ANY(o.disabled_models))
+         AS laisse_expres, count(*)
+FROM (SELECT 'agent' AS source, org_id, model FROM runner_triggers
+      UNION ALL SELECT 'pret', org_id, forfait_prete_model FROM runner_triggers
+      UNION ALL SELECT 'campagne', org_id, model FROM runner_fleets) t
+JOIN orgs o ON o.id = t.org_id
+JOIN (VALUES ('claude-sonnet-5', 'claude-sonnet-5-6'), ('claude-sonnet-5-5', 'claude-sonnet-5-6'),
+             ('claude-opus-5', 'claude-opus-5-6'), ('claude-opus-5-5', 'claude-opus-5-6'),
+             ('claude-haiku-4-5', 'claude-haiku-5-5')) r(de, vers) ON r.de = t.model
+GROUP BY 1, 2, 3, 4;
+```
+
+**Repérer une org en « zero data retention »** (documentation d'Anthropic lue le 22/12/2026 :
+[conservation](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention),
+[réglages d'org](https://platform.claude.com/docs/en/api/compliance/organizations/settings/retrieve)).
+Rien dans notre base ne le dit, et la clé de modèle qu'une org dépose ne permet pas de le
+lire. D'abord les orgs à vérifier : celles qui paient sur LEUR clé et dont un agent est sur
+Opus. Les autres tournent sur la clé partagée, qui se vérifie une fois.
+
+```sql
+SELECT t.org_id, count(*) AS agents_opus
+FROM (SELECT org_id, model FROM runner_triggers
+      UNION ALL SELECT org_id, model FROM runner_fleets) t
+JOIN connector_credentials c ON c.connector = 'anthropic' AND c.entity_type = 'org'
+                            AND c.entity_id = t.org_id::text
+WHERE t.model IN ('claude-opus-5', 'claude-opus-5-5')
+GROUP BY 1 ORDER BY 1;
+```
+
+Puis, org par org, du plus simple au plus sûr :
+
+1. **la demander à son admin Anthropic** : page
+   [Data retention](https://platform.claude.com/data-controls/retention) de la Claude Console,
+   sur le workspace de la clé. « Standard data retention » (ou « Anthropic managed ») : rien
+   à faire. ⚠️ Le réglage est PAR WORKSPACE : la réponse vaut pour celui de la clé déposée ;
+2. **avec son accord, un appel minimal** à `claude-opus-5-6` sur sa clé (`max_tokens` de
+   quelques jetons, facturé à elle). Une org concernée reçoit un 400 `invalid_request_error` :
+   « In order to access this model, your organization or workspace must have data retention
+   enabled. » C'est la seule réponse qui tranche : une org en zero data retention peut être
+   admise sur Opus 5.6 par Anthropic, et passe alors.
+
+Une API existe, mais pas pour nous : `GET /v1/compliance/organizations/{id}/settings` rend
+`api_zero_data_retention_enabled`. Elle exige une clé de conformité
+(`read:compliance_org_data`) que seul un client Claude Enterprise peut créer, et ne reflète
+pas le réglage d'un workspace. Ni la clé de modèle ni la clé Admin de la Console n'y ont accès.
+
+Une org concernée active les 30 jours sur le workspace de sa clé, ou garde Opus 5.5. ⚠️ La
+révision des agents en place n'exclut aucune org : pour qu'elle garde la 5.5, remettre ses
+agents dessus à la main, aussitôt la révision jouée.
 
 ⚠️ **Le backend se déploie avant le runner.** Un worker d'avant ce lot ignore
 `max_output_tokens` et applique sa variable d'hôte ; un worker d'après lève sur un
@@ -2743,7 +2846,7 @@ ces identifiants. D'où trois conséquences lisibles dans le code :
 - seul un **worker de plateforme** reçoit ce sandbox, et seul lui peut faire arrêter
   un travail faute de connexion — la file est ouverte aux membres, pas ce pouvoir.
 
-**Des ids PRÉFIXÉS.** La famille se DÉDUIT du modèle : `claude-sonnet-5-5` est la voie
+**Des ids PRÉFIXÉS.** La famille se DÉDUIT du modèle : `claude-sonnet-5-6` est la voie
 « clé de l'org », `sub:sonnet` est la voie « abonnement ». Le worker retire le préfixe.
 
 **La couture du partage : `_abonnement.peut_agir_pour`.** Au niveau de la PERSONNE : le

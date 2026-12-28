@@ -12,7 +12,7 @@ import pytest
 
 from oto_mcp.capabilities._types import AuthzDenied
 
-OPUS, SONNET, HAIKU = "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"
+OPUS, SONNET, HAIKU = "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"
 
 
 @pytest.fixture

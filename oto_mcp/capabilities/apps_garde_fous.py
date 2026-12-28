@@ -18,8 +18,9 @@ n'apprenne pas le standard le jour où on la partage.
 
 Les règles (`violations`), sur le manifeste normalisé (`apps_manifeste.forme`) :
 
-- `writes_without_roles` — le manifeste écrit (`set`, `add`, `remove`, ou un dépôt de
-  fichiers `files`) sans déclarer de `roles` : chaque lecteur écrit tout ;
+- `writes_without_roles` — le manifeste écrit (`set`, `add`, `remove`, des fichiers joints
+  aux lignes d'un tableau `files`, ou un dépôt de fichiers `files`) sans déclarer de
+  `roles` : chaque lecteur écrit tout ;
 - `default_role_writes` — le rôle par défaut (`apps_roles.resserrer`) écrit un tableau
   sans y avoir de périmètre de lignes (`rows`, `$email` / `$share`) : il doit être en
   lecture seule, ou n'écrire que les lignes du lecteur ;
@@ -123,7 +124,7 @@ _NATURE = {"session": "sessions or tokens", "secret": "invitations, keys or cred
            "droits": "roles, permissions or access", "identite": "user accounts or profiles"}
 
 # Les clés d'un tableau qui n'écrivent pas : tout le reste qui est vrai écrit (`set`,
-# `add`, `remove`, et ce qu'un geste à venir déclarerait).
+# `add`, `remove`, `files`, et ce qu'un geste à venir déclarerait).
 _LECTURE = frozenset({"table", "fields", "label", "title"})
 
 
@@ -196,7 +197,7 @@ def admin(role: str, defaut: Optional[str]) -> bool:
 
 
 def gestes(t: dict) -> list[str]:
-    """Ce qu'un tableau (vu par un rôle) écrit : `set`, `add`, `remove`…"""
+    """Ce qu'un tableau (vu par un rôle) écrit : `set`, `add`, `remove`, `files`…"""
     t = t or {}
     out = [k for k in ("set", "add") if t.get(k)]
     out += sorted(k for k, v in t.items()
@@ -226,7 +227,7 @@ def _v(regle: str, table: Optional[str], ops: list[str], role: Optional[str], fi
 
 def _lecture_seule(role: str, alias: str) -> str:
     return (f'in roles.{role}.tables set "{alias}": {{"set": {{}}, "add": []'
-            + '} (and "remove": false if declared). If roles.' + role + " has no `tables` "
+            + '} (and "remove": false, "files": false if declared). If roles.' + role + " has no `tables` "
             "key yet, add one listing EVERY table the role keeps (`true` keeps a table as "
             "declared): a `tables` key opens only the tables it names.")
 
@@ -381,7 +382,11 @@ def roles_a_declarer(manifest: dict) -> Optional[str]:
     if m.get("roles") or not ecrit(m):
         return None
     tables = m.get("tables") or {}
-    vues = ", ".join(f'"{a}": {{"set": {{}}, "add": []}}' if gestes(tables[a])
+    # `remove` et `files` s'héritent du manifeste : l'exemple les retire là où ils sont
+    # déclarés, sinon le rôle par défaut qu'il propose écrirait encore.
+    vues = ", ".join(f'"{a}": {{"set": {{}}, "add": []'
+                     + "".join(f', "{k}": false' for k in ("remove", "files") if tables[a].get(k))
+                     + "}" if gestes(tables[a])
                      else f'"{a}": true' for a in sorted(tables))
     return ('"roles": {"viewer": {"label": "Viewer", "tables": {' + vues + '}}, '
             '"member": {"label": "Member"}}, "default_role": "viewer"')

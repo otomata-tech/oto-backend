@@ -131,6 +131,7 @@ ASSEMBLAGE: tuple[str, ...] = (
     schema.runs.MODEL_SUBSCRIPTION_REPLI_PLATEFORME,  # repli d'un abonnement épuisé sur la clé de plateforme
     schema.runs.MODEL_SUBSCRIPTION_REPLI_QUAND,  # repli au plafond seulement, ou aussi déconnecté
     schema.apps.ARBRES,              # apps en plusieurs fichiers : contenus dédupliqués et arbres
+    schema.apps.FICHIERS_DE_LIGNE,   # fichiers joints à une ligne de tableau, servis par les apps
 )
 
 _SCHEMA = "".join(ASSEMBLAGE)

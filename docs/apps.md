@@ -89,14 +89,15 @@ des rôles (`roles: {admin: {…}, user: {…}}`) et un `default_role`, OBLIGATO
 qu'un rôle existe. Chaque rôle **resserre** le manifeste, jamais plus :
 
 - `tables` absent = tous les tableaux déclarés ; présent = ceux-là seuls, chacun `true`
-  ou `{fields?, set?, add?, remove?}` — une clé absente hérite du manifeste, une clé
-  présente en est un sous-ensemble (`set: {}`, `add: []`, `remove: false` : aucune
-  écriture). Jugé à l'écriture
+  ou `{fields?, set?, add?, remove?, files?}` — une clé absente hérite du manifeste, une
+  clé présente en est un sous-ensemble (`set: {}`, `add: []`, `remove: false`, `files:
+  false` : aucune écriture ; ce dernier ferme aussi la lecture des fichiers joints). Jugé à l'écriture
   (`apps_manifeste.forme`) : un rôle qui nomme ce que le manifeste n'ouvre pas est
   refusé, 400 `invalid_manifest` ; ses champs sont jugés contre le schéma comme ceux
   du manifeste.
 - `agents` (liste de noms, ou `{nom: true | {run?, input?}}`), `files` (`false` = ni
-  dépôt ni liste), `sections` (noms libres, retirés du HTML marqué — ci-dessous), `label`,
+  dépôt ni liste des fichiers d'APP ; ceux joints aux lignes se ferment tableau par
+  tableau), `sections` (noms libres, retirés du HTML marqué — ci-dessous), `label`,
   `rows` (périmètre de lignes, plus bas).
 
 **Qui tient quel rôle.** Le rôle d'app d'un PARTAGE de l'app
@@ -217,8 +218,8 @@ par défaut tous ceux que l'app déclare), `op=revoke_through_app` pour le retir
   ensemble. Un membre d'une org qui tient l'app par un partage d'org (accès par l'app,
   périmètre) ET par un partage nominatif (sans l'un ni l'autre) ne lit rien par l'app :
   c'est le partage nominatif qui dit ce qu'il voit, et il n'ouvre aucun tableau.
-- **Droit** : `write` si l'app écrit dans ce tableau (`set`, `add` ou `remove`), sinon `read` ; à
-  l'appel, `write` retombe à `read` si le manifeste resserré au rôle n'y écrit plus.
+- **Droit** : `write` si l'app écrit dans ce tableau (`set`, `add`, `remove` ou `files`),
+  sinon `read` ; à l'appel, `write` retombe à `read` si le manifeste resserré au rôle n'y écrit plus.
 - **Ne vaut que dans l'appel de CETTE app** : `apps_appel._par_l_app` ouvre une portée
   (`ContextVar`) le temps de l'appel, pour les seuls tableaux du manifeste resserré ;
   `DatastorePg._trouver` la consulte quand le lecteur ne tient pas le tableau lui-même
@@ -329,6 +330,9 @@ partage d'org qui en porte un : c'est le partage le plus précis qui dit ce qu'i
 - `add_row` : les champs du périmètre sont IMPOSÉS — la valeur du lecteur remplace la
   sienne, qu'ils soient dans `add` ou non ; le résumé du consentement montre la valeur
   imposée ; périmètre non résolu → 403 `row_scope_unresolved`.
+- les fichiers joints à une ligne (`list_files`, `file_url`, `upload_file`, `delete_file`
+  avec `table` + `row_id`) : la ligne est cherchée par la même requête — hors du
+  périmètre ou périmètre non résolu, 404 `row_not_found`, même avec un `file_id` juste.
 - le consentement juge exactement comme l'appel (`_geste`), et l'appel rejuge.
 - **un run d'agent n'hérite JAMAIS d'un tableau à périmètre** (`_droit_du_run`) : l'agent
   lit par les outils de tableau, qui ne posent pas ce filtre.
@@ -504,7 +508,7 @@ publique (seuls les projets le sont).
 
 | règle | quand |
 |---|---|
-| `writes_without_roles` | le manifeste écrit (`set`, `add`, `remove`, ou `files: true`) sans `roles` |
+| `writes_without_roles` | le manifeste écrit (`set`, `add`, `remove`, ou `files: true`, au manifeste ou sur un tableau) sans `roles` |
 | `default_role_writes` | le rôle par défaut écrit un tableau sans périmètre de lignes (`rows`, `$email` / `$share`) : lecture seule, ou les lignes du lecteur seules |
 | `access_table_write` | un tableau qui donne des droits écrit par le rôle par défaut ou un rôle non administrateur, **périmètre ou pas** (ajouter « moi, admin » dans sa propre ligne est une élévation). Nom : `permissions`, `privileges`, `acls`, droits, habilitations, `memberships`, `entitlements` avec n'importe quel préfixe ; `roles` seul ou préfixé par un porteur de droits (`user_roles`, `team_roles`…) ; `grants`, `admins`, `access`, `acces`, `capabilities` préfixés ainsi (`team_access`). Avec n'importe quel préfixe ou seuls, `roles`, `access`, `acces`, `admins`, `grants`, `capabilities`, ainsi que `acl_entries`, `user_groups` et `group_members`, comptent dès que le tableau RELIE UNE PERSONNE : une de ses colonnes connues du manifeste (`fields`, `set`, `add`, `rows`, réunis par numéro de tableau) désigne un compte (`email`, `sub`, `uid`, `login`, `owner`, `user`, `member` et leurs `*_id` / `*_email`, `account_id`, `person_id`, `principal_id`, `staff_id`…). Sans telle colonne, ce sont des données, et leur écriture par un rôle non administrateur reste un avertissement (`a_surveiller`). Les noms en camelCase se lisent en snake_case (`userRoles`) |
 | `access_field_write` | un champ qui décide d'un accès (`is_admin`, `permissions`, `access_level`, `user_role`…, camelCase compris : `isAdmin`) posable ou ajoutable par ces mêmes rôles ; un nom qui est aussi une donnée ordinaire (`role`, `roles`, `role_id`, `admin`, `access`, `scope`, `grants`) seulement sur un tableau de comptes, de profils ou de membres (`users`, `profiles`, `accounts`, `members`, `membres`, `staff`, `employees`, `equipe`, `participants`, `collaborateurs`, `team_members`, `workspace_members`, `tenant_members`…) ; sur ces tableaux comptent aussi `is_manager` et `permission_level` — le `role` d'un contact dans un CRM est son poste, et l'app ne tire aucun droit d'une ligne (ses rôles viennent des partages) |
@@ -880,7 +884,7 @@ ne rien dire de son existence. View reçoit 403 `app_view_only`.
 celle du 29/10). Le serveur ne distingue pas un clic du lecteur d'un appel que l'app fait
 seule : c'est l'écran hôte qui en juge, sur l'activation navigateur. Un geste qui écrit ou
 lance (`write_cell`, `update_row`, `add_row`, `upsert_row`, `remove_row`, `start_agent`,
-`upload_file`) exige toujours un **jeton de
+`upload_file`, `delete_file`) exige toujours un **jeton de
 consentement**, que seul l'écran hôte obtient :
 
 1. l'app DEMANDE le geste à l'écran hôte (`postMessage`) ;
@@ -1063,6 +1067,58 @@ Une équipe dépose un PDF, un tableur, un document Word dans une app, et un age
   `20261030_1300_app_files`, `20261030_1400_app_files_origin`) — la ligne reste, sans
   app, invisible, et la purge suivante retire son objet puis la ligne sans attendre les
   30 jours. Même famille que `copilot/pieces.py` : à converger.
+
+### Des fichiers sur une ligne (`tables.<t>.files: true`)
+
+La GED d'un dossier : un mandat, une lettre de mission, une pièce justificative JOINTS à
+la ligne d'un tableau, gardés tant que la ligne existe, ouverts à quiconque voit cette
+ligne. À côté des fichiers d'app ci-dessus (au lecteur, 30 jours), jamais à leur place.
+
+- **Le manifeste les déclare par tableau** : `tables: {dossiers: {table, fields, files:
+  true}}` (absent ou `false` : rien). Un rôle les retire d'un tableau par
+  `roles.<r>.tables.<t>.files: false`, jamais ne les ajoute — et c'est tout ou rien : ni
+  lus ni déposés. Le `files` d'un rôle (sans tableau) ne vaut que pour les fichiers d'app.
+- **Une écriture pour le standard de sécurité** (`apps_garde_fous.gestes`) : sur une app
+  exposée, un tableau `files: true` demande des `roles`, et le rôle par défaut l'écarte
+  (`files: false`) ou borne ses lignes (`rows`). Aucun rôle ne dit « lire les fichiers
+  sans en joindre » : c'est un partage VOIR auquel on pose un rôle qui garde `files`
+  (`op=set_role`) — Voir ne fait aucun geste.
+- **Ils appartiennent à la ligne** (`app_row_files` : tableau, ligne, app de provenance,
+  déposant, clé, nom, type, taille ; octets sous `app-files/<app_id>/…`). Toute app qui
+  déclare le tableau avec `files: true` montre les mêmes fichiers ; supprimer l'app de
+  provenance ne les retire pas (`app_id ON DELETE SET NULL`).
+- **Lire = voir la ligne** : `list_files` et `file_url` avec `table` + `row_id`. Jugé
+  comme une lecture de l'app (`_table` : auteur, lecteur, accès par l'app, prêt) puis la
+  ligne cherchée par la MÊME requête qu'une lecture (périmètre de lignes du lecteur +
+  `_id`), toujours — une ligne absente et une ligne hors du périmètre rendent le même 404
+  `row_not_found`. View suffit, aucun consentement. La liste dit `mine` (déposé par ce
+  lecteur), jamais qui l'a déposé. Le lien : 5 minutes, `attachment`.
+- **Écrire = pouvoir écrire la ligne** : `upload_file` avec `table` + `row_id` (le
+  consentement les porte ; la route `POST …/files` reçoit `table` et `row_id` en
+  parties du multipart) et `delete_file` (`table`, `row_id`, `file_id` — un geste, son
+  jeton ne vaut que pour CE fichier). Use + consentement, comme `write_cell` ; le tableau
+  en écriture pour le lecteur (ou l'accès par l'app, qui ouvre l'écriture dès que le
+  tableau déclare `set`, `add` ou `files`, ou le prêt). Qui peut écrire la ligne retire
+  n'importe lequel de ses fichiers, pas seulement les siens.
+- **Mêmes types et même taille** que les fichiers d'app (20 Mo, jugés sur les octets).
+  **Plafonds à l'org, pas au lecteur** : 200 fichiers par ligne (413 `row_files_full`),
+  10 Go par tableau (413 `table_storage_full`), tenus à l'insertion sous un verrou
+  consultatif du tableau (`db.apps.row_file_add`) ; un refus là retire l'objet posé. Les
+  fichiers d'une ligne supprimée comptent dans les 10 Go jusqu'à leur purge.
+- **Aucune rétention.** La purge des fichiers d'app (`app-files`, 30 jours) ne lit pas
+  cette table. `oto-mcp maintenance app-row-files` (timer quotidien) marque `orphaned_at`
+  sur un fichier dont la ligne — ou le tableau — n'existe plus, le démarque si la ligne
+  revient (restauration), et ne retire l'objet puis la ligne qu'après **30 jours de
+  grâce** (`APP_ROW_FILES_GRACE_JOURS`). Supprimer une ligne ne retire donc rien sur le
+  coup ; une fusion de doublons qui supprime la ligne perdante laisse ses fichiers
+  orphelins, purgés de même (ils ne suivent pas la ligne gardée).
+  Un `_id` de ligne est un uuid7 tiré par le serveur (`datastore/outils._new_id`) :
+  aucune ligne neuve n'hérite des fichiers d'une ligne supprimée.
+- **Hors phase 1** : un agent ne lit ni ne joint encore ces fichiers (`read_file`,
+  `put_file`, `start_agent.files` restent ceux du lecteur) ; l'export de périmètre les
+  classe avec leur tableau (`app_row_files.s3_key`), mais la purge de tenant ne retire par
+  préfixe que ceux dont l'app de provenance existe encore — les autres sont comptés
+  « hors préfixe ».
 
 ### Ce que le cadre isolé laisse sortir
 

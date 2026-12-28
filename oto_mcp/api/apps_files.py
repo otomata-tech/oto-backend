@@ -45,6 +45,11 @@ async def app_files_upload(request: Request, *, verifier: JWTVerifier) -> JSONRe
     draft = str(form.get("draft") or "").lower() in ("1", "true")
     # Posé par l'hôte seul, après sa propre confirmation (`apps_appel.exiger_confirmation`).
     confirmed = str(form.get("confirmed") or "").lower() in ("1", "true")
+    # Un fichier JOINT à une ligne : son tableau (nom du manifeste) et sa ligne.
+    table = form.get("table")
+    row_id = form.get("row_id")
+    table = str(table) if isinstance(table, str) and table else None
+    row_id = str(row_id) if isinstance(row_id, str) and row_id else None
 
     def _deposer():
         # Tout ce qui lit la base tourne ICI, hors de la boucle (le serveur est
@@ -56,7 +61,8 @@ async def app_files_upload(request: Request, *, verifier: JWTVerifier) -> JSONRe
             return apps_appel.deposer(ctx, app_id, str(consent) if consent else None,
                                       getattr(upload, "filename", None) or "file",
                                       getattr(upload, "content_type", None), data,
-                                      draft=draft, confirmed=confirmed)
+                                      draft=draft, confirmed=confirmed, table=table,
+                                      row_id=row_id)
 
     try:
         out = await run_in_threadpool(_deposer)
@@ -74,7 +80,10 @@ app_files_upload.contrat = ContratDeRoute(
         "a rendu pour `action=upload_file` et `file={name, size, media_type}` — jeton que "
         "seul l'écran hôte obtient, après avoir affiché ce résumé et reçu la confirmation "
         "du lecteur ; ce qui arrive doit y répondre. Seul le lecteur qui l'a déposé lit le fichier, et les "
-        "runs qu'il lance (`start_agent` avec `files`). `draft` (facultatif, `true`) : "
+        "runs qu'il lance (`start_agent` avec `files`). `table` et `row_id` (facultatifs, "
+        "ensemble) : le fichier est JOINT à cette ligne d'un tableau que l'app déclare "
+        "`files: true` — gardé sans limite de durée, lu par quiconque voit la ligne par "
+        "l'app, déposé par qui peut l'écrire ; le consentement porte les mêmes. `draft` (facultatif, `true`) : "
         "l'aperçu du brouillon de l'app, ses éditeurs seuls, comme l'appel. "
         "`confirmed` (`true`) : posé par l'hôte seul, après l'accord du lecteur dans son "
         "chrome, exigé quand le consentement a rendu `confirm: true`. Session "
@@ -89,7 +98,15 @@ app_files_upload.contrat = ContratDeRoute(
                       "`confirmed=true` : l'hôte le pose après l'accord du lecteur"),
         DeclaredError(403, "consent_invalid",
                       "jeton brûlé, expiré, d'un autre lecteur ou pour un autre fichier"),
-        DeclaredError(403, "files_not_allowed", "l'app ne déclare pas `files: true`"),
+        DeclaredError(403, "files_not_allowed",
+                      "l'app ne déclare pas `files: true` (ou, pour une ligne, pas sur ce "
+                      "tableau)"),
+        DeclaredError(400, "missing_row_id", "`table` sans `row_id`, ou l'inverse"),
+        DeclaredError(404, "row_not_found",
+                      "la ligne n'existe pas, ou n'est pas dans le périmètre du lecteur"),
+        DeclaredError(413, "row_files_full", "la ligne garde déjà 200 fichiers"),
+        DeclaredError(413, "table_storage_full",
+                      "les fichiers joints aux lignes du tableau atteignent 10 Go"),
         DeclaredError(404, "unknown_app", "app inconnue ou illisible pour l'appelant"),
         DeclaredError(413, "content_too_large",
                       "corps de plus de 20 Mo (plus l'enveloppe multipart) : refusé sur le "
@@ -104,5 +121,7 @@ app_files_upload.contrat = ContratDeRoute(
         "type": "object", "required": ["file", "consent"],
         "properties": {"file": {"type": "string", "format": "binary"},
                        "consent": {"type": "string"},
+                       "table": {"type": "string"},
+                       "row_id": {"type": "string"},
                        "confirmed": {"type": "boolean"}}}}},
 )

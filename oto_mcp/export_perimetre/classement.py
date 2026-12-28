@@ -153,6 +153,7 @@ CLASSEMENT: dict[str, Table] = {
     "apps": possedee(ParEntite()),
     "app_projects": indirecte(_APPS),
     "app_files": indirecte(_APPS, hors_base=("s3_key",), comptes=("sub",)),
+    "app_row_files": indirecte(_TABLEAUX, hors_base=("s3_key",), comptes=("uploaded_by",)),
     "app_revisions": indirecte(_APPS),
     # Les arbres d'une app en plusieurs fichiers et leurs contenus : un lien LOGIQUE à
     # l'app (`app_id` sans clé étrangère, `db/schema/apps.py::ARBRES`).

@@ -285,6 +285,14 @@ def test_key_or_balance_problem_stops_the_batch(monte, status):
     assert "key" in str(e.value) or "credits" in str(e.value)
 
 
+def test_a_404_says_the_model_needs_data_retention_and_names_the_way_out(monte):
+    from oto.tools.common.errors import UpstreamHTTPError
+    m, client, _, _ = monte
+    client.decide.side_effect = UpstreamHTTPError(404, {"message": "No endpoints"}, service="jev")
+    with pytest.raises(McpError, match="not offered without data retention.*Omit `model`"):
+        _fn(m, "jev_ask")({"n": 1}, {"q": NOUL}, model="typesafe/other")
+
+
 def test_a_402_mid_batch_bills_what_was_already_paid(monte):
     """⚠️ Regression: the refusal escaped via `ex.map` and billing was never recorded."""
     from oto.tools.common.errors import UpstreamHTTPError

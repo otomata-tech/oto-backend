@@ -55,11 +55,13 @@ def monde(live, monkeypatch):
                                               "set": {"status": ["won", "lost"]}, "add": []}}})
     app = db.apps.create(("user", auteur), org, title=f"Desk {u}", manifest=manifest,
                          html="", thumbnail=None, by=auteur)
-    db.apps.poser_apps_act_as(org, True)
     m = {"auteur": auteur, "lecteur": lecteur, "membre": membre, "org": org,
          "autre": autre, "ns_id": ns_id, "app": int(app["id"]), "row": ligne["_id"],
          "rev": ligne["_revision"], "manifest": manifest}
     _partager_app(m, "contributor")
+    # Permis APRÈS le partage : partager aurait prêté (`test_apps_partage_prete_db.py`),
+    # et ces tests partent d'une app que personne ne prête.
+    db.apps.poser_apps_act_as(org, True)
     return m
 
 

@@ -52,6 +52,8 @@ def seams(monkeypatch):
     # Le rôle Use (`contributor`) : aucun par défaut ; `can_use` suit alors `can_edit`.
     monkeypatch.setattr(ownership, "has_role_grant", lambda sub, t, rid, roles: False)
     monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i) if i == 5 else None)
+    # Personne n'est dit à coup sûr seul à avoir écrit l'app (`db/app_ecrivains.py`).
+    monkeypatch.setattr(db.app_ecrivains, "seul", lambda *a: None)
     # Aucun brouillon par défaut : une app d'avant, publiée à chaque écriture.
     monkeypatch.setattr(db.app_versions, "draft", lambda i: None)
     monkeypatch.setattr(db.apps, "create",
@@ -755,12 +757,12 @@ def test_preter_une_app_hors_standard_est_refuse(seams, exige, monkeypatch):
     monkeypatch.setattr(roles, "is_org_member", lambda sub, org: True)
     monkeypatch.setattr(apps_appel, "prets_permis", lambda org: True)
     prete = []
-    monkeypatch.setattr(db.apps, "set_acts_as", lambda *a: prete.append(a))
+    monkeypatch.setattr(db.apps, "set_acts_as", lambda *a, **k: prete.append(a))
     e = _hors_standard(lambda: A._app(CTX, A.AppInput(op="act_as", app_id=5, enabled=True,
                                                       expected_rev="abc")))
     assert "would lend access" in e.message and prete == []
     # Cesser de prêter ne se bloque jamais.
-    monkeypatch.setattr(db.apps, "set_acts_as", lambda *a: dict(ROW, id=5, acts_as=None))
+    monkeypatch.setattr(db.apps, "set_acts_as", lambda *a, **k: dict(ROW, id=5, acts_as=None))
     A._app(CTX, A.AppInput(op="act_as", app_id=5, enabled=False))
 
 
@@ -1055,7 +1057,7 @@ def test_eteint_preter_poser_un_role_et_partager_passent(seams, monkeypatch):
     class Prete(Exception):
         """Le prêt est écrit : le standard n'a rien refusé avant."""
 
-    def preter(*a):
+    def preter(*a, **k):
         raise Prete()
     monkeypatch.setattr(db.apps, "set_acts_as", preter)
     with pytest.raises(Prete):
@@ -1435,7 +1437,8 @@ def test_gouverner_l_app_se_juge_avant_son_verrou(seams, exige, monkeypatch, inp
 def test_le_partage_par_defaut_se_pose_sous_le_verrou_et_rejuge(seams, exige, monkeypatch):
     seams["defaut"] = "contributor"
     assert A._app(CTX, A.AppInput(op="create", title="x", manifest=CONFORME))["app"]
-    assert seams["verrous"] == [5] and len(seams["grants"]) == 1
+    # Repris par le prêt que ce partage pose (réentrant) : la même app, elle seule.
+    assert set(seams["verrous"]) == {5} and len(seams["grants"]) == 1
     # L'app relue sous le verrou ne respecte plus le standard : le partage n'est pas
     # posé, l'app reste privée et l'avertissement le dit — la création reste faite.
     clean, _ = M.forme(GOOD)

@@ -707,6 +707,10 @@ _SUB_COLUMNS = [
     ("apps", "acts_as"),
     # qui a écrit l'app ou son brouillon sans en être l'auteur : le journal suit la personne.
     ("apps", "edited_by"), ("apps", "draft_edited_by"),
+    # qui a écrit le manifeste et le HTML (`db/app_ecrivains.py`) : pareil.
+    ("apps", "manifest_by"), ("apps", "html_by"),
+    ("apps", "draft_manifest_by"), ("apps", "draft_html_by"),
+    ("app_revisions", "manifest_by"), ("app_revisions", "html_by"),
     # à qui un consentement de geste d'app a été donné — c'est aussi le journal des
     # gestes d'app : il suit la personne. Un consentement non brûlé ne vaut que deux
     # minutes ; repointé, il ne gêne rien (aucune unicité sur `sub`).

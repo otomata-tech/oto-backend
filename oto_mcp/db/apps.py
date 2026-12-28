@@ -36,6 +36,7 @@ from typing import Any, Iterable, Optional
 
 from psycopg.types.json import Jsonb
 
+from . import app_ecrivains
 from ._conn import _connect
 
 # Ce qu'une LISTE rend : de quoi dessiner une carte, jamais le HTML (une app pèse
@@ -75,7 +76,10 @@ _PRET_A = _pret("a.")
 # assemblé, mais change l'app. NULL = une app d'un seul fichier.
 _ARBRE = ("tree_id, (SELECT t.sha256 FROM app_trees t WHERE t.id = apps.tree_id) "
           "AS tree_sha")
-_TOUT = _CARTE + ", manifest, html, " + _VERSION + ", " + _PRET + ", " + _ARBRE
+# `acts_as_off` (le prêt coupé exprès) : l'app entière seule, jamais une liste.
+_TOUT = (_CARTE + ", manifest, html, " + _VERSION + ", " + _PRET + ", acts_as_off, "
+         + app_ecrivains.LUS + ", "
+         + _ARBRE)
 # Les révisions ORDINAIRES gardées par app ; les versions publiées, à part.
 MAX_REVISIONS = 50
 MAX_PUBLISHED = 200
@@ -92,6 +96,11 @@ class AppConflict(Exception):
     def __init__(self, current_rev: str):
         super().__init__(current_rev)
         self.current_rev = current_rev
+
+
+class PretChange(Exception):
+    """Ce sur quoi un prêt a été jugé (`set_acts_as`, `juge`) a changé avant son
+    écriture : rien n'a été écrit, l'appelant rejuge."""
 
 
 def app_rev(title: str, manifest: Any, html: str, thumbnail: Any) -> str:
@@ -132,11 +141,11 @@ def create(owner: tuple[str, str], context_org_id: Optional[int], *, title: str,
     with _connect() as conn:
         row = conn.execute(
             f"INSERT INTO apps (owner_type, owner_id, context_org_id, title, manifest, html, "
-            f"thumbnail, created_by, updated_by, edited_by) "
-            f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            f"thumbnail, created_by, updated_by, edited_by, manifest_by, html_by, writers_at) "
+            f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW()) "
             f"RETURNING {_TOUT}",
             (owner[0], str(owner[1]), context_org_id, title, Jsonb(manifest), html,
-             Jsonb(thumbnail) if thumbnail is not None else None, by, by, by),
+             Jsonb(thumbnail) if thumbnail is not None else None, by, by, by, by, by),
         ).fetchone()
         if project_id is not None:
             conn.execute("INSERT INTO app_projects (app_id, project_id, filed_by) "
@@ -350,14 +359,18 @@ def update(app_id: int, *, by: str, edited_by: Optional[str] = None,
            title: Optional[str] = None, manifest: Optional[dict] = None,
            html: Optional[str] = None, thumbnail: Any = ...,
            published: bool = False, note: Optional[str] = None,
-           fichiers: Any = ...) -> Optional[dict]:
+           fichiers: Any = ...,
+           noms: Optional[app_ecrivains.Noms] = None,
+           html_entier: bool = False) -> Optional[dict]:
     """Change les champs donnés (`thumbnail=None` l'efface ; omis, il reste). Écrit
     l'état précédent dans `app_revisions` d'abord. `None` = app inconnue.
     `fichiers` : l'arbre d'une app en plusieurs fichiers (`[(chemin, contenu)]`, dont
     `html` est l'assemblage), `None` pour revenir à un seul fichier ; omis, un `html`
     écrit sans son arbre fait aussi de l'app une app d'un seul fichier.
     `published` : l'état écrit est une version publiée (`op=restore`), avec `note`.
-    `by` devient l'auteur de l'app ; `edited_by` (défaut : `by`) dit qui a écrit."""
+    `by` devient l'auteur de l'app ; `edited_by` (défaut : `by`) dit qui a écrit.
+    `noms` : ceux du contenu qu'une restauration remet ; `html_entier` : `html` est envoyé
+    entier, pas retouché (`app_ecrivains`)."""
     with _connect() as conn:
         prior = conn.execute(
             f"SELECT {_TOUT} FROM apps WHERE id = %s FOR UPDATE", (app_id,)).fetchone()
@@ -372,7 +385,7 @@ def update(app_id: int, *, by: str, edited_by: Optional[str] = None,
         row = ecrire_sous_verrou(conn, prior, by=by, edited_by=edited_by, title=title,
                                  manifest=manifest,
                                  html=html, thumbnail=thumbnail, published=published,
-                                 note=note, arbre=arbre)
+                                 note=note, arbre=arbre, noms=noms, html_entier=html_entier)
     return with_rev(row)
 
 
@@ -392,7 +405,9 @@ def ecrire_sous_verrou(conn, prior: dict, *, by: str, edited_by: Optional[str] =
                        manifest: Optional[dict] = None, html: Optional[str] = None,
                        thumbnail: Any = ..., published: bool = False,
                        note: Optional[str] = None, extra_sets: Iterable[str] = (),
-                       arbre: Any = ...) -> dict:
+                       arbre: Any = ...,
+                       noms: Optional[app_ecrivains.Noms] = None,
+                       html_entier: bool = False) -> dict:
     """Le cœur d'une écriture de l'état vivant, sur la ligne `prior` déjà verrouillée
     (`FOR UPDATE`) par l'appelant : garde l'état remplacé dans `app_revisions` (avec sa
     marque de version publiée et sa note), purge, écrit. Partagé par `update` et la
@@ -407,23 +422,29 @@ def ecrire_sous_verrou(conn, prior: dict, *, by: str, edited_by: Optional[str] =
 
     La révision ne garde la marque de version publiée que si cette écriture REMPLACE
     la version (manifeste, HTML, ou une publication) : changer la carte d'une version
-    publiée la garde vivante, et en ferait sinon une deuxième copie épinglée."""
+    publiée la garde vivante, et en ferait sinon une deuxième copie épinglée.
+
+    `noms` : de qui vient le contenu écrit, quand ce n'est pas de qui l'écrit (un
+    brouillon publié, une version restaurée) ; omis, `app_ecrivains.apres`."""
     app_id = prior["id"]
+    avant = app_ecrivains.connus(prior, conn)
+    if noms is None:
+        noms = app_ecrivains.apres(avant, prior, edited_by or by, manifest, html, html_entier)
     remplace = published or manifest is not None or html is not None
     if html is not None and arbre is ...:
         arbre = None
     arbre_d_avant = prior.get("tree_id")
     conn.execute(
         "INSERT INTO app_revisions (app_id, title, manifest, html, thumbnail, edited_by, "
-        "author, published_at, note, saved_at, tree_id) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "author, published_at, note, saved_at, tree_id, manifest_by, html_by) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (app_id, prior["title"], Jsonb(prior["manifest"]),
          "" if arbre_d_avant else prior["html"],
          Jsonb(prior["thumbnail"]) if prior["thumbnail"] is not None else None,
          prior.get("edited_by") or prior["updated_by"], prior["updated_by"],
          prior.get("published_at") if remplace else None,
          prior.get("version_note") if remplace else None, prior.get("updated_at"),
-         arbre_d_avant),
+         arbre_d_avant, *avant),
     )
     # Deux bornes : les révisions ordinaires, puis les versions publiées — jamais l'une
     # ne pousse l'autre dehors.
@@ -447,8 +468,8 @@ def ecrire_sous_verrou(conn, prior: dict, *, by: str, edited_by: Optional[str] =
     # - si une autre personne que l'auteur la fait, elle est notée comme écrivain (par
     #   prudence : l'accord est exigé, l'auteur est prévenu) ;
     # - l'auteur en place qui ne change que la carte laisse `edited_by` tel quel.
-    sets = ["updated_at = NOW()", "updated_by = %s", *extra_sets]
-    params: list = [by]
+    sets = ["updated_at = NOW()", app_ecrivains.POSES, "updated_by = %s", *extra_sets]
+    params: list = [*noms, by]
     ecrivain = edited_by or by
     if remplace:
         sets.append("edited_by = %s")
@@ -542,32 +563,49 @@ def _purger_au_budget(conn, app_id: int) -> int:
     ).rowcount
 
 
-def set_acts_as(app_id: int, sub: Optional[str],
-                expected_rev: Optional[str] = None) -> Optional[dict]:
+# Ce qui, sur la ligne de l'app, décide d'un prêt (`set_acts_as`, `juge`) : sa version
+# (`rev`), qui l'a écrite, qui la prête déjà, si le prêt est coupé, à qui elle est et où
+# elle vit. Le reste (appartenances, partages, réglage d'org) se rejuge à chaque lecture.
+_JUGE_DU_PRET = ("rev", "updated_by", "edited_by", "manifest_by", "html_by", "acts_as", "acts_as_current",
+                 "acts_as_off", "owner_type", "owner_id", "context_org_id")
+
+
+def set_acts_as(app_id: int, sub: Optional[str], expected_rev: Optional[str] = None,
+                juge: Optional[dict] = None) -> Optional[dict]:
     """L'app prête les droits de `sub`, sur son manifeste VIVANT de cet instant (lu sous
     le verrou de la ligne : une écriture concurrente ne passe pas entre la lecture et
     l'empreinte) — ou plus rien (`sub=None`). `expected_rev` : la version que la personne
     a VUE ; une autre sous le verrou → `AppConflict`, rien n'est prêté (elle ne prête
     pas un manifeste qu'elle n'a pas lu). Ni révision ni `updated_by` : le contenu de
     l'app ne change pas. `None` = app inconnue. Le jugement (qui peut prêter, et quoi)
-    est celui de la capacité (`capabilities/apps.py`, `op=act_as`)."""
-    with _connect() as conn:
-        prior = conn.execute(
-            f"SELECT title, manifest, html, thumbnail, {_ARBRE} FROM apps WHERE id = %s "
-            "FOR UPDATE", (app_id,)).fetchone()
+    est celui de la capacité (`capabilities/apps.py`, `op=act_as` ; `apps_pret.py`, au
+    partage).
+
+    `juge` = la ligne sur laquelle l'appelant a jugé (ou les seules colonnes qui ont
+    compté) : relue ICI sous le verrou de la ligne, elle doit être la même sur ce qui
+    décide du prêt (`_JUGE_DU_PRET`), sinon `PretChange` et rien n'est écrit. C'est ce
+    qui fait de la décision et de l'écriture UNE transaction — `apps_verrou`, lui, ne
+    tient rien quand l'instance n'exige pas le standard de sécurité.
+
+    Ne plus prêter (`sub=None`) COUPE le prêt (`acts_as_off`), même si personne ne
+    prêtait : un partage ne le rallume pas. Prêter lève la coupure."""
+    with _connect() as conn, conn.transaction():
+        prior = with_rev(conn.execute(
+            f"SELECT {_TOUT} FROM apps WHERE id = %s FOR UPDATE", (app_id,)).fetchone())
         if prior is None:
             return None
-        if expected_rev is not None:
-            courant = rev_de(prior)
-            if courant != expected_rev:
-                raise AppConflict(courant)
+        if expected_rev is not None and prior["rev"] != expected_rev:
+            raise AppConflict(prior["rev"])
+        if juge is not None and any(prior[c] != juge[c] for c in _JUGE_DU_PRET if c in juge):
+            raise PretChange()
         return with_rev(conn.execute(
             "UPDATE apps SET acts_as = %s, "
             "acts_as_manifest = CASE WHEN %s::text IS NULL THEN NULL "
             f"ELSE {_empreinte('manifest')} END, "
-            "acts_as_at = CASE WHEN %s::text IS NULL THEN NULL ELSE NOW() END "
+            "acts_as_at = CASE WHEN %s::text IS NULL THEN NULL ELSE NOW() END, "
+            "acts_as_off = (%s::text IS NULL) "
             f"WHERE id = %s RETURNING {_TOUT}",
-            (sub, sub, sub, app_id)).fetchone())
+            (sub, sub, sub, sub, app_id)).fetchone())
 
 
 def apps_act_as_de_l_org(org_id: int) -> Optional[bool]:
@@ -618,8 +656,8 @@ def revision(app_id: int, revision_id: int) -> Optional[dict]:
     with _connect() as conn:
         row = conn.execute(
             "SELECT id, app_id, title, manifest, html, thumbnail, edited_by, author, "
-            "created_at, published_at, note, saved_at, tree_id FROM app_revisions "
-            "WHERE id = %s AND app_id = %s",
+            "created_at, published_at, note, saved_at, tree_id, manifest_by, html_by "
+            "FROM app_revisions WHERE id = %s AND app_id = %s",
             (revision_id, app_id),
         ).fetchone()
         if row is None or not row.get("tree_id"):

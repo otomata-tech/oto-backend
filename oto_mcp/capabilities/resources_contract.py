@@ -41,6 +41,7 @@ from pydantic import BaseModel, Field, RootModel
 from .. import ownership
 from . import _publication
 from ._types import DeclaredError
+from .apps_pret_contract import AppData
 
 # Les familles gouvernables. Source unique de l'énuméré publié ET du champ
 # `resource_type` de l'entrée : `tests/test_resources_output.py` la confronte aux
@@ -242,6 +243,8 @@ class ResourceTransferred(_Avertissement):
     new_owner: Optional[str] = None
     cascade: Optional[list[CascadeEntry]] = None
     notified: Optional[bool] = None
+    # Une APP : ce qu'elle montre encore de ses données, à qui en reste éditeur ou gérant.
+    data: Optional[AppData] = None
 
 
 class ResourceShared(_Avertissement):
@@ -273,6 +276,8 @@ class ResourceShared(_Avertissement):
     pending: Optional[bool] = None
     already_pending: Optional[bool] = None
     invitation_expires_at: Optional[str] = None
+    # Partage d'APP, en attente compris : ses données sont-elles prêtées, sinon pourquoi.
+    data: Optional[AppData] = None
     pending_note: Optional[str] = None
 
 

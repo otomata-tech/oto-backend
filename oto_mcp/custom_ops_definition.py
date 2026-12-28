@@ -18,7 +18,7 @@ refused: the key lives in the vault, never in this clear-text definition.
 from __future__ import annotations
 
 import re
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from . import custom_ops
 
@@ -81,11 +81,13 @@ def _variable_errors(variables: Any) -> list[str]:
     return errs
 
 
-def validate_definition(definition: Any, *, auth_header: Optional[str] = None) -> dict:
+def validate_definition(definition: Any, *, auth_header: Optional[str] = None,
+                        saved: Iterable[dict] = ()) -> dict:
     """The definition normalized — only the keys it carries, so a partial save
     leaves the others as they are — or `custom_ops.OperationsInvalid` naming every
     problem. `auth_header` = the card's `header_name` (header mode): refused as a
-    constant header."""
+    constant header. `saved` = the actions this definition replaces
+    (`custom_ops.validate_operations`)."""
     if not isinstance(definition, dict):
         raise custom_ops.OperationsInvalid(["the definition must be an object"])
     errs = [f"unknown key `{k}` (accepted: {', '.join(KEYS)})"
@@ -129,7 +131,8 @@ def validate_definition(definition: Any, *, auth_header: Optional[str] = None) -
             out["mcp_tools"] = list(dict.fromkeys(names))
     if "operations" in definition:
         try:
-            out["operations"] = custom_ops.validate_operations(definition["operations"])
+            out["operations"] = custom_ops.validate_operations(definition["operations"],
+                                                               saved=saved)
         except custom_ops.OperationsInvalid as e:
             errs += e.errors
     if errs:

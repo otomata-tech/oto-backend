@@ -50,10 +50,18 @@ ARGS_TRUNCATED_KEY = "_truncated"
 # `calllog.poser_emetteur`) : `{"name", "version"}` du logiciel client, tel que sa
 # session l'a déclaré à l'`initialize`. Pas un argument non plus : exclue des clés.
 ARGS_CLIENT_KEY = "_client"
+# La clé réservée qui dit qu'un appel dont la ligne porte l'issue réelle avait été annulé
+# par le client (`calllog.marquer_annule`) : `true`, ou absente. Exclue des clés.
+ARGS_CANCELLED_KEY = "_cancelled"
+# La clé réservée d'une écriture de tableau refusée (`calllog.poser_refus`) : les colonnes
+# déclarées qui l'ont bloquée et le code de chaque règle (`datastore/regle_attendue.py`),
+# pour les autres organisations du tableau. Exclue des clés.
+ARGS_REFUSED_KEY = "_refused"
 ARG_KEYS_SQL = (
     "COALESCE((SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys("
     "CASE WHEN jsonb_typeof(l.args) = 'object' THEN l.args ELSE '{}'::jsonb END) k "
-    f"WHERE k NOT IN ('{ARGS_TRUNCATED_KEY}', '{ARGS_CLIENT_KEY}')), "
+    f"WHERE k NOT IN ('{ARGS_TRUNCATED_KEY}', '{ARGS_CLIENT_KEY}', "
+    f"'{ARGS_CANCELLED_KEY}', '{ARGS_REFUSED_KEY}')), "
     "ARRAY[]::text[])"
 )
 

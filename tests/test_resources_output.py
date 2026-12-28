@@ -355,6 +355,12 @@ _REJOUES = {
     # #1176 : rejoué sur base réelle, les deux surfaces, dans
     # `tests/test_publication_exige_appartenance_1176.py`.
     "publish_requires_membership",
+    # Les deux surfaces, dans `tests/test_mode_de_publication_en_pause.py`.
+    "secret_link_paused",
+    # Les deux surfaces, dans `tests/test_ouvertures_sans_compte.py`.
+    "publication_reservee_a_l_humain",
+    # Rejoué sur base réelle dans `tests/test_partage_archivage.py`.
+    "project_archived",
     # oto#39 : rejoué dans `tests/test_partages_echeance_39.py`.
     "ttl_days_grant_only", "clear_expiry_grant_only", "ttl_days_and_clear_expiry",
     "not_group_member", "not_org_member", "unknown_user", "unknown_org",

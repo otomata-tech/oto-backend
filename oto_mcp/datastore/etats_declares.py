@@ -55,6 +55,8 @@ from __future__ import annotations
 from typing import Optional
 
 from .couches import unwrap
+from . import regle_attendue as ra
+from .trace import Faute, recu
 from .declaration import _fields, status_field
 
 
@@ -115,7 +117,9 @@ def etats_trahis(schema: Optional[dict], merged: dict, *,
                  f"queue, but it says what it accepts, and that is what is "
                  f"enforced here.")
         if written is None or cle in written:
-            errors.append(refus)
+            errors.append(Faute(refus, f"{cle}: expected one of the declared states, "
+                                       f"got {recu(valeur)}",
+                                colonne=cle, regle=ra.CHOIX))
         elif gelees is not None:
             gelees.append({"champ": str(cle), "refus": refus})
     return errors

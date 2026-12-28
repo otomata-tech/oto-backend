@@ -1,6 +1,7 @@
 """`CallContextMiddleware` — les axes-contexte de l'appel (`_org=`, `_account=`, …)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Optional
 
@@ -8,8 +9,9 @@ from fastmcp.server.middleware import Middleware
 from mcp.types import ErrorData, INVALID_PARAMS
 from starlette.concurrency import run_in_threadpool
 
-from .. import (access, call_axes, guide_run, outils_du_travail, outils_retires, providers,
-               quota_dns, redaction, run_org, session_org, verrou_org)
+from .. import (access, call_axes, fin_d_appel, guide_run, outils_du_travail,
+               outils_retires, providers, quota_dns, redaction, refused_identifier, run_org,
+               session_org, verrou_org)
 from ..mcp_errors import McpError
 from ..access import credits as budget
 from ..auth.hooks import current_user_sub_from_token
@@ -197,6 +199,9 @@ class CallContextMiddleware(Middleware):
             # garde le rôle de son porteur que pendant l'un des `oto_admin_*` que son
             # agent nomme (`verrou_org.outils_permis`). `oto_call` repose sa cible.
             undo.append((verrou_org.lever_outil, verrou_org.poser_outil(name)))
+            # The arguments, for the refusal of an identifier to name the tool's own
+            # (`refused_identifier`) in the error envelope, which is inside this one.
+            undo.append((refused_identifier.forget, refused_identifier.note(args)))
             # Relevé de résolution : posé EN PREMIER (donc reset EN DERNIER, LIFO) pour
             # que les seams l'aient pendant tout le handler ET que le calllog le relise
             # après. Inerte si rien ne le remplit — un dict vide n'ajoute aucune ligne.
@@ -296,16 +301,24 @@ class CallContextMiddleware(Middleware):
             try:
                 with quota_dns.sous_la_cle(cle_dns, compte=compte_dns):
                     result = await call_next(context)
-            except Exception as e:
-                # L'échec se règle aussi (budget seulement) : un refus net libère, le
-                # reste se règle au montant réservé — puis l'erreur de l'appel repart.
-                await run_in_threadpool(access.regler_echec, current_user_sub_from_token(),
-                                        name, session_org.current_call_trace(), e)
+            except (Exception, asyncio.CancelledError) as e:
+                # L'échec se règle aussi (budget ; quota si l'appel est coupé en vol) : un
+                # refus net libère, le reste se règle au montant réservé — puis l'erreur, ou
+                # l'annulation, repart. Hors de la portée annulée (`fin_d_appel`). Annulé
+                # une fois l'outil allé au bout, l'appel se règle selon son issue réelle.
+                releve = session_org.current_call_trace()
+                issue = fin_d_appel.issue_reelle(releve, e)
+                sub = current_user_sub_from_token()
+                await fin_d_appel.clore(
+                    fin_d_appel.regler(name, access.regler_appel, sub, name, releve)
+                    if issue is None else
+                    fin_d_appel.regler(name, access.regler_echec, sub, name, releve, issue), e)
                 raise
             # Le règlement de l'appel (L8), tant que son contexte (org, équipe) est
             # encore posé — hors boucle : il écrit les compteurs.
-            await run_in_threadpool(access.regler_appel, current_user_sub_from_token(),
-                                    name, session_org.current_call_trace())
+            await fin_d_appel.clore(fin_d_appel.regler(
+                name, access.regler_appel, current_user_sub_from_token(), name,
+                session_org.current_call_trace()))
             return _echo_account(result, _cible(name, args),
                                  rappel=await _rappel_de_l_appel())
         finally:

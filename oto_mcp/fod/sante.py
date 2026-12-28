@@ -13,19 +13,14 @@ vide y est refusé). Un identifiant inconnu rend `null`.
 from __future__ import annotations
 
 from typing import Any, Optional
-from urllib.parse import quote
 
 from .http import get as _get, post as _post
+from .segment import segment as _segment
 
 
 def _params(**kw: Any) -> dict[str, Any]:
     """Les seuls arguments donnés : `None` n'est jamais envoyé (httpx l'enverrait vide)."""
     return {k: v for k, v in kw.items() if v is not None}
-
-
-def _seg(valeur: str) -> str:
-    """Un identifiant posé dans le CHEMIN, échappé : il ne peut pas en changer la route."""
-    return quote(str(valeur), safe="")
 
 
 class _Finess:
@@ -35,7 +30,8 @@ class _Finess:
                     {"q": q, "departement": departement, "categorie": categorie, "limit": limit})
 
     def by_code(self, code: str) -> Optional[dict[str, Any]]:
-        return _get(f"/api/sante/finess/{code}")
+        etablissement = _segment("finess", code, source="a FINESS code (9 characters)")
+        return _get(f"/api/sante/finess/{etablissement}")
 
 
 class _HasEssms:
@@ -63,7 +59,8 @@ class _Medicaments:
                     _params(q=q, commercialises=commercialises, limit=limit))
 
     def fiche(self, cis: str) -> Optional[dict[str, Any]]:
-        return _get(f"/api/sante/medicaments/{_seg(cis)}")
+        medicament = _segment("cis", cis, source="an 8-digit CIS code")
+        return _get(f"/api/sante/medicaments/{medicament}")
 
 
 class _Essais:
@@ -79,7 +76,8 @@ class _Essais:
             terme=terme, pays=pays, statut=statut, limit=limit, page_token=page_token))
 
     def clinicaltrial(self, nct: str, pays: Optional[str] = None) -> Optional[dict[str, Any]]:
-        return _get(f"/api/sante/essais/clinicaltrials/{_seg(nct)}", _params(pays=pays))
+        essai = _segment("nct", nct, source="a trial number such as `NCT01234567`")
+        return _get(f"/api/sante/essais/clinicaltrials/{essai}", _params(pays=pays))
 
     def ctis(self, *, texte: Optional[str] = None, condition: Optional[str] = None,
              promoteur: Optional[str] = None, produit: Optional[str] = None,
@@ -90,7 +88,9 @@ class _Essais:
             pays=pays, statut=statut, page=page, limit=limit))
 
     def ctis_essai(self, numero: str, pays: Optional[str] = None) -> Optional[dict[str, Any]]:
-        return _get(f"/api/sante/essais/ctis/{_seg(numero)}", _params(pays=pays))
+        essai = _segment("eu_ct_number", numero,
+                         source="an EU CT number such as `2022-500014-26-00`")
+        return _get(f"/api/sante/essais/ctis/{essai}", _params(pays=pays))
 
 
 class _Publications:
@@ -102,7 +102,8 @@ class _Publications:
                     _params(query=query, limit=limit, offset=offset, tri=tri))
 
     def pubmed_article(self, pmid: str) -> Optional[dict[str, Any]]:
-        return _get(f"/api/sante/publications/pubmed/{_seg(pmid)}")
+        notice = _segment("pmid", pmid, source="a PubMed id (digits)")
+        return _get(f"/api/sante/publications/pubmed/{notice}")
 
     def europepmc(self, query: str, *, limit: Optional[int] = None,
                   curseur: Optional[str] = None) -> dict[str, Any]:

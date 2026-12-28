@@ -729,6 +729,8 @@ def org_secret_meta(provider: str, base_url: str | None) -> tuple[dict | None, s
     if is_remote:
         if not base_url:
             return None, "base_url_required"
+        if "@" in base_url.partition("://")[2].partition("/")[0]:
+            return None, "base_url_not_allowed"     # an address, never identifiers
         return {"base_url": base_url.rstrip("/")}, None
     # NB: a connector that DELEGATES its credential is excluded by construction
     # (`Connector.org_shareable`) — its key is set on the carrier, not on it.

@@ -22,6 +22,7 @@ from typing import Literal, Optional
 
 from fastmcp import FastMCP
 
+from ..path_ids import absent_if_blank
 from ._microsoft_graph import (bad, client_for, markdown_html, need, raw, refuse_ignored,
                                run)
 
@@ -166,9 +167,10 @@ def register(mcp: FastMCP) -> None:
                            location=location, attendees=attendees,
                            online_meeting=online_meeting)
             debut, fin = need(start, "start", op), need(end, "end", op)
+            agenda = absent_if_blank(calendar_id)
             c = _client()
             evenements = _run(lambda: c.list_events(start=debut, end=fin,
-                                                    calendar_id=calendar_id, limit=limit,
+                                                    calendar_id=agenda, limit=limit,
                                                     timezone=timezone))
             return {"events": [vue(e) for e in evenements], "count": len(evenements)}
 
@@ -186,13 +188,14 @@ def register(mcp: FastMCP) -> None:
             debut, fin = need(start, "start", op), need(end, "end", op)
             if attendees and not notify_attendees:
                 _refus_participants("event creation", list(attendees))
+            agenda = absent_if_blank(calendar_id)
             c = _client()
             return vue(_run(lambda: c.create_event(
                 subject=titre, start=debut, end=fin, timezone=timezone,
                 attendees=attendees or (),
                 body_html=markdown_html(body) if body is not None else None,
                 location=location, online_meeting=bool(online_meeting),
-                calendar_id=calendar_id)))
+                calendar_id=agenda)))
 
         if op == "update":
             refuse_ignored(op, calendar_id=calendar_id)

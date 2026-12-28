@@ -95,7 +95,7 @@ def record_jev_job_slice(job_id: int, *, counters: dict, errors: list[dict],
                          final_pass: bool, remaining: Optional[int],
                          model: Optional[str], stalled: bool) -> dict:
     """Add one slice's counts to the job and move its resume point. Releases the lease.
-    Returns `{status, cancel_requested, stalled}` as they are now."""
+    Returns `{status, cancel_requested, stalled, counters}` as they are now."""
     with _connect() as conn:
         row = conn.execute(
             """
@@ -117,7 +117,7 @@ def record_jev_job_slice(job_id: int, *, counters: dict, errors: list[dict],
                 stalled = CASE WHEN %s THEN stalled + 1 ELSE 0 END,
                 leased_until = NULL, updated_at = NOW()
             WHERE id = %s
-            RETURNING status, cancel_requested, stalled
+            RETURNING status, cancel_requested, stalled, counters
             """,
             (json.dumps(counters), json.dumps(errors), MAX_ERRORS, int(error_count),
              float(cost), cursor, bool(final_pass), remaining, model, bool(stalled),

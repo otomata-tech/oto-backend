@@ -216,19 +216,21 @@ def _outils_a_donner(refuses: list[str]) -> dict:
                           "them).")}
 
 
-def _pas_un_verdict(out: dict, trouve: Any, attempts: list[dict],
-                   qualify: Optional[dict]) -> Optional[str]:
+def _pas_un_verdict(out: dict, kind: str, trouve: Any, attempts: list[dict],
+                    qualify: Optional[dict]) -> Optional[str]:
     """Why a cascade's outcome is NOT a verdict to write on its row — None when it is: a
-    find Jev was asked to judge and did not; a miss where no step ANSWERED without
-    finding, or one failed (a refused key, a provider error, a withheld result), or a
-    limit cut the cascade — the row is left to retry."""
+    find Jev was asked to judge and did not (one of its people is enough), or people set
+    aside while others were left unjudged; a miss where no step ANSWERED without finding,
+    or one failed (a refused key, a provider error, a withheld result), or a limit cut the
+    cascade — the row is left to retry."""
     if trouve:
-        q = out.get("qualification")
-        if qualify and (q or {}).get("status") != "done":
+        juges = trouve.get("people") if kind == "people" else [trouve]
+        if qualify and not all("qualification" in p for p in juges or []):
             return "qualification_skipped"
         return None
     if any(a.get("status") == "unqualified" for a in attempts):
-        return None
+        juge = (out.get("qualification") or {}).get("status") == "done"
+        return None if juge else "qualification_skipped"
     # Skipped for time — or a miss whose searches were cut short by it (`moteur._read_find`).
     if any(a.get("code") == "time_budget" for a in attempts):
         return "time_budget"
@@ -375,14 +377,14 @@ async def fill_rows(mcp: FastMCP, ns: str, *, datastore, inputs: dict, output: d
                         status_column: ECHEC, f"{status_column}.comment": "invalid_input"})
                 return
         q = out.get("qualification") or {}
-        if q.get("status") == "done":
+        if q.get("status") in qualification.JUDGED:
             qualif["calls"] += q.get("calls", 1)
             qualif["not_qualified"] += q.get("not_qualified") or 0
             qualif["cost_usd"] += q.get("cost_usd") or 0
         trouve = out.get(kind) if out.get("found") else None
         attempts = out.get("attempts") or []
         refuses.extend(n for n in _hors_liste(attempts) if n not in refuses)
-        motif = _pas_un_verdict(out, trouve, attempts, qualify)
+        motif = _pas_un_verdict(out, kind, trouve, attempts, qualify)
         if motif:
             # Not a verdict (out of time, a step failed, Jev did not judge): nothing
             # written, the receipt names why, and the next call tries the row again.

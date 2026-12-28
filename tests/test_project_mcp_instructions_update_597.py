@@ -23,8 +23,8 @@ pytestmark = pytest.mark.usefixtures("projets_sans_partages")
 CTX = ResolvedCtx(sub="u1", org_id=99)
 ROW = {"id": 7, "owner_type": "org", "owner_id": "99", "name": "Campagne", "brief_md": "b",
        "created_by": "u1", "archived_at": None, "created_at": "2026-08-29",
-       "updated_at": "2026-08-29", "mcp_slug": "campagne-3f2a9c1d7e4b",
-       "mcp_access": "secret", "mcp_tools": ["oto_doc"],
+       "updated_at": "2026-08-29", "mcp_slug": "campagne-publiee",
+       "mcp_access": "org", "mcp_tools": ["oto_doc"],
        "mcp_instructions_md": "Ancienne consigne."}
 
 
@@ -65,7 +65,7 @@ def test_update_corrige_l_instruction_seule(seams):
     assert out["mcp_instructions_md"] == "Nouvelle consigne."
     # La publication n'a pas bougé : même adresse, même accès, mêmes outils.
     assert (out["mcp_slug"], out["mcp_access"], out["mcp_tools"]) == (
-        ROW["mcp_slug"], "secret", ["oto_doc"])
+        ROW["mcp_slug"], "org", ["oto_doc"])
     assert "project.update_mcp_instructions" in seams["activite"]
 
 

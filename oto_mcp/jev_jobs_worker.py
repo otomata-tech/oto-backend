@@ -23,6 +23,12 @@ the cursor is written after every slice: a process killed mid-slice loses its le
 and the next tick takes over from the last cursor. With `overwrite=true` that cursor is
 what keeps rows from being judged (and billed) twice.
 
+**Bounded, and `done` means judged.** The table is read at most twice: one pass, then one
+more (not with `overwrite`) for the rows it left undecided. An upstream refusal that
+every row would get (`tools.jev.REFUS_DU_LOT`) stops the job at once; slices that only
+collect transient failures stop it after `MAX_STALLED`; rows still not judged at the end
+of the last pass make it `failed`, never `done` (empty states excepted: nothing to judge).
+
 Acts on a third party (OpenRouter spends on the shared key): `tiers=True`, the
 production drains the queue, preprod included (`boucles_de_fond.py`).
 """
@@ -44,7 +50,7 @@ TRANCHE_S = 90.0
 #: Lease of a slice: its window + the worst in-flight call (10 + 15 s) + reads and
 #: writes, with margin. Past it, another process may take the job over.
 BAIL_S = 180
-#: Consecutive slices that moved nothing before the job stops.
+#: Consecutive slices that judged nothing (every send failed) before the job stops.
 MAX_STALLED = 3
 
 
@@ -119,7 +125,7 @@ def _tranche(job: dict) -> str:
     geste_id = geste.nouvel_identifiant()
     debut = time.monotonic()
     out = panne = erreur = None
-    cursor = None if job.get("final_pass") else job.get("cursor")
+    cursor = job.get("cursor")
     try:
         with auth_hooks.sub_override(job["sub"]), \
                 geste.portee(geste.AGENT, job["sub"], geste_id, outil="jev_rows"):
@@ -171,6 +177,7 @@ def _tranche(job: dict) -> str:
         return "failed"
 
     final_pass = bool(job.get("final_pass"))
+    derniere = final_pass or bool(job["params"].get("overwrite"))
     termine = False
     if panne is None:
         if out.get("done"):
@@ -179,20 +186,22 @@ def _tranche(job: dict) -> str:
             # The pass read to the end of the table: once more from the top for rows
             # skipped (leased, changed, not sent), then stop. With `overwrite` a second
             # pass would judge everything again: the job ends here.
-            if final_pass or job["params"].get("overwrite"):
+            if derniere:
                 termine = True
             else:
                 final_pass, cursor = True, None
         else:
             cursor = out.get("next_cursor")
-    bouge = bool(out.get("decided") or out.get("jev_errors") or out.get("empty_state")
-                 or out.get("skipped_leased") or out.get("skipped_changed")
-                 or out.get("_epuise") or cursor != (None if job.get("final_pass")
-                                                     else job.get("cursor")))
+    # Advancing over rows that all failed upstream is not progress.
+    bouge = bool(out.get("decided") or out.get("jev_errors")
+                 or (not out.get("error_count")
+                     and (out.get("_epuise") or cursor != job.get("cursor"))))
     etat = db_jev.record_jev_job_slice(
-        jid, counters={k: out.get(k) or 0 for k in (
+        jid, counters={**{k: out.get(k) or 0 for k in (
             "decided", "jev_errors", "empty_state", "skipped_leased", "skipped_changed",
             "low_confidence", "thin_state")},
+            # Only the last pass counts: what the first one left is retried.
+            "unjudged": (out.get("_laissees") or 0) if derniere else 0},
         errors=out.get("errors") or [], error_count=out.get("error_count") or 0,
         cost=out.get("cost") or 0.0, cursor=cursor, final_pass=final_pass,
         remaining=out.get("remaining"), model=out.get("model"), stalled=not bouge)
@@ -202,15 +211,23 @@ def _tranche(job: dict) -> str:
     if etat.get("cancel_requested"):
         db_jev.finish_jev_job(jid, "cancelled")
         return "cancelled"
+    codes = sorted({e.get("code") for e in out.get("errors") or [] if e.get("code")})
+    cause = f" ({', '.join(codes)})" if codes else ""
     if termine:
-        db_jev.finish_jev_job(jid, "done")
-        return "done"
-    if int(etat.get("stalled") or 0) >= MAX_STALLED:
-        codes = sorted({e.get("code") for e in out.get("errors") or [] if e.get("code")})
+        laissees = int((etat.get("counters") or {}).get("unjudged") or 0)
+        if not laissees:
+            db_jev.finish_jev_job(jid, "done")
+            return "done"
         db_jev.finish_jev_job(jid, "failed", error=(
-            f"Stopped: {MAX_STALLED} slices in a row judged nothing"
-            + (f" (upstream: {', '.join(codes)})" if codes else "")
-            + ". Relaunch later to resume."))
+            f"{laissees} row(s) not judged after the last pass{cause}: see `errors`, "
+            "`skipped_leased` and `skipped_changed`. What was judged is written. "
+            + ("Relaunching with `overwrite` judges every row again."
+               if job["params"].get("overwrite") else "Relaunch later to resume.")))
+        return "failed"
+    if int(etat.get("stalled") or 0) >= MAX_STALLED:
+        db_jev.finish_jev_job(jid, "failed", error=(
+            f"Stopped: {MAX_STALLED} slices in a row judged nothing{cause}. "
+            "Relaunch later to resume."))
         return "failed"
     return "running"
 

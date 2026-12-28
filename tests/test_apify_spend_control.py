@@ -378,7 +378,7 @@ def _lance(nom, **kwargs):
             patch("oto.tools.apify.client.ApifyClient") as cls, \
             patch.object(apify.session_org, "current_call_trace", return_value={}):
         cls.return_value.run.return_value = {"data": {"id": "r1", "status": "RUNNING"}}
-        _tool(nom).fn(actor_id="a/b", **kwargs)
+        _tool(nom).fn(actor_id="apify/x", **kwargs)
     return cls.return_value.run
 
 
@@ -591,7 +591,7 @@ def test_seul_un_run_de_la_cle_plateforme_est_note(mode, note):
             patch("oto_mcp.db.apify_runs.noter") as noter, \
             patch.object(apify, "_plafond_par_defaut", return_value=5.0):
         cls.return_value.run.return_value = {"data": {"id": "r1", "status": "RUNNING"}}
-        out = _tool("apify_run").fn(actor_id="a/b")
+        out = _tool("apify_run").fn(actor_id="apify/x")
     assert out["data"]["id"] == "r1"
     assert cls.return_value.run.call_args.kwargs["max_total_charge_usd"] == 5.0
     assert noter.called is note

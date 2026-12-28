@@ -42,6 +42,7 @@ from urllib.parse import urlsplit
 from .. import credentials_store, custom_ops, custom_ops_definition, egress, group_store
 from ..db import api_apps as store
 from ..providers import api as api_card
+from . import adresse_de_carte, api_session
 from . import health as connector_health
 
 logger = logging.getLogger(__name__)
@@ -161,6 +162,10 @@ def valider_connexion(given: dict, *, titulaire: tuple,
                          f"holds {', '.join(CONNECTION_FIELDS)}; keys hold the secrets.")
     out = dict(base or {})
     avant = dict(base or {})
+    try:
+        given = adresse_de_carte.reprendre(CONNECTOR, given, avant)
+    except credentials_store.CredentialFieldsInvalid as e:
+        raise AppRefused(400, "invalid_app_connection", e.message) from None
     for k, v in given.items():
         v = "" if v is None else str(v)
         if k != "session":
@@ -224,8 +229,8 @@ def valider_connexion(given: dict, *, titulaire: tuple,
     for name in ("base_url", "token_url"):
         if out.get(name):
             try:
-                egress.check_url(out[name], connector=CONNECTOR, field=name,
-                                 titulaire=titulaire)
+                egress.check_url(api_session.without_identifiers(out, name)[0],
+                                 connector=CONNECTOR, field=name, titulaire=titulaire)
             except egress.EgressRefused as e:
                 raise AppRefused(400, "egress_refused", str(e))
     return out
@@ -244,11 +249,13 @@ def valider_nom(account: str) -> str:
     return a
 
 
-def valider_definition(given: dict, connection: dict) -> dict:
+def valider_definition(given: dict, connection: dict, *, saved: Optional[dict]) -> dict:
+    """`saved` : la définition que celle-ci remplace (None à la création)."""
     auth_header = connection.get("header_name") if connection.get("auth_mode") == "header" \
         else None
     try:
-        return custom_ops_definition.validate_definition(given, auth_header=auth_header)
+        return custom_ops_definition.validate_definition(
+            given, auth_header=auth_header, saved=(saved or {}).get("operations") or [])
     except custom_ops.OperationsInvalid as e:
         raise AppRefused(400, "invalid_operations", f"{len(e.errors)} problem(s): {e}",
                          errors=list(e.errors))
@@ -318,13 +325,17 @@ def completer_la_pose(entity_type: str, entity_id: str, connector: str, account:
         fixed = str((conn.get(name) if name != "label" else _label(app)) or "").strip()
         if name == "base_url":
             sent, fixed = sent.rstrip("/"), fixed.rstrip("/")
-        if sent and sent != fixed:
+        lue = adresse_de_carte.masquer_champs(CONNECTOR, {name: fixed})[name]
+        if sent and sent not in (fixed, lue):
             raise AppRefused(400, "api_app_field_fixed", (
                 f"`{name}` is set by the app `{app['account']}` for all its keys "
-                f"({fixed or 'empty'}): send only the key's own fields "
+                f"({lue or 'empty'}): send only the key's own fields "
                 f"({', '.join(KEY_FIELDS)}). An org admin changes the app itself."))
         given.pop(name, None)
-    given.update({k: v for k, v in conn.items() if k in CONNECTION_FIELDS and v})
+    # Sans les identifiants d'une adresse : la clé est servie avec la connexion de
+    # l'application (`servie`), qui reste seule à les porter.
+    given.update(adresse_de_carte.retirer_champs(
+        CONNECTOR, {k: v for k, v in conn.items() if k in CONNECTION_FIELDS and v}))
     given["label"] = _label(app)
     return None, given, {store.META_KEY: int(app["id"])}
 
@@ -695,7 +706,8 @@ def apercu(app: dict, *, avec_cles: bool) -> dict[str, Any]:
     `avec_cles` (un admin de l'org), le palier de chacune de ses clés. Jamais un secret.
     ⚠️ `avec_cles` lit `cles_liees`, que rien n'indexe : réservé à la page d'un admin."""
     out = {**resume(app, access=None), "id": int(app["id"]),
-           "connection": app["connection"] or {}, "definition": definition(app)}
+           "connection": adresse_de_carte.masquer_champs(CONNECTOR, app["connection"] or {}),
+           "definition": definition(app)}
     if avec_cles:
         out["keys"] = [_cle(c) for c in store.cles_liees(int(app["id"]))]
     return out

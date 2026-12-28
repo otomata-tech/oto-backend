@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .http import get as _get, post as _post
+from .segment import commune as _commune, segment as _segment
 
 
 class _Gpu:
@@ -21,7 +22,7 @@ class _Gpu:
 
 class _Georisques:
     def risques_commune(self, code_insee: str) -> dict[str, Any]:
-        return _get(f"/api/urba/georisques/risques/{code_insee}")
+        return _get(f"/api/urba/georisques/risques/{_commune(code_insee)}")
 
     def alea_argiles(self, lon: float, lat: float) -> dict[str, Any]:
         return _get("/api/urba/georisques/argiles", {"lon": lon, "lat": lat})
@@ -34,7 +35,7 @@ class _Georisques:
 
 class _Qpv:
     def by_commune(self, code_insee: str) -> dict[str, Any]:
-        return _get(f"/api/urba/qpv/{code_insee}")
+        return _get(f"/api/urba/qpv/{_commune(code_insee)}")
 
     def near_point(self, lon: float, lat: float, radius_m: int = 300) -> dict[str, Any]:
         return _get("/api/urba/qpv/near", {"lon": lon, "lat": lat, "radius_m": radius_m})
@@ -42,12 +43,12 @@ class _Qpv:
 
 class _Epfif:
     def lookup(self, code_insee: str) -> dict[str, Any]:
-        return _get(f"/api/urba/epfif/{code_insee}")
+        return _get(f"/api/urba/epfif/{_commune(code_insee)}")
 
 
 class _InseeMelodi:
     def _block(self, code_insee: str, block: str) -> dict[str, Any]:
-        return _get(f"/api/urba/insee/{code_insee}/{block}")
+        return _get(f"/api/urba/insee/{_commune(code_insee)}/{block}")
 
     def population(self, code_insee: str) -> dict[str, Any]:
         return self._block(code_insee, "population")
@@ -67,10 +68,11 @@ class _InseeMelodi:
 
 class _Iris:
     def by_iris(self, code: str) -> Optional[dict[str, Any]]:
-        return _get(f"/api/urba/iris/by_iris/{code}")
+        iris = _segment("code", code, source="a 9-character IRIS code")
+        return _get(f"/api/urba/iris/by_iris/{iris}")
 
     def by_commune(self, code: str) -> dict[str, Any]:
-        return _get(f"/api/urba/iris/by_commune/{code}")
+        return _get(f"/api/urba/iris/by_commune/{_commune(code, 'code')}")
 
 
 class _Elus:

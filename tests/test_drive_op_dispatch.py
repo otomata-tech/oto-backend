@@ -444,3 +444,20 @@ def test_export_pptx_docx_sert_une_url_signee_comme_xlsx(client, monkeypatch, fm
     assert client.export_file_bytes.call_args.args == ("f1", mime)
     assert out["encoding"] == "url" and out["filename"] == f"Modèle{ext}"
     assert depose == {"mime": mime, "name": f"Modèle{ext}"}
+
+
+# --- renommé, mais pas déplacé -----------------------------------------------------------
+
+def test_update_renamed_but_not_moved_says_both(client):
+    client.rename_file.return_value = {"id": "f1", "name": "n"}
+    client.move_file.side_effect = ConnectionError("https://x.example.test/f1")
+    out = _call("drive_file", op="update", file_id="f1", new_name="n", move_to_folder="fold")
+    assert out["renamed"] == {"id": "f1", "name": "n"} and "moved" not in out
+    assert out["failed"][0]["part"] == "move" and out["failed"][0]["unconfirmed"] is True
+    assert "example.test" not in str(out) and out["stopped"]
+
+
+def test_update_move_refused_alone_raises(client):
+    client.move_file.side_effect = ConnectionError("c")
+    with pytest.raises(ConnectionError):
+        _call("drive_file", op="update", file_id="f1", move_to_folder="fold")

@@ -27,9 +27,10 @@ from typing import Any, Awaitable, Callable, Optional
 
 from fastmcp.server.middleware import Middleware
 
-from . import geste, journal_secrets, session_org
+from . import error_taxonomy, fin_d_appel, geste, journal_secrets, limite_refus_top, session_org
 from .db._hors_boucle import HorsBoucle
-from .db.journal_calls import ARGS_CLIENT_KEY, ARGS_TRUNCATED_KEY
+from .db.journal_calls import (ARGS_CANCELLED_KEY, ARGS_CLIENT_KEY, ARGS_REFUSED_KEY,
+                               ARGS_TRUNCATED_KEY)
 
 
 
@@ -136,6 +137,13 @@ def poser_emetteur(row: dict) -> dict:
     return row
 
 
+def marquer_annule(row: dict) -> dict:
+    """Trace, sur la ligne d'un appel dont l'issue est connue, de son annulation par le
+    client : la clé réservée `args._cancelled` (exclue des `arg_keys`)."""
+    row["args"] = {**(row.get("args") or {}), ARGS_CANCELLED_KEY: True}
+    return row
+
+
 # Borne PAR VALEUR d'argument (oto-backend#413). Décision d'Alexis du 06/09/2026 : le
 # journal garde les arguments, et c'est l'ACCÈS qui se restreint (#563) — la coupe à
 # 300 caractères rendait un `data_write` refusé impossible à qualifier après coup.
@@ -161,8 +169,28 @@ MAX_MASK_DEPTH = 6
 
 Sink = Callable[[dict], Awaitable[None]]
 
-# Références fortes sur les écritures en tâche de fond (anti-GC asyncio).
-_PENDING: set = set()
+# Les lignes d'appel d'outil en cours d'écriture (`fin_d_appel`, vidées à l'arrêt).
+_PENDING = fin_d_appel.EN_COURS
+
+
+#: Les échelons d'une clé qui n'est ni à la personne, ni à son org (`key_mode`).
+CLES_PARTAGEES = frozenset({"tenant", "platform"})
+
+
+async def ecrire_ligne(row: dict) -> None:
+    """L'écriture d'une ligne d'appel d'outil, relevé versé : dans un fil réservé, bornée
+    (`fin_d_appel.ecrire`). LÈVE : l'appelant dit et compte la ligne perdue. Un appel annulé
+    sous une clé partagée se compte ici, par org et connecteur (`limite_refus_top`)."""
+    from . import db, providers
+    from .tool_visibility import namespace_of
+    if row.get("error_kind") == error_taxonomy.CANCELLED and row.get("key_mode") in CLES_PARTAGEES:
+        outil = row.get("tool") or "?"
+        con = providers.connector_for_namespace(namespace_of(outil))
+        org = row.get("org_id")
+        limite_refus_top.noter_appel_annule(
+            con.name if con is not None else outil,
+            f"org:{org}" if org is not None else f"user:{row.get('sub')}", time.time())
+    await fin_d_appel.ecrire(db.insert_tool_call, row)
 
 
 def _masque_en_profondeur(valeur: Any, caches, profondeur: int) -> Any:
@@ -270,10 +298,16 @@ def erreur_journalisable(tool: Optional[str], e: BaseException,
     écriture attribuée à un outil servi sans conservation, dont le
     journal ne garde que la NATURE de l'erreur (son code nommé, ou le type de
     l'exception) : le message d'un amont peut recopier le contenu d'un dossier ou le nom
-    d'une personne."""
+    d'une personne.
+
+    Un refus d'ÉCRITURE dans un tableau garde sa trace (`datastore/trace.py` : la colonne,
+    l'attendu, le type reçu), pas son message, qui cite la valeur refusée."""
     sensible = _cible_sensible(tool, arguments)
     code = _code_nomme(e, sensible=sensible)
     if not sensible:
+        refus = _trace_d_un_refus(_outil_vise(tool, arguments), e, code)
+        if refus is not None:
+            return refus[:MAX_ERROR_CHARS]
         texte = str(e)
         # Un refus NOMMÉ garde son code en tête : son message seul ne permet pas de dire
         # lequel (`invalid_params`, `recipe_timeout`… d'une capacité, #2218). EN TÊTE, et
@@ -284,6 +318,71 @@ def erreur_journalisable(tool: Optional[str], e: BaseException,
             texte = f"{code}: {texte}"
         return texte[:MAX_ERROR_CHARS]
     return f"{_nature_tue(tool, arguments)}: {code or type(e).__name__} (message withheld)"
+
+
+def _est_un_outil_de_tableau(tool: Optional[str]) -> bool:
+    return bool(tool) and str(tool).startswith("data_")
+
+
+def _trace_d_un_refus(tool: Optional[str], e: BaseException,
+                      code: Optional[str]) -> Optional[str]:
+    """Ce qui se garde d'un refus de tableau : la trace que l'exception porte
+    (`trace_de_refus`), quel que soit l'outil qui écrivait. Un outil `data_*` dont le refus
+    n'en porte pas ne garde que son code, ou le type de l'exception d'origine. None : le
+    message se garde comme celui de tout autre outil."""
+    from .error_taxonomy import _chain
+    chaine = list(_chain(e))
+    trace = next((t for x in chaine
+                  if isinstance(t := getattr(x, "trace_de_refus", None), str)), None)
+    if trace is not None:
+        return trace if not code or trace.startswith(code) else f"{code}: {trace}"
+    if not _est_un_outil_de_tableau(tool):
+        return None
+    from fastmcp.exceptions import ToolError
+
+    from .mcp_errors import ErreurAmont
+    nature = next((type(x).__name__ for x in chaine
+                   if not isinstance(x, (ToolError, ErreurAmont))), type(e).__name__)
+    return f"withheld: {code or nature} (message withheld)"
+
+
+def poser_refus(row: dict, tool: Optional[str], e: Optional[BaseException],
+                arguments: Any = None) -> dict:
+    """Verse dans la ligne d'une écriture refusée les colonnes qui l'ont bloquée
+    (`colonnes_refusees` de l'exception), sous la clé réservée `args._refused` — rien pour
+    un appel dont le message ne se garde pas."""
+    if e is None or _cible_sensible(tool, arguments):
+        return row
+    from .error_taxonomy import _chain
+    colonnes = next((c for x in _chain(e) if (c := getattr(x, "colonnes_refusees", None))), None)
+    if colonnes:
+        row["args"] = {**(row.get("args") or {}), ARGS_REFUSED_KEY: colonnes}
+    return row
+
+
+#: La clé du relevé d'une cible d'`oto_call` qui porte ce qui se garde de son refus ; elle
+#: remonte au relevé de l'enveloppe, et n'est jamais versée au journal sous ce nom.
+_REFUS_DE_LA_CIBLE = "refus_de_la_cible"
+
+
+def noter_refus_de_la_cible(releve: dict, tool: str, e: BaseException) -> None:
+    """La cible d'un `oto_call` a échoué sur `e` : sa réponse, que l'enveloppe relit, cite
+    la valeur refusée. L'enveloppe gardera la trace que garde la ligne de la cible (None :
+    ce n'est pas un refus de tableau, le message se garde)."""
+    releve[_REFUS_DE_LA_CIBLE] = _trace_d_un_refus(tool, e, _code_nomme(e, sensible=False))
+
+
+def _erreur_de_l_enveloppe(error: str, arguments: Any) -> str:
+    """Ce que la ligne d'enveloppe garde de l'échec que sa cible a rendu en donnée."""
+    if _cible_sensible("oto_call", arguments):
+        # La cible tait ses erreurs : son message ne se garde pas.
+        return f"{_nature_tue('oto_call', arguments)}: target error (message withheld)"
+    refus = (session_org.current_call_trace() or {}).get(_REFUS_DE_LA_CIBLE)
+    if refus:
+        return refus[:MAX_ERROR_CHARS]
+    if _est_un_outil_de_tableau(_outil_vise("oto_call", arguments)):
+        return "withheld: target error (message withheld)"
+    return error
 
 
 #: La forme d'un code nommé : un jeton court, jamais une phrase.
@@ -452,13 +551,8 @@ def error_kind(exc: BaseException) -> Optional[str]:
     brut, comme Sentry). Public : la ligne de la cible d'`oto_call`
     (`tools/meta._trace_target_call`), écrite hors de ce middleware, prend la même
     catégorie par cette même fonction (oto-backend#2216).
-
-    Import local : `error_taxonomy` importe `mcp_errors`/`mcp.types`, et ce module
-    est chargé très tôt (identité/middleware) — éviter tout risque de cycle au
-    chargement.
     """
     try:
-        from . import error_taxonomy
         return error_taxonomy.classify(exc).code
     # noqa: SILENT — best-effort de journal, error_kind reste absent plutôt que de risquer l'appel
     except Exception:
@@ -691,7 +785,15 @@ class ToolCallLogger(Middleware):
         t0 = time.monotonic()
         try:
             result = await call_next(context)
+        except asyncio.CancelledError:
+            # Coupé en vol : l'issue est inconnue. Un outil allé au bout malgré
+            # l'annulation, lui, a rendu ou levé : sa ligne le dit, ci-dessous.
+            self._record({**row, "ok": False, "error": error_taxonomy.CANCELLED_TEXT,
+                          "error_kind": error_taxonomy.CANCELLED}, t0)
+            raise
         except Exception as e:
+            fin_d_appel.noter_issue(e)
+            poser_refus(row, context.message.name, e, context.message.arguments)
             self._record({**row, "ok": False,
                           "error": erreur_journalisable(context.message.name, e,
                                                        context.message.arguments),
@@ -699,6 +801,7 @@ class ToolCallLogger(Middleware):
             raise
         finally:
             geste.retirer(jeton_geste)
+        fin_d_appel.noter_issue(None)
         ok, error = True, None
         if context.message.name == "oto_call":
             # `oto_call` (ADR 0036) ne lève JAMAIS sur l'échec de sa cible — il le
@@ -708,10 +811,8 @@ class ToolCallLogger(Middleware):
             # l'échec relayé (oto-backend#784). `ok` suit désormais la cible : c'est
             # la lecture qu'un lecteur du journal suppose.
             ok, error = _oto_call_outcome(result)
-            if error and _cible_sensible("oto_call", context.message.arguments):
-                # La cible tait ses erreurs : son message ne se garde pas.
-                error = (f"{_nature_tue('oto_call', context.message.arguments)}: "
-                         "target error (message withheld)")
+            if error:
+                error = _erreur_de_l_enveloppe(error, context.message.arguments)
         self._record({**row, "ok": ok, "error": error,
                       "result_size": taille_servie(result),
                       "result_shape": forme_servie(result)}, t0)
@@ -719,12 +820,13 @@ class ToolCallLogger(Middleware):
 
     def _record(self, row: dict, t0: float) -> None:
         row["duration_ms"] = int((time.monotonic() - t0) * 1000)
-        task = asyncio.create_task(self._insert(row))
-        _PENDING.add(task)
-        task.add_done_callback(_PENDING.discard)
+        if row.get("error_kind") != error_taxonomy.CANCELLED and fin_d_appel.annule():
+            marquer_annule(row)
+        fin_d_appel.lancer(self._insert(row))
 
     async def _insert(self, row: dict) -> None:
         try:
             await self.sink(row)
         except Exception:
             logger.exception("journalisation tool_call en échec (%s)", row.get("tool"))
+            limite_refus_top.noter_ligne_perdue(row.get("tool") or "?", time.time())

@@ -47,6 +47,7 @@ from fastmcp.utilities.types import Image
 from ..mcp_errors import McpError
 from mcp.types import INVALID_REQUEST, ErrorData, TextContent
 from oto.tools.common.errors import UpstreamHTTPError
+from starlette.concurrency import run_in_threadpool
 
 from . import cesures
 
@@ -574,8 +575,9 @@ def register(mcp: FastMCP) -> None:
         # ── ② the hosted scraper ─────────────────────────────────────────────
         # Same reason as tier ①: `SerperClient` is synchronous (and rate-limits
         # itself with a `time.sleep`, per key: shared instance, oto#115), it has
-        # no business in the loop.
-        scrape = await asyncio.to_thread(_serper_scrape, url)
+        # no business in the loop. `run_in_threadpool`: a cancelled call waits for the
+        # thread, which resolves the key the settlement reads.
+        scrape = await run_in_threadpool(_serper_scrape, url)
         if scrape is None:
             tentatives.append({"cran": "serper",
                                "verdict": "skipped — no serper key resolvable"})

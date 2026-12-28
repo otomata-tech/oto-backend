@@ -15,14 +15,17 @@ postures :
   dans l'annuaire public (`db.list_published_mcp_projects`).
 - **secret** — identique à `anonymous` côté serving (même instance, même résolution), mais
   **non listé** dans l'annuaire et **slug non devinable** (généré serveur) : une URL secrète.
-  Les deux propriétés vivent côté publication → transparent pour ce dispatch.
+  Les deux propriétés vivent côté publication → transparent pour ce dispatch. **En pause**
+  (`db.projects.MCP_ACCESS_EN_PAUSE`) : ni publiable ni résolu, comme un slug inconnu.
 - **org** — JWT Logto + **épingle l'org** (comme `subdomain_org`, garde d'appartenance en
   aval par `access.current_org`). Servi par l'instance authentifiée canonique.
 
 `HostDispatch` = l'app ASGI racine : résout le Host UNE fois, pose le contexte
 (contextvar), puis délègue à l'app anonyme ou authentifiée. Une session MCP ne sert que
 l'endpoint qui l'a ouverte (`_session_admise`) ; ailleurs elle est inconnue.
-Host canonique / slug inconnu / projet dé-publié → pass-through vers l'authentifiée.
+Host canonique → pass-through vers l'authentifiée. Un nom de la zone des projets
+(`_nom_de_projet`) n'y va que pour un projet `org` : sans projet servi, 404 sur tous les
+chemins, le même que le projet ait existé ou non ; base illisible, 503.
 """
 from __future__ import annotations
 
@@ -271,6 +274,26 @@ async def _send_session_inconnue(send) -> None:
     await send({"type": "http.response.body", "body": body})
 
 
+async def _send_non_publie(send) -> None:
+    """Aucun projet servi à cette adresse — la même réponse que le nom soit inconnu,
+    dépublié, archivé ou d'un mode en pause."""
+    body = json.dumps({"error": "not_found",
+                       "message": "Aucun projet publié à cette adresse."}).encode()
+    await send({"type": "http.response.start", "status": 404,
+                "headers": [(b"content-type", b"application/json"),
+                            (b"cache-control", b"no-store")]})
+    await send({"type": "http.response.body", "body": body})
+
+
+async def _send_indisponible(send) -> None:
+    body = json.dumps({"error": "unavailable",
+                       "message": "Service momentanément indisponible. Réessaie."}).encode()
+    await send({"type": "http.response.start", "status": 503,
+                "headers": [(b"content-type", b"application/json"),
+                            (b"cache-control", b"no-store"), (b"retry-after", b"5")]})
+    await send({"type": "http.response.body", "body": body})
+
+
 async def _send_429(send) -> None:
     body = json.dumps({"error": "rate_limited",
                        "message": "Trop de requêtes sur cet endpoint anonyme. Réessaie plus tard."}).encode()
@@ -339,16 +362,27 @@ def current_anon_project_id() -> Optional[int]:
     return ctx.project_id if ctx else None
 
 
+def _nom_d_hote(host: str) -> str:
+    """Le nom seul : minuscules, sans port ni point final."""
+    return (host or "").split(":")[0].strip().lower().rstrip(".")
+
+
+def _nom_de_projet(host: str) -> bool:
+    """Ce Host est-il dans la zone des projets (`*.{mcp,share}.<D>`), quel que soit le
+    nombre d'étiquettes ? Structurel, sans lecture en base."""
+    return _nom_d_hote(host).endswith(_suffixes())
+
+
 def hote_de_projet(host: str) -> Optional[str]:
     """L'hôte normalisé (minuscules, sans port) s'il a la FORME d'un endpoint de projet
     (`<slug>.{mcp,share}.<D>`, slug au motif de `_org_aud_re`), sinon None. Purement
     structurel — ne lit pas la base : c'est `HostDispatch` qui prouve le projet."""
-    h = (host or "").split(":")[0].strip().lower()
+    h = _nom_d_hote(host)
     return h if _org_aud_re().match(f"https://{h}/mcp") else None
 
 
 def _slug_from_host(host: str) -> Optional[str]:
-    h = (host or "").split(":")[0].strip().lower()
+    h = _nom_d_hote(host)
     for suffix in _suffixes():
         if h.endswith(suffix):
             slug = h[: -len(suffix)]
@@ -360,7 +394,7 @@ def _slug_from_host(host: str) -> Optional[str]:
 def _is_share_host(host: str) -> bool:
     """True si le Host est sur le domaine de PARTAGE navigable (`.share.<D>`) — la racine
     y sert l'UI et le MCP vit au path `/mcp` ; sur `.mcp.<D>` le MCP est à la racine."""
-    return (host or "").split(":")[0].strip().lower().endswith(f".share.{config.project_domain()}")
+    return _nom_d_hote(host).endswith(f".share.{config.project_domain()}")
 
 
 def _connect_url(host: str) -> str:
@@ -378,16 +412,13 @@ def _org_suspendue(org_id: int) -> bool:
 def resolve_project(host: str) -> Optional[dict]:
     """Projet publié pour ce Host, ou None (host canonique / slug inconnu / dé-publié).
     Pas de cache : la requête est indexée et le trafic anonyme faible ; une dé-publication
-    (unpublish) prend effet immédiatement (pas de fuite d'un endpoint retiré)."""
+    (unpublish) prend effet immédiatement (pas de fuite d'un endpoint retiré). Base
+    illisible → l'erreur remonte : elle ne se confond pas avec un slug inconnu."""
     slug = _slug_from_host(host)
     if slug is None:
         return None
-    try:
-        from . import db
-        return db.get_project_by_mcp_slug(slug)
-    except Exception as e:  # DB indispo → pass-through, jamais de 500 sur le dispatch
-        logger.warning("resolve_project(%s) failed: %s", slug, type_de(e))
-        return None
+    from . import db
+    return db.get_project_by_mcp_slug(slug)
 
 
 async def resolve_project_async(host: str) -> Optional[dict]:
@@ -449,7 +480,13 @@ class HostDispatch:
     async def _http(self, scope, receive, send):
         headers = dict(scope.get("headers") or [])
         host = headers.get(b"host", b"").decode("latin-1")
-        proj = await resolve_project_async(host)
+        try:
+            proj = await resolve_project_async(host)
+        except Exception as e:  # noqa: BLE001 — base illisible : refusé, jamais aiguillé
+            logger.warning("résolution du projet publié impossible : %s", type_de(e))
+            return await _send_indisponible(send)
+        if proj is None and _nom_de_projet(host):
+            return await _send_non_publie(send)
         # Lu comme le SDK le lit (la PREMIÈRE valeur d'un en-tête répété) : la session
         # vérifiée ici est celle qu'il sert.
         sid = Headers(scope=scope).get("mcp-session-id")
@@ -545,7 +582,12 @@ def make_routes():
 
     async def _tls_check(request):
         domain = request.query_params.get("domain", "")
-        return (PlainTextResponse("ok") if await resolve_project_async(domain) is not None
+        try:
+            proj = await resolve_project_async(domain)
+        except Exception as e:  # noqa: BLE001 — base illisible : pas de certificat
+            logger.warning("contrôle de certificat impossible : %s", type_de(e))
+            return PlainTextResponse("unavailable", status_code=503)
+        return (PlainTextResponse("ok") if proj is not None
                 else PlainTextResponse("not published", status_code=404))
 
     async def _public_mcp_projects(request):

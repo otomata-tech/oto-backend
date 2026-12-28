@@ -221,7 +221,7 @@ def test_share_legacy_permission_maps_to_role(monkeypatch):
     assert seen["role"] == "viewer"   # read → viewer (rétro-compat)
 
 
-def test_share_audience_public_publishes(monkeypatch):
+def test_share_audience_public_publishes(monkeypatch, session_de_personne):
     _wire(monkeypatch)
     row = {"id": 7, "name": "Proj", "owner_type": "org", "owner_id": "42",
            "mcp_tools": ["fr_search"], "mcp_access": "off"}
@@ -232,9 +232,11 @@ def test_share_audience_public_publishes(monkeypatch):
     from oto_mcp.capabilities import projects as P
     seen = {}
     monkeypatch.setattr(P, "publish_project_mcp",
-                        lambda sub, r, **kw: seen.update(sub=sub, **kw) or {"ok": True})
-    out = R._resources(CTX, R.ResourceInput(op="share", resource_type="project",
+                        lambda ctx, r, **kw: seen.update(ctx=ctx, **kw) or {"ok": True})
+    personne = ResolvedCtx(sub="u1", org_id=None, channel="rest")
+    out = R._resources(personne, R.ResourceInput(op="share", resource_type="project",
                                             resource_id="7", audience="public"))
+    assert seen["ctx"] is personne
     assert seen["access_mode"] == "anonymous" and seen["mcp_tools"] == ["fr_search"]
     assert out["ok"]
 

@@ -100,11 +100,11 @@ def test_crawl_status_accepts_job_id_or_next_url():
         inst = client_cls.return_value
         tool = _tool("firecrawl_crawl_status")
 
-        tool.fn(job_id="job-1")
+        tool.fn(job_id="0f8fad5b-d9cb-469f-a165-70867728950e")
         assert inst.crawl_status.call_args.kwargs == {
-            "crawl_id": "job-1", "next_url": None}
+            "crawl_id": "0f8fad5b-d9cb-469f-a165-70867728950e", "next_url": None}
 
-        tool.fn(next_url="https://api.firecrawl.dev/v2/crawl/job-1?skip=10")
+        tool.fn(next_url="https://api.firecrawl.dev/v2/crawl/0f8fad5b-d9cb-469f-a165-70867728950e?skip=10")
         assert inst.crawl_status.call_args.kwargs["next_url"].endswith("skip=10")
 
 

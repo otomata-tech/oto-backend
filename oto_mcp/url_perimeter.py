@@ -29,6 +29,11 @@ Trois gestes, une seule définition du « correspond » :
 - Un domaine entier s'écrit EXPLICITEMENT `exemple.com/*` ; un hôte nu (`exemple.com`,
   `exemple.com/`) est REFUSÉ à la pose, avec la forme à écrire — l'oubli d'un chemin ne
   doit pas devenir une exclusion de tout un site.
+
+**Une URL se compare telle qu'elle sera demandée** : l'hôte comme la connexion le lit
+(`url_guard.connection_host`, la lecture de la garde de sortie) ; le chemin, normalisé
+(`_lectures`), est comparé aux motifs ; un chemin que l'on ne sait pas comparer est refusé à
+l'extraction. La comparaison ne change pas l'URL, qui part telle qu'elle est donnée.
 """
 from __future__ import annotations
 
@@ -37,6 +42,9 @@ from dataclasses import dataclass
 from typing import Any, Optional
 from urllib.parse import unquote, urlsplit
 
+from oto.tools.common import url_guard
+
+from . import egress
 from .mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
@@ -52,6 +60,10 @@ _HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z
 _URL_KEYS = ("link", "url")
 _META_URL_KEYS = ("sourceURL", "url")
 _MAX_DEPTH = 6
+#: Un chemin est normalisé avant d'être comparé.
+MAX_DECODAGES = 5
+_COUPE = re.compile(r"[?#]")
+_SUITE = re.compile(r"[;?#][^/]*")
 
 
 class PerimeterError(ValueError):
@@ -74,16 +86,12 @@ class Prefix:
             return f"{self.host}/*"
         return f"{self.host}/{'/'.join(self.segments)}/"
 
-    def matches(self, url: str) -> bool:
-        parts = _split_url(url)
-        if parts is None:
-            return False
-        host, segs = parts
+    def couvre(self, host: str, lectures: Optional[set[tuple[str, ...]]]) -> bool:
         if host != self.host and not host.endswith("." + self.host):
             return False
-        if self.segments == ("*",):
+        if self.segments == ("*",) or lectures is None:     # incomparable : exclu
             return True
-        return tuple(segs[:len(self.segments)]) == self.segments
+        return any(segs[:len(self.segments)] == self.segments for segs in lectures)
 
 
 @dataclass(frozen=True)
@@ -93,28 +101,55 @@ class Perimeter:
     prefixes: tuple[Prefix, ...]
 
     def match(self, url: str) -> Optional[Prefix]:
-        for p in self.prefixes:
-            if p.matches(url):
-                return p
-        return None
+        lue = _split_url(url)       # une seule fois : une URL peut être longue
+        return next((p for p in self.prefixes if lue and p.couvre(*lue)), None)
 
 
 # ── grammaire ─────────────────────────────────────────────────────────────────
 
-def _split_url(url: object) -> Optional[tuple[str, list[str]]]:
-    """(hôte normalisé, segments de chemin normalisés) d'une URL, ou None si elle n'a
-    pas d'hôte. Une URL sans schéma (`linkedin.com/in/x`) est lue comme https."""
+def _split_url(url: object) -> Optional[tuple[str, Optional[set[tuple[str, ...]]]]]:
+    """(hôte normalisé, `_lectures` du chemin) d'une URL, ou None si elle n'a pas d'hôte ou
+    ne se lit pas."""
+    s = _avec_schema(url)
+    try:
+        host = url_guard.connection_host(s).rstrip(".").removeprefix("www.")
+        path = urlsplit(s).path
+    except ValueError:
+        return None
+    return (host, _lectures(path)) if host else None
+
+
+def _avec_schema(url: object) -> str:
+    """Une URL sans schéma (`linkedin.com/in/x`) est lue comme https."""
     s = str(url or "").strip()
-    if not s:
-        return None
-    if "://" not in s:
-        s = "https://" + s
-    parts = urlsplit(s)
-    host = (parts.hostname or "").lower().removeprefix("www.")
-    if not host:
-        return None
-    segs = [unquote(seg).lower() for seg in parts.path.split("/") if seg]
-    return host, segs
+    return s if not s or "://" in s else "https://" + s
+
+
+def _lectures(path: str) -> Optional[set[tuple[str, ...]]]:
+    """Les formes normalisées d'un chemin, à comparer aux motifs."""
+    lectures = _resolues([unquote(seg) for seg in path.split("/")])
+    for _ in range(MAX_DECODAGES + 1):
+        path, avant = unquote(path), path
+        for lu in (path, _COUPE.split(path, 1)[0]):
+            lu = lu.replace("\\", "/")
+            lectures |= _resolues(lu.split("/")) | _resolues(_SUITE.sub("", lu).split("/"))
+        if path == avant:
+            return lectures
+    return None
+
+
+def _resolues(segs: list[str]) -> set[tuple[str, ...]]:
+    """Les segments, `.` et `..` résolus."""
+    out = set()
+    for retenus in (segs, [seg for seg in segs if seg]):
+        pile: list[str] = []
+        for seg in retenus:
+            if seg == "..":
+                del pile[-1:]
+            elif seg != ".":
+                pile.append(seg.lower())
+        out.add(tuple(seg for seg in pile if seg))
+    return out
 
 
 def parse_prefix(raw: object) -> Prefix:
@@ -297,6 +332,27 @@ def refusal_message(url: str, hit: Prefix, perimeter: Perimeter) -> str:
             "contourne par aucun autre outil.")
 
 
+def _exiger_comparable(url: object, perimeter: Perimeter) -> None:
+    lue = _split_url(url)
+    if lue is not None and lue[1] is None:
+        raise McpError(ErrorData(code=INVALID_PARAMS, message=(
+            "URL refusée : son chemin est encodé trop de fois (des `%` eux-mêmes encodés), "
+            f"et le périmètre du projet « {perimeter.project_name} » "
+            f"(#{perimeter.project_id}) ne peut pas le comparer. Donner sa forme simple, "
+            "`https://hôte/chemin`.")))
+
+
+def _exiger_lisible(url: object, perimeter: Perimeter) -> None:
+    try:
+        egress.destination(_avec_schema(url), connector="perimetre", field="url")
+    except egress.EgressRefused:
+        raise McpError(ErrorData(code=INVALID_PARAMS, message=(
+            "URL refusée : cette adresse ne se lit pas d'une seule façon (identifiants, "
+            "caractère de contrôle, barre oblique inverse, hôte ou port illisible), et le "
+            f"périmètre du projet « {perimeter.project_name} » (#{perimeter.project_id}) ne "
+            "peut pas la comparer. L'écrire `https://hôte/chemin`."))) from None
+
+
 def refuse_if_excluded(url: object, perimeter: Optional[Perimeter]) -> None:
     """Lève une `McpError` (entrée invalide, hors Sentry) si `url` correspond au
     périmètre. No-op sans périmètre. Le périmètre se passe explicitement : l'appelant
@@ -304,10 +360,12 @@ def refuse_if_excluded(url: object, perimeter: Optional[Perimeter]) -> None:
     pour l'URL finale observée après redirection."""
     if perimeter is None or not url:
         return
+    _exiger_comparable(url, perimeter)
     hit = perimeter.match(str(url))
     if hit is not None:
         raise McpError(ErrorData(code=INVALID_PARAMS,
                                  message=refusal_message(str(url), hit, perimeter)))
+    _exiger_lisible(url, perimeter)
 
 
 def refuse_if_any_excluded(urls: object, perimeter: Optional[Perimeter]) -> None:
@@ -316,9 +374,13 @@ def refuse_if_any_excluded(urls: object, perimeter: Optional[Perimeter]) -> None
     résultat partiel que rien n'annoncerait dans le contenu rendu."""
     if perimeter is None or not urls:
         return
+    for u in urls:
+        _exiger_comparable(u, perimeter)
     hits = [(str(u), perimeter.match(str(u))) for u in urls if u]
     bad = [(u, h) for u, h in hits if h is not None]
     if not bad:
+        for u, _ in hits:
+            _exiger_lisible(u, perimeter)
         return
     if len(bad) == 1:
         raise McpError(ErrorData(code=INVALID_PARAMS,

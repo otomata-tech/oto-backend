@@ -37,7 +37,7 @@ from typing import Any, Literal, Optional
 from fastmcp import FastMCP
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import access, output_projection
+from .. import access, interrupted_write, output_projection
 from ..connectors import verify as connector_verify
 from ..mcp_errors import McpError
 
@@ -570,7 +570,15 @@ def register(mcp: FastMCP) -> None:
                 out["updated"] = _run(lambda: _client().update_opportunity(entity_id, **item))
         if updates:
             payload = [{"id": u["id"], "value": u["value"]} for u in updates]
-            _run(lambda: _client().update_entity_fields(kind, entity_id, payload))
+            try:
+                _run(lambda: _client().update_entity_fields(kind, entity_id, payload))
+            except Exception as e:  # noqa: BLE001 — named in the answer, a fault is logged
+                if "updated" not in out:
+                    raise
+                # The attributes are written, the field values are not: the answer says both.
+                read = interrupted_write.read(e)
+                out["failed"] = [read.failure(fields=[u["name"] for u in updates])]
+                return {**out, **read.receipt()}
             out["fields_updated"] = [u["name"] for u in updates]
         return out
 
@@ -669,6 +677,8 @@ def register(mcp: FastMCP) -> None:
           `items` [same, …] (≤ 25 entries). Dropdowns accept the option TEXT,
           persons/companies their id, `null` clears. `dry_run=true` returns
           the diff per entry without writing.
+          A batch cut short adds `stopped` and `not_attempted`; a `failed` entry
+          marked `unconfirmed` may have been written: read it before retrying.
 
         A row id (`entry_id`) is not the person/company id (`entity_id`).
         Details: oto_guide op=read slug="affinity-playbook".
@@ -785,22 +795,26 @@ def register(mcp: FastMCP) -> None:
 
     def _batch_write(list_id, prepared: list) -> dict:
         c = _client()
-        failed, done = [], 0
-        for p in prepared:
+        failed: list = []
+        done, cut = 0, {}
+        for n, p in enumerate(prepared):
             try:
                 c.update_list_entry_fields(list_id, p["entry_id"], p["updates"])
                 done += 1
-            except Exception as e:  # noqa: BLE001 — per-entry receipt, fatal re-raised
-                if _fatal(e):
-                    if isinstance(e, UpstreamHTTPError):
-                        raise _bad(f"Batch stopped at entry {p['index']} after {done} "
-                                   f"written: {_upstream_message(e)}")
-                    raise _bad(f"Batch stopped at entry {p['index']} after {done} "
-                               f"written: {e}")
+            except Exception as e:  # noqa: BLE001 — per-entry receipt
                 msg = _upstream_message(e) if isinstance(e, UpstreamHTTPError) else str(e)
+                if _fatal(e):
+                    if not done:
+                        raise _bad(f"Batch stopped at entry {p['index']}, nothing "
+                                   f"written: {msg}")
+                    read = interrupted_write.read(e, said=msg)
+                    failed.append(read.failure(index=p["index"], entry_id=p["entry_id"]))
+                    cut = {**read.receipt(),
+                           "not_attempted": [q["entry_id"] for q in prepared[n + 1:]]}
+                    break
                 failed.append({"index": p["index"], "entry_id": p["entry_id"], "error": msg})
         return {"total": len(prepared), "succeeded": done, "failed": failed,
-                "rate_limit": c.last_rate_limit or None}
+                "rate_limit": c.last_rate_limit or None, **cut}
 
     # --- notes ---------------------------------------------------------------------
 

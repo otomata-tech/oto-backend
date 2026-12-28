@@ -77,13 +77,15 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Any, Literal, Optional
 
 from fastmcp import FastMCP
 from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import access, apollo_receiver, apollo_releve, output_projection, session_org
+from .. import (access, apollo_receiver, apollo_releve, output_projection, path_ids,
+                session_org)
 from .lecture import ACTE, LECTURE
 from ..datastore.identite import AdresseJson as Adresse
 
@@ -123,6 +125,30 @@ def verifier_reglages() -> None:
 
 def _bad(msg: str) -> McpError:
     return McpError(ErrorData(code=INVALID_PARAMS, message=msg))
+
+
+#: The page of a record in Apollo's application, by argument: `/#/contacts/<id>`. The
+#: other identifiers have no page known to carry them.
+_APP = "app.apollo.io"
+_PAGES = {"org_id": "organizations", "contact_id": "contacts", "sequence_id": "sequences"}
+_OTHER_PAGE = {_APP: re.compile(r"/#/(accounts|people)/")}
+_OTHER_ID = {
+    "accounts": "An /accounts/ address carries the id of your own record of a company, not of the "
+                "organization: apollo_enrich_organization(domain=…) gives the organization's.",
+    "people": "A /people/ address carries the id of a person in Apollo's database, not of a contact: "
+              "apollo_contact(op=\"search\") gives the contact's."}
+_DOMAIN = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+
+
+def _in_path(name: str, value: str, form=path_ids.OPAQUE) -> str:
+    """The identifier a call puts in its path. Apollo states no format for them:
+    `path_ids.OPAQUE`, or the `form` given."""
+    places = {_APP: re.compile(rf"/#/{_PAGES[name]}/([^/#]+)(?:/|$)")} if name in _PAGES else {}
+    value = path_ids.written_in(value, places)
+    hint = _OTHER_ID.get(path_ids.written_in(value, _OTHER_PAGE), "")
+    if name == "org_id" and _DOMAIN.fullmatch(value):
+        hint = "From a domain, apollo_enrich_organization(domain=…) gives it."
+    return path_ids.segment(name, value, form=form, source="the `id` Apollo returned", hint=hint)
 
 
 def register(mcp: FastMCP) -> None:
@@ -1088,6 +1114,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(annotations=LECTURE)
     def apollo_job_postings(org_id: str) -> dict:
         """List active job postings for an Apollo organization id (hiring signal)."""
+        org_id = _in_path("org_id", org_id)
         client, _ = _client()
         return client.get_job_postings(org_id)
 
@@ -1484,6 +1511,7 @@ def register(mcp: FastMCP) -> None:
 
         if not contact_id:
             raise _bad(f"contact_id required for op={op}")
+        contact_id = _in_path("contact_id", contact_id)
 
         if op == "get":
             return _contact_run(lambda: _client_byo().get_contact(contact_id))
@@ -1746,6 +1774,8 @@ def register(mcp: FastMCP) -> None:
         if op not in ("search", "create", "update", "activate", "deactivate", "archive"):
             raise _bad(f'unknown op "{op}" — expected: search, create, update, activate, '
                        'deactivate, archive')
+        if op not in ("search", "create") and sequence_id:
+            sequence_id = _in_path("sequence_id", sequence_id)
 
         client = _client_byo()
         if op == "search":
@@ -1853,6 +1883,8 @@ def register(mcp: FastMCP) -> None:
             except ValueError as e:
                 raise _bad(str(e))
 
+        if op == "add" and sequence_id:
+            sequence_id = _in_path("sequence_id", sequence_id)
         client = _client_byo()
         try:
             if op == "add":
@@ -1944,6 +1976,8 @@ def register(mcp: FastMCP) -> None:
         if op not in ("draft", "status", "search", "content", "stats"):
             raise _bad(f'unknown op "{op}" — expected: draft, status, search, content, '
                        'stats (sending is apollo_act)')
+        if op == "stats" and message_id:
+            message_id = _in_path("message_id", message_id)
 
         client = _client_byo()
         try:
@@ -2045,6 +2079,7 @@ def register(mcp: FastMCP) -> None:
                                 priority, title, note, dry_run)
         if not message_id:
             raise _bad("op='send_email': message_id required")
+        message_id = _in_path("message_id", message_id)
         if dry_run:
             return {"dry_run": True, "action": "send_email", "message_id": message_id}
         return _client_byo().send_email_now(message_id, surface=surface)
@@ -2091,6 +2126,11 @@ def register(mcp: FastMCP) -> None:
         """
         if op not in ("search", "get", "export", "export_status"):
             raise _bad(f'unknown op "{op}" — expected: search, get, export, export_status')
+        if op == "get" and conversation_id:
+            conversation_id = _in_path("conversation_id", conversation_id)
+        if op == "export_status" and export_id:
+            # An export costs credits, and only its id reads it back.
+            export_id = _in_path("export_id", export_id, form=path_ids.AS_GIVEN)
 
         client = _client_byo()
         try:

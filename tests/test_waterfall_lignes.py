@@ -15,7 +15,7 @@ from oto_mcp.mcp_errors import McpError
 from oto_mcp.tools import waterfall_lignes
 from oto_mcp.tools.meta import IssueCible
 
-from _waterfall_faux import _FIT, _verdicts, calls  # noqa: F401 — fournisseurs simulés
+from _waterfall_faux import _FIT, _gens, _verdicts, calls  # noqa: F401 — fournisseurs simulés
 
 
 class _Store:
@@ -300,6 +300,42 @@ def test_une_trouvaille_que_jev_n_a_pas_jugee_n_est_pas_ecrite(calls, table):
     out = _act("waterfall_people", datastore="42", inputs={"company_name": "company"},
                output={"people": "people"}, status_column="people_status",
                providers=["google"], qualify=_FIT)
+    assert table["store"].ecrites == {} and out["skipped_qualification_skipped"] == 1
+
+
+def _un_tableau_de_gens(table):
+    table["store"].schema["fields"] += [{"key": "company"}, {"key": "domain"}]
+    table["lignes"] = [{"_id": "c1", "company": "Acme", "domain": "acme.fr"}]
+
+
+def _gens_du_tableau(**kw):
+    return _act("waterfall_people", datastore="42",
+                inputs={"company_name": "company", "domain": "domain"},
+                output={"people": "people"}, status_column="people_status",
+                qualify=_FIT, **kw)
+
+
+def test_une_seule_personne_non_jugee_laisse_la_ligne_vide(calls, table):
+    _un_tableau_de_gens(table)
+    _gens(calls)
+    calls["answers"]["jev_items"] = _verdicts(0.9, None)
+    out = _gens_du_tableau(providers=["google"])
+    assert table["store"].ecrites == {} and out["skipped_qualification_skipped"] == 1
+    # Payé, donc dit : ce que Jev a jugé compte au reçu du lot.
+    assert out["qualification"]["cost_usd"] == 6e-05
+
+
+def test_des_ecartes_et_un_non_juge_ne_font_pas_un_unqualified(calls, table):
+    """La première page ne retient personne, la suivante n'a pas été jugée : écrire
+    `unqualified` fermerait la ligne sur des gens que Jev n'a pas lus."""
+    _un_tableau_de_gens(table)
+    calls["answers"]["linkedin_aiark_search"] = [
+        IssueCible(ok=True, result={"content": [
+            {"profile": {"full_name": n, "title": "Intern"},
+             "link": {"linkedin": f"https://www.linkedin.com/in/{n.lower()}"}}]})
+        for n in ("Ann", "Bob")]
+    calls["answers"]["jev_items"] = [_verdicts(0.1), _verdicts(None)]
+    out = _gens_du_tableau(providers=["aiark"], qualify_min=0.7)
     assert table["store"].ecrites == {} and out["skipped_qualification_skipped"] == 1
 
 

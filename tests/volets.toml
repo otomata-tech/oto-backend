@@ -95,6 +95,7 @@ chemins = [
   "oto_mcp/calllog.py",
   "oto_mcp/client_disconnect_guard.py",
   "oto_mcp/client_trace.py",
+  "oto_mcp/fin_d_appel.py",
   "oto_mcp/deprecations.py",
   "oto_mcp/discovery.py",
   "oto_mcp/error_taxonomy.py",
@@ -207,6 +208,7 @@ chemins = [
   "oto_mcp/roles.py",
   "oto_mcp/ownership.py",
   "oto_mcp/verrou_org.py",
+  "oto_mcp/session_tableau_de_bord.py",  # la session d'une personne dans l'écran déclaré
   "oto_mcp/garde_admin.py",  # garde des rôles plateforme : session + MFA (CASA 3.3.1)
   "oto_mcp/outils_du_travail.py",  # liste d'outils du travail hébergé, tenue à chaque appel
   "oto_mcp/url_perimeter.py",
@@ -361,6 +363,7 @@ chemins = [
   "oto_mcp/db/google.py",
   "oto_mcp/db/grants.py",
   "oto_mcp/db/historique.py",
+  "oto_mcp/db/lecteur_activite.py",
   "oto_mcp/db/attribution_cellules.py",
   "oto_mcp/db/index_concurrent.py",
   "oto_mcp/db/index_releve.py",
@@ -884,6 +887,42 @@ tests = ["tests/**/test_browser*.py", "tests/**/test_substrat_navigateur*.py"]
 nom = "apollo (révélations)"
 sources = ["oto_mcp/apollo_receiver.py", "oto_mcp/apollo_releve.py", "oto_mcp/db/apollo_reveals.py"]
 tests = ["tests/**/test_apollo*.py"]
+
+[[volet]]
+nom = "identifiants de chemin"
+sources = ["oto_mcp/path_ids.py", "oto_mcp/refused_identifier.py"]
+tests = [
+  "tests/**/test_refused_identifier.py",
+  "tests/**/test_valeurs_vides.py",
+  "tests/**/test_error_taxonomy_identifiant.py",
+  "tests/**/test_oto_call_dispatch.py",
+  "tests/**/test_folk*.py",
+  "tests/**/test_resend*.py",
+  "tests/**/test_path_ids.py",
+  "tests/**/test_firecrawl*.py",
+  "tests/**/test_apollo*.py",
+  "tests/**/test_apify*.py",
+  "tests/**/test_reddit*.py",
+  "tests/**/test_dropcontact*.py",
+  "tests/**/test_fullenrich*.py",
+  "tests/**/test_hubspot*.py",
+  "tests/**/test_lemlist_push_rows.py",
+]
+
+[[volet]]
+nom = "écriture interrompue"
+sources = ["oto_mcp/interrupted_write.py"]
+tests = [
+  "tests/**/test_interrupted_write.py",
+  "tests/**/test_hubspot*.py",
+  "tests/**/test_lemlist_push_rows.py",
+  "tests/**/test_folk*.py",
+  "tests/**/test_airtable*.py",
+  "tests/**/test_resend*.py",
+  "tests/**/test_affinity*.py",
+  "tests/**/test_drive_op_dispatch.py",
+  "tests/**/test_wordpress*.py",
+]
 
 [[volet]]
 nom = "pipecorn (receveur des imports)"

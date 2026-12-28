@@ -18,7 +18,7 @@ from _mcp_app import static_mcp as _test_mcp
 import fastmcp as _fc
 import pytest
 
-from oto_mcp import server
+from oto_mcp import db, server
 from oto_mcp.tools import meta as _meta
 
 _SUB = "u-catalogue"
@@ -33,8 +33,8 @@ def compte(monkeypatch):
     from oto_mcp.capabilities import _mcp_adapter
     monkeypatch.setattr(_mcp_adapter, "current_user_sub_from_token", lambda: _SUB)
     monkeypatch.setattr(_meta.access, "get_user_role", lambda s: "member")
-    monkeypatch.setattr(_meta.db, "list_user_disabled_tools", lambda s, o=None: [])
-    monkeypatch.setattr(_meta.db, "list_user_enabled_tools", lambda s, o=None: [])
+    monkeypatch.setattr(db, "list_user_disabled_tools", lambda s, o=None: [])
+    monkeypatch.setattr(db, "list_user_enabled_tools", lambda s, o=None: [])
     monkeypatch.setattr(_meta.access, "current_org", lambda s: None)
     monkeypatch.setattr(_meta.access, "org_admin_hidden_tools", lambda o: set())
     monkeypatch.setattr(_meta.access, "current_group", lambda s: None)

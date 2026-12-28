@@ -20,8 +20,13 @@ requests, far under the private app ceiling (190 / 10 s); the 429 retry is the
 client's (`HubSpotClient._request`), and the merges share ONE sleep budget so ten
 losers cannot each wait the full cap.
 
-**A loser never stops the batch**: each one gets its own verdict, the others go on.
-A refusal on the PRIMARY is not a loser's verdict — it raises, and `hubspot_object`
+**Every id is judged before the first merge** (`validate`, which `hubspot_object` calls
+before it resolves the key).
+
+**HubSpot's answer about a loser never stops the batch**: each one gets its own verdict,
+the others go on. An error that is not an answer (connection lost) stops it: the loser
+whose merge was in flight is `unconfirmed`, the ones left are `not_attempted`, and the
+merges already made stay in the answer. A refusal on the PRIMARY is not a loser's verdict — it raises, and `hubspot_object`
 translates it like any other op's.
 
 Never offered to a recipe: `recipes/ecritures.OPS_DESTRUCTRICES` names `merge`.
@@ -33,7 +38,9 @@ from typing import Optional
 
 from mcp.types import INVALID_PARAMS, ErrorData
 
+from .. import interrupted_write
 from ..mcp_errors import McpError
+from . import hubspot_associate
 
 #: The object types HubSpot's merge endpoint serves. Custom objects are refused: their
 #: merge semantics are not documented, and an irreversible write is not a guess.
@@ -84,6 +91,8 @@ def validate(object_type, object_id, merge_ids) -> tuple[str, str, list[str]]:
     if len(losers) > MAX_LOSERS:
         raise _bad(f"op='merge' takes at most {MAX_LOSERS} merge_ids per call "
                    f"({len(losers)} given): split the batch")
+    for name, rid in [("object_id", primary), *(("merge_ids", i) for i in losers)]:
+        hubspot_associate.record_id(name, rid)
     if primary in losers:
         raise _bad(f"op='merge': the primary {primary} is also in merge_ids — a record "
                    "cannot be merged into itself")
@@ -160,11 +169,10 @@ def _merge_one(c, otype: str, survivor: str, loser: dict, budget) -> Optional[st
     return after
 
 
-def merge(c, object_type, object_id, merge_ids, *, dry_run: bool = False) -> dict:
-    """`hubspot_object(op="merge")`. See the module docstring."""
+def merge(c, otype: str, primary: str, losers: list[str], *,
+          dry_run: bool = False) -> dict:
+    """`hubspot_object(op="merge")`, on what `validate` returned. See the module docstring."""
     from oto.tools.hubspot.client import _RetryBudget
-
-    otype, primary, losers = validate(object_type, object_id, merge_ids)
 
     # The primary: a refusal here is the CALL's (raised, translated by the tool).
     head = _read(c, otype, primary)
@@ -176,18 +184,31 @@ def merge(c, object_type, object_id, merge_ids, *, dry_run: bool = False) -> dic
 
     survivor = primary
     budget = _RetryBudget()
-    results = []
+    results: list[dict] = []
+    stop: Optional[interrupted_write.Interruption] = None
     for rid in losers:
-        verdict = _inspect_loser(c, otype, rid)
-        if verdict["status"] == "already_merged":
-            verdict["into_primary"] = verdict["resolves_to"] in (primary, survivor)
-        elif verdict["status"] == "live":
-            if dry_run:
-                verdict["status"] = "would_merge"
-            else:
-                after = _merge_one(c, otype, survivor, verdict, budget)
-                if after is not None:
-                    survivor = after
+        if stop is not None:
+            results.append({"id": rid, "status": "not_attempted"})
+            continue
+        merging = False
+        try:
+            verdict = _inspect_loser(c, otype, rid)
+            if verdict["status"] == "already_merged":
+                verdict["into_primary"] = verdict["resolves_to"] in (primary, survivor)
+            elif verdict["status"] == "live":
+                if dry_run:
+                    verdict["status"] = "would_merge"
+                else:
+                    merging = True
+                    after = _merge_one(c, otype, survivor, verdict, budget)
+                    if after is not None:
+                        survivor = after
+        except Exception as e:  # noqa: BLE001 — named in the answer, a fault is logged
+            if not merging and not any(r["status"] == "merged" for r in results):
+                raise
+            stop = interrupted_write.read(e)
+            verdict = {"id": rid, "message": stop.message,
+                       "status": "unconfirmed" if merging and stop.unconfirmed else "error"}
         results.append(verdict)
 
     out = {
@@ -199,6 +220,8 @@ def merge(c, object_type, object_id, merge_ids, *, dry_run: bool = False) -> dic
         "results": results,
         "counts": dict(Counter(r["status"] for r in results)),
     }
+    if stop is not None:
+        out.update(stop.receipt())
     if dry_run:
         out["would"] = "merge"
         out["note"] = ("nothing written. Without dry_run, each `would_merge` id is "

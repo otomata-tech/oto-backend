@@ -36,6 +36,12 @@ semaine, qui aurait été coupé, combien de fois, par jour et par limiteur.
   les appels payants sont refusés, mode `enforce`) ; clé = empreinte de `instance`
   (aucun porteur : c'est le processus qui ne lit pas). Le compte `refus` y compte les
   lectures manquées, pas les appels refusés.
+- `journal` — ce que la fin d'un appel d'outil n'a pas pu écrire (`fin_d_appel`) : des
+  signaux, l'appel a été servi. Classe = l'outil (sa ligne de `tool_calls`) ou
+  `settlement:<outil>` (son règlement), clé = empreinte de `instance`.
+- `cancelled` — les appels annulés en vol sous une clé partagée : des signaux, par
+  connecteur et par organisation. Classe = le connecteur, clé = empreinte de `org:<id>`
+  (`user:<sub>` sans org).
 
 Jamais un jeton, une adresse, un e-mail ni un identifiant en clair : une empreinte se
 VÉRIFIE (on calcule celle d'un candidat, `empreinte("org:42")`), elle ne se lit pas.
@@ -78,6 +84,10 @@ CORPS, OUTIL, SQL, SESSION = "corps", "outil", "sql", "session"
 CREDITS = "credits"
 #: Les lectures manquées de la liste des blocages de dépense : des signaux.
 BLOCAGES = "spend_blocks"
+#: Les lignes du journal d'appels et les règlements qui n'ont pas pu s'écrire : des signaux.
+JOURNAL = "journal"
+#: Les appels annulés en vol sous une clé partagée : des signaux.
+ANNULES = "cancelled"
 #: Clés distinctes retenues par limiteur et par minute ; au-delà, `DEBORDEMENT`.
 MAX_CLES = 1000
 #: La clé qui reçoit les refus des clés au-delà de `MAX_CLES` (jamais une empreinte).
@@ -158,6 +168,10 @@ PALMARES_BORNES = {limiteur: Palmares(limiteur)
 PALMARES_CREDITS = Palmares(CREDITS)
 #: Celui de la liste des blocages de dépense, par processus.
 PALMARES_BLOCAGES = Palmares(BLOCAGES)
+#: Celui des écritures perdues de la fin d'un appel, par processus.
+PALMARES_JOURNAL = Palmares(JOURNAL)
+#: Celui des appels annulés sous une clé partagée, par processus.
+PALMARES_ANNULES = Palmares(ANNULES)
 
 
 def palmares_du_processus() -> tuple[Palmares, ...]:
@@ -167,7 +181,7 @@ def palmares_du_processus() -> tuple[Palmares, ...]:
     de cette liste jusqu'au 20/10/2026). Tout palmarès de module s'y ajoute — garde :
     `test_tout_palmares_du_module_est_bascule`. Lu à l'appel, pas figé à l'import."""
     return (PALMARES_PLATEFORME, *PALMARES_BORNES.values(), PALMARES_CREDITS,
-            PALMARES_BLOCAGES)
+            PALMARES_BLOCAGES, PALMARES_JOURNAL, PALMARES_ANNULES)
 
 _FILE: queue.Queue = queue.Queue(maxsize=FILE_MAX)
 _FIL: Optional[threading.Thread] = None
@@ -242,3 +256,20 @@ def noter_blocages_illisibles(classe: str, maintenant: float) -> None:
     `enforce` : les appels payants sont refusés)."""
     mode = "enforce" if classe == "jamais_lue" else "last_known"
     publier(PALMARES_BLOCAGES.noter(classe, empreinte("instance"), mode, maintenant))
+
+
+def noter_ligne_perdue(outil: str, maintenant: float) -> None:
+    """Une ligne de `tool_calls` d'un appel de `outil` qui n'a pas pu s'écrire."""
+    publier(PALMARES_JOURNAL.noter(outil, empreinte("instance"), "report", maintenant))
+
+
+def noter_reglement_perdu(outil: str, maintenant: float) -> None:
+    """Le règlement d'un appel de `outil` (quota, arêtes, budget) qui n'a pas pu s'écrire."""
+    publier(PALMARES_JOURNAL.noter(f"settlement:{outil}", empreinte("instance"), "report",
+                                   maintenant))
+
+
+def noter_appel_annule(connecteur: str, porteur: str, maintenant: float) -> None:
+    """Un appel annulé en vol sous une clé partagée de `connecteur`. `porteur` = `org:<id>`,
+    ou `user:<sub>` sans org."""
+    publier(PALMARES_ANNULES.noter(connecteur, empreinte(porteur), "report", maintenant))

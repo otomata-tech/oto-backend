@@ -2,7 +2,7 @@
 
 Wraps `oto.tools.stripe.client.StripeClient` (API v1, Bearer, form-encoded
 bodies). THREE-field credential (`secret_kind="fields"`, resolved by
-`access.resolve_credential_fields`): the key, plus two NON-secret satellites
+`access.resolve_credential`, then its `fields`): the key, plus two NON-secret satellites
 that decide **what the key reads**.
 
 - `api_version` — empty = the account's default version, the one the customer
@@ -14,6 +14,12 @@ that decide **what the key reads**.
   parameter is the strongest form of "never inferred per call": one
   credential = one set of books, set once, visible on the card, and
   impossible to switch mid-conversation.
+
+**Or "Connect with Stripe"** (`auth/stripe.py`): same vault row, a refresh token
+with `meta.auth="oauth"`; `_client()` then uses an access token renewed under the
+row's lock and ignores `stripe_account`. That grant is READ-ONLY plus Payment Links
+writes (the permissions the instance's Stripe App declares): any other write is refused by Stripe,
+and `_upstream_message(oauth=True)` says to paste a restricted key for it.
 
 **byo-only, never a platform key**: these are the customer's account books.
 A Stripe key shared by several orgs makes no sense.
@@ -45,6 +51,7 @@ Two behaviors the docs do not mention, both found by probing:
 """
 from __future__ import annotations
 
+import contextvars
 from typing import Any, Dict, List, Literal, Optional
 
 from fastmcp import FastMCP
@@ -98,15 +105,32 @@ def _window(created_after: Optional[int], created_before: Optional[int]) -> Opti
     return w or None
 
 
-def _upstream_message(e) -> str:
+def _upstream_message(e, oauth: bool = False) -> str:
     status = e.status_code
     body = e.body if isinstance(e.body, dict) else {}
     err = body.get("error", {}) if isinstance(body, dict) else {}
+    if not isinstance(err, dict):
+        err = {}
     detail = err.get("message") or ""
     code = err.get("code")
     param = err.get("param")
     req = body.get("request_id")
     tail = f" (request_id {req})" if req else ""
+    if status == 401 and oauth:
+        return (f"Stripe no longer accepts this \"Connect with Stripe\" connection "
+                f"(HTTP 401): the app may have been uninstalled from the Stripe account. "
+                f"Retry once; if it persists, reconnect Stripe from the connector "
+                f"card.{tail} {detail}")
+    if status == 403 and oauth:
+        # "Connect with Stripe" grants what the instance's Stripe App declares: reads, plus
+        # Payment Links writes. Every other write (customers, invoices, coupons,
+        # products, prices…) is refused by Stripe under that grant.
+        return (f"Stripe refused this call on the \"Connect with Stripe\" connection "
+                f"(HTTP 403). That connection is READ-ONLY (plus payment links): "
+                f"a write such as creating or updating a customer, an invoice, a coupon, "
+                f"a product or a price needs a pasted restricted key with the Write "
+                f"permission for that resource (connector card → use your own key).{tail} "
+                f"{detail}")
     if status in (401, 403):
         return (f"Stripe rejected the key (HTTP {status}) — either it is invalid, or "
                 f"it is a RESTRICTED key missing the read OR "
@@ -129,7 +153,8 @@ def _upstream_message(e) -> str:
     return f"Stripe refused the request (HTTP {status}, code {code}){where}: {detail}{extra}{tail}"
 
 
-def _verify(fields: dict, config: dict | None = None) -> None:
+def _verify(fields: dict, config: dict | None = None,
+            instance: tuple | None = None) -> None:
     """"Test the connection" probe: two GETs, no side effects.
 
     `GET /v1/balance` proves the key is alive — but a key restricted to
@@ -139,10 +164,21 @@ def _verify(fields: dict, config: dict | None = None) -> None:
     zero CRM scopes).
     """
     from oto.tools.stripe.client import StripeClient
+    from ..auth import stripe as stripe_auth
     cfg = config or {}
-    client = StripeClient(fields["api_key"],
-                          api_version=cfg.get("api_version") or None,
-                          stripe_account=cfg.get("stripe_account") or None)
+    if stripe_auth.is_oauth(cfg):
+        # A "Connect with Stripe" row: an access token obtained under the row's lock
+        # (`instance` = the row tested) — a refresh ROTATES the refresh token, so it is
+        # never done outside that path. `stripe_account` does not apply.
+        if instance is None:
+            raise RuntimeError("Stripe connection test: the tested row is unknown, a "
+                               "signed-in connection cannot be renewed safely.")
+        client = StripeClient(stripe_auth.access_token_for_row(
+            instance, stripe_auth.pack(fields.get("refresh_token") or "")))
+    else:
+        client = StripeClient(fields["api_key"],
+                              api_version=cfg.get("api_version") or None,
+                              stripe_account=cfg.get("stripe_account") or None)
     balance = client.balance()
     mode = "live" if balance.get("livemode") else "test"
     try:
@@ -154,14 +190,30 @@ def _verify(fields: dict, config: dict | None = None) -> None:
             f"Detail: {e}") from e
 
 
+#: The access token that served the current call when it is a "Connect with Stripe"
+#: one, "" for a pasted key — read by `_run` to word a refusal and drop a refused token.
+_OAUTH_TOKEN: contextvars.ContextVar[str] = contextvars.ContextVar("stripe_oauth_token",
+                                                                   default="")
+
+
 def register(mcp: FastMCP) -> None:
     from oto.tools.common.errors import UpstreamHTTPError
     from oto.tools.stripe.client import StripeClient
+    from ..auth import stripe as stripe_auth
 
     connector_verify.register("stripe", _verify)
 
     def _client() -> StripeClient:
-        fields = access.resolve_credential_fields("stripe")
+        """The pasted key (rk_/sk_, with its `api_version` / `stripe_account`), or — on
+        a "Connect with Stripe" row (`auth/stripe.py`) — an access token renewed under
+        the row's lock; `stripe_account` is ignored there (the token IS the account)."""
+        rc = access.resolve_credential("stripe", want="byo")
+        if stripe_auth.is_oauth(rc.config):
+            token = stripe_auth.access_token_for(rc)
+            _OAUTH_TOKEN.set(token)
+            return StripeClient(token)
+        _OAUTH_TOKEN.set("")
+        fields = rc.fields
         return StripeClient(fields["api_key"],
                             api_version=fields.get("api_version") or None,
                             stripe_account=fields.get("stripe_account") or None)
@@ -172,7 +224,10 @@ def register(mcp: FastMCP) -> None:
         except ValueError as e:
             raise _bad(str(e))
         except UpstreamHTTPError as e:
-            raise _bad(_upstream_message(e))
+            token = _OAUTH_TOKEN.get()
+            if token and e.status_code == 401:
+                stripe_auth.forget(token)  # the next call renews instead of replaying it
+            raise _bad(_upstream_message(e, oauth=bool(token)))
 
     # ================================================================
     # Search — the most valuable read surface

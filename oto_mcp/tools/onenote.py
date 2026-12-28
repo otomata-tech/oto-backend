@@ -24,6 +24,7 @@ from typing import Literal, Optional
 from fastmcp import FastMCP
 
 from .. import output_projection
+from ..path_ids import absent_if_blank
 from ._microsoft_graph import bad, markdown_html, need, raw, refuse_ignored, run, token
 from .lecture import ACTE, LECTURE
 
@@ -112,6 +113,7 @@ def register(mcp: FastMCP) -> None:
 
     def _client(group_id: Optional[str], site_id: Optional[str]) -> OneNoteClient:
         """The Graph client of THIS caller, with their current token, on ONE root."""
+        group_id, site_id = absent_if_blank(group_id), absent_if_blank(site_id)
         if group_id and site_id:
             raise bad("Name `group_id` or `site_id`, not both: a notebook has one place.")
         c = OneNoteClient(token(_SERVICE), group_id=group_id, site_id=site_id)

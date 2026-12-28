@@ -68,7 +68,8 @@ sont des reliques nullable, **DROP différé** (Phase H) après cutover prod vé
 > **transfert de propriété** reste plus strict — `can_transfer = owner ∪ escalade` (jamais
 > un gérant, ADR 0048 §3) ; le handler `oto_resource op=transfer` le re-garde après le gate
 > `RESOURCE_GOVERN`. Surface unifiée : **`oto_resource op=share`** accepte deux axes —
-> **audience** (`person`/`team`/`org` → grant ; `public`/`secret` → publication projet ;
+> **audience** (`person`/`team`/`org` → grant ; `public` → publication projet, `secret` en
+> pause : `docs/projects.md` ;
 > `private` → dépublier) × **rôle** ; l'ancien `permission` read/write est accepté en entrée
 > (mappé). ⚠️ **Son défaut diverge entre les deux surfaces, à dessein (ADR 0068)** :
 > `oto_resource` garde `"write"` — son schéma servi est un **cliquet** (empreinte JSON
@@ -303,8 +304,8 @@ résolution des `[[…]]` (`db/backlinks`). Pour un tableau, il est écrit et pl
 > projection CONTENU dérivée → SQL du plan contenu inchangé). `manager` (gérant) rend la
 > **gouvernance grantable** : `can_govern = owner ∪ grant gérant ∪ escalade roles.py` ; le
 > **transfert** reste `can_transfer = owner ∪ escalade` (jamais un gérant). Surface unique
-> `oto_resource op=share` : axe **audience** (person/team/org→grant ; public/secret→publication
-> projet ; private→dépublier) × **rôle**. Rétro-compat `permission` en entrée.
+> `oto_resource op=share` : axe **audience** (person/team/org→grant ; public→publication
+> projet ; private→dépublier ; secret en pause, refusé) × **rôle**. Rétro-compat `permission` en entrée.
 > Une LISTE dont le propriétaire est déjà lu juge sa gouvernance par **`can_govern_many`** :
 > même règle que `can_govern` (`_gouverne`, écrite une fois), escalade jugée une fois par
 > propriétaire distinct, partages `gérant` lus en une requête (`db.manager_resource_grants`)
@@ -334,13 +335,15 @@ porte le refus nommé **403 `publish_requires_membership`**, déclaré par chaqu
 qui l'atteint :
 - l'endpoint MCP — `publish_project_mcp`, le cœur commun d'`oto_project op=publish_mcp`
   (tous modes, `org` compris) et d'`oto_resource`/`oto_resource_v2` audience
-  `public`/`secret`, sur les deux faces ;
+  `public`, sur les deux faces ;
 - la page publique — `oto_doc op=set_public public=true` (garde `write` d'abord) ;
 - le fichier public — `POST /api/me/projects/{project_id}/files/{file_id}/public` avec
   `public=true` (garde `write` d'abord).
 
 `op=update` ne publie pas (les champs de publication y sont refusés,
-`publication_field_on_update`) ; corriger `mcp_instructions_md` reste sous `can_govern`.
+`publication_field_on_update`) ; un projet publié sans compte demande en plus la session d'une
+personne dans le tableau de bord (`_publication.reserver_a_une_personne`,
+`docs/projects.md`) ; corriger `mcp_instructions_md` reste sous `can_govern`.
 
 **Ce qui reste ouvert au gérant extérieur** : dépublier (`audience=private`,
 `unpublish_mcp`, refermer une page ou un fichier — réduire la portée n'est jamais

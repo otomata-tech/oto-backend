@@ -30,6 +30,37 @@ l'écriture**), `ok`, `error`, `error_kind`, `duration_ms`, `created_at`.
 `kind` discrimine l'événement (ADR 0017, « un seul flux ») : `mcp` = invocation d'outil
 (défaut), `rest` = appel `/api/*`, `connector` = échec de résolution de credential.
 
+**Un appel coupé en vol a sa ligne** (`oto_mcp/fin_d_appel.py`) : annulé par le client,
+session fermée, délai du processus, arrêt normal du serveur. Sous anyio l'annulation
+revient à chaque `await` ; le règlement et la ligne partent donc dans une tâche à part, sous
+une copie du contexte de l'appel (org, run, clé), que le lifespan attend à l'arrêt (30 s au
+plus). Leurs écritures passent par huit fils réservés, pas par ceux des outils synchrones :
+tous pris, un appel se règle quand même. Chacune est bornée à 10 s, l'attente d'un fil non
+comprise. La ligne dit `ok = false`, `error_kind = cancelled` et `cancelled in flight: may
+have completed` : l'issue est INCONNUE, le fournisseur a pu agir — ce n'est pas un échec, et
+un décompte d'erreurs qui veut les séparer lit `error_kind`. Un appel au-delà du délai du
+processus garde `tool_timeout`. L'arrêt brutal du processus, lui, ne laisse rien.
+
+**Un appel annulé mais allé au bout dit son issue réelle.** Un outil synchrone, ou
+dont le dernier travail tient dans un fil (`run_in_threadpool`), finit malgré
+l'annulation : sa ligne et son règlement sont ceux de ce qu'il a rendu ou
+levé (`ok`, `error`, `quantity`, `key_mode`), en direct comme par `oto_call`, dont la ligne
+d'enveloppe dit `cancelled`. La clé réservée `args._cancelled` = `true`, exclue des
+`arg_keys`, garde la trace de l'annulation.
+
+Un outil asynchrone qui résout une clé dans un fil prend `run_in_threadpool`, jamais
+`asyncio.to_thread` : l'annulation y attend la fin du fil, sinon le règlement lirait un
+relevé que le fil n'a pas encore rempli.
+
+**Une ligne ou un règlement qui ne s'écrit pas se voit** : dit au journal du service et
+compté au jour sous le limiteur `journal` de `rate_limit_top` (`oto_admin_monitoring
+op=transport`), par outil, `settlement:<outil>` pour un règlement. Ce compte s'écrit dans
+la même base : une base absente le perd aussi, reste le journal du service.
+
+**Un appel coupé en vol sous une clé partagée se compte** au même endroit, limiteur
+`cancelled` : des signaux, par connecteur et par organisation (`cle` = empreinte de
+`org:<id>`).
+
 ### `error_kind` — le résultat de la taxonomie, en colonne (oto#25 lot b1)
 
 `error` est un texte brut tronqué (`str(e)[:500]`) : lisible par un humain, pas
@@ -44,7 +75,16 @@ seule l'origine reste, suivie du masque (`https://hote/…#3f7a…`) — un acc�
 par le chemin ou par une clé de requête ordinaire échappe à la reconnaissance par la
 forme (oto-backend#1301). `calllog.truncated_args` l'applique avant de mettre les
 arguments en texte, la structure étant ce qui reconnaît une source. Sentry
-applique le même masque aux messages d'exception (`_before_send`). `error_kind` porte le `.code` que rend `error_taxonomy.classify(exc)` sur
+applique le même masque aux messages d'exception (`_before_send`).
+
+**Un refus d'écriture dans un tableau ne garde pas la valeur refusée**
+(`datastore/trace.py`). Le message rendu à l'appelant la cite ; `error` garde la colonne,
+l'attendu et le type reçu (`montant: expected number, got str`), écrits là où la faute est
+jugée et portés par l'exception (`trace_de_refus`). Un refus `data_*` qui ne déclare rien ne
+garde que son code ou son type (`withheld: … (message withheld)`). La ligne d'enveloppe d'un
+`oto_call` garde la même trace que celle de sa cible. Banc : `tests/datastore/test_refus_sans_valeur_au_journal.py`.
+
+`error_kind` porte le `.code` que rend `error_taxonomy.classify(exc)` sur
 l'exception CAPTURÉE (ex. `not_authorized` sur un 401/403 amont, `upstream_timeout`,
 `internal`…) — écrit par `calllog._record` (via `calllog._error_kind`) sur un échec,
 `NULL` sur un succès et sur tout l'historique antérieur à ce lot (non

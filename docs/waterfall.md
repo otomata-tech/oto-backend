@@ -569,7 +569,9 @@ de révélation ou d'enrichissement que pour ceux qui passent.
   refuse. Des résultats non jugés se liraient comme jugés — et le mode tableau les
   écrirait `found`. Le plan le dit d'avance (`qualification.usable`).
 - Jev qui refuse ou manque de temps (moins de 5 s) APRÈS la cascade → résultats non
-  qualifiés, et pourquoi (`qualification.status = "skipped"`).
+  qualifiés, et pourquoi (`qualification.status` = `skipped` ou `failed`, avec `code` et
+  `message`). ⚠️ `done` = tout le monde a été jugé : dès qu'une personne ne l'a pas été,
+  `partial`, avec `not_judged`.
 - Ne compte pas dans `max_paid_steps`.
 - Gens avec `qualify_min` (décision du 19/10) : qualifiés étape par étape ; un fournisseur
   dont personne ne passe ne clôt pas la cascade, le suivant est essayé. Un écarté retrouvé
@@ -599,8 +601,8 @@ quand il ne reste que le temps de juger et révéler — `pages`, `total`, `pool
 au reçu), Jev juge le vivier sur les titres par lots de 200 en parallèle, et seuls les `limit` meilleurs qui passent sont révélés
 (`Step.reveal`, `_reveal_qualified`) — avant tout fournisseur payé au profil. Sans
 `qualify`, les noms masqués restent un repli (`weak`), comme avant. Les révélations
-comptent chacune dans `max_paid_steps` ; la recherche, gratuite, non. Jev indisponible →
-le vivier redevient le repli.
+comptent chacune dans `max_paid_steps` ; la recherche, gratuite, non. Une personne que Jev
+n'a pas jugée n'est jamais révélée ; Jev indisponible → le vivier redevient le repli.
 
 ## Les pages (décision du 20/10/2026)
 
@@ -639,8 +641,8 @@ de `datastore/par_reference` (`docs/donnees-par-reference.md`), comme `lemlist_p
   échec (clé refusée, erreur du fournisseur, résultat retenu par la rédaction) →
   `step_failed` ; aucune étape qui ait tourné → `no_step_answered` ; une limite qui a coupé
   la cascade → `time_budget` / `max_paid_steps` ; une trouvaille que Jev devait juger et
-  n'a pas jugée → `qualification_skipped`. La ligne reste VIDE, le code va au reçu
-  (`skipped_<code>`, `errors`), et l'appel suivant la retente.
+  n'a pas jugée (une seule de ses personnes suffit) → `qualification_skipped`. La ligne
+  reste VIDE, le code va au reçu (`skipped_<code>`, `errors`), et l'appel suivant la retente.
 - ⚠️ **Une étape refusée par la liste d'un agent hébergé** (27/10/2026 ; depuis le
   18/11/2026 la cascade accordée couvre ses étapes, ce cas ne reste que si le refus a
   lieu quand même) : la garde du travail la saute (`appel._call`), comme toute garde. Avant, la ligne revenait

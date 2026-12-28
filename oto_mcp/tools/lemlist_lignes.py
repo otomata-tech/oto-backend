@@ -17,7 +17,7 @@ from typing import Optional
 
 from fastmcp import FastMCP
 
-from .. import access, session_org
+from .. import access, interrupted_write, path_ids, session_org
 from ..datastore import par_reference as pr
 from ..datastore.identite import AdresseJson as Adresse
 from .lemlist import _campagne_introuvable, _lead_deja_pris, _texte
@@ -88,6 +88,8 @@ def register(mcp: FastMCP) -> None:
         row in the campaign, and writes back `id_column` (the lead id) and
         `status_column` (pushed | duplicate | failed) on each row. The answer is
         counts plus `errors: [{row_id, code}]` — never a value read from a row.
+        `stopped` = the batch was cut short; code `lemlist_unconfirmed` = no answer to
+        that row's write, look the lead up before retrying it.
 
         By `filter`, only rows whose `status_column` is empty are taken: call again
         with the same filter until `remaining` is 0. A row already treated is not
@@ -117,10 +119,13 @@ def register(mcp: FastMCP) -> None:
             batch_size: rows per call with `filter` (1-50).
             dry_run: read and check only — no lemlist call, nothing written.
         """
+        campaign_id = campaign_id.strip()
         if not campaign_id.startswith("cam_"):
             raise pr.refus("lemlist_campaign_id_format",
                            "`campaign_id` must carry its `cam_` prefix, as "
                            "lemlist_campaign returns it. Nothing was sent.")
+        path_ids.segment("campaign_id", campaign_id, form=path_ids.WORD,
+                         source="the campaign's id, as lemlist_campaign returns it")
         mapping = pr.valider_correspondance(field_mapping)
         lot = pr.ouvrir(datastore, row_ids=row_ids, filter=filter,
                         colonne_etat=status_column, limite=batch_size)
@@ -182,6 +187,18 @@ def register(mcp: FastMCP) -> None:
                 if ecrit:
                     recu.echec(rid, pr.code_de_retour(ecrit))
                 continue
+            except Exception as e:  # noqa: BLE001, SILENT — `stopped` names it, interrupted_write.read logs a fault
+                # No answer to THIS write, and none to expect for the next ones: the batch
+                # stops, and the row says its lead may exist.
+                lu = interrupted_write.read(e)
+                code = "lemlist_unconfirmed" if lu.unconfirmed else lu.code
+                recu.echec(rid, code)
+                ecrit = pr.ecrire(lot, rid, {status_column: ECHEC,
+                                             f"{status_column}.comment": code})
+                if ecrit:
+                    recu.echec(rid, pr.code_de_retour(ecrit))
+                recu.arret = lu.code
+                break
             lead_id = cree.get("_id") if isinstance(cree, dict) else None
             if not lead_id:
                 recu.echec(rid, "lemlist_lead_not_created")

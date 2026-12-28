@@ -20,19 +20,66 @@ by name: that is what makes them verifiable by the version-skew probe.
 """
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
+import requests
 from fastmcp import FastMCP
 from ..mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import access, url_perimeter
+from .. import access, egress, egress_transport, path_ids, url_perimeter
 from ..connectors import verify as connector_verify
 
 
 def _bad(msg: str) -> McpError:
     return McpError(ErrorData(code=INVALID_PARAMS, message=msg))
+
+
+#: Where the rest of a crawl is read: the `next` of an answer, `/v2/crawl/<id>?skip=<n>`.
+_HOST = "api.firecrawl.dev"
+#: A job's id (crawl, extraction): a UUID, the format Firecrawl documents for each.
+_JOB_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+_NEXT_PATH = re.compile(rf"/v2/crawl/(?i:{_JOB_ID.pattern})")
+
+
+#: A crawl's address, the `url` its start returned: its id is the last segment.
+_CRAWL = {_HOST: re.compile(r"/v2/crawl/([^/#]+)/?#")}
+
+
+def _job(job_id: str, places=_CRAWL) -> str:
+    """The job's id, which goes into the path of the call, or a refusal."""
+    job_id = path_ids.written_in(job_id, places)
+    if not _JOB_ID.fullmatch(job_id):
+        raise _bad("`job_id`: not a Firecrawl job id (a UUID), not sent. Pass the `id` "
+                   "the job's start returned, unchanged.")
+    return job_id
+
+
+def _next_slice(next_url: str) -> str:
+    """`next_url` as it is SENT (prepared by `requests`, the only reading judged), or a
+    refusal: https, this exact host, a crawl's own path."""
+    try:
+        sent = requests.Request("GET", next_url).prepare().url
+        u = urlsplit(sent)
+    except (requests.RequestException, ValueError):
+        u = None
+    if (u is None or u.scheme != "https" or u.netloc != _HOST
+            or not _NEXT_PATH.fullmatch(u.path) or u.fragment):
+        raise _bad("`next_url`: not the `next` of a crawl's answer "
+                   f"(https://{_HOST}/v2/crawl/…), not read. Pass that value unchanged, "
+                   "or `job_id` to read the crawl from its first page.")
+    return sent
+
+
+def _guarded(client):
+    """The client on the guarded session, redirects not followed: a fixed public host,
+    so no named exception (`egress.AUCUN`)."""
+    egress_transport.pinned(client, connector="firecrawl", titulaire=egress.AUCUN)
+    client.session.max_redirects = 0
+    return client
 
 
 def _upstream_message(e) -> str:
@@ -56,7 +103,7 @@ def _verify(fields: dict, config: dict | None = None) -> None:  # noqa: ARG001
     """"Test the connection" probe: a `map` of example.com, the cheapest
     authenticated call (no page rendering)."""
     from oto.tools.firecrawl.client import FirecrawlClient
-    FirecrawlClient(api_key=fields["key"]).map_site("https://example.com", limit=1)
+    _guarded(FirecrawlClient(api_key=fields["key"])).map_site("https://example.com", limit=1)
 
 
 def register(mcp: FastMCP) -> None:
@@ -67,7 +114,7 @@ def register(mcp: FastMCP) -> None:
 
     def _client() -> FirecrawlClient:
         key, _ = access.resolve_api_key("firecrawl")
-        return FirecrawlClient(api_key=key)
+        return _guarded(FirecrawlClient(api_key=key))
 
     @contextmanager
     def _upstream():
@@ -78,6 +125,8 @@ def register(mcp: FastMCP) -> None:
             raise _bad(str(e))
         except UpstreamHTTPError as e:
             raise _bad(_upstream_message(e))
+        except requests.TooManyRedirects:
+            raise _bad("Firecrawl answered with a redirect, not followed — retry later.")
 
     # --- scouting -----------------------------------------------------------
 
@@ -261,6 +310,10 @@ def register(mcp: FastMCP) -> None:
                 at 10 MB, so a large crawl comes in slices — pass `next` back here
                 to get the following one (it supersedes `job_id`).
         """
+        if next_url:
+            next_url = _next_slice(next_url)
+        elif job_id:
+            job_id = _job(job_id)
         with _upstream():
             result = _client().crawl_status(crawl_id=job_id, next_url=next_url)
         return url_perimeter.filter_results(result, url_perimeter.perimeter_of_call())
@@ -268,6 +321,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool()
     def firecrawl_cancel_crawl(job_id: str) -> dict:
         """Stop a running crawl — halts credit consumption immediately."""
+        job_id = _job(job_id)
         with _upstream():
             return _client().cancel_crawl(job_id)
 
@@ -307,5 +361,6 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool()
     def firecrawl_extract_status(job_id: str) -> Any:
         """Read an extraction job: `{success, status, data?, sources?}`."""
+        job_id = _job(job_id, places={})
         with _upstream():
             return _client().extract_status(job_id)

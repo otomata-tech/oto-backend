@@ -155,8 +155,13 @@ def _check_url(url: str) -> None:
     url_perimeter.refuse_if_excluded(url, url_perimeter.perimeter_of_call())
     if not url or not str(url).lower().startswith(("http://", "https://")):
         raise FileSourceError("source url : `url` http(s) requise.")
-    from urllib.parse import urlsplit
-    _assert_public_host(urlsplit(str(url)).hostname or "")
+    from . import egress
+    try:
+        # Même lecture de l'hôte que les autres contrôles.
+        hote, _port = egress.destination(str(url), connector="source url", field="url")
+    except egress.EgressRefused as e:
+        raise FileSourceError(str(e)) from None
+    _assert_public_host(hote)
 
 
 def _reste(deadline: Optional[float]) -> Optional[float]:

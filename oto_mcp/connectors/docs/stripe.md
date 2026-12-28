@@ -7,6 +7,8 @@ create a **restricted key** in Stripe (Dashboard → Developers → API keys →
 - the **mode** is read from the key: `rk_test_…` / `sk_test_…` = test mode, `rk_live_…` / `sk_live_…` = live mode. The two worlds are separate — a test customer does not exist in live mode, and vice versa
 - byo-only: no shared oto key. these are your books
 
+**or "Connect with Stripe"** (where the instance's Stripe App is set up): one click installs the app on your Stripe account, no key to create. That connection is **read-only, plus payment links** — the app's permissions: creating or updating a customer, an invoice, a coupon, a promotion code, a product or a price is refused by Stripe under it; for those writes, paste a restricted key with the matching write scopes instead. It reads the account that installed the app (the connected-account field does not apply), in the instance's mode — live normally, test on an instance set up with Stripe's test app (a test-mode install is refused on a live instance, and vice versa); the access renews itself, and if the app is uninstalled from Stripe the card says to reconnect.
+
 two optional fields next to the key:
 - **API version** — leave empty unless you have a specific reason: empty = your account's default version, the one your dashboard shows
 - **connected account** (`acct_…`, Stripe Connect) — if you fill it in, **all** reads target that account and not your own

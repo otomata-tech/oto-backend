@@ -117,7 +117,7 @@ def test_verify_records_health_on_member_key(monkeypatch):
                             fields={"k": "v"}, config={}, mode="user",
                             entity_type="member", entity_id="42:user-1", account=""))
     monkeypatch.setattr(cv.credentials_store, "update_meta",
-                        lambda et, eid, conn, acct, patch: written.update(scope=(et, eid), patch=patch) or True)
+                        lambda et, eid, prov, acct, patch, **k: written.update(scope=(et, eid), patch=patch) or True)
 
     def bad(fields, config=None):  # noqa: ARG001
         raise ValueError("session expirée")

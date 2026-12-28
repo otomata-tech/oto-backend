@@ -18,6 +18,7 @@ pytestmark = pytest.mark.usefixtures("projets_sans_partages")
 # un projet est TOUJOURS org-owned, et n'est lisible que DANS le contexte de son org,
 # ADR 0023). `CTX_NOORG` sert les cas « pas d'org active » (create/list/copy rejetés).
 CTX = ResolvedCtx(sub="u1", org_id=99)
+PERSONNE = ResolvedCtx(sub="u1", org_id=99, channel="rest")
 CTX_NOORG = ResolvedCtx(sub="u1", org_id=None)
 ROW = {"id": 7, "owner_type": "org", "owner_id": "99", "name": "Proj", "brief_md": "b",
        "created_by": "u1", "archived_at": None, "created_at": "2026-06-30", "updated_at": "2026-06-30"}
@@ -55,7 +56,7 @@ def seams(monkeypatch):
                         lambda src, name, ot, oid, copied_by=None, context_org_id=None, **k:
                         rec["copy"].append((src, name, ot, oid, copied_by, context_org_id))
                         or (8, []))
-    monkeypatch.setattr(P.db, "archive_project", lambda pid: rec["archive"].append(pid))
+    monkeypatch.setattr(P.db, "archive_project", lambda pid: bool(rec["archive"].append(pid)))
     monkeypatch.setattr(P.db, "list_docs_for_project", lambda pid: [])
     rec["link"] = []
     rec["unlink"] = []
@@ -734,7 +735,7 @@ def test_archive_needs_govern(seams, monkeypatch):
 def test_archive_ok(seams):
     # ROW porte un brief : l'archivage se CONFIRME et dit ce qu'il range (oto#38).
     out = P._project(CTX, P.ProjectInput(op="archive", project_id=7, confirm=True))
-    assert out == {"ok": True, "id": 7, "archived": True,
+    assert out == {"ok": True, "id": 7, "archived": True, "unpublished": False,
                    "unreachable": {"pages": 0, "procedures": 0, "links": 1,
                                    "brief": True}} and seams["archive"] == [7]
 
@@ -1072,11 +1073,11 @@ def _patch_publish(monkeypatch, rec, unresolvable):
                         lambda row, tools, expose_datastore=False: list(unresolvable))
 
 
-def test_publish_mcp_secret_generates_unguessable_slug(seams, monkeypatch):
+def test_publish_mcp_secret_generates_unguessable_slug(seams, monkeypatch, session_de_personne, sans_mode_en_pause):
     from oto_mcp.db.projects import _MCP_SLUG_RE
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])
-    out = P._project(CTX, P.ProjectInput(op="publish_mcp", project_id=7,
+    out = P._project(PERSONNE, P.ProjectInput(op="publish_mcp", project_id=7,
                                          mcp_access="secret", mcp_tools=["frenchtech_evenements"]))
     (pid, slug, access, tools, expose_datastore, expose_write, _docs), = rec["pub"]
     assert access == "secret" and pid == 7
@@ -1087,94 +1088,94 @@ def test_publish_mcp_secret_generates_unguessable_slug(seams, monkeypatch):
     assert out["mcp_access"] == "off"  # ROW mocké n'a pas de mcp_access → _view défaut ; pas d'erreur
 
 
-def test_publish_mcp_secret_prefixes_from_typed_slug(seams, monkeypatch):
+def test_publish_mcp_secret_prefixes_from_typed_slug(seams, monkeypatch, session_de_personne, sans_mode_en_pause):
     from oto_mcp.db.projects import _MCP_SLUG_RE
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])
-    P._project(CTX, P.ProjectInput(op="publish_mcp", project_id=7, mcp_slug="Ma Base!!",
+    P._project(PERSONNE, P.ProjectInput(op="publish_mcp", project_id=7, mcp_slug="Ma Base!!",
                                    mcp_access="secret", mcp_tools=["frenchtech_evenements"]))
     (_, slug, _, _, _, _, _), = rec["pub"]
     assert slug.startswith("ma-base-") and _MCP_SLUG_RE.match(slug)
 
 
-def test_publish_mcp_unresolvable_is_non_blocking(seams, monkeypatch):
+def test_publish_mcp_unresolvable_is_non_blocking(seams, monkeypatch, session_de_personne):
     """Un outil non résoluble sans login NE bloque plus la publication (400 retiré) :
     on publie, la liste remonte en warning `mcp_unresolvable_tools`."""
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=["data_write"])
-    out = P._project(CTX, P.ProjectInput(op="publish_mcp", project_id=7, mcp_slug="ft-pub",
+    out = P._project(PERSONNE, P.ProjectInput(op="publish_mcp", project_id=7, mcp_slug="ft-pub",
                                          mcp_access="anonymous", mcp_tools=["data_write", "frenchtech_evenements"]))
     assert rec["pub"], "la publication doit avoir eu lieu malgré l'outil non résoluble"
     assert out["mcp_unresolvable_tools"] == ["data_write"]
 
 
-def test_publish_mcp_org_requires_slug(seams, monkeypatch):
+def test_publish_mcp_org_requires_slug(seams, monkeypatch, session_de_personne):
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])
     with pytest.raises(AuthzDenied) as ei:
-        P._project(CTX, P.ProjectInput(op="publish_mcp", project_id=7,
+        P._project(PERSONNE, P.ProjectInput(op="publish_mcp", project_id=7,
                                        mcp_access="org", mcp_tools=["frenchtech_evenements"]))
     assert ei.value.code == "missing_slug"
 
 
-def test_publish_mcp_secret_allows_empty_tools(seams, monkeypatch):
+def test_publish_mcp_secret_allows_empty_tools(seams, monkeypatch, session_de_personne, sans_mode_en_pause):
     """Un lien `secret` (UI navigable lecture seule) peut tout exposer → liste d'outils
     vide autorisée (le bouton « Partager par lien public » ne demande pas d'outils)."""
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])
-    P._project(CTX, P.ProjectInput(op="publish_mcp", project_id=7, mcp_access="secret",
+    P._project(PERSONNE, P.ProjectInput(op="publish_mcp", project_id=7, mcp_access="secret",
                                    mcp_tools=[]))
     (_, _, access, tools, _, _, _), = rec["pub"]
     assert access == "secret" and tools == []
 
 
-def test_publish_mcp_public_requires_tools(seams, monkeypatch):
+def test_publish_mcp_public_requires_tools(seams, monkeypatch, session_de_personne):
     """Un endpoint `anonymous`/`org` EST un preset d'outils figé → liste vide rejetée."""
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])
     for access in ("anonymous", "org"):
         with pytest.raises(AuthzDenied) as ei:
-            P._project(CTX, P.ProjectInput(op="publish_mcp", project_id=7, mcp_slug="ft-pub",
+            P._project(PERSONNE, P.ProjectInput(op="publish_mcp", project_id=7, mcp_slug="ft-pub",
                                            mcp_access=access, mcp_tools=[]))
         assert ei.value.code == "missing_tools"
 
 
-def test_publish_mcp_expose_datastore_secret_persists(seams, monkeypatch):
+def test_publish_mcp_expose_datastore_secret_persists(seams, monkeypatch, session_de_personne, sans_mode_en_pause):
     """Opt-in datastore en `secret` : persisté (expose_datastore=True dans la pose)."""
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])
-    P._project(CTX, P.ProjectInput(op="publish_mcp", project_id=7, mcp_access="secret",
+    P._project(PERSONNE, P.ProjectInput(op="publish_mcp", project_id=7, mcp_access="secret",
                                    mcp_tools=["data_write"], mcp_expose_datastore=True))
     (_, _, access, _, expose_datastore, _, _), = rec["pub"]
     assert access == "secret" and expose_datastore is True
 
 
-def test_publish_mcp_secret_can_close_datastore(seams, monkeypatch):
+def test_publish_mcp_secret_can_close_datastore(seams, monkeypatch, session_de_personne, sans_mode_en_pause):
     """Le défaut lecture ON est explicitement refermable (mcp_expose_datastore=False)."""
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])
-    P._project(CTX, P.ProjectInput(op="publish_mcp", project_id=7, mcp_access="secret",
+    P._project(PERSONNE, P.ProjectInput(op="publish_mcp", project_id=7, mcp_access="secret",
                                    mcp_tools=["frenchtech_evenements"], mcp_expose_datastore=False))
     (_, _, _, _, expose_datastore, expose_write, _), = rec["pub"]
     assert expose_datastore is False and expose_write is False
 
 
-def test_publish_mcp_datastore_write_optin(seams, monkeypatch):
+def test_publish_mcp_datastore_write_optin(seams, monkeypatch, session_de_personne, sans_mode_en_pause):
     """Écriture = opt-in ADDITIONNEL (#193) : posée seulement si demandée, avec lecture ON."""
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])
-    P._project(CTX, P.ProjectInput(op="publish_mcp", project_id=7, mcp_access="secret",
+    P._project(PERSONNE, P.ProjectInput(op="publish_mcp", project_id=7, mcp_access="secret",
                                    mcp_tools=["data_write"], mcp_expose_datastore_write=True))
     (_, _, _, _, expose_datastore, expose_write, _), = rec["pub"]
     assert expose_datastore is True and expose_write is True
 
 
-def test_publish_mcp_expose_datastore_rejected_on_anonymous(seams, monkeypatch):
+def test_publish_mcp_expose_datastore_rejected_on_anonymous(seams, monkeypatch, session_de_personne):
     """Opt-in datastore INTERDIT hors `secret` (un endpoint anonyme est public)."""
     rec = {}
     _patch_publish(monkeypatch, rec, unresolvable=[])
     with pytest.raises(AuthzDenied) as ei:
-        P._project(CTX, P.ProjectInput(op="publish_mcp", project_id=7, mcp_slug="ft-pub",
+        P._project(PERSONNE, P.ProjectInput(op="publish_mcp", project_id=7, mcp_slug="ft-pub",
                                        mcp_access="anonymous", mcp_tools=["data_write"],
                                        mcp_expose_datastore=True))
     assert ei.value.code == "datastore_secret_only"
@@ -1240,7 +1241,7 @@ def test_un_projet_PUBLIE_ne_se_decrit_pas_par_son_owner():
     assert "TOUS les membres de l'org 35" in dit
 
 
-def test_un_partage_secret_dit_l_absence_d_expiration_et_les_tableaux():
+def test_un_partage_secret_dit_l_absence_d_expiration_et_les_tableaux(sans_mode_en_pause):
     """`secret` = URL non devinable (128 bits), mais permanente : ni TTL ni rotation.
     Et un partage `secret` expose les tableaux liés en lecture par DÉFAUT
     (`projects.py`, `mcp_expose_datastore`) — sur la même URL, sans login."""

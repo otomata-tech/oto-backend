@@ -10,22 +10,18 @@ Un contenu servi sans login est indexable, recopiable, et ne se reprend pas — 
 retirer n'efface pas ce qui a été lu. Le geste n'a pas la même réversibilité, il n'a
 donc pas le même régime.
 
-**Ce que cette garde tient, et ce qu'elle ne tient pas.** Elle empêche qu'une
-CONVERSATION publie — le chemin par lequel un document présenté comme personnel s'est
-retrouvé partagé, parce qu'un verbe faisait plus que son nom ne disait. Elle
-n'empêche pas un porteur de jeton d'appeler la face REST : ce n'est pas un contrôle
-d'accès, c'est un cran d'intention. L'appeler « sécurité » serait promettre une
-garantie qu'elle ne tient pas, et personne ne poserait le vrai contrôle ensuite.
-
-⚠️ Le refus se déclenche sur `channel == "mcp"` EXPLICITE, jamais sur « pas rest » :
-un contexte sans canal (appel interne, banc) passe. Le prix de ce choix est qu'un
-adaptateur qui oublierait de poser le canal rendrait la garde inerte SANS rougir —
-d'où `tests/test_canal_d_appel.py`, qui lit le canal sur le montage réel des deux
-faces et non sur la fonction qui le pose.
+**Deux gardes.** `reserver_a_une_personne` est un contrôle : la session d'une personne
+dans le tableau de bord, reconnue positivement (`session_tableau_de_bord`), ou un refus.
+C'est celle des projets publiés sans compte. `refuser_si_agent` refuse une conversation
+d'agent, sur le canal que pose l'adaptateur ; `tests/test_canal_d_appel.py` lit ce canal
+sur le montage réel des deux faces.
 """
 from __future__ import annotations
 
-from .. import ownership
+from typing import Optional
+
+from .. import config, ownership, session_tableau_de_bord
+from ..db import projects as db_projects
 from ._types import AuthzDenied, DeclaredError, ResolvedCtx
 
 #: Le refus de `exiger_appartenance` — déclaré tel quel par chaque capacité qui publie.
@@ -34,6 +30,85 @@ REFUS_HORS_ORG = DeclaredError(
     "publier (endpoint MCP sans login, page ou fichier public) exige d'être membre de "
     "l'org propriétaire du projet — de l'org parente pour un projet d'équipe, le "
     "propriétaire lui-même pour un projet personnel ; un gérant extérieur ne publie pas")
+
+#: Le refus de `refuser_mode_en_pause`, déclaré de même.
+REFUS_MODE_EN_PAUSE = DeclaredError(
+    403, "secret_link_paused",
+    "publier un projet par lien secret (`mcp_access=secret`, audience `secret`) : ce "
+    "partage est arrêté pour l'instant — rien n'est publié ; partager à des personnes "
+    "nommées, ou publier en mode `org`")
+
+
+def en_pause(access_mode: Optional[str]) -> bool:
+    """Ce mode de publication est-il en pause (`db.projects.MCP_ACCESS_EN_PAUSE`) ?"""
+    return access_mode in db_projects.MCP_ACCESS_EN_PAUSE
+
+
+def refuser_mode_en_pause(access_mode: str) -> None:
+    """Refuse de publier dans un mode en pause (`db.projects.MCP_ACCESS_EN_PAUSE`), pour
+    tout appelant et sans se rabattre sur un autre mode. Dépublier n'est pas concerné."""
+    if en_pause(access_mode):
+        raise AuthzDenied(
+            403, "secret_link_paused",
+            "Le partage par lien secret est arrêté pour l'instant : rien n'a été publié. "
+            "Partage le projet à des personnes nommées, qui se connectent avec leur "
+            "compte (`oto_resource op=share audience=person`), ou publie-le en mode "
+            "`org`, pour les membres de l'org.")
+
+
+#: Le refus de `reserver_a_une_personne`, déclaré de même.
+REFUS_SANS_PERSONNE = DeclaredError(
+    403, "publication_reservee_a_l_humain",
+    "publier un projet lisible sans compte autrement que depuis la session d'une personne "
+    "(tableau de bord) : appel MCP, jeton d'API, service, autre application OAuth, "
+    "consultation « en tant que », origine inconnue, ou serveur qui ne déclare pas son "
+    "tableau de bord (OTO_DASHBOARD_CLIENT_IDS) — rien n'est publié ; publier pour l'org "
+    "reste ouvert")
+
+
+#: Ce que lit la personne, selon ce qui écarte sa requête du tableau de bord ;
+#: `{tableau}` : l'adresse servie à son compte.
+_ECARTS = {
+    session_tableau_de_bord.PORTEUR:
+        "Rendre un contenu lisible sans compte se fait depuis le tableau de bord, par une "
+        "personne connectée : ni un jeton d'API ni un service ne publie. Ouvrez {tableau}.",
+    session_tableau_de_bord.CLIENT:
+        "Rendre un contenu lisible sans compte se fait depuis le tableau de bord, pas "
+        "depuis une autre application : connectez-vous à {tableau} pour le faire.",
+    session_tableau_de_bord.VUE:
+        "Rendre un contenu lisible sans compte se fait sous son propre compte, jamais "
+        "« en tant que » un autre.",
+    session_tableau_de_bord.REGLAGE:
+        "Ce serveur ne déclare pas l'application de son tableau de bord : c'est un réglage "
+        "du serveur (OTO_DASHBOARD_CLIENT_IDS), à poser par qui l'administre. Votre compte "
+        "et vos droits ne sont pas en cause.",
+}
+
+
+def reserver_a_une_personne(ctx: ResolvedCtx, quoi: str, ou_le_faire: str) -> None:
+    """Ouvrir un contenu SANS COMPTE demande la session d'une personne sur la face REST.
+
+    Elle se reconnaît POSITIVEMENT : le canal posé par l'adaptateur (`ctx.channel`) et la
+    session du tableau de bord (`session_tableau_de_bord.ecart`). Tout le reste est refusé,
+    origine inconnue comprise.
+    À appeler dans la fonction qui écrit l'ouverture, avant toute écriture
+    (`tests/test_ouvertures_sans_compte.py` le vérifie sur le source). Refermer n'est
+    jamais concerné. `quoi` et `ou_le_faire` : voir `refuser_si_agent`."""
+    refuser_si_agent(ctx, quoi, ou_le_faire)
+    ecart = (session_tableau_de_bord.ecart() if ctx.channel == "rest"
+             else session_tableau_de_bord.PORTEUR)
+    if ecart is None:
+        return
+    raise AuthzDenied(403, "publication_reservee_a_l_humain",
+                      _ECARTS[ecart].format(tableau=config.dashboard_url_for(ctx.sub))
+                      + " Rien n'a été publié. Publier pour l'org reste possible.")
+
+
+#: Le refus d'`exiger_publiable` sur un projet archivé, déclaré par les mêmes.
+REFUS_PROJET_ARCHIVE = DeclaredError(
+    409, "project_archived",
+    "publier l'endpoint d'un projet archivé, quel que soit le mode : le désarchiver "
+    "d'abord — rien n'est publié")
 
 
 def refuser_si_agent(ctx: ResolvedCtx, quoi: str, ou_le_faire: str) -> None:
@@ -55,6 +130,16 @@ def refuser_si_agent(ctx: ResolvedCtx, quoi: str, ou_le_faire: str) -> None:
         f"what was read, so the gesture needs a person. {ou_le_faire} "
         "Tell whoever you are talking to rather than looking for another path — "
         "widening to the org is still possible, opening to the web is not.")
+
+
+def exiger_publiable(row: dict) -> None:
+    """Ce projet peut-il être publié en endpoint MCP, quel que soit le mode ? Appelée par
+    `publish_project_mcp`, et avant lui par chaque capacité qui déclare le refus."""
+    if row.get("archived_at") is not None:
+        raise AuthzDenied(
+            409, "project_archived",
+            "Ce projet est archivé : désarchive-le avant de le publier. Rien n'a été "
+            "publié.")
 
 
 def exiger_appartenance(sub: str, project_id: int) -> None:

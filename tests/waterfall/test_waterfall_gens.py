@@ -282,6 +282,89 @@ def test_reel_recherche_apollo_gratuite_jugee_puis_seuls_les_retenus_reveles(cal
         {"person_id": "p1"}, {"person_id": "p2"}]
 
 
+def _vivier(calls, n):
+    calls["answers"]["apollo_search_people"] = IssueCible(ok=True, result={"people": [
+        {"id": f"p{i}", "first_name": f"X{i}", "last_name_obfuscated": "Y***", "title": "CMO"}
+        for i in range(n)]})
+    calls["answers"]["apollo_match_person"] = IssueCible(ok=True, result={"person": {
+        "name": "X Y", "linkedin_url": "http://www.linkedin.com/in/x"}})
+
+
+@pytest.mark.parametrize("seuil", [{}, {"qualify_min": 0.7}])
+def test_personne_n_est_revele_quand_jev_n_a_juge_personne(calls, seuil):
+    """Le fournisseur de Jev en panne : `jev_items` répond, chaque fiche en erreur."""
+    _vivier(calls, 3)
+    calls["answers"]["jev_items"] = _verdicts(None, None, None)
+    out = _run("waterfall_people", domain="acme.fr", limit=3, qualify=_FIT,
+               providers=["apollo"], **seuil)
+    assert "apollo_match_person" not in _made(calls)
+    q = out["qualification"]
+    assert q["status"] == "failed" and q["code"] == "not_judged" and q["not_judged"] == 3
+    assert "temporarily unavailable" in q["message"]
+
+
+def test_seuls_les_juges_sont_reveles_quand_d_autres_ne_l_ont_pas_ete(calls):
+    _vivier(calls, 3)
+    calls["answers"]["jev_items"] = _verdicts(None, 0.9, None)
+    out = _run("waterfall_people", domain="acme.fr", limit=3, qualify=_FIT,
+               providers=["apollo"])
+    assert [a for n, a in calls["made"] if n == "apollo_match_person"] == [{"person_id": "p1"}]
+    q = out["qualification"]
+    assert q["status"] == "partial" and q["not_judged"] == 2 and q["code"] == "not_judged"
+
+
+def test_aucun_retenu_parmi_les_juges_le_vivier_reste_le_repli_et_est_rejuge(calls):
+    """Le premier passage n'a pas jugé p1 : le vivier n'est pas clos « personne ne
+    convient » ; rejugé à la fin, il l'est en entier, et le reçu le dit."""
+    _vivier(calls, 2)
+    calls["answers"]["jev_items"] = [_verdicts(0.1, None), _verdicts(0.8)]
+    out = _run("waterfall_people", domain="acme.fr", limit=3, qualify=_FIT,
+               qualify_min=0.7, providers=["apollo"])
+    assert "apollo_match_person" not in _made(calls)
+    assert out["attempts"][0]["status"] == "weak"
+    assert [p["apollo_id"] for p in out["people"]["people"]] == ["p1"]
+    assert out["qualification"]["status"] == "done"
+    assert out["qualification"]["not_qualified"] == 1
+
+
+def test_un_lot_refuse_n_efface_pas_ce_que_l_autre_a_juge(calls):
+    _vivier(calls, 201)
+    calls["answers"]["jev_items"] = [IssueCible(ok=False, code="invalid_input",
+                                                message="Jev: 404"), _verdicts(0.9)]
+    out = _run("waterfall_people", domain="acme.fr", limit=3, qualify=_FIT,
+               providers=["apollo"])
+    assert [a for n, a in calls["made"] if n == "apollo_match_person"] == [
+        {"person_id": "p200"}]
+    q = out["qualification"]
+    assert q["status"] == "partial" and q["not_judged"] == 200 and q["message"] == "Jev: 404"
+    assert q["cost_usd"] == 6e-05
+
+
+def test_une_page_payee_que_jev_ne_juge_pas_arrete_les_pages(calls):
+    calls["answers"]["linkedin_aiark_search"] = [
+        _aiark_page([("Ann A", "CMO"), ("Bob B", "Developer")]),
+        _aiark_page([("Di D", "CMO"), ("Cy C", "Head of Marketing")]),
+        _aiark_page([("Ed E", "Never bought")])]
+    calls["answers"]["jev_items"] = [_verdicts(0.9, 0.1), _verdicts(None, 0.8)]
+    out = _run("waterfall_people", domain="acme.fr", limit=5, qualify=_FIT, qualify_min=0.7,
+               providers=["aiark"])
+    assert _made(calls).count("linkedin_aiark_search") == 2
+    assert [p["full_name"] for p in out["people"]["people"]] == ["Ann A", "Cy C"]
+    a = out["attempts"][0]
+    assert a["stopped"] == "not_judged" and a["qualified"] == 2 and a["not_qualified"] == 1
+    assert out["qualification"]["status"] == "partial"
+    assert out["qualification"]["not_judged"] == 1
+
+
+def test_une_societe_que_jev_ne_juge_pas_n_est_pas_done(calls):
+    calls["answers"]["linkedin_aiark_search"] = IssueCible(ok=True, result={"content": [{
+        "summary": {"name": "Acme", "industry": "machinery"}, "link": {"domain": "acme.com"}}]})
+    calls["answers"]["jev_items"] = _verdicts(None)
+    out = _run("waterfall_company", domain="acme.com", providers=["aiark"], qualify=_FIT)
+    assert out["found"] is True and "qualification" not in out["company"]
+    assert out["qualification"]["status"] == "failed"
+
+
 def test_sans_rubrique_les_noms_masques_restent_un_repli(calls):
     calls["answers"]["apollo_search_people"] = IssueCible(ok=True, result={"people": [
         {"id": "p1", "first_name": "Bo", "last_name_obfuscated": "D***c", "title": "CMO"}]})

@@ -379,3 +379,28 @@ def test_rate_limit_says_the_delay():
     from oto_mcp.tools.wordpress import _translate
 
     assert "42 s" in _translate(WordPressRateLimited(42.0)).error.message
+
+
+@pytest.mark.parametrize("coupure", [True, False])
+@pytest.mark.parametrize("ou", ["terme", "relecture"])
+def test_article_failure_on_a_later_term_names_the_terms_created(wp, coupure, ou):
+    import requests
+    erreur = requests.ConnectionError("c") if coupure else UpstreamHTTPError(
+        403, {"code": "rest_cannot_create", "message": "no"})
+    reel = wp.fake.create
+
+    def create(route, body):
+        if ou == "terme" and body.get("name") == "Second":
+            raise erreur
+        return reel(route, body)
+
+    def index():
+        raise erreur
+    wp.fake.create = create
+    if ou == "relecture":
+        wp.fake.index = index
+    with pytest.raises(McpError) as e:
+        wp("wordpress_article", title="T", markdown="x", categories=["First"],
+           tags=["Second"], seo_title="S")
+    assert "First (id" in e.value.error.message
+    assert not [c for c in wp.fake.calls if c[0] == "create" and c[1] == "wp/v2/posts"]

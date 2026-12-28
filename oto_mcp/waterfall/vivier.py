@@ -119,13 +119,13 @@ async def _fill_from_pages(mcp: FastMCP, sub, step: Step, got: dict, inputs: dic
             mcp, sub, "people", {"people": fresh, "count": len(fresh)}, inputs, qualify,
             deadline, tally.seen())
         tally.add(None, report)
-        if report.get("status") != "done":
-            why = report.get("code") or "qualification_skipped"
-            break
+        people += [p for p in judged["people"] if "qualification" in p]
         attempt["qualified"] = (attempt.get("qualified") or 0) + report.get("qualified", 0)
         attempt["not_qualified"] = ((attempt.get("not_qualified") or 0)
                                     + report.get("not_qualified", 0))
-        people += judged["people"]
+        if report.get("status") != "done":
+            why = report.get("code") or "qualification_skipped"
+            break
         page += 1
     attempt["pages"] = read
     if why:
@@ -187,15 +187,16 @@ async def _reveal_qualified(mcp: FastMCP, sub, step: Step, got: dict, inputs: di
                             qualify: dict, deadline: float, budget: dict,
                             tally: _Tally, attempt: dict) -> Optional[dict]:
     """Judge a free, masked pool with Jev, then reveal only the best `limit` that pass —
-    each reveal one paid call (`step.reveal`). None when Jev could not judge (a refusal,
-    no time): the pool then stays the cascade's fallback, as without `qualify`."""
+    each reveal one paid call (`step.reveal`), never for someone Jev did not judge. None
+    when Jev could not judge (a refusal, no time) — or judged only some, none of whom
+    passes: the pool then stays the cascade's fallback, as without `qualify`."""
     judged, report = await qualification._qualify(mcp, sub, "people", got, inputs,
                                                   qualify, deadline, tally.seen())
     tally.add(attempt, report)
-    if report.get("status") != "done":
+    best = sorted((p for p in judged["people"] if "qualification" in p),
+                  key=qualification._fit, reverse=True)[:inputs["limit"]]
+    if not best and report.get("status") != "done":
         return None
-    best = sorted(judged["people"], key=qualification._fit,
-                  reverse=True)[:inputs["limit"]]
     out, paid = [], 0
     for p in best:
         if not p.get("apollo_id"):

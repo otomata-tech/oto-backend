@@ -71,6 +71,10 @@ vérification du certificat et de l'en-tête `Host`. ⚠️ Ne couvre que les ch
 passent par une session gardée : un client de la lib qui appelle `requests.<verbe>`
 au niveau module n'en a pas (`docs/connector-vault.md` §Egress, la liste).
 
+**L'adresse se lit une seule fois, comme la connexion la lira (`destination`).** L'hôte
+jugé est celui de la connexion (`url_guard.connection_host`) ; une adresse illisible est
+refusée.
+
 **L'instance elle-même n'est pas une destination (#1499).** Son hôte public
 (`config.public_host()`, lu de `OTO_MCP_PUBLIC_URL`), ses sous-domaines et ses hôtes
 épinglés par org (`<slug>--<hôte>`, `subdomain_org`) sont refusés, quelle que soit la
@@ -95,6 +99,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import os
+import unicodedata
 from dataclasses import dataclass
 from typing import Optional
 from urllib.parse import urlsplit
@@ -364,6 +369,47 @@ def resolved_addresses(hote: str, port: int) -> set[str]:
         raise OSError("trop de résolutions DNS en cours ; réessayer") from None
 
 
+def destination(url: str, *, connector: str, field: str) -> tuple[str, int]:
+    """`(hôte, port)` d'une URL http(s), tels que la connexion les lira — la seule
+    lecture de l'adresse, partagée par tous les contrôles d'hôte.
+
+    Refuse une adresse illisible ou ambiguë. Le refus ne cite pas l'URL, qui peut porter un
+    secret.
+
+    Des identifiants devant l'hôte sont donc toujours refusés ici. L'adresse d'une CARTE
+    dont le connecteur s'en sert passe d'abord par `egress_transport.sans_identifiants`,
+    qui les en retire."""
+    def refus(raison: str) -> EgressRefused:
+        return EgressRefused(f"connecteur `{connector}` : `{field}` {raison}")
+
+    brute = (url or "").strip()
+    if any(unicodedata.category(c) == "Cc" for c in brute):
+        raise refus("porte un caractère de contrôle (tabulation, saut de ligne…) : "
+                    "recopier l'adresse sans lui.")
+    try:
+        morceaux = urlsplit(brute)
+        if morceaux.scheme not in ("http", "https"):
+            raise refus("doit être une URL http(s) — "
+                        f"schéma `{morceaux.scheme or '∅'}` refusé.")
+        if "\\" in morceaux.netloc:
+            raise refus("porte une barre oblique inverse dans l'hôte : l'écrire avec `/`.")
+        if "@" in morceaux.netloc:
+            raise refus("porte des identifiants devant l'hôte (`…@`) : les retirer de "
+                        "l'adresse ; une clé ou un mot de passe se saisit dans son "
+                        "propre champ, jamais dans une URL.")
+        hote = url_guard.connection_host(brute)
+        port = morceaux.port or (443 if morceaux.scheme == "https" else 80)
+    except EgressRefused:
+        raise
+    except ValueError:      # `urlsplit`, un port, ou `LocationParseError` d'urllib3
+        raise refus("est une adresse illisible : vérifier l'hôte et le port.") from None
+    if not hote:
+        raise refus("est une URL sans hôte.")
+    if "%" in hote:         # hôte encodé : refusé
+        raise refus("porte un hôte encodé : l'écrire en clair.")
+    return hote, port
+
+
 def check_url(url: str, *, connector: str, field: str = "base_url",
               titulaire: Titulaire) -> None:
     """Refuse `url` si son hôte résout vers une adresse interne non déclarée.
@@ -387,16 +433,7 @@ def check_url(url: str, *, connector: str, field: str = "base_url",
 
     Pour un identifiant, `titulaire_de(palier, id)` de sa ligne du coffre : seules
     les exceptions qui le nomment s'appliquent (`declared_exceptions`)."""
-    morceaux = urlsplit((url or "").strip())
-    if morceaux.scheme not in ("http", "https"):
-        raise EgressRefused(
-            f"connecteur `{connector}` : `{field}` doit être une URL http(s) — "
-            f"schéma `{morceaux.scheme or '∅'}` refusé.")
-    hote = morceaux.hostname
-    if not hote:
-        raise EgressRefused(
-            f"connecteur `{connector}` : `{field}` est une URL sans hôte.")
-    port = morceaux.port or (443 if morceaux.scheme == "https" else 80)
+    hote, port = destination(url, connector=connector, field=field)
     refuse_instance(hote, connector=connector, field=field)
 
     try:

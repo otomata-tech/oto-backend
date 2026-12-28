@@ -241,6 +241,29 @@ comme une adresse écrite en clair, et un hôte qui résout à la fois public et
 refusé tout court. Le refus nomme la raison, l'adresse jointe, la carte à corriger, et
 l'entrée exacte à déclarer.
 
+**L'adresse se lit en un seul endroit** (`egress.destination`, partagée par `check_url`, le
+mode session d'`api` et la source `url` d'un fichier). Une adresse illisible est refusée ; le
+refus ne cite pas l'URL.
+Des identifiants devant l'hôte sont toujours refusés par la garde. Une CARTE peut en porter
+là où ils servent à côté de la clé : l'instance `n8n`, la `base_url` d'`api` dans les modes
+dont la clé n'est pas un jeton porteur, le `token_url` du mode `oauth2`. Ils sont alors
+retirés de l'adresse AVANT la garde et tout envoi, et portés par la session vers l'origine de
+cette adresse seulement (`egress_transport.sans_identifiants`) ; en mode `basic`, le compte de
+la carte prime, ils ne partent pas et la pose le dit (`notice`). Jamais pour une adresse donnée
+par un agent ou rendue par un service.
+**Aucune lecture ne les rend** (`connectors/adresse_de_carte`) : la carte et l'application
+montrent `***@hôte`. Reposer cette adresse garde ceux du même champ, tant que schéma, hôte et
+port sont inchangés ; sinon elle est refusée, et rien n'est enregistré. Le masque ne
+s'enregistre ni ne part jamais. Seule une personne en session au tableau de bord en pose de
+nouveaux : un jeton d'API, un agent hébergé ou une machine est refusé.
+**Ce qui sort de l'org ne les porte pas** : la définition exportée, l'export d'un périmètre
+(la connexion d'une application y est en clair : ses identifiants sont à ressaisir sur la
+cible). La clé posée sur une application ne les recopie pas : elle est servie avec la
+connexion de l'application.
+Bancs : `tests/test_egress_lecture_adresse.py`, `tests/test_identifiants_adresse_de_carte.py`,
+`tests/test_adresse_de_carte_lecture_et_pose.py`,
+`tests/connectors/test_adresse_de_carte_live.py`.
+
 **L'instance elle-même est refusée (#1499)**, quelle que soit la politique et sans
 exception possible : l'hôte de `OTO_MCP_PUBLIC_URL` (`config.public_host()`), ses
 sous-domaines et ses hôtes épinglés par org (`<slug>--<hôte>`). Un agent n'appelle pas
@@ -371,6 +394,14 @@ gardées reprennent le magasin de certificats de l'environnement (`REQUESTS_CA_B
 puis `CURL_CA_BUNDLE`) pour la seule vérification TLS — une autorité privée chez un
 client ; les proxies d'environnement restent ignorés.
 Banc : `tests/test_egress_transport.py`.
+
+**Une adresse rendue par un fournisseur se lit par `egress_transport.telecharger`** :
+titulaire `egress.AGENT`, https seul, chaque saut de redirection rejugé avant sa requête,
+corps compté pendant la lecture. Un jeton n'y part que vers une liste EXACTE d'hôtes
+(`hotes`, obligatoire avec `jeton`). S'en servent les fichiers de Slack
+(`files.slack.com` ; un fichier que Slack n'héberge pas, `is_external`, est refusé sans
+requête, et le refus dit les appels qui le lisent : `tools/slack_fichiers.py`) et les résultats et journaux de Phantombuster (`resultUrl`, `outputUrl`).
+Banc : `tests/test_lecture_gardee.py`.
 
 ⚠️ **Ce qui reste sous le seul contrôle précoce** : un appel `requests.<verbe>` au niveau
 module dans la lib, qui ne passe pas par `.session` — `egress_transport.pinned` ne couvre
@@ -1578,7 +1609,7 @@ consentement.
 
 Les connecteurs dont l'application OAuth est celle de l'instance, enregistrée une fois par
 l'exploitant chez le fournisseur — `microsoft` (et ses services, dont `sharepoint`),
-`jefacture`, `mento`, `instagram_meta`, `hubspot`, `slack`, `linkedin_ads`, `meta_ads` — rangent les
+`jefacture`, `mento`, `instagram_meta`, `hubspot`, `slack`, `linkedin_ads`, `meta_ads`, `stripe` — rangent les
 secrets de cette application comme l'app d'éditeur : au coffre, chiffrés par la clé maître.
 Leurs réglages publics restent des réglages.
 

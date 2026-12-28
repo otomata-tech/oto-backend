@@ -246,7 +246,7 @@ class ResourceTransferred(_Avertissement):
 
 class ResourceShared(_Avertissement):
     """`op=share` en audience `person`/`team`/`org` (ou sans audience — grant
-    legacy). L'audience `public`/`secret`/`private` ne passe PAS par ici : elle
+    legacy). L'audience `public`/`private` ne passe PAS par ici : elle
     publie le projet et rend `PublishedProject`."""
     ok: Literal[True]
     resource_id: str
@@ -287,7 +287,7 @@ class ResourceUnshared(_Avertissement):
 
 
 class PublishedProject(BaseModel):
-    """`op=share` en audience `public`/`secret` (publication MCP, ADR 0048 B3) ou
+    """`op=share` en audience `public` (publication MCP, ADR 0048 B3) ou
     `private` (dépublication) : le geste rend la **vue PROJET**, pas un accusé.
 
     ⚠️ Cette forme est celle de `projects._view()`, qui vit dans un autre module.
@@ -378,15 +378,15 @@ REFUS: tuple[DeclaredError, ...] = (
                   "personne, une équipe ou une org"),
     DeclaredError(400, "ttl_days_grant_only",
                   "`ttl_days` hors du partage d'une ressource à une personne, une équipe "
-                  "ou une org (autre op, ou audience public/secret/private)"),
+                  "ou une org (autre op, ou audience public/private)"),
     DeclaredError(400, "clear_expiry_grant_only",
                   "`clear_expiry` hors du partage d'une ressource à une personne, une "
-                  "équipe ou une org (autre op, ou audience public/secret/private)"),
+                  "équipe ou une org (autre op, ou audience public/private)"),
     DeclaredError(400, "ttl_days_and_clear_expiry",
                   "`ttl_days` et `clear_expiry` ensemble : poser une échéance, ou la "
                   "retirer — rien n'est écrit"),
     DeclaredError(400, "publication_unsupported",
-                  "audience `public`/`secret`/`private` sur autre chose qu'un "
+                  "audience `public`/`private` sur autre chose qu'un "
                   "projet — seul un projet se publie"),
     DeclaredError(403, "forbidden",
                   "`transfer` demandé par un gérant : la cession de propriété est "
@@ -394,6 +394,9 @@ REFUS: tuple[DeclaredError, ...] = (
     # #1176 — audience public/secret par un gérant qui n'est pas membre de l'org
     # propriétaire : levé par `publish_project_mcp`, la règle unique de publication.
     _publication.REFUS_HORS_ORG,
+    _publication.REFUS_SANS_PERSONNE,
+    _publication.REFUS_MODE_EN_PAUSE,
+    _publication.REFUS_PROJET_ARCHIVE,
     DeclaredError(403, "inherit_beyond_sharer_rights",
                   "`credentials='inherit'` demandé par qui n'est pas membre de l'org "
                   "propriétaire du projet — on ne prête que les clés qu'on atteint"),

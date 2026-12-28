@@ -145,7 +145,8 @@ def register(mcp: FastMCP) -> None:
         except requests.JSONDecodeError as e:
             return non_json_success(e)
         except ValueError as e:
-            raise _value_error(e)
+            raise _value_error(e, route="This Custom API's doc route (`doc_path`, set on "
+                                        "its card): ")
         except requests.HTTPError as e:
             raise _upstream_error(e)
 
@@ -253,12 +254,16 @@ def client_for(fields: dict, headers: dict | None = None, *,
     if not base_url or not mode:
         raise ValueError("`api` connector not configured: `base_url` and `auth_mode` "
                          "are required on the Custom API card")
-    egress.check_url(base_url, connector="api", field="base_url",
-                     titulaire=titulaire)
-    token_url = (fields.get("token_url") or "").strip()
+    # Identifiers leave the address before anything reads its host; the session sends
+    # them, to that origin only.
+    base_url, auth = api_session.without_identifiers(fields, "base_url")
+    egress.check_url(base_url, connector="api", field="base_url", titulaire=titulaire)
+    token_url, token_auth = api_session.without_identifiers(fields, "token_url")
+    sent = fields        # what the client reads; `fields` stays the card's own
     if mode.lower() in ("oauth2", "oauth2_user") and token_url:
         egress.check_url(token_url, connector="api", field="token_url",
                          titulaire=titulaire)
+        sent = {**fields, "token_url": token_url}
     if mode.lower() == "oauth2_user":
         # Per-member sign-in (`auth/api_oauth.py`): the HOST turns the person's refresh
         # token into an access token, and oto-core calls as a plain `bearer`.
@@ -282,9 +287,10 @@ def client_for(fields: dict, headers: dict | None = None, *,
         session = {"guard": api_session.guard(base_url, titulaire=titulaire),
                    "jar": api_session.read_jar(row, fields),
                    "on_jar": api_session.jar_writer(row, fields)}
-    client = HttpConnectorClient(base_url, mode, fields, timeout=TIMEOUT,
-                                 session=_session("base_url", titulaire),
-                                 token_session=_session("token_url", titulaire), **session)
+    calls, tokens = _session("base_url", titulaire), _session("token_url", titulaire)
+    calls.auth, tokens.auth = auth, token_auth
+    client = HttpConnectorClient(base_url, mode, sent, timeout=TIMEOUT, session=calls,
+                                 token_session=tokens, **session)
     return api_operations.with_constant_headers(client, headers)
 
 
@@ -360,7 +366,7 @@ def _excerpt(response) -> str:
     return text
 
 
-def _value_error(e: ValueError) -> McpError:
+def _value_error(e: ValueError, route: str = "") -> McpError:
     """A refusal raised by the client before or instead of a response. A redirect
     (`RedirectRefused`, which carries `location`) is never followed — the injected
     auth would leave with it — so say where the API pointed and how to go there.
@@ -372,7 +378,9 @@ def _value_error(e: ValueError) -> McpError:
 
     Visitor mode: `VisitorRefused` (the visit set no cookie, was refused, or the session
     was refused again right after a fresh visit) is NOT a credential mark — there is no
-    account to set again; it is refused by name, `api_visitor_refused`."""
+    account to set again; it is refused by name, `api_visitor_refused`.
+
+    `route` = where the path comes from, when the caller of the tool did not write it."""
     if isinstance(e, VisitorRefused):
         return McpError(ErrorData(code=INVALID_PARAMS, message=(
             f"Refusal `api_visitor_refused`: the site gave this Custom API's visitor no "
@@ -402,7 +410,7 @@ def _value_error(e: ValueError) -> McpError:
             f"{_cible_sure(location) or 'an unnamed target'} — redirects are never "
             "followed, the connector's auth would go with them. If that target is "
             "intended, call its path directly.")))
-    return McpError(ErrorData(code=INVALID_PARAMS, message=str(e)))
+    return McpError(ErrorData(code=INVALID_PARAMS, message=f"{route}{e}"))
 
 
 def _cible_sure(location: str) -> str:

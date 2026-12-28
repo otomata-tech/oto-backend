@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import Any, Optional
 from . import jetons
+from .regle_attendue import releve
+from .trace import traces
 
 
 class RowValidationError(ValueError):
@@ -33,7 +35,11 @@ class RowValidationError(ValueError):
     aurait dû atterrir. La face REST le rend dans son enveloppe d'erreur (via
     `AuthzDenied.details`) — un front peut alors POINTER le bon champ au lieu de
     reparser une phrase française, ce qui serait un contrat déguisé. La face MCP,
-    elle, n'a pas d'enveloppe structurée : le message doit rester suffisant seul."""
+    elle, n'a pas d'enveloppe structurée : le message doit rester suffisant seul.
+
+    `trace_de_refus` = ce que le journal d'appels en garde (`datastore/trace.py`), et
+    `colonnes_refusees` ce qu'en liront les autres organisations du tableau
+    (`datastore/regle_attendue.py`)."""
 
     def __init__(self, errors: list[str], *, row: Optional[str] = None,
                  details: Optional[dict] = None):
@@ -43,6 +49,8 @@ class RowValidationError(ValueError):
         tete = "write refused by the schema"
         if row:
             tete += f" · {row}"
+        self.trace_de_refus = "write refused by the schema: " + traces(errors)
+        self.colonnes_refusees = releve(errors)
         super().__init__(tete + ": " + "; ".join(errors))
 
 
@@ -120,6 +128,7 @@ class BusinessKeyRequired(ValueError):
         self.value = value
         self.row = row
         self.details = details
+        self.trace_de_refus = f"write refused: it targets no existing row by the business key `{key}`"
         super().__init__(f"{row}: {message}" if row else message)
 
 
@@ -142,6 +151,7 @@ class BusinessKeyExists(ValueError):
         self.key = key
         self.details = details
         self.row = row
+        self.trace_de_refus = f"write refused: a row already carries this value of the business key `{key}`"
         super().__init__(f"{row}: {message}" if row else message)
 
 
@@ -167,6 +177,8 @@ class ColumnAbsent(ValueError):
 class InvalidCursor(ValueError):
     """Curseur de pagination illisible (mal formé / tronqué)."""
 
+    trace_de_refus = "invalid cursor"
+
 
 class DatastoreNotFound(Exception):
     """Le nom ne désigne aucun tableau VISIBLE dans l'org de l'appel.
@@ -175,7 +187,10 @@ class DatastoreNotFound(Exception):
     bien — dans une autre org du même appelant — et que c'est l'org de l'appel qui ne
     convient pas. Calculé par `hors_org.indice_autre_org` au moment du refus, rendu tel
     quel par la face MCP ; None quand il n'y a rien d'utile (le nom n'existe nulle
-    part) — une piste vide vaut mieux qu'une phrase qui meuble."""
+    part) — une piste vide vaut mieux qu'une phrase qui meuble. Il peut nommer une autre
+    organisation de l'appelant : il n'est pas dans la `trace_de_refus`."""
+
+    trace_de_refus = "datastore unknown"
 
     def __init__(self, datastore: Optional[str] = None, *, indice: Optional[str] = None):
         self.datastore = datastore
@@ -240,26 +255,30 @@ class TableauParNom(DatastoreNotFound):
     en 500. Les faces qui DISENT le refus (`capabilities/datastore/common.ns_not_found`,
     les outils `data_*`) rendent `indice` et le code `CODE_TABLEAU_PAR_NOM`."""
 
+    trace_de_refus = f"{CODE_TABLEAU_PAR_NOM}: a table is addressed by its number only"
+
     def __init__(self, datastore: str):
         super().__init__(datastore, indice=refus_tableau_par_nom(datastore))
 
 
 class RowNotFound(Exception):
-    pass
+    trace_de_refus = "row not found"
 
 
 class DatastoreExists(Exception):
-    pass
+    trace_de_refus = "datastore already exists"
 
 
 class DatastoreReadOnly(Exception):
     """Écriture tentée sur un datastore partagé en lecture seule."""
-    pass
+
+    trace_de_refus = "datastore shared read-only"
 
 
 class DatastoreForbidden(Exception):
     """Action de gouvernance (supprimer/transférer) tentée sans droit de gouvernance."""
-    pass
+
+    trace_de_refus = "not allowed to govern this datastore"
 
 
 class RowLocked(ValueError):
@@ -316,6 +335,7 @@ class RowLocked(ValueError):
             f"another job until {claimed_until}: wait, or release it "
             f"(data_release) if you know that job was abandoned.")
         self.motif = motif
+        self.trace_de_refus = "write refused: the row is held by another job"
         super().__init__(f"{row}: {motif}" if row else motif)
 
 
@@ -341,6 +361,7 @@ class RevisionConflict(ValueError):
         self.expected_revision = str(expected_revision)
         # En CHAÎNE, comme `_revision` est servie : le client compare ce qu'il a lu.
         self.current_revision = str(current_revision)
+        self.trace_de_refus = "revision_conflict: the row has changed since it was read"
         super().__init__(
             f"revision_conflict: row `{row_id}` has changed since you read it "
             f"(revision read {self.expected_revision}, current revision "
@@ -360,4 +381,5 @@ class RowClaimed(Exception):
         self.row_id = row_id
         self.claimed_by = claimed_by
         self.claimed_until = claimed_until
+        self.trace_de_refus = "the row is already under lease"
         super().__init__(f"row {row_id} under lease by {claimed_by!r} until {claimed_until!r}")

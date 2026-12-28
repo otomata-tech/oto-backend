@@ -982,6 +982,7 @@ urba_reglement	extraits liste texte	b97aa993da06b0f2
 urba_risques	-	258ae38fe9255d5d
 urba_socio	-	258ae38fe9255d5d
 urba_zonage	-	53239cafb65230b5
+waalaxy	account campaign campaign_prospects campaigns credits current_import custom_variables daily_stats email_accounts email_search email_signatures filter_options imports list lists message_template message_templates next_invoice prospect prospects sequence_templates stats working_settings	109a269db20a0635
 waalaxy_campaign	list	6215948d0e47063e
 waalaxy_prospect	add	81e9828aeb14d98f
 waalaxy_prospect_list	list	6215948d0e47063e

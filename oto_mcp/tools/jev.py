@@ -56,6 +56,9 @@ LECTURE_S = 15
 REST_CALL_LIMIT_S = 45.0
 #: Batch send window: REST cap − worst in-flight call (10 + 15 s) − margin. Unsent states go to `retry`.
 LOT_FENETRE_S = REST_CALL_LIMIT_S - (10 + LECTURE_S) - 5.0
+#: Upstream refusals that every other state of the batch would get too — the key (401,
+#: 403), the balance (402), the model (404): they stop the batch at once.
+REFUS_DU_LOT = (401, 402, 403, 404)
 
 
 def _bad(msg: str) -> McpError:
@@ -290,9 +293,9 @@ def register(mcp: FastMCP) -> None:
             `retry` — the indexes that were NOT SENT because the call ran out of time
             (about 40 s): send exactly those again. `[]` when everything was sent.
 
-        A key problem (invalid key, no credits left) aborts the whole call rather than
-        turning into N identical item errors; the answers already given are still
-        billed, and the error says how many.
+        A key or model problem (invalid key, no credits left, a `model` that is not
+        offered) aborts the whole call rather than turning into N identical item errors;
+        the answers already given are still billed, and the error says how many.
 
         Args:
             items: the states to judge, at most 200 per call and 16 KB of JSON each.
@@ -345,8 +348,8 @@ def register(mcp: FastMCP) -> None:
                 return {"index": i, "key": cle, "answers": r.get("answers") or {},
                         "_usage": r.get("usage") or {}, "_model": r.get("model")}
             except UpstreamHTTPError as e:
-                # ⚠️ Key or balance problems stop the whole batch (not N identical errors).
-                if e.status_code in (401, 402, 403):
+                # ⚠️ Stops the whole batch (not N identical errors).
+                if e.status_code in REFUS_DU_LOT:
                     raise
                 return {"index": i, "key": cle, "error": _upstream_message(e)}
             except (requests.ConnectionError, requests.Timeout) as e:
@@ -503,7 +506,7 @@ def register(mcp: FastMCP) -> None:
                                fenetre_s=LOT_FENETRE_S, relever=_releve)
         if panne is not None:
             raise _refus_de_panne(panne, out["decided"])
-        out.pop("_epuise", None)
+        out = {k: v for k, v in out.items() if not k.startswith("_")}
         if dry_run:
             # `legend` dropped from each answer here, at the reply (it repeats the criteria).
             out["rows"] = [{"_id": r["_id"], "answers": jr.answers_slim(r["answers"])}
@@ -519,6 +522,8 @@ def register(mcp: FastMCP) -> None:
         remaining, cost, errors, error_count, error, slices, model, created_at,
         updated_at, finished_at}`. `status` is `pending`, `running`, `done`, `failed`
         (`error` says why; what was judged stays written and billed) or `cancelled`.
+        `done` = every row was judged, except those with an empty state (`empty_state`);
+        a job that ends with other rows not judged is `failed`.
         `remaining` = undecided rows matching the job, as of its last slice. Poll every
         minute or so, not faster: a slice takes up to two minutes.
         `op='cancel'` — stop the job. One with no slice in flight stops at once; one
@@ -641,7 +646,8 @@ def qualifier(plan: Plan, *, cursor: Optional[str], limite: int, fenetre_s: floa
     `passer_les_echecs` (the background job): a row whose call failed upstream (5xx,
     429, unreachable) counts as handled, so the cursor moves past it. Otherwise the
     watermark stops on it and, with `overwrite`, every later row of the page would be
-    judged — and billed — again on the next slice. The job's last pass retries it.
+    judged — and billed — again on the next slice. The job's last pass retries it;
+    `_laissees` counts such rows, so that the job never ends `done` over them.
 
     Returns `(result, panne)`: `panne` = the upstream refusal that stopped the batch
     (key, credits, malformed request), what was judged before it stays written."""
@@ -661,6 +667,8 @@ def qualifier(plan: Plan, *, cursor: Optional[str], limite: int, fenetre_s: floa
     # Per row, in table order: True once handled (written, marked or skipped).
     ordre: list[str] = []
     fait: dict[str, bool] = {}
+    #: Rows handled but left WITHOUT a verdict: failed upstream, leased, changed.
+    laissees: set[str] = set()
     n = {"decided": 0, "jev_errors": 0, "empty_state": 0, "skipped_leased": 0,
          "skipped_changed": 0, "low_confidence": 0, "thin_state": 0}
     # `{_id, code}` only: a refusal's text can quote a cell, and this reply never does.
@@ -689,6 +697,8 @@ def qualifier(plan: Plan, *, cursor: Optional[str], limite: int, fenetre_s: floa
             n["skipped_changed"] += 1
         elif code and code != "row_not_found":
             erreurs.append({"_id": rid, "code": code})
+        if code and code != "row_not_found":
+            laissees.add(rid)
         fait[rid] = True
 
     def _decide(state: dict) -> dict:
@@ -698,10 +708,10 @@ def qualifier(plan: Plan, *, cursor: Optional[str], limite: int, fenetre_s: floa
             return client.decide(state, questions, model=model, timeout=LECTURE_S)
         except UpstreamHTTPError as e:
             refus = jr.state_refusal(e.status_code, getattr(e, "body", ""))
-            # ⚠️ Key, balance or request problems stop the whole batch; only a 400
-            # about THIS state is the row's own.
-            if e.status_code in (401, 402, 403) or (e.status_code == 400
-                                                    and refus is None):
+            # ⚠️ Key, balance, model or request problems stop the whole batch; only a
+            # 400 about THIS state is the row's own.
+            if e.status_code in REFUS_DU_LOT or (e.status_code == 400
+                                                 and refus is None):
                 raise
             return {"_code": f"upstream_{e.status_code}", "_refus": refus}
         except (requests.ConnectionError, requests.Timeout):
@@ -776,6 +786,7 @@ def qualifier(plan: Plan, *, cursor: Optional[str], limite: int, fenetre_s: floa
                             erreurs.append({"_id": rid, "code": r["_code"]})
                             if passer_les_echecs:
                                 fait[rid] = True
+                                laissees.add(rid)
                         continue
                     cout += (r.get("usage") or {}).get("cost") or 0
                     servi = servi or r.get("model")
@@ -811,11 +822,12 @@ def qualifier(plan: Plan, *, cursor: Optional[str], limite: int, fenetre_s: floa
                  "model": servi}, panne)
 
     # Watermark: the last row with every earlier row handled.
-    borne = None
+    borne, n_laissees = None, 0
     for rid in ordre:
         if not fait.get(rid):
             break
         borne = rid
+        n_laissees += rid in laissees
     overwrite = plan.overwrite
     remaining = (None if overwrite or dry_run
                  else store.count_rows(adresse, filter=filter or None,
@@ -835,8 +847,10 @@ def qualifier(plan: Plan, *, cursor: Optional[str], limite: int, fenetre_s: floa
               else {"created_columns": creees}),
            "next_cursor": next_cursor, "remaining": remaining,
            "done": done, "cost": cout, "model": servi, "dry_run": dry_run,
-           # For the background job: the pass read to the end of the table.
-           "_epuise": epuise}
+           # For the background job: the pass HANDLED every row to the end of the table
+           # (a row not sent in time is not handled), and the rows it left unjudged up to
+           # `next_cursor` (those after it are read again).
+           "_epuise": epuise and tout_fait, "_laissees": n_laissees}
     if dry_run:
         out["rows"] = judged
     else:

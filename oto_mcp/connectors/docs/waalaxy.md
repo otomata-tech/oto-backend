@@ -1,24 +1,29 @@
 ## prerequisite — waalaxy API key
 
-generate an API key in Waalaxy (app → Settings → [CRM Sync](https://app.waalaxy.com/settings/crm-sync) → Generate API key — see the [API doc](https://docs.waalaxy.com/introduction)), then paste it into oto (format `zpka_…` — the doc shows `wa_live_…`, the real keys are Zuplo `zpka_` keys). It is only displayed once (revoke + regenerate in the same place).
-- Advanced or Business plan required — the API does not exist on lower plans
+generate an API key in Waalaxy (app → Settings → [CRM Sync](https://app.waalaxy.com/settings/crm-sync) → Generate API key — see the [API doc](https://docs.waalaxy.com/introduction)), then paste it into oto (format `zpka_…`). It is only displayed once (revoke + regenerate in the same place).
+- **Advanced plan** (or above) for the full API: prospects, campaigns, statistics, templates, imports, settings. On a lower plan, only the lists, the running/paused campaigns and importing prospects work (Waalaxy's older routes)
+- a key can be **read-only**: `waalaxy(op="account")` answers `canWrite`; importing with it is refused (403 FORBIDDEN)
 - byo-only: no shared oto key — one key = ONE Waalaxy seat, hence ONE LinkedIn account
 
-## usage — push prospects into waalaxy
+## usage — read waalaxy
 
-the Waalaxy API is **import-only**: it is for feeding Waalaxy, not for reading it. 3 tools:
-- "which lists do I have?" → `waalaxy_prospect_list()` — **always start here**: the `_id` returned is the `prospect_list_id` required by the import
-- "which campaigns are running?" → `waalaxy_campaign()` — only running/paused campaigns are visible; their `_id` is the `campaign_id`
-- "add this LinkedIn profile to list X" → `waalaxy_prospect(op="add", prospect_list_id="...", prospect={"url": "https://www.linkedin.com/in/jane-doe"})`
-- "import these 40 leads into list X and start them in campaign Y" → `waalaxy_prospect(op="add", prospect_list_id="...", campaign_id="...", prospects=[{"url": "...", "customProfile": {"firstName": "Jane", "lastName": "Doe", "email": "jane@acme.com", "company": {"name": "Acme"}}, "customVariables": [{"label": "pain", "value": "…"}]}, ...])` — max 100 per call, a single HTTP call
-- "show me what would go out without sending it" → same call with `dry_run=true`: returns the exact payload, zero Waalaxy calls
-- typical pattern: sourcing elsewhere (Apollo, Pharow, an oto datastore…) → `waalaxy_prospect(op="add")` → Waalaxy runs invitations/messages on its own
+`waalaxy` reads and changes nothing. Lists answer one page `{items, hasMore, total}`: next page = `offset` + `limit` (≤ 100). Prospect searches leave out `headline` and `customVariables`, template lists their text/body: `full=true` keeps them, and so does the single-item op.
+- "which lists do I have?" → `waalaxy(op="lists")` — the `id` is the `prospect_list_id` of the other ops (the do-not-contact list is the one with `doNotContact: true`)
+- "find my connected prospects not yet in a campaign" → `waalaxy(op="prospects", prospect_list_id="...", filters={"connectionStatus": ["connected"], "inCampaign": false}, limit=100)`; filter values via `waalaxy(op="filter_options", filter="company")`
+- "how are my campaigns doing?" → `waalaxy(op="campaigns")`, then `waalaxy(op="campaign", campaign_id="...")` (prospects by status, per step) and `waalaxy(op="campaign_prospects", campaign_id="...")`
+- "my results last month" → `waalaxy(op="stats", date_from="2026-11-01", date_to="2026-11-30")` (LinkedIn acceptance/reply rates, email delivery/open/reply, email finder); day by day: `waalaxy(op="daily_stats", action_type="linkedin_invitation", date_from=...)`
+- "was their email found?" → `waalaxy(op="email_search", prospect_id="...")`; credits left: `waalaxy(op="credits")`
+- "is my import over?" → `waalaxy(op="current_import")`
+
+## usage — import prospects
+
+`waalaxy_prospect` is the only tool that writes (any plan): "import these 40 LinkedIn profiles into list X and start them in campaign Y" → `waalaxy_prospect(op="add", prospect_list_id="...", campaign_id="...", prospects=[{"url": "https://www.linkedin.com/in/jane-doe", "customProfile": {"firstName": "Jane", "email": "jane@acme.com", "company": {"name": "Acme"}}, "customVariables": [{"label": "pain", "value": "…"}]}, ...])` — max 100 per call; `dry_run=true` shows the payload. Lists, campaigns and templates are created and changed in Waalaxy. The `campaign_id` is the `id` of a running or paused campaign; `customProfile` only fills the empty fields of an existing prospect, unless `should_overwrite_custom_profile_data=true`.
 
 ## note — pitfalls & limits
 
-- **Waalaxy answers 200 even if ALL the prospects failed**: read `failed` in the receipt (`{total, imported, enrolled, failed: [{index, url, code, message}], items: [{index, url, importCode, prospect_id, publicIdentifier}]}`), never the HTTP status alone. Frequent codes: `duplicated_prospect` (already in another list — pass `move_duplicates_to_other_list=true` or `can_create_duplicates=true`, the latter requires the account's import_duplicates permission), `max_limit_crm` (the plan's CRM quota reached), `already_in_campaign`, `cant_add_prospect_campaign_is_archived`
-- `customProfile` only fills the empty fields of an existing prospect, unless `should_overwrite_custom_profile_data=true`
-- `customVariables[].value` ≤ 1000 characters (refused before sending)
-- no reading of prospects, no deletion, no access to the inbox or to campaign stats through the API — all of that stays in the app; feedback (replies, connections) comes back through the "CRM Sync" webhooks configured INSIDE a Waalaxy campaign, not through this connector
-- Waalaxy enriches the profile from LinkedIn on import (headline, region, company website, birthday…) — `customProfile` is mostly for the fields LinkedIn does not have (email, phone)
-- **tested live on 2026-08-26** with a real key: probe, both lists, dry_run, a real import (success) and its duplicate (`duplicated_prospect`, `message` null in practice); not exercised: campaign enrollment and the duplicate flags. The real base URL is developers.waalaxy.com (api.waalaxy.com, cited in the doc's prose, does not resolve); the lists return more fields than the schema (`doNotContact`, `createdAt`…)
+- **a write without an answer may have gone through**: when the network cuts or Waalaxy errors during an import, look at the list in Waalaxy before importing again
+- limits per Waalaxy account: 60 requests/min, imports 30/hour. A read retries a short wait by itself; a long one comes back as an error with the wait in seconds
+- **importing answers 200 even if ALL the prospects failed**: read `failed` in the receipt (`{total, imported, enrolled, failed: [{index, url, code, message}], items: [...]}`). Frequent codes: `duplicated_prospect` (pass `move_duplicates_to_other_list=true` or `can_create_duplicates=true`), `max_limit_crm` (the plan's CRM quota), `already_in_campaign`, `prospect_does_not_match_preconditions`
+- `waalaxy(op="lists"|"campaigns")` falls back to Waalaxy's older routes below the Advanced plan (`"api": "legacy"` in the answer); every other op says the plan is needed. The older route does not tell running campaigns from paused ones: filtering by `state` there is refused
+- `waalaxy_prospect_list` and `waalaxy_campaign` are still served (older routes, any plan)
+- Waalaxy enriches a profile from LinkedIn on import (headline, region, company…): what you pass is mostly for what LinkedIn does not have (email)

@@ -73,6 +73,7 @@ from oto.tools.common.errors import UpstreamHTTPError
 
 from .. import access
 from ..connectors import verify as connector_verify
+from ..path_ids import refuse_blank
 
 
 def _verify(fields: dict, config: dict | None = None) -> None:
@@ -766,6 +767,8 @@ def register(mcp: FastMCP) -> None:
             if not changed:
                 raise _bad("op='update' requires at least one of title/slug/"
                            "seo/open_graph.")
+            refuse_blank("locale_id", locale_id, given="the id of a secondary locale",
+                         left_out="write the page in the site's PRIMARY locale")
             if dry_run:
                 current = _run(lambda: c.get_page(page_id))
                 return {"dry_run": True, "page_id": page_id,

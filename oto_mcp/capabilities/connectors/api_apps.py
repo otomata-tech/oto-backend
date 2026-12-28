@@ -310,7 +310,8 @@ def _create(ctx: ResolvedCtx, inp: CreateInput) -> dict:
             titulaire=egress.titulaire_de("org", inp.org_id))
         given = {**(card["definition"] if inp.adopt_org_key else {}),
                  **_definition_given(inp)}
-        definition = apps.valider_definition(given, connection)
+        definition = apps.valider_definition(
+            given, connection, saved=card["definition"] if inp.adopt_org_key else None)
     except apps.AppRefused as e:
         raise _refus(e)
     secret = (inp.oauth_client_secret or "").strip()
@@ -347,7 +348,8 @@ def _patch(ctx: ResolvedCtx, inp: PatchInput) -> dict:
         connection = (apps.valider_connexion(
             given, base=old, titulaire=egress.titulaire_de("org", app["org_id"]))
                       if given is not None else old)
-        definition = apps.valider_definition(_definition_given(inp), connection)
+        definition = apps.valider_definition(_definition_given(inp), connection,
+                                             saved=app["definition"])
         secret = inp.oauth_client_secret
         if (secret or "").strip():
             apps.exiger_secret_client_admissible(connection)

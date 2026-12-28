@@ -90,7 +90,7 @@ def _write(owner_type: str, owner_id: str, account: str, patch: dict) -> None:
 
 def save(owner_type: str, owner_id: str, account: str, ops: Any) -> list[dict]:
     """Validate (`custom_ops.OperationsInvalid` on refusal), then REPLACE the list."""
-    clean = custom_ops.validate_operations(ops)
+    clean = custom_ops.validate_operations(ops, saved=load(owner_type, owner_id, account))
     _write(owner_type, owner_id, account, {CONFIG_KEY: clean})
     return clean
 
@@ -115,7 +115,8 @@ def save_definition(owner_type: str, owner_id: str, account: str, definition: An
                     auth_header: Optional[str] = None) -> dict:
     """Validate the keys given (`custom_ops.OperationsInvalid`), write them — the
     keys NOT given stay as they are — and return the whole definition."""
-    patch = custom_ops_definition.validate_definition(definition, auth_header=auth_header)
+    patch = custom_ops_definition.validate_definition(
+        definition, auth_header=auth_header, saved=load(owner_type, owner_id, account))
     if patch:
         _write(owner_type, owner_id, account, patch)
     return load_definition(owner_type, owner_id, account)

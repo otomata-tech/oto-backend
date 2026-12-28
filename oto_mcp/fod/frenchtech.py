@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from .http import get as _get, post as _post
+from .segment import NOM_DE_PAGE, segment as _segment
 
 
 class _FrenchTech:
@@ -21,7 +22,9 @@ class _FrenchTech:
         })
 
     def get_annuaire(self, slug: str) -> Optional[dict[str, Any]]:
-        return _get(f"/api/frenchtech/annuaire/{slug}")
+        fiche = _segment("slug", slug, source="the `slug` a directory search returns",
+                         forme=NOM_DE_PAGE)
+        return _get(f"/api/frenchtech/annuaire/{fiche}")
 
     def list_membres(self, query: Optional[str] = None, all_results: bool = False) -> dict[str, Any]:
         return _get("/api/frenchtech/membres", {"query": query, "all_results": all_results})

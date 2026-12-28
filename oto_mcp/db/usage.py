@@ -20,10 +20,11 @@ import psycopg
 logger = logging.getLogger(__name__)
 
 from ..journal_secrets import masquer_urls, masquer_urls_des_valeurs
-from . import journal_calls, journal_jour
+from . import journal_calls, journal_jour, lecteur_activite
 from ._conn import _connect
 from .index_releve import (OUTILS_AU_COUT, OUVERTURE_PAR_RUN, PREDICAT_OUVERTURE,
                            PREDICAT_TOUR_AU_COUT)
+from .lecteur_activite import PERSONNE, Lecteur
 from .lecture_bornee import lecture_d_agregat
 
 
@@ -3046,9 +3047,11 @@ def get_usage_today(sub: str, tool: str) -> int:
 # `tool_calls.run_id` (`idx_tool_calls_run`, partiel) — `run_start` la stampe lui-même —
 # puis sa clôture par `_run_closure`.
 _DS_ACTIVITY_SELECT = f"""
-            SELECT l.created_at, l.kind, l.tool, l.args, l.ok, l.error, l.sub, l.email,
+            SELECT l.created_at, l.kind, l.tool, l.args, l.ok, l.error, l.error_kind,
+                   l.sub, l.email, l.org_id, o.name AS org_name,
                    l.run_id, l.call_uid, r.run_label, r.doctrine, r.outcome
             FROM tool_calls l
+            LEFT JOIN orgs o ON o.id = l.org_id
             LEFT JOIN LATERAL (
                 SELECT s.args->>'label'    AS run_label,
                        s.args->>'doctrine' AS doctrine,
@@ -3085,8 +3088,9 @@ def _owner_clause(owner_type: Optional[str], owner_id: Optional[str]):
     return None
 
 
-def _ds_activity_entry(r: dict) -> dict:
-    """Ligne de `tool_calls` → entrée d'activité (contrat REST).
+def _ds_activity_entry(r: dict, lecteur: Lecteur = PERSONNE) -> dict:
+    """Ligne de `tool_calls` → entrée d'activité (contrat REST), telle que `lecteur` la
+    voit (`lecteur_activite`). Toute lecture de l'activité passe par ici.
 
     Les champs enrichis (`row_id`/`fields`/`from_status`/`to_status`) sont LUS des
     args journalisés : les lignes MCP et les lignes antérieures à cette version ne
@@ -3096,12 +3100,14 @@ def _ds_activity_entry(r: dict) -> dict:
     """
     args = r.get("args") if isinstance(r.get("args"), dict) else {}
     fields = args.get("fields")
-    return {
+    return lecteur_activite.pour(lecteur, r, {
         "created_at": r.get("created_at"),
         "kind": r.get("kind") or "mcp",
         "tool": r.get("tool"),
         "ok": r.get("ok"),
         "error": r.get("error"),
+        "error_code": r.get("error_kind"),
+        "org_name": r.get("org_name"),
         "sub": r.get("sub"),
         "email": r.get("email"),
         "run_id": r.get("run_id"),
@@ -3123,7 +3129,7 @@ def _ds_activity_entry(r: dict) -> dict:
         "source": None,
         "acteur": None,
         "revisions": [],
-    }
+    })
 
 
 #: L'axe « clé métier » ne retrouve QUE l'écriture qui a créé la ligne (append/batch :
@@ -3140,6 +3146,7 @@ def datastore_row_activity(row_id: str, key_value: Optional[str] = None,
                            created_at: Any = None,
                            owner_type: Optional[str] = None,
                            owner_id: Optional[str] = None,
+                           lecteur: Lecteur = PERSONNE,
                            limit: int = 50) -> list[dict]:
     """Parcours d'UNE row du datastore (ADR 0046 b4) : les gestes `data_*` du calllog
     qui portent son `_id` (update/lecture ciblée/claim) OU la valeur de sa CLÉ MÉTIER
@@ -3192,12 +3199,13 @@ def datastore_row_activity(row_id: str, key_value: Optional[str] = None,
             """,
             tuple(params),
         ).fetchall()
-        return [_ds_activity_entry(dict(r)) for r in rows]
+        return [_ds_activity_entry(dict(r), lecteur) for r in rows]
 
 
 def datastore_activity(ns_id: int, namespace: Optional[str] = None,
                                  *, owner_type: Optional[str] = None,
                                  owner_id: Optional[str] = None,
+                                 lecteur: Lecteur = PERSONNE,
                                  limit: int = 50) -> list[dict]:
     """Activité de TOUT un tableau : les gestes `data_*` qui l'ont visé, agent (MCP)
     comme dashboard (REST).
@@ -3275,7 +3283,7 @@ def datastore_activity(ns_id: int, namespace: Optional[str] = None,
             """,
             tuple(params),
         ).fetchall()
-        return [_ds_activity_entry(dict(r)) for r in rows]
+        return [_ds_activity_entry(dict(r), lecteur) for r in rows]
 
 
 def premiers_appels(org_ids: list[int]) -> dict[int, Optional[str]]:

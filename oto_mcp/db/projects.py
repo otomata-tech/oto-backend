@@ -70,6 +70,13 @@ _MCP_SLUG_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{1,}[a-z0-9])$")  # >=3 chars, pa
 # anonymous = sans login + LISTÉ (annuaire public) ; secret = sans login mais NON listé,
 # slug non devinable (URL secrète, généré serveur) ; org = JWT Logto + org épinglée.
 _MCP_ACCESS = ("off", "anonymous", "secret", "org")
+# Les modes en pause : ni publiables (`capabilities/_publication.refuser_mode_en_pause`),
+# ni servis (`get_project_by_mcp_slug`). La valeur reste valide en base.
+# Un mode ne rouvre que sur des projets republiés sous un nom neuf.
+MCP_ACCESS_EN_PAUSE = ("secret",)
+# La forme des noms du mode `secret` (`capabilities/projects._gen_secret_slug`) : un suffixe
+# généré de 32 caractères hexadécimaux. Aucun autre mode ne la prend.
+_SLUG_SECRET_RE = re.compile(r"(?:^|-)[0-9a-f]{32}$")
 
 
 def create_project(owner_type: str, owner_id: str, name: str,
@@ -243,10 +250,28 @@ def update_project(project_id: int, *, name: Optional[str] = None,
             stamp_rank_vector(conn, "projects", "id = %s", (project_id,))
 
 
-def archive_project(project_id: int) -> None:
-    with _connect() as conn:
+def _depublier(conn, project_id: int) -> bool:
+    """Retire la publication d'un projet, quel que soit son mode : accès, outils et opt-ins.
+    LE chemin de la dépublication, de l'archivage et du désarchivage. Rend True s'il y
+    avait une publication à retirer.
+
+    Le NOM reste sur la ligne, donc réservé à ce projet (`slug_taken` pour un autre) ;
+    celui d'un lien `secret` s'efface."""
+    return conn.execute(
+        "UPDATE projects SET mcp_slug = CASE WHEN mcp_access <> 'secret' THEN mcp_slug END, "
+        "mcp_access = 'off', mcp_tools = '{}', "
+        "mcp_expose_datastore = FALSE, mcp_expose_datastore_write = FALSE, "
+        "mcp_expose_docs = FALSE, updated_at = NOW() "
+        "WHERE id = %s AND mcp_access <> 'off'", (project_id,)).rowcount == 1
+
+
+def archive_project(project_id: int) -> bool:
+    """Archive un projet et retire sa publication, d'un seul tenant. Rend True s'il
+    était publié. Le désarchiver ne le republie pas."""
+    with _connect() as conn, conn.transaction():
         conn.execute("UPDATE projects SET archived_at = NOW(), updated_at = NOW() "
                      "WHERE id = %s", (project_id,))
+        return _depublier(conn, project_id)
 
 
 def unarchive_project(project_id: int):
@@ -255,8 +280,10 @@ def unarchive_project(project_id: int):
 
     Même forme que `org_store.unarchive_instruction` : la date d'AVANT, lue par une
     CTE dans la même instruction (`RETURNING archived_at` rendrait la valeur neuve,
-    donc NULL), pour que le journal dise ce que le geste a annulé."""
-    with _connect() as conn:
+    donc NULL), pour que le journal dise ce que le geste a annulé.
+
+    Il revient NON PUBLIÉ, toujours."""
+    with _connect() as conn, conn.transaction():
         row = conn.execute(
             "WITH avant AS (SELECT id, archived_at FROM projects "
             "               WHERE id = %s AND archived_at IS NOT NULL) "
@@ -264,7 +291,10 @@ def unarchive_project(project_id: int):
             "FROM avant a WHERE p.id = a.id RETURNING a.archived_at AS avant",
             (project_id,),
         ).fetchone()
-        return None if row is None else row["avant"]
+        if row is None:
+            return None
+        _depublier(conn, project_id)
+        return row["avant"]
 
 
 def reparent_project(project_id: int, new_owner_type: str, new_owner_id: str,
@@ -288,16 +318,17 @@ def reparent_project(project_id: int, new_owner_type: str, new_owner_id: str,
 
 def get_project_by_mcp_slug(slug: str) -> Optional[dict]:
     """Projet publié sur le sous-domaine `<slug>.mcp.oto.cx`, ou None. Ignore les
-    projets non publiés (`mcp_access='off'`) et archivés (deny-by-default en amont
-    du serveur MCP anonyme → jamais de fuite sur un slug retiré)."""
+    projets non publiés (`mcp_access='off'`), ceux d'un mode en pause et les archivés
+    (deny-by-default en amont du serveur MCP anonyme → jamais de fuite sur un slug
+    retiré)."""
     slug = (slug or "").strip().lower()
     if not slug:
         return None
     with _connect() as conn:
         row = conn.execute(
             f"SELECT {_PROJECT_COLS} FROM projects "
-            "WHERE mcp_slug = %s AND mcp_access <> 'off' AND archived_at IS NULL",
-            (slug,),
+            "WHERE mcp_slug = %s AND mcp_access <> ALL(%s) AND archived_at IS NULL",
+            (slug, ["off", *MCP_ACCESS_EN_PAUSE]),
         ).fetchone()
         return dict(row) if row else None
 
@@ -349,8 +380,8 @@ def set_project_mcp_publication(project_id: int, *, slug: Optional[str],
                                 expose_datastore: bool = False,
                                 expose_datastore_write: bool = False,
                                 expose_docs: bool = False) -> None:
-    """Publie/dé-publie un projet en endpoint MCP. `access='off'` retire le slug
-    (rend le sous-domaine inerte). Valide le format de slug et l'énumération d'accès —
+    """Publie/dé-publie un projet en endpoint MCP. `access='off'` rend le
+    sous-domaine inerte (`_depublier`). Valide le format de slug et l'énumération d'accès —
     la GARDE métier (allowlist credential-safe) est appliquée en amont dans la capacité.
 
     `expose_datastore` = opt-in pour exposer les tools `data_*` (datastore de l'org
@@ -358,6 +389,8 @@ def set_project_mcp_publication(project_id: int, *, slug: Optional[str],
     endpoint `anonymous` est PUBLIC (annuaire) — n'y jamais exposer l'écriture du
     datastore d'une org ; un endpoint `org` a déjà un membre authentifié (sub) qui
     résout `data_*` nativement, l'opt-in y est sans objet.
+    Un nom du mode `secret` (celui que porte la ligne, ou sa forme) ne passe jamais à un
+    autre mode.
     `expose_datastore_write` = opt-in ADDITIONNEL (#193) pour l'écriture ; sans objet
     (forcé FALSE) si la lecture n'est pas exposée."""
     if access not in _MCP_ACCESS:
@@ -368,20 +401,28 @@ def set_project_mcp_publication(project_id: int, *, slug: Optional[str],
     # `anonymous` est public ; un endpoint `org` a déjà un membre authentifié).
     expose_docs = bool(expose_docs) and access == "secret"
     if access == "off":
-        slug = None
-    else:
-        slug = (slug or "").strip().lower()
-        if not _MCP_SLUG_RE.match(slug):
-            raise ValueError(
-                "mcp_slug invalide: 3+ caractères [a-z0-9-], sans tiret en bordure")
+        with _connect() as conn:
+            _depublier(conn, project_id)
+        return
+    slug = (slug or "").strip().lower()
+    if not _MCP_SLUG_RE.match(slug):
+        raise ValueError(
+            "mcp_slug invalide: 3+ caractères [a-z0-9-], sans tiret en bordure")
     with _connect() as conn:
-        if slug is not None:
-            taken = conn.execute(
-                "SELECT id FROM projects WHERE mcp_slug = %s AND id <> %s",
-                (slug, project_id),
-            ).fetchone()
-            if taken:
-                raise ValueError(f"slug_taken: le sous-domaine « {slug} » est déjà pris")
+        if access in ("anonymous", "org"):
+            ancien = conn.execute(
+                "SELECT 1 FROM projects WHERE id = %s AND mcp_access = 'secret' "
+                "AND mcp_slug = %s", (project_id, slug)).fetchone()
+            if ancien or _SLUG_SECRET_RE.search(slug):
+                raise ValueError(
+                    "mcp_slug invalide: c'est un nom du partage par lien secret, qui ne se "
+                    "réutilise pas — choisis un nom neuf")
+        taken = conn.execute(
+            "SELECT id FROM projects WHERE mcp_slug = %s AND id <> %s",
+            (slug, project_id),
+        ).fetchone()
+        if taken:
+            raise ValueError(f"slug_taken: le sous-domaine « {slug} » est déjà pris")
         conn.execute(
             "UPDATE projects SET mcp_slug = %s, mcp_access = %s, mcp_tools = %s, "
             "mcp_expose_datastore = %s, mcp_expose_datastore_write = %s, "

@@ -194,6 +194,25 @@ def test_dispatch_error_matches_the_middleware_s_classification(oto_call_fn, mon
     assert "503" in attendu           # sanity : c'est bien le classifieur amont qui a joué
 
 
+def test_an_identifier_refused_is_named_as_the_target_names_it(oto_call_fn, monkeypatch):
+    """La bibliothèque dit `parent_id` ; l'outil dispatché, `item_id`. Le refus prend le
+    nom de la CIBLE, pas celui d'un argument d'`oto_call`, et rien n'en reste après."""
+    from oto.tools.common.path_segment import PathSegmentRefused, path_segment
+
+    from oto_mcp import refused_identifier
+    monkeypatch.setattr(redaction, "_resolve_field_filter", lambda _s: FieldFilter())
+    with pytest.raises(PathSegmentRefused) as refus:
+        path_segment("a/b", "parent_id")
+    target = _FakeTool("sharepoint_file", exc=refus.value)
+
+    out = _call(oto_call_fn, [target], name="sharepoint_file",
+                arguments={"item_id": "a/b"})
+
+    assert out["error"].startswith("`item_id` must not hold a slash")
+    assert out["error"].endswith("This request was not sent.")
+    assert refused_identifier.sentence(refus.value) == str(refus.value)
+
+
 def test_unknown_tool_raises(oto_call_fn, monkeypatch):
     monkeypatch.setattr(redaction, "_resolve_field_filter", lambda _s: FieldFilter())
     with pytest.raises(McpError) as ei:

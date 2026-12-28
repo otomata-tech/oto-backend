@@ -72,6 +72,9 @@ def test_les_connecteurs_a_flux_sont_ceux_quon_attend():
         # `hubspot` (2026-10-22) : « Connect HubSpot », l'app de l'instance, à côté de la
         # clé collée (`auth/hubspot.py`).
         "hubspot",
+        # `stripe` (2026-12-14) : « Connect with Stripe », la Stripe App de l'instance
+        # (`auth/stripe.py`), à côté de la clé restreinte collée.
+        "stripe",
         # `sharepoint` (2026-10-05) : connexion Microsoft de la personne, même patron.
         # Le porteur `microsoft` (2026-10-08) : le compte Microsoft 365 garde le flux
         # du compte, `sharepoint` devient son premier service — un flux par carte,

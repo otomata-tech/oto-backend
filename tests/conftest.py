@@ -345,10 +345,25 @@ def _palmares_neufs(monkeypatch: pytest.MonkeyPatch) -> None:
                         {lim: top.Palmares(lim) for lim in top.PALMARES_BORNES})
     monkeypatch.setattr(top, "PALMARES_CREDITS", top.Palmares(top.CREDITS))
     monkeypatch.setattr(top, "PALMARES_BLOCAGES", top.Palmares(top.BLOCAGES))
+    monkeypatch.setattr(top, "PALMARES_JOURNAL", top.Palmares(top.JOURNAL))
+    monkeypatch.setattr(top, "PALMARES_ANNULES", top.Palmares(top.ANNULES))
 
 
 #: La clé maître d'un banc qui scelle des jetons de lien (`db/jetons_de_lien.py`).
 CLE_MAITRE_DE_BANC = "5" * 64
+
+
+@pytest.fixture
+def session_de_personne(monkeypatch) -> Iterator[None]:
+    """Ce que pose l'authentification REST pour une personne connectée au tableau de bord
+    (`session_tableau_de_bord`), pour les bancs qui appellent un handler sans la route."""
+    from oto_mcp import garde_admin
+    emetteur, client = "https://auth.exemple.test/oidc", "spa-tableau-de-bord"
+    monkeypatch.setenv("OTO_DASHBOARD_CLIENT_IDS", f"{emetteur}#{client}")
+    jeton = garde_admin.poser(garde_admin.Porteur(
+        garde_admin.SESSION, "u-session", client_id=client, emetteur=emetteur))
+    yield
+    garde_admin._PORTEUR_REST.reset(jeton)
 
 
 @pytest.fixture
@@ -895,6 +910,14 @@ def projets_sans_partages(monkeypatch):
     lui-même est couvert par `test_projects.py`."""
     from oto_mcp import ownership
     monkeypatch.setattr(ownership, "list_grants", lambda rtype, rid: [])
+
+
+@pytest.fixture
+def sans_mode_en_pause(monkeypatch):
+    """Aucun mode de publication en pause : pour les bancs de la mécanique d'un mode qui
+    l'est (`db.projects.MCP_ACCESS_EN_PAUSE`), dont le code reste."""
+    from oto_mcp.db import projects as db_projects
+    monkeypatch.setattr(db_projects, "MCP_ACCESS_EN_PAUSE", ())
 
 
 @pytest.fixture

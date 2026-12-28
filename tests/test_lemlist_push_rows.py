@@ -204,6 +204,16 @@ def test_par_filtre_le_lot_reprend_la_ou_il_s_est_arrete(banc):
 
 # ── 5. ce qui refuse avant tout envoi ───────────────────────────────────────
 
+def test_les_espaces_autour_de_la_campagne_tombent(banc):
+    from oto_mcp.mcp_errors import McpError
+    fn, client = banc
+    ns, ids = _table()
+    out = fn(datastore=ns, campaign_id=" cam_X\n", field_mapping=_MAPPING, row_ids=ids[:1])
+    assert out["campaign_id"] == "cam_X" and client.create_lead.call_args[0][0] == "cam_X"
+    with pytest.raises(McpError, match="`campaign_id`"):
+        fn(datastore=ns, campaign_id="cam_X Y", field_mapping=_MAPPING, row_ids=ids[:1])
+
+
 def test_une_colonne_inconnue_refuse_le_lot_entier(banc):
     from oto_mcp.mcp_errors import McpError
     fn, client = banc
@@ -396,3 +406,33 @@ def test_un_tableau_inconnu_est_un_refus_nomme(banc):
         fn(datastore="999999999", campaign_id="cam_X", field_mapping=_MAPPING,
            row_ids=["1"])
     assert e.value.error.data["code"] == "datastore_not_found"
+
+
+# --- interrompu en cours de lot --------------------------------------------------------------
+
+def test_une_coupure_rend_le_recu_et_nomme_la_ligne_en_vol(banc):
+    import requests
+    fn, client = banc
+    client.create_lead.side_effect = [{"_id": "lea_1"}, requests.ReadTimeout("t")]
+    ns, ids = _table()
+    out = fn(datastore=ns, campaign_id="cam_X", field_mapping=_MAPPING, row_ids=ids)
+    assert out["pushed"] == 1 and out["stopped"] == "upstream_timeout"
+    assert out["errors"] == [{"row_id": ids[1], "code": "lemlist_unconfirmed"}]
+    assert out["remaining"] == 1 and client.create_lead.call_count == 2
+    assert _ligne(ns, ids[1])["lemlist_status"] == "failed"
+    assert _ligne(ns, ids[1])["lemlist_status.comment"] == "lemlist_unconfirmed"
+
+
+@pytest.mark.parametrize("mal_forme", ["cam_a/b", "cam_..", "cam_a?b", "cam_a b"])
+def test_une_campagne_mal_formee_est_refusee_avant_la_cle(banc, monkeypatch, mal_forme):
+    from oto_mcp import access
+    from oto_mcp.mcp_errors import McpError
+
+    def non(*a, **k):
+        raise AssertionError("la clé n'est pas à résoudre")
+    monkeypatch.setattr(access, "resolve_api_key", non)
+    fn, client = banc
+    ns, ids = _table()
+    with pytest.raises(McpError, match="`campaign_id`") as e:
+        fn(datastore=ns, campaign_id=mal_forme, field_mapping=_MAPPING, row_ids=ids)
+    assert mal_forme not in str(e.value) and not client.create_lead.called

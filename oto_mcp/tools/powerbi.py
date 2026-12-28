@@ -22,6 +22,7 @@ from typing import Literal, Optional
 from fastmcp import FastMCP
 
 from .. import output_projection
+from ..path_ids import absent_if_blank
 from ._microsoft_graph import bad, client_for, need, raw, refuse_ignored, run
 from .lecture import LECTURE
 
@@ -130,6 +131,7 @@ def register(mcp: FastMCP) -> None:
             c = _client()
             return _liste("workspaces", _run(lambda: c.list_workspaces(limit=limit)),
                           _workspace)
+        workspace_id = absent_if_blank(workspace_id)
         if op == "reports":
             refuse_ignored(op, report_id=report_id, dataset_id=dataset_id, dax=dax)
             c = _client()

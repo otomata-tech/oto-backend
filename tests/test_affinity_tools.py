@@ -17,6 +17,7 @@ import asyncio
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 from oto_mcp.connectors import verify as cv
 from oto_mcp.mcp_errors import McpError
@@ -225,10 +226,45 @@ def test_lot_recu_et_erreur_par_ligne(client):
 @pytest.mark.parametrize("status", [401, 403, 429])
 def test_lot_arrete_sur_erreur_fatale(client, status):
     client.update_list_entry_fields.side_effect = [None, _http(status)]
-    with pytest.raises(McpError, match="Batch stopped at entry 1 after 1 written"):
-        _tool("affinity_list_entry")(op="set_fields", list_id=1, items=[
-            {"entry_id": i, "fields": {"Amount": i}} for i in (1, 2, 3)])
+    out = _tool("affinity_list_entry")(op="set_fields", list_id=1, items=[
+        {"entry_id": i, "fields": {"Amount": i}} for i in (1, 2, 3)])
     assert client.update_list_entry_fields.call_count == 2
+    assert out["succeeded"] == 1 and [f["entry_id"] for f in out["failed"]] == [2]
+    assert out["not_attempted"] == [3] and out["stopped"]
+
+
+def test_lot_coupe_dit_l_entree_sans_reponse(client):
+    client.update_list_entry_fields.side_effect = [None, requests.ConnectionError("c")]
+    out = _tool("affinity_list_entry")(op="set_fields", list_id=1, items=[
+        {"entry_id": i, "fields": {"Amount": i}} for i in (1, 2, 3)])
+    assert out["failed"][0]["unconfirmed"] is True and out["not_attempted"] == [3]
+    assert out["stopped"] == "upstream_unreachable"
+
+
+def test_lot_arrete_avant_toute_ecriture_leve(client):
+    client.update_list_entry_fields.side_effect = _http(401)
+    with pytest.raises(McpError, match="Batch stopped at entry 0, nothing written"):
+        _tool("affinity_list_entry")(op="set_fields", list_id=1, items=[
+            {"entry_id": i, "fields": {"Amount": i}} for i in (1, 2)])
+
+
+def test_attributs_ecrits_puis_champs_refuses_dit_les_deux(client):
+    client.update_organization.return_value = {"id": 8}
+    client.global_fields.return_value = _LIST_FIELDS
+    client.update_entity_fields.side_effect = _http(422)
+    out = _tool("affinity_entity")(op="update", kind="company", id=8, item={
+        "name": "Acme", "fields": {"Amount": 1}})
+    assert out["updated"] == {"id": 8} and "fields_updated" not in out
+    assert out["failed"][0]["fields"] == ["Amount"] and out["stopped"]
+
+
+def test_champs_refuses_seuls_leve(client):
+    client.global_fields.return_value = _LIST_FIELDS
+    client.update_entity_fields.side_effect = _http(422)
+    with pytest.raises(McpError):
+        _tool("affinity_entity")(op="update", kind="company", id=8,
+                                 item={"fields": {"Amount": 1}})
+    client.update_entity_fields.assert_called_once()
 
 
 # --- write guards -----------------------------------------------------------------

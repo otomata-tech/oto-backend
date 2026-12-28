@@ -392,8 +392,11 @@ class TriggerInput(BaseModel):
         "`run_now`: {slug, version?, params?, datastore?}. The version is PINNED (the "
         "one in service at create; a number re-pins on update): a newer published "
         "version never runs until re-pinned. With `recipe`, `procedure`, `model`, "
-        "`input`, `tools`, `max_steps`, `max_tokens`, `max_run_seconds`, "
-        "`payload_mode`/`payload_fields` are refused (`recipe_trigger_field`). Set at "
+        "`input`, `tools`, `max_steps`, `max_tokens`, `max_run_seconds` are refused "
+        "(`recipe_trigger_field`). A webhook recipe agent with `payload_mode` inline|"
+        "fields passes the received body (untrusted data, ≤ 64 KB, secret removed) to "
+        "the recipe as `params.event` — the recipe declares `event` (not required) or "
+        "no params at all. Set at "
         "create only: an agent never becomes, or stops being, a recipe agent "
         "(`recipe_immutable`). The run is the owner's (or, with run_now, the "
         "caller's): their rights on the table, their connectors. update is partial (an "
@@ -1640,6 +1643,8 @@ def _creer_un_agent_recette(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
             raise AuthzDenied(400, "invalid_schedule", str(e))
     recette = _declencheur_recette.valider(ctx.org_id, _declencheur_recette.spec(inp.recipe),
                                            sub=ctx.sub)
+    mode = (inp.payload_mode or runner_hook.IGNORE) if webhook else runner_hook.IGNORE
+    _declencheur_recette.exiger_le_parametre_evenement(ctx.org_id, recette, mode)
     _exiger_projet_de_l_org(ctx, inp.project_id)
     # Sous un jeton de délégation, l'agent créé n'appelle pas plus que le travail qui
     # le crée (`tools_human_only`) : la liste de son travail, c'est ce que cite la
@@ -1661,7 +1666,8 @@ def _creer_un_agent_recette(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         cron=inp.cron or None,
         next_due=runner_tick.next_due(inp.cron, tz) if not webhook else None,
         project_id=inp.project_id, label=inp.label, model=None, kind=genre,
-        payload_mode=runner_hook.IGNORE, max_per_hour=inp.max_per_hour,
+        payload_mode=mode, payload_fields=inp.payload_fields if webhook else None,
+        max_per_hour=inp.max_per_hour,
         fraicheur_s=inp.freshness_seconds, max_per_day=inp.max_per_day or None,
         enabled=allume, recipe=recette)
     t = _acces_agent.avec_visibilites(ctx.org_id, [t])[0]
@@ -2597,6 +2603,12 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         if inp.recipe is not None:
             champs["recipe"] = _repointer_un_agent_recette(
                 ctx, _actuel(), _declencheur_recette.spec(inp.recipe))
+        if inp.recipe is not None or "payload_mode" in champs:
+            # Le corps transmis (`params.event`) se juge sur l'état EFFECTIF : une
+            # recette re-épinglée ou un mode posé, chacun avec l'autre tel qu'il reste.
+            _declencheur_recette.exiger_le_parametre_evenement(
+                ctx.org_id, champs.get("recipe") or _actuel().get("recipe") or {},
+                champs.get("payload_mode") or _actuel().get("payload_mode"))
     if "procedure" in champs:
         # Repointer l'agent : la même règle qu'à sa pose, pour son PROPRIÉTAIRE — c'est
         # sous lui qu'il tourne et lit, quel que soit l'éditeur (#1499).
@@ -3486,6 +3498,12 @@ CAPABILITIES += [
                           "un champ d'agent à modèle (`procedure`, `model`, `input`, "
                           "`tools`, `max_steps`…) passé avec `recipe` ou sur un "
                           "agent-recette"),
+            DeclaredError(400, "recipe_event_param_missing",
+                          "agent-recette webhook en `payload_mode` inline|fields dont la "
+                          "recette épinglée déclare des params sans `event`"),
+            DeclaredError(400, "recipe_event_param_pinned",
+                          "agent-recette webhook en `payload_mode` inline|fields avec "
+                          "`event` épinglé dans `recipe.params`"),
             DeclaredError(400, "recipe_immutable",
                           "`update recipe=…` sur un agent à modèle : `recipe` se pose à "
                           "la création d'un agent-recette"),

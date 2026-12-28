@@ -41,3 +41,9 @@ DESCRIPTION = (
     "an address, and register webhooks that wake agents on replies. A workspace API "
     "key with the scopes to use (all:read reads only)."
 )
+
+# The arguments that carry a message or its recipients: the call log keeps their
+# fingerprint and size, never the value (`journal_messages.py`).
+MESSAGES = {
+    "instantly_act": "leads sequences subject text html",
+}

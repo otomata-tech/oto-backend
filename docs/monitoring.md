@@ -209,6 +209,18 @@ Aucun secret n'avait fuité en pratique (0 appel aux deux outils qui en déclare
 passent désormais par `truncated_args`, dont le masquage traverse les sous-dictionnaires
 et les listes jusqu'à `MAX_MASK_DEPTH`.
 
+**Les messages envoyés sont journalisés sans leur contenu** (`journal_messages.py`). Un outil
+qui envoie, prépare ou planifie un message (mail, chat, SMS, LinkedIn, campagne, demande de
+signature) déclare les arguments qui le portent : corps, objet, destinataires, pièces
+jointes. La déclaration vit près du connecteur, `MESSAGES` dans `providers/<nom>.py` ; celle
+d'`email_send`, dans le module. Le journal en garde une empreinte et une taille
+(`#3f7a91c04e2b (128 characters)`), en appel direct comme relayé. Restent lisibles l'outil,
+l'opération, le compte, le fil, le brouillon, le canal et l'issue ; l'erreur d'un tel appel
+ne garde que son code ou son type, et le statut HTTP du fournisseur. La purge rétroactive ne
+lit pas cette table : les lignes déjà écrites ne changent pas. `tests/test_journal_messages.py`
+échoue sur un outil d'envoi, ou un champ libre ajouté à l'un d'eux, sans déclaration ni
+exemption écrite.
+
 **Et la facturation (corrigé le 2026-09-10).** La ligne du nom cible n'avait ni
 `key_mode` ni `quantity` ni `instance`, et son `org_id` était relu **après** le reset des
 axes — l'org maison de l'appelant, pas celle où la cible avait résolu ses credentials. Ce

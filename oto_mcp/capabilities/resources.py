@@ -293,8 +293,7 @@ def _notify_grant(sharer_sub: str, resource_type: str, rid: str, to_email: str,
             app_url=app_url, sharer=sharer, brand=brand, locale=locale,
             lien_d_invitation=lien is not None)
     except Exception as e:  # best-effort
-        log.warning("notify(%s %s %s → %s) failed: %s",
-                    event, resource_type, rid, to_email, type_de(e))
+        log.warning("notify(%s %s %s) failed: %s", event, resource_type, rid, type_de(e))
         return False
 
 

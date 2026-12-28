@@ -835,6 +835,9 @@ tests = ["tests/**/test_search*.py", "tests/**/test_recherche*.py", "tests/**/te
 [[volet]]
 nom = "journal et suivi"
 sources = [
+  "oto_mcp/appels_relayes.py",
+  "oto_mcp/outils_connus.py",
+  "oto_mcp/journal_messages.py",
   "oto_mcp/journal_secrets.py",
   "oto_mcp/journal_erreurs.py",
   "oto_mcp/capabilities/monitoring.py",

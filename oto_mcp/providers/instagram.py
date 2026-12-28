@@ -32,3 +32,9 @@ DESCRIPTION = (
     "read a thread and send a message. DMs only — no feed, no "
     "stories, no posts."
 )
+
+# The arguments that carry a message or its recipients: the call log keeps their
+# fingerprint and size, never the value (`journal_messages.py`).
+MESSAGES = {
+    "instagram_act": "text recipient_id",
+}

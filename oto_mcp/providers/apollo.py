@@ -24,3 +24,11 @@ DESCRIPTION = (
     "people, read published job postings, enrich a contact or a "
     "company already found. Consumes the credits of the connected account."
 )
+
+# The arguments that carry a message or its recipients: the call log keeps their
+# fingerprint and size, never the value (`journal_messages.py`).
+MESSAGES = {
+    "apollo_act": "title note",
+    "apollo_email": "subject body_html recipients",
+    "apollo_sequence": "cc_emails bcc_emails emailer_steps",
+}

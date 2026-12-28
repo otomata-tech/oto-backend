@@ -45,3 +45,11 @@ DESCRIPTION = (
     "Instagram, Facebook, LinkedIn, X, TikTok, YouTube, Pinterest, Threads, Bluesky "
     "and Google Business Profile. Your own account's user token."
 )
+
+# The arguments that carry a message or its recipients: the call log keeps their
+# fingerprint and size, never the value (`journal_messages.py`).
+MESSAGES = {
+    "metricool_act": (
+        "text first_comment_text media media_alt_text instagram_data facebook_data "
+        "linkedin_data tiktok_data youtube_data pinterest_data twitter_data gmb_data"),
+}

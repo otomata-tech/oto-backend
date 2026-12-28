@@ -35,3 +35,10 @@ DESCRIPTION = (
     "does not exist for this customer. Can also send an email from a connected "
     "mailbox, dry-run by default."
 )
+
+# The arguments that carry a message or its recipients: the call log keeps their
+# fingerprint and size, never the value (`journal_messages.py`).
+MESSAGES = {
+    "lightfield_act": "to cc bcc subject body",
+    "lightfield_emails": "to cc bcc subject body",
+}

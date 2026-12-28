@@ -401,6 +401,7 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
         # below as a target failure. A pydantic error from the target's BODY is tagged
         # by FastMCP (`_ToolBodyError`) and stays a target failure.
         ok, err, echec = False, "invalid_arguments", e
+        calllog.noter_refus_de_la_cible(target_trace, name, e, args)
         validation = error_taxonomy.validation_error_in_chain(e)
         raise McpError(ErrorData(
             code=INVALID_PARAMS,
@@ -422,7 +423,7 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
         ok, err, echec = False, calllog.erreur_journalisable(name, e, args), e
         # The envelope's row reads the served message back: it keeps the target's trace,
         # carried up below with the rest of the record.
-        calllog.noter_refus_de_la_cible(target_trace, name, e)
+        calllog.noter_refus_de_la_cible(target_trace, name, e, args)
         info = error_taxonomy.classify(e)
         code_compte, message = _compte_a_nommer(e, info.message)
         # Same health tracking as the envelope (`ErrorEnvelopeMiddleware`), which this

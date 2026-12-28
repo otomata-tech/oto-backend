@@ -17,6 +17,7 @@ incomplète LÈVE, elle (#968).
 from __future__ import annotations
 
 import html as _html
+import json
 import logging
 import os
 import re
@@ -251,6 +252,22 @@ def _par_tem(tem: TemInstance, to: str, subject: str, html: str, depuis: str,
         cc=[_no_crlf(a) for a in cc] if cc else None, text=version_texte(html))
 
 
+_CODE_DE_REFUS = re.compile(r"[a-z][a-z_]{1,48}")
+
+
+def _nature_du_refus(r) -> str:
+    """Le code nommé de la réponse d'un transport (`name`, `type`, `code`) ; `sans code` s'il
+    n'y en a pas. Son message n'est pas journalisé : il recopie les champs de l'envoi."""
+    try:
+        corps = json.loads(r.text)
+    except ValueError:
+        corps = None
+    for cle in ("name", "type", "code") if isinstance(corps, dict) else ():
+        if isinstance(corps.get(cle), str) and _CODE_DE_REFUS.fullmatch(corps[cle]):
+            return corps[cle]
+    return "sans code"
+
+
 def _par_relais(url: str, bearer: str, to: str, subject: str, html: str, depuis: str,
                 reply_to: str | None, cc: list[str] | None) -> bool:
     """Envoi par un relais mailer (`/api/send`, Scaleway TEM derrière lui)."""
@@ -278,12 +295,12 @@ def _par_relais(url: str, bearer: str, to: str, subject: str, html: str, depuis:
         if r.status_code == 200:
             return True
         if r.status_code == 403:
-            _relais_refuse(url, depuis, r.text[:200])
+            _relais_refuse(url, depuis, _nature_du_refus(r))
             return False
-        log.warning("mailer %s → %s %s", url, r.status_code, r.text[:200])
+        log.warning("mailer %s → %s %s", url, r.status_code, _nature_du_refus(r))
         return False
     except Exception as e:  # réseau, import, etc. → best-effort
-        log.warning("email to %s not sent (%s)", to, type_de(e))
+        log.warning("email not sent (%s)", type_de(e))
         return False
 
 
@@ -311,10 +328,10 @@ def send_via_resend(to: str, subject: str, html: str, *, api_key: str,
         )
         if r.status_code in (200, 201):
             return True
-        log.warning("resend → %s %s", r.status_code, r.text[:200])
+        log.warning("resend → %s %s", r.status_code, _nature_du_refus(r))
         return False
     except Exception as e:  # réseau, import, etc. → best-effort
-        log.warning("resend email to %s not sent (%s)", to, type_de(e))
+        log.warning("resend email not sent (%s)", type_de(e))
         return False
 
 
@@ -356,10 +373,10 @@ def send_via_scaleway_tem(to: str, subject: str, html: str, *, secret_key: str,
         )
         if r.status_code in (200, 201):
             return True
-        log.warning("scaleway tem → %s %s", r.status_code, r.text[:200])
+        log.warning("scaleway tem → %s %s", r.status_code, _nature_du_refus(r))
         return False
     except Exception as e:  # réseau, import, domaine non vérifié → best-effort
-        log.warning("scaleway tem email to %s not sent (%s)", to, type_de(e))
+        log.warning("scaleway tem email not sent (%s)", type_de(e))
         return False
 
 

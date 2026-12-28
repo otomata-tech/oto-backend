@@ -43,3 +43,9 @@ DESCRIPTION = (
     "Yousign key, in production or in the sandbox (to be specified at setup) — no "
     "shared platform key."
 )
+
+# The arguments that carry a message or its recipients: the call log keeps their
+# fingerprint and size, never the value (`journal_messages.py`).
+MESSAGES = {
+    "yousign_creer": "nom nom_fichier pdf_base64 signataires",
+}

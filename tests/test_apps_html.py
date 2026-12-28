@@ -4,6 +4,8 @@ Lecture du texte, jamais une exécution : un appel écrit en clair est jugé, un
 passé par variable ne l'est pas. Les assertions portent sur le champ et la ligne
 nommés, pas sur la phrase entière.
 """
+import pytest
+
 from oto_mcp.capabilities.apps_html import MAX_APPELS, MAX_WARNINGS, avertissements
 
 M = {"tables": {
@@ -127,3 +129,144 @@ def test_balises_et_parentheses_jamais_fermees_ne_font_pas_tout_relire():
     (w,) = _w(html)
     assert '"score"' in w
     assert _w('oto.rows("leads", {' * 20_000) == []
+
+
+# ── Les écritures ───────────────────────────────────────────────────────────
+
+E = {"tables": {
+    "leads": {"table": "12", "fields": ["email", "status", "note", "score"],
+              "set": {"status": ["new", "won"], "note": "text", "score": "number",
+                      "due": "date", "hot": "boolean", "vide": []},
+              "add": ["email", "status", "note", "city"]},
+    "ro": {"table": "13", "fields": ["name"], "set": {}, "add": []},
+}}
+
+
+def test_ecritures_valides_ou_dynamiques_rien_a_dire():
+    html = """
+      oto.set("leads", id, "status", "won");
+      oto.set("leads", id, "note", "");
+      oto.set("leads", id, "status", next);
+      oto.set("leads", id, field, "anything");
+      oto.set("leads", id, "status", ok ? "won" : "lost");
+      oto.set("leads", ...args);
+      oto.set(t, id, "nope", "x");
+      oto.update("leads", id, {status: "new", score: 3.5, due: "2027-01-02", hot: false});
+      oto.update("leads", id, {score: null, note: `a ${b}`, nope: undefined});
+      oto.update("leads", id, values);
+      oto.update("leads", id, {status: "bad", ...values});
+      oto.update("leads", id, {status: "bad", [k]: v});
+      oto.update("leads", id, {note: v.replace(/'/g, ""), nope: "', x"});
+      oto.add("leads", {email, status: "anything goes", city: "Paris"});
+      oto.add("leads", Object.fromEntries(new FormData(f)));
+      oto.upsert("leads", {email: e, status: "new", note: "n"});
+      oto.remove("ro", id);
+      oto.add("ro", v);
+      oto.upsert("ro", v);
+    """
+    assert _w(html, E) == []
+
+
+def test_ecriture_table_non_declaree():
+    w = _w('oto.set("x1", id, "a", "b"); oto.update("x2", id, v);'
+           'oto.add("x3", v); oto.upsert("x4", v)', E)
+    assert [f'"x{i}"' in m for i, m in enumerate(w, 1)] == [True] * 4
+
+
+def test_ecriture_champ_non_declare():
+    w = _w("""oto.set("leads", id, "owner", v);
+oto.update("leads", id, {status: "won", owner: v, city});
+oto.add("leads", {email: e, "owner": v, ...rest});
+oto.set("leads", id, "vide", v);
+oto.set("ro", id, "name", v);
+oto.add("ro", {name: v});
+oto.upsert("ro", {name: v});""", E)
+    assert len(w) == 7
+    assert "changes owner," in w[0] and "tables.leads.set" in w[0]
+    assert w[1].startswith("Line 2:") and "owner, city" in w[1]
+    assert "fills owner," in w[2] and "tables.leads.add" in w[2]
+    assert "changes vide," in w[3]
+    assert "declared: none" in w[4]
+    assert "tables.ro.add" in w[5] and "tables.ro.add" in w[6]
+
+
+def test_ecriture_valeur_hors_de_set():
+    w = _w("""oto.set("leads", id, "status", "lost");
+oto.update("leads", id, {status: "lost", score: "3", due: "tomorrow", hot: 1, note: 4});
+oto.upsert("leads", {email: e, status: 'lost'});
+oto.set("leads", id, "score", v);
+oto.set("leads", id, "status", null);""", E)
+    assert len(w) == 9
+    assert "lost" in w[0] and "allowed: new, won" in w[0]
+    assert [m.startswith("Line 2:") for m in w].count(True) == 5
+    assert w[6].startswith("Line 3:")
+    assert "oto.update" in w[7]
+
+
+def test_upsert_un_seul_champ_hors_de_set_peut_etre_la_cle():
+    assert _w('oto.upsert("leads", {email: e, status: s})', E) == []
+    (w,) = _w('oto.upsert("leads", {email: e, city: c})', E)
+    assert "email, city" in w and "unique key" in w
+    (w,) = _w('oto.upsert("leads", {email: e, score: 1})', E)
+    assert "fills score," in w
+
+
+def test_un_champ_impose_par_le_perimetre_d_un_role_passe_a_l_ajout():
+    m = {**E, "roles": {"rep": {"rows": {"leads": {"owner": "$email"}}}}}
+    assert _w('oto.add("leads", {email: e, owner: me})', m) == []
+    assert len(_w('oto.add("leads", {email: e, owner: me})', E)) == 1
+
+
+def test_pont_renomme_homonyme_d_un_set_ou_d_une_map():
+    html = """const s = window.oto;
+s.set("leads", id, "owner", v);
+function f() { const s = new Set(); s.add("seen"); }
+function g() { const s = new Map(); s.set("k", v); }"""
+    (w,) = _w(html, E)
+    assert w.startswith("Line 2:")
+
+
+def test_un_champ_ecrit_nomme_orderby_n_est_pas_un_tri():
+    m = {"tables": {"views": {"table": "1", "fields": ["orderBy"], "set": {"orderBy": "text"}}}}
+    assert _w('oto.update("views", id, {orderBy: "score"})', m) == []
+
+
+def test_ecritures_bornees():
+    assert _w('oto.update("leads", id, {' * 20_000, E) == []
+    html = "\n".join(f'oto.set("leads", id, "f{i}", v)' for i in range(50))
+    assert len(_w(html, E)) == MAX_WARNINGS
+
+
+# ── Le second nom du pont ───────────────────────────────────────────────────
+
+@pytest.mark.parametrize("appel", [
+    'acme.rows("leads", {filter: {zip: 1}})',
+    'window.acme.rows("leads", {filter: {zip: 1}})',
+    'const T = window.acme;T.rows("leads", {filter: {zip: 1}})',
+    'const T = window.acme || window.oto;T.rows("leads", {filter: {zip: 1}})',
+    'acme.set("leads", id, "owner", v)',
+    'const T = acme;T.update("leads", id, {owner: v})',
+])
+def test_le_pont_sous_le_nom_du_produit(appel):
+    assert len(avertissements(E, appel, ["acme"])) == 1
+    assert avertissements(E, appel) == []        # aucun nom déclaré : pas le pont
+    # `oto` reste lu à côté.
+    assert len(avertissements(E, appel.replace("acme", "oto"), ["acme"])) == 1
+
+
+def test_nombre_d_arguments_direct_ou_renomme():
+    # Direct : jugé comme `oto`. Une copie renommée : l'appel complet seulement.
+    assert len(avertissements(E, 'acme.add("nope")', ["acme"])) == 1
+    assert avertissements(E, 'const s = window.acme; s.add("nope")', ["acme"]) == []
+
+
+@pytest.mark.parametrize("nom", ["", "ac-me", "2acme", "a.b", "a|b", "acme "])
+def test_un_nom_qui_n_est_pas_un_identifiant_est_ignore(nom):
+    html = 'acme.rows("leads", {filter: {zip: 1}}); b.rows("nope")'
+    assert avertissements(E, html, [nom]) == []
+    assert len(avertissements(E, 'oto.rows("nope")', [nom])) == 1
+
+
+def test_un_nom_plus_long_n_est_pas_le_pont():
+    html = 'const T = window.acmeConfig; T.rows("nope"); const U = acme.manifest; U.rows("nope")'
+    assert avertissements(E, html, ["acme"]) == []

@@ -279,14 +279,34 @@ def attachment(client, message_id: str, *, attachment_id: Optional[str] = None,
         contenu.content
 
 
+#: Graph's codes for an account without an Exchange Online mailbox (no licence with
+#: mail, or a directory with no Exchange at all): a 401 that is not about the token.
+_SANS_BOITE = frozenset({"OrganizationFromTenantGuidNotFound",
+                         "MailboxNotEnabledForRESTAPI", "MailboxNotSupportedForRESTAPI"})
+
+
 def upstream_message(e, label: str, conflict: Optional[str] = None) -> str:
     """Graph's refusal, said for the agent: what it means, and the gesture."""
     status = e.status_code
     body = e.body if isinstance(e.body, dict) else {}
-    detail = str((body.get("error") or {}).get("message") or e.body or "")[:400]
+    erreur = body.get("error") or {}
+    code = str(erreur.get("code") or "") if isinstance(erreur, dict) else ""
+    detail = str((erreur.get("message") if isinstance(erreur, dict) else None)
+                 or e.body or "")[:400]
+    if status == 401 and code in _SANS_BOITE:
+        # Not a token problem: reconnecting changes nothing, and saying so sent people
+        # round in circles. The account's directory has no Exchange Online mailbox.
+        return (f"Microsoft Graph: this Microsoft account has no Exchange Online "
+                f"mailbox ({code}) — its organization has no Microsoft 365 licence with "
+                f"mail for it. Reconnecting will not help: a Microsoft 365 "
+                f"administrator assigns it a licence with Exchange.")
     if status == 401:
-        return (f"Microsoft Graph rejects the token (HTTP 401): reconnect from "
-                f"your connectors, \"{label}\". {detail}").strip()
+        quoi = f" [{code}]" if code else ""
+        # Mail and calendar only: SharePoint, Teams or OneNote never need a mailbox.
+        boite = (" — if it persists after reconnecting, the account may have no "
+                 "Exchange Online mailbox" if "Outlook" in label else "")
+        return (f"Microsoft Graph rejects the token (HTTP 401){quoi}: reconnect from "
+                f"your connectors, \"{label}\"{boite}. {detail}").strip()
     if status == 403:
         return (f"Microsoft Graph denies access (HTTP 403): this Microsoft account does "
                 f"not have rights on this item, or its organization blocks oto. "

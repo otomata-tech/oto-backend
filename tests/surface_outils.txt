@@ -522,7 +522,7 @@ meta_ads_accounts	-	92f8053e29e96416
 meta_ads_insights	-	a646198916b2092e
 meta_ads_objects	-	ac3977d94b06d9d6
 microsoft_accounts	-	99334726611ccf58
-microsoft_admin_consent	-	38ff5cfde03a7348
+microsoft_admin_consent	-	a4ed3b053ac2c5fc
 minari_analytics	lists objections overview users	af22c98ad892237d
 minari_call	get list recording transcript	ec56244316c9d560
 minari_contact	add remove	0b0eafd40d79fcc4

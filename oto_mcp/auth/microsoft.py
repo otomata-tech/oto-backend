@@ -396,10 +396,15 @@ def app() -> dict:
     """The instance's `{client_id, client_secret}`, or a refusal that NAMES what is missing."""
     manquantes = coordonnees_manquantes()
     if manquantes:
+        # The operator's command goes to the logs, never to the person: this text is
+        # shown as is on the card of a client who can do nothing with it.
+        logger.warning("microsoft: application not configured, missing %s — set with %s",
+                       ", ".join(manquantes), _COMMANDE)
         raise RuntimeError(
-            f"The Microsoft 365 connectors are not configured on this instance: missing "
-            f"{', '.join(manquantes)}. Nothing to do on your account — the instance "
-            f"operator sets them with {_COMMANDE}.")
+            f"Microsoft 365 is not available on this instance yet: its Microsoft "
+            f"application is not registered (missing {', '.join(manquantes)}). Nothing "
+            f"to do on your account — contact support, the instance operator has to set "
+            f"it up.")
     poses = _reglages()
     return {"client_id": poses["client_id"], "client_secret": poses["client_secret"]}
 
@@ -612,15 +617,19 @@ def admin_approval(sub: str, services: Optional[list[str]] = None,
     tenant, expires_at}`. `services` defaults to the service of the card `connector`
     (`_services_par_defaut`), its administrator tier included (`admin_scopes`: asked from
     the Outlook card, the link also approves reading shared or delegated mailboxes);
-    `connector` is the card the answer returns to (the
-    SharePoint card when none is named); `tenant` is
+    `connector` is the card the answer returns to (when none is named: the card of the
+    first of `services`, the SharePoint card when no service is named either); `tenant` is
     what the person typed (domain, directory ID, SharePoint address — `normalize_tenant`),
     `organizations` when empty. Raises `ValueError` (unknown service, card or directory),
     `RuntimeError` (application not configured)."""
     choisis = tuple(services) if services else _services_par_defaut(connector)
     annuaire_choisi = normalize_tenant(tenant)
-    url = admin_consent_url(sub, choisis, annuaire_choisi, return_app,
-                            connector or "sharepoint")
+    # Without a card, the answer returns to the card of the first service approved
+    # (an approval of Outlook lands on Outlook, not on SharePoint); SharePoint only
+    # when nothing names a service.
+    carte = connector or (choisis[0] if services and choisis[0] in SERVICES
+                          else "sharepoint")
+    url = admin_consent_url(sub, choisis, annuaire_choisi, return_app, carte)
     expire = datetime.fromtimestamp(time.time() + ADMIN_LINK_TTL, tz=timezone.utc)
     return {"url": url, "services": list(dict.fromkeys(choisis)),
             "tenant": annuaire(annuaire_choisi), "expires_at": _iso(expire)}

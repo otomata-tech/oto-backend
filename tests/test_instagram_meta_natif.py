@@ -639,7 +639,7 @@ def test_un_refus_chez_meta_revient_en_denied_jamais_forbidden(env, error_reason
     if error_reason:
         query["error_reason"] = error_reason
     url = _callback(query)
-    assert url.endswith(f"?connector={CONNECTEUR}&connect=denied")
+    assert url.endswith(f"&connector={CONNECTEUR}&connect=denied")
     env.coeur.connect.assert_not_called()
     assert not env.coffre.lignes
 
@@ -647,7 +647,7 @@ def test_un_refus_chez_meta_revient_en_denied_jamais_forbidden(env, error_reason
 @pytest.mark.parametrize("query", [{"error": "server_error"}, {}])
 def test_une_autre_erreur_de_meta_ou_un_code_absent_reste_une_panne(env, query):
     url = _callback({**query, "state": env.auth.make_state(SUB, ORG, "")})
-    assert url.endswith(f"?connector={CONNECTEUR}&connect=error")
+    assert url.endswith(f"&connector={CONNECTEUR}&connect=error")
     env.coeur.connect.assert_not_called()
 
 

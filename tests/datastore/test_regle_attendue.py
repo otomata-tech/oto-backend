@@ -19,7 +19,7 @@ from oto_mcp.db import usage
 from oto_mcp.db.journal_calls import ARG_KEYS_SQL, ARGS_REFUSED_KEY
 from oto_mcp.db.lecteur_activite import ECHEC, Lecteur
 
-from tests.datastore.test_refus_sans_valeur_au_journal import _journal
+from test_refus_sans_valeur_au_journal import _journal
 
 VALEUR = "valeur-refusee"
 ETATS = {"states": ["a", "b"], "transitions": {"a": []}}

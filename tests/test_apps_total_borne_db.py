@@ -65,7 +65,21 @@ def test_au_dela_de_la_borne_le_total_le_dit(monde, monkeypatch):
     assert out["total"] == 12 and out["total_capped"] is True
 
 
-@pytest.mark.parametrize("order_by", [None, "score"])
+@pytest.mark.parametrize("order_by", ["nom", "jamais_ecrite"])
+def test_un_tri_de_texte_ou_non_declare_borne_repond_comme_les_autres(
+        monde, monkeypatch, order_by):
+    """Ce tri compte exactement en base (il a déjà lu chaque ligne) : la RÉPONSE reste
+    bornée, et un tri sans type n'annonce aucun `order_health`, colonne vide comprise."""
+    monkeypatch.setattr(C, "TOTAL_MAX_APP", 12)
+    out = _lire(monde, limit=5, order_by=order_by, order_dir="asc")
+    assert len(out["rows"]) == 5
+    assert (out["total"], out["total_capped"]) == (12, True)
+    assert "order_health" not in out
+    if order_by == "nom":
+        assert [r["nom"] for r in out["rows"]] == sorted(f"fiche{i}" for i in range(30))[:5]
+
+
+@pytest.mark.parametrize("order_by", [None, "score", "nom"])
 def test_la_borne_glisse_un_lecteur_sequentiel_lit_tout(monde, monkeypatch, order_by):
     """`offset >= total` n'arrête jamais la boucle avant la dernière ligne — au tri par
     défaut (page mince + compte séparé) comme au tri typé (page et compte combinés)."""

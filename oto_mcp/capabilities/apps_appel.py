@@ -16,7 +16,8 @@ lectures, qui prenaient chacune une place des routes lourdes (8 en cours pour to
 processus) et rejouaient chacune l'authentification, l'app, son partage et ses tableaux.
 Le lot juge l'app UNE fois (sa cible, la même pour chaque lecture), puis chaque lecture
 EXACTEMENT comme un appel seul (`_lire`, le même code : son tableau, l'auteur, le
-lecteur) ; le refus de l'une est SA réponse, les autres sont servies. Une lecture d'un lot coûte au débit par jeton ce que coûte un
+lecteur) ; le refus de l'une est SA réponse, les autres sont servies. Des comptes permis qui
+lisent les mêmes lignes partagent une requête (`apps_fusion.py`). Une lecture d'un lot coûte au débit par jeton ce que coûte un
 appel (`routes_lourdes.debiter_en_plus`) ; le lot ne prend qu'une place de concurrence.
 
 **Un geste qui écrit, ajoute, lance ou dépose exige un jeton, demandé par l'ÉCRAN HÔTE**
@@ -108,13 +109,14 @@ import logging
 import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Iterator, Literal, Optional
+from typing import Any, Iterator, Literal, Optional, Union
 
 import psycopg
 from pydantic import BaseModel, Field
 
 from .. import client_trace, config, db, geste, images_connues, ownership, roles, session_org
-from . import _acces_agent
+from ..datastore.par_l_app import Portee
+from . import _acces_agent, apps_fusion
 from ._authz import ORG_MEMBER
 from ._types import AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding
 from .apps_manifeste import (DATES, MAX_TEXTE_LIBRE, TEXTE_LIBRE, TYPES_LIBRES, lisible,
@@ -201,7 +203,8 @@ class AppCallInput(BaseModel):
     action: Action
     table: Optional[str] = Field(default=None, description="The table's name in the manifest.")
     # read_rows : limit, offset, order_by (un champ, ou une liste de clés), order_dir,
-    # filter (un objet, ou une liste avec des groupes `{any: [...]}`), q —
+    # filter (un objet, ou une liste avec des groupes `{any: [...]}`), q, fields (les
+    # seules colonnes à rendre, `_colonnes_demandees`) —
     # read_aggregate : group_by, metrics, filter — agent_runs : limit.
     options: dict = Field(default_factory=dict)
     agent: Optional[str] = Field(default=None, description="The agent's name in the manifest.")
@@ -770,11 +773,44 @@ def _entier(o: dict, cle: str, defaut: int) -> int:
     return v
 
 
-def _projeter(t: dict, row: dict) -> dict:
+def _colonnes_demandees(t: dict, o: dict) -> Optional[frozenset]:
+    """Les colonnes que CETTE lecture demande (`options.fields`), None quand elle n'en dit
+    rien (toutes celles que le manifeste ouvre). Elle ne peut que RESSERRER : un champ que
+    le manifeste n'ouvre pas est refusé comme au filtre et au tri (`lisible`)."""
+    demandes = o.get("fields")
+    if demandes is None:
+        return None
+    if (not isinstance(demandes, list) or not demandes
+            or not all(isinstance(f, str) and f for f in demandes)):
+        raise _refus(400, "invalid_fields",
+                     "`options.fields` is a non-empty list of column names.")
+    caches = sorted({f for f in demandes if f not in _META and not lisible(t, f)})
+    if caches:
+        raise _refus(403, "undeclared_field",
+                     f"An app can only read the fields it declares (not {', '.join(caches)}).")
+    return frozenset(demandes)
+
+
+def _champs_du_store(t: dict, demandes: Optional[frozenset]) -> Optional[list[str]]:
+    """La projection que le store reçoit : les champs du manifeste, resserrés à ceux que
+    la lecture demande, plus les métadonnées que l'hôte relit. None = la ligne entière."""
+    champs = t.get("fields")
+    if champs is None and demandes is None:
+        return None
+    if champs is None:
+        # `*` vaudrait « toute la ligne » au store : ici, ce n'est le nom d'aucune colonne.
+        gardes = sorted(demandes - {"*"} - _META)
+    else:
+        gardes = [f for f in champs if isinstance(f, str) and (demandes is None or f in demandes)]
+    return gardes + sorted(_META - {"_id"})
+
+
+def _projeter(t: dict, row: dict, demandes: Optional[frozenset] = None) -> dict:
     fields = t.get("fields")
-    if fields is None:
+    if fields is None and demandes is None:
         return row
-    return {k: v for k, v in row.items() if k in fields or k in _META}
+    return {k: v for k, v in row.items() if k in _META or (
+        (fields is None or k in fields) and (demandes is None or k in demandes))}
 
 
 def _agent(app: dict, alias: Optional[str], org: Optional[int], viewer: str, *,
@@ -1653,7 +1689,8 @@ def _lot(ctx: ResolvedCtx, inp: AppCallInput) -> dict:
     """Un lot de lectures (`action: "batch"`) : la forme du lot, puis le débit (une
     lecture = un appel), puis l'app UNE fois — un refus là (app inconnue, auteur
     inconnu, brouillon) refuse tout le lot, comme il refuserait chaque appel —, puis
-    chaque lecture, jugée par `_lire` comme un appel seul, dans UN emprunt au pool."""
+    chaque lecture, jugée par `_lire` comme un appel seul, dans UN emprunt au pool. Les
+    comptes qui peuvent partager une lecture s'exécutent à la fin (`apps_fusion`)."""
     reads = inp.reads
     autres = [k for k in ("table", "agent", "row_id", "field", "value", "expected_revision",
                           "values", "input", "job_id", "files", "file_id", "file", "consent")
@@ -1677,27 +1714,42 @@ def _lot(ctx: ResolvedCtx, inp: AppCallInput) -> dict:
     _debiter(len(reads) - 1)
     with db.reuse_connection():
         app = _app_pour(ctx, inp.app_id, inp.draft, as_role=inp.as_role)
-        results = []
+        a_differer = apps_fusion.candidates(app, reads)
+        issues: list = [None] * len(reads)
+        differees: dict[int, apps_fusion.Differee] = {}
         with _par_l_app(ctx.sub, app) as portee:
-            for r in reads:
+            for i, r in enumerate(reads):
                 try:
                     lu = _lecture_du_lot(inp, r)
-                    out = _lire(ctx, app, lu.action, lu.table, lu.options or {})
-                    _noter_lu(app, lu.table, lu.action, out, portee)
-                    results.append({"id": r["id"], "ok": True, **out})
-                except AuthzDenied as d:
-                    results.append({"id": r["id"], "ok": False, "status": d.status,
-                                    "code": d.code, "detail": d.message or None,
-                                    **({"details": d.details} if d.details else {})})
-                except psycopg.errors.QueryCanceled:
-                    # La borne `statement_timeout` du pool a coupé CETTE lecture : l'emprunt
-                    # est en autocommit (`reuse_connection`), donc seule elle échoue, et
-                    # les suivantes restent servies sur la même connexion.
-                    results.append({"id": r["id"], "ok": False, "status": 503,
-                                    "code": READ_TIMEOUT,
-                                    "detail": "This read took too long and was stopped: "
-                                              "narrow it (filter, limit) or retry it alone."})
-    return {"results": results}
+                    if i in a_differer:
+                        differees[i] = _lire(ctx, app, lu.action, lu.table, lu.options or {},
+                                             differer=portee)
+                    else:
+                        issues[i] = _lire(ctx, app, lu.action, lu.table, lu.options or {})
+                except (AuthzDenied, psycopg.errors.QueryCanceled) as e:
+                    issues[i] = e
+            for i, lue in apps_fusion.executer(differees).items():
+                issues[i] = lue if isinstance(lue, Exception) else {"groups": lue}
+            for r, issue in zip(reads, issues):
+                if not isinstance(issue, Exception):
+                    _noter_lu(app, r["table"], r["action"], issue, portee)
+    return {"results": [_reponse_du_lot(r["id"], issue) for r, issue in zip(reads, issues)]}
+
+
+def _reponse_du_lot(id_: str, issue) -> dict:
+    """La réponse d'UNE lecture d'un lot : ce qu'elle a lu, ou ce qui l'a arrêtée."""
+    if isinstance(issue, AuthzDenied):
+        return {"id": id_, "ok": False, "status": issue.status, "code": issue.code,
+                "detail": issue.message or None,
+                **({"details": issue.details} if issue.details else {})}
+    if isinstance(issue, psycopg.errors.QueryCanceled):
+        # La borne `statement_timeout` du pool a coupé CETTE lecture, ou la requête qu'elle
+        # partageait : l'emprunt est en autocommit (`reuse_connection`), donc elle seule
+        # échoue, et les autres restent servies sur la même connexion.
+        return {"id": id_, "ok": False, "status": 503, "code": READ_TIMEOUT,
+                "detail": "This read took too long and was stopped: "
+                          "narrow it (filter, limit) or retry it alone."}
+    return {"id": id_, "ok": True, **issue}
 
 
 def _lecture_du_lot(inp: AppCallInput, r: dict) -> AppCallInput:
@@ -1948,11 +2000,14 @@ def _appel_de(ctx: ResolvedCtx, inp: AppCallInput, app: dict) -> dict:
     return _lire(ctx, app, inp.action, inp.table, o)
 
 
-def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dict) -> dict:
+def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dict,
+          differer: Optional[Portee] = None) -> Union[dict, apps_fusion.Differee]:
     """UNE lecture de tableau d'une app (`read_rows`, `read_aggregate`), l'app déjà
     jugée : le même code, donc les mêmes contrôles (le tableau, son org, l'auteur, puis
     le lecteur par le store), pour un appel seul et pour CHAQUE lecture d'un lot —
-    aucun jugement de tableau n'est partagé entre les lectures d'un lot."""
+    aucun jugement de tableau n'est partagé entre les lectures d'un lot. `differer`
+    (la portée du lot) : un agrégat est jugé et construit pareil, mais rendu sans être
+    exécuté (`_lot`)."""
     from .datastore import rows as R
 
     ns, t, preteur = _table(app, alias, ctx.sub)
@@ -1973,22 +2028,23 @@ def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dic
         # La projection DESCEND au store quand l'app déclare ses champs : il ne décode et
         # n'aplatit que ces colonnes (`page_rows(fields=…)`), au lieu de toute la ligne
         # jetée ensuite par `_projeter`. Les métadonnées que l'hôte relit (`_revision`
-        # pour écrire contre la version montrée, les dates) sont demandées avec.
-        champs = t.get("fields")
+        # pour écrire contre la version montrée, les dates) sont demandées avec. Une
+        # lecture peut la resserrer encore (`options.fields`) : une colonne lourde qu'un
+        # écran n'affiche pas ne quitte pas la base.
+        demandes = _colonnes_demandees(t, o)
         limit = min(max(_entier(o, "limit", 50), 1), MAX_ROWS)
         offset = max(_entier(o, "offset", 0), 0)
         q = q if isinstance(q, str) and q else None
         borne = TOTAL_MAX_APP_RECHERCHE if q else TOTAL_MAX_APP
         entree = R.ListRowsInput(
             datastore=ns, limit=limit,
-            fields=(None if champs is None
-                    else [f for f in champs if isinstance(f, str)] + sorted(_META - {"_id"})),
+            fields=_champs_du_store(t, demandes),
             offset=offset, order_by=order_by, order_dir=order_dir, then_by=then_by,
             q=q, filters=_filtres(t, o.get("filter"), portee),
             total_max=max(borne, offset + limit + 1))
         with _sous(ctx, app, preteur) as qui:
             page = R._list_rows(qui, entree)
-        return {"rows": [_projeter(t, r) for r in page.get("rows") or []],
+        return {"rows": [_projeter(t, r, demandes) for r in page.get("rows") or []],
                 "total": page.get("total"),
                 "total_capped": bool(page.get("total_capped"))}
 
@@ -2012,6 +2068,10 @@ def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dic
     entree = R.AggregateInput(datastore=ns, group_by=group_by, metrics=json.dumps(propres),
                               filters=_filtres(t, o.get("filter"), portee))
     with _sous(ctx, app, preteur) as qui:
+        if differer is not None:
+            pret = R._preparer_aggregate(qui, entree)
+            return apps_fusion.Differee(
+                pret, (qui.sub, qui.org_id, preteur, ns in differer.servis))
         out = R._aggregate(qui, entree)
     return {"groups": out.get("groups") or []}
 

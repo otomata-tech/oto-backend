@@ -1127,6 +1127,7 @@ def claim_next_job(org_id: Optional[int], worker_sub: str,
             )
             UPDATE runner_jobs j
                SET status = 'claimed', claimed_by = %s, attempts = j.attempts + 1,
+                   claimed_at = NOW(),
                    lease_until = NOW() + make_interval(secs => %s),
                    run_id  = CASE WHEN clos.a IS NULL THEN j.run_id END,
                    payload = {frag['charge_prise']}
@@ -1793,6 +1794,7 @@ def claim_fallback_job(job_id: int, worker_sub: str, to_model: str, to_family: s
             )
             UPDATE runner_jobs j
                SET status = 'claimed', claimed_by = %s, attempts = j.attempts + 1,
+                   claimed_at = NOW(),
                    lease_until = NOW() + make_interval(secs => %s),
                    payload = jsonb_set(
                        (cible.payload - %s::text[]) || %s::jsonb

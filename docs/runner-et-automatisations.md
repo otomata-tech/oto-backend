@@ -104,6 +104,10 @@ jusqu'au 01/09/2026 : c'est faux et constaté sur la machine), gaté par le cran
   dans le même motif l'emporte — autre 4xx, quota, crédit, facturation,
   authentification, permission, argument invalide (`insufficient_quota` arrive en
   HTTP 429) — et garde le linéaire : attendre ne répare pas une clé refusée),
+  `claimed_at` = l'instant de la DERNIÈRE réservation (réservation ordinaire et prise
+  d'un repli, réécrit à chaque fois, 22/12/2026) : l'attente d'un travail pris du
+  premier coup se lit `claimed_at − created_at`, sans le pré-run du worker que compte
+  `runs.started_at`,
   `result` JSONB déclaré à la conclusion (usage_tokens, `tool_counts` — le
   « tour perdu », un agent qui analyse sans écrire, se lit au grain job),
   op=list org-scopé (surveillance dashboard `/automations`), **paginé et

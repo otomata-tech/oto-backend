@@ -921,3 +921,14 @@ CREATE TABLE IF NOT EXISTS agent_health_settings (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 """
+
+
+# QUAND un travail a été RÉSERVÉ (22/12/2026, docs/runner-et-automatisations.md)
+CLAIMED_AT = """
+-- L'instant de la DERNIÈRE réservation du travail (`claim_next_job`, et la prise d'un repli
+-- `claim_fallback_job`), réécrit à chaque réservation. Sans lui, l'attente d'un travail ne
+-- se mesurait que jusqu'à `runs.started_at` (qui compte aussi le pré-run du worker), et
+-- `due_at`, déplacé à chaque relance, ne dit rien. Attente d'un travail pris du premier
+-- coup = `claimed_at − created_at`. NULL : jamais réservé, ou réservé avant la colonne.
+ALTER TABLE runner_jobs ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ;
+"""

@@ -1486,9 +1486,9 @@ def _a_commence(job_id: int, conn=None) -> bool:
 
 
 def _rien_commence() -> str:
-    """Le travail `rj` n'a encore RIEN FAIT : un run
-    commencé attend Claude, le repli vers un modèle choisi ne prend que les autres — il ne
-    refait donc jamais une action.
+    """Le travail `rj` n'a encore RIEN FAIT : un run commencé sur Claude attend Claude, le
+    repli vers un modèle choisi ne prend que les autres. Un run commencé sur le modèle de
+    repli, lui, peut être défait et rejoué (docs/runner-et-automatisations.md).
 
     « Commencé » = un appel d'outil, ou un tour où le modèle a rendu quelque chose. Lu de ce
     que le serveur a ENREGISTRÉ, jamais de la présence d'un `run_id` : le travail qui

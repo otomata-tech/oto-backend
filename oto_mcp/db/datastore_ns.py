@@ -503,8 +503,8 @@ def _les_fichiers_suivent(conn, ns_id: int) -> None:
 def delete_datastore_by_id(ns_id: int) -> bool:
     """Supprime un namespace par id (CASCADE sur `datastore_rows`) + ses grants
     (`resource_grants` n'a pas de FK car `resource_id` est générique). La clé métier
-    de ses lignes part avec elles : l'index unique `(ns_id, bkey)` est commun à tous les
-    tableaux (`db/cle_metier.py`), il n'y a plus d'index propre au tableau à retirer."""
+    de ses lignes part avec elles : un déclencheur les retire de
+    `datastore_business_keys` (`db/cle_metier.py`), rien d'autre à retirer."""
     with _connect() as conn:
         with conn.transaction():
             conn.execute(

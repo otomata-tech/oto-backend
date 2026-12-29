@@ -1054,9 +1054,9 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
     # après LIT `d.schema` : sur une base qui existe déjà, la colonne n'arrive
     # que par cet ALTER, et l'`UPDATE` mourait avant lui.
     conn.execute("ALTER TABLE user_datastores ADD COLUMN IF NOT EXISTS schema JSONB")
-    # La clé métier MATÉRIALISÉE (19/12/2026) : colonne `bkey`, la fonction de la règle,
-    # les deux déclencheurs qui la tiennent (ancien code compris) et UN index unique,
-    # sous le même verdict CONCURRENTLY. Chacun posé seulement s'il manque — cf.
+    # La clé métier de chaque ligne, dans SA table (`datastore_business_keys`) : la
+    # fonction de la règle, la table, UN index unique et les trois déclencheurs qui la
+    # tiennent (ancien code compris). Chacun posé seulement s'il manque — cf.
     # `db/cle_metier.py`. Plus aucun index de clé ne naît d'une requête.
     # APRÈS l'`ALTER` qui pose `schema` : le déclencheur de tableau le lit (`OLD.schema`).
     cle_metier.poser(conn)

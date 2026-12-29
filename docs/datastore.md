@@ -1807,7 +1807,7 @@ qui reste** (`dsv2.remove_field_attrs`, 07/09/2026) ;
 de création y entre le 29/08/2026 sous le nom `key_required`, #516 ; renommés oto#127) ; les crans de CHAMP
 `readonly` / `origine: "system"` (#586/#606) se posent et se lèvent par `fields`, `null`
 levant sans réécrire ni toucher les lignes. Le résultat repasse par
-`store.set_schema`, donc par ses gardes (doublons de clé métier, unicité de `bkey`,
+`store.set_schema`, donc par ses gardes (doublons de clé métier, unicité de la clé,
 `new_rows: "reject"` sans `key` — poser `key` et `new_rows` dans le même patch passe)
 et ses avertissements — la logique n'est pas doublée. ⚠️ Un réglage remis à son défaut
 ÉCRIT `"create"` au lieu de retirer la clé : le relevé d'effacement ci-dessous compte
@@ -2251,41 +2251,43 @@ son texte. Une case `{"comment": "à vérifier"}` est donc trouvée par `empty`,
 `required` ; son commentaire reste lisible par `champ.comment`. Avant oto#163, le SQL
 retombait sur le texte de l'enveloppe, et ces cinq lectures comptaient la case remplie.
 
-**La clé métier compare la valeur que sert la lecture** (oto#223) : la colonne `bkey`,
+**La clé métier compare la valeur que sert la lecture** (oto#223) : la table `datastore_business_keys`,
 le lookup d'upsert, les groupes de doublons de la pose de schéma et leur fusion prennent
 tous la règle ci-dessus (`bkey_index_expr`, et la fonction SQL `datastore_cle_metier_v1`
 tirée du même gabarit). Une case sans valeur servie (couches seules, `{"valeur": null,
-…}`) n'a pas de `bkey` et ne fait doublon avec rien ; une clé nue et la même clé
+…}`) n'a pas d'entrée et ne fait doublon avec rien ; une clé nue et la même clé
 enveloppée sont la même clé. Le lookup fait rendre le texte de la valeur cherchée par la
 base (`#>> '{}'`), comme `data->>k` celui de la case : `true`, pas `True`. Jusqu'à
 oto#223, trois règles coexistaient (index en `COALESCE` V1, doublons et fusion en
 `data->>k` brut). Le banc `test_cle_metier_index_223.py` confronte, cellule par cellule,
-`bkey` à la règle, et fige la définition de l'index et le plan du lookup.
+la table à la règle, et fige la définition de l'index et le plan du lookup.
 
-**La clé métier est MATÉRIALISÉE, sous UN index (19/12/2026, `db/cle_metier.py`).** Jusque-là,
+**La clé métier a SA table, sous UN index (19 et 29/12/2026, `db/cle_metier.py`).** Jusque-là,
 chaque tableau à clé avait son index unique partiel d'expression, `ds_bkey_<ns>`, que le
 service posait et retirait EN COURS DE REQUÊTE (pose et retrait de schéma, suppression,
 maintenance quotidienne) : du DDL sous le compte du service, que le rôle applicatif sans
 droit de DDL refuse. Désormais :
-- `datastore_rows.bkey` porte le texte de la clé déclarée (NULL sans clé ou sans valeur
-  servie), calculé par le déclencheur `datastore_rows_15_cle_metier` à chaque écriture de
-  `data`, quel que soit le code qui écrit (l'ancien code pendant une bascule compris) ;
-- UN index unique partiel `uq_datastore_rows_bkey (ns_id, bkey) WHERE bkey IS NOT NULL`
-  tient l'unicité et sert le lookup (plan générique compris : `ns_id` est une colonne) ;
-- changer la clé (`data_set_schema`, `data_patch_schema`, un slot) recalcule les lignes du
-  tableau EN DML, dans la transaction qui écrit le schéma (déclencheur
-  `user_datastores_cle_metier`) : un doublon fait échouer l'écriture, rien n'est écrit, et
+- `datastore_business_keys (ns_id, row_id, bkey)` porte le texte de la clé déclarée (aucune
+  entrée sans clé ou sans valeur servie), tenu par des déclencheurs à chaque écriture ou
+  suppression de ligne, quel que soit le code qui écrit (l'ancien compris) ;
+- UN index unique `uq_datastore_business_keys (ns_id, bkey)` tient l'unicité et sert le lookup (plan générique compris : `ns_id` est une colonne) ;
+- changer la clé (`data_set_schema`, `data_patch_schema`, un slot) retire puis repose
+  les entrées du tableau, sans toucher à ses lignes, dans la transaction qui écrit le schéma
+  (déclencheur `user_datastores_40_cle_recalculer`) : un doublon fait échouer l'écriture, rien n'est écrit, et
   le refus est celui d'avant (`schema.key='…' refusée : … valeurs en DOUBLON`), contrôlé
   avant et relu si une course l'a devancé. Une pose qui garde la clé ne touche aucune ligne ;
-- supprimer un tableau supprime ses lignes, leurs entrées d'index partent avec elles.
+- supprimer un tableau supprime ses lignes, et leurs entrées avec elles.
 Plus aucun avertissement « index d'unicité différé » ni « contrainte toujours en place » :
 la clé est posée, ou le schéma ne l'est pas. Les révisions `20261219_0125_cle_metier_colonne`
-(remplissage, refus sur doublons, index) et `20261219_0130_retrait_ds_bkey` (retrait des
-anciens index) font la bascule ; `oto-mcp maintenance key-indexes` VÉRIFIE chaque jour, en
-lecture seule (index valide, aucun `ds_bkey_*` survivant, aucune `bkey` fausse), et
+(table, refus sur doublons, remplissage) et `20261219_0130_retrait_ds_bkey` (retrait des
+anciens index) font la bascule. Une base passée par la première forme de `20261219_0125`, qui
+posait la clé dans une colonne indexée de `datastore_rows` (changer la clé de 1 500 lignes
+prenait 30 s), reçoit la table par `20261229_1500_cles_metier_table` et garde la colonne
+jusqu'au tag suivant, pour le retour arrière ; `oto-mcp maintenance key-indexes` VÉRIFIE chaque jour, en
+lecture seule (index valide, aucun `ds_bkey_*` survivant, aucune entrée fausse), et
 `oto-mcp maintenance cles-en-doublon` (à blanc, puis `--apply`) fusionne les doublons
 qu'un tableau sans index aurait reçus. ⚠️ Changer la règle ou `LAYER_KEYS` impose une
-fonction `datastore_cle_metier_v2` et une révision qui recalcule `bkey`.
+fonction `datastore_cle_metier_v2` et une révision qui recalcule la table.
 
 **Écrire : l'écriture ne touche QUE ce qu'elle nomme** (`_merge_column`). Une règle,
 dont découlent les deux défauts payés :

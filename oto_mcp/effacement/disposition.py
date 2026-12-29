@@ -108,6 +108,8 @@ NON_EXPORTEES: dict[str, Decision] = {
     "connector_selection_reconciled": effacer("marque de cache de l'org"),
     "apollo_phone_reveals": effacer("commandes de reveal de l'org ou de ses comptes"),
     "unipile_pending": effacer("connexion en cours d'un compte qui part"),
+    "datastore_business_keys": effacer("la clé métier de chaque ligne, dérivée de son "
+                                       "contenu"),
     "large_upload_slots": effacer("dépôts de gros fichiers en cours dans les projets "
                                   "de l'org"),
     "objets_a_retirer": effacer("objets retirés qui attendent leur effacement du stockage "

@@ -1,13 +1,12 @@
 """datastore_rows : retrait des index de clé métier par tableau (`ds_bkey_<ns>`).
 
-La révision précédente (`20261219_0125_cle_metier_colonne`) a posé la colonne `bkey` et
-l'index unique `uq_datastore_rows_bkey (ns_id, bkey)`, qui imposent la même unicité sur la
-même valeur. Les `ds_bkey_<ns>` (un par tableau à clé, plus un `_v2` qu'une pose coupée
+La révision précédente (`20261219_0125_cle_metier_colonne`) a posé la clé métier sous un
+index unique commun, `uq_datastore_business_keys` (ou `uq_datastore_rows_bkey`, sur une
+base passée par sa première forme), qui impose la même unicité sur la même valeur. Les `ds_bkey_<ns>` (un par tableau à clé, plus un `_v2` qu'une pose coupée
 aurait laissé) ne servent plus que l'ancien code : celle-ci les retire, un par un,
 `DROP INDEX CONCURRENTLY`.
 
-**Refuse sans l'index neuf** : tant que `uq_datastore_rows_bkey` n'est pas posé et VALIDE,
-retirer les anciens laisserait les tableaux sans unicité. Elle lève en nommant la révision
+**Refuse sans l'index neuf** : tant qu'aucun des deux n'est posé et VALIDE, retirer les anciens laisserait les tableaux sans unicité. Elle lève en nommant la révision
 à jouer d'abord.
 
 **Coût et verrous.** Un `DROP INDEX CONCURRENTLY` par index (un par tableau à clé) : il
@@ -43,18 +42,18 @@ depends_on = None
 
 
 class IndexNeufAbsent(RuntimeError):
-    """L'index unique de `bkey` n'est pas posé et valide : rien n'est retiré."""
+    """Aucun index unique commun n'est posé et valide : rien n'est retiré."""
 
 
 def upgrade() -> None:
     with op.get_context().autocommit_block():
         bind = op.get_bind()
-        if bind.exec_driver_sql(cle_metier.INDEX.sql_validite).scalar() is not True:
+        if True not in (bind.exec_driver_sql(sql).scalar() for sql in (
+                cle_metier.SQL_INDEX_VALIDE, cle_metier.SQL_ANCIEN_INDEX_VALIDE)):
             raise IndexNeufAbsent(
-                f"{cle_metier.INDEX.nom} n'est pas posé et valide : retirer les "
+                f"{cle_metier.INDEX} n'est pas posé et valide : retirer les "
                 "`ds_bkey_<ns>` laisserait les tableaux sans unicité de clé. Jouer "
-                f"d'abord la révision {cle_metier.REVISION} (et son geste manuel s'il "
-                "est demandé).")
+                f"d'abord la révision {cle_metier.REVISION}.")
         anciens = [r[0] for r in bind.exec_driver_sql(cle_metier.SQL_ANCIENS_INDEX)]
         bind.exec_driver_sql(ATTENTE_MAX)
         try:

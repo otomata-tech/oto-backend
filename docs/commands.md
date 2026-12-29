@@ -340,7 +340,7 @@ sudo -E env $(cat /opt/oto-mcp/.env | xargs) \
 #                                               jouable contre la base servie
 #   cles-en-doublon [--apply]                   fusionne les lignes d'un tableau qui
 #                                               portent la même clé métier (le remède
-#                                               que nomme la révision de `bkey`) —
+#                                               que nomme la révision de la clé) —
 #                                               À BLANC par défaut, hors `all`
 
 # Purge rétroactive des jetons écrits en clair dans le journal (#558). Le SEUL travail

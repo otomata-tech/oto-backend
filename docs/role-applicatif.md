@@ -287,7 +287,7 @@ Les risques résiduels sont suivis au registre de sécurité privé.
 Aucun ne reste. Les index d'unicité de clé métier du datastore (`ds_bkey_<ns_id>`, posés et
 retirés à la requête) sont levés par la PR #2316 (clé métier des datastores) : migrations
 `20261219_0125` et `20261219_0130_retrait_ds_bkey`. Le code ne pose plus aucun index par
-tableau ; UN index unique partiel `uq_datastore_rows_bkey` vient du schéma. En prod, il ne
+tableau ; UN index unique, `uq_datastore_business_keys`, vient du schéma. En prod, il ne
 reste aucun `ds_bkey_*`.
 
 Tranchés : l'import de périmètre, les maintenances `check-boot` et `index-concurrents`, et

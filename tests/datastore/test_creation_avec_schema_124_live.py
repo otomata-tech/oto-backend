@@ -161,7 +161,7 @@ def test_le_tableau_nait_avec_son_schema_et_sa_cle(face, outils, client):
     # l'index unique commun (`db/cle_metier.py`) — aucun index propre au tableau.
     from oto_mcp.db._conn import _connect
     with _connect() as conn:
-        lignes = conn.execute("SELECT bkey FROM datastore_rows WHERE ns_id = %s",
+        lignes = conn.execute("SELECT bkey FROM datastore_business_keys WHERE ns_id = %s",
                               (int(en_base["id"]),)).fetchall()
     assert [r["bkey"] for r in lignes] == ["123456789"]
 

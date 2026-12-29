@@ -489,7 +489,7 @@ MCP-seul ; le correctif aussi.
 ## Mode n°6 — le travail est bien placé, bien borné… et refait pour rien (oto#82, 11/09)
 
 > Historique. Depuis le 19/12/2026, le datastore ne pose ni ne retire plus aucun index :
-> la clé métier est matérialisée (`datastore_rows.bkey`, un index unique posé par
+> la clé métier est matérialisée (`datastore_business_keys`, un index unique posé par
 > révision, recalcul en DML au changement de clé — docs/datastore.md). Les modes n°4 et
 > n°6 restent pour leur leçon, plus pour leur code.
 
@@ -1258,7 +1258,7 @@ processus.
   attend au plus `OTO_MCP_DB_POOL_TIMEOUT` puis lève `HorsPoolSature`. Le travail de
   fond (`bornee=False`) attend son tour. (Le datastore en était le premier client, pour
   poser ses index de clé métier ; depuis le 19/12/2026 il n'émet plus de DDL — la clé est
-  matérialisée dans `datastore_rows.bkey`, docs/datastore.md.)
+  matérialisée dans `datastore_business_keys`, docs/datastore.md.)
 
 ⚠️ **Une connexion tenue pendant un appel réseau** : le seul cas du code est la
 réservation d'échéance (`db/billing_reservation.py`, verrou consultatif de session), et

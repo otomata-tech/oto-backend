@@ -285,12 +285,13 @@ def semer(c, m: str, *, cle: bytes | None = None) -> dict:
     c.execute("INSERT INTO resource_grants (resource_type, resource_id, principal_type, "
               "principal_id, granted_by) VALUES ('project', %s, 'group', %s, %s)",
               (str(projet), str(groupe), alice))
-    tableau = c.execute("INSERT INTO user_datastores (owner_type, owner_id, namespace) "
-                        "VALUES ('org', %s, %s) RETURNING id", (str(o), f"tableau_{m}")
+    tableau = c.execute("INSERT INTO user_datastores (owner_type, owner_id, namespace, schema) "
+                        "VALUES ('org', %s, %s, '{\"key\": \"cle\"}') RETURNING id", (str(o), f"tableau_{m}")
                         ).fetchone()["id"]
     for i in (1, 2):
         c.execute("INSERT INTO datastore_rows (ns_id, row_id, data) VALUES (%s, %s, %s)",
                   (tableau, f"{m}-{i}", json.dumps({"nom": f"ligne {m}", "par": bob,
+                                                     "cle": bob if i == 1 else f"{m}-{i}",
                                                      "image": url[cles[4]]})))
     noeud = c.execute("INSERT INTO nodes (public_id, kind, owner_type, owner_id, props) "
                       "VALUES (%s, 'page', 'org', %s, %s) RETURNING id",

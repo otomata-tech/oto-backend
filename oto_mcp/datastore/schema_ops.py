@@ -21,6 +21,7 @@ Ce que ce module a appris et garde :
 """
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 import psycopg
@@ -37,6 +38,10 @@ from .. import db
 from .errors import (ColumnAbsent, DatastoreForbidden, DatastoreNotFound,
                      RowValidationError, SchemaDefinitionError)
 from .columns import _META_COLS
+
+
+#: La recherche des doublons à citer dans un refus : au-delà, le refus dit sa liste partielle.
+RELEVE_DES_DOUBLONS_MS = 8000
 
 
 class SchemaOpsMixin:
@@ -126,11 +131,23 @@ class SchemaOpsMixin:
                     f"(`data_list_datastores` lists them, each with its number)") from None
 
     @staticmethod
-    def _refuser_cle_en_doublon(ns_id: int, cle: str) -> None:
-        """Le refus actionnable d'une clé métier qui porte déjà des doublons : la poser
-        recalculerait `bkey` et heurterait l'index unique. Lu AVANT l'écriture du schéma,
-        et relu quand l'écriture l'a heurté malgré tout (une course)."""
-        dups = db.datastore_key_dup_groups(ns_id, cle)
+    def _refuser_cle_en_doublon(ns_id: int, cle: str,
+                                heurt: psycopg.errors.UniqueViolation) -> None:
+        """Le refus actionnable d'une clé métier qui porte déjà des doublons, une fois que
+        l'index unique a refusé l'écriture du schéma. Les doublons ne se cherchent
+        qu'ICI : les chercher avant relirait tout le tableau pour chaque clé posée (20 s
+        à froid sur 65 000 lignes). La recherche est bornée ; coupée, le refus cite la
+        valeur que l'index a heurtée et dit que la liste est partielle."""
+        try:
+            dups = db.datastore_key_dup_groups(ns_id, cle, delai_ms=RELEVE_DES_DOUBLONS_MS)
+        except psycopg.errors.QueryCanceled:
+            vu = re.search(r"=\(\d+, (.*)\) ", heurt.diag.message_detail or "", re.S)
+            raise ValueError(
+                f"schema.key='{cle}' refusée : au moins une valeur en DOUBLON dans les rows "
+                f"existantes{f' (ex. {vu[1]!r})' if vu else ''}. Liste PARTIELLE : le "
+                "tableau est trop gros pour les relever toutes ici, il peut y en avoir "
+                f"d'autres. Résorbe-les d'abord (data_write avec key='{cle}' merge les "
+                "doublons, ou supprime les rows en trop), puis re-déclare la clé.") from None
         if dups:
             sample = ", ".join(f"{d['value']!r}×{d['n']}" for d in dups[:5])
             raise ValueError(
@@ -145,8 +162,8 @@ class SchemaOpsMixin:
         """Pose (ou retire si None) le schéma typé d'un datastore. Exige le droit
         d'écriture. SOFT pour les champs (schéma de rendu, pas de validation des
         rows) — SAUF `schema.key` (#109 ch.3) : la clé métier déclarée devient une
-        CONTRAINTE (colonne `bkey`, la valeur que sert la lecture, oto#223, sous l'index
-        unique `(ns_id, bkey)`, `db/cle_metier.py`) → dédup concurrent-safe et lookup
+        CONTRAINTE (la valeur que sert la lecture, oto#223, sous l'index unique de
+        `datastore_business_keys`, `db/cle_metier.py`) → dédup concurrent-safe et lookup
         indexé. Des doublons existants sur la clé = REFUS actionnable (on ne pose pas
         une contrainte sur des données sales en silence).
 
@@ -172,10 +189,6 @@ class SchemaOpsMixin:
         # (01/10/2026) ne porte que sur ce que CE geste pose ou modifie — une clé déjà
         # stockée, inchangée, passe, sinon le patch d'une autre colonne serait refusé
         # sur un tableau pas encore migré (`cles_inconnues`).
-        # oto#82 : c'est aussi la COMPARAISON des clés métier qui décide du contrôle
-        # des doublons — seule une clé qui CHANGE recalcule `bkey` (le déclencheur de
-        # `user_datastores`, `db/cle_metier.py`) ; une pose qui la garde (un libellé)
-        # ne relit aucune ligne.
         ancien = self._schema_of(ns_id)
         def_errors = dsv2.validate_schema_def(schema, ancien)
         if def_errors:
@@ -183,10 +196,6 @@ class SchemaOpsMixin:
         self._cibles_lisibles(schema, ancien)
         new_key = (schema or {}).get("key")
         new_key = new_key if isinstance(new_key, str) and new_key else None
-        ancienne_cle = (ancien or {}).get("key")
-        ancienne_cle = ancienne_cle if isinstance(ancienne_cle, str) and ancienne_cle else None
-        if new_key and new_key != ancienne_cle:
-            self._refuser_cle_en_doublon(ns_id, new_key)
         # L'ancien schéma est lu plus haut (oto#82). Ce qui compte ici reste vrai : le
         # RELEVÉ d'effacement ne se calcule qu'après les refus — un refus n'a rien
         # effacé, et l'annoncer ferait chercher un dégât imaginaire.
@@ -200,14 +209,15 @@ class SchemaOpsMixin:
                                          a_titre=lambda: self._peut_forcer(ns_id))):
             raise SchemaDefinitionError(refus)
         efface = dsv2.declarations_effacees(ancien, schema, retraits_annonces)
+        # Une clé qui CHANGE repose les clés du tableau dans cette même écriture (le
+        # déclencheur de `user_datastores`, `db/cle_metier.py`) : une seule lecture des
+        # lignes, et l'index unique juge. Une pose qui garde la clé n'en relit aucune.
         try:
             db.set_datastore_schema(ns_id, schema)
-        except psycopg.errors.UniqueViolation:
-            # Le recalcul de `bkey` a heurté l'index : un doublon écrit ENTRE le contrôle
-            # ci-dessus et l'écriture du schéma. Rien n'est écrit (même transaction) ; le
-            # refus est celui du contrôle, relu maintenant.
+        except psycopg.errors.UniqueViolation as heurt:
+            # Un doublon : rien n'est écrit, ni le schéma, ni les clés (même transaction).
             if new_key:
-                self._refuser_cle_en_doublon(ns_id, new_key)
+                self._refuser_cle_en_doublon(ns_id, new_key, heurt)
             raise
         # Après l'écriture du schéma : une formule neuve ou modifiée (oto-backend#1008)
         # ne vaut que si le schéma qui la porte est bien écrit.

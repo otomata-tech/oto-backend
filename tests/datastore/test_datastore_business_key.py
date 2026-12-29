@@ -39,7 +39,7 @@ def store(monkeypatch):
     monkeypatch.setattr(dsm.db, "set_datastore_schema",
                         lambda ns_id, schema: calls["set"].append((ns_id, schema)))
     monkeypatch.setattr(dsm.db, "datastore_key_dup_groups",
-                        lambda ns_id, key: calls["dups"].append((ns_id, key)) or [])
+                        lambda ns_id, key, **k: calls["dups"].append((ns_id, key)) or [])
     # `set_schema` RELIT le schéma en place avant de le remplacer, pour nommer ce
     # qu'il efface (#388) : sans ce stub le banc part chercher une vraie table.
     monkeypatch.setattr(st, "_ns_of", lambda ns_id: {})
@@ -50,13 +50,12 @@ def store(monkeypatch):
 
 # ── set_schema : cycle de vie de la contrainte ───────────────────────────────
 
-def test_set_schema_with_new_key_checks_duplicates_and_writes_no_ddl(store):
-    """Une clé NEUVE se contrôle (doublons) puis s'écrit avec le schéma : la colonne
-    `bkey` se recalcule en base, par déclencheur — aucun index à poser
-    (`db/cle_metier.py`)."""
+def test_set_schema_with_new_key_searches_no_duplicate_beforehand(store):
+    """Une clé NEUVE s'écrit avec le schéma, et l'index unique juge (`db/cle_metier.py`) :
+    chercher les doublons avant relirait tout le tableau."""
     st, calls = store
     st.set_schema("t", {"key": "member_id", "fields": []})
-    assert calls["dups"] == [(7, "member_id")]
+    assert calls["dups"] == []
     assert calls["set"] == [(7, {"key": "member_id", "fields": []})]
 
 
@@ -78,26 +77,15 @@ def test_set_schema_keeping_the_key_rereads_no_row(store, monkeypatch):
 
 
 def test_set_schema_refuses_key_on_dirty_data(store, monkeypatch):
+    """L'index refuse l'écriture du schéma ; les doublons se cherchent alors, pour les
+    citer. Jamais un 500."""
     st, calls = store
-    monkeypatch.setattr(dsm.db, "datastore_key_dup_groups",
-                        lambda ns_id, key: [{"value": "m-42", "n": 3}])
-    with pytest.raises(ValueError, match="DOUBLON"):
-        st.set_schema("t", {"key": "member_id"})
-    assert calls["set"] == []   # rien persisté sur refus
 
-
-def test_a_duplicate_written_during_the_pose_is_the_same_refusal(store, monkeypatch):
-    """Course : le contrôle ne voit rien, l'écriture du schéma heurte l'index (le
-    recalcul de `bkey`). Le refus est celui du contrôle, relu — jamais un 500."""
-    st, calls = store
-    vu = {"n": 0}
-
-    def dups(ns_id, key):
-        vu["n"] += 1
-        return [] if vu["n"] == 1 else [{"value": "m-42", "n": 2}]
+    def dups(ns_id, key, delai_ms):
+        return [{"value": "m-42", "n": 2}]
 
     def heurte(ns_id, schema):
-        raise UniqueViolation("duplicate key uq_datastore_rows_bkey")
+        raise UniqueViolation("duplicate key uq_datastore_business_keys")
 
     monkeypatch.setattr(dsm.db, "datastore_key_dup_groups", dups)
     monkeypatch.setattr(dsm.db, "set_datastore_schema", heurte)
@@ -121,7 +109,7 @@ def race(monkeypatch):
     monkeypatch.setattr(dsm.db, "datastore_find_row_id_by_key", find)
     monkeypatch.setattr(dsm.db, "datastore_insert_row",
                         lambda ns_id, rid, data: (_ for _ in ()).throw(
-                            UniqueViolation("duplicate key uq_datastore_rows_bkey")))
+                            UniqueViolation("duplicate key uq_datastore_business_keys")))
     monkeypatch.setattr(dsm.db, "datastore_merge_row_locked",
                         _fake_merge_locked(state["rows"]))
     # Le lot juge ses doublons de clé sur le texte que la base rend (oto#141) : sans PG, `str`.
@@ -192,7 +180,7 @@ def test_append_row_lost_race_converges(monkeypatch):
     monkeypatch.setattr(dsm.db, "datastore_find_row_id_by_key", find)
     monkeypatch.setattr(dsm.db, "datastore_insert_row",
                         lambda ns_id, rid, data: (_ for _ in ()).throw(
-                            UniqueViolation("duplicate key uq_datastore_rows_bkey")))
+                            UniqueViolation("duplicate key uq_datastore_business_keys")))
     monkeypatch.setattr(dsm.db, "datastore_merge_row_locked", _fake_merge_locked(rows))
 
     out = st.append_row("t", {"member_id": "A", "y": 2}, upsert=True)
@@ -206,7 +194,7 @@ def _fusion_en_violation(ns_id, rid, apply_fn, updated_at, **k):
     """La violation d'unicité part de l'UPDATE, donc de la fusion sous verrou où le patch
     par `id` écrit depuis le 12/09/2026 : `apply_fn` a tourné, l'UPDATE lève."""
     apply_fn(dict(dsm.db.datastore_get_row(ns_id, rid)["data"]))
-    raise UniqueViolation("duplicate key uq_datastore_rows_bkey")
+    raise UniqueViolation("duplicate key uq_datastore_business_keys")
 
 
 def test_update_row_key_collision_raises_valueerror_not_500(monkeypatch):

@@ -36,6 +36,7 @@ from typing import Optional
 
 import psycopg
 
+from . import cle_metier
 from ._conn import _connect
 from .favoris import purger as purger_favoris
 from .lecture_d_appel import lecture_d_appel
@@ -116,11 +117,36 @@ def get_datastore_owner(ns_id: int) -> Optional[dict]:
         return dict(row) if row else None
 
 
+#: Lignes lues par requête avant un changement de clé.
+LOT_DE_LECTURE = 1000
+
+
+def _lire_avant_de_verrouiller(ns_id: int, cle: str) -> None:
+    """Lit les lignes du tableau par lots, sans verrou, quand `cle` n'est pas sa clé en
+    place : le recalcul qui suit les relit en UNE requête, sous le verrou du tableau, et
+    ne doit pas y attendre le disque. Ne décide de rien : seul le recalcul fait foi."""
+    with _connect() as conn:
+        en_place = conn.execute("SELECT schema->>'key' AS k FROM user_datastores WHERE id = %s",
+                                (ns_id,)).fetchone()
+    if en_place is None or en_place["k"] == cle:
+        return
+    dernier = ""
+    while dernier is not None:
+        with _connect() as conn:
+            dernier = conn.execute(
+                f"SELECT max(row_id) AS dernier, count({cle_metier.FONCTION}(data, %s)) FROM "
+                "(SELECT row_id, data FROM datastore_rows WHERE ns_id = %s AND row_id > %s "
+                "ORDER BY row_id LIMIT %s) lot",
+                (cle, ns_id, dernier, LOT_DE_LECTURE)).fetchone()["dernier"]
+
+
 def set_datastore_schema(ns_id: int, schema: Optional[dict]) -> None:
     """Pose (ou retire si None) le schéma typé d'un namespace (ADR 0032 §6 / 0029, B6).
     Soft : aucune validation des rows existantes — c'est un schéma de rendu, pas une
-    contrainte d'écriture."""
+    contrainte d'écriture. Sauf la clé métier : son index unique refuse un doublon."""
     cfg = json.dumps(schema) if schema is not None else None
+    if (cle := (schema or {}).get("key")):
+        _lire_avant_de_verrouiller(ns_id, cle)
     with _connect() as conn:
         conn.execute("UPDATE user_datastores SET schema = %s::jsonb WHERE id = %s",
                      (cfg, ns_id))

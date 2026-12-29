@@ -174,6 +174,48 @@ def test_changer_la_cle_ne_lit_les_lignes_qu_une_fois(pg, monkeypatch):
     assert _bkeys(pg, ns_id) == {"r1": "x"}
 
 
+def test_changer_la_cle_lit_d_abord_par_lots_sans_verrou(pg, pg_module_dsn, monkeypatch):
+    """Les lots passent pendant qu'une écriture tient le tableau ; le recalcul, lui,
+    l'attend. Une pose qui garde la clé ne lit rien."""
+    from contextlib import contextmanager
+
+    from oto_mcp import db
+    from oto_mcp.db import datastore_ns
+    _, _, ns_id = _table()
+    for n in range(5):
+        _ins(pg, ns_id, f"r{n}", siren=str(n), autre=f"a{n}")
+    reel, lots = datastore_ns._connect, []
+
+    class Temoin:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def execute(self, requete, params=None):
+            if "FROM datastore_rows" in requete:
+                lots.append(params)
+            return self.conn.execute(requete, params)
+
+    @contextmanager
+    def espionne():
+        with reel() as conn:
+            yield Temoin(conn)
+    monkeypatch.setattr(datastore_ns, "_connect", espionne)
+    monkeypatch.setattr(datastore_ns, "LOT_DE_LECTURE", 2)
+    db.set_datastore_schema(ns_id, SCHEMA)
+    assert lots == []
+    with psycopg.connect(pg_module_dsn) as ecrivain:
+        _ins(ecrivain, ns_id, "r9", siren="9", autre="a9")
+        t = threading.Thread(target=db.set_datastore_schema,
+                             args=(ns_id, {**SCHEMA, "key": "autre"}))
+        t.start()
+        t.join(1.5)
+        assert t.is_alive(), "le recalcul attend l'écriture en vol"
+        assert [p[2] for p in lots] == ["", "r1", "r3", "r4"], "tout est lu avant le verrou"
+        ecrivain.commit()
+        t.join(10)
+    assert _bkeys(pg, ns_id) == {**{f"r{n}": f"a{n}" for n in range(5)}, "r9": "a9"}
+
+
 def test_retirer_la_cle_retire_les_entrees(pg):
     st, ns, ns_id = _table()
     _ins(pg, ns_id, "r1", siren="1")

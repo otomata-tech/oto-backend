@@ -20,7 +20,7 @@ from .._types import AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBi
 from ..registry import CAPABILITIES
 
 _ID = {"id": "org_id"}
-_PATH = "/api/orgs/{id}/model-regions"
+PATH = "/api/orgs/{id}/model-regions"
 
 
 class GetRegionsInput(BaseModel):
@@ -64,7 +64,7 @@ CAPABILITIES += [
         description=("Read where the org lets its agents' models run: `allow_cn` = whether "
                      "models with `runner.models[].hosting.region` = cn may be used. "
                      f"Default true. {runner_models.FILTRE_CN} {runner_models.OU_LIRE_LE_LIEU}"),
-        rest=RestBinding("GET", _PATH, _ID),
+        rest=RestBinding("GET", PATH, _ID),
     ),
     Capability(
         key="org.model_regions.set", handler=_set, Input=SetRegionsInput,
@@ -75,6 +75,6 @@ CAPABILITIES += [
                      "are no longer offered (`allowed: false`), an agent cannot be set on "
                      "one (`model_region_blocked`), and a job already queued on one is "
                      "stopped at the claim with the reason written. Org admin."),
-        rest=RestBinding("PUT", _PATH, _ID),
+        rest=RestBinding("PUT", PATH, _ID),
     ),
 ]

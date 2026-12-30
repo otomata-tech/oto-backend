@@ -51,6 +51,12 @@ DDL_COLONNE_TRIGGER_ID = f"ALTER TABLE runner_fleets ADD COLUMN IF NOT EXISTS {C
 # même DDL. NULL = celui du catalogue.
 COLONNE_EFFORT = "effort"
 DDL_COLONNE_EFFORT = f"ALTER TABLE runner_fleets ADD COLUMN IF NOT EXISTS {COLONNE_EFFORT} TEXT"
+# Ce que le passage nommait AVANT qu'une révision réécrive son modèle, `{"model": …}` — la
+# même colonne que `runner_triggers.COLONNE_MODELE_AVANT`, posée par la même révision et
+# par le démarrage. Rien ne l'efface : le modèle d'un passage ne se retouche pas.
+COLONNE_MODELE_AVANT = "modele_avant"
+DDL_COLONNE_MODELE_AVANT = (f"ALTER TABLE runner_fleets ADD COLUMN IF NOT EXISTS "
+                            f"{COLONNE_MODELE_AVANT} JSONB")
 
 # Ce qu'un passage a le droit de changer une fois déclaré. La CIBLE n'en est pas :
 # rediriger un passage en vol vers un autre tableau est exactement le geste que la

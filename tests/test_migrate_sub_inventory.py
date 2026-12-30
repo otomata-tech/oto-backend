@@ -461,6 +461,9 @@ def test_toute_colonne_jsonb_est_triee_pour_la_fusion():
     # Ne nomme personne : configuration, structure, contenu opaque des utilisateurs ou
     # d'un tiers. Le code n'y lit aucune référence de principal.
     sans_personne = {
+        # Le modèle de repli de chaque modèle d'abonnement : deux ids du catalogue, aucun
+        # compte (qui l'a réglé est `repli_modeles_by`, suivie par `_SUB_COLUMNS`).
+        ("org_model_subscription_modes", "repli_modeles"),
         # The in-app agent's transcript and pending state (messages, queue, results,
         # the page actions offered, the kinds remembered) and an undo's payload: the
         # content of a conversation, read by no principal check — ownership is the
@@ -504,6 +507,8 @@ def test_toute_colonne_jsonb_est_triee_pour_la_fusion():
         # La recette d'un agent-recette : slug, version épinglée, params, numéro de
         # tableau — aucun principal (le propriétaire est la colonne `sub`).
         ("runner_triggers", "recipe"),
+        # Le modèle nommé avant une réécriture par révision : des ids de modèles.
+        ("runner_triggers", "modele_avant"), ("runner_fleets", "modele_avant"),
         # La configuration NON secrète de la porte d'un webhook : paramètres de
         # signature, nom d'en-tête, fin de la fenêtre d'installation — aucun sub.
         ("runner_triggers", "hook_auth_config"),

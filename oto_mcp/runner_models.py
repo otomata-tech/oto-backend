@@ -54,19 +54,24 @@ class Modele(NamedTuple):
 #: ⚠️ L'ORDRE est la préférence : le modèle proposé par défaut est le premier
 #: modèle SERVI de cette liste (cf. `catalogue`). Aucun n'est marqué en dur.
 MODELES: tuple[Modele, ...] = (
-    # La génération 5.5 EN TÊTE (11/11/2026) : chaque modèle précède son prédécesseur,
-    # parce que le défaut proposé est le premier servi ET que `repli_api` prend le premier
-    # modèle `anthropic` qui porte le tier (`sub:haiku` -> `claude-haiku-5-5`).
+    # Le modèle COURANT de chaque tier EN TÊTE (5.6 depuis le 22/12/2026 ; Haiku 5.5 est le
+    # Haiku courant) : chaque modèle précède son prédécesseur, parce que le défaut proposé
+    # est le premier servi ET que `repli_api` prend le premier modèle `anthropic` qui porte
+    # le tier (`sub:opus` -> `claude-opus-5-6`).
+    # ⚠️ Opus 5.6 exige 30 jours de conservation des données chez Anthropic : sur la clé
+    # d'une org en « zero data retention », il répond 400 (Sonnet 5.6 n'exige rien).
     # Haiku 5.5 accepte `output_config.effort` (`low` à `max`, défaut `medium` —
     # documentation Anthropic) : pas de `none`, contrairement à Haiku 4.5.
-    Modele("claude-sonnet-5-5", "Claude Sonnet 5.5", "anthropic"),
-    Modele("claude-opus-5-5", "Claude Opus 5.5", "anthropic"),
+    Modele("claude-sonnet-5-6", "Claude Sonnet 5.6", "anthropic"),
+    Modele("claude-opus-5-6", "Claude Opus 5.6", "anthropic"),
     Modele("claude-haiku-5-5", "Claude Haiku 5.5", "anthropic"),
     # ⚠️ Les modèles d'avant RESTENT, servis et routés : la base peut encore les nommer
-    # tant que la révision `20261116_2220_modeles_claude_55` n'est pas jouée (après le tag
-    # qui porte ce catalogue — prod et préprod partagent la base), les travaux déjà
+    # tant que les agents en place n'ont pas changé de modèle (une révision à part, jouée
+    # après le tag qui porte ce catalogue), les travaux déjà
     # enfilés et les reprises de runs démarrés dessus (`modele_du_run`) tournent sur eux,
     # et leurs tours se règlent sous leurs lignes de barème.
+    Modele("claude-sonnet-5-5", "Claude Sonnet 5.5", "anthropic"),
+    Modele("claude-opus-5-5", "Claude Opus 5.5", "anthropic"),
     Modele("claude-sonnet-5", "Claude Sonnet 5", "anthropic"),
     Modele("claude-opus-5", "Claude Opus 5", "anthropic"),
     # ⚠️ `none` : Haiku 4.5 refuse `output_config.effort` (400, mesuré le 14/09/2026), que
@@ -143,7 +148,7 @@ MODELES: tuple[Modele, ...] = (
     #
     # ⚠️ Des ids PRÉFIXÉS, et non les ids nus du catalogue Anthropic : la famille se
     # DÉDUIT du modèle (`famille`), donc deux voies d'exécution ne peuvent pas
-    # partager un id. `claude-sonnet-5-5` est la voie « clé de l'org » ;
+    # partager un id. `claude-sonnet-5-6` est la voie « clé de l'org » ;
     # `sub:sonnet` est la voie « abonnement ». Le runner retire le préfixe et passe
     # l'alias au programme, qui sert ce que le forfait de la personne autorise.
     Modele("sub:sonnet", "Claude Sonnet (abonnement)", "claude_subscription"),
@@ -303,6 +308,12 @@ def hebergement(model: Optional[str]) -> Optional[dict]:
             "router": ({"name": routeur[0], "region": routeur[1]} if routeur else None)}
 
 
+def hotes_en_chine(model: Optional[str]) -> list[str]:
+    """Les noms des hôtes de `model` en Chine, secours compris ; vide s'il n'en a aucun."""
+    return [h["name"] for h in (hebergement(model) or {"hosts": []})["hosts"]
+            if h["region"] == "cn"]
+
+
 def lieu_de_traitement(model: Optional[str]) -> Optional[dict]:
     """Ce qu'on sait du lieu où tourne `model` : `{status, note, maker}`, pour TOUT modèle
     du catalogue ; None pour un modèle inconnu. Derrière un routeur, la phrase le dit
@@ -453,7 +464,7 @@ def repli_api(model: Optional[str]) -> Optional[str]:
     façon de payer le même travail (OTO-130, repli plafond, 27/09/2026).
 
     Dérivé du même préfixe que la famille (`sub:sonnet` -> tier `sonnet` ->
-    `claude-sonnet-5-5`, le premier du tier dans l'ordre de `MODELES`) — jamais une
+    `claude-sonnet-5-6`, le premier du tier dans l'ordre de `MODELES`) — jamais une
     table à part qui divergerait du catalogue le jour où un tier est ajouté d'un côté
     et pas de l'autre. `None` si `model`
     n'est pas un abonnement, ou si aucun modèle `anthropic` ne porte ce tier."""
@@ -467,16 +478,60 @@ def repli_api(model: Optional[str]) -> Optional[str]:
                 None)
 
 
+#: La famille où un abonnement se replie sans choix de l'org : le même modèle au même
+#: palier chez Anthropic (`repli_api`).
+FAMILLE_DE_REPLI_PAR_DEFAUT = "anthropic"
+
+#: La famille où une org peut CHOISIR la cible de chaque modèle d'abonnement (22/12/2026,
+#: `docs/repli-cle-plateforme.md` §Vers quel modèle).
+FAMILLE_DE_REPLI_AU_CHOIX = "openrouter"
+
+#: Les cibles qu'une org peut choisir, dans l'ordre du catalogue.
+MODELES_DE_REPLI_AU_CHOIX = tuple(
+    m.id for m in MODELES
+    if m.family == FAMILLE_DE_REPLI_AU_CHOIX and m.id in IDS_PUBLICS)
+
+#: L'équivalent PROPOSÉ de chaque modèle d'abonnement, que l'écran suggère. ⚠️ Jamais
+#: appliqué de lui-même : sans choix écrit par l'org, le repli va au même palier. Un modèle
+#: d'abonnement ajouté sans proposition, ou une proposition retirée du catalogue, fait
+#: rougir `tests/test_repli_modeles.py`.
+REPLI_PROPOSE = {
+    "sub:opus": "deepseek/deepseek-v4-pro",
+    # Le modèle du banc « procédures réelles » (voir sa ligne au catalogue).
+    "sub:sonnet": "deepseek/deepseek-v4.1-flash-1017",
+    "sub:haiku": "deepseek/deepseek-v4.1-flash-1017",
+}
+
+
+def repli_au_meme_palier() -> dict[str, str]:
+    """`{modèle d'abonnement: modèle Anthropic du même palier}` (`repli_api`)."""
+    return {m: cible for m in MODELES_PERSONNELS if (cible := repli_api(m))}
+
+
+def arrivees_de_repli(vers_famille: Optional[str]) -> tuple[str, ...]:
+    """Les modèles de `vers_famille` où un abonnement peut se replier : ceux du même palier
+    chez Anthropic, ceux qu'une org peut choisir ailleurs. Une cible hors de ces listes —
+    retirée du catalogue après le choix — n'arrive nulle part : le travail attend."""
+    if vers_famille == FAMILLE_DE_REPLI_PAR_DEFAUT:
+        return tuple(dict.fromkeys(repli_au_meme_palier().values()))
+    if vers_famille == FAMILLE_DE_REPLI_AU_CHOIX:
+        return MODELES_DE_REPLI_AU_CHOIX
+    return ()
+
+
 def familles_de_repli(vers_famille: Optional[str]) -> frozenset[str]:
-    """Les familles d'ABONNEMENT dont au moins un modèle a un équivalent tier
-    dans `vers_famille` (`repli_api`) — dérivée, jamais recopiée : un tier
-    ajouté d'un côté sans l'autre sort de lui-même de cet ensemble."""
-    if not vers_famille:
-        return frozenset()
-    return frozenset(
-        m.family for m in MODELES
-        if m.family in FAMILLES_PERSONNELLES
-        and famille(repli_api(m.id)) == vers_famille)
+    """Les familles d'ABONNEMENT dont au moins un modèle peut se replier dans
+    `vers_famille` — dérivée, jamais recopiée : au même palier chez Anthropic, toutes
+    là où l'org choisit sa cible."""
+    if vers_famille == FAMILLE_DE_REPLI_PAR_DEFAUT:
+        return frozenset(famille(m) for m in repli_au_meme_palier())
+    return frozenset(famille(m) for m in MODELES_PERSONNELS
+                     if arrivees_de_repli(vers_famille))
+
+
+#: Les modèles qu'une org écarte en refusant la Chine (`orgs.allow_cn_models`) : la règle
+#: de `capabilities._modele.region_bloquee`, pour les lectures SQL du repli.
+MODELES_EN_CHINE = tuple(m.id for m in MODELES if en_chine(m.id))
 
 
 def catalogue(familles_servies, familles_sans_cle=()) -> list[dict]:

@@ -58,7 +58,7 @@ def bareme(live):
     from oto_mcp.db import credits as db_credits
     db_credits.poser_bareme(1, [
         {"connector": tours.MODELE_CONNECTOR,
-         "function": tours.fonction_du_modele("claude-sonnet-5-5"),
+         "function": tours.fonction_du_modele("claude-sonnet-5-6"),
          "unit": u, "budget": 1, "per_n": 10} for u in tours.UNITES_DU_MODELE])
     credits.oublier()
     yield 1
@@ -197,7 +197,7 @@ def test_sans_cle_d_org_le_repli_est_SERVI_sur_la_cle_de_plateforme(cle_de_plate
     assert job is not None and job["id"] == jid
     assert job["model_key"] == cle_de_plateforme, "la clé PARTAGÉE de la plateforme"
     assert job["meter_usage"] is True, "chaque appel se réserve et se règle à l'org"
-    assert job["payload"]["model"] == "claude-sonnet-5-5"
+    assert job["payload"]["model"] == "claude-sonnet-5-6"
     assert job["payload"]["model_family"] == _API
     plateforme = _etat(jid)["payload"]["_plateforme"]
     assert plateforme["repli"]["payeur"] == "cle_plateforme"
@@ -522,7 +522,7 @@ def test_la_prise_revérifie_le_reglage_de_l_org(cle_de_plateforme):
 
     P.set_repli_cle_plateforme(oid, _F, False, f"{n}-admin")
 
-    assert db.claim_fallback_job(jid, "w-course", "claude-sonnet-5-5", _API,
+    assert db.claim_fallback_job(jid, "w-course", "claude-sonnet-5-6", _API,
                                  _abonnement.DEFAUT_LIMITE_PCT,
                                  payeur="cle_plateforme") is None
     _attend(jid)
@@ -531,7 +531,7 @@ def test_la_prise_revérifie_le_reglage_de_l_org(cle_de_plateforme):
 def test_un_payeur_hors_contrat_leve():
     from oto_mcp import db
     with pytest.raises(ValueError, match="payeur"):
-        db.claim_fallback_job(1, "w", "claude-sonnet-5-5", _API, 80, payeur="tenant")
+        db.claim_fallback_job(1, "w", "claude-sonnet-5-6", _API, 80, payeur="tenant")
 
 
 def test_un_repli_d_avant_le_champ_se_lit_paye_par_l_org():
@@ -694,12 +694,12 @@ def test_PREUVE_le_run_replie_est_compte_cle_plateforme_pour_l_org_du_travail(
     r = RJ._jobs(worker, RJ.JobsInput(op="reserve", job_id=jid, turn=0, max_tokens=2000))
     assert (r["held"], r["reserved"]) == (True, 200), r
     m = RJ._jobs(worker, RJ.JobsInput(op="meter", job_id=jid, turn=0, result={
-        "model": "claude-sonnet-5-5", "usage_input": 1200, "usage_output": 300,
+        "model": "claude-sonnet-5-6", "usage_input": 1200, "usage_output": 300,
         "usage_cache_write": 0, "usage_cache_read": 500}))
     assert m["metered"] is True and m["amount"] == 120 + 30 + 0 + 50, m
     fin = RJ._jobs(worker, RJ.JobsInput(op="complete", job_id=jid, ok=True, result={
         "usage_input": 1200, "usage_output": 300, "usage_cache_read": 500,
-        "usage_cache_write": 0, "model": "claude-sonnet-5-5"}))
+        "usage_cache_write": 0, "model": "claude-sonnet-5-6"}))
     assert fin["status"] == "done"
 
     # Le grand livre : l'org du travail paie, au rang de la clé de plateforme.
@@ -712,19 +712,19 @@ def test_PREUVE_le_run_replie_est_compte_cle_plateforme_pour_l_org_du_travail(
     (mv,) = mouvements
     assert mv["payer"] == payeur, "compté pour l'ORG du travail"
     assert mv["meta"]["key_mode"] == "platform", "au rang de la clé de plateforme"
-    assert mv["function"] == "messages:claude-sonnet-5-5"
+    assert mv["function"] == "messages:claude-sonnet-5-6"
     assert mv["meta"]["tokens"]["output_tokens"] == 300
     assert db_credits.solde(payeur)["balance"] == avant - 200
 
     # Le relevé de la clé de plateforme (ce que `platform_model_spend` rapproche de
     # l'Admin API d'Anthropic, `anthropic_usage`).
     releve = tours_en_jetons.jetons_du_jour("platform", datetime.now(timezone.utc).date())
-    assert releve["claude-sonnet-5-5"]["output_tokens"] >= 300
+    assert releve["claude-sonnet-5-6"]["output_tokens"] >= 300
 
     # La lentille d'usage : le travail conclu, payé par la clé de plateforme.
     lignes = [l for l in db.jetons_des_travaux(oid, 1)]
     assert [(l["paye_par"], l["modele"], l["travaux"], l["sortie"]) for l in lignes] == [
-        ("cle_plateforme", "claude-sonnet-5-5", 1, 300)], lignes
+        ("cle_plateforme", "claude-sonnet-5-6", 1, 300)], lignes
     lu = OM._tokens(ResolvedCtx(sub=f"{n}-admin", org_id=oid),
                     OM.OrgTokensInput(org_id=oid, days=1))
     assert [(r["paid_by"], r["jobs"]) for r in lu["rows"]] == [("cle_plateforme", 1)]

@@ -22,7 +22,9 @@ from __future__ import annotations
 import os
 from typing import Iterable, Optional
 
-from .. import interrupteurs
+from psycopg.types.json import Jsonb
+
+from .. import interrupteurs, runner_models
 from ._conn import _connect
 from .user_subscriptions import pause_en_vigueur
 
@@ -60,7 +62,8 @@ def get_mode(org_id: Optional[int], famille: str) -> Optional[dict]:
         row = conn.execute(
             "SELECT org_id, famille, mode, repli_api, updated_at, updated_by, "
             "       repli_cle_plateforme, repli_cle_plateforme_by, repli_cle_plateforme_at, "
-            "       repli_quand, repli_quand_by, repli_quand_at "
+            "       repli_quand, repli_quand_by, repli_quand_at, "
+            "       repli_modeles, repli_modeles_by, repli_modeles_at "
             "FROM org_model_subscription_modes WHERE org_id = %s AND famille = %s",
             (org_id, famille)).fetchone()
     return dict(row) if row else None
@@ -267,6 +270,47 @@ def set_repli_quand(org_id: int, famille: str, quand: str, par: Optional[str]) -
             RETURNING org_id, famille, mode, repli_api, repli_quand, repli_quand_by,
                       repli_quand_at""",
             (org_id, famille, repli_api_par_defaut(), quand, par)).fetchone()
+    return dict(row)
+
+
+def modele_de_repli(org_id: Optional[int], famille: str,
+                    modele: Optional[str]) -> Optional[str]:
+    """Le modèle où CETTE org replie `modele` (22/12/2026) : celui qu'elle a choisi, sinon
+    le même palier chez Anthropic (`runner_models.repli_api`). ⚠️ Interrupteur d'instance
+    éteint (`repli_cle_plateforme_permis`) : un choix resté posé est ignoré, comme
+    `repli_quand`. La réservation lit la même règle en SQL (`runner_jobs._ARRIVEE`)."""
+    ligne = get_mode(org_id, famille) if repli_cle_plateforme_permis() else None
+    return (((ligne or {}).get("repli_modeles") or {}).get(modele)
+            or runner_models.repli_api(modele))
+
+
+def set_repli_modeles(org_id: int, famille: str, modeles: dict[str, str],
+                      par: Optional[str]) -> dict:
+    """Pose VERS QUEL MODÈLE chaque modèle d'abonnement de cette org se replie (22/12/2026,
+    `docs/repli-cle-plateforme.md` §Vers quel modèle) — toute la correspondance, qui
+    remplace l'ancienne ; un modèle absent se replie au même palier. Qui (`par`) et quand
+    s'écrivent sur des colonnes à lui, jamais sur `updated_by`.
+
+    ⚠️ Une ligne qui NAÎT ici n'a rien choisi d'autre, comme `set_repli_quand` : `mode`
+    NULL et `repli_api` au DÉFAUT DE L'INSTANCE. La permission de l'instance se juge à la
+    capacité (route absente), pas ici."""
+    for source, cible in modeles.items():
+        if (source not in runner_models.MODELES_PERSONNELS
+                or cible not in runner_models.MODELES_DE_REPLI_AU_CHOIX):
+            raise ValueError(f"repli hors contrat : {source!r} vers {cible!r}")
+    with _connect() as conn:
+        row = conn.execute(
+            """INSERT INTO org_model_subscription_modes
+                           (org_id, famille, mode, repli_api, repli_modeles,
+                            repli_modeles_by, repli_modeles_at)
+                    VALUES (%s, %s, NULL, %s, %s, %s, NOW())
+               ON CONFLICT (org_id, famille) DO UPDATE
+                       SET repli_modeles = EXCLUDED.repli_modeles,
+                           repli_modeles_by = EXCLUDED.repli_modeles_by,
+                           repli_modeles_at = NOW()
+            RETURNING org_id, famille, mode, repli_api, repli_modeles,
+                      repli_modeles_by, repli_modeles_at""",
+            (org_id, famille, repli_api_par_defaut(), Jsonb(modeles), par)).fetchone()
     return dict(row)
 
 

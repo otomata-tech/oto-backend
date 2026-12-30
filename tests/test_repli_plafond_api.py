@@ -155,12 +155,12 @@ def test_repli_personnel_plafond_futur(live):
 
     assert row is not None, "un plafond FUTUR, sans autre obstacle, se replie"
     assert row["id"] == jid
-    assert row["payload"]["model"] == "claude-sonnet-5-5"
+    assert row["payload"]["model"] == "claude-sonnet-5-6"
     assert row["payload"]["model_family"] == "anthropic"
     repli = row["payload"]["_plateforme"]["repli"]
     assert repli["from_model"] == "sub:sonnet"
     assert repli["from_family"] == "claude_subscription"
-    assert repli["to_model"] == "claude-sonnet-5-5"
+    assert repli["to_model"] == "claude-sonnet-5-6"
     assert repli["to_family"] == "anthropic"
     assert repli["mode"] == "personnel"
     assert repli["reason"] == "paused_limit"
@@ -579,7 +579,7 @@ def test_une_cle_illisible_a_la_remise_DEFAIT_le_repli(live, monkeypatch):
     assert remis["payload"]["model_family"] == "claude_subscription"
     assert "repli" not in remis["payload"]["_plateforme"], "le repli est défait"
     defait = remis["payload"]["_plateforme"]["repli_defait"]
-    assert defait["to_model"] == "claude-sonnet-5-5", "mais il reste TRAÇABLE"
+    assert defait["to_model"] == "claude-sonnet-5-6", "mais il reste TRAÇABLE"
     assert "illisible" in defait["raison"]
     assert vraie_lecture is not None
 

@@ -270,7 +270,7 @@ def test_le_run_prend_le_premier_projet_que_lit_son_identite(lus):
     lus["alexis"] = {20}
     assert runner_tick.charge_du_declencheur(_declencheur(sub="alexis"), _QUAND)[
         "project_id"] == 20
-    # `run_now` : l'identité est l'appelant, pas le propriétaire.
+    # Un maillon de chaîne, une app : l'identité n'est pas le propriétaire.
     lus["autre"] = {10}
     assert runner_tick.charge_du_declencheur(_declencheur(sub="alexis"), _QUAND,
                                              sub="autre")["project_id"] == 10

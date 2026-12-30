@@ -151,7 +151,8 @@ def charge_du_declencheur(t: dict, echeance, origine: str = "planifié",
     l'aurait reçu sans que personne l'ait mis dans sa liste. Sans l'outil, aucune
     consigne : elle lui dirait d'appeler ce qu'il n'a pas.
 
-    `sub` = l'identité du run quand ce n'est pas le propriétaire (`run_now` : l'appelant).
+    `sub` = l'identité du run quand ce n'est pas le propriétaire (un maillon de chaîne, une
+    app : `runner_triggers._porteur_du_run`).
     Le projet attribué par défaut est un projet que cette identité LIT
     (`_projet_de_l_agent.de_l_agent`) ; s'il n'y en a aucun, l'instruction le dit."""
     outils = t.get("tools") or []

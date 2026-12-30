@@ -53,7 +53,8 @@ def s(monkeypatch):
     monkeypatch.setattr(db, "get_trigger", lambda tid, org: {"id": tid})
     monkeypatch.setattr(_acces_agent, "niveau", lambda sub, org, t: "editor")
     monkeypatch.setattr(db, "file_du_declencheur", lambda tid, org: {"pending": 0})
-    monkeypatch.setattr(T, "_triggers_sync", lambda ctx, inp: rec["run_now"].append(inp) or {"job": {"id": 77}})
+    monkeypatch.setattr(T, "lancer_pour_une_app",
+                        lambda ctx, trigger_id, handoff: rec["run_now"].append(handoff) or {"job": {"id": 77}})
 
     def issue(app_id, sub, action, fp, h, ttl):
         rec["consents"][h] = (app_id, sub, action, fp, False)
@@ -206,10 +207,10 @@ def test_le_run_recoit_le_texte_du_fichier(s, monkeypatch):
     args = dict(action="start_agent", agent="enrich", input="Extract the total", files=[fid])
     jeton = C._consent(CTX, C.AppCallInput(app_id=5, **args))["consent"]
     assert C._call(CTX, C.AppCallInput(app_id=5, consent=jeton, **args)) == {"job_id": 77}
-    (inp,), = [s["run_now"]]
-    assert "Extract the total" in inp.handoff and "devis.pdf" in inp.handoff
-    assert "Total: 1 200 € HT" in inp.handoff and f"file_id=<id>" in inp.handoff
-    assert len(inp.handoff) <= 20_000
+    (handoff,) = s["run_now"]
+    assert "Extract the total" in handoff and "devis.pdf" in handoff
+    assert "Total: 1 200 € HT" in handoff and "file_id=<id>" in handoff
+    assert len(handoff) <= 20_000
     assert s["fetches"] == 0
 
 
@@ -227,7 +228,7 @@ def test_le_handoff_reste_borne(s, monkeypatch):
     args = dict(action="start_agent", agent="enrich", input="go", files=ids)
     jeton = C._consent(CTX, C.AppCallInput(app_id=5, **args))["consent"]
     C._call(CTX, C.AppCallInput(app_id=5, consent=jeton, **args))
-    assert len(s["run_now"][0].handoff) <= 20_000 and "truncated" in s["run_now"][0].handoff
+    assert len(s["run_now"][0]) <= 20_000 and "truncated" in s["run_now"][0]
 
 
 def test_un_run_ne_recoit_que_les_fichiers_du_lecteur(s):

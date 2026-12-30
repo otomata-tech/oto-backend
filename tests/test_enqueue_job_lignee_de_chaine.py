@@ -40,6 +40,16 @@ def test_la_lignee_du_serveur_est_posee(live):
     assert db.get_job(j["id"], ORG)["payload"]["_chaine"] == lignee
 
 
+def test_qui_a_lance_ne_se_glisse_pas_dans_la_charge_recue(live):
+    """`_lance_par` a le même écrivain unique : le paramètre `lance_par`."""
+    from oto_mcp import db
+    j = db.enqueue_job(ORG, "start", payload={"procedure": "p", "_lance_par": "autrui"})
+    assert "_lance_par" not in db.get_job(j["id"], ORG)["payload"]
+    j = db.enqueue_job(ORG, "start", payload={"procedure": "p", "_lance_par": "autrui"},
+                       lance_par="moi")
+    assert db.get_job(j["id"], ORG)["payload"]["_lance_par"] == "moi"
+
+
 def test_les_enfants_d_un_travail_se_lisent_par_la_lignee(live):
     from oto_mcp import db
     racine = _agent(4)

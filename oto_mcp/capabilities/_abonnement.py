@@ -211,7 +211,10 @@ def exiger_le_droit_de_modifier(sub: str, agent: dict, famille: Optional[str],
     tournerait sur le forfait sous un modèle que personne n'a prêté) ; il peut l'en
     sortir. Poser l'agent sur une autre famille d'abonnement reste au propriétaire. ÉTEINDRE reste ouvert à qui
     administre l'org : personne ne doit avoir besoin du propriétaire pour arrêter
-    un agent qui dérape (la suppression, elle, ne passe pas par ici)."""
+    un agent qui dérape (la suppression, elle, ne passe pas par ici).
+
+    LANCER ou RELANCER l'agent à la main suit la même règle
+    (`runner_triggers._exiger_le_forfait`) : le run consomme le forfait du propriétaire."""
     if not est_abonnement(famille):
         return
     if peut_agir_pour(sub, agent.get("sub"), famille):
@@ -225,9 +228,9 @@ def exiger_le_droit_de_modifier(sub: str, agent: dict, famille: Optional[str],
     raise AuthzDenied(
         400, "subscription_personal_only",
         f"cet agent tourne sur l'abonnement `{famille}` de quelqu'un d'autre : ce que "
-        "tu y changerais s'exécuterait sur SON forfait. Tu peux l'éteindre ; pour le "
-        "modifier, il faut que son propriétaire te nomme éditeur de cet agent, ou qu'il "
-        "prête son forfait (`op=lend`) à l'équipe ou à l'org avec qui il l'a partagé. "
+        "tu y changerais ou lancerais s'exécuterait sur SON forfait. Tu peux l'éteindre ; "
+        "pour le modifier ou le lancer, il faut que son propriétaire te nomme éditeur "
+        "de cet agent, ou qu'il prête son forfait (`op=lend`) à l'équipe ou à l'org avec qui il l'a partagé. "
         "Dans une org qui sert cette famille par son pool (`mode=pool`), un partage en "
         "écriture que le PROPRIÉTAIRE a posé à ton équipe ou à l'org suffit, sans "
         "changer de modèle d'abonnement ; un partage posé par un admin ne suffit pas.")

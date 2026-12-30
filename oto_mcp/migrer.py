@@ -28,6 +28,7 @@ from __future__ import annotations
 from alembic.config import CommandLine, Config
 
 from .db._version_alembic import _REGISTRE, BaseAnterieureALaReference
+from .db.cle_metier import DoublonsDeCle, TableIncomplete
 
 ALEMBIC_INI = _REGISTRE.parents[2] / "alembic.ini"
 
@@ -51,7 +52,8 @@ def main(argv: list[str]) -> int:
     config.set_main_option("script_location", str(_REGISTRE))
     try:
         ligne.run_cmd(config, options)
-    except BaseAnterieureALaReference as refus:
+    except (BaseAnterieureALaReference, DoublonsDeCle, TableIncomplete) as refus:
+        # Rattrapés pour être LUS : le journal retient le texte d'une exception non rattrapée.
         raise SystemExit(f"oto-mcp migrer : {refus}") from refus
     if _ecrit_la_base(options):
         # Rôle applicatif déclaré : une migration lancée à la main est suivie du rejeu de

@@ -1,5 +1,6 @@
 """La clé métier dans sa table : `20261219_0125_cle_metier_colonne`,
-`20261219_0130_retrait_ds_bkey` et `20261229_1500_cles_metier_table`.
+`20261219_0130_retrait_ds_bkey`, `20261229_1500_cles_metier_table` et
+`20261230_1930_cles_metier_relues`.
 
 Jouées sur une vraie base ramenée à chacun des DEUX états de départ :
 
@@ -27,6 +28,8 @@ _REVISION = "20261219_0125_cle_metier_colonne"
 _RETRAIT = "20261219_0130_retrait_ds_bkey"
 _AVANT_TABLE = "20261225_1300_app_row_files"
 _TABLE = "20261229_1500_cles_metier_table"
+_DON = "20261230_0900_don_a_allumer"
+_RELUE = "20261230_1930_cles_metier_relues"
 #: Cinq poses sous écritures continues : une seconde, une trentaine sur la colonne.
 _DUREE_MAX_S = 180
 
@@ -94,9 +97,9 @@ def _justes(c) -> bool:
 
 def test_les_revisions_sont_declarees():
     from oto_mcp.db import cle_metier
-    assert (cle_metier.REVISION, cle_metier.REVISION_RETRAIT, cle_metier.REVISION_TABLE) == (
-        _REVISION, _RETRAIT, _TABLE)
-    assert max(map(len, (_REVISION, _RETRAIT, _TABLE))) <= 32
+    assert (cle_metier.REVISION, cle_metier.REVISION_RETRAIT, cle_metier.REVISION_TABLE,
+            cle_metier.REVISION_RELUE) == (_REVISION, _RETRAIT, _TABLE, _RELUE)
+    assert max(map(len, (_REVISION, _RETRAIT, _TABLE, _RELUE))) <= 32
 
 
 def _tout_retirer(c) -> None:
@@ -508,3 +511,96 @@ def test_le_role_du_service_ecrit_des_que_la_table_existe(avant, pg_module_dsn, 
         c.execute(f"DROP OWNED BY {role}")
         with psycopg.connect(pg_dsn, autocommit=True) as root:
             root.execute(f"DROP ROLE {role}")
+
+
+# ── Les deux ordres : l'agent donné et la table, chacun joué seul d'abord ────────────
+
+_ENTREES = ("SELECT ns_id, row_id, bkey, xmin::text FROM datastore_business_keys "
+            "ORDER BY 1, 2")
+
+
+def _don(c) -> bool:
+    return c.execute("SELECT 1 FROM pg_attribute WHERE attrelid = 'runner_triggers'::regclass "
+                     "AND attname = 'don_a_allumer_at' AND NOT attisdropped").fetchone() is not None
+
+
+def test_une_base_estampillee_au_dela_recoit_la_table_pleine(colonne):
+    """`20261230_0900` jouée avant la table : Alembic tient `20261229_1500` pour jouée."""
+    from alembic import command
+    c, t = colonne
+    command.stamp(_alembic(), _DON)
+    assert not _table(c)
+    command.upgrade(_alembic(), _RELUE)
+    assert _estampille(c) == _RELUE and _justes(c)
+    assert _cles(c, t["siren"]) == {f"r{g}": str(g) for g in range(1, 31)}
+    posees = c.execute(_ENTREES).fetchall()
+    command.stamp(_alembic(), _DON)
+    command.upgrade(_alembic(), _RELUE)
+    assert c.execute(_ENTREES).fetchall() == posees, "rejouée, elle n'écrit rien"
+
+
+def test_une_base_qui_a_deja_la_table_recoit_l_agent_donne(avant):
+    """`20261229_1500` jouée seule : la file lui joue `20261230_0900`, sans toucher à la table."""
+    from alembic import command
+    c, _ = avant
+    command.upgrade(_alembic(), _TABLE)
+    c.execute("ALTER TABLE runner_triggers DROP COLUMN don_a_allumer_at")
+    posees = c.execute(_ENTREES).fetchall()
+    command.upgrade(_alembic(), _RELUE)
+    assert _don(c) and _estampille(c) == _RELUE
+    assert c.execute(_ENTREES).fetchall() == posees != []
+
+
+@pytest.mark.parametrize("reste", [0, 7])
+def test_une_table_vide_ou_incomplete_se_remplit(avant, reste):
+    from alembic import command
+    c, t = avant
+    command.upgrade(_alembic(), _DON)
+    c.execute("DELETE FROM datastore_business_keys WHERE row_id NOT IN "
+              "(SELECT row_id FROM datastore_business_keys ORDER BY row_id LIMIT %s)", (reste,))
+    command.upgrade(_alembic(), _RELUE)
+    assert _justes(c) and len(_cles(c, t["siren"])) == 30
+
+
+def test_une_entree_fausse_arrete_la_montee(avant):
+    from alembic import command
+
+    from oto_mcp.db import cle_metier
+    c, t = avant
+    command.upgrade(_alembic(), _DON)
+    c.execute("UPDATE datastore_business_keys SET bkey = 'faux' WHERE ns_id = %s "
+              "AND row_id = 'r3'", (t["siren"],))
+    with pytest.raises(cle_metier.TableIncomplete, match=f"tableau {t['siren']} : 1"):
+        command.upgrade(_alembic(), _RELUE)
+    assert _estampille(c) == _DON
+
+
+def test_les_deux_commandes_disent_le_refus(colonne, monkeypatch, capsys):
+    """Le journal retient le texte d'une exception non rattrapée : l'opérateur doit lire
+    le geste à faire."""
+    from alembic import command
+
+    from oto_mcp import migrer, preparer_base
+    c, t = colonne
+    monkeypatch.delenv("OTO_MCP_APP_ROLE", raising=False)
+    assert preparer_base.main(["preparer"]) == 1
+    assert "oto-mcp migrer upgrade head" in capsys.readouterr().err and not _table(c)
+    command.upgrade(_alembic(), _DON)
+    c.execute("UPDATE datastore_business_keys SET bkey = 'faux' WHERE ns_id = %s "
+              "AND row_id = 'r3'", (t["siren"],))
+    with pytest.raises(SystemExit, match=f"tableau {t['siren']} : 1"):
+        migrer.main(["upgrade", "head"])
+
+
+def test_le_schema_du_demarrage_refuse_une_table_nee_vide(colonne, pg_module_dsn):
+    from oto_mcp.db import cle_metier
+    c, t = colonne
+    with psycopg.connect(pg_module_dsn, row_factory=dict_row) as d:
+        with pytest.raises(cle_metier.TableIncomplete, match="oto-mcp migrer upgrade head"):
+            with d.transaction():
+                cle_metier.poser(d)
+    assert not _table(c), "rien ne reste d'un schéma refusé"
+    cle_metier.installer(c)
+    with psycopg.connect(pg_module_dsn, row_factory=dict_row) as d:
+        cle_metier.poser(d)
+    assert _justes(c)

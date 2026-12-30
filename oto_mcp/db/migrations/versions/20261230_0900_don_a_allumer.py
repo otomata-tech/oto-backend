@@ -21,7 +21,7 @@ Retour arrière : retire la colonne. Les agents donnés et pas encore allumés s
 nouveau les droits ordinaires.
 
 Révision : 20261230_0900_don_a_allumer
-Précédente : 20261225_1300_app_row_files
+Précédente : 20261229_1500_cles_metier_table
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from alembic import op
 from oto_mcp.db.runner_triggers import COLONNE_DON_A_ALLUMER, DDL_COLONNE_DON_A_ALLUMER
 
 revision = "20261230_0900_don_a_allumer"
-down_revision = "20261225_1300_app_row_files"
+down_revision = "20261229_1500_cles_metier_table"
 branch_labels = None
 depends_on = None
 

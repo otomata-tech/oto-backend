@@ -66,6 +66,9 @@ REVISION = "20261219_0125_cle_metier_colonne"
 REVISION_RETRAIT = "20261219_0130_retrait_ds_bkey"
 #: La même pose, pour une base passée par la forme d'origine de `REVISION`.
 REVISION_TABLE = "20261229_1500_cles_metier_table"
+#: La relecture, et le rattrapage d'une base estampillée au-delà de `REVISION_TABLE` sans
+#: l'avoir jouée.
+REVISION_RELUE = "20261230_1930_cles_metier_relues"
 
 #: La forme d'origine de `REVISION` : la colonne `datastore_rows.bkey` et son index. Les
 #: bases passées par elle les gardent, avec leurs déclencheurs, tant que la version d'avant
@@ -193,11 +196,16 @@ def declencheurs_a_poser(scalaire: Callable[[str], Optional[Any]]) -> list[tuple
 
 def poser(conn) -> list[str]:
     """Table, fonctions, déclencheurs, sur la connexion DDL du démarrage. Une base servie
-    est REMPLIE par sa révision (`installer`), pas ici. Rend les ordres joués."""
+    est REMPLIE par sa révision (`installer`), pas ici : la table vide devant des lignes à
+    clé lève `TableIncomplete`, et la transaction de l'appelant n'écrit rien. Rend les
+    ordres joués."""
     scalaire = scalaire_de(conn)
     ordres = ordres_de_la_table(scalaire) + [o for _, o in declencheurs_a_poser(scalaire)]
     for ordre in ordres:
         conn.execute(ordre)
+    # APRÈS les déclencheurs : leur verrou a attendu les écritures en vol, donc on les voit.
+    if scalaire(SQL_VIDE_A_TORT):
+        raise TableIncomplete("elle est vide alors que des lignes portent une clé")
     return ordres
 
 
@@ -220,6 +228,9 @@ SQL_LOT = (f"INSERT INTO {TABLE} (ns_id, row_id, bkey) "
 #: Toutes les lignes — l'import d'un périmètre, versé déclencheurs suspendus.
 SQL_RECALCUL = (f"INSERT INTO {TABLE} (ns_id, row_id, bkey) " + _ENTREES.format(filtre="")
                 + " ON CONFLICT (ns_id, row_id) DO NOTHING")
+#: Aucune entrée, alors qu'une ligne au moins en demande une. S'arrête à la première.
+SQL_VIDE_A_TORT = (f"SELECT NOT EXISTS (SELECT 1 FROM {TABLE}) "
+                   f"AND EXISTS ({_ENTREES.format(filtre='')})")
 TAILLE_DU_LOT = 500
 #: Un `CREATE TRIGGER` en attente fait attendre les écritures arrivées après lui : son
 #: attente est courte, et il se retente.
@@ -240,6 +251,17 @@ class DoublonsDeCle(RuntimeError):
             f"{len(doublons)} clé(s) métier en doublon ({exemples}) : {TABLE} ne peut pas "
             "se remplir. Fusionner d'abord, à blanc puis `--apply` : oto-mcp maintenance "
             "cles-en-doublon, puis rejouer oto-mcp migrer upgrade head.")
+
+
+class TableIncomplete(RuntimeError):
+    """La table ne dit pas ce que disent les lignes : servie telle quelle, un upsert ne
+    retrouverait pas ses lignes et l'unicité ne tiendrait plus."""
+
+    def __init__(self, constat: str) -> None:
+        super().__init__(
+            f"{TABLE} : {constat}. Ne pas servir cette base : jouer d'abord, depuis l'arbre "
+            "de cette version, oto-mcp migrer upgrade head. Si c'est ce geste qui refuse, "
+            "lire oto-mcp maintenance key-indexes.")
 
 
 def refuser_les_doublons(conn: psycopg.Connection) -> None:
@@ -271,7 +293,8 @@ def installer(conn: psycopg.Connection, *, lot: int = TAILLE_DU_LOT) -> dict:
     entrée posée entre deux a pu manquer un changement de clé ou une suppression, donc la
     table se vide avant d'être remplie dès qu'un déclencheur vient d'être posé.
 
-    Interrompue, elle se rejoue : une entrée présente n'est pas réécrite."""
+    Interrompue, elle se rejoue : une entrée présente n'est pas réécrite. Finie, elle se
+    relit : un écart lève `TableIncomplete`, et la révision n'est pas estampillée."""
     def scalaire(sql: str) -> Any:
         ligne = conn.cursor(row_factory=tuple_row).execute(sql).fetchone()
         return ligne and ligne[0]
@@ -291,7 +314,20 @@ def installer(conn: psycopg.Connection, *, lot: int = TAILLE_DU_LOT) -> dict:
         refuser_les_doublons(conn)
         raise
     conn.execute(f"ANALYZE {TABLE}")
+    refuser_les_ecarts(conn)
     return fait
+
+
+def completer(conn: psycopg.Connection) -> Optional[dict]:
+    """La table relue, et posée ou remplie si elle ne l'est pas. `None` : rien à faire."""
+    def scalaire(sql: str) -> Any:
+        ligne = conn.cursor(row_factory=tuple_row).execute(sql).fetchone()
+        return ligne and ligne[0]
+
+    if (scalaire(SQL_TABLE_PRESENTE) is not None and not declencheurs_a_poser(scalaire)
+            and not _ecarts(conn)):
+        return None
+    return installer(conn)
 
 
 def remplir(conn: psycopg.Connection, *, lot: int = TAILLE_DU_LOT) -> dict:
@@ -340,6 +376,18 @@ SQL_ANCIENS_INDEX = (
 SQL_ECARTS = ("SELECT ns_id, count(*) AS n FROM (" + _ENTREES.format(filtre="")
               + f") e FULL JOIN {TABLE} c USING (ns_id, row_id) "
               "WHERE e.v IS DISTINCT FROM c.bkey GROUP BY 1 ORDER BY 2 DESC LIMIT 20")
+
+
+def _ecarts(conn: psycopg.Connection) -> list:
+    """Une seule requête, donc un seul instant : juste même sous écritures."""
+    return conn.cursor(row_factory=tuple_row).execute(SQL_ECARTS).fetchall()
+
+
+def refuser_les_ecarts(conn: psycopg.Connection) -> None:
+    ecarts = _ecarts(conn)
+    if ecarts:
+        exemples = ", ".join(f"tableau {ns} : {n}" for ns, n in ecarts[:5])
+        raise TableIncomplete(f"entrées fausses ou manquantes après remplissage ({exemples})")
 
 
 def verifier(conn) -> dict:

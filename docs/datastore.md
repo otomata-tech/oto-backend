@@ -2283,7 +2283,10 @@ la clé est posée, ou le schéma ne l'est pas. Les révisions `20261219_0125_cl
 anciens index) font la bascule. Une base passée par la première forme de `20261219_0125`, qui
 posait la clé dans une colonne indexée de `datastore_rows` (changer la clé de 1 500 lignes
 prenait 30 s), reçoit la table par `20261229_1500_cles_metier_table` et garde la colonne
-jusqu'au tag suivant, pour le retour arrière ; `oto-mcp maintenance key-indexes` VÉRIFIE chaque jour, en
+jusqu'au tag suivant, pour le retour arrière. `20261230_1930_cles_metier_relues` relit la table et
+la remplit sur une base estampillée au-delà sans l'avoir jouée ; un écart qui reste refuse la
+montée, et le schéma du démarrage refuse une table vide devant des lignes à clé
+(`TableIncomplete`) ; `oto-mcp maintenance key-indexes` VÉRIFIE chaque jour, en
 lecture seule (index valide, aucun `ds_bkey_*` survivant, aucune entrée fausse), et
 `oto-mcp maintenance cles-en-doublon` (à blanc, puis `--apply`) fusionne les doublons
 qu'un tableau sans index aurait reçus. ⚠️ Changer la règle ou `LAYER_KEYS` impose une

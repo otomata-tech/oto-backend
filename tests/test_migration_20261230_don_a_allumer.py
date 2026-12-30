@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 RACINE = Path(__file__).resolve().parent.parent
-_PRECEDENTE = "20261225_1300_app_row_files"
+_PRECEDENTE = "20261229_1500_cles_metier_table"
 _REVISION = "20261230_0900_don_a_allumer"
 _POSEE = [("timestamp with time zone", "YES", None)]
 

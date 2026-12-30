@@ -170,6 +170,10 @@ GET,HEAD /api/orgs/{id}/model-regions -> _handler
 OPTIONS /api/orgs/{id}/model-regions -> options_handler
 PUT /api/orgs/{id}/model-regions -> _handler
 OPTIONS /api/orgs/{id}/model-regions -> options_handler
+GET,HEAD /api/orgs/{id}/slack-settings -> _handler
+OPTIONS /api/orgs/{id}/slack-settings -> options_handler
+PUT /api/orgs/{id}/slack-settings -> _handler
+OPTIONS /api/orgs/{id}/slack-settings -> options_handler
 GET,HEAD /api/orgs/{id}/apps-act-as -> _handler
 OPTIONS /api/orgs/{id}/apps-act-as -> options_handler
 PUT /api/orgs/{id}/apps-act-as -> _handler

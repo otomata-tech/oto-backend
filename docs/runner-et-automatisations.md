@@ -2396,6 +2396,9 @@ Un agent hébergé qui poste **en tant que l'app** (`slack_post_message(author="
   l'adresse `<@app>` ôtée du texte que le run lit (`slack_events.sans_la_mention`) — et
   l'événement `message` est jeté (`ignored: mention_only`). Les deux décisions se
   prennent avant tout credential.
+- **Le même réglage en REST**, pour un écran : `GET|PUT /api/orgs/{id}/slack-settings`
+  → `{org_id, mention_only}` (`capabilities/orgs/slack.py`), lire = membre, régler = admin
+  de l'org.
 
 - **Noter** : `slack_post_message` (`tools/slack.py`), juste après l'envoi, note **tout**
   message d'un run hébergé — son auteur (`app`/`me`), son fil, chaque partie d'un texte

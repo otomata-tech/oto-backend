@@ -9,7 +9,9 @@ déclarée (`write_cell`), plusieurs valeurs typées d'une ligne montrée (`upda
 ajouter une ligne (`add_row`), ajouter ou modifier la ligne d'une clé métier
 (`upsert_row`, tableau à clé, champs dans `add` ET `set`), supprimer une ligne montrée
 (`remove_row`, tableau déclaré `remove: true`), lancer un agent
-(`start_agent`), suivre ses runs (`agent_runs`, `run_result`), dire qui l'ouvre (`me`,
+(`start_agent`), lancer une recette publiée qu'elle déclare (`start_recipe`, sans
+modèle, au nom du lecteur), suivre ses runs (`agent_runs`, `run_result` — le reçu de la
+recette pour un run de recette), dire qui l'ouvre (`me`,
 manifeste `me: true` : le lecteur lui-même). Et un LOT de lectures
 (`batch`, au plus `MAX_LECTURES_PAR_LOT`) : l'écran d'une app s'ouvre sur huit à quinze
 lectures, qui prenaient chacune une place des routes lourdes (8 en cours pour tout le
@@ -39,8 +41,9 @@ travail lancé).
 **Ce que le serveur ne peut pas garantir** : que le lecteur a voulu ce geste. Le clic est
 jugé par l'hôte (`docs/apps.md`, « Contrat de l'écran hôte ») ; le serveur garantit
 seulement que l'app seule n'obtient pas de jeton, et qu'un jeton ne sert qu'au geste résumé.
-Quand la version servie a été écrite par un autre que son auteur (`accord_exige`), il
-EXIGE en plus `confirmed: true`, que seul l'hôte pose après sa propre confirmation
+Quand la version servie a été écrite par un autre que son auteur (`accord_exige`), ou
+quand une recette touche autre chose que le tableau de l'app (`recette_hors_de_l_app`),
+il EXIGE en plus `confirmed: true`, que seul l'hôte pose après sa propre confirmation
 (`exiger_confirmation`, 403 `confirmation_required`, avant de brûler le jeton).
 
 **Les runs** : le statut et les dates des runs d'un agent DÉCLARÉ, que l'auteur et le
@@ -103,8 +106,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import logging
+import math
 import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -114,7 +119,7 @@ import psycopg
 from pydantic import BaseModel, Field
 
 from .. import client_trace, config, db, geste, images_connues, ownership, roles, session_org
-from . import _acces_agent
+from . import _acces_agent, apps_recettes_ouvertes
 from ._authz import ORG_MEMBER
 from ._types import AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding
 from .apps_manifeste import (DATES, MAX_TEXTE_LIBRE, TEXTE_LIBRE, TYPES_LIBRES, lisible,
@@ -141,10 +146,17 @@ _AGG_OPS = frozenset({"count_rows", "count", "sum", "avg", "min", "max"})
 MAX_INPUT = 300
 MAX_NOTE = 4000
 MAX_RUNS = 50
+# Une valeur texte passée à une recette par une app (le résumé la montre entière).
+MAX_PARAM_TEXT = 2000
+MAX_RECIPE_ERROR = 1000
+# Ce qu'une app lit du reçu d'une recette : comptes et rendu, jamais le journal.
+_CLES_DU_RECU = ("ok", "done", "stopped", "error", "result", "calls", "units", "pages",
+                 "items_seen", "rows_built", "rows_written", "written", "created",
+                 "updated", "writes", "refused")
 _JOB_DONE = frozenset({"done", "failed", "expired"})
 # Ce qui écrit, lance ou dépose : servi seulement avec un consentement du lecteur.
 GESTES = frozenset({"write_cell", "update_row", "add_row", "upsert_row", "remove_row",
-                    "start_agent", "upload_file"})
+                    "start_agent", "start_recipe", "upload_file", "delete_file"})
 # Le rôle de partage qui CLIQUE sans modifier l'app (« Use ») ; Edit et Manage aussi.
 ROLE_USE = frozenset({"contributor"})
 # Un accord = un jeton = UN geste, celui que le résumé décrit : jamais un lot sur un clic.
@@ -175,6 +187,11 @@ MAX_FILES_BYTES_PER_VIEWER = 1024 * 1024 * 1024
 # Et toutes apps confondues : sans lui, un lecteur de N apps garderait N Go.
 MAX_FILES_BYTES_PER_VIEWER_TOTAL = 5 * 1024 * 1024 * 1024
 MAX_FILES_PER_RUN = 5
+# Les fichiers JOINTS à une ligne (`files: true` sur un tableau, « Des fichiers sur une
+# ligne ») : à l'org, sans rétention — bornés par ligne (en nombre) et par tableau (en
+# octets), jamais par lecteur.
+MAX_ROW_FILES = 200
+MAX_ROW_FILES_BYTES_PER_TABLE = 10 * 1024 * 1024 * 1024
 # Le texte gardé en base pour l'extrait d'un run — pas le document entier (jusqu'à
 # 2 Mo de texte par fichier), que `read_file` relit sur l'objet.
 STORED_TEXT_CHARS = 64 * 1024
@@ -192,8 +209,9 @@ MAX_ID_DE_LECTURE = 64
 READ_TIMEOUT = "read_timeout"
 
 Action = Literal["read_rows", "read_aggregate", "write_cell", "update_row", "add_row",
-                 "upsert_row", "remove_row", "start_agent", "agent_runs", "run_result", "upload_file", "list_files",
-                 "file_url", "batch", "me"]
+                 "upsert_row", "remove_row", "start_agent", "start_recipe", "agent_runs",
+                 "run_result", "upload_file", "list_files",
+                 "file_url", "delete_file", "batch", "me"]
 
 
 class AppCallInput(BaseModel):
@@ -205,6 +223,11 @@ class AppCallInput(BaseModel):
     # read_aggregate : group_by, metrics, filter — agent_runs : limit.
     options: dict = Field(default_factory=dict)
     agent: Optional[str] = Field(default=None, description="The agent's name in the manifest.")
+    # start_recipe : la recette par son nom dans le manifeste, et les paramètres que
+    # l'app passe (ceux que le manifeste liste seulement).
+    recipe: Optional[str] = Field(default=None, description="The recipe's name in the manifest.")
+    params: Optional[dict] = Field(default=None, description=(
+        "start_recipe: the recipe's params, only those the manifest lists for it."))
     row_id: Optional[str] = None
     field: Optional[str] = None
     value: Optional[str] = None
@@ -214,7 +237,8 @@ class AppCallInput(BaseModel):
     job_id: Optional[int] = None
     # start_agent : les fichiers de l'app à remettre au run (déposés par le lecteur).
     files: Optional[list[int]] = None
-    # file_url : un fichier du lecteur dans cette app.
+    # file_url : un fichier du lecteur dans cette app — ou, avec `table` et `row_id`, un
+    # fichier joint à cette ligne (`delete_file` aussi).
     file_id: Optional[int] = None
     # upload_file : ce que le cadre parent annonce AVANT d'envoyer les octets ; la
     # route de dépôt vérifie que ce qui arrive y correspond.
@@ -270,6 +294,10 @@ class AppRun(BaseModel):
     mine: bool = False
     outcome: Optional[str] = None
     note: Optional[str] = None
+    # Un run de RECETTE que le lecteur a lancé (`start_recipe`), terminé : son reçu, borné
+    # (`_recu_servi`) — ce que la recette a rendu (`result`, ≤ 4 000 caractères), son
+    # erreur, ses comptes.
+    result: Optional[dict] = None
 
 
 class AppFile(BaseModel):
@@ -283,6 +311,11 @@ class AppFile(BaseModel):
     # (un format sans extracteur), `encrypted`, `failed`.
     text_status: Optional[str] = None
     created_at: Optional[Any] = None
+    # Un fichier JOINT à une ligne : son tableau (le nom dans le manifeste) et sa ligne,
+    # et s'il a été déposé par ce lecteur — jamais l'identité de qui l'a déposé.
+    table: Optional[str] = None
+    row_id: Optional[str] = None
+    mine: Optional[bool] = None
 
 
 class AppViewer(BaseModel):
@@ -317,6 +350,9 @@ class AppCallOut(BaseModel):
     runs: Optional[list[AppRun]] = None
     run: Optional[AppRun] = None
     files: Optional[list[AppFile]] = None
+    # list_files d'une ligne : ce lecteur peut-il y joindre un fichier, en retirer un.
+    can_attach: Optional[bool] = None
+    can_delete: Optional[bool] = None
     # file_url : un lien signé, court, qui télécharge le fichier.
     url: Optional[str] = None
     name: Optional[str] = None
@@ -349,9 +385,9 @@ class AppConsentOut(BaseModel):
     # Le nombre de gestes que ce jeton couvre : toujours `GESTES_PAR_ACCORD` (1).
     gestures: int = GESTES_PAR_ACCORD
     summary: AppGestureSummary
-    # La version servie a été écrite par une autre personne que son auteur
-    # (`accord_exige`) : le clic dans l'app ne vaut PAS accord, l'hôte affiche
-    # `summary` dans son chrome et attend la confirmation du lecteur, puis appelle avec
+    # La version servie a été écrite par une autre personne que son auteur, ou la recette
+    # lancée sort de l'app (`recette_hors_de_l_app`) : le clic dans l'app ne vaut PAS
+    # accord, l'hôte affiche `summary` dans son chrome et attend la confirmation du lecteur, puis appelle avec
     # `confirmed: true` — sans lui, le serveur refuse le geste (`exiger_confirmation`).
     confirm: bool = False
 
@@ -366,17 +402,37 @@ def accord_exige(app: dict) -> bool:
     return bool(app.get("edited_by")) and app["edited_by"] != app["updated_by"]
 
 
-def exiger_confirmation(app: dict, confirmed: bool) -> None:
-    """Le serveur EXIGE l'accord explicite quand `accord_exige` : sans `confirmed`, le
-    geste est refusé AVANT de brûler le jeton (refus par défaut). Jugé sur l'app telle
-    qu'elle est au moment de l'appel : une app réécrite par un autre entre l'émission du
+#: Ce que cite une recette sans sortir de l'app : elle-même, et l'écriture dans le seul
+#: tableau que l'accord nomme. `data_rows` n'en est pas : le numéro du tableau lu ne se
+#: connaît qu'à l'exécution.
+_OUTILS_DANS_L_APP = frozenset({"oto_recipe", "data_write"})
+
+
+def recette_hors_de_l_app(resume: dict) -> bool:
+    """Le geste lance-t-il une recette qui touche autre chose que le tableau de l'app ? Même
+    accord qu'`accord_exige`, qui que soit le publieur de la version : l'app choisit les
+    paramètres."""
+    return resume["action"] == "start_recipe" and resume["content"]["reaches_beyond_app"]
+
+
+def exiger_confirmation(app: dict, resume: dict, confirmed: bool) -> None:
+    """Le serveur EXIGE l'accord explicite quand `accord_exige` ou
+    `recette_hors_de_l_app` : sans `confirmed`, le geste est refusé AVANT de brûler le
+    jeton (refus par défaut). Jugé sur l'app telle qu'elle est au moment de l'appel : une app réécrite par un autre entre l'émission du
     jeton et son usage l'exige aussi, même si le consentement disait `confirm: false`."""
-    if accord_exige(app) and not confirmed:
-        raise AuthzDenied(
-            403, "confirmation_required",
-            "This app's live version was written by someone other than its author: "
-            "the host must show the consent's `summary` in its own chrome and, once the "
-            "viewer confirms there, send the gesture again with `confirmed: true`.")
+    if confirmed:
+        return
+    if accord_exige(app):
+        pourquoi = "This app's live version was written by someone other than its author"
+    elif recette_hors_de_l_app(resume):
+        pourquoi = ("This recipe uses more than the app's table, with the viewer's own "
+                    "accounts and access")
+    else:
+        return
+    raise AuthzDenied(
+        403, "confirmation_required",
+        f"{pourquoi}: the host must show the consent's `summary` in its own chrome and, "
+        "once the viewer confirms there, send the gesture again with `confirmed: true`.")
 
 
 def _refus(status: int, code: str, msg: str) -> AuthzDenied:
@@ -453,7 +509,8 @@ def _au_role(sub: str, app: dict, as_role: Optional[str]) -> dict:
     lignes = ({} if choix["editeur"] else apps_roles.lignes_du_lecteur(
         manifest, role, choix["portees"], lambda: _email_verifie(sub)))
     return {**app, "manifest": apps_roles.resserrer(manifest, role), "app_role": role,
-            "row_scope": lignes, "partages_retenus": choix["partages"]}
+            "row_scope": lignes, "partages_retenus": choix["partages"],
+            "recettes_nommees": apps_roles.recettes_nommees(manifest, role)}
 
 
 def _email_verifie(sub: str) -> Optional[str]:
@@ -797,6 +854,259 @@ def _agent(app: dict, alias: Optional[str], org: Optional[int], viewer: str, *,
     return {**a, "trigger": trig}
 
 
+def _recette(app: dict, alias: Optional[str]) -> dict:
+    """La recette DÉCLARÉE sous `alias` dans le manifeste servi (resserré au rôle)."""
+    r = (app["manifest"].get("recipes") or {}).get(alias or "")
+    if not isinstance(r, dict) or not r.get("slug"):
+        raise _refus(400, "undeclared_recipe", f"This app doesn't declare a recipe named “{alias}”.")
+    return r
+
+
+def _params_de_l_app(r: dict, params: Optional[dict]) -> dict:
+    """Les paramètres que l'app passe : ceux que le manifeste liste pour CETTE recette,
+    des valeurs simples bornées (le résumé les montre entières)."""
+    params = dict(params or {})
+    hors = sorted(k for k in params if k not in (r.get("params") or []))
+    if hors:
+        raise _refus(403, "undeclared_param",
+                     f"This app may not pass {', '.join(f'“{k}”' for k in hors)} to this recipe.")
+    for k, v in params.items():
+        if v is not None and not isinstance(v, (str, int, float, bool)):
+            raise _refus(400, "invalid_params",
+                         f"“{k}”: a param from an app is a text, a number, true/false or null.")
+        if isinstance(v, str) and len(v) > MAX_PARAM_TEXT:
+            raise _refus(400, "invalid_params", f"“{k}” is at most {MAX_PARAM_TEXT} characters.")
+        # Ce que JSONB ne range pas : refusé ici, avant de brûler l'accord.
+        if (isinstance(v, str) and "\x00" in v) or (isinstance(v, float) and not math.isfinite(v)):
+            raise _refus(400, "invalid_params", f"“{k}” isn't a value that can be stored.")
+    return params
+
+
+def _recette_ecrit(app: dict, viewer: str, org: int, ns: str, nom: str) -> None:
+    """Un tableau que le run d'une recette ÉCRIT : dans l'org de l'app, écrivable par
+    l'auteur ET par le lecteur. Le run écrit au nom du lecteur, par les outils de tableau,
+    HORS de cet appel : l'accès que l'app ouvre (`_par_l_app`, la portée en cours) ne le
+    suit pas. Jugé dans une portée VIDE, sinon un lecteur qui tient le tableau par l'app
+    seule passerait ici, brûlerait son jeton, et son run échouerait."""
+    from ..datastore import par_l_app
+    from . import _declencheur_recette as DR
+
+    if not ns.isdigit() or not tableau_de_l_org(ns, org):
+        raise _refus(404, "unknown_table", f"Table “{nom}” isn't in this app's organization.")
+    with par_l_app.portee(par_l_app.Portee(viewer, lambda _ns: None)):
+        try:
+            DR._tableau_ecrivable(ns, app["updated_by"], org)
+        except AuthzDenied:
+            raise _refus(403, "app_author_lost_access",
+                         f"This app's author can no longer write table “{nom}”: the "
+                         "app can't run this recipe.") from None
+        DR._tableau_ecrivable(ns, viewer, org)
+
+
+def _role_ouvre_l_ecriture(app: dict, alias: str, ns: str, nom: str) -> None:
+    """Une recette écrit un tableau entier, hors de `set` et d'un périmètre de lignes : le
+    rôle qui la nomme (`roles.<r>.recipes`) l'ouvre, sinon ce lecteur doit écrire ce
+    tableau par l'app, sans borne de lignes. Le manifeste resserré en retire déjà une
+    recette dont le `table` n'est pas écrit par le rôle ; reste ce qu'il ne sait pas : le
+    tableau parent (dans le corps de la recette) et le périmètre posé sur un partage. Qui
+    modifie l'app n'a ni rôle ni périmètre."""
+    from . import apps_roles
+
+    if alias in app["recettes_nommees"]:
+        return
+    bornes = app["row_scope"]
+    if ns in bornes or (app["app_role"] is not None
+                        and not apps_roles.ecrit_librement(app["manifest"], bornes, ns)):
+        raise _refus(403, "recipe_not_open_to_role",
+                     f"This recipe writes table “{nom}”, which you don't write freely in "
+                     "this app: its owner opens the recipe to your role by naming it in "
+                     "the role's `recipes`.")
+
+
+def _geste_recette(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
+    """`start_recipe` : lancer une recette PUBLIÉE que l'app déclare, à la version que le
+    manifeste ÉPINGLE, avec les seuls paramètres qu'il liste — publiée par un
+    administrateur de l'org ou par le lecteur (`DR.tourne_pour`). Le run est un travail
+    hébergé de la famille `recette` (`_declencheur_recette`), sans modèle, AU NOM DU
+    LECTEUR — comme `start_agent` : ses droits sur le tableau, ses connexions, rien de
+    prêté par l'app. D'où : le lecteur et l'auteur membres de l'org de l'app (un travail
+    n'existe qu'au nom d'un membre, `runner_jobs._identite_invalide`), le tableau
+    d'écriture écrivable par l'un ET l'autre, un worker `recette` vivant, et un seul
+    lancement de cette recette en vol par lecteur dans cette app."""
+    from .. import org_store
+    from ..recipes import code as code_recette
+    from ..recipes import ecritures as ec
+    from . import _declencheur_recette as DR
+
+    r = _recette(app, inp.recipe)
+    org = org_de_l_app(app)
+    if org is None:
+        raise _refus(404, "unknown_recipe", "This app has no organization to run a recipe in.")
+    org = int(org)
+    if org_store.get_org_role(org, ctx.sub) is None:
+        raise _refus(403, "recipe_members_only",
+                     "Only a member of this app's organization runs its recipes: the run "
+                     "is a hosted job in your name.")
+    if org_store.get_org_role(org, app["updated_by"]) is None:
+        raise _refus(403, "app_author_lost_access",
+                     "This app's author is no longer a member of its organization: the app "
+                     "can't run its recipes.")
+    params = _params_de_l_app(r, inp.params)
+    try:
+        fiche, v = DR._fiche_et_version(org, r["slug"], r.get("version"))
+    except AuthzDenied as e:
+        raise _refus(409, "recipe_unavailable",
+                     f"The recipe “{inp.recipe}” can't run as this app pins it: {e.message}") from None
+    if not DR.tourne_pour(org, v, ctx.sub):
+        raise _refus(403, "recipe_version_not_approved",
+                     f"Version {v['version']} of the recipe “{r['slug']}” was published by "
+                     f"{DR.nom_du_compte(v.get('decided_by')) or 'an unknown account'}, who "
+                     "isn't an admin of this organization: from an app, it runs for them "
+                     "only, and no other version runs instead. An org admin opens it to "
+                     f"everyone by publishing it: `oto_recipe op=publish slug={r['slug']} "
+                     f"version={v['version']}`.")
+    corps = v.get("body") or {}
+    ecrit = DR.ecritures_dehors(corps)
+    if ecrit and app["app_role"] is not None and inp.recipe not in app["recettes_nommees"]:
+        # Le manifeste ne porte pas les `writes` : jugé ici, sur la version épinglée.
+        raise _refus(403, "recipe_not_open_to_role",
+                     f"This recipe writes outside the app ({', '.join(ecrit)}): the app's "
+                     "owner opens it to your role by naming it in the role's `recipes`.")
+    DR._params_valides(corps, params)
+    datastore = None
+    if r.get("table"):
+        t = (app["manifest"].get("tables") or {}).get(r["table"]) or {}
+        ns = str(t.get("table") or "")
+        _role_ouvre_l_ecriture(app, inp.recipe, ns, r["table"])
+        _recette_ecrit(app, ctx.sub, org, ns, r["table"])
+        datastore = int(ns)
+    elif not code_recette.est_code(corps):
+        raise _refus(409, "recipe_unavailable",
+                     f"The recipe “{inp.recipe}” writes into a table the app doesn't name.")
+    parent = DR.tableau_parent(corps)
+    if parent is not None:
+        # Il ne vient pas du manifeste mais de la version épinglée : même jugement.
+        _role_ouvre_l_ecriture(app, inp.recipe, parent, parent)
+        _recette_ecrit(app, ctx.sub, org, parent, parent)
+    DR.exiger_un_worker(org)
+    deja_en_vol = _refus(409, "run_already_queued",
+                         "A run of this recipe you started is still waiting or running: "
+                         "follow it, then start another.")
+    if db.apps.recipe_jobs_in_flight(org, int(app["id"]), inp.recipe, ctx.sub):
+        raise deja_en_vol
+    spec = {"slug": r["slug"], "version": int(v["version"])}
+    # Le travail n'appelle rien d'autre (`outils_du_travail`) : ce que l'accord montre.
+    outils = DR.outils(org, spec)
+
+    def faire(consent_id: int) -> dict:
+        charge = {
+            # La forme exacte de `_declencheur_recette.charge` : le worker rejoue CE corps
+            # sur la face REST, que `recipes._exiger_la_recette_du_travail` compare.
+            "recipe": {**spec, "scope": "org", "params": params,
+                       **({"datastore": datastore} if datastore else {})},
+            "model_family": DR.FAMILLE,
+            "tools": outils,
+            "label": f"App “{app.get('title') or app['id']}” — recette {r['slug']}",
+            # Posés par le serveur seul : de quelle app, sous quel nom (`run_result`).
+            "app_id": int(app["id"]),
+            "app_recipe": inp.recipe,
+        }
+        # Rejugé à l'enfilage, sous verrou : deux accords peuvent avoir été donnés avant
+        # le premier lancement.
+        job_id = db.apps.enqueue_recipe_job(org, int(app["id"]), inp.recipe, ctx.sub,
+                                            charge, consent_id)
+        if job_id is None:
+            raise deja_en_vol
+        return {"job_id": job_id}
+
+    titre = fiche.get("title") or r["slug"]
+    publieur = DR.nom_du_compte(v.get("decided_by"))
+    texte = (f"Run the recipe “{titre}” ({r['slug']} v{spec['version']}, published by "
+             f"{publieur or 'an unknown account'}), as you")
+    if params:
+        texte += ", with " + ", ".join(f"{k} = {_valeur(x)}" for k, x in params.items())
+    if r.get("table"):
+        texte += f", writing into table “{r['table']}”"
+    if parent is not None:
+        texte += f" and marking the rows it goes through in table {parent}"
+    appelle = [o for o in outils if o != "oto_recipe"]
+    if appelle:
+        texte += f"; with your own accounts and access, it may call {', '.join(appelle)}"
+    if "data_rows" in appelle:
+        texte += " (data_rows: any table you can read)"
+    if ecrit:
+        texte += f"; outside the app, it may write with {', '.join(ecrit)}"
+    envois = ec.envoient(ecrit) if corps.get("allow_sending") else []
+    if envois:
+        texte += f"; it may send messages, with {', '.join(envois)}"
+    # Une recette déclarative appelle toujours un connecteur.
+    dehors = (not code_recette.est_code(corps) or bool(ecrit)
+              or not _OUTILS_DANS_L_APP.issuperset(outils))
+    texte += ". It uses your organization's credits for the calls it makes."
+    return faire, _resume(
+        app, inp.action,
+        {"recipe": inp.recipe, "slug": r["slug"], "version": spec["version"],
+         "recipe_title": titre, "published_by": publieur,
+         **({"table": r["table"], "table_id": str(datastore)} if datastore else {}),
+         **({"parent_table_id": parent} if parent is not None else {})},
+        {"params": params, "tools": appelle, "writes": ecrit,
+         "sends": bool(corps.get("allow_sending")), "sending_tools": envois,
+         "reaches_beyond_app": dehors},
+        texte)
+
+
+def _recu_servi(result: Any) -> dict:
+    """Le reçu d'une recette tel qu'une app le lit : ce qu'elle a rendu (`result`, déjà
+    borné à 4 000 caractères par le bac à sable), son erreur, ses comptes — jamais le
+    journal ni le détail de ses écritures (leur NOMBRE seulement). `result_truncated` :
+    il manque une part du rendu, raccourci à l'exécution (`recipes/code.raccourcir`) ou
+    retiré ici."""
+    r = result if isinstance(result, dict) else {}
+    recu = r.get("recipe_receipt") if isinstance(r.get("recipe_receipt"), dict) else {}
+    out: dict = {"outcome": r.get("outcome")}
+    for k in _CLES_DU_RECU:
+        if k not in recu:
+            continue
+        v = recu[k]
+        if k == "error" and v is not None:
+            v = str(v)[:MAX_RECIPE_ERROR]
+        elif k == "writes" and isinstance(v, dict):
+            # Le reçu d'une recette-code : `{écriture déclarée: nombre}`.
+            v = sum(n for n in v.values() if isinstance(n, int))
+        elif k != "result" and not isinstance(v, (int, float, bool, str, type(None))):
+            continue
+        out[k] = v
+    if recu.get("receipt_truncated"):
+        out["result_truncated"] = True
+    # Mesuré comme le bac à sable le borne (`code._taille`) : « é » compte pour un.
+    if len(json.dumps(out.get("result"), default=str, ensure_ascii=False)) > MAX_NOTE:
+        out["result"], out["result_truncated"] = None, True
+    return out
+
+
+def _run_de_recette(ctx: ResolvedCtx, app: dict, org: Optional[int],
+                    job_id: int) -> Optional[dict]:
+    """`run_result` d'un run de RECETTE : lancé depuis CETTE app (`payload.app_id`, posé
+    par le serveur), par CE lecteur, d'une recette que le manifeste servi déclare
+    toujours. None = pas un run de recette de cette app : l'appelant juge en agent (et
+    refuse ce qui n'en est pas un)."""
+    if org is None or not app["manifest"].get("recipes"):
+        return None
+    job = db.apps.app_recipe_job(int(org), job_id)
+    if (job is None or str(job.get("app_id")) != str(app["id"]) or job.get("sub") != ctx.sub
+            or job.get("app_recipe") not in (app["manifest"].get("recipes") or {})):
+        return None
+    fini = job["status"] in _JOB_DONE
+    r = (db.apps.run_results([job.get("run_id")], ctx.sub, int(org))
+         .get(job.get("run_id") or "") or {}) if fini else {}
+    note = r.get("note")
+    return {"job_id": int(job["id"]), "status": job["status"],
+            "started_at": job.get("created_at"), "finished_at": job.get("finished_at"),
+            "error": job.get("last_error"), "mine": True, "outcome": r.get("outcome"),
+            "note": note[:MAX_NOTE] if isinstance(note, str) else None,
+            "result": _recu_servi(job.get("result")) if fini else None}
+
+
 def _run(job: dict, viewer: str, resultats: dict) -> dict:
     mine = job.get("sub") == viewer
     r = (resultats.get(job.get("run_id") or "") or {}) if mine else {}
@@ -809,12 +1119,29 @@ def _run(job: dict, viewer: str, resultats: dict) -> dict:
             "note": note[:MAX_NOTE] if isinstance(note, str) else None}
 
 
-def _empreinte(inp: AppCallInput) -> str:
+#: Ce qu'un lancement de recette vise, lu dans le manifeste SERVI : l'accord porte dessus.
+_CIBLE_DE_RECETTE = ("slug", "version", "table_id")
+
+
+def _empreinte(inp: AppCallInput, resume: Optional[dict] = None) -> str:
     """Les arguments du geste, tels que le serveur les lit — jamais une empreinte
-    envoyée par le client."""
+    envoyée par le client. `resume` : ce que le serveur vient de juger ; pour une recette
+    (il y est exigé), sa cible y entre : une app réécrite entre l'accord et l'appel lance
+    autre chose. Les outils que le travail pourra appeler y entrent aussi."""
     corps = {k: getattr(inp, k) for k in ("action", "table", "agent", "row_id", "field",
                                            "value", "expected_revision", "values", "input",
                                            "files", "file")}
+    if inp.recipe is not None or inp.params is not None:
+        # Un jeton émis pour CES paramètres ne se brûle pas sur d'autres. Absentes hors
+        # d'une recette, l'empreinte des autres gestes ne change pas.
+        corps["recipe"], corps["params"] = inp.recipe, inp.params
+    if inp.action == "start_recipe":
+        corps["cible"] = {k: resume["target"].get(k) for k in _CIBLE_DE_RECETTE}
+        corps["outils"] = resume["content"]["tools"]
+    if inp.file_id is not None:
+        # `delete_file` : le jeton d'UN fichier. Absent quand il n'est pas posé,
+        # l'empreinte des autres gestes ne change pas.
+        corps["file_id"] = inp.file_id
     if inp.as_role is not None:
         # Un jeton émis sous un rôle essayé ne se brûle que sous ce rôle.
         corps["as_role"] = inp.as_role
@@ -948,6 +1275,13 @@ def _ajout_neutre(ctx: ResolvedCtx, app: dict, alias: Optional[str],
         return e
     return AuthzDenied(409, "row_conflict",
                        "This row can't be added: it collides with an existing row.")
+
+
+# Obligatoire avant l'accord d'un retrait : l'écran hôte la montre (`docs/apps.md`, « La
+# trace des retraits »).
+_TRACE_DU_RETRAIT = (f" This deletion is recorded under your name for "
+                     f"{db.apps.SUPPRESSIONS_MOIS} months. The organization's administrators "
+                     "can view it.")
 
 
 def _comme(preteur: Optional[str]) -> str:
@@ -1098,6 +1432,7 @@ def _geste(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
     faire — et rend `(faire, résumé)` : de quoi le faire, et ce que l'écran hôte
     affiche avant d'accepter. Le consentement est émis après ce jugement ; l'appel le
     refait, puis brûle le jeton, puis agit."""
+    from . import apps_roles
     from .datastore import rows as R
 
     if inp.action == "write_cell":
@@ -1234,6 +1569,64 @@ def _geste(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
             f"Remove row {inp.row_id} from table “{inp.table}”, {_comme(preteur)}. "
             "This can't be undone.")
 
+    if inp.action == "upload_file" and (inp.table is not None or inp.row_id is not None):
+        # Un fichier JOINT à une ligne : écrire la ligne, c'est pouvoir y joindre.
+        ns, _t, preteur = _ligne_aux_fichiers(ctx, app, inp.table, inp.row_id, "write")
+        name, size, media_type = _annonce_forme(inp.file)
+        _place_sur_la_ligne(ns, str(inp.row_id), size)
+
+        def faire(_consent_id: int) -> dict:
+            raise _refus(400, "upload_route_required",
+                         "Files are sent to POST /api/me/apps/{app_id}/files, with the consent.")
+        mt = _type_normal(media_type)
+        return faire, _resume(
+            app, inp.action,
+            {"table": inp.table, "table_id": ns, "row_id": inp.row_id},
+            {"file": {"name": name, "size": size, "media_type": mt}},
+            f"Attach the file “{name}” ({mt}, {size} bytes) to row {inp.row_id} of table "
+            f"“{inp.table}”, {_comme(preteur)}.")
+
+    if inp.action == "delete_file":
+        if inp.table is None or inp.row_id is None:
+            raise _refus(400, "missing_row_id",
+                         "delete_file names the file's `table`, `row_id` and `file_id`.")
+        if inp.file_id is None:
+            raise _refus(400, "missing_file_id", "`file_id` is required.")
+        # Le même refus que `_ligne_aux_fichiers`, dit ici : c'est le seul geste de `me.app.call`
+        # qui le rend, et son contrat le déclare.
+        t = (app["manifest"].get("tables") or {}).get(inp.table)
+        if isinstance(t, dict) and t.get("files") and not apps_roles.joint(t):
+            raise AuthzDenied(403, "files_read_only", _lecture_seule(inp.table))
+        ns, _t, preteur = _ligne_aux_fichiers(ctx, app, inp.table, inp.row_id, "write")
+        if not _retrait_ouvert():
+            raise AuthzDenied(403, "file_delete_unavailable",
+                              "Files attached to a row can't be deleted on this installation: "
+                              "nothing was removed.")
+        f = db.apps.row_file_of(int(ns), str(inp.row_id), int(inp.file_id))
+        if f is None:
+            raise _refus(404, "unknown_file", f"No file {inp.file_id} on this row.")
+
+        def faire(_consent_id: int) -> dict:
+            from .. import media_store
+            # L'objet d'abord (toutes ses versions), la ligne ensuite : un refus du
+            # stockage laisse le fichier à sa ligne, et se dit.
+            try:
+                media_store.supprimer_toutes_versions(f["s3_key"])
+            except media_store.MediaError as e:
+                logger.error("fichier de ligne %s : retrait refusé par le stockage (%s)",
+                             f["id"], e.code)
+                raise AuthzDenied(503, "file_not_deleted",
+                                  f"The file “{f['name']}” was not deleted: the file storage "
+                                  "refused. It is still attached to the row.") from None
+            db.apps.row_file_forget(int(f["id"]), ctx.sub)
+            return {"files": [_fichier_de_ligne(f, inp.table, ctx.sub)]}
+        return faire, _resume(
+            app, inp.action,
+            {"table": inp.table, "table_id": ns, "row_id": inp.row_id, "file_id": int(f["id"])},
+            {"file": {"name": f["name"], "size": int(f["size"]), "media_type": f["media_type"]}},
+            f"Delete the file “{f['name']}” from row {inp.row_id} of table “{inp.table}”, "
+            f"{_comme(preteur)}." + _TRACE_DU_RETRAIT * db.apps.row_file_traced(int(ns)))
+
     if inp.action == "upload_file":
         name, size, media_type = _annonce(app, inp.file)
         _place(app, ctx.sub, size)
@@ -1247,6 +1640,17 @@ def _geste(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
             app, inp.action, {"app_id": int(app["id"])},
             {"file": {"name": name, "size": size, "media_type": mt}},
             f"Upload the file “{name}” ({mt}, {size} bytes) into this app, as you.")
+
+    if inp.action == "start_recipe":
+        # Avant tout : jugé au consentement et à l'appel, un accord d'avant une fermeture
+        # ne sert plus, et son jeton n'est pas brûlé.
+        if not apps_recettes_ouvertes.ouvertes(org_de_l_app(app)):
+            raise AuthzDenied(
+                403, "app_recipes_closed",
+                "Apps of this organization can't start recipes on this instance yet: nothing "
+                "ran. Run it with `oto_recipe op=run` instead, or ask the instance's operator "
+                f"to open it (`{apps_recettes_ouvertes.ENV}`).")
+        return _geste_recette(ctx, app, inp)
 
     # start_agent
     from .runner_triggers import TriggerInput, _triggers_sync
@@ -1310,6 +1714,12 @@ def _annonce(app: dict, file: Optional[dict]) -> tuple[str, int, str]:
     tout octet — l'app le permet-elle, est-ce un type et une taille que l'on prend."""
     if not app["manifest"].get("files"):
         raise _refus(403, "files_not_allowed", "This app doesn't take files.")
+    return _annonce_forme(file)
+
+
+def _annonce_forme(file: Optional[dict]) -> tuple[str, int, str]:
+    """Le nom, la taille et le type annoncés, jugés : communs au dépôt dans l'app et au
+    fichier joint à une ligne."""
     f = file if isinstance(file, dict) else {}
     name, size, media_type = f.get("name"), f.get("size"), f.get("media_type")
     if not isinstance(name, str) or not name.strip() or len(name) > 255:
@@ -1341,6 +1751,138 @@ def _place(app: dict, sub: str, size: int) -> None:
         raise _plein("app")
     if db.apps.bytes_of_viewer(sub) + size > MAX_FILES_BYTES_PER_VIEWER_TOTAL:
         raise _plein("viewer")
+
+
+def _lecture_seule(alias: str) -> str:
+    return (f"You can open the files on the rows of “{alias}”, not add or delete one: "
+            "your role doesn't change this table.")
+
+
+def _ligne_aux_fichiers(ctx: ResolvedCtx, app: dict, alias: Optional[str],
+                       row_id: Optional[str], want: str) -> tuple[str, dict, Optional[str]]:
+    """La ligne dont on lit (`want="read"`) ou écrit (`"write"`) les fichiers JOINTS :
+    le tableau déclaré `files: true` (par le manifeste resserré au rôle du lecteur), jugé
+    comme une lecture ou une écriture de l'app (`_table` : l'auteur, le lecteur ou
+    l'accès par l'app, le prêt), et la ligne VUE par ce lecteur — cherchée par la même
+    requête qu'une lecture de l'app (son périmètre de lignes + `_id`), sous les droits
+    mêmes du geste (`_sous`). Toujours cherchée, périmètre ou non : une ligne absente et
+    une ligne hors du périmètre rendent le même 404 `row_not_found`."""
+    from . import apps_roles
+    from .datastore import rows as R
+
+    if not alias:
+        raise _refus(400, "missing_row_id", "Name the row: `table`, with its `row_id`.")
+    t = (app["manifest"].get("tables") or {}).get(alias)
+    if isinstance(t, dict) and not t.get("files"):
+        raise _refus(403, "files_not_allowed",
+                     f"This app keeps no files on the rows of “{alias}”.")
+    if want == "write" and isinstance(t, dict) and not apps_roles.joint(t):
+        raise AuthzDenied(403, "files_read_only", _lecture_seule(alias))
+    if not isinstance(row_id, str) or not row_id or len(row_id) > 200:
+        raise _refus(400, "missing_row_id", "Name the row: `row_id`, with its `table`.")
+    ns, t, preteur = _table(app, alias, ctx.sub, want)
+    p = _perimetre(app, ns)
+    clauses = [] if p is None else p[0]
+    with _sous(ctx, app, preteur) as qui:
+        trouve = R._list_rows(qui, R.ListRowsInput(
+            datastore=ns, limit=1, fields=["_id"],
+            filters=json.dumps(clauses + [{"field": "_id", "op": "eq", "value": row_id}])))
+    if not trouve.get("rows"):
+        raise AuthzDenied(404, "row_not_found")
+    return ns, t, preteur
+
+
+def _retrait_ouvert() -> bool:
+    """`OTO_APPS_ROW_FILES_DELETE=0` ferme `delete_file` : la clé de stockage de
+    l'instance n'a pas le droit de supprimer."""
+    return os.environ.get("OTO_APPS_ROW_FILES_DELETE", "1").strip().lower() not in (
+        "0", "false", "no", "off")
+
+
+def _peut_joindre(ctx: ResolvedCtx, app: dict, alias: Optional[str]) -> bool:
+    """Ce lecteur peut-il joindre et retirer des fichiers sur les lignes de ce tableau :
+    de quoi montrer les boutons ou non. L'appel rejuge, comme tout geste."""
+    from . import apps_roles
+    if (not apps_roles.joint(app["manifest"]["tables"][alias])
+            or not peut_cliquer(ctx.sub, int(app["id"]))):
+        return False
+    try:
+        _table(app, alias, ctx.sub, "write")
+    except AuthzDenied:
+        return False
+    return True
+
+
+def _fichier_de_ligne(r: dict, alias: Optional[str], viewer: str) -> dict:
+    return {"id": int(r["id"]), "name": r["name"], "media_type": r["media_type"],
+            "size": int(r["size"]), "origin": r.get("origin") or "upload",
+            "created_at": r.get("created_at"), "table": alias, "row_id": r["row_id"],
+            "mine": r.get("uploaded_by") == viewer}
+
+
+def _plein_de_ligne(trop: str) -> AuthzDenied:
+    if trop == "row":
+        return AuthzDenied(413, "row_files_full",
+                           f"A row keeps at most {MAX_ROW_FILES} files: delete one first.")
+    return AuthzDenied(413, "table_storage_full",
+                       f"The files attached to this table's rows reach "
+                       f"{MAX_ROW_FILES_BYTES_PER_TABLE // 1024 ** 3} GB: delete some first.")
+
+
+def _place_sur_la_ligne(ns: str, row_id: str, size: int) -> None:
+    """Les plafonds d'un fichier joint — par ligne, par tableau. Un AVIS avant tout octet ;
+    ce qui fait foi est le contrôle atomique de l'insertion (`db.apps.row_file_add`)."""
+    if db.apps.row_files_count(int(ns), row_id) + 1 > MAX_ROW_FILES:
+        raise _plein_de_ligne("row")
+    if db.apps.row_files_bytes(int(ns)) + size > MAX_ROW_FILES_BYTES_PER_TABLE:
+        raise _plein_de_ligne("table")
+
+
+def _abandonner(reserve: dict) -> None:
+    """Rend la place d'un dépôt qui n'a pas abouti. L'objet a pu être écrit malgré
+    l'erreur : la ligne ne part qu'une fois le stockage sans lui, sinon la purge
+    reprend."""
+    from .. import media_store
+    try:
+        media_store.supprimer_toutes_versions(reserve["s3_key"])
+    except media_store.MediaError as e:
+        logger.error("fichier de ligne %s : dépôt abandonné, objet non retiré (%s)",
+                     reserve["id"], e.code)
+        return
+    db.apps.delete_row_files([int(reserve["id"])])
+
+
+def _joindre(app: dict, ns: str, row_id: str, sub: str, name: str, media_type: str,
+             data: bytes, origin: str) -> dict:
+    """Stocke un fichier JUGÉ et le joint à la ligne : sa place réservée sous les plafonds
+    du tableau, puis l'objet sous `app-files/<app>/` (l'app par laquelle il arrive), puis
+    la confirmation. Un plafond atteint n'écrit donc aucun octet, et un dépôt coupé en
+    route laisse sa clé en base : la purge retire l'objet, s'il existe, puis la ligne."""
+    from .. import media_store
+
+    reserve: list[dict] = []
+
+    def reserver(key: str) -> None:
+        reserve.append(db.apps.row_file_reserve(
+            int(ns), row_id, int(org_de_l_app(app)), int(app["id"]), sub, key, name,
+            media_type, len(data), origin,
+            max_row_files=MAX_ROW_FILES, max_table_bytes=MAX_ROW_FILES_BYTES_PER_TABLE))
+
+    try:
+        media_store.upload_object("app-files", str(app["id"]), data, media_type, name,
+                                  max_bytes=MAX_FILE_BYTES, propre_au_depot=True,
+                                  avant=reserver)
+    except db.apps.StorageFull as e:
+        raise _plein_de_ligne(e.scope) from None
+    except media_store.MediaError as e:
+        for r in reserve:
+            _abandonner(r)
+        raise _refus(e.status, e.code, str(e)) from None
+    row = db.apps.row_file_ready(int(reserve[0]["id"]))
+    if row is None:
+        _abandonner(reserve[0])
+        raise _refus(503, "upload_failed", "The file could not be kept: send it again.")
+    return row
 
 
 def _fichiers_du_run(ctx: ResolvedCtx, app: dict, ids: Optional[list[int]]) -> list[dict]:
@@ -1387,13 +1929,18 @@ def _remis_a_l_agent(app: dict, fichiers: list[dict], handoff: Optional[str]) ->
 
 def deposer(ctx: ResolvedCtx, app_id: int, consent: Optional[str], name: str,
             declared_type: Optional[str], data: bytes, draft: bool = False,
-            confirmed: bool = False) -> dict:
+            confirmed: bool = False, table: Optional[str] = None,
+            row_id: Optional[str] = None) -> dict:
     """Le dépôt d'un fichier dans une app (`POST /api/me/apps/{app_id}/files`) : tout le
     jugement est ICI, la route n'adapte que le multipart. L'annonce (nom, taille, type
     déclaré) est ce que le consentement a signé ; les octets reçus doivent y répondre,
-    et leur type se juge sur eux (`type_servi`)."""
+    et leur type se juge sur eux (`type_servi`). Avec `table` et `row_id` : le fichier
+    est JOINT à cette ligne (« Des fichiers sur une ligne »)."""
     app = _app_pour(ctx, app_id, draft, geste_=True)
     annonce = {"name": name, "size": len(data), "media_type": _type_normal(declared_type)}
+    if table is not None or row_id is not None:
+        return _deposer_sur_la_ligne(ctx, app, consent, annonce, declared_type, data,
+                                     draft, confirmed, table, row_id)
     inp = AppCallInput(app_id=app_id, action="upload_file", file=annonce, draft=draft)
     _annonce(app, annonce)
     _place(app, ctx.sub, len(data))
@@ -1402,13 +1949,43 @@ def deposer(ctx: ResolvedCtx, app_id: int, consent: Optional[str], name: str,
         raise _refus(403, "consent_required",
                      "This gesture needs the viewer's consent: ask "
                      "`POST /api/me/apps/{app_id}/consent` with action upload_file first.")
-    exiger_confirmation(app, confirmed)
+    exiger_confirmation(app, {"action": inp.action}, confirmed)
     g = geste.courant()
     if db.apps.consent_burn(int(app["id"]), ctx.sub, "upload_file", _empreinte(inp),
                             _hash_jeton(consent), g.geste_id if g else None) is None:
         raise _refus(403, "consent_invalid",
                      "This consent is used, expired, or for another file: ask again.")
     return {"file": _ranger(app, ctx.sub, name, media_type, data, "upload")}
+
+
+def _deposer_sur_la_ligne(ctx: ResolvedCtx, app: dict, consent: Optional[str],
+                          annonce: dict, declared_type: Optional[str], data: bytes,
+                          draft: bool, confirmed: bool, table: Optional[str],
+                          row_id: Optional[str]) -> dict:
+    """Le dépôt d'un fichier JOINT à une ligne : jugé comme le consentement l'a jugé —
+    sous la portée de l'accès par l'app (`_par_l_app`), le tableau `files: true`, la
+    ligne vue et écrite par ce lecteur —, puis le jeton brûlé, puis le fichier rangé."""
+    inp = AppCallInput(app_id=int(app["id"]), action="upload_file", file=annonce,
+                       draft=draft, table=table, row_id=row_id)
+    with _par_l_app(ctx.sub, app):
+        ns, _t, _preteur = _ligne_aux_fichiers(ctx, app, table, row_id, "write")
+        _annonce_forme(annonce)
+        _place_sur_la_ligne(ns, str(row_id), len(data))
+        media_type = _type_pris(data, declared_type)
+        if not consent:
+            raise _refus(403, "consent_required",
+                         "This gesture needs the viewer's consent: ask "
+                         "`POST /api/me/apps/{app_id}/consent` with action upload_file, "
+                         "the same `table` and `row_id` first.")
+        exiger_confirmation(app, {"action": inp.action}, confirmed)
+        g = geste.courant()
+        if db.apps.consent_burn(int(app["id"]), ctx.sub, "upload_file", _empreinte(inp),
+                                _hash_jeton(consent), g.geste_id if g else None) is None:
+            raise _refus(403, "consent_invalid",
+                         "This consent is used, expired, or for another file: ask again.")
+        row = _joindre(app, ns, str(row_id), ctx.sub, annonce["name"], media_type, data,
+                       "upload")
+    return {"file": _fichier_de_ligne(row, table, ctx.sub)}
 
 
 def _type_pris(data: bytes, declared_type: Optional[str]) -> str:
@@ -1427,7 +2004,7 @@ def _ranger(app: dict, sub: str, name: str, media_type: str, data: bytes,
     """Stocke un fichier JUGÉ (type, taille, plafond) pour `sub` dans l'app : l'objet
     sous `app-files/`, son texte extrait UNE fois (borné : il ne nourrit que l'extrait
     remis à un run), la ligne. Commun au dépôt du lecteur et au rendu d'un agent."""
-    from .. import file_extract, media_store
+    from .. import file_extract, media_store, objets_a_retirer
 
     try:
         key = media_store.upload_object("app-files", str(app["id"]), data, media_type, name,
@@ -1445,7 +2022,7 @@ def _ranger(app: dict, sub: str, name: str, media_type: str, data: bytes,
                                max_viewer_bytes=MAX_FILES_BYTES_PER_VIEWER_TOTAL)
     except db.apps.StorageFull as e:
         # Refusé à l'insertion : l'objet posé juste avant ne reste pas orphelin.
-        media_store.delete_by_key(key)
+        objets_a_retirer.retirer_ou_noter(key, sub=sub)
         raise _plein(e.scope) from None
     return _fichier(row)
 
@@ -1543,10 +2120,11 @@ def _consent(ctx: ResolvedCtx, inp: AppCallInput) -> dict:
         _, resume = _geste(ctx, app, inp)
     jeton = secrets.token_urlsafe(32)
     ttl = CONSENT_TTL_UPLOAD if inp.action == "upload_file" else CONSENT_TTL
-    db.apps.consent_issue(int(app["id"]), ctx.sub, inp.action, _empreinte(inp),
+    db.apps.consent_issue(int(app["id"]), ctx.sub, inp.action, _empreinte(inp, resume),
                           _hash_jeton(jeton), ttl)
     return {"consent": jeton, "expires_in": ttl, "gestures": GESTES_PAR_ACCORD,
-            "summary": resume, "confirm": accord_exige(app)}
+            "summary": resume,
+            "confirm": accord_exige(app) or recette_hors_de_l_app(resume)}
 
 
 # Les lectures de tableau d'une app ouverte : UN emprunt au pool pour tout l'appel
@@ -1655,8 +2233,9 @@ def _lot(ctx: ResolvedCtx, inp: AppCallInput) -> dict:
     inconnu, brouillon) refuse tout le lot, comme il refuserait chaque appel —, puis
     chaque lecture, jugée par `_lire` comme un appel seul, dans UN emprunt au pool."""
     reads = inp.reads
-    autres = [k for k in ("table", "agent", "row_id", "field", "value", "expected_revision",
-                          "values", "input", "job_id", "files", "file_id", "file", "consent")
+    autres = [k for k in ("table", "agent", "recipe", "params", "row_id", "field", "value",
+                          "expected_revision", "values", "input", "job_id", "files", "file_id",
+                          "file", "consent")
               if getattr(inp, k) is not None]
     if inp.options or autres:
         raise AuthzDenied(400, "invalid_batch",
@@ -1773,9 +2352,10 @@ def _par_l_app(sub: str, app: dict):
     seuls tableaux du manifeste resserré au rôle du lecteur, au droit que tient par
     CETTE app (`app_table_access`, tant qu'il est un partage vivant de l'app) l'un des
     partages RETENUS pour son rôle et son périmètre (`_ouvre_par_l_app`) — en écriture
-    seulement si l'app y écrit (`set`, `add` ou `remove`). Lu une fois par tableau et
-    par appel."""
+    seulement si l'app y écrit (`set`, `add`, `remove` ou `files`). Lu une fois par
+    tableau et par appel."""
     from ..datastore import par_l_app
+    from . import apps_roles
 
     tables = {str(t.get("table")): t for t in (app["manifest"].get("tables") or {}).values()
               if isinstance(t, dict)}
@@ -1802,7 +2382,8 @@ def _par_l_app(sub: str, app: dict):
                     app["updated_by"], ownership.TYPE_RESSOURCE_DATASTORE, ns):
                 d = None
             t = tables[ns]
-            if d == "write" and not (t.get("set") or t.get("add") or t.get("remove")):
+            if d == "write" and not (t.get("set") or t.get("add") or t.get("remove")
+                                     or apps_roles.joint(t)):
                 d = "read"
             vus[ns] = d
         return vus[ns]
@@ -1879,16 +2460,16 @@ def _appel_de(ctx: ResolvedCtx, inp: AppCallInput, app: dict) -> dict:
                      "Files are sent to POST /api/me/apps/{app_id}/files, with the consent.")
 
     if inp.action in GESTES:
-        faire, _ = _geste(ctx, app, inp)
+        faire, resume = _geste(ctx, app, inp)
         if not inp.consent:
             raise _refus(403, "consent_required",
                          "This gesture needs the viewer's consent: ask "
                          "`POST /api/me/apps/{app_id}/consent` with the same body.")
         # Avant de brûler : refusé, le jeton reste, l'hôte le renvoie après l'accord.
-        exiger_confirmation(app, inp.confirmed)
+        exiger_confirmation(app, resume, inp.confirmed)
         g = geste.courant()
         consent_id = db.apps.consent_burn(int(app["id"]), ctx.sub, inp.action,
-                                          _empreinte(inp), _hash_jeton(inp.consent),
+                                          _empreinte(inp, resume), _hash_jeton(inp.consent),
                                           g.geste_id if g else None)
         if consent_id is None:
             raise _refus(403, "consent_invalid",
@@ -1897,6 +2478,10 @@ def _appel_de(ctx: ResolvedCtx, inp: AppCallInput, app: dict) -> dict:
 
     if inp.action == "me":
         return {"me": _lecteur(ctx, app)}
+
+    if inp.action in ("list_files", "file_url") and (inp.table is not None
+                                                      or inp.row_id is not None):
+        return _fichiers_de_la_ligne(ctx, app, inp, o)
 
     if inp.action == "list_files":
         # Les SIENS : un fichier déposé n'est lisible que par qui l'a déposé.
@@ -1927,13 +2512,17 @@ def _appel_de(ctx: ResolvedCtx, inp: AppCallInput, app: dict) -> dict:
         a = _agent(app, inp.agent, org, ctx.sub, run=False)
         jobs = db.apps.agent_jobs(int(org), int(a["id"]),
                                   min(max(_entier(o, "limit", 10), 1), MAX_RUNS))
-        resultats = db.apps.run_results(j.get("run_id") for j in jobs if j.get("sub") == ctx.sub)
+        resultats = db.apps.run_results(
+            (j.get("run_id") for j in jobs if j.get("sub") == ctx.sub), ctx.sub, int(org))
         return {"runs": [_run(j, ctx.sub, resultats) for j in jobs]}
 
     if inp.action == "run_result":
         if inp.job_id is None:
             raise _refus(400, "missing_job_id", "`job_id` is required.")
         org = org_de_l_app(app)
+        recu = _run_de_recette(ctx, app, org, int(inp.job_id))
+        if recu is not None:
+            return {"run": recu}
         job = db.apps.job_of_org(int(org), int(inp.job_id)) if org is not None else None
         declares = {str(a.get("id")): alias
                     for alias, a in (app["manifest"].get("agents") or {}).items()
@@ -1942,10 +2531,37 @@ def _appel_de(ctx: ResolvedCtx, inp: AppCallInput, app: dict) -> dict:
         if job is None or job.get("sub") != ctx.sub or job.get("trigger_id") not in declares:
             raise _refus(404, "unknown_run", "No run you started of this app's agents has that id.")
         _agent(app, declares[job["trigger_id"]], org, ctx.sub, run=False)
-        resultats = db.apps.run_results([job.get("run_id")]) if job["status"] in _JOB_DONE else {}
+        resultats = (db.apps.run_results([job.get("run_id")], ctx.sub, int(org))
+                     if job["status"] in _JOB_DONE else {})
         return {"run": _run(job, ctx.sub, resultats)}
 
     return _lire(ctx, app, inp.action, inp.table, o)
+
+
+def _fichiers_de_la_ligne(ctx: ResolvedCtx, app: dict, inp: AppCallInput, o: dict) -> dict:
+    """`list_files` / `file_url` d'une ligne : qui VOIT la ligne par l'app voit ses
+    fichiers joints, quel que soit qui les a déposés — View compris (une lecture, pas de
+    consentement). Le lien télécharge (`attachment`), cinq minutes."""
+    from .. import media_store
+
+    ns, _t, _preteur = _ligne_aux_fichiers(ctx, app, inp.table, inp.row_id, "read")
+    if inp.action == "list_files":
+        rows = db.apps.row_files_of(int(ns), str(inp.row_id),
+                                    min(max(_entier(o, "limit", 50), 1), MAX_ROW_FILES))
+        change = _peut_joindre(ctx, app, inp.table)
+        return {"files": [_fichier_de_ligne(r, inp.table, ctx.sub) for r in rows],
+                "can_attach": change, "can_delete": change and _retrait_ouvert()}
+    if inp.file_id is None:
+        raise _refus(400, "missing_file_id", "`file_id` is required.")
+    f = db.apps.row_file_of(int(ns), str(inp.row_id), int(inp.file_id))
+    if f is None:
+        raise _refus(404, "unknown_file", f"No file {inp.file_id} on this row.")
+    try:
+        url = media_store.presign_get(f["s3_key"], expiry=FILE_URL_TTL, download_as=f["name"])
+    except media_store.MediaError as e:
+        raise _refus(503, "file_unavailable", f"The file can't be fetched right now: {e}") from None
+    return {"url": url, "name": f["name"], "media_type": f["media_type"],
+            "expires_in": FILE_URL_TTL}
 
 
 def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dict) -> dict:
@@ -2026,8 +2642,15 @@ CAPABILITIES += [
             "declared field to a declared value (with the row's `_revision`), set "
             "several declared fields of one shown row (`update_row`, typed values), add a "
             "row with declared columns, add-or-update the row of a unique key "
-            "(`upsert_row`), start a declared agent, follow its runs — "
+            "(`upsert_row`), start a declared agent, run a declared recipe "
+            "(`start_recipe`: `recipe`, `params` — the published version the manifest "
+            "pins, as the viewer, no model), follow its runs (`run_result` serves a "
+            "recipe run's receipt as `result`) — "
             "or `batch` up to 10 reads, each answered as its own call in `results`. "
+            "On a table declared `files: true`, `list_files` / `file_url` with `table` and "
+            "`row_id` serve the files attached to that row to whoever sees it, and "
+            "`upload_file` / `delete_file` (a gesture) attach or remove one for whoever "
+            "may write it. "
             "Allowed when the app's author may do it AND either the viewer may too, "
             "or the app lends a named person's access to that table (`oto_apps "
             "op=act_as`: tables declared with a field list, never agents), on "
@@ -2058,9 +2681,17 @@ CAPABILITIES += [
                           "Manage"),
             DeclaredError(403, "confirmation_required",
                           "un geste sur une app dont la version servie a été écrite par "
-                          "un autre que son auteur, sans `confirmed: true` : l'hôte "
+                          "un autre que son auteur, ou une recette qui touche autre chose "
+                          "que le tableau de l'app, sans `confirmed: true` : l'hôte "
                           "affiche le résumé, puis renvoie le geste après l'accord du "
                           "lecteur (le jeton n'est pas brûlé)"),
+            apps_recettes_ouvertes.REFUS,
+            DeclaredError(403, "files_read_only",
+                          "delete_file : le rôle du lecteur lit les fichiers des lignes de "
+                          "ce tableau sans les changer (il n'y écrit rien)"),
+            DeclaredError(503, "file_not_deleted",
+                          "delete_file : le stockage a refusé le retrait — le fichier est "
+                          "toujours joint à la ligne"),
             DeclaredError(429, "rate_limited",
                           "batch : les lectures du lot dépassent ce qui reste du débit par "
                           "jeton de la route (240/min), chaque lecture comptant un appel"),
@@ -2072,13 +2703,14 @@ CAPABILITIES += [
         description=(
             "Asked by the HOST screen (the front embedding the app, outside its frame) "
             "for one gesture an open app requests (write_cell, update_row, add_row, upsert_row, remove_row, "
-            "start_agent, upload_file). Judged exactly as the call will be, it returns a one-time "
+            "start_agent, start_recipe, upload_file, delete_file). Judged exactly as the call will be, it returns a one-time "
             "token — valid two minutes (15 for an upload), for that one gesture and "
             "those arguments only — and `summary`, built by the server: the action, its "
             "target and the content it writes. The host MUST show the summary in its "
             "own chrome and use the token only after the viewer confirms there; a click "
             "in the app approves nothing. When `confirm` is true (the live version was "
-            "written by someone other than its author), the call or upload is refused "
+            "written by someone other than its author, or a recipe uses more than the "
+            "app's table), the call or upload is refused "
             "unless the host sends `confirmed: true` after that confirmation. Needs the "
             "Use role (or Edit/Manage): View "
             "only reads. Interactive sessions only (no API token), "
@@ -2097,9 +2729,17 @@ CAPABILITIES += [
             DeclaredError(403, "app_view_only",
                           "le lecteur ne tient que View (`viewer`) : un geste exige Use "
                           "(`contributor`), Edit ou Manage"),
+            DeclaredError(403, "files_read_only",
+                          "upload_file ou delete_file sur une ligne : le rôle du lecteur "
+                          "lit ces fichiers sans les changer (il n'écrit rien dans le "
+                          "tableau)"),
+            DeclaredError(403, "file_delete_unavailable",
+                          "delete_file : l'instance ne retire pas les fichiers joints aux "
+                          "lignes (`OTO_APPS_ROW_FILES_DELETE=0`)"),
             DeclaredError(413, "viewer_storage_full",
                           "upload_file : le lecteur garde déjà 5 Go de fichiers, toutes "
                           "apps confondues"),
+            apps_recettes_ouvertes.REFUS,
         ),
     ),
 ]

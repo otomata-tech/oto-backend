@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import pytest
 
+from _file_de_retrait import sans_base
+
 from _datastore_rest import call, stub_authz
 
 from oto_mcp import egress, media_store
@@ -64,7 +66,7 @@ def socle(monkeypatch):
         vus["upload"].append((prefix, owner, len(data)))
         return f"https://cdn.example/{prefix}/{owner}.png"
     monkeypatch.setattr(media_store, "upload_image", upload)
-    monkeypatch.setattr(media_store, "delete_by_url", lambda u: vus["purge"].append(u))
+    vus["purge"] = sans_base(monkeypatch)
     monkeypatch.setattr(egress, "resolved_addresses", lambda hote, port: {"142.250.0.1"})
 
     reponses: list = []
@@ -173,4 +175,4 @@ def test_un_upload_arrive_entre_temps_gagne_et_la_copie_est_purgee(socle, monkey
     code, out = call("me.avatar.import", body={"url": _PHOTO})
     assert (code, out) == (200, {"ok": True, "imported": False,
                                  "avatar_url": "https://cdn.example/avatars/upload.png"})
-    assert vus["purge"] == ["https://cdn.example/avatars/u-1.png"]
+    assert vus["purge"] == ["avatars/u-1.png"]

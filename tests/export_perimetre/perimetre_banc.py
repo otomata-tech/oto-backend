@@ -221,6 +221,20 @@ def semer_cas_du_role(c, s: dict, m: str) -> dict:
     return {"instance": instance}
 
 
+def fichiers_de_ligne(c, s: dict, m: str) -> set[str]:
+    """Des fichiers joints aux lignes du tableau de `m`, arrivés par une app supprimée
+    depuis — et un dont le tableau l'est aussi. Rend leurs clés."""
+    tableau = c.execute("SELECT ns_id FROM datastore_rows WHERE row_id = %s",
+                        (f"{m}-1",)).fetchone()["ns_id"]
+    cles = {f"app-files/9999/{m}-{quoi}/f.pdf": ns
+            for quoi, ns in (("ligne", tableau), ("sans-tableau", None))}
+    for cle, ns in cles.items():
+        c.execute("INSERT INTO app_row_files (ns_id, row_id, org_id, uploaded_by, s3_key, name, "
+                  "media_type, size) VALUES (%s, %s, %s, %s, %s, 'f.pdf', 'application/pdf', 3)",
+                  (ns, f"{m}-1", s["org"], s["bob"], cle))
+    return set(cles)
+
+
 def semer(c, m: str, *, cle: bytes | None = None) -> dict:
     """Sème le propriétaire `m` ; avec `cle`, ses trois sortes de secrets en plus."""
     slug = slug_de(m)

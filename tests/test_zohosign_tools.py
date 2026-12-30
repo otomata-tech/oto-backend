@@ -53,11 +53,11 @@ class _Faux:
         self.calls.append(("list_templates", kw))
         return {"templates": [TEMPLATE["templates"]], "page_context": {}}
 
-    def download_pdf(self, rid, with_coc=False, merge=False):
+    def download_pdf(self, rid, with_coc=False, merge=False, *, max_bytes):
         self.calls.append(("download_pdf", rid, with_coc, merge))
         return {"filename": "NDA.pdf", "content_type": "application/pdf", "content": b"%PDF"}
 
-    def download_completion_certificate(self, rid):
+    def download_completion_certificate(self, rid, *, max_bytes):
         self.calls.append(("certificate", rid))
         return {"filename": "c.pdf", "content_type": "application/pdf", "content": b"%PDF"}
 

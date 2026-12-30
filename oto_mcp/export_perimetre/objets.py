@@ -8,7 +8,7 @@ copie directe d'un seau à l'autre, aucune URL signée.
 
 **Quels objets.** Ceux que désigne une ligne du périmètre :
 - par une CLÉ (`COLONNES_DE_CLES`) : `project_files.s3_key`, `transcription_jobs.audio_key`,
-  `app_files.s3_key` ;
+  `app_files.s3_key`, `app_row_files.s3_key` ;
 - par une URL de notre stockage public, où qu'elle soit : dans une colonne d'URL
   (`COLONNES_D_URL`) comme dans un contenu (le corps d'une page, un JSON). Une image
   qu'un agent a déposée (`images/<sub>/…`) n'a d'autre trace que son URL, collée
@@ -45,15 +45,16 @@ import io
 import re
 import tarfile
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, Protocol
+from typing import Iterable, Mapping, Protocol
 from urllib.parse import unquote
 
 from .. import media_store
 from ..crypto import seal, unseal
 
 COLONNES_DE_CLES = frozenset({"project_files.s3_key", "transcription_jobs.audio_key",
-                              "app_files.s3_key"})
+                              "app_files.s3_key", "app_row_files.s3_key"})
 COLONNES_D_URL = frozenset({"users.avatar_url", "orgs.logo_url", "project_files.public_url"})
 
 # Ce qui peut suivre `<base>/` dans une clé : tout sauf ce qui termine une URL dans un
@@ -63,6 +64,21 @@ _CARACTERES_DE_CLE = r"[^\s\"'<>()\[\]?#\\]+"
 
 class ObjetsRefuses(RuntimeError):
     """Les objets du périmètre ne partent pas, ou n'arrivent pas, tels qu'ils sont."""
+
+
+class DepotInterrompu(ObjetsRefuses):
+    """Un fichier joint dont le dépôt n'est pas allé au bout : sa ligne est là, pas son
+    objet. Rien n'est perdu ni cassé, et cela passe tout seul : le refus dit quand."""
+
+    def __init__(self, depots: dict[str, datetime]):
+        self.depots = depots
+        self.reessayer_apres = max(depots.values())
+        super().__init__(
+            f"{len(depots)} dépôt(s) de fichier en cours ou interrompu(s) : "
+            f"{sorted(depots)[:20]}. Réessayer après le "
+            f"{self.reessayer_apres.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC, une fois "
+            "passé `oto-mcp maintenance app-row-files` (chaque nuit, ou à la main), qui "
+            "retire ceux qui n'ont pas abouti")
 
 
 class Stockage(Protocol):
@@ -148,15 +164,19 @@ def cles_dans(texte: str, base_publique: str) -> set[str]:
             re.findall(re.escape(f"{base_publique}/") + f"({_CARACTERES_DE_CLE})", texte)}
 
 
-def archiver(cles: Iterable[str], source: Stockage, chemin: Path,
-             cle_cible: bytes) -> tuple[dict[str, dict], str]:
+def archiver(cles: Iterable[str], source: Stockage, chemin: Path, cle_cible: bytes,
+             depots: Mapping[str, datetime] = {}) -> tuple[dict[str, dict], str]:
     """Écrit l'archive des objets `cles`, scellés sous `cle_cible` ; rend, par clé, la
     taille et l'empreinte du clair, son type et s'il est public à la source, et
     l'empreinte de l'archive. Un objet absent de la source refuse, tous nommés, avant
-    d'écrire quoi que ce soit."""
+    d'écrire quoi que ce soit. `depots` : les clés dont le dépôt n'est pas confirmé, et
+    jusqu'à quand il peut l'être ; s'il ne manque qu'elles, le refus le dit
+    (`DepotInterrompu`)."""
     cles = sorted(set(cles))
     _refuser_sans_regle(cles)
     manquantes = [c for c in cles if source.decrire(c) is None]
+    if manquantes and set(manquantes) <= set(depots):
+        raise DepotInterrompu({c: depots[c] for c in manquantes})
     if manquantes:
         raise ObjetsRefuses(f"{len(manquantes)} objet(s) du périmètre absent(s) du stockage "
                             f"source : {manquantes[:20]}")

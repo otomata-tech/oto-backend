@@ -184,7 +184,7 @@ def test_insert_tool_call_masque_une_erreur_brute(monkeypatch):
     params = captured["params"]
     assert all(FAUSSE_CLE not in str(v) and FAUX_SIGNING not in str(v) for v in params)
     stocke = next(v for v in params if isinstance(v, str) and "connect_over_cdp" in v)
-    assert "sessionId=s9" in stocke and "410 Gone" in stocke
+    assert "sessionId" not in stocke and "410 Gone" in stocke
     assert captured["sql"].count("%s") == len(params)
 
 

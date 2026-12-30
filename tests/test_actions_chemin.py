@@ -15,7 +15,7 @@ import requests
 from oto_mcp import custom_ops as co
 from oto_mcp.connectors import api_apps, api_operations as store
 from oto_mcp.mcp_errors import McpError
-from tests.test_api_ops_tools import _act, _lire, _sans_application, compte  # noqa: F401
+from test_api_ops_tools import _act, _lire, _sans_application, compte  # noqa: F401
 
 BASE = "https://payroll.example.test/api/public/v1"
 

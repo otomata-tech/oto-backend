@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from tests.test_identifiants_adresse_de_carte import (  # noqa: F401 — fixtures
+from test_identifiants_adresse_de_carte import (  # noqa: F401 — fixtures
     CARTE, PORTE, _client, amont, pot)
 
 ETAPES = {"login": {"path": "/entree"}, "follow": {"field": "suite"},

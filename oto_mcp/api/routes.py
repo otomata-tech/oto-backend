@@ -84,7 +84,7 @@ from .base import _file_stream
 from . import alias_routes, public
 from . import datastore_export
 from . import media
-from . import apps_files, projects
+from . import apps_files, projects, routes_a_op
 from . import transcription as api_transcription
 from . import copilot as api_copilot
 from . import uploads
@@ -147,8 +147,9 @@ def _parse_view_write(request: Request) -> bool:
 # Ops de LECTURE des endpoints op-aware (POST `{op:…}`). Le dashboard LIT en POST
 # (`{op:'list'}`, `{op:'get'}`, …) — une garde par méthode HTTP bloquerait donc les
 # lectures. En consultation LECTURE SEULE (view-as user / inspection org opérateur),
-# seules ces ops passent sur une requête non-GET ; toute autre op — ou un POST/PUT/
-# DELETE sans op (= action/upload) — est une écriture, rejetée. Deny-by-default.
+# seules ces ops passent, et seulement sur une route qui déclare `op` dans son entrée
+# (`routes_a_op.ops_de`) ; toute autre requête non-GET est une écriture, rejetée.
+# Deny-by-default.
 # ⚠️ La liste est par NOM d'op, commune à toutes les routes : chaque op de chaque
 # capacité op-aware est classée lecture OU écriture dans
 # `tests/test_readonly_op_guard.py`, qui rougit sur une op neuve non classée, sur un
@@ -177,7 +178,8 @@ async def _peek_op(receive):
     """Bufferise le corps de la requête, en extrait le champ `op` (JSON), et rend un
     `receive` qui REJOUE le corps intact au handler aval. Les routes `/api/*` sont de
     petites requêtes JSON → bufferiser est sûr (`/mcp` streaming est exclu en amont).
-    Retourne `(op | None, receive_rejoué)`."""
+    Retourne `(op | None, receive_rejoué)`. Le corps rejoué, `receive_rejoué` rend la main
+    au vrai `receive` : le seul à savoir quand le client part."""
     messages: list = []
     while True:
         msg = await receive()
@@ -190,6 +192,7 @@ async def _peek_op(receive):
         try:
             data = json.loads(body)
             op = data.get("op") if isinstance(data, dict) else None
+            op = op if isinstance(op, str) else None
         # noqa: SILENT — corps non-JSON légitime sur /mcp : la sonde d'op n'a rien à dire
         except Exception:
             op = None
@@ -201,7 +204,9 @@ async def _peek_op(receive):
             m = messages[i]
             i += 1
             return m
-        return {"type": "http.request", "body": b"", "more_body": False}
+        if messages[-1].get("type") == "http.disconnect":
+            return messages[-1]    # parti pendant la lecture : il n'y a plus rien à attendre
+        return await receive()
 
     return op, replay
 
@@ -543,14 +548,19 @@ class ViewAsMiddleware:
                     str(verrou_org.HorsVerrou(view_org or None, verrou_org.courant())))(
                         scope, receive, send)
         # Garde LECTURE SEULE : le dashboard LIT en POST op-aware (`{op:'list'|'get'}`),
-        # donc on ne peut pas gater par méthode. Sur une requête non-GET, on lit l'`op`
-        # du corps : seules les OPS DE LECTURE passent ; toute mutation (op d'écriture,
-        # ou write sans op) → 403, SAUF écriture en view-as ACCEPTÉE (super_admin +
-        # `X-Oto-View-As-Write: 1`). Le corps est rejoué intact au handler.
+        # donc on ne peut pas gater par méthode. C'est la ROUTE qui décide : si elle
+        # déclare `op` dans son entrée (`routes_a_op`), on lit celle du corps et seules
+        # les OPS DE LECTURE passent ; toute autre route non-GET est une écriture. Une
+        # écriture → 403, SAUF en view-as ACCEPTÉE (super_admin + `X-Oto-View-As-Write:
+        # 1`). Le corps lu est rejoué intact au handler.
         ecriture = False
         op = None
         if read_only and request.method != "GET":
-            op, receive = await _peek_op(receive)
+            ops = routes_a_op.ops_de(request.method, scope.get("path", ""))
+            if ops is not None:
+                op, receive = await _peek_op(receive)
+                if ops and op not in ops:
+                    op = None
             if op not in _READ_OPS:
                 if not ecriture_demandee:
                     return await _json_error(request, 403, "view_as_read_only")(scope, receive, send)
@@ -640,6 +650,8 @@ NON_JOURNALISES = frozenset({
     # `run_messages`. La lecture du fil (`op=read`), elle, reste écrite : un admin
     # d'org peut y lire le fil d'un autre.
     ("POST", "/api/me/runs/thread", "append"),
+    # Un worker qui attend du travail : ne réserve rien, la réclamation qui suit s'écrit.
+    ("POST", "/api/me/runner/jobs", "wait"),
 })
 # - Gestes écrits seulement s'ils rendent quelque chose : une réclamation de travail
 #   qui n'attribue rien (`{"job": null}`) ne s'écrit pas ; celle qui attribue un
@@ -653,6 +665,8 @@ def _a_journaliser(method: str, route: str, code: int, scope) -> bool:
     """Faux pour une boucle de machine qui a réussi (cf. `NON_JOURNALISES`)."""
     if not 200 <= code < 400:
         return True
+    if scope.get(CLE_VIEW_AS_ECRITURE):
+        return True    # un geste fait au nom d'un autre s'écrit toujours, avec son auteur
     cle = (method, route, scope.get(_cap_rest_adapter.CLE_OP))
     if cle in NON_JOURNALISES:
         return False

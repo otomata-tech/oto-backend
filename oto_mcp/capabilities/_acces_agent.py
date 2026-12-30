@@ -324,6 +324,26 @@ def principal(ctx: ResolvedCtx, *, everyone: bool, sub: Optional[str],
 #: rien de ce qu'il exécute — ni la consigne, ni les outils, ni le corps reçu par un
 #: webhook (une donnée de tiers).
 _CHARGE_LISIBLE = ("trigger_id", "procedure", "label", "model", "model_family")
+#: Ce qu'un travail dit de son DÉROULÉ et qui peut citer des données : le reçu, l'erreur.
+_RENDU = ("result", "last_error", "attempt_errors", "run_note")
+
+
+def _masquer_recettes_d_app(ctx: ResolvedCtx, jobs: list[dict]) -> list[dict]:
+    """Un travail lancé par le bouton d'une app (`start_recipe` : `app_recipe` dans la
+    charge, aucun agent) porte les paramètres et le reçu de SON lecteur : à lui et aux
+    admins de l'org seuls, comme les travaux d'un agent supprimé. Pour les autres, la
+    ligne reste, sans ce qu'elle exécute ni ce qu'elle a rendu."""
+    def d_un_autre(j: dict) -> bool:
+        p = j.get("payload")
+        return isinstance(p, dict) and bool(p.get("app_recipe")) and j.get("sub") != ctx.sub
+
+    if not any(d_un_autre(j) for j in jobs) or roles.is_org_admin(ctx.sub, ctx.org_id):
+        return jobs
+    return [j if not d_un_autre(j) else
+            {**j, **{k: None for k in _RENDU if k in j},
+             "payload": {**{k: j["payload"][k] for k in _CHARGE_LISIBLE if k in j["payload"]},
+                         "payload_redacted": True}}
+            for j in jobs]
 
 
 def masquer_charges(ctx: ResolvedCtx, jobs: list[dict]) -> list[dict]:
@@ -332,7 +352,9 @@ def masquer_charges(ctx: ResolvedCtx, jobs: list[dict]) -> list[dict]:
     enfilé par un agent que l'appelant ne peut pas modifier est réduite à
     `_CHARGE_LISIBLE` — la ligne reste (le compte de la file ne ment pas), son
     contenu non. Un travail sans agent (lancé à la main) n'est pas touché : il
-    porte l'identité de qui l'a lancé, et sa lecture a ses propres règles."""
+    porte l'identité de qui l'a lancé, et sa lecture a ses propres règles — celui d'une
+    recette d'app : `_masquer_recettes_d_app`."""
+    jobs = _masquer_recettes_d_app(ctx, jobs)
     ids = {int(p["trigger_id"]) for j in jobs
            if isinstance(p := j.get("payload"), dict)
            and str(p.get("trigger_id") or "").isdigit()}

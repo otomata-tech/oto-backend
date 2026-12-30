@@ -1081,8 +1081,8 @@ def test_le_reglage_du_standard_se_lit_en_interrupteur(monkeypatch):
 
 
 def test_la_description_dit_si_le_standard_refuse():
-    exige = A.description_app(False, True)
-    eteint = A.description_app(False, False)
+    exige = A.description_app(False, True, False)
+    eteint = A.description_app(False, False, False)
     assert "SECURITY STANDARD (a prerequisite, refused otherwise)" in exige
     assert "SECURITY STANDARD (warned, not refused, on this instance)" in eteint
     assert "refused otherwise" not in eteint

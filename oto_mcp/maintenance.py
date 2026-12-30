@@ -47,13 +47,31 @@ Ils sont ici, chacun nommé, chacun jouable seul :
     oto-mcp maintenance copilot       purge des conversations de l'agent intégré sans vie
                                           depuis 30 jours (leurs annulations avec) et de
                                           ses jours de dépense de plus de 30 jours
-    oto-mcp maintenance app-files     purge des fichiers déposés dans une app depuis
+    oto-mcp maintenance app-row-files purge des fichiers joints à une ligne de tableau
+                                          supprimée depuis 30 jours (aucune rétention sinon)
+                                          et de la trace des retraits de plus de 12 mois
+    oto-mcp maintenance app-files     passage sur la file des objets à retirer du stockage
+                                          (ce qui était échu avant elle attend
+                                          OTO_EFFACEMENTS_ANCIENS), où entrent les
+                                          fichiers déposés dans une app depuis
                                           30 jours (l'objet d'abord, puis la ligne)
     oto-mcp maintenance app-reads     purge du journal des lectures d'app au-delà de
                                           180 jours (jours UTC)
+    oto-mcp maintenance emails-planifies  réduit les emails planifiés finis depuis 7 jours
+                                          (envoyés) ou 30 (échoués, annulés) ; ceux finis
+                                          avant cette règle sont COMPTÉS, pas touchés, tant
+                                          qu'OTO_EMAILS_PLANIFIES_ANCIENS n'est pas posé ;
+                                          rien n'est réduit sans OTO_CONTENUS_REDUITS
     oto-mcp maintenance higgsfield-jobs facture les travaux Higgsfield de la clé plateforme
                                           aboutis que personne n'a relus, sous l'org qui
                                           les a soumis
+    oto-mcp maintenance transcriptions  durée de conservation des travaux de
+                                          transcription ; les travaux finis avant cette
+                                          règle sont COMPTÉS, pas touchés, tant que
+                                          OTO_TRANSCRIPTIONS_ANCIENNES n'est pas posé ;
+                                          rien n'est vidé sans OTO_CONTENUS_REDUITS
+    oto-mcp maintenance transcriptions-audio  l'audio de travail resté après la fin de
+                                          son travail — même réglage pour les anciens
     oto-mcp maintenance all           ceux du timer quotidien, dans l'ordre
 
     oto-mcp maintenance index-concurrents <révision>
@@ -123,6 +141,13 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                             Logto, sans jamais fermer de session —
                                             À BLANC par défaut — PAS un travail : voir
                                             plus bas
+    oto-mcp maintenance assistant-logto <assistant> [--appliquer]
+                                            crée chez Logto l'application tierce d'un
+                                            assistant sans CIMD (le-chat, grok), ou d'une
+                                            personne pour Gemini, la relit et affiche son
+                                            identifiant — À BLANC par défaut ; ne modifie
+                                            ni ne supprime aucune application — PAS un
+                                            travail : voir plus bas
     oto-mcp maintenance rechiffrer-coffre [--apply | --verifier] [--lot N]
                                             passe sous la clé d'écriture du coffre
                                             (`OTO_MCP_CLE_ECRITURE`) toute valeur de
@@ -171,6 +196,7 @@ import os
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Callable, Optional
 
 logger = logging.getLogger("oto_mcp.maintenance")
@@ -981,6 +1007,87 @@ def lectures_sensibles(*, dry_run: bool = False) -> dict:
     return {"purged": journal.purger()}
 
 
+def emails_planifies(*, dry_run: bool = False) -> dict:
+    """La durée de conservation des emails planifiés (`db/conservation_emails.py`, qui porte
+    les durées et la règle).
+
+    Ceux finis AVANT cette règle sont comptés à chaque passage (`anciens`), et n'y entrent
+    que si `OTO_EMAILS_PLANIFIES_ANCIENS` est posé. Sans `OTO_CONTENUS_REDUITS`, rien n'est
+    réduit, ce second réglage posé ou non."""
+    from . import contenus_reduits
+    from .db import conservation_emails as c
+    if not contenus_reduits.actif():
+        return {"contenus_reduits": False, "anciens": c.compter_anciens()}
+    ouvert = os.environ.get("OTO_EMAILS_PLANIFIES_ANCIENS", "").strip().lower() in (
+        "1", "true", "yes", "on")
+    out: dict = {"jours": dict(c.JOURS), "anciens_ouvert": ouvert, "anciens": c.compter_anciens()}
+    if dry_run:
+        return {**out, "a_terme": c.compter_a_terme()}
+    if ouvert:
+        out["anciens_repris"] = c.reprendre_anciens()
+    return {**out, "reduits": c.reduire_a_terme()}
+
+
+_ENV_TRANSCRIPTIONS_ANCIENNES = "OTO_TRANSCRIPTIONS_ANCIENNES"
+
+
+def _transcriptions_anciennes() -> bool:
+    return os.environ.get(_ENV_TRANSCRIPTIONS_ANCIENNES, "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
+def transcriptions(*, dry_run: bool = False) -> dict:
+    """La durée de conservation des travaux de transcription
+    (`db/conservation_transcriptions.py`, qui porte la durée et la règle).
+
+    Les travaux finis AVANT cette règle n'en portent pas la marque : ils sont comptés à
+    chaque passage (`anciens`), et n'y entrent que si `OTO_TRANSCRIPTIONS_ANCIENNES` est
+    posé. `--dry-run` détaille ce que ce réglage ferait d'eux, réglage posé ou non. Sans
+    `OTO_CONTENUS_REDUITS`, rien n'est vidé, l'un ou l'autre posé ou non."""
+    from . import contenus_reduits
+    from .db import conservation_transcriptions as c
+    if not contenus_reduits.actif():
+        return {"contenus_reduits": False, "anciens": c.compter_anciens()}
+    ouvert = _transcriptions_anciennes()
+    out: dict = {"retention_days": c.RETENTION_JOURS, "anciens_ouvert": ouvert}
+    if dry_run:
+        return {**out, "anciens": c.compter_anciens(), "detail_anciens": c.reprendre_anciens(
+            dry_run=True), "a_terme": c.compter_a_terme(), "sans_page": c.compter_sans_page()}
+    out["anciens"] = c.compter_anciens()
+    if ouvert:
+        out["anciens_repris"] = c.reprendre_anciens()
+    out["sans_page"] = c.vider_sans_page()
+    out["a_terme"] = c.vider_a_terme()
+    return out
+
+
+def transcriptions_audio(*, dry_run: bool = False) -> dict:
+    """L'audio de travail qui a survécu à la fin de son travail (processus arrêté en plein
+    appel, purge refusée par le stockage) : effacé. Ses anciennes versions ne partent aussitôt
+    que si la fin réussie l'a demandé (`transcription_worker._conclure`), et sept jours après
+    un échec (`echecs_a_terme`). Un travail en file ou en cours garde le sien. Celui d'un
+    travail d'avant la règle attend `OTO_TRANSCRIPTIONS_ANCIENNES` ; un objet qu'aucun travail
+    ne désigne est compté, jamais retiré : rien ne dit ici à qui il est. Un effacement refusé
+    est compté, gardé dans la file des objets à retirer, et n'arrête pas les suivants."""
+    from . import media_store, objets_a_retirer
+    from .db import conservation_transcriptions as c, objets_a_retirer as file_de_retrait
+    if not c.un_travail_existe():
+        return {"objets": 0}
+    a_terme = [] if dry_run else c.deposer_audios_echoues()
+    cles = media_store.cles_sous("transcription-jobs")
+    ouvert = _transcriptions_anciennes()
+    sort = c.sort_des_audios(cles)
+    a_retirer = sort["fini"] + (sort["ancien"] if ouvert else [])
+    out = {"objets": len(cles), "anciens_ouvert": ouvert,
+           "echecs_a_terme": c.compter_audios_echoues() if dry_run else len(a_terme),
+           **{nom: len(v) for nom, v in sort.items()}}
+    if dry_run:
+        return {**out, "a_retirer": len(a_retirer)}
+    file_de_retrait.noter(a_retirer)
+    bilan = objets_a_retirer.reprendre(dict.fromkeys(a_retirer + a_terme))
+    return {**out, "retires": bilan.retires, **bilan.comptes()}
+
+
 #: Ce que l'agent intégré garde d'une conversation sans vie, et de sa dépense d'un jour.
 COPILOT_RETENTION_JOURS = 30
 
@@ -989,22 +1096,28 @@ def copilot(*, dry_run: bool = False) -> dict:
     """Purge l'état de l'agent intégré (`docs/copilot.md`) : les conversations sans vie
     depuis `COPILOT_RETENTION_JOURS` jours — leurs annulations partent avec elles — et
     les jours de dépense plus anciens (le plafond ne lit que le jour courant), et les
-    fichiers joints du même âge — l'objet stocké d'abord, la ligne ensuite. Rien du
+    fichiers joints du même âge — la ligne passe dans la file des objets à retirer, qui la
+    garde tant que le stockage n'a pas effacé l'objet (`objets_a_retirer.py`). Rien du
     journal : chaque appel d'outil reste dans `tool_calls`. Ici et pas au boot : son
     coût suit la taille des tables."""
-    from . import media_store
-    from .db import copilot as store
-    pieces = store.pieces_purgeables(COPILOT_RETENTION_JOURS)
+    from . import objets_a_retirer
+    from .db import copilot as store, objets_a_retirer as file_de_retrait
+    seuil = file_de_retrait.pas_avant(MARGE_DES_PURGES, a_blanc=dry_run)
+    pieces = store.pieces_purgeables(COPILOT_RETENTION_JOURS, seuil)
+    anciens = store.pieces_anciennes(COPILOT_RETENTION_JOURS, seuil)
     if dry_run:
         return {"retention_days": COPILOT_RETENTION_JOURS,
                 **store.compter_purgeables(COPILOT_RETENTION_JOURS),
-                "attachments": len(pieces)}
-    for p in pieces:
-        media_store.delete_by_key(p["s3_key"])     # best-effort : un orphelin ne bloque rien
-    return {"retention_days": COPILOT_RETENTION_JOURS,
-            **store.purger(COPILOT_RETENTION_JOURS),
-            "attachments": store.oublier_pieces([p["id"] for p in pieces])}
+                "attachments": len(pieces), "attachments_anciens": anciens,
+                "depuis": file_de_retrait.depuis()}
+    out = {"retention_days": COPILOT_RETENTION_JOURS, **store.purger(COPILOT_RETENTION_JOURS)}
+    cles = store.oublier_pieces([p["id"] for p in pieces])
+    return {**out, "attachments": len(cles), "attachments_anciens": anciens,
+            "depuis": file_de_retrait.depuis(), **objets_a_retirer.reprendre(cles).comptes()}
 
+
+#: Le retard d'une purge jouée chaque nuit (`db/objets_a_retirer.pas_avant`).
+MARGE_DES_PURGES = timedelta(hours=48)
 
 #: Ce qu'une app garde d'un fichier déposé par un lecteur : comme les pièces jointes de
 #: l'agent intégré (oto-backend#1420), décision du 28/10/2026.
@@ -1018,18 +1131,77 @@ def app_files(*, dry_run: bool = False) -> dict:
     """Purge les fichiers déposés dans une app (`docs/apps.md`, « Des fichiers pour les
     agents ») depuis `APP_FILES_RETENTION_JOURS` jours, et SANS ATTENDRE ceux dont l'app
     a été supprimée (`app_files.app_id ON DELETE SET NULL` : la ligne reste pour que son
-    objet soit retiré) : l'objet du stockage d'abord, puis la ligne. Un run déjà lancé a
-    reçu leur texte ; un `read_file` après la purge rend `unknown_file`."""
+    objet soit retiré) : la ligne passe dans la file des objets à retirer, puis l'objet part.
+    Un run déjà lancé a reçu leur texte ; un `read_file` après la purge rend `unknown_file`.
+
+    Joue ensuite un passage sur toute la file, celle de toutes les suppressions
+    (`objets_a_retirer.py`), et dit ce qui y reste (`file`). À blanc, compte aussi tout ce qui
+    partira de soi-même d'ici un jour, quel que soit le travail qui l'efface (`dans_24_h`)."""
+    from . import large_uploads, objets_a_retirer
+    from .db import apps as store, images_connues, objets_a_retirer as file_de_retrait
+    seuil = file_de_retrait.pas_avant(MARGE_DES_PURGES, a_blanc=dry_run)
+    comptes = store.count_files_older_than(APP_FILES_RETENTION_JOURS, seuil)
+    if dry_run:
+        return {"retention_days": APP_FILES_RETENTION_JOURS, **comptes,
+                "depuis": file_de_retrait.depuis(),
+                "gros_fichiers_anciens": large_uploads.anciens(a_blanc=True),
+                "copies_d_images": images_connues.sans_org(),
+                "dans_24_h": large_uploads.dans_24_h(
+                    purges=seuil, jours_apps=APP_FILES_RETENTION_JOURS,
+                    jours_pieces=COPILOT_RETENTION_JOURS),
+                "file": file_de_retrait.compter()}
+    rows = store.files_older_than(APP_FILES_RETENTION_JOURS, APP_FILES_PAR_PASSAGE, seuil)
+    cles = store.delete_files(r["id"] for r in rows)
+    bilan = objets_a_retirer.reprendre(cles)
+    reprise = objets_a_retirer.reprendre()
+    return {"retention_days": APP_FILES_RETENTION_JOURS, "purged": len(cles),
+            "anciens": comptes["anciens"], **bilan.comptes(),
+            "depuis": file_de_retrait.depuis(),
+            "gros_fichiers_anciens": large_uploads.anciens(),
+            "copies_d_images": images_connues.sans_org(),
+            "repris": {"retires": reprise.retires, **reprise.comptes()},
+            "file": file_de_retrait.compter()}
+
+
+#: Les fichiers joints à une ligne (`app_row_files`) n'ont AUCUNE rétention : ils vivent
+#: avec leur ligne. Une ligne supprimée (ou son tableau) les rend orphelins ; ils
+#: attendent ce délai avant de partir, pour qu'une ligne restaurée les retrouve.
+APP_ROW_FILES_GRACE_JOURS = 30
+
+
+def app_row_files(*, dry_run: bool = False) -> dict:
+    """Purge les fichiers joints à une ligne de tableau (`docs/apps.md`, « Des fichiers
+    sur une ligne ») dont la ligne — ou le tableau — n'existe plus depuis
+    `APP_ROW_FILES_GRACE_JOURS` jours : un passage marque les orphelins (`orphaned_at`)
+    et démarque ceux dont la ligne est revenue. Un fichier joint dont la ligne existe ne
+    part JAMAIS ici. S'y ajoutent les dépôts réservés que rien n'a confirmés
+    (`db.apps.RESERVATION`).
+
+    L'objet du stockage part d'abord, toutes ses versions, puis la ligne ; un objet que le
+    stockage refuse de retirer garde la sienne, qui porte sa clé : il est compté
+    (`refused`), n'arrête pas les autres, et le passage suivant le reprend.
+
+    Retire enfin la trace des retraits de plus de `db.apps.SUPPRESSIONS_MOIS` mois."""
     from . import media_store
     from .db import apps as store
+    jours = APP_ROW_FILES_GRACE_JOURS
     if dry_run:
-        return {"retention_days": APP_FILES_RETENTION_JOURS,
-                "purgeables": store.count_files_older_than(APP_FILES_RETENTION_JOURS)}
-    rows = store.files_older_than(APP_FILES_RETENTION_JOURS, APP_FILES_PAR_PASSAGE)
-    for r in rows:
-        media_store.delete_by_key(r["s3_key"])
-    return {"retention_days": APP_FILES_RETENTION_JOURS,
-            "purged": store.delete_files(r["id"] for r in rows)}
+        return {"grace_days": jours, "purgeables": store.count_purgeable_row_files(jours),
+                "deletions_purgeables": store.count_expired_row_file_deletions()}
+    marques, demarques = store.mark_orphan_row_files()
+    retires, refuses, dernier = [], 0, None
+    for r in store.purgeable_row_files(jours, APP_FILES_PAR_PASSAGE):
+        try:
+            media_store.supprimer_toutes_versions(r["s3_key"])
+            retires.append(r["id"])
+        except media_store.MediaError as e:
+            refuses, dernier = refuses + 1, e
+    if refuses:
+        logger.error("fichiers de ligne : %s objet(s) que le stockage refuse de retirer, "
+                     "gardés pour le passage suivant (dernier refus : %s)", refuses, dernier)
+    return {"grace_days": jours, "marked": marques, "unmarked": demarques,
+            "purged": store.delete_row_files(retires), "refused": refuses,
+            "deletions_purged": store.purge_row_file_deletions()}
 
 
 def app_reads(*, dry_run: bool = False) -> dict:
@@ -1192,14 +1364,18 @@ _TRAVAUX: dict[str, Callable[..., dict]] = {
     "unipile-orphelins": unipile_orphelins,
     "apollo-phones": apollo_phones,
     "activation": activation,
+    "app-row-files": app_row_files,
     "digest-lecteurs": digest_lecteurs,
     "copilot": copilot,
     "app-files": app_files,
     "app-reads": app_reads,
+    "emails-planifies": emails_planifies,
     "slack-agent-posts": slack_agent_posts,
     "higgsfield-jobs": higgsfield_jobs,
     "effacements": effacements,
     "lectures-sensibles": lectures_sensibles,
+    "transcriptions": transcriptions,
+    "transcriptions-audio": transcriptions_audio,
     "role-applicatif": role_applicatif,
 }
 # Travaux dont l'écriture est un ACTE, pas une routine : à blanc par défaut, et
@@ -1225,13 +1401,18 @@ _ACTES = ("journal-tokens", "residu-projete", "cles-plateforme-au-format",
 # ⚠️ `effacements` aussi, et c'est le timer quotidien qui le tire. Une purge attend
 # l'échéance des jetons des comptes supprimés (une heure) : elle se termine au tir du
 # lendemain.
+# ⚠️ `transcriptions` et `transcriptions-audio` aussi : les travaux d'avant la règle sont
+# comptés chaque jour, et attendent `OTO_TRANSCRIPTIONS_ANCIENNES`.
+# ⚠️ `emails-planifies` aussi : les emails finis avant la règle attendent
+# `OTO_EMAILS_PLANIFIES_ANCIENS`.
 # ⚠️ `journal-jour` est EN TÊTE de `_ALL` : la veille doit être consolidée tôt, avant
 # qu'un travail plus long (re-projection, index) ne consomme la fenêtre du timer.
 _ALL = ("journal-jour", "retention", "revisions", "blocks", "key-indexes", "alertes-credential",
         "instagram-tokens", "unipile-fin-de-droit", "unipile-orphelins", "apollo-phones",
         "activation", "digest-lecteurs", "copilot",
-        "app-files", "app-reads", "slack-agent-posts", "higgsfield-jobs", "effacements",
-        "lectures-sensibles", "role-applicatif")
+        "app-files", "app-reads", "emails-planifies", "slack-agent-posts", "higgsfield-jobs",
+        "effacements",
+        "lectures-sensibles", "transcriptions", "transcriptions-audio", "role-applicatif")
 
 
 def run(noms: list[str], *, dry_run: bool = False, strict: bool = False) -> int:
@@ -1257,6 +1438,11 @@ def run(noms: list[str], *, dry_run: bool = False, strict: bool = False) -> int:
             logger.error("maintenance %s : ÉCHEC après %.0f ms", nom,
                          (time.monotonic() - debut) * 1000, exc_info=True)
     return 1 if (inacheves or (echecs and strict)) else 0
+
+
+# En queue du passage : ses suppressions attendent le stockage, et aucun autre travail
+# ne l'attend.
+_ALL += ("app-row-files",)
 
 
 # Codes de sortie d'`index-concurrents`. Ce n'est PAS un travail : un travail est
@@ -1786,6 +1972,84 @@ def empreintes_2fa(argv: list[str]) -> int:
     return EMPREINTES_RESTE if pose.reste(rapport) else EMPREINTES_FAIT
 
 
+# Codes de sortie d'`assistant-logto`. Un geste d'exploitant, hors `all` et hors timer.
+ASSISTANT_FAIT = 0     # l'application est en place et complète
+ASSISTANT_ERREUR = 2   # Logto en échec, ou une application incomplète à retirer à la main
+ASSISTANT_RESTE = 3    # à blanc : l'application est à créer
+
+
+def assistant_logto(argv: list[str]) -> int:
+    """`oto-mcp maintenance assistant-logto` : l'application Logto tierce d'un assistant
+    (`auth/assistants_logto.py`). À blanc par défaut."""
+    from .auth import assistants_logto as al, inscription_dynamique as dcr
+    assistants = {a.cle: a for a in dcr.ASSISTANTS}
+    p = argparse.ArgumentParser(
+        prog="oto-mcp maintenance assistant-logto",
+        description=("Crée chez Logto l'application tierce d'un assistant, déclare ses "
+                     "droits (email, profile), relit le tout et affiche l'identifiant à "
+                     "poser. À blanc par défaut ; ne modifie ni ne supprime aucune "
+                     "application existante."))
+    p.add_argument("assistant", choices=[*assistants, "gemini"],
+                   help="l'assistant ; `gemini` : une application par personne")
+    p.add_argument("--type", choices=al.TYPES_PUBLICS, default=None,
+                   help=f"le type de l'application (défaut {al.TYPES_PUBLICS[0]} ; sans "
+                        "objet pour gemini) ; ne se change plus après la création")
+    p.add_argument("--retour", help="gemini : l'adresse de retour que Gemini affiche")
+    p.add_argument("--secret-vers", type=Path, metavar="FICHIER",
+                   help="gemini, avec --appliquer : le fichier NEUF où écrire le secret, "
+                        "en 600 ; il n'est jamais affiché")
+    p.add_argument("--appliquer", action="store_true",
+                   help="crée ; sans lui, lit et dit ce qui serait créé")
+    args = p.parse_args(argv)
+    try:
+        if args.assistant == "gemini":
+            if args.type or not args.retour:
+                p.error("gemini : --retour requis, --type sans objet")
+            if args.appliquer != bool(args.secret_vers):
+                p.error("gemini : --secret-vers va avec --appliquer")
+            attendue = al.attendue_pour_gemini(args.retour)
+            if args.secret_vers:
+                al.verifier_destination(args.secret_vers)
+        else:
+            if args.retour or args.secret_vers:
+                p.error("--retour et --secret-vers ne valent que pour gemini")
+            attendue = al.attendue_pour(assistants[args.assistant],
+                                        args.type or al.TYPES_PUBLICS[0])
+    except ValueError as e:
+        p.error(str(e))
+    logging.basicConfig(
+        level=os.environ.get("LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        existantes = al.applications()
+        for a in al.a_signaler(attendue, existantes):
+            print(f"AVERTISSEMENT : application non tierce {a['id']}, {a['name']!r} ; "
+                  "laissée telle quelle", file=sys.stderr)
+        identifiant = al.en_place(attendue, existantes)
+        if identifiant is None and not args.appliquer:
+            print(f"à blanc : application tierce {attendue.type} « {attendue.nom} » à "
+                  f"créer, droits {', '.join(al.DROITS)}")
+            return ASSISTANT_RESTE
+        etat = "déjà en place, complète" if identifiant else "créée et relue"
+        identifiant = identifiant or al.creer(attendue)
+        if args.secret_vers:
+            al.ecrire_le_secret(identifiant, args.secret_vers)
+    except al.ApplicationIncomplete as e:
+        print(f"ERREUR : {e}", file=sys.stderr)
+        return ASSISTANT_ERREUR
+    except Exception:
+        logger.error("assistant-logto : ERREUR — relancer à blanc pour voir ce qui est en "
+                     "place", exc_info=True)
+        return ASSISTANT_ERREUR
+    if attendue.confidentielle:
+        print(f"{etat} : client_id {identifiant}")
+        if args.secret_vers:
+            print(f"secret écrit dans {args.secret_vers}")
+    else:
+        print(f"{etat} ; à poser : {assistants[args.assistant].variable}={identifiant}")
+    return ASSISTANT_FAIT
+
+
 #: Les commandes qui posent ou rejouent du DDL : sous le propriétaire, lancées par un
 #: opérateur avec le fichier des migrations, jamais par le service ni par `all` (que le
 #: timer joue sous le rôle applicatif). Régime déclaré sans l'URL du propriétaire :
@@ -1833,6 +2097,8 @@ def main(argv: list[str] | None = None) -> int:
         return agents_sans_office(argv[1:])
     if argv and argv[0] == "empreintes-2fa":
         return empreintes_2fa(argv[1:])
+    if argv and argv[0] == "assistant-logto":
+        return assistant_logto(argv[1:])
     p = argparse.ArgumentParser(
         prog="oto-mcp maintenance",
         description="Les travaux de maintenance du backend (ADR 0065, lot 0).")

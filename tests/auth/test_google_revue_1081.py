@@ -118,8 +118,8 @@ def test_une_piece_jointe_google_verifie_son_service(monkeypatch, kind, service)
 
     monkeypatch.setattr(fs.access, "current_user_sub_or_raise", lambda: "sub")
     monkeypatch.setattr(fs.google_oauth, "credentials_for", _creds)
-    lire = {"drive": lambda: fs._from_drive({"file_id": "f1"}),
-            "gmail": lambda: fs._from_gmail({"message_id": "m1", "filename": "a.pdf"})}
+    lire = {"drive": lambda: fs._from_drive({"file_id": "f1"}, 10),
+            "gmail": lambda: fs._from_gmail({"message_id": "m1", "filename": "a.pdf"}, 10)}
     with pytest.raises(RuntimeError, match="pas encore autorisé"):
         lire[kind]()
     assert vu["service"] == service

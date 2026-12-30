@@ -9,6 +9,7 @@ EXACTEMENT `test`).
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 from pathlib import Path
@@ -305,3 +306,20 @@ def test_les_rapports_junit_se_recuperent_a_plat_meme_pour_une_seule_part():
     assert len(lecteurs) == 2
     for run in lecteurs:
         assert '"$RUNNER_TEMP"/junit/junit-shard-*.xml' in run and "junit-shard-*/" not in run
+
+
+# ─── Un fichier de test se collecte dans n'importe quelle part ───────────────
+
+
+def test_aucun_test_n_importe_le_dossier_tests_comme_un_paquet():
+    """`from tests.x import y` demande la racine du dépôt dans `sys.path`. La commande
+    `pytest` de la CI ne l'y met pas : l'import ne passe que si un autre fichier de la même
+    part l'a fait avant, donc selon la répartition. Un voisin s'importe par son nom."""
+    fautifs = []
+    for f in sorted((RACINE / "tests").rglob("*.py")):
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            noms = ([a.name for a in n.names] if isinstance(n, ast.Import)
+                    else [n.module or ""] if isinstance(n, ast.ImportFrom) and not n.level else [])
+            if any(m.split(".")[0] == "tests" for m in noms):
+                fautifs.append(f"{f.relative_to(RACINE)}:{n.lineno}")
+    assert not fautifs, f"écrire `from <module> import …` sans `tests.` : {fautifs}"

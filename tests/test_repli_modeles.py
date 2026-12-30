@@ -235,11 +235,14 @@ def test_les_versions_se_comparent_en_nombres_et_un_id_illisible_leve(monkeypatc
                 _exiger_le_plus_recent_de_chaque_palier()
 
 
-def test_la_region_ecartee_se_lit_comme_a_la_remise():
+def test_la_region_ecartee_se_lit_comme_a_la_remise(monkeypatch):
     """`MODELES_EN_CHINE` (le SQL du repli) et `region_bloquee` (la remise) : une règle."""
+    from oto_mcp import db
+    from oto_mcp.capabilities import _modele
+    monkeypatch.setattr(db.regions_de_modeles, "chine_permise", lambda org_id: False)
+    assert runner_models.MODELES_EN_CHINE
     assert set(runner_models.MODELES_EN_CHINE) == {
-        m.id for m in runner_models.MODELES
-        if runner_models.hebergement(m.id)["region"] == "cn"}
+        m.id for m in runner_models.MODELES if _modele.region_bloquee(1, m.id)}
 
 
 def test_un_repli_defait_retire_tout_ce_que_charge_emet():

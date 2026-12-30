@@ -62,6 +62,7 @@ from ..connectors import health as connector_health
 from ..connectors import link as connector_link
 from . import flow as oauth_flow
 from . import pkce
+from .app_instance import commande
 
 logger = logging.getLogger("oto_mcp.auth.mento")
 
@@ -81,8 +82,6 @@ _TIMEOUT = 20
 #: `client_id` is a public setting, `client_secret` lives in the vault (`auth/app_instance`).
 _REGLAGES = ("client_id", "client_secret")
 
-_COMMANDE = ('oto_admin_connector_setting(op="set", connector="mento", '
-             'key="<key>", value="<value>")')
 
 _RECONNECTER = "reconnect from your connectors page, connector « mento »"
 
@@ -125,7 +124,7 @@ def app() -> tuple[str, str]:
         raise RuntimeError(
             f"The `mento` connector is not configured on this instance: missing "
             f"{', '.join(manquantes)}. Nothing to do on your account — the instance "
-            f"operator sets them with {_COMMANDE}.")
+            f"operator sets them with {commande('mento')}.")
     return poses["client_id"], poses["client_secret"]
 
 

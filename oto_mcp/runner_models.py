@@ -190,25 +190,35 @@ def libelle_abonnement(famille: str, *, en: bool) -> str:
     return LIBELLES_ABONNEMENT[famille]["en" if en else "fr"]
 
 
-#: OÙ TOURNE un modèle (12/11/2026) : ce que l'écran dit au client — le pays des
-#: serveurs qui reçoivent chaque tour (la consigne, les lignes lues, les résultats
-#: d'outils). Une RÉGION par hôte : `us`, `eu`, `cn`. Sources lues le 12/11/2026 :
+#: OÙ TOURNE un modèle, hôte par hôte : `(nom, région, statut, phrase)`.
+#: La RÉGION (`us`, `eu`, `cn`) est ce que `hosting` sert et ce que le filtre `allow_cn`
+#: juge ; `None` quand aucune n'est prouvée — `hosting` vaut alors `null`. Le STATUT et la
+#: PHRASE disent ce qu'on sait du lieu (`processing_location`) : `declared`, l'hôte le
+#: déclare ; `not_guaranteed`, aucun engagement de lieu (Anthropic sans `inference_geo`,
+#: Mistral à son adresse globale : leur documentation, lue le 28/12/2026) ;
+#: `installation_dependent`, le serveur que l'instance fait tourner.
+#: ⚠️ Un hôte épinglé (`Modele.providers`) absent d'ici fait échouer un banc : un modèle
+#: ne se sert jamais sans dire ce qu'on sait de son lieu.
+_SANS_ENGAGEMENT = "the provider does not commit to a processing location."
+#: Les hôtes atteints par OpenRouter. Sources lues le 12/11/2026 :
 #: `GET https://openrouter.ai/api/v1/providers` (`headquarters`, `datacenters`) pour
-#: Anthropic (US), Mistral (FR), Baidu (CN), StreamLake (CN), DeepInfra (US) et
-#: Parasail (US) ; StepFun n'y a pas de siège : ses conditions (platform.stepfun.ai,
-#: « userservice ») relèvent du droit de Hong Kong, donc `cn`. ⚠️ Un hôte épinglé
-#: (`Modele.providers`) absent d'ici fait échouer un banc : un modèle ne se sert jamais
-#: sans dire où il tourne.
-HOTES: dict[str, tuple[str, str]] = {
-    "anthropic": ("Anthropic", "us"),
-    "mistral": ("Mistral AI", "eu"),
-    "stepfun": ("StepFun", "cn"),
-    "streamlake": ("StreamLake", "cn"),
-    "baidu": ("Baidu", "cn"),
-    "deepinfra": ("DeepInfra", "us"),
-    "parasail": ("Parasail", "us"),
-    #: Le GPU que l'instance fait tourner elle-même, dans sa région européenne.
-    "self_hosted": ("Self-hosted", "eu"),
+#: Baidu (CN), StreamLake (CN), DeepInfra (US) et Parasail (US). StepFun n'y a pas de
+#: siège : ses conditions (platform.stepfun.ai, « userservice ») relèvent du droit de
+#: Hong Kong — sa région reste `cn` pour le filtre, son lieu n'est pas garanti.
+_DECLAREE = "Region declared by the host, as recorded on 2026-11-12."
+HOTES: dict[str, tuple[str, Optional[str], str, str]] = {
+    "anthropic": ("Anthropic", None, "not_guaranteed",
+                  f"Anthropic, an American company; {_SANS_ENGAGEMENT}"),
+    "mistral": ("Mistral AI", None, "not_guaranteed",
+                f"Mistral AI, a French company; {_SANS_ENGAGEMENT}"),
+    "stepfun": ("StepFun", "cn", "not_guaranteed",
+                "Terms governed by Hong Kong law; processing location not guaranteed."),
+    "streamlake": ("StreamLake", "cn", "declared", _DECLAREE),
+    "baidu": ("Baidu", "cn", "declared", _DECLAREE),
+    "deepinfra": ("DeepInfra", "us", "declared", _DECLAREE),
+    "parasail": ("Parasail", "us", "declared", _DECLAREE),
+    "self_hosted": ("Self-hosted", None, "installation_dependent",
+                    "Depends on the installation."),
 }
 #: Qui a CONSTRUIT le modèle, et son pays (ISO) — distinct d'où il tourne : un modèle
 #: chinois peut tourner aux États-Unis. Clé : la famille, ou le préfixe de l'id
@@ -222,18 +232,56 @@ FABRICANTS: dict[str, tuple[str, str]] = {
     "thinkingmachines": ("Thinking Machines Lab", "US"),
 }
 #: Le routeur entre l'agent et l'hôte, quand il y en a un : il voit aussi chaque tour.
-#: OpenRouter, Inc. — New York (openrouter.ai/terms, lu le 12/11/2026).
-ROUTEURS: dict[str, tuple[str, str]] = {"openrouter": ("OpenRouter", "us")}
+#: `(nom, région, phrase)`. OpenRouter, Inc. — New York (openrouter.ai/terms, lu le
+#: 12/11/2026).
+ROUTEURS: dict[str, tuple[str, str, str]] = {"openrouter": (
+    "OpenRouter", "us", "Requests first go through OpenRouter, an American company.")}
 #: L'hôte d'une famille servie par le seul fournisseur du modèle.
 _HOTE_DE_LA_FAMILLE = {"anthropic": "anthropic", "claude_subscription": "anthropic",
                        "mistral": "mistral", "self_hosted": "self_hosted"}
 #: Du plus au moins sensible : la région d'un modèle est la PIRE de ses hôtes.
 _ORDRE_DES_REGIONS = ("cn", "us", "eu")
+#: Du moins au plus assuré : le statut d'un modèle est le MOINS assuré de ses hôtes.
+_ORDRE_DES_STATUTS = ("not_guaranteed", "installation_dependent", "declared")
+#: Ce que le filtre `allow_cn` écarte, ce qu'il ne certifie pas, et où lire le lieu — le
+#: même texte partout où il est servi.
+OU_LIRE_LE_LIEU = (
+    "Where each model runs is in `runner.models[].processing_location` (`status`, `note`, "
+    "`maker`): read it when `hosting` is null, which means no location is proven, not "
+    "that nothing is known.")
+FILTRE_CN = (
+    "Excludes models whose host declares that it processes data in China. For models "
+    'marked "not guaranteed" or "depends on the installation", oto cannot certify the '
+    "location.")
+
+
+def _chaine(m: "Modele") -> tuple[list[str], Optional[tuple[str, str, str]]]:
+    """Les hôtes d'un modèle dans l'ordre où ils sont essayés, et son routeur."""
+    slugs = ([p.split("/", 1)[0] for p in m.providers] if m.providers
+             else [_HOTE_DE_LA_FAMILLE[m.family]])
+    return slugs, ROUTEURS.get(m.family)
+
+
+def _fabricant(m: "Modele") -> dict:
+    cle = m.family if m.family in FABRICANTS else m.id.split("/", 1)[0]
+    nom, pays = FABRICANTS[cle]
+    return {"name": nom, "country": pays}
+
+
+def en_chine(model: Optional[str]) -> bool:
+    """Ce que juge le filtre `allow_cn` : UN hôte ou le routeur du modèle a la région `cn`,
+    même en secours. Faux pour un modèle inconnu. Lève `KeyError` sur un hôte inconnu."""
+    m = _PAR_ID.get(model or "")
+    if not m:
+        return False
+    slugs, routeur = _chaine(m)
+    return any(HOTES[s][1] == "cn" for s in slugs) or bool(routeur and routeur[1] == "cn")
 
 
 def hebergement(model: Optional[str]) -> Optional[dict]:
-    """Où tourne `model` : `{region, hosts: [{name, region, role}], maker: {name,
-    country}, router: {name, region} | None}`, None pour un modèle inconnu.
+    """La région de `model` : `{region, hosts: [{name, region, role}], maker: {name,
+    country}, router: {name, region} | None}`. None pour un modèle inconnu, et pour un
+    modèle dont un hôte n'a pas de région prouvée.
 
     `region` est la PIRE région de ses hôtes, routeur compris — `cn` dès qu'UN hôte de la
     liste est en Chine, même en secours. `role` : `only` (un seul hôte), sinon `first`,
@@ -242,18 +290,16 @@ def hebergement(model: Optional[str]) -> Optional[dict]:
     m = _PAR_ID.get(model or "")
     if not m:
         return None
-    slugs = ([p.split("/", 1)[0] for p in m.providers] if m.providers
-             else [_HOTE_DE_LA_FAMILLE[m.family]])
+    slugs, routeur = _chaine(m)
+    if any(HOTES[s][1] is None for s in slugs):
+        return None
     roles = (["only"] if len(slugs) == 1
              else ["first"] + ["backup"] * (len(slugs) - 2) + ["last_backup"])
     hosts = [{"name": HOTES[s][0], "region": HOTES[s][1], "role": r}
              for s, r in zip(slugs, roles)]
-    routeur = ROUTEURS.get(m.family)
     regions = {h["region"] for h in hosts} | ({routeur[1]} if routeur else set())
-    cle = m.family if m.family in FABRICANTS else m.id.split("/", 1)[0]
-    fabricant = FABRICANTS[cle]
     return {"region": next(r for r in _ORDRE_DES_REGIONS if r in regions),
-            "hosts": hosts, "maker": {"name": fabricant[0], "country": fabricant[1]},
+            "hosts": hosts, "maker": _fabricant(m),
             "router": ({"name": routeur[0], "region": routeur[1]} if routeur else None)}
 
 
@@ -261,6 +307,27 @@ def hotes_en_chine(model: Optional[str]) -> list[str]:
     """Les noms des hôtes de `model` en Chine, secours compris ; vide s'il n'en a aucun."""
     return [h["name"] for h in (hebergement(model) or {"hosts": []})["hosts"]
             if h["region"] == "cn"]
+
+
+def lieu_de_traitement(model: Optional[str]) -> Optional[dict]:
+    """Ce qu'on sait du lieu où tourne `model` : `{status, note, maker}`, pour TOUT modèle
+    du catalogue ; None pour un modèle inconnu. Derrière un routeur, la phrase le dit
+    d'abord, puis celle de chaque hôte (les hôtes à même phrase sont nommés ensemble)."""
+    m = _PAR_ID.get(model or "")
+    if not m:
+        return None
+    slugs, routeur = _chaine(m)
+    statuts = {HOTES[s][2] for s in slugs}
+    if routeur:
+        par_phrase: dict[str, list[str]] = {}
+        for s in slugs:
+            par_phrase.setdefault(HOTES[s][3], []).append(HOTES[s][0])
+        note = " ".join([routeur[2], *(f"{', '.join(noms)}: {phrase}"
+                                       for phrase, noms in par_phrase.items())])
+    else:
+        note = HOTES[slugs[0]][3]
+    return {"status": next(s for s in _ORDRE_DES_STATUTS if s in statuts),
+            "note": note, "maker": _fabricant(m)}
 
 
 #: La famille d'un travail SANS modèle qui joue une recette publiée (agent-recette,
@@ -459,7 +526,7 @@ def familles_de_repli(vers_famille: Optional[str]) -> frozenset[str]:
 
 #: Les modèles qu'une org écarte en refusant la Chine (`orgs.allow_cn_models`) : la règle
 #: de `capabilities._modele.region_bloquee`, pour les lectures SQL du repli.
-MODELES_EN_CHINE = tuple(m.id for m in MODELES if hebergement(m.id)["region"] == "cn")
+MODELES_EN_CHINE = tuple(m.id for m in MODELES if en_chine(m.id))
 
 
 def catalogue(familles_servies, familles_sans_cle=()) -> list[dict]:
@@ -499,6 +566,7 @@ def catalogue(familles_servies, familles_sans_cle=()) -> list[dict]:
     defaut = next((m.id for m in MODELES if m.family in proposables), None)
     return [{"id": m.id, "label": m.label, "family": m.family,
              "default": m.id == defaut, "served": m.family in servies,
-             "hosting": hebergement(m.id)}
+             "hosting": hebergement(m.id),
+             "processing_location": lieu_de_traitement(m.id)}
             for m in MODELES
             if m.family not in FAMILLES_PRIVEES or m.family in servies]

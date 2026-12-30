@@ -29,6 +29,14 @@ REFUSEE = "refusee"
 #: processus coupé en plein téléchargement) la rend au suivant.
 BAIL_S = 300
 
+#: Une adresse sans org à l'arrivée de la file des objets à retirer : rien ne dit depuis
+#: quand, donc elle est ancienne (`objets_a_retirer.arriver`). Sa réservation est repoussée
+#: d'autant : ni copiée ni balayée, et reconnaissable. Une org qui la réapprend l'en sort.
+_COTE = "INTERVAL '1000 years'"
+_DE_COTE = "reservee_jusqu_a > NOW() + INTERVAL '500 years'"
+#: La fin d'une copie, qui ne sort pas l'adresse de ce côté.
+_LIBERER = f"reservee_jusqu_a = CASE WHEN {_DE_COTE} THEN reservee_jusqu_a END"
+
 
 def retenir(conn, urls: Iterable[str], origine: str, org_id: Optional[int]) -> None:
     """Pose les adresses au registre, rattachées à `org_id`, dans la transaction de
@@ -81,6 +89,9 @@ def retenir(conn, urls: Iterable[str], origine: str, org_id: Optional[int]) -> N
                 "SELECT e, %s FROM unnest(%s::text[]) AS t(e) "
                 "ON CONFLICT DO NOTHING",
                 (org_id, neuves))
+            conn.execute(
+                "UPDATE images_connues SET reservee_jusqu_a = NULL "
+                f" WHERE empreinte = ANY(%s) AND {_DE_COTE}", (neuves,))
     except Exception as e:  # noqa: BLE001 — journalisé : l'écriture qui apprend reste faite
         log.warning("images_connues: %d adresse(s) %s non retenue(s) : %s",
                     len(urls), origine, type_de(e),
@@ -159,38 +170,90 @@ def conclure(empreinte: str, etat: str, detail: Optional[str] = None, *,
     with _connect() as conn:
         if reessayer_dans_s is not None:
             conn.execute(
-                "UPDATE images_connues SET reservee_jusqu_a = NULL, detail = %s, "
+                f"UPDATE images_connues SET {_LIBERER}, detail = %s, "
                 "       prochain_essai = NOW() + make_interval(secs => %s) "
                 " WHERE empreinte = %s",
                 ((detail or "")[:300], int(reessayer_dans_s), empreinte))
             return
         conn.execute(
             "UPDATE images_connues SET etat = %s, detail = %s, octets = %s, type_image = %s, "
-            "       reservee_jusqu_a = NULL, "
+            f"       {_LIBERER}, "
             "       copiee_le = CASE WHEN %s = 'copiee' THEN NOW() ELSE copiee_le END "
             " WHERE empreinte = %s",
             (etat, (detail or "")[:300] or None, octets, type_image, etat, empreinte))
 
 
+#: Le temps qu'une adresse dont la copie n'a pas pu être retirée laisse passer les autres.
+RETRAIT_REFUSE_S = 3600
+
+_SANS_ORG = ("NOT EXISTS (SELECT 1 FROM images_connues_orgs o "
+             "             WHERE o.empreinte = i.empreinte)")
+_LIBRE = "(i.reservee_jusqu_a IS NULL OR i.reservee_jusqu_a < NOW())"
+
+
+def mettre_de_cote(conn) -> None:
+    conn.execute(f"UPDATE images_connues i SET reservee_jusqu_a = NOW() + {_COTE} "
+                 f"WHERE {_SANS_ORG}")
+
+
+def sans_org() -> dict[str, int]:
+    """Les adresses sans org qui restent : `a_retirer` partent aux prochains balayages,
+    `anciennes` attendent `OTO_EFFACEMENTS_ANCIENS` (toutes, sur une base où la file n'est
+    pas encore arrivée)."""
+    from . import objets_a_retirer as file
+    with _connect() as conn:
+        r = conn.execute(
+            "SELECT count(*) AS total, count(*) FILTER (WHERE "
+            f"  {_DE_COTE} OR NOT EXISTS (SELECT 1 FROM objets_a_retirer_debut)) AS anciennes "
+            f"FROM images_connues i WHERE {_SANS_ORG}").fetchone()
+    anciennes = 0 if file.anciens_ouverts() else r["anciennes"]
+    return {"a_retirer": r["total"] - anciennes, "anciennes": anciennes}
+
+
 def balayer(limite: int = 100) -> int:
     """Retire les adresses qu'aucune org ne rattache plus (son effacement a retiré les
-    siens), et leur copie : l'objet est supprimé, toutes versions, DANS la transaction
-    qui retire la ligne — un stockage qui refuse annule tout, et le tour suivant
-    reprend. Rend le nombre d'adresses retirées."""
+    siens), et leur copie : remise en privé puis supprimée, toutes versions, DANS la
+    transaction qui retire la ligne. Une adresse à la fois : celle que le stockage refuse
+    reste et revient dans une heure, sans retenir les autres. Celles d'avant la file attendent
+    `OTO_EFFACEMENTS_ANCIENS`. Rend le nombre d'adresses retirées ; les refus sont
+    journalisés."""
     from .. import images_connues as ic
-    from .. import media_store
-    with _connect() as conn:
-        partantes = conn.execute(
-            "DELETE FROM images_connues WHERE empreinte IN ("
-            "  SELECT i.empreinte FROM images_connues i "
-            "   WHERE NOT EXISTS (SELECT 1 FROM images_connues_orgs o "
-            "                      WHERE o.empreinte = i.empreinte) "
-            "   LIMIT %s FOR UPDATE SKIP LOCKED) "
-            "RETURNING empreinte, etat", (limite,)).fetchall()
-        for r in partantes:
-            if r["etat"] == COPIEE:
-                media_store.supprimer_toutes_versions(f"{ic.PREFIXE}/{r['empreinte']}")
-    return len(partantes)
+    from .. import media_store, objets_a_retirer
+    from . import objets_a_retirer as file
+    file.arriver()
+    libre = _LIBRE
+    if file.anciens_ouverts():
+        libre = f"({_LIBRE} OR ({_DE_COTE} AND i.reservee_jusqu_a <= NOW() + {_COTE}))"
+    retirees, refus, motif = 0, 0, ""
+    for _ in range(limite):
+        empreinte = None
+        try:
+            with _connect() as conn, conn.transaction():
+                r = conn.execute(
+                    "DELETE FROM images_connues WHERE empreinte = ("
+                    f"  SELECT i.empreinte FROM images_connues i WHERE {_SANS_ORG} "
+                    f"  AND {libre} LIMIT 1 FOR UPDATE SKIP LOCKED) "
+                    "RETURNING empreinte, etat").fetchone()
+                if r is None:
+                    break
+                empreinte = r["empreinte"]
+                if r["etat"] == COPIEE:
+                    objets_a_retirer.retirer(f"{ic.PREFIXE}/{empreinte}", True, [])
+            retirees += 1
+        except media_store.MediaError as e:
+            refus, motif = refus + 1, str(e)
+            with _connect() as conn:
+                conn.execute(
+                    "UPDATE images_connues SET reservee_jusqu_a = NOW() + "
+                    f"make_interval(secs => %s) + CASE WHEN {_DE_COTE} THEN {_COTE} "
+                    "ELSE INTERVAL '0' END WHERE empreinte = %s",
+                    (RETRAIT_REFUSE_S, empreinte))
+            if refus >= objets_a_retirer.REFUS_DE_SUITE:
+                break
+    if refus:
+        log.warning("images_connues: le stockage a refusé de retirer %d copie(s) (%s) ; "
+                    "nouvel essai dans une heure", refus, motif)
+    return retirees
 
 
 def reprendre_les_apps(appliquer: bool) -> dict:

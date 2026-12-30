@@ -685,7 +685,7 @@ Tables `orgs`/`org_members`(index partiel `org_members_one_active`)/`org_entitle
 
 ## Connecteurs remote — bridges (ADR 0003, pilote : un bridge back-office client)
 
-`kind="remote"` au registre = **aucun code ni credential client dans oto** : un bridge (service HTTP distant, ex. un bridge back-office client (repo privé)) détient le credential du système client ; oto-mcp = middleware générique `tools/remote.py` (tools `<ns>_describe` + `<ns>_call`, forward bearer M2M + `X-Oto-Sub` pour l'audit côté bridge). Le credential d'org = `secret` = token M2M + `meta.base_url` = endpoint (posé via `oto_admin_set_org_secret(..., base_url=…)`). Gating inchangé : grant-only + `require_namespace` au call-time. Contrat bridge (`/healthz`, `/describe`, `/call`) : ADR 0003 du meta-repo. ⚠️ Le flavor complémentaire envisagé pour les remotes **déjà-MCP** (« mount MCP-to-MCP », `otomata#16`) est **sans objet depuis le 2026-09-09** : la fédération MCP est retirée (**ADR 0069**). `kind="remote"`, lui, ne bouge pas — un service distant déjà-MCP se joint désormais par le connecteur `api` générique, ou s'écrit en connecteur natif.
+`kind="remote"` au registre = **aucun code ni credential client dans oto** : un bridge (service HTTP distant, ex. un bridge back-office client (repo privé)) détient le credential du système client ; oto-mcp = middleware générique `tools/remote.py` (tools `<ns>_describe` + `<ns>_call`, forward bearer M2M ; ce middleware est retiré, un bridge se joint par le connecteur `api`, qui peut lui envoyer `X-Oto-Sub` : § L'en-tête `X-Oto-Sub`). Le credential d'org = `secret` = token M2M + `meta.base_url` = endpoint (posé via `oto_admin_set_org_secret(..., base_url=…)`). Gating inchangé : grant-only + `require_namespace` au call-time. Contrat bridge (`/healthz`, `/describe`, `/call`) : ADR 0003 du meta-repo. ⚠️ Le flavor complémentaire envisagé pour les remotes **déjà-MCP** (« mount MCP-to-MCP », `otomata#16`) est **sans objet depuis le 2026-09-09** : la fédération MCP est retirée (**ADR 0069**). `kind="remote"`, lui, ne bouge pas — un service distant déjà-MCP se joint désormais par le connecteur `api` générique, ou s'écrit en connecteur natif.
 
 ## Projection instances (ADR 0038 B4)
 
@@ -999,7 +999,7 @@ l'org ne veut pas).
 
 - l'**application** (`api_apps`, `db/schema/connectors.API_APPS`) : par org et par nom de
   compte, sa `connection` (`base_url`, `auth_mode`, `header_name`, `query_param`,
-  `doc_path`, `token_url`, `scope`, `session`) et sa `definition` (même format que celle
+  `doc_path`, `token_url`, `scope`, `session`, `caller_header`…) et sa `definition` (même format que celle
   d'une instance, `custom_ops_definition`). Jamais un secret. Créée, changée, retirée par
   un admin de l'org seul (`capabilities/connectors/api_apps.py`) ; archivée, jamais
   supprimée ; le nom se réutilise après retrait ;
@@ -1403,6 +1403,55 @@ envoie, `api_act` suit le verbe), sans exception par mode. Non traité ici : une
 erreur métier dans son corps (un drapeau d'erreur, un code) reste un succès jusqu'au lot qui projette la
 réponse (`output`). Banc : `tests/test_api_mode_visiteur.py`.
 
+### L'en-tête `X-Oto-Sub` : tracer l'appelant côté service distant (24/12/2026)
+
+Un service distant joint avec une seule clé d'org ne voit que cette clé. La carte (ou
+l'application) de Custom API peut lui dire quel compte oto fait l'appel : champ
+`caller_header`, `off` par défaut (une carte sans ce champ n'envoie rien). À `on`, chaque
+requête vers la base porte `X-Oto-Sub: <identifiant du compte>`. À n'allumer que pour un
+service à soi : l'API d'un tiers n'a pas à recevoir cet identifiant. Code : `connectors/api_appelant.py`.
+
+**Ce que l'en-tête dit, et ne dit pas** :
+
+- il nomme le **compte** de l'appel et **ne prouve pas qu'une personne était présente** :
+  une tâche planifiée, chez oto ou dans un assistant, et un agent hébergé portent
+  l'identifiant de leur propriétaire, le même que lorsqu'il appelle lui-même ;
+- il ne vaut **que si le service exige aussi la clé de la carte** : sans elle, n'importe
+  qui peut écrire cet en-tête. Ce n'est pas une authentification ;
+- oto ne signe pas la valeur : le service se fie à la clé, et à qui la détient.
+
+**Quel identifiant** : celui que donne l'annuaire qui signe le jeton. Nu pour le tenant
+`oto` (un ancien identifiant n'est ramené au compte actuel que si le drain d'alias est
+armé, comme partout), `<slug>:<identifiant>` pour un
+tenant tiers (`auth-logto.md` § Registre d'émetteurs), le compte de service d'une org pour
+sa clé d'API. **Garanti : jamais une adresse mail** — un identifiant qui contient `@`, même
+encodé (`%40`), fait refuser l'appel tant que le réglage est allumé, sans rien envoyer.
+**Non garanti** : qu'il soit opaque. Un annuaire tiers peut donner un nom d'utilisateur, et
+le préfixe dit le tenant. Une identité de service (`service:…`) n'atteint aucune route qui
+appelle la carte. En consultation « en tant que » (`session_org.current_view_user`), aucun
+identifiant ne part : ni celui du compte consulté, qui n'appelle pas, ni celui de qui
+consulte. Tant que le réglage est allumé, l'appel est refusé sans rien envoyer.
+
+**Quand il part** : tous les modes d'authentification, `api_get`, `api_post`, `api_doc`,
+les actions et l'appel brut d'`api_act`, un fichier lu par `{"kind": "api"}`, l'import d'un
+`doc_path`, le protocole `mcp` (chaque requête de la session) et le test d'une connexion.
+Les étapes de connexion des modes `session` et `visitor` le portent sur la base seulement.
+
+**Vers où** : l'origine de la base (schéma, hôte, port), et elle seule. Ni `token_url`, ni
+un document importé par URL, ni un saut de redirection vers une autre origine (les appels ne
+suivent d'ailleurs aucune redirection). La découverte de la connexion d'un serveur MCP, qui
+part sans clé, ne le porte pas.
+
+**La valeur** est celle du compte vérifié de l'appel (`current_user_sub_from_token` ; le
+compte de la requête sur la face REST), posée en dernier sur la requête préparée
+(`egress_transport`, `avant_envoi`). Le nom est réservé, casse ignorée et `_` lu comme `-` :
+refusé comme en-tête constant et comme `header_name`, réglage allumé ou non ; un en-tête
+constant déjà enregistré sous ce nom est retiré à l'envoi, et une carte dont la clé
+voyagerait sous ce nom est refusée à l'appel, en le nommant. Un appel sans compte ne
+l'envoie pas. Dans une requête authentifiée dont le compte ne se lit pas, ou pour un
+identifiant qu'un en-tête n'admet pas, l'appel est refusé sans rien envoyer ni citer la
+valeur. Banc : `tests/test_api_appelant.py`.
+
 ### `inst:{id}` — la forme de fil
 
 `instance_refs.make_instance_ref(id)` rend `inst:{id}`, et `parse_ref` accepte désormais
@@ -1634,12 +1683,21 @@ Leurs réglages publics restent des réglages.
 - **Un lecteur** : `auth/app_instance.{reglages, manquantes}`, appelé par chaque module
   `auth/*` concerné. Un secret ne se lit QU'au coffre : une ligne en clair de la même clé
   n'est jamais lue, un secret absent est dit manquant par le refus nommé du connecteur
-  (« not configured… missing client_secret… sets them with `oto_admin_connector_setting` »).
+  (« not configured… missing client_secret… sets them with `POST
+  /api/admin/connectors/settings`… »).
   Un déchiffrement en échec lève.
-- **Pose** : la console admin, inchangée pour l'exploitant — `oto_admin_connector_setting
-  op=set connector=<c> key=<clé> value=…` (REST `POST /api/admin/connectors/settings`) —
-  route une clé de forme secret au coffre, au palier plateforme seulement (`org_id` refusé) ;
-  `op=clear` la retire du coffre ; `op=list` la rend « posé », jamais sa valeur.
+- **Pose** : `POST /api/admin/connectors/settings` (super admin), la valeur dans le CORPS :
+  `{"op": "set", "connector": "<c>", "key": "<clé>", "value": "…"}`. Jamais dans l'adresse
+  (journal d'accès) ni en argument de commande (liste des process, historique du shell) :
+  le corps et l'en-tête d'authentification se lisent dans des fichiers en 600, par exemple
+  `curl --json @corps.json -H @entete.txt https://<instance>/api/admin/connectors/settings`.
+  L'outil `oto_admin_connector_setting` REFUSE de poser une telle clé
+  (`secret_by_rest_only`) ; il garde `list`, `clear` et les réglages qui ne sont pas des
+  secrets. Une clé que le connecteur ne lit pas est refusée des deux côtés
+  (`unknown_setting_key`, avec la liste des clés lues : `connectors/cles_de_reglage.py`) ;
+  posée autrefois, elle s'efface encore par `clear`. La route range une clé de forme secret au coffre, au palier plateforme seulement
+  (`org_id` refusé) ; `op=clear` la retire du coffre ; `op=list` la rend « posé », jamais sa
+  valeur.
 - **Garde** : `db/connector_settings.set_connector_setting`, écrivain unique de la table,
   REFUSE une clé de forme secret (`ReglageSecretRefuse`), et la copie entre cartes
   (`copy_platform_settings`) aussi. Une exception nommée : `planity` / `firebase_api_key`,

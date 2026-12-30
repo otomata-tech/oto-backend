@@ -33,3 +33,9 @@ DESCRIPTION = (
     "`brevo` connector, which gives no access to this automation editor). "
     "Experimental: the API is not publicly documented."
 )
+
+# The arguments that carry a message or its recipients: the call log keeps their
+# fingerprint and size, never the value (`journal_messages.py`).
+MESSAGES = {
+    "brevoauto_step": "config",
+}

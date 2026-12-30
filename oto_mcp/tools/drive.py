@@ -51,6 +51,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access, file_content, interrupted_write
 from ..auth import google as google_oauth
+from ..fichier_borne import DRIVE_FICHIER_MAX, sous_plafond
 from .lecture import ACTE
 
 
@@ -377,7 +378,10 @@ def register(mcp: FastMCP) -> None:
         if op == "download":
             fid = _need(file_id, "file_id", op)
             try:
-                f = await asyncio.to_thread(client.get_file_bytes, fid)
+                f = await asyncio.to_thread(
+                    sous_plafond,
+                    lambda: client.get_file_bytes(fid, max_bytes=DRIVE_FICHIER_MAX),
+                    sinon="Open it in Google Drive.")
             except Exception as e:
                 raise _bad(str(e))
             data, filename, mime = f["data"], f["filename"], f["mimeType"]

@@ -75,7 +75,11 @@ def passer(*, dry_run: bool = False) -> dict:
 def avancer(d: dict) -> bool:
     """Fait avancer UNE demande `running`. Rend True quand elle est finie."""
     from .. import media_store
+    from ..db import objets_a_retirer
     from ..db._conn import _connect_autocommit
+    # Avant de détacher quoi que ce soit : ce que CET effacement laisse à retirer n'est pas
+    # de l'ancien stock.
+    objets_a_retirer.arriver()
     inst = Instantane.depuis_json(d["snapshot"])
     recu = dict(d.get("receipt") or {})
 

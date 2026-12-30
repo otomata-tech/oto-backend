@@ -23,6 +23,7 @@ from typing import Any, Optional
 
 from . import access, url_perimeter
 from .auth import google as google_oauth
+from .fichier_borne import sous_plafond
 
 # Plafond par défaut : Pennylane accepte 100 Mo, mais on borne pour ne pas charger
 # un fichier géant en RAM par mégarde. Override par appel via `max_bytes`.
@@ -57,7 +58,7 @@ def _google_creds(account: Optional[str], service: str):
                                         source_account=True)
 
 
-def _from_drive(src: dict) -> ResolvedFile:
+def _from_drive(src: dict, max_bytes: int) -> ResolvedFile:
     file_id = src.get("file_id")
     if not file_id:
         raise FileSourceError("source drive : `file_id` requis.")
@@ -70,18 +71,21 @@ def _from_drive(src: dict) -> ResolvedFile:
             att = client.export_file_bytes(str(file_id), "text/csv")
             return ResolvedFile(att["data"], (att.get("filename") or str(file_id)) + ".csv",
                                 "text/csv")
-    att = client.get_file_bytes(str(file_id))
+    att = sous_plafond(lambda: client.get_file_bytes(str(file_id), max_bytes=max_bytes))
     return ResolvedFile(att["data"], att.get("filename") or str(file_id),
                         att.get("mimeType") or "application/octet-stream")
 
 
-def _from_gmail(src: dict) -> ResolvedFile:
+def _from_gmail(src: dict, max_bytes: int) -> ResolvedFile:
     message_id, filename = src.get("message_id"), src.get("filename")
     if not message_id or not filename:
         raise FileSourceError("source gmail : `message_id` et `filename` requis.")
     from oto.tools.google.gmail.lib.gmail_client import GmailClient
     client = GmailClient(credentials=_google_creds(src.get("account"), "gmail"))
-    att = client.get_attachment(message_id, filename, int(src.get("index", 0)))
+    index = int(src.get("index", 0))
+    att = sous_plafond(
+        lambda: client.get_attachment(message_id, filename, index, max_bytes=max_bytes),
+        sinon="Open the message in Gmail, or take a smaller file.")
     return ResolvedFile(att["data"], att.get("filename") or filename,
                         att.get("mimeType") or "application/octet-stream")
 
@@ -507,8 +511,9 @@ def _from_content(src: dict, max_bytes: int) -> ResolvedFile:
     return ResolvedFile(data, nom, str(mime))
 
 
+# Tous bornent la taille EUX-MÊMES, avant de matérialiser les octets. Ceux-ci lèvent les
+# erreurs de leur client Google, que `resolve` traduit ; les suivants, `FileSourceError`.
 _RESOLVERS = {"drive": _from_drive, "gmail": _from_gmail}
-# Les résolveurs qui bornent la taille EUX-MÊMES, avant de matérialiser les octets.
 _RESOLVERS_BORNES = {"url": _from_url, "project_file": _from_project_file,
                      "api": _from_api, "content": _from_content,
                      "unipile": _from_unipile, "transit": _from_transit,
@@ -561,7 +566,7 @@ def resolve(source: Any, *, max_bytes: int = DEFAULT_MAX_BYTES,
                 f"source `kind`={kind!r} inconnu (attendu : drive, gmail, outlook, url, "
                 f"project_file, api, content, unipile, transit).{_KINDS_RENOMMES.get(kind, '')}")
         try:
-            rf = fn(source)
+            rf = fn(source, max_bytes)
         except FileSourceError:
             raise
         except Exception as e:  # erreur client connecteur (Drive/Gmail) → actionnable

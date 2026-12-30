@@ -286,17 +286,37 @@ def test_chaque_hote_epingle_dit_ou_il_tourne():
     tourne : `hebergement` lève, et ce banc le voit."""
     for m in runner_models.MODELES:
         h = runner_models.hebergement(m.id)
-        assert h and h["region"] in ("us", "eu", "cn") and h["hosts"], m.id
+        assert h is None or (h["region"] in ("us", "eu", "cn") and h["hosts"]), m.id
+        lieu = runner_models.lieu_de_traitement(m.id)
+        assert lieu["note"] and lieu["maker"]["name"], m.id
+        # Les hôtes d'un modèle ont tous une région, ou aucun : sinon `hosting` nul
+        # cacherait un hôte en Chine.
+        slugs, _ = runner_models._chaine(m)
+        assert len({runner_models.HOTES[s][1] is None for s in slugs}) == 1, m.id
 
 
 def test_la_region_d_un_modele_est_la_pire_de_ses_hotes(monkeypatch):
-    assert runner_models.hebergement("claude-sonnet-5")["region"] == "us"
-    assert runner_models.hebergement("mistral-large-2512")["region"] == "eu"
+    # Aucun lieu prouvé : `hosting` nul, et le lieu dit à côté.
+    for sans, pays in (("claude-sonnet-5", "US"), ("sub:sonnet", "US"),
+                       ("mistral-large-2512", "FR")):
+        assert runner_models.hebergement(sans) is None
+        lieu = runner_models.lieu_de_traitement(sans)
+        assert (lieu["status"], lieu["maker"]["country"]) == ("not_guaranteed", pays)
+    assert runner_models.lieu_de_traitement("mistral-large-2512")["note"] == (
+        "Mistral AI, a French company; the provider does not commit to a processing "
+        "location.")
     flash = runner_models.hebergement(FLASH)
     assert flash["region"] == "cn" and flash["router"] == {"name": "OpenRouter", "region": "us"}
     assert [(h["name"], h["region"], h["role"]) for h in flash["hosts"]] == [
         ("StepFun", "cn", "first"), ("StreamLake", "cn", "backup"),
         ("DeepInfra", "us", "last_backup")]
+    # StepFun ne déclare aucun lieu : `cn` pour le filtre, non garanti dans la phrase.
+    assert runner_models.lieu_de_traitement(FLASH)["status"] == "not_guaranteed"
+    assert runner_models.lieu_de_traitement(FLASH)["note"] == (
+        "Requests first go through OpenRouter, an American company. StepFun: Terms "
+        "governed by Hong Kong law; processing location not guaranteed. StreamLake, "
+        "DeepInfra: Region declared by the host, as recorded on 2026-11-12.")
+    assert runner_models.lieu_de_traitement("minimax/minimax-m3")["status"] == "declared"
     # MiniMax M3 : deux hôtes, tous aux US.
     minimax = runner_models.hebergement("minimax/minimax-m3")
     assert minimax["region"] == "us"
@@ -309,6 +329,8 @@ def test_la_region_d_un_modele_est_la_pire_de_ses_hotes(monkeypatch):
     mixte = runner_models.hebergement(FLASH)
     assert mixte["hosts"][0]["region"] == "us" and mixte["region"] == "cn"
     assert runner_models.hebergement("inconnu") is None
+    assert runner_models.lieu_de_traitement("inconnu") is None
+    assert runner_models.en_chine("inconnu") is False
 
 
 def test_un_hote_inconnu_leve(monkeypatch):
@@ -342,6 +364,17 @@ def test_ecartee_la_chine_n_est_plus_proposee_ni_posable(chine):
     assert (e.value.status, e.value.code) == (403, "model_region_blocked")
     _modele.exige_region_permise(42, "claude-sonnet-5")
     _modele.exige_region_permise(42, "mistral-large-2512")
+
+
+def test_le_filtre_n_ecarte_que_les_modeles_d_un_hote_en_chine(chine):
+    """Tout le catalogue, filtre posé puis levé : un lieu non garanti ou qui dépend de
+    l'installation n'écarte rien."""
+    from oto_mcp.capabilities import _modele
+    ecartes = {"deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4-pro"}
+    for permise, attendu in ((False, ecartes), (True, set())):
+        chine["permise"] = permise
+        assert {m.id for m in runner_models.MODELES
+                if _modele.region_bloquee(42, m.id)} == attendu
 
 
 def test_permise_par_defaut_rien_ne_change(chine):

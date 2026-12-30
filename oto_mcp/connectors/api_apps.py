@@ -52,7 +52,7 @@ CONNECTOR = store.CONNECTOR
 #: authentifier, jamais un secret.
 CONNECTION_FIELDS = ("base_url", "auth_mode", "header_name", "query_param", "doc_path",
                      "token_url", "scope", "session", "authorize_url", "oauth_client_id",
-                     "resource", "protocol")
+                     "resource", "protocol", api_card.CALLER_FIELD)
 #: Ce qu'une clé apporte : ses secrets, et l'identifiant qui va avec (le login d'un
 #: couple basic, le client d'un oauth2 client-credentials). En `oauth2_user`, le jeton de
 #: renouvellement du MEMBRE, posé par le flux « Connecter » (`auth/api_oauth.py`).
@@ -190,6 +190,14 @@ def valider_connexion(given: dict, *, titulaire: tuple,
         raise AppRefused(400, "invalid_app_connection",
                          f"`auth_mode` must be one of {', '.join(api_card.AUTH_MODES)}.")
     champs = _champs()
+    choix = champs[api_card.CALLER_FIELD].choices
+    if out.get(api_card.CALLER_FIELD, "off") not in choix:
+        raise AppRefused(400, "invalid_app_connection",
+                         f"`{api_card.CALLER_FIELD}` must be one of {', '.join(choix)}.")
+    if api_card.is_caller_header(out.get("header_name")):
+        raise AppRefused(400, "invalid_app_connection",
+                         f"`header_name`: `{api_card.CALLER_HEADER}` is reserved, oto sets "
+                         "it itself.")
     # An MCP server in `oauth2_user` mode SAYS where to sign in: what discovery finds
     # (`auth/mcp_discovery.py`) may be left empty here, filled at the first Connect.
     decouvrable = (set(("authorize_url", "token_url", "oauth_client_id"))

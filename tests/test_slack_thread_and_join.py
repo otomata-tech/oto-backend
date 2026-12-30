@@ -466,7 +466,7 @@ def test_les_appels_slack_restent_VUS_par_la_sonde_version_skew():
     """
     import ast
     from pathlib import Path
-    import tests.test_tools_client_methods_exist as guard
+    import test_tools_client_methods_exist as guard
 
     tree = ast.parse(Path(guard._TOOLS_DIR / "slack.py").read_text())
     vues = guard._methods_called_on_client(tree)

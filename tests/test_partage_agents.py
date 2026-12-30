@@ -390,6 +390,21 @@ def test_un_travail_lance_a_la_main_n_est_pas_touche(org):
     assert A.masquer_charges(ResolvedCtx(sub=AUTRE, org_id=ORG), [j]) == [j]
 
 
+def test_le_travail_d_une_recette_d_app_reste_a_qui_l_a_lance_et_aux_admins(org):
+    j = {"id": 4, "sub": LECTEUR, "status": "done", "result": {"recipe_receipt": {"result": 1}},
+         "last_error": "e", "attempt_errors": [{"error": "e"}], "run_note": "n",
+         "payload": {"recipe": {"slug": "s", "params": {"mois": "2026-12"}}, "app_id": 5,
+                     "app_recipe": "brouillons", "label": "App — recette s",
+                     "model_family": "recette", "tools": ["oto_recipe"]}}
+    for sub in (LECTEUR, ADMIN):
+        assert A.masquer_charges(ResolvedCtx(sub=sub, org_id=ORG), [j]) == [j]
+    masque, = A.masquer_charges(ResolvedCtx(sub=AUTRE, org_id=ORG), [j])
+    assert masque["payload"] == {"label": "App — recette s", "model_family": "recette",
+                                 "payload_redacted": True}
+    assert (masque["id"], masque["status"]) == (4, "done")
+    assert [masque[k] for k in ("result", "last_error", "attempt_errors", "run_note")] == [None] * 4
+
+
 def test_les_travaux_d_un_agent_SUPPRIME_restent_a_qui_les_portait_et_aux_admins(org):
     j = {"id": 3, "sub": PROPRIETAIRE,
          "payload": {"trigger_id": 99, "procedure": "veille", "input": "consigne"}}

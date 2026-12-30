@@ -362,7 +362,7 @@ def test_sans_reglages_le_refus_nomme_la_cle(env, monkeypatch):
     assert env.auth.app_disponible(SUB) is False
     with pytest.raises(RuntimeError) as e:
         env.auth.app()
-    assert "client_secret" in str(e.value) and 'connector="microsoft"' in str(e.value)
+    assert "client_secret" in str(e.value) and '"connector": "microsoft"' in str(e.value)
 
 
 def test_le_dialogue_d_un_service_demande_ses_scopes(env):

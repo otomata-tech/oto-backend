@@ -18,6 +18,7 @@ Deux corrections valables pour tout fournisseur, mesurées au banc :
 """
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 MAX_LOCUTEURS = 3
@@ -148,6 +149,40 @@ def render(tours: list[dict], *, filename: str, duration_s: Optional[float]) -> 
             tete.append(f"[{_horloge(t['start'])}]")
         paragraphes.append((" ".join(tete) + " — " if tete else "") + t["text"])
     return "\n\n".join(paragraphes) + "\n"
+
+
+def reperes(tours: list[dict]) -> list[dict]:
+    """Les tours SANS leurs mots : qui, de quand à quand. Ce qu'un travail garde quand la
+    page porte le texte — la page n'a que le début de chaque tour, à la seconde."""
+    return [{**t, "text": ""} for t in tours]
+
+
+def recomposer(corps: str, tours: list[dict]) -> Optional[list[dict]]:
+    """L'inverse de `render` : les tours de `tours` (leurs repères suffisent), avec le
+    texte lu dans le corps de la page. `None` si un tour ne s'y retrouve plus.
+
+    Un tour se reconnaît à sa tête (un nom en gras s'il avait un locuteur, son instant),
+    dans l'ordre ; le nom lui-même est libre, une voix se renomme dans la page. Un
+    paragraphe ajouté est ignoré. Un tour sans aucune tête n'a que sa PLACE pour se
+    reconnaître : la page doit alors avoir gardé sa ligne de provenance et son nombre de
+    paragraphes."""
+    paragraphes = corps.removesuffix("\n").split("\n\n")
+    if any(not t["speaker"] and t.get("start") is None for t in tours):
+        if len(paragraphes) != len(tours) + 1:
+            return None
+        paragraphes = paragraphes[1:]
+    suite = iter(paragraphes)
+    out: list[dict] = []
+    for t in tours:
+        tete = [r"\*\*[^*\n]+\*\*"] if t["speaker"] else []
+        if t.get("start") is not None:
+            tete.append(re.escape(f"[{_horloge(t['start'])}]"))
+        motif = re.compile((" ".join(tete) + " — " if tete else "") + r"(.*)", re.DOTALL)
+        trouve = next((m for p in suite if (m := motif.fullmatch(p))), None)
+        if trouve is None:
+            return None
+        out.append({**t, "text": trouve.group(1)})
+    return out
 
 
 def word_count(tours: list[dict]) -> int:

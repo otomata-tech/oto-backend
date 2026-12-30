@@ -24,6 +24,7 @@ Each connector carries the 3 axes of the platform model:
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 
 
@@ -84,6 +85,9 @@ class CredentialField:
     # Anthropic key, where a session token or an admin key would be accepted, then
     # refused by every worker.
     prefixes: tuple[str, ...] = ()
+    # Says whether a value is RESERVED by oto for this field: refused at WRITE time. E.g.
+    # the key's header name of `api`, which cannot be the header oto sets itself.
+    reserved: Callable[[str], bool] | None = None
     # True = the value lives in `connector_credentials.meta`, IN CLEAR, and not in the
     # encrypted blob (14/09/2026). For a NON-secret field added to a connector whose
     # credentials are already set: the shape of the encrypted blob depends only on the fields that

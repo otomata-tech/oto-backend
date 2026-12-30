@@ -9,6 +9,7 @@ another account cannot answer, and an answer that is not for what waits.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import uuid
@@ -446,3 +447,55 @@ def test_reponse_dite_par_le_chemin_normal_d_un_appel(monde, modele, monkeypatch
     assert row is not None, "the spoken answer must be journaled as an elevenlabs_act call"
     assert row["quantity"] == 7, "eleven_flash_v2_5: 13 characters → ceil(6.5) credits"
     assert row["org_id"] == monde["org"]
+
+
+@pytest.mark.parametrize("reglage", ["on", "off"])
+def test_en_tant_que_une_carte_qui_dit_l_appelant(monde, modele, monkeypatch, dns_simule,
+                                                  cle_maitre, reglage):
+    """The agent driven while viewing oto as someone else (a super admin who accepted to
+    write): the view is still known INSIDE the stream, where the tool runs. A Custom API
+    whose card names the caller refuses, as the model's result; nothing leaves."""
+    import requests
+    from oto_mcp import access, credentials_store, db
+    from oto_mcp.api import routes as api_routes
+    from oto_mcp.connectors import activation
+    operateur = "usr_copilot_operateur"
+    dns_simule.update({"crm.example.test": {"93.184.216.34"}})
+    db.upsert_user(operateur, email=f"{operateur}@copilot.invalid", name=operateur)
+    activation.set_activation("api", True, org_id=None, set_by=A)
+    compte = f"carte_{reglage}"
+    credentials_store.set_credential(
+        credentials_store.MEMBER, credentials_store.member_id(monde["org"], A), "api",
+        credentials_store.pack_secret("api", {
+            "base_url": "https://crm.example.test", "auth_mode": "bearer", "token": "t",
+            "caller_header": reglage}), set_by=A, account=compte)
+    partis = []
+
+    def send(self, demande, **k):
+        partis.append(demande.headers.get("X-Oto-Sub"))
+        r = requests.Response()
+        r.status_code, r.request, r.url = 200, demande, demande.url
+        r.raw = io.BytesIO(b"{}")
+        return r
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    for nom in ("is_super_admin", "is_platform_operator"):
+        monkeypatch.setattr(access, nom, lambda sub: sub == operateur)
+    servie = api_routes.ViewAsMiddleware(monde["client"].app, _Verifier())
+
+    async def app(scope, receive, send):
+        # ASGI 2.4: a stream does not poll `receive` while it is served.
+        await servie({**scope, "asgi": {"version": "3.0", "spec_version": "2.4"}},
+                     receive, send)
+    client = TestClient(app)
+    modele.script = [_outil("tu_v", "oto_call", {"name": "api_get", "arguments": {
+        "path": "/x", "_account": compte}}), _fin("Read.")]
+    evs = _evs(client.post("/api/copilot/turns", json={"text": "read it"}, headers={
+        **_h(operateur, monde["org"]), "X-Oto-View-As": A, "X-Oto-View-As-Write": "1"}))
+    assert evs[-1]["type"] == "done"
+    rendu = json.dumps(modele.requetes[-1]["messages"])
+    if reglage == "off":
+        assert partis == [None], rendu
+        return
+    assert partis == []
+    assert "viewing oto as someone else" in rendu and "Nothing was sent" in rendu
+    assert operateur not in rendu

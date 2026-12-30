@@ -38,6 +38,7 @@ from fastmcp.tools import ToolResult
 from mcp.types import TextContent
 
 from .. import access
+from ..fichier_borne import TEAMS_IMAGE_MAX, sous_plafond
 from ._microsoft_graph import (bad, client_for, markdown_html, need, raw,
                                read_under_tier, refuse_ignored, run)
 from .lecture import ACTE, LECTURE
@@ -137,11 +138,15 @@ def register(mcp: FastMCP) -> None:
         from ..file_content import MediaUnavailable, render_for_agent
         from .web import image_format
 
+        def lire(c):
+            return sous_plafond(lambda: c.get_hosted_content(ref, max_bytes=TEAMS_IMAGE_MAX),
+                                sinon="Open the message in Teams (its `webUrl`).")
+
         if "/channels/" in ref:
-            octets = _lecture_canal(lambda c: c.get_hosted_content(ref))
+            octets = _lecture_canal(lire)
         else:
             c = _client()
-            octets = _run(lambda: c.get_hosted_content(ref))
+            octets = _run(lambda: lire(c))
         fmt = image_format(octets)
         if fmt is not None and len(octets) <= _IMAGE_INLINE_MAX:
             from fastmcp.utilities.types import Image

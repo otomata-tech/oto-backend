@@ -53,6 +53,7 @@ from ..connectors import flow as connector_flow
 from ..connectors import health as connector_health
 from ..connectors import link as connector_link
 from . import flow as oauth_flow
+from .app_instance import commande
 
 logger = logging.getLogger("oto_mcp.auth.instagram_meta")
 
@@ -69,12 +70,6 @@ _CALLBACK_PATH = "/api/instagram_meta/oauth/callback"
 #: returned by an API: the admin console says set / not set, and nothing in this module
 #: writes it into a message or a log.
 _REGLAGES = ("app_id", "app_secret")
-
-#: The command that sets them. It lives IN the refusal message: a diagnostic that
-#: does not state the gesture sends people searching, and that is how a valid
-#: configuration gets relaunched six times.
-_COMMANDE = ('oto_admin_connector_setting(op="set", connector="instagram_meta", '
-             'key="<key>", value="<value>")')
 
 
 def _coeur():
@@ -136,7 +131,7 @@ def app():
             f"The `instagram_meta` connector is not configured on this "
             f"instance: {', '.join(manquantes)} missing. It is not your "
             f"account — there is nothing for you to do: notify the instance "
-            f"operator, who sets them with {_COMMANDE}.")
+            f"operator, who sets them with {commande('instagram_meta')}.")
     poses = _reglages()
     return _coeur().InstagramApp(app_id=poses["app_id"],
                                  app_secret=poses["app_secret"])
@@ -345,7 +340,7 @@ def avertir_au_demarrage() -> None:
         logger.warning(
             "instagram_meta: connector mounted but NOT configured — %s "
             "missing. The \"Connect\" button will refuse and say so. "
-            "Set with: %s", ", ".join(manquantes), _COMMANDE)
+            "Set with: %s", ", ".join(manquantes), commande("instagram_meta"))
 
 
 # --- the return: the callback hands over, the front completes (`auth/flow.py`) ------

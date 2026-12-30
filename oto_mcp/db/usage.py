@@ -19,7 +19,7 @@ import psycopg
 
 logger = logging.getLogger(__name__)
 
-from ..journal_secrets import masquer_urls, masquer_urls_des_valeurs
+from ..journal_secrets import erreur_au_journal, masquer_urls_des_valeurs
 from . import journal_calls, journal_jour, lecteur_activite
 from ._conn import _connect
 from .index_releve import (OUTILS_AU_COUT, OUVERTURE_PAR_RUN, PREDICAT_OUVERTURE,
@@ -80,7 +80,7 @@ def _valeurs_tool_call(row: dict) -> tuple:
     masques d'URL appliqués ici, au seul point d'écriture commun (cf. `insert_tool_call`)."""
     error = row.get("error")
     if error:
-        error = masquer_urls(str(error))
+        error = erreur_au_journal(str(error))
     args = masquer_urls_des_valeurs(row.get("args"))
     return (
         row.get("server") or "oto", row.get("kind") or "mcp",
@@ -128,7 +128,7 @@ def insert_tool_call(row: dict) -> None:
     'settlement' = ligne de coût d'un relevé serveur, facturée mais hors des lentilles
     d'usage, `journal_jour.KIND_RELEVE`). Best-effort côté middleware — jamais bloquant.
 
-    `error` passe par `journal_secrets.masquer_urls` ICI, au seul point d'écriture
+    `error` passe par `journal_secrets.erreur_au_journal` ICI, au seul point d'écriture
     commun à tous les écrivains (middleware MCP, gestes REST, worker…) : un texte
     d'erreur amont recopie parfois une URL avec sa clé (F-049 : Playwright et la
     `connectUrl` Browserbase `?apiKey=…`), et `tool_calls.error` est lu par les

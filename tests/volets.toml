@@ -33,6 +33,7 @@ tests = [
   "tests/test_capability_outputs.py",
   "tests/test_sorties_listes_projetees.py",
   "tests/test_mcp_errors_facade.py",
+  "tests/test_telechargements_bornes.py",
   "tests/test_attempt_errors_traverse_le_contrat.py",
   "tests/test_openapi.py",
   "tests/test_openapi_sections_330.py",
@@ -117,6 +118,7 @@ chemins = [
   "oto_mcp/version.py",
   "oto_mcp/version_header.py",
   "oto_mcp/sentry_setup.py",
+  "oto_mcp/adresses.py",
   "oto_mcp/hang_watch.py",
   "oto_mcp/loop_watch.py",
   "oto_mcp/boucles_de_fond.py",
@@ -141,6 +143,7 @@ chemins = [
   "oto_mcp/ferme.py",
   "oto_mcp/scheduler.py",
   "oto_mcp/interrupteurs.py",
+  "oto_mcp/contenus_reduits.py",
   "oto_mcp/handshake_log.py",
   "oto_mcp/empreinte_deps.py",
   "oto_mcp/entetes_securite.py",
@@ -168,6 +171,7 @@ chemins = [
   "oto_mcp/auth/__init__.py",
   "oto_mcp/auth/anon.py",
   "oto_mcp/auth/annuaire.py",
+  "oto_mcp/auth/assistants_logto.py",
   "oto_mcp/auth/decouverte.py",
   "oto_mcp/auth/entree_mcp.py",
   "oto_mcp/auth/flow.py",
@@ -306,6 +310,7 @@ chemins = [
   "oto_mcp/api/public.py",
   "oto_mcp/api/receveurs.py",
   "oto_mcp/api/routes.py",
+  "oto_mcp/api/routes_a_op.py",
   "oto_mcp/api/routes_lourdes.py",
   # La base : connexion, schéma assemblé, migrations, tables partagées.
   "oto_mcp/db/__init__.py",
@@ -396,6 +401,7 @@ chemins = [
   "oto_mcp/capabilities/node_view.py",
   "oto_mcp/capabilities/recent_changes.py",
   "oto_mcp/db/recent_changes.py",
+  "oto_mcp/inscriptions.py",
   "oto_mcp/partage_en_attente.py",
 ]
 
@@ -575,12 +581,13 @@ tests = [
   "tests/**/test_repli*.py",
   "tests/**/test_migration_20261212_repli_plateforme.py",
   "tests/**/test_migration_20261215_repli_quand.py",
-  "tests/**/test_migration_20261222_repli_modeles.py",
+  "tests/**/test_migration_20261230_repli_modeles.py",
   "tests/**/test_declencheur*.py",
   "tests/**/test_webhook*.py",
   "tests/**/test_slack_events.py",
   "tests/**/test_slack_agent_posts_db.py",
   "tests/**/test_slack_reglage.py",
+  "tests/api/test_slack_reglage_rest.py",
   "tests/**/test_migration_20261109_slack_mention_only.py",
   "tests/**/test_migration_20261119_slack_mention_dflt.py",
   "tests/**/test_slack_post_note_l_agent.py",
@@ -617,9 +624,10 @@ sources = [
   "oto_mcp/transcription_worker.py",
   "oto_mcp/capabilities/transcription.py",
   "oto_mcp/db/transcription.py",
+  "oto_mcp/db/conservation_transcriptions.py",
   "oto_mcp/db/schema/transcription.py",
 ]
-tests = ["tests/**/test_transcri*.py"]
+tests = ["tests/**/test_transcri*.py", "tests/**/test_conservation_transcriptions*.py"]
 
 [[volet]]
 nom = "export de périmètre"
@@ -674,10 +682,12 @@ sources = [
   "oto_mcp/capabilities/apps_manifeste.py",
   "oto_mcp/capabilities/apps_appel.py",
   "oto_mcp/capabilities/apps_roles.py",
+  "oto_mcp/capabilities/apps_recettes_ouvertes.py",
   "oto_mcp/capabilities/apps_garde_fous.py",
   "oto_mcp/capabilities/apps_sections.py",
   "oto_mcp/capabilities/apps_auteur_prevenu.py",
   "oto_mcp/capabilities/apps_reprise.py",
+  "oto_mcp/capabilities/apps_retraits.py",
   "oto_mcp/capabilities/apps_html.py",
   "oto_mcp/capabilities/apps_versions.py",
   "oto_mcp/capabilities/apps_source.py",
@@ -778,6 +788,7 @@ sources = [
   "oto_mcp/outreach_optout.py",
   "oto_mcp/capabilities/outreach.py",
   "oto_mcp/capabilities/scheduled_emails.py",
+  "oto_mcp/db/conservation_emails.py",
   "oto_mcp/db/emails.py",
   "oto_mcp/db/outreach.py",
   "oto_mcp/db/schema/emails.py",
@@ -785,7 +796,7 @@ sources = [
   "oto_mcp/tools/email.py",
   "oto_mcp/tools/mail_obfuscation.py",
 ]
-tests = ["tests/**/test_email*.py", "tests/**/test_outreach*.py", "tests/**/test_mail*.py",
+tests = ["tests/**/test_email*.py", "tests/**/test_conservation_emails*.py", "tests/**/test_outreach*.py", "tests/**/test_mail*.py",
          "tests/**/test_markdown_assaini.py", "tests/**/test_markdown_microsoft.py",
          "tests/**/test_gmail_signature_178.py"]
 
@@ -796,11 +807,16 @@ sources = [
   "oto_mcp/csv_*.py",
   "oto_mcp/media_store.py",
   "oto_mcp/retrait_seau.py",
+  "oto_mcp/objets_a_retirer.py",
+  "oto_mcp/db/objets_a_retirer.py",
+  "oto_mcp/db/schema/stockage.py",
   "oto_mcp/transit.py",
   "oto_mcp/upload_tokens.py",
   "oto_mcp/large_uploads.py",
   "oto_mcp/liens_fichiers.py",
   "oto_mcp/fichiers_echus.py",
+  "oto_mcp/fichier_borne.py",
+  "oto_mcp/places_audio.py",
   "oto_mcp/capabilities/uploads.py",
   "oto_mcp/api/uploads.py",
   "oto_mcp/api/upload_page.py",
@@ -811,11 +827,13 @@ sources = [
   "oto_mcp/tools/images_base64.py",
   "oto_mcp/formula_backfill_worker.py",
 ]
-tests = ["tests/**/test_file*.py", "tests/**/test_upload*.py", "tests/**/test_csv*.py", "tests/**/test_media*.py",
+tests = ["tests/**/test_file*.py", "tests/test_fichier_borne.py", "tests/test_places_audio.py", "tests/**/test_upload*.py", "tests/**/test_csv*.py", "tests/**/test_media*.py",
          "tests/test_transit.py", "tests/test_large_uploads.py",
          "tests/**/test_liens_fichiers*.py",
          "tests/test_migration_20261202_file_expiry.py",
-         "tests/test_migration_20261202_large_upload_slots.py"]
+         "tests/test_migration_20261202_large_upload_slots.py",
+         "tests/test_objets_a_retirer*.py",
+         "tests/test_migration_20261225_objets_a_retirer.py"]
 
 [[volet]]
 nom = "recherche"
@@ -836,6 +854,10 @@ tests = ["tests/**/test_search*.py", "tests/**/test_recherche*.py", "tests/**/te
 [[volet]]
 nom = "journal et suivi"
 sources = [
+  "oto_mcp/appels_relayes.py",
+  "oto_mcp/outils_connus.py",
+  "oto_mcp/journal_messages.py",
+  "oto_mcp/journal_reglages.py",
   "oto_mcp/journal_secrets.py",
   "oto_mcp/journal_erreurs.py",
   "oto_mcp/capabilities/monitoring.py",

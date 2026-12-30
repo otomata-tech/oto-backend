@@ -102,6 +102,14 @@ PRETS_DE_COMPTE: dict[str, str] = {
 }
 
 
+# Les références qui ne retiennent rien : la base les VIDE (`ON DELETE SET NULL`) quand ce
+# qu'elles désignent part, et la ligne reste entière. Un fichier joint est à son tableau :
+# l'app par laquelle il est arrivé et qui l'a déposé ne sont que sa provenance.
+DETACHEES: frozenset[tuple[str, str]] = frozenset({
+    ("app_row_files", "app_id"), ("app_row_files", "uploaded_by"),
+    ("app_row_file_deletions", "uploaded_by"), ("app_row_file_deletions", "deleted_by")})
+
+
 class PurgeRefusee(RuntimeError):
     """La purge ne peut pas partir. `code` nomme le refus ; rien n'a été écrit."""
 
@@ -337,11 +345,12 @@ def refus(conn, lu: Lecture) -> None:
 
 
 def references_entrantes(conn, lu: Lecture) -> dict[str, int]:
-    """Les lignes qui RESTENT et désignent par clé étrangère une ligne supprimée."""
+    """Les lignes qui RESTENT et désignent par clé étrangère une ligne supprimée, hors
+    `DETACHEES`."""
     ecrites = set(lu.ecrites)
     out: dict[str, int] = {}
     for k in lu.schema.cles:
-        if k.cible not in ecrites:
+        if k.cible not in ecrites or (k.table, *k.colonnes) in DETACHEES:
             continue
         reste = f"NOT ({lu.pred(k.table)})" if k.table in ecrites else "TRUE"
         sql = (f"SELECT count(*) AS n FROM {k.table} WHERE {reste} AND "
@@ -431,7 +440,8 @@ def objets(conn, lu: Lecture, base_publique: str) -> tuple[set[str], set[str]]:
     """(préfixes de propriétaire, clés hors de ces préfixes) des objets du tenant.
 
     Une clé du stockage est `<famille>/<propriétaire>/…` (`media_store`) : sous le préfixe
-    d'un propriétaire du périmètre, tout est à lui. Les clés que la base désigne et qui
+    d'un propriétaire du périmètre, tout est à lui, sauf les fichiers joints à une ligne
+    d'un tableau d'autrui (`cles_d_autrui`). Les clés que la base désigne et qui
     tombent HORS de ces préfixes sont rendues à part, pour examen : jamais supprimées."""
     q = lambda v: quote(str(v), safe="")  # noqa: E731
     ids = lambda t: [r["id"] for r in conn.execute(  # noqa: E731
@@ -457,6 +467,38 @@ def objets(conn, lu: Lecture, base_publique: str) -> tuple[set[str], set[str]]:
                 f"SELECT DISTINCT {col} AS v FROM {t} WHERE ({lu.pred(t)}) "
                 f"AND {col} LIKE %(r)s", {**lu.params, "r": racine + "%"})}
     return prefixes, {c for c in cles if not any(c.startswith(p) for p in prefixes)}
+
+
+def cles_de_fichiers_de_ligne(conn, lu: Lecture) -> set[str]:
+    """Les clés des fichiers joints aux lignes de tableau du tenant. Elles se retirent une
+    à une : leur préfixe est celui de l'app par laquelle ils sont arrivés, et elle a pu
+    être supprimée depuis."""
+    return {r["v"] for r in conn.execute(
+        f"SELECT DISTINCT s3_key AS v FROM app_row_files WHERE {lu.pred('app_row_files')}",
+        lu.params)}
+
+
+# Un fichier qui a encore un propriétaire. Sans tableau ni org, il n'est à personne : il
+# attendait la purge de maintenance, et part avec l'app sous laquelle il est rangé.
+_A_QUELQU_UN = "(ns_id IS NOT NULL OR org_id IS NOT NULL)"
+
+
+def cles_d_autrui(conn, lu: Lecture, prefixes: set[str]) -> set[str]:
+    """Les clés sous les `prefixes` du tenant qui ne sont PAS à lui : un fichier joint suit
+    son tableau, pas l'app par laquelle il est arrivé. Tableau hors du périmètre, l'objet
+    reste."""
+    return {c for c in (r["v"] for r in conn.execute(
+        "SELECT DISTINCT s3_key AS v FROM app_row_files "
+        f"WHERE {_A_QUELQU_UN} AND ({lu.pred('app_row_files')}) IS NOT TRUE", lu.params))
+        if any(c.startswith(p) for p in prefixes)}
+
+
+def encore_designees(conn, prefixes: set[str], cles: set[str]) -> set[str]:
+    """Parmi les objets à retirer (sous les `prefixes`, ou dans `cles`), ceux qu'une ligne de
+    fichier désigne encore. À lire une fois la base purgée : ce qui y reste est à autrui."""
+    return {c for c in (r["v"] for r in conn.execute(
+        f"SELECT DISTINCT s3_key AS v FROM app_row_files WHERE {_A_QUELQU_UN}"))
+        if c in cles or any(c.startswith(p) for p in prefixes)}
 
 
 def hors_base(conn, lu: Lecture) -> dict[str, list[str]]:

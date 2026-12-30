@@ -13,7 +13,7 @@ from oto_mcp import error_taxonomy, refused_identifier
 from oto_mcp.mcp_errors import McpError
 from oto_mcp.middleware.call_context import CallContextMiddleware
 from mcp.types import INVALID_PARAMS, ErrorData
-from tests._client_hors_reseau import appeler, envois  # noqa: F401
+from _client_hors_reseau import appeler, envois  # noqa: F401
 
 
 def _refus(valeur, nom="internal_name", **k) -> PathSegmentRefused:

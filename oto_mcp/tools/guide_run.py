@@ -79,7 +79,7 @@ def _run_d_autrui(run_id: str) -> bool:
         logger.warning("owner of run %s unreadable: its rows are not released "
                        "(fail-closed)", run_id, exc_info=True)
         return True
-    return head is not None and head.get("sub") != sub
+    return head is not None and not db.run_thread.est_le_sien(head, sub)
 
 
 async def _run_ouvert(ctx: Context, run_id: str) -> bool:

@@ -129,7 +129,7 @@ def test_la_fiche_dit_l_acces_standard_et_les_trois_reglages():
     corps = " ".join(s.body_md for s in providers.REGISTRY[CONNECTEUR].doc_sections)
     assert "standard access" in corps
     for cle in _COORDONNEES:
-        assert f'key="{cle}"' in corps
+        assert f'"key": "{cle}"' in corps
 
 
 # ── Flux hébergé ────────────────────────────────────────────────────────────
@@ -161,7 +161,7 @@ def test_sans_reglages_le_refus_nomme_la_cle(env, monkeypatch):
     assert env.auth.app_disponible(SUB) is False
     with pytest.raises(RuntimeError) as e:
         env.auth.app()
-    assert "config_id" in str(e.value) and "oto_admin_connector_setting" in str(e.value)
+    assert "config_id" in str(e.value) and "POST /api/admin/connectors/settings" in str(e.value)
 
 
 def test_le_dialogue_part_avec_l_application_de_l_instance(env):

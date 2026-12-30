@@ -47,12 +47,11 @@ def test_jamais_le_defaut_quand_une_famille_d_avant_est_servie():
     assert rm.famille(defaut) == "anthropic"
 
 
-def test_hebergement_dit_ue_et_le_fabricant():
-    h = rm.hebergement(ID)
-    assert h["region"] == "eu"
-    assert h["hosts"] == [{"name": "Self-hosted", "region": "eu", "role": "only"}]
-    assert h["maker"] == {"name": "Thinking Machines Lab", "country": "US"}
-    assert h["router"] is None
+def test_le_lieu_depend_de_l_installation_et_le_fabricant_reste_dit():
+    assert rm.hebergement(ID) is None
+    assert rm.lieu_de_traitement(ID) == {
+        "status": "installation_dependent", "note": "Depends on the installation.",
+        "maker": {"name": "Thinking Machines Lab", "country": "US"}}
 
 
 def test_charge_du_travail_porte_famille_et_plafond():

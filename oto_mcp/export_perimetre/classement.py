@@ -46,8 +46,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..ownership import TYPE_RESSOURCE_DATASTORE, TYPE_RESSOURCE_PROCEDURE
-from .regles import (Compte, Ou, ParEntite, ParGroupe, ParOrg, ParSub, ParSubSansOrg,
-                     ParTenant, Regle, Via)
+from .regles import (Compte, Ou, ParEntite, ParGroupe, ParOrg, ParOrgSansParent, ParSub,
+                     ParSubSansOrg, ParTenant, Regle, Via)
 
 POSSEDEE = "possedee"
 INDIRECTE = "indirecte"
@@ -147,12 +147,22 @@ CLASSEMENT: dict[str, Table] = {
     "large_upload_slots": exclue(_PROJETS, "dépôt de gros fichier en cours : un état "
                                  "éphémère, compté pour le plafond de l'org, qui ne "
                                  "survit pas à une bascule (son lien signé non plus)"),
+    "objets_a_retirer": exclue(Ou((Via("projects", ("project_id",), fk=False),
+                                   _ORG_OU_COMPTE)),
+                               "objet déjà retiré de l'application, qui attend son "
+                               "effacement du stockage d'ici : rien à emporter"),
     "project_file_texts": indirecte(Via("project_files", ("file_id",))),
     "docs": indirecte(_PROJETS, secrets=("public_token_enc",)),
     "doc_revisions": indirecte(_DOCS),
     "apps": possedee(ParEntite()),
     "app_projects": indirecte(_APPS),
     "app_files": indirecte(_APPS, hors_base=("s3_key",), comptes=("sub",)),
+    # Le tableau supprimé laisse la ligne de fichier (et son objet) jusqu'à la purge : elle
+    # reste à l'org où le tableau vivait à sa suppression.
+    "app_row_files": possedee(Ou((_TABLEAUX, ParOrgSansParent("ns_id"))),
+                              hors_base=("s3_key",), comptes=("uploaded_by",)),
+    "app_row_file_deletions": exclue(ParOrg(), "la trace des retraits de fichiers joints "
+                                     "reste à l'instance où ils ont eu lieu, qui la purge"),
     "app_revisions": indirecte(_APPS),
     # Les arbres d'une app en plusieurs fichiers et leurs contenus : un lien LOGIQUE à
     # l'app (`app_id` sans clé étrangère, `db/schema/apps.py::ARBRES`).
@@ -426,6 +436,8 @@ CLASSEMENT: dict[str, Table] = {
     # ── l'instance ─────────────────────────────────────────────────────────────
     "alembic_version": instance("la version du schéma : la cible pose la sienne à sa "
                                 "naissance (#969)"),
+    "objets_a_retirer_debut": instance("depuis quand cette base a la file des objets à "
+                                       "retirer du stockage"),
     "platform_instructions": instance("le socle d'instructions de la plateforme"),
     "upload_tokens_used": instance("anti-rejeu des jetons signés par NOTRE clé (upload, state de flux)"),
 }

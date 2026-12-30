@@ -32,6 +32,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access
 from ..connectors import verify as connector_verify
+from ..fichier_borne import YOUSIGN_DOCUMENT_MAX, FichierTropGros, sous_plafond
 from ..mcp_errors import ErreurAmont, McpError
 
 if TYPE_CHECKING:  # the annotation of `_client()` only — never evaluated
@@ -87,6 +88,8 @@ def _run(fn: Callable[[], Any]) -> Any:
 
     try:
         return fn()
+    except FichierTropGros as e:
+        raise _bad(str(e)) from None
     except UpstreamHTTPError as e:
         if 400 <= e.status_code < 500 and e.status_code != 429:
             raise _bad(refus(e)) from None
@@ -281,7 +284,10 @@ def register(mcp: FastMCP) -> None:
         Returns `{"nom_fichier", "pdf_base64"}` — the PDF base64-encoded (the
         MCP transport carries no raw binary).
         """
-        pdf_bytes = _run(lambda: _client().download_document(demande_id, document_id))
+        pdf_bytes = _run(lambda: sous_plafond(
+            lambda: _client().download_document(demande_id, document_id,
+                                                max_bytes=YOUSIGN_DOCUMENT_MAX),
+            sinon="Download it in Yousign."))
         if not isinstance(pdf_bytes, (bytes, bytearray)) or not pdf_bytes:
             raise _bad(f"Yousign returned no file for document {document_id} "
                        f"of request {demande_id} — check both identifiers "

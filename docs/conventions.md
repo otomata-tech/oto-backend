@@ -89,6 +89,12 @@ rien ne rendait navigable et que rien ne tenait.
 
 ## Les règles, chacune née d'un incident daté
 
+- **Un fichier lu chez un fournisseur l'est sous une limite de taille.** Les méthodes de la
+  bibliothèque qui rendent un fichier acceptent une taille maximale (`max_bytes=`) : chaque
+  appel la passe, dans `fichier_borne.sous_plafond`, qui rend le refus (taille, limite, quoi
+  faire à la place). Les limites des outils sont les constantes de `fichier_borne.py`.
+  `tests/test_telechargements_bornes.py` reconnaît ces méthodes à leur signature et refuse
+  un appel sans limite, sans exception.
 - **Un outil de LISTE naît avec un défaut resserré, et un cliquet le garde**
   (2026-09-10, #910). Ce qu'un outil rend est le poste dominant d'un workflow : sur
   trois jours d'une org en production, un seul outil de liste pesait 68 % des caractères
@@ -597,8 +603,10 @@ rien ne rendait navigable et que rien ne tenait.
   la carte `api` son `base_url` (endpoint du bridge) + `auth_mode=bearer` + `token`
   M2M (`credential_fields`, jamais dans le namespace → catalogue sans nom client),
   et l'agent appelle `api_get`/`api_post`. Le service distant détient le credential
-  métier (contrat ADR 0003 §4 : bearer M2M, politique bornée côté bridge, audit
-  `X-Oto-Sub`). Visibilité = régime commun (activation × sélection 0019/0050 — hors
+  métier (contrat ADR 0003 §4 : bearer M2M, politique bornée côté bridge). Il peut
+  recevoir le compte oto de l'appel dans `X-Oto-Sub`, si la carte le demande
+  (`caller_header`, éteint par défaut : [`connector-vault.md`](connector-vault.md)
+  § L'en-tête `X-Oto-Sub`). Visibilité = régime commun (activation × sélection 0019/0050 — hors
   socle, installable). Pilote : le **bridge back-office d'un client pilote** (repo privé),
   migré `bridge`→`http` le 2026-07-16 (credential au groupe finance, réseau VPC
   privé). Le concept « remote data-driven » (base_url sur un provider hors registre)

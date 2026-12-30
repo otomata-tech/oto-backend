@@ -36,6 +36,19 @@ CORE_AUTH_MODES = ("bearer", "header", "query", "basic", "oauth2", "session", "v
 HOST_AUTH_MODES = ("oauth2_user",)
 AUTH_MODES = CORE_AUTH_MODES + HOST_AUTH_MODES
 
+# The header that tells the remote service which oto account makes the call, sent only
+# when the card's `caller_header` is `on` (`connectors/api_appelant.py`). Its name is
+# reserved whatever the setting: neither a constant header nor the key's header.
+CALLER_HEADER = "X-Oto-Sub"
+CALLER_FIELD, CALLER_ON = "caller_header", "on"
+
+
+def is_caller_header(name) -> bool:
+    """`name` is read as `X-Oto-Sub` by a server: case ignored, `_` as `-` (CGI and WSGI
+    give both the same variable)."""
+    return str(name or "").strip().lower().replace("_", "-") == CALLER_HEADER.lower()
+
+
 CONNECTOR = _c(
     "api", ["api"], auth_modes={"byo_user", "byo_org"}, secret_kind="fields",
     # Presented as "Custom API": the connector a person looks for when the tool they
@@ -110,11 +123,24 @@ CONNECTOR = _c(
                              "documentation (e.g. /openapi.json) — serves the `api_doc` tool, "
                              "when set. Same auth as the rest, no separate "
                              "public route"),
+        CredentialField(CALLER_FIELD, "Tell the API which oto account calls", secret=False,
+                        required=False, choices=("off", CALLER_ON),
+                        help="`off` (default): nothing is sent. `on`: every call to the base "
+                             "URL carries the caller's oto account id in the `X-Oto-Sub` "
+                             "header, never an email address, so that the service can "
+                             "trace its callers. The id is the one the caller's sign-in "
+                             "server gives; a call made while viewing oto as someone else "
+                             "is refused. Turn it on only for a service of yours: "
+                             "a third-party API should not receive this id. It names the "
+                             "account, it does not prove that a person was present, and it "
+                             "is only worth trusting if the service also requires the "
+                             "card's key"),
         CredentialField("token", "Token / API key", secret=True,
                         when=("bearer", "header", "query"),
                         help="value of the bearer, or of the key (header/query modes)"),
         CredentialField("header_name", "Header name", secret=False,
-                        when=("header",), help="e.g. x-api-key"),
+                        when=("header",), reserved=is_caller_header,
+                        help="e.g. x-api-key (`X-Oto-Sub` is reserved)"),
         CredentialField("query_param", "Param name", secret=False,
                         when=("query",), help="e.g. api_key"),
         CredentialField("username", "Username", secret=False,

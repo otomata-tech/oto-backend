@@ -64,6 +64,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access
 from ..connectors import verify as connector_verify
+from ..fichier_borne import GRAIN_ENREGISTREMENT_MAX, sous_plafond
 
 
 def _bad(msg: str) -> McpError:
@@ -256,6 +257,20 @@ def register(mcp: FastMCP) -> None:
     # Recording file — upload/download (raw bytes)
     # ================================================================
 
+    def _taille(client, recording_id: str) -> int:
+        """The size of a recording, taken from the headers of its download, the file left
+        unread. Only an answer that does not announce it is read, and counted."""
+        from oto.tools.common.bounded_read import FileTooLarge
+        try:
+            return len(client.download_recording(recording_id, max_bytes=1))
+        except FileTooLarge as e:
+            if e.size is not None:
+                return e.size
+        return len(sous_plafond(
+            lambda: client.download_recording(recording_id,
+                                              max_bytes=GRAIN_ENREGISTREMENT_MAX),
+            sinon="Open the recording in Grain."))
+
     @mcp.tool()
     def grain_recording_file(
         op: Literal["download", "create_upload_url"] = "download",
@@ -286,8 +301,8 @@ def register(mcp: FastMCP) -> None:
                              filename=filename, user_id=user_id)
             if not recording_id:
                 raise _bad("op='download' requires `recording_id`")
-            content = _run(lambda: client.download_recording(recording_id))
-            return {"recording_id": recording_id, "size_bytes": len(content),
+            size = _run(lambda: _taille(client, recording_id))
+            return {"recording_id": recording_id, "size_bytes": size,
                     "note": "Binary content returned as bytes, not shown inline."}
         if op == "create_upload_url":
             _refuse_ignored(op, "op='create_upload_url' downloads nothing",

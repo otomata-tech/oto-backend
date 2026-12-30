@@ -26,6 +26,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from oto_mcp.fichier_borne import SILAE_DOCUMENT_MAX
 from oto_mcp.mcp_errors import McpError
 
 _WRITE_METHODS = ("ajouter_element_variable", "ajouter_prime", "ajouter_heures",
@@ -304,7 +305,8 @@ def test_a_report_is_rendered_for_the_agent_never_as_base64(client, rendus):
     out = _tool("silae_report")(numero_dossier="001", report="charges_table",
                                 periode_debut="2026-01", periode_fin="2026-03", format="xlsx")
     client.edition_tableau_charges.assert_called_once_with(
-        "001", periode_debut="2026-01", periode_fin="2026-03", format="xlsx")
+        "001", periode_debut="2026-01", periode_fin="2026-03", format="xlsx",
+        max_bytes=SILAE_DOCUMENT_MAX)
     assert rendus[0]["data"] == b"%PDF-1.7" and rendus[0]["prefix"] == "silae-files"
     assert out["encoding"] == "text"
 
@@ -314,7 +316,8 @@ def test_contributions_detail_maps_its_options(client):
                           periode="2026-05", detail_salaries=True, grouper_par="monthly")
     client.edition_detail_cotisations.assert_called_once_with(
         "001", periode_debut="2026-05", periode_fin="2026-05", format="pdf",
-        detail_salaries=True, grouper_par_organismes=None, grouper_par="mensuel")
+        detail_salaries=True, grouper_par_organismes=None, grouper_par="mensuel",
+        max_bytes=SILAE_DOCUMENT_MAX)
 
 
 def test_a_started_report_returns_its_task_and_the_status_call(client):
@@ -324,7 +327,8 @@ def test_a_started_report_returns_its_task_and_the_status_call(client):
     etat = _tool("silae_report")(numero_dossier="001", report="charges_table", op="status",
                                  task_id="abcd")
     client.statut_edition.assert_called_once_with("tableau_charges", "abcd",
-                                                  numero_dossier="001")
+                                                  numero_dossier="001",
+                                                  max_bytes=SILAE_DOCUMENT_MAX)
     assert etat["status"] == "ETAT_ENCOURS" and etat["document"] is None
 
 

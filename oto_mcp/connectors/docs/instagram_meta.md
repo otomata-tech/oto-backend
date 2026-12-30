@@ -16,14 +16,14 @@ reserved for the instance operator. you need a **meta application** with the use
 
 {{callback:/api/instagram_meta/oauth/callback}}
 
-the application's two credentials are then set at platform scope, once for the instance:
+the application's two credentials are then set at platform scope, once for the instance, by a platform admin: `POST /api/admin/connectors/settings`, one call per value, in the JSON body — never in the address, in a command's arguments or in a conversation with an agent:
 
-- `oto_admin_connector_setting(op="set", connector="instagram_meta", key="app_id", value="…")`
-- `oto_admin_connector_setting(op="set", connector="instagram_meta", key="app_secret", value="…")`
+- `{"op": "set", "connector": "instagram_meta", "key": "app_id", "value": "…"}`
+- `{"op": "set", "connector": "instagram_meta", "key": "app_secret", "value": "…"}`
 
 while they are missing, the connector stays visible and the "connect" button refuses **naming the missing key**: it is then not the user's account that is at fault, and there is nothing to set again on their side.
 
-⚠️ `app_secret` is a **real secret**: it signs the code exchange. it is never returned by an api, never written to a log, and `oto_admin_connector_setting` is reserved for platform administration. preproduction and production do not share the same callback url — both are declared at meta, otherwise a consent started from one fails with a `redirect_uri_mismatch`.
+⚠️ `app_secret` is a **real secret**: it signs the code exchange. it is never returned by an api, never written to a log, and that route is reserved for platform administration. preproduction and production do not share the same callback url — both are declared at meta, otherwise a consent started from one fails with a `redirect_uri_mismatch`.
 
 ## usage — profile, posts, reach
 

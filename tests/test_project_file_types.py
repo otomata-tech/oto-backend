@@ -366,7 +366,7 @@ def ecrits(monkeypatch):
     monkeypatch.setattr(ownership, "can_access", lambda *a, **k: True)
 
     def _upload_object(prefix, owner_id, data, content_type, filename, *, max_bytes=None,
-                       servi=None):
+                       propre_au_depot=False, servi=None):
         journal["objets"].append(content_type)
         journal["servis"].append(servi)
         return f"{prefix}/{owner_id}/k/{filename}"
@@ -561,7 +561,7 @@ def rangement(monkeypatch):
     monkeypatch.setattr(F.ownership, "can_access", lambda *a, **k: True)
 
     def _upload_object(prefix, owner_id, data, content_type, filename, *, max_bytes=None,
-                       servi=None):
+                       propre_au_depot=False, servi=None):
         ranges.append((filename, content_type, servi))
         return f"{prefix}/{owner_id}/k/{filename}"
 

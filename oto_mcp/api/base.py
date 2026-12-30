@@ -40,6 +40,7 @@ from .. import verrou_org
 from ..tenant_migration import alias_drain_armed
 from .. import garde_identite
 from .. import garde_admin
+from .. import inscriptions
 
 # Signature de `_authenticate`, telle que la consomment les modules de routes.
 AuthFn = Callable[..., Awaitable["tuple[str | None, JSONResponse | None]"]]
@@ -77,7 +78,7 @@ def _cors_headers(origin: str | None) -> dict[str, str]:
             "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Credentials": "true",
             "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-            "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Oto-Org, X-Oto-Group, X-Oto-View-As, X-Oto-View-As-Write, X-Oto-Run",
+            "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Oto-Org, X-Oto-Group, X-Oto-View-As, X-Oto-View-As-Write, X-Oto-Run, X-Oto-Invitation",
             # Sans cette ligne, `X-Oto-Version` (oto#33) part sur le fil mais reste
             # ILLISIBLE au dashboard : un navigateur ne donne à `fetch` que les
             # en-têtes de réponse explicitement exposés. Un en-tête qu'aucun de nos
@@ -533,15 +534,17 @@ async def _authenticate(
                 sub, email=access_token.claims.get("email"),
                 name=access_token.claims.get("name"),
                 locale=_locale_from_accept_language(request.headers.get("accept-language")),
-                email_verified=email_verifie is True))
-    except (db.CompteEnPause, db.TenantDesactive) as refus:
+                email_verified=email_verifie is True, par_jeton=True,
+                invitation=request.headers.get(inscriptions.EN_TETE)))
+    except (db.CompteEnPause, db.TenantDesactive, inscriptions.InscriptionsFermees) as refus:
         # L'ANCIEN identifiant d'un compte mis en pause. Il n'a pas de ligne à lui
         # (la fusion l'a supprimée), donc la garde ci-dessus ne l'a pas vu : c'est
         # `upsert_user` qui reconnaît, au moment de le RECRÉER, que son alias mène à
         # un compte neutralisé. Sans ce refus, le porteur repartirait avec un compte
         # neuf et un espace personnel neuf — la résurrection déjà vécue. Même levée pour
         # la NAISSANCE d'un compte d'un tenant désactivé (#1165) — la garde ci-dessus la
-        # précède déjà sur ce chemin ; celle-ci tient si un appelant l'omet.
+        # précède déjà sur ce chemin ; celle-ci tient si un appelant l'omet. Et pour un compte
+        # sans invitation quand les inscriptions sont fermées (`inscriptions`).
         return None, _json_error(request, 403, refus.code, str(refus))
     _EMAIL_VERIFIE.set((sub, email_verifie))
     # Les facteurs se lisent sous l'identité Logto VÉRIFIÉE (le `sub` du jeton, avant le

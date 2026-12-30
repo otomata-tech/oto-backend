@@ -353,7 +353,8 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > retire un objet déjà clos. Un dépôt jamais rangé est abandonné par la boucle
 > `fichiers_echus` dès que plus aucun lien ne peut le clore (vie du jeton + une heure
 > d'URL de partie + une heure) : ses parties, l'objet clos qu'aucun fichier de projet ne
-> référence, puis sa place (le stockage refuse : la place reste pour la passe suivante).
+> référence, puis sa place (le stockage refuse : la clé entre d'abord dans la file des
+> objets à retirer, plus bas).
 > À la clôture, seule la ligne refusée retire l'objet ; une erreur de la base avant elle
 > ou à la validation ne retire rien.
 > L'extraction de texte saute un fichier au-delà de `max_bytes()` (`unsupported`, sans le
@@ -363,8 +364,8 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > dépôt, puis supprimé automatiquement** (`OTO_MCP_LARGE_UPLOAD_KEEP_DAYS`, 1 à 365).
 > La clôture pose `project_files.expires_at` (révision `20261202_1132_file_expiry`, NULL =
 > gardé sans limite, tout autre fichier) ; la boucle `fichiers_echus` (horaire,
-> `OTO_FILES_EXPIRY_ENABLED`) retire l'objet — TOUTES ses versions, sinon le seau
-> versionné garderait le contenu — PUIS la ligne et l'écrit au journal du projet
+> `OTO_FILES_EXPIRY_ENABLED`) retire le fichier du projet, puis l'objet — TOUTES ses
+> versions, sinon le seau versionné garderait le contenu — et l'écrit au journal du projet
 > (`project.file_expired`). La durée est DITE partout où le fichier se dépose : la réponse
 > d'`oto_upload_url` (`kept_days`, `notice`, et la consigne de le dire à l'utilisateur), la
 > page d'upload (avant et après le dépôt), l'accusé de clôture (`expires_at`, `notice`), et
@@ -372,12 +373,39 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > ne recopie PAS un gros fichier (le droit et le plafond de l'org ne se jugent qu'au
 > dépôt) : un avertissement de la réponse le dit. Supprimé à la main (`oto_project_files
 > op=delete` ou `me.project_file.delete`), un gros fichier part aussi avec toutes ses
-> versions, l'objet D'ABORD puis la ligne (un refus du stockage garde la ligne : 500
-> `delete_failed`) — toutes les voies passent par `large_uploads.supprimer_fichier_projet`.
-> Un fichier échu que le stockage refuse de retirer plus d'un jour lève une alerte
-> (`fichiers_echus`). Il ne s'ouvre jamais au web
+> versions — toutes les voies passent par `large_uploads.supprimer_fichier_projet`. Il ne s'ouvre jamais au web
 > (`me.project_file.set_public` : 409 `large_file_not_public`) : il se partage par son URL
 > signée.
+
+> **Supprimer un fichier : remis en privé, puis effacé, jamais perdu de vue.** Dans un seau
+> versionné, une suppression pose un marqueur, et l'accès appartient à chaque version : on
+> les referme toutes. Pour tout ce qui a pu être public (`project-files/`, `avatars/`, `org-logos/`, `app-images/`) :
+> 1. la dernière référence part et la clé entre dans la file `objets_a_retirer`, d'une seule
+>    transaction : le fichier ne se voit plus, sa clé ne se perd pas ;
+> 2. chaque version publique est remise en privé et son accès RELU (`media_store.refermer`) ;
+> 3. l'objet est effacé : un marqueur (les versions, privées, suivent la durée de vie du
+>    seau), ou toutes les versions pour un gros fichier ;
+> 4. la ligne de la file ne part que si 2 et 3 ont abouti.
+>
+> Un refus rend 500 `delete_failed` (fichier) — le message dit s'il se lit encore sans
+> connexion — ou ne se voit que dans les journaux (image de profil ou logo remplacés, purges).
+> La boucle `fichiers_echus` réessaie chaque heure, `maintenance app-files` chaque nuit ;
+> l'attente double, d'une heure à un jour, et dix refus d'affilée arrêtent le passage. Un
+> objet encore désigné par une autre ligne n'est pas effacé, seulement remis en privé si
+> aucune ne le dit public. `me.project_file.set_public` à `false` referme de même TOUTES les
+> versions, et rend 500 `acl_failed` si l'une reste ouverte ou ne se vérifie pas.
+>
+> **Droits de stockage de la clé** : `ListBucketVersions`, `GetObjectAcl`,
+> `GetObjectVersionAcl`, `PutObjectAcl`, `PutObjectVersionAcl`, `DeleteObject`,
+> `DeleteObjectVersion`. Il en manque un : rien n'est dit supprimé ni privé, et la file garde.
+>
+> **Le stock d'avant.** Ce qui était échu bien avant que la base ait la file (6 h pour les
+> gros fichiers, 48 h pour les fichiers d'app et les pièces jointes de l'agent intégré) n'est
+> pas purgé : il est compté (`anciens`, journaux) jusqu'à `OTO_EFFACEMENTS_ANCIENS=1`, posé par
+> instance. Une base sans retard n'en a pas, et sa purge ordinaire ne demande aucun réglage.
+> Les copies d'images d'apps qu'aucune organisation ne rattachait à l'arrivée de la file en
+> sont aussi, faute de date. `oto-mcp maintenance app-files --dry-run` compte ce qui partira de
+> soi-même d'ici un jour (`dans_24_h`).
 
 > **Désigner un fichier du projet au lieu de le transporter (ADR 0074, étape 1).**
 > `file_source.resolve` (le résolveur « fichier côté oto » des outils qui prennent une
@@ -389,7 +417,10 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > (org active, ADR 0023) ET `can_access(read)` — et ⚠️ **un refus répond mot pour mot
 > comme un fichier inconnu** (ou rangé sur un autre projet) : distinguer les deux dirait
 > l'existence du fichier. Plafond = celui de `file_source` (`max_bytes`, 25 Mo par défaut),
-> vérifié AVANT de matérialiser (`head_object`).
+> vérifié AVANT de matérialiser (`head_object`). Les fichiers Drive et Gmail suivent la même
+> limite : la taille annoncée est jugée d'abord, sinon la lecture s'arrête à la limite (une
+> pièce Gmail sans taille annoncée est jugée une fois reçue) ; le refus donne le lien Drive
+> (`fichier_borne.py`).
 
 > **Déposer par référence, et un fichier PRODUIT par l'agent (oto-backend#1149).** Le
 > dépôt côté serveur est `oto_import(source=…, target="project_file", project_id=…)` :

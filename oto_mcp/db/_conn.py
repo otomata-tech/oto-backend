@@ -11,7 +11,7 @@ import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime
-from typing import Any, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import psycopg
 from psycopg.rows import dict_row
@@ -343,6 +343,39 @@ def transaction_d_ecriture() -> Iterator[None]:
                 raise TransactionEnEchec(
                     "transaction_d_ecriture() : une requête a échoué dans le bloc, rien "
                     "n'est écrit")
+
+
+# Les gestes remis après le commit, le temps d'un `dans_la_transaction()` — vide sinon.
+_apres_commit: ContextVar[Optional[list]] = ContextVar("_apres_commit", default=None)
+
+
+def apres_commit(geste: Callable[[], None]) -> None:
+    """Joue `geste` une fois la transaction de `dans_la_transaction()` validée ; tout de
+    suite hors d'un tel bloc. Pour ce qui sort de la base (un appel à un autre service) :
+    il ne tient pas la connexion, et ne part pas pour un travail ensuite annulé."""
+    file = _apres_commit.get()
+    if file is None:
+        geste()
+    else:
+        file.append(geste)
+
+
+@contextmanager
+def dans_la_transaction(conn: psycopg.Connection, suites: list) -> Iterator[None]:
+    """Les `_connect()` du bloc passent par `conn`, dans la transaction que l'appelant y
+    tient ouverte : ils voient ses écritures, n'empruntent rien de plus au pool, et sont
+    validés ou annulés avec elle. Même mécanique que `transaction_d_ecriture()`, pour qui
+    a déjà sa connexion. Les gestes confiés à `apres_commit()` s'ajoutent à `suites`, que
+    l'appelant joue après son commit."""
+    jeton, jeton_suites = _transaction_partagee.set(conn), _apres_commit.set(suites)
+    try:
+        yield
+    finally:
+        _apres_commit.reset(jeton_suites)
+        _transaction_partagee.reset(jeton)
+    if conn.info.transaction_status == psycopg.pq.TransactionStatus.INERROR:
+        raise TransactionEnEchec(
+            "dans_la_transaction() : une requête a échoué dans le bloc, rien n'est écrit")
 
 
 @contextmanager

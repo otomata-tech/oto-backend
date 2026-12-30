@@ -393,3 +393,46 @@ def test_l_avertissement_de_nom_n_ecarte_pas_celui_des_champs_secrets():
            "default_role": "viewer"}
     avis = G.a_surveiller(_m(raw))
     assert len(avis) == 2 and "names a person" in avis[0] and "api_token" in avis[1]
+
+
+# ── Fichiers joints aux lignes (`tables.<t>.files`) ─────────────────────────────
+
+def _dossiers(**kw):
+    return {"tables": {"dossiers": {"table": "13", "fields": ["name"], "set": {}, "add": [],
+                                    "files": True}}, **kw}
+
+
+def test_des_fichiers_sur_une_ligne_sont_une_ecriture():
+    """Un tableau `files: true` s'écrit : des rôles sont exigés. Un rôle par défaut qui
+    n'écrit rien dans le tableau lit ses fichiers, et reste au standard ; il ne l'est plus
+    s'il dit `files: true` lui-même."""
+    assert [(v["rule"], v["op"]) for v in G.violations(_dossiers())] == [
+        ("writes_without_roles", "files")]
+    herite = _dossiers(roles={"viewer": {"tables": {"dossiers": {"set": {}, "add": []}}},
+                              "admin": {}}, default_role="viewer")
+    assert G.violations(herite) == []
+    herite["roles"]["viewer"]["tables"]["dossiers"]["files"] = True
+    (v,) = G.violations(herite)
+    assert (v["rule"], v["op"], v["role"]) == ("default_role_writes", "files", "viewer")
+    assert 'no "files": true' in v["fix"]
+    herite["roles"]["viewer"]["tables"]["dossiers"]["files"] = False
+    assert G.violations(herite) == []
+
+
+def test_un_role_borne_a_ses_lignes_garde_leurs_fichiers():
+    m = _dossiers(roles={"viewer": {"rows": {"dossiers": {"owner": "$email"}}}},
+                  default_role="viewer")
+    assert G.violations(m) == []
+
+
+def test_l_exemple_de_roles_du_refus_est_au_standard():
+    """Recopié tel quel dans le manifeste, l'exemple lève les violations — y compris
+    quand le tableau déclare `remove`, qu'un rôle hérite sinon ; il laisse lire les
+    fichiers joints."""
+    import json
+    m = _dossiers()
+    m["tables"]["projects"] = {"table": "14", "fields": ["name"], "set": {}, "add": ["name"],
+                               "remove": True}
+    m.update(json.loads("{" + G.roles_a_declarer(m) + "}"))
+    assert G.violations(m) == []
+    assert "files" not in m["roles"]["viewer"]["tables"]["dossiers"]

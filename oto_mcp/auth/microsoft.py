@@ -108,6 +108,7 @@ from ..connectors import flow as connector_flow
 from ..connectors import health as connector_health
 from ..connectors import link as connector_link
 from . import flow as oauth_flow
+from .app_instance import commande
 
 logger = logging.getLogger("oto_mcp.auth.microsoft")
 
@@ -184,8 +185,6 @@ _ANNUAIRE_PAR_DEFAUT = "organizations"
 #: `client_id` is a public setting, `client_secret` lives in the vault (`auth/app_instance`).
 _REGLAGES = ("client_id", "client_secret")
 
-_COMMANDE = ('oto_admin_connector_setting(op="set", connector="microsoft", '
-             'key="<key>", value="<value>")')
 
 # {opaque key: (access_token, epoch expiry)} — never in the database.
 _JETONS: dict[str, tuple[str, float]] = {}
@@ -399,7 +398,7 @@ def app() -> dict:
         raise RuntimeError(
             f"The Microsoft 365 connectors are not configured on this instance: missing "
             f"{', '.join(manquantes)}. Nothing to do on your account — the instance "
-            f"operator sets them with {_COMMANDE}.")
+            f"operator sets them with {commande('microsoft')}.")
     poses = _reglages()
     return {"client_id": poses["client_id"], "client_secret": poses["client_secret"]}
 
@@ -1196,7 +1195,7 @@ def avertir_au_demarrage() -> None:
         logger.warning(
             "microsoft: connectors mounted but NOT configured — %s missing. "
             "The \"Sign in\" button will refuse and say so. Set with: %s",
-            ", ".join(manquantes), _COMMANDE)
+            ", ".join(manquantes), commande("microsoft"))
 
 
 # --- the return: the callback hands over, the front completes (`auth/flow.py`) ------

@@ -33,7 +33,8 @@ from fastmcp import Context, FastMCP
 from ..mcp_errors import McpError
 from mcp.types import ErrorData, INTERNAL_ERROR, INVALID_PARAMS
 
-from .. import access, config, db, email as mailer, org_store, providers, roles, scheduler, session_org
+from .. import (access, config, contenus_reduits, db, email as mailer, org_store, providers, roles,
+                scheduler, session_org)
 from ..auth.hooks import current_user_sub_from_token
 
 logger = logging.getLogger(__name__)
@@ -361,8 +362,9 @@ def register(mcp: FastMCP) -> None:
                 reply_to=rt, transport=transport, scheduled_at=when, cc=copies)
             if transport == "mailer":
                 _metrer_commun(destinataires)   # counted on the day it is scheduled
-            logger.info("email_send scheduled #%d → %s at %s (transport=%s)",
-                        sched_id, to, when.isoformat(), transport)
+            logger.info("email_send scheduled #%d%s at %s (%stransport=%s)", sched_id,
+                        contenus_reduits.en_clair(f" → {to}"), when.isoformat(),
+                        contenus_reduits.en_clair("", f"cc={len(copies)}, "), transport)
             return {"sent": False, "scheduled": True, "id": sched_id,
                     "scheduled_at": when.isoformat(), "to": to, "cc": copies, "subject": subject,
                     "from": from_hdr, "transport": transport, "footer": pied}
@@ -398,7 +400,8 @@ def register(mcp: FastMCP) -> None:
             raise _err(f"Send failed ({hint}). Nothing was sent.", code=INTERNAL_ERROR)
         if transport == "mailer":
             _metrer_commun(destinataires)
-        logger.info("email_send → %s (cc=%d, from=%r, transport=%s)", to, len(copies),
-                    from_hdr, transport)
+        logger.info("email_send%s (cc=%d, from=%r, transport=%s)",
+                    contenus_reduits.en_clair(f" → {to}", " sent"), len(copies), from_hdr,
+                    transport)
         return {"sent": True, "dry_run": False, "to": to, "cc": copies, "subject": subject,
                 "from": from_hdr, "transport": transport, "footer": pied}

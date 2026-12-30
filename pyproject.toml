@@ -63,6 +63,9 @@ dependencies = [
     # branche : on n'écrit pas dans le dépôt d'autrui (l'API Contents rend 404 dessus).
     # Le mainteneur bump ici, puis `update-branch` la PR. L'atomicité du revert cède
     # devant ça. Cf. docs/contributions-forks.md (amendement du 2026-09-01).
+    # v1.285.0 = une taille maximale au choix de l'appelant pour un fichier téléchargé (`max_bytes`), tarifs Anthropic à jour,
+    # OpenAI Images aux modèles datés, séquences HubSpot. Va AVEC `oto_mcp/fichier_borne.py`. Aucun extra.
+    # v1.284.0 = contrôle des identifiants de chemin étendu aux lectures (`oto.tools.common.path_segment`). Aucun extra.
     # v1.283.0 = identifiants de chemin validés avant l'envoi d'une requête (`oto.tools.common.path_segment`). Aucun extra.
     # v1.282.0 = API /v1 de Waalaxy (`tools/waalaxy.py`, `tools/waalaxy_v1.py`). La version porte aussi des changements
     # de fod, unipile, jev, du filtre de texte et le retrait de `oto.tools.culture`, non inscrits ici. Aucun extra.
@@ -686,7 +689,7 @@ dependencies = [
     # antérieur, pip ignore un extra inconnu (avec un avertissement) — le
     # connecteur marcherait par accident, en tirant les deux libs du socle. Cette
     # ligne et ce tag se déplacent donc ENSEMBLE.
-    "oto-core[anonymize,planity] @ git+https://github.com/otomata-tech/oto-core.git@v1.283.0",
+    "oto-core[anonymize,planity] @ git+https://github.com/otomata-tech/oto-core.git@v1.285.0",
     # Patchright = client CDP qui pilote le Chrome HÉBERGÉ Browserbase (connect_over_cdp)
     # pour les connecteurs d'API privée cookie-bound (tools/brevo.py, tools/crunchbase.py).
     # AUCUN browser local sur la box (connect_over_cdp ne lance rien → pas de binaire Chrome
@@ -774,7 +777,7 @@ dependencies = [
     # binaire n'est pas ajouté : il est déclaré NON SUPPORTÉ, ce qui est honnête et
     # ne fait pas grossir l'image.
     # ⚠️ Pas d'OCR : lire une image est un autre métier et un autre coût.
-    "pypdf>=6.0",          # PDF
+    "pypdf>=7.4.2",       # PDF
     "python-docx>=1.1",    # .docx
     "openpyxl>=3.1",       # .xlsx
 ]

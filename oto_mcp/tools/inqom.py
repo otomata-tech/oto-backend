@@ -55,6 +55,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access, egress, egress_transport, output_projection
 from ..connectors import verify as connector_verify
+from ..fichier_borne import INQOM_ZIP_MAX, poids
 from ..mcp_errors import McpError
 from . import ecriture_non_cablee
 
@@ -579,10 +580,15 @@ def register(mcp: FastMCP) -> None:
                 except ValueError as e:  # a download URL refused by the host check
                     erreur = str(e)[:200]
                 else:
-                    r["file"] = _chemin(r, f.get("filename") or "")
-                    r["status"] = "ok"
-                    z.writestr(r["file"], f["content"])
-                    continue
+                    taille = len(f["content"])
+                    if buf.tell() + taille <= INQOM_ZIP_MAX:
+                        r["file"] = _chemin(r, f.get("filename") or "")
+                        r["status"] = "ok"
+                        z.writestr(r["file"], f["content"])
+                        continue
+                    erreur = (f"weighs {poids(taille)}: the ZIP would go beyond "
+                              f"{poids(INQOM_ZIP_MAX)}. Take it alone: op='get', "
+                              f"document_id={r['document_id']}")
                 r["status"] = f"failed: {erreur}"
                 echecs.append({"document_id": r["document_id"], "error": erreur})
             z.writestr("manifest.csv", _manifest_csv(rows))

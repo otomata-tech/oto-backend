@@ -59,6 +59,7 @@ import requests
 from .. import credentials_store, egress, egress_transport
 from ..connectors import flow as connector_flow
 from . import flow as oauth_flow
+from .app_instance import commande
 
 logger = logging.getLogger("oto_mcp.auth.stripe")
 
@@ -81,8 +82,6 @@ _SETTINGS = ("client_id", "client_secret")
 #: the app's dashboard page goes here. Only `_AUTHORIZE_HOST` over https is accepted.
 _AUTHORIZE_OVERRIDE = "authorize_url"
 _AUTHORIZE_HOST = "marketplace.stripe.com"
-_COMMAND = ('oto_admin_connector_setting(op="set", connector="stripe", '
-            'key="<client_id|client_secret>", value="<value>")')
 
 
 class StripeOAuthError(RuntimeError):
@@ -118,8 +117,8 @@ def app() -> tuple[str, str]:
         raise StripeOAuthError(
             f"The Stripe app is not configured on this instance: missing "
             f"{', '.join(missing)}. Nothing to do on your account — the instance "
-            f"operator sets them with {_COMMAND}. Meanwhile, a restricted key pasted "
-            "on the connector card works.")
+            f"operator sets them with {commande(CONNECTOR, '<client_id|client_secret>')}. "
+            "Meanwhile, a restricted key pasted on the connector card works.")
     return poses["client_id"], poses["client_secret"]
 
 

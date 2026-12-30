@@ -888,6 +888,32 @@ def _du_travail_en_vue(conn, org_id: Optional[int], orgs: Optional[list]) -> boo
     return bool(row["en_vue"])
 
 
+#: L'âge au-delà duquel une échéance n'est plus une nouvelle (`marques_des_travaux_dus`).
+#: Large devant l'aller-retour entre une réservation vide et l'attente qui la suit.
+_MARQUE_RECENTE_S = 60
+
+
+def marques_des_travaux_dus() -> list[dict]:
+    """Par (org, famille), l'échéance la plus récente des travaux en attente et DUS, en
+    microsecondes : `[{org_id, famille, marque}]`. Ce que surveille un worker en attente
+    (`runner_veille`) ; ne dit pas qui peut prendre le travail.
+
+    ⚠️ Seulement les échéances de la dernière minute : la lecture se répète tant qu'un
+    worker attend, et un arriéré ne doit pas être relu à chaque fois — il n'apprend rien,
+    la réservation qui a précédé l'attente l'a déjà jugé."""
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT rj.org_id, rj.payload->>'model_family' AS famille,
+                   (EXTRACT(EPOCH FROM MAX(rj.due_at)) * 1000000)::bigint AS marque
+              FROM runner_jobs rj
+             WHERE rj.status = 'pending' AND rj.attempts < rj.max_attempts
+               AND rj.due_at <= NOW() AND rj.due_at > NOW() - make_interval(secs => %s)
+             GROUP BY 1, 2
+            """, (_MARQUE_RECENTE_S,)).fetchall()
+    return [dict(r) for r in rows]
+
+
 def claim_next_job(org_id: Optional[int], worker_sub: str,
                    lease_seconds: int = _LEASE_DEFAULT_S,
                    depot: Optional[str] = None,

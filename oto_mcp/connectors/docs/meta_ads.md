@@ -20,11 +20,11 @@ and declare this callback URL, byte for byte:
 
 {{callback:/api/meta_ads/oauth/callback}}
 
-then set the three app values at platform scope, once per instance:
+then a platform admin sets the three app values, once per instance: `POST /api/admin/connectors/settings`, one call per value, in the JSON body — never in the address, in a command's arguments or in a conversation with an agent:
 
-- `oto_admin_connector_setting(op="set", connector="meta_ads", key="app_id", value="…")`
-- `oto_admin_connector_setting(op="set", connector="meta_ads", key="app_secret", value="…")`
-- `oto_admin_connector_setting(op="set", connector="meta_ads", key="config_id", value="…")`
+- `{"op": "set", "connector": "meta_ads", "key": "app_id", "value": "…"}`
+- `{"op": "set", "connector": "meta_ads", "key": "app_secret", "value": "…"}`
+- `{"op": "set", "connector": "meta_ads", "key": "config_id", "value": "…"}`
 
 until they are set, the card stays visible and « connect » refuses **naming the missing key**. `app_secret` is a real secret: never returned by an API, never logged. Preprod and prod have different callback URLs — declare both.
 

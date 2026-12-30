@@ -41,7 +41,7 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from ... import credentials_store, egress, roles
-from ...auth import mcp_discovery
+from ...auth import hooks as auth_hooks, mcp_discovery
 from ...connectors import api_apps as apps
 from ...connectors import api_operations as ops_store
 from ...db import api_apps as store
@@ -167,7 +167,9 @@ class CreateInput(_DefinitionParts):
         "The app's name — the one its keys are set under (80 characters max, no `/`)."))
     connection: Optional[dict] = Field(default=None, description=(
         "base_url, auth_mode and, per mode, header_name / query_param / token_url / "
-        "scope / session; doc_path optional. Never a secret. Omitted with "
+        "scope / session; doc_path optional; caller_header (`off` by default, `on`: the "
+        "API receives the caller's oto account id in `X-Oto-Sub`). Never a secret. "
+        "Omitted with "
         "`adopt_org_key`: taken from the org's card."))
     adopt_org_key: bool = Field(default=False, description=(
         "Turn the org's existing Custom API card of this account into the app: its "
@@ -511,7 +513,8 @@ def _test(ctx: ResolvedCtx, inp: OneInput) -> dict:
 
     ligne = (credentials_store.MEMBER, eid, app["account"])
     try:
-        out = api_mcp._une_fois(cle.fields, ligne, lister)
+        with auth_hooks.sub_override(ctx.sub):
+            out = api_mcp._une_fois(cle.fields, ligne, lister)
     except api_mcp.McpRefused as e:
         return refus(e.code, e.ecran or e.message)
     except egress.EgressRefused as e:

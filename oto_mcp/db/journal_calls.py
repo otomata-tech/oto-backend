@@ -57,11 +57,14 @@ ARGS_CANCELLED_KEY = "_cancelled"
 # déclarées qui l'ont bloquée et le code de chaque règle (`datastore/regle_attendue.py`),
 # pour les autres organisations du tableau. Exclue des clés.
 ARGS_REFUSED_KEY = "_refused"
+# La clé réservée d'un appel vers un outil INCONNU (`outils_connus`) : le nombre de champs
+# reçus qu'aucun outil ne déclare. Exclue des clés.
+ARGS_UNDECLARED_KEY = "_undeclared"
 ARG_KEYS_SQL = (
     "COALESCE((SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys("
     "CASE WHEN jsonb_typeof(l.args) = 'object' THEN l.args ELSE '{}'::jsonb END) k "
     f"WHERE k NOT IN ('{ARGS_TRUNCATED_KEY}', '{ARGS_CLIENT_KEY}', "
-    f"'{ARGS_CANCELLED_KEY}', '{ARGS_REFUSED_KEY}')), "
+    f"'{ARGS_CANCELLED_KEY}', '{ARGS_REFUSED_KEY}', '{ARGS_UNDECLARED_KEY}')), "
     "ARRAY[]::text[])"
 )
 

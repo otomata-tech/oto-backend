@@ -37,6 +37,7 @@ from typing import Optional
 from urllib.parse import urlencode
 
 from . import flow as oauth_flow
+from .app_instance import commande
 
 logger = logging.getLogger(__name__)
 
@@ -49,8 +50,6 @@ _SCOPES = ("member", "org", "group")
 
 #: Only `client_secret` is secret — it lives in the vault (`auth/app_instance`).
 _REGLAGES = ("client_id", "client_secret")
-_COMMANDE = ('oto_admin_connector_setting(op="set", connector="slack", '
-             'key="<key>", value="<value>")')
 
 #: The scopes asked at install — what the tools use (the manifest of
 #: `connectors/docs/slack.md`), plus `app_mentions:read` for the in-app agent in Slack
@@ -109,7 +108,7 @@ def app() -> dict:
         raise SlackAppNotPublished(
             f"This instance publishes no Slack app: missing {', '.join(manquantes)}. "
             f"Nothing to do on your account — paste your own app's tokens instead, or "
-            f"ask the operator to set them with {_COMMANDE}.")
+            f"ask the operator to set them with {commande('slack')}.")
     return _reglages()
 
 

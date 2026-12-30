@@ -34,6 +34,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 from .. import access, egress, egress_transport, output_projection, transit
 from ..csv_formules import cellule
 from ..connectors import verify as connector_verify
+from ..fichier_borne import THREECX_ENREGISTREMENT_MAX, sous_plafond
 from ..mcp_errors import McpError
 
 _NAME = "threecx"
@@ -295,7 +296,9 @@ def register(mcp: FastMCP) -> None:
             link: also return a short-lived signed URL, to listen to it.
         """
         with _run(_client) as c:
-            audio = _run(lambda: c.download_recording(rec_id))
+            audio = _run(lambda: sous_plafond(
+                lambda: c.download_recording(rec_id, max_bytes=THREECX_ENREGISTREMENT_MAX),
+                sinon="Download it in the 3CX console."))
         try:
             return transit.deposer("threecx-recordings", audio["content"],
                                    audio["content_type"], audio["filename"], lien=link)

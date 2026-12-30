@@ -50,7 +50,7 @@ FOYERS: dict[str, str] = {
         "alertes", "apps", "billing", "connectors", "copilot", "credits", "datastore",
         "effacements", "emails", "embeddings", "grants", "guides", "jev",
         "lectures_sensibles", "legal", "nodes", "orgs", "outreach", "portee",
-        "procedures", "projects", "runs", "tokens", "transcription", "unipile", "usage")},
+        "procedures", "projects", "runs", "stockage", "tokens", "transcription", "unipile", "usage")},
     **{f"oto_mcp/db/{n}.py": _DEMARRAGE for n in (
         "alertes_agents", "alertes_slack", "apollo_reveals", "causes_agents", "cle_metier",
         "contraintes_create_table", "copilot", "datastore_commentaires", "datastore_ns",

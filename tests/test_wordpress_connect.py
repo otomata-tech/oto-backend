@@ -152,12 +152,12 @@ def test_access_log_redacts_password(path):
 
 
 def test_sentry_event_redacts_password():
-    from oto_mcp.sentry_setup import _redact_sensitive_query
+    from oto_mcp.sentry_setup import _before_send
 
     ev = {"request": {"url": "https://mcp.example.test/api/wordpress/connect/callback?password=S",
                       "query_string": "password=S"}}
-    _redact_sensitive_query(ev)
-    assert "S" not in ev["request"]["query_string"] and "?" not in ev["request"]["url"]
+    assert _before_send(ev, {})["request"] == {
+        "url": "https://mcp.example.test/api/wordpress/connect/callback"}
 
 
 @pytest.mark.parametrize("site,account", [

@@ -110,6 +110,8 @@ NON_EXPORTEES: dict[str, Decision] = {
     "unipile_pending": effacer("connexion en cours d'un compte qui part"),
     "large_upload_slots": effacer("dépôts de gros fichiers en cours dans les projets "
                                   "de l'org"),
+    "objets_a_retirer": effacer("objets retirés qui attendent leur effacement du stockage "
+                                "(l'objet part avec la ligne)"),
     "apify_runs": effacer("suivi des runs de l'org sur la clé plateforme"),
     "higgsfield_jobs": effacer("suivi des travaux de l'org sur la clé plateforme"),
     "agent_episodes": effacer("pannes et relances des agents de l'org"),
@@ -170,6 +172,7 @@ NON_EXPORTEES: dict[str, Decision] = {
     # (`db/images_connues.balayer`).
     "images_connues": sans_objet("registre d'instance des images connues des apps ; une "
                                  "adresse sans org rattachée est retirée avec sa copie"),
+    "app_row_file_deletions": effacer("la trace des retraits de fichiers part avec l'org"),
     "images_connues_orgs": effacer("rattachements des images connues à l'org : la "
                                    "dernière org partie, l'adresse et sa copie suivent"),
     "connector_schemas": sans_objet("cache des schémas d'outils"),
@@ -187,6 +190,7 @@ NON_EXPORTEES: dict[str, Decision] = {
     "credit_movements": conserver("mouvements du budget d'unités : écritures comptables "
                                   "de l'instance, sous un identifiant de payeur opaque"),
     "alembic_version": sans_objet("version du schéma"),
+    "objets_a_retirer_debut": sans_objet("depuis quand la file des objets à retirer existe"),
     "platform_instructions": sans_objet("socle d'instructions de la plateforme"),
     "upload_tokens_used": expire("anti-rejeu de jetons signés, jusqu'à leur échéance"),
 }
@@ -224,7 +228,8 @@ def par_table_physique(vues: dict[str, str] | None = None) -> dict[str, str]:
 
 # Les colonnes de CLÉ d'objet que l'export ne connaît pas (il ne part pas avec ces
 # tables), et que l'effacement doit retirer du stockage.
-CLES_D_OBJET_EN_PLUS = frozenset({"copilot_attachments.s3_key"})
+CLES_D_OBJET_EN_PLUS = frozenset({"copilot_attachments.s3_key",
+                                  "objets_a_retirer.s3_key"})
 
 
 class DispositionIncomplete(RuntimeError):

@@ -931,3 +931,32 @@ def test_aucun_vecteur_de_classement_ne_survit_au_contenu_reecrit(source, cible)
         assert not c.execute(f"SELECT count(*) AS n FROM datastore_rows WHERE {trace}"
                              ).fetchone()["n"]
         c.rollback()
+
+
+def test_un_fichier_de_ligne_dont_le_deposant_est_efface_s_exporte_et_s_importe(
+        source, tmp_path, pg_dsn):
+    cle, donnees = f"app-files/9999/{A}-sans-deposant/f.pdf", b"%PDF-1.7 joint"
+    parti = f"{slug_de(A)}:{A}-parti"
+    with psycopg.connect(source["dsn"], autocommit=True, row_factory=dict_row) as c:
+        membre(c, source[A]["org"], parti)
+        c.execute("INSERT INTO app_row_files (ns_id, row_id, org_id, uploaded_by, s3_key, name, "
+                  "media_type, size) SELECT ns_id, row_id, %s, %s, %s, 'f.pdf', "
+                  "'application/pdf', 3 FROM datastore_rows WHERE row_id = %s",
+                  (source[A]["org"], parti, cle, f"{A}-1"))
+        c.execute("DELETE FROM org_members WHERE sub = %s", (parti,))
+        c.execute("DELETE FROM users WHERE sub = %s", (parti,))
+        try:
+            chemin = tmp_path / "x.jsonl"
+            _exporter(source["dsn"], source[A]["org"],
+                      FauxS3({**source[A]["objets"], cle: donnees}), chemin)
+        finally:
+            c.execute("DELETE FROM app_row_files WHERE s3_key = %s", (cle,))
+    assert parti not in chemin.read_text(encoding="utf-8")
+    dsn = _naitre(pg_dsn, slug_de(A))
+    try:
+        _importer(dsn, chemin)
+        with psycopg.connect(dsn, row_factory=dict_row) as c:
+            (f,) = c.execute("SELECT uploaded_by, name FROM app_row_files").fetchall()
+        assert f == {"uploaded_by": None, "name": "f.pdf"}
+    finally:
+        _detruire(pg_dsn, dsn)

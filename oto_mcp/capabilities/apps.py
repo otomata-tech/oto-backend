@@ -61,9 +61,10 @@ from ._types import AuthzDenied, Capability, ResolvedCtx, RestBinding
 from .apps_html import MAX_WARNINGS, avertissements
 from . import apps_arbre
 from . import apps_auteur_prevenu
+from . import apps_recettes_ouvertes
 from . import apps_source
 from . import apps_versions as V
-from .apps_manifeste import auteur, forme, org_de_l_app
+from .apps_manifeste import auteur, forme, org_de_l_app, recettes_a_signaler, recettes_du_role
 from .orgs import partage_par_defaut
 from .remplacements import RemplacementRefuse, appliquer
 from .registry import CAPABILITIES
@@ -376,12 +377,12 @@ def _problemes(sub: str, org_id: Optional[int], raw: Optional[dict]) -> tuple[di
 
 
 # Ce qui, dans un manifeste normalisé, OUVRE quelque chose à ses lecteurs : les tableaux
-# (numéro, champs, `set`, `add`), les agents, le dépôt de fichiers (`files`), l'identité
+# (numéro, champs, `set`, `add`), les agents, les recettes, le dépôt de fichiers (`files`), l'identité
 # du lecteur (`me`) — et, dès qu'une app déclare des rôles,
 # leur définition, leur ordre et le rôle par défaut (`apps_roles.py`) : élargir un rôle
 # ouvre à ceux qui le tiennent ce que l'auteur n'a pas choisi de leur montrer. Une clé
 # que le manifeste ne porte pas se compare comme absente des deux côtés.
-_CE_QUI_OUVRE = ("tables", "agents", "files", "me", "roles", "role_order", "default_role")
+_CE_QUI_OUVRE = ("tables", "agents", "recipes", "files", "me", "roles", "role_order", "default_role")
 
 
 def _ouvre(clean: dict) -> dict:
@@ -516,6 +517,15 @@ def _view(sub: str, row: dict, as_role: Optional[str] = None) -> dict:
         row["access"] = apps_roles.acces(entier, role)
         if not row.get("can_edit") or essai:
             row["manifest"] = apps_roles.resserrer(entier, role)
+            if (row["manifest"].get("recipes")
+                    and not apps_recettes_ouvertes.ouvertes(org_de_l_app(row))):
+                # Fermé sur cette instance : l'app cache son bouton en lisant `recipes`.
+                # Un éditeur les garde (plus haut) : il renvoie ce manifeste en l'écrivant.
+                row["manifest"] = {k: v for k, v in row["manifest"].items() if k != "recipes"}
+            if role is not None and row["manifest"].get("recipes"):
+                row["manifest"] = recettes_du_role(
+                    org_de_l_app(row), row["manifest"],
+                    apps_roles.recettes_nommees(entier, role))
             if "html" in row:
                 # Les éléments des sections que ce rôle n'ouvre pas ne partent pas
                 # (`apps_sections.py`) ; sans rôle ou sans `sections`, le HTML entier.
@@ -795,11 +805,12 @@ def _violations_servies(manifest: Optional[dict], scopes: Optional[list[dict]] =
 
 def _avertir(manifest: Optional[dict], html: Optional[str],
              row: Optional[dict] = None, expose: Optional[list[str]] = None,
-             geste: str = "this write") -> dict:
+             geste: str = "this write", org: Optional[int] = None) -> dict:
     """`{"warnings": […]}` quand le HTML demande hors du manifeste, ou quand le
     manifeste ouvre l'identité ou les droits à qui ne modifie pas l'app, sinon `{}`.
     REFUSE (`exiger_le_standard`) l'écriture d'une app exposée (`row` = l'app écrite,
-    pour ses partages et son prêt ; `expose` = l'exposition d'une app à naître) dont le
+    pour ses partages et son prêt ; `expose`, `org` = l'exposition et l'org d'une app à
+    naître) dont le
     manifeste laissé n'est pas au standard de sécurité.
     Appelé AVANT l'écriture : un défaut du lecteur de HTML refuse sans rien écrire,
     plutôt qu'un 500 après une création commitée qu'un agent rejouerait en doublon."""
@@ -820,8 +831,11 @@ def _avertir(manifest: Optional[dict], html: Optional[str],
                               "data-oto-section=\"*\" when every role may read it (or set "
                               "`strict_sections: false`). " + " ".join(nc))
     # Le standard et les garde-fous EN TÊTE : la borne ne coupe que ceux du HTML.
+    recettes = (recettes_a_signaler(org_de_l_app(row) if row is not None else org, m)
+                if m.get("recipes") else [])
     w = (apps_garde_fous.apercu(vs, expose, standard_exige())
          + apps_garde_fous.a_surveiller(m)
+         + recettes
          + avertissements(m, html) + apps_sections.avertissements(m, html)
          + apps_sections.noms_dans_le_commun(m, html))[:MAX_WARNINGS]
     return {"warnings": w} if w else {}
@@ -989,7 +1003,7 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
                           if role in ROLES_QUI_ECRIVENT_PAR_L_APP else [])
             try:
                 out.update(_avertir(manifeste, html, row=app, expose=expose,
-                                    geste="this manifest"))
+                                    geste="this manifest", org=org))
                 out.update(_violations_servies(manifeste, portees(app)))
             except AuthzDenied as e:
                 if e.code not in ("sections_not_classified", "app_security_standard"):
@@ -1015,7 +1029,8 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
         role = partage_par_defaut.role_a_la_naissance(int(ctx.org_id), "app")
         expose = (["will be shared as Use with its organization at creation (default "
                    "sharing)"] if role in ROLES_QUI_ECRIVENT_PAR_L_APP else [])
-        extra = _avertir(manifest, inp.html, expose=expose, geste="op=create")
+        extra = _avertir(manifest, inp.html, expose=expose, geste="op=create",
+                         org=int(ctx.org_id))
         row = db.apps.create(("user", sub), int(ctx.org_id), title=inp.title.strip(),
                              manifest=manifest, html=inp.html or "",
                              thumbnail=_thumbnail(inp.thumbnail), by=sub,
@@ -1517,7 +1532,7 @@ def _roles(sub: str, row: dict, inp: AppInput) -> dict:
                 # la lecture de `vivants`, et rien ne s'écrit alors.
                 _require(db.apps.grant_through_app(
                     int(row["id"]), int(ns), inp.principal_type, str(inp.principal_id),
-                    "write" if (t.get("set") or t.get("add")) else "read", sub),
+                    "write" if (t.get("set") or t.get("add") or t.get("files")) else "read", sub),
                     "not_shared", "This app isn't shared with them: share it first.", 404)
     if inp.op == "set_role":
         # Changer le rôle de qui tient des tableaux PAR L'APP, c'est changer ce qu'il en
@@ -1827,6 +1842,19 @@ def liens_exterieurs() -> bool:
                                  os.environ.get(ENV_LIENS_EXTERIEURS))
 
 
+# `runRecipe` : décrit seulement sur une instance qui ouvre les recettes à au moins une
+# organisation (`apps_recettes_ouvertes`).
+_PONT_RECETTES = (
+    "runRecipe(recipe, params) → "
+    "{jobId} (manifest `recipes: {name: {slug, version?, params: [names], "
+    "table?}}`: a published org recipe, version pinned when the app is saved, which "
+    "an org admin published — a member's version runs for that member only — "
+    "run as the viewer with no model; an instance setting: op=validate warns where it is "
+    "closed) / job(jobId) → for a recipe, `result` "
+    "{outcome, ok, result, error, counts} once done / runs(agent) / "
+)
+_PONT_SANS_RECETTES = "job(jobId) / runs(agent) / "
+
 _PONT_LIENS_EXTERIEURS = (
     " (or a link <a href=\"#/route\">) / open(url): a site outside the app, from a "
     "click handler — or just a plain <a href=\"https://…\">, preferred. The viewer is shown the whole address and it "
@@ -1871,10 +1899,12 @@ def _standard_decrit(exige: bool) -> str:
             "and role changes of an exposed app outside it (400 app_security_standard).")
 
 
-def description_app(liens: bool, standard: bool) -> str:
+def description_app(liens: bool, standard: bool, recettes: bool) -> str:
     """La description servie d'`oto_apps` ; `liens` = l'instance déclare que son hôte
     ouvre un lien vers l'extérieur (`liens_exterieurs`), `standard` = elle exige le
-    standard de sécurité des apps (`standard_exige`)."""
+    standard de sécurité des apps (`standard_exige`), `recettes` = elle ouvre
+    `runRecipe` à au moins une organisation (`apps_recettes_ouvertes.quelque_part`)."""
+    lances = "upload, runAgent and runRecipe" if recettes else "upload and runAgent"
     return (
             "Apps: screens people build on the platform — dashboards, review queues. "
             "Before building or changing one, read the guide: oto_guide op=read "
@@ -1916,9 +1946,10 @@ def description_app(liens: bool, standard: bool) -> str:
             "written).\n"
             "Roles: the manifest may declare `roles` {name: {label, tables?: {table: true | "
             "{fields?, set?, add?}}, rows?: {table: {field: \"$email\" | \"$share\"}}, "
-            "agents?: [names], files?, sections?: [names]}} and a "
+            "agents?: [names], recipes?: [names], files?, sections?: [names]}} and a "
             "required `default_role`; each role only NARROWS the manifest (a key it omits "
-            "keeps the manifest's). A viewer who can't edit the app gets the role set on "
+            "keeps the manifest's; a recipe that writes outside the app, or whose table the "
+            "role doesn't write, or writes only in its `rows`, must be named in its `recipes`). A viewer who can't edit the app gets the role set on "
             "their share (op=set_role `app_id`, `principal_type`, `principal_id`, `role`; "
             "op=roles lists roles and active shares (`grants`), and apart, in `expired_grants`, "
             "the expired ones, which give nothing; managers only), else `default_role` — enforced "
@@ -2006,20 +2037,27 @@ def description_app(liens: bool, standard: bool) -> str:
             "`files: true`; PDF, Word, Excel, text, CSV, JSON; 20 MB a file, 1 GB per "
             "viewer per app, kept 30 days) / files() → each with origin upload or agent / "
             "download(fileId) (opens the viewer's own file) / "
+            "files ON A ROW (a table declared `files: true`, kept as long as the row, "
+            "seen by whoever sees the row): upload(file, {table, rowId}) / "
+            "files({table, rowId}) → each with mine / download(fileId, {table, rowId}) / "
+            "deleteFile(fileId, {table, rowId}) (a role that changes nothing in the table reads "
+            "them only, unless it says `files: true`; `files: false` hides them) / "
             "runAgent(agent, {input, files: [ids]}) → {jobId} — the run gets each file's "
-            "text and reads it in full with op=read_file / job(jobId) / runs(agent) / "
+            "text and reads it in full with op=read_file / "
+            + (_PONT_RECETTES if recettes else _PONT_SANS_RECETTES) +
             "me() → {id, email, name, role} of the viewer only (manifest `me: true`) / "
             "go(route)"
             + (_PONT_LIENS_EXTERIEURS if liens else ".") + " "
             "A click in the app is the viewer's approval: set, update, add, upsert, "
-            "remove, upload and runAgent must come from a click, key or file drop in the "
+            f"remove, deleteFile, {lances} must come from a click, key or file drop in the "
             "app (on load or on a timer they are refused) — the server still judges each "
             "one and refuses what the viewer can't do. set, update, add and upsert then go "
             "ahead at once, without a host dialog unless the server asks for one; remove "
-            "always shows the HOST screen's dialog (outside the app, with what it does: a "
-            "removal is final), even after a click; upload and runAgent show it when the "
+            "and deleteFile always show the HOST screen's dialog (outside the app, with what it does: a "
+            "removal is final), even after a click; " + lances + " show it when the "
             "host can't count the click as the viewer's; and the host asks for any gesture "
-            "when the app's live version was written by someone other than its author. "
+            "when the app's live version was written by someone other than its author"
+            + (", or for a recipe that uses more than the app's table. " if recettes else ". ") +
             "Cancelled there, the gesture rejects. Ask for one gesture at a time, from a click. One run of "
             "an agent waits at a time (`run_already_queued`): collect files, then one "
             "runAgent with files: [...]."
@@ -2029,7 +2067,8 @@ def description_app(liens: bool, standard: bool) -> str:
 CAPABILITIES += [
     Capability(
         key="me.app", handler=_app, Input=AppInput, Output=AppOut, authz=SUB_ONLY,
-        description=description_app(liens_exterieurs(), standard_exige()),
+        description=description_app(liens_exterieurs(), standard_exige(),
+                                    apps_recettes_ouvertes.quelque_part()),
         mcp="oto_apps",
         rest=RestBinding("POST", "/api/me/apps", allow_api_token=False),
     ),

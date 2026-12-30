@@ -236,6 +236,21 @@ def honorer(inv: dict, sub: str) -> Optional[dict]:
             **apps_reprise.dite_au_beneficiaire(rid, sub, reprise)}
 
 
+def ouvre_un_compte(inv: dict, sub: str, *, adresse_garantie: bool) -> bool:
+    """Ce partage en attente fait-il naître le compte `sub`, quand les inscriptions sont
+    fermées (`inscriptions.admettre`) ? Oui s'il s'honore, ici, dans la transaction de la
+    naissance. Oui aussi s'il est retenu (`retenu`) et que l'annuaire garantit l'adresse
+    invitée (`adresse_garantie`) : l'invité entre, son partage l'attend ; l'émetteur est
+    prévenu par `honorer_au_signup`, une fois le compte né."""
+    from . import ownership
+    if not ownership.can_govern(inv.get("invited_by") or "", inv["resource_kind"],
+                                str(inv["resource_id"])):
+        return False
+    if _hors_standard(inv, sub, _reprise(inv, sub)):
+        return adresse_garantie
+    return honorer(inv, sub) is not None
+
+
 def honorer_au_signup(sub: str, email: str) -> list[dict]:
     """À la première inscription, par l'adresse VÉRIFIÉE selon le jeton (l'appelant,
     `upsert_user`, n'appelle pas sinon) : honore TOUS les partages en attente adressés

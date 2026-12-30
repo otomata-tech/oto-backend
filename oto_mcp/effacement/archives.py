@@ -34,6 +34,9 @@ que retirer) : se dire fait en la laissant serait faux.
 `sonder` éprouve, au démarrage de l'effacement et avant tout geste irréversible, les
 droits de suppression de la clé du stockage sur le préfixe des archives.
 
+Une inscription sans objet (`cle` vide) est une archive échue, retirée par sa durée de
+conservation : il n'y a plus rien à y réécrire.
+
 Le tout tient le verrou consultatif de l'archivage (`LOCK_KEY`) : les deux ne réécrivent
 jamais le même mois en même temps — prod et préprod partagent la base.
 """
@@ -158,7 +161,8 @@ def reecrire(conn, s3, seau: str, *, id_effacement: int, org_id: int,
     try:
         statut = retrait_seau.statut_versionnement(s3, seau)
         mois = conn.execute(
-            "SELECT mois, cle, lignes FROM journal_archives WHERE mois >= %s ORDER BY mois",
+            "SELECT mois, cle, lignes FROM journal_archives "
+            "WHERE mois >= %s AND cle <> '' ORDER BY mois",
             (depuis_mois,)).fetchall()
         reecrits, retirees_total = 0, 0
         for m in mois:

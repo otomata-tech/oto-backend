@@ -24,6 +24,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access, file_content
 from ..connectors import verify as connector_verify
+from ..fichier_borne import ZEENDOC_TEXTE_MAX, juger, sous_plafond
 from ..mcp_errors import McpError
 from .lecture import LECTURE
 
@@ -297,8 +298,13 @@ def register(mcp: FastMCP) -> None:
             doc = _run(lambda: _client().get_document(binder, res_id, columns=columns))
             return doc if full else _document(doc)
         if op == "text":
-            text = _run(lambda: _client().get_document_text(binder, res_id))
-            return _render(text.encode("utf-8"), f"{binder}_{res_id}.txt",
-                           "text/plain; charset=utf-8")
+            name, instead = f"{binder}_{res_id}.txt", "Take the document itself: op='file'."
+            text = _run(lambda: sous_plafond(
+                lambda: _client().get_document_text(binder, res_id,
+                                                    max_bytes=ZEENDOC_TEXTE_MAX),
+                nom=name, sinon=instead)).encode("utf-8")
+            # Judged again: a text received in cp1252 grows once in UTF-8.
+            _run(lambda: juger(len(text), ZEENDOC_TEXTE_MAX, nom=name, sinon=instead))
+            return _render(text, name, "text/plain; charset=utf-8")
         f = _run(lambda: _client().download_document(binder, res_id, version=version or "pdf"))
         return _render(f["content"], f["filename"], f["content_type"])

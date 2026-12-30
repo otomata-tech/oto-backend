@@ -22,6 +22,7 @@ sautent l'occurrence (`refused_no_model`) — jamais un run de modèle. La lectu
 from __future__ import annotations
 
 import logging
+import unicodedata
 from typing import Any, Optional
 
 from pydantic import BaseModel, Field
@@ -33,6 +34,11 @@ from ..recipes import contrat, outils_cites
 from ._types import AuthzDenied
 
 logger = logging.getLogger(__name__)
+
+#: Le nom d'un compte affiché à côté de son adresse : sa longueur, « … » compris.
+NOM_MAX = 80
+#: Contrôle, format (dont le sens d'écriture), saut de ligne ou de paragraphe, demi-codet.
+_HORS_LIGNE = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs"})
 
 #: Le genre de travail que joue un agent-recette.
 FAMILLE = runner_models.FAMILLE_RECETTE
@@ -146,6 +152,46 @@ def _tableau_ecrivable(datastore: Any, sub: str, org_id: int) -> None:
                           e.code, str(e)) from None
     finally:
         session_org.reset_call_org(jeton)
+
+
+def tourne_pour(org_id: int, version: dict, sub: str) -> bool:
+    """`sub` lance-t-il cette version depuis une app ? Celle qu'un administrateur ACTUEL de
+    l'org a publiée vaut pour tous ; celle d'un autre, pour lui seul. Le rôle est celui
+    d'`org_members`, jamais l'escalade d'un opérateur de la plateforme."""
+    from .. import org_store
+    publieur = version.get("decided_by")
+    return publieur is not None and (
+        publieur == sub or org_store.get_org_role(int(org_id), publieur) == "org_admin")
+
+
+def ecritures_dehors(corps: dict) -> list[str]:
+    """Les écritures chez un tiers que cette version déclare (`writes`)."""
+    return [w for w in (corps.get("writes") or []) if isinstance(w, str)]
+
+
+def _nom_affichable(nom: Optional[str]) -> str:
+    """Le nom sur une ligne, borné : ni contrôle, ni sens d'écriture, ni saut de ligne."""
+    propre = "".join(" " if unicodedata.category(c) in _HORS_LIGNE else c for c in nom or "")
+    propre = " ".join(propre.split())
+    return propre if len(propre) <= NOM_MAX else propre[:NOM_MAX - 1].rstrip() + "…"
+
+
+def nom_du_compte(sub: Optional[str]) -> Optional[str]:
+    """« adresse (nom) » : l'adresse d'abord, car un nom se choisit ; `None` : inconnu."""
+    from .. import db
+    compte = (db.get_user(sub) or {}) if sub else {}
+    nom, email = _nom_affichable(compte.get("name")), compte.get("email")
+    if not email:
+        return f"{nom} (address unknown)" if nom else None
+    return email if nom.casefold() in ("", email.casefold()) else f"{email} ({nom})"
+
+
+def tableau_parent(corps: dict) -> Optional[str]:
+    """Le numéro du tableau PARENT d'une recette déclarative à `for_each`, ou None. Le run
+    y écrit aussi : l'état de chaque ligne traitée (`status_column`, créée si elle
+    manque)."""
+    fe = None if code_recette.est_code(corps) else corps.get("for_each")
+    return str(int(fe["datastore"])) if isinstance(fe, dict) else None
 
 
 def valider(org_id: int, spec: dict, actuel: Optional[dict] = None, *,

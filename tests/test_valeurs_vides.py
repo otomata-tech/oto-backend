@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from tests._client_hors_reseau import appeler, envois  # noqa: F401
+from _client_hors_reseau import appeler, envois  # noqa: F401
 
 VIDES = ["", "   "]
 _GRAPH = "https://graph.microsoft.com/v1.0"

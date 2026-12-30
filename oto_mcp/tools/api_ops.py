@@ -33,7 +33,7 @@ from ..auth.hooks import current_user_sub_from_token
 from ..connectors import api_apps
 from ..connectors import api_operations as store
 from ..mcp_errors import McpError
-from ..providers.api import AUTH_MODES
+from ..providers.api import AUTH_MODES, CALLER_HEADER, is_caller_header
 from .lecture import LECTURE
 
 log = logging.getLogger("oto_mcp.tools.api_ops")
@@ -96,6 +96,8 @@ def setup_params(label: str, base_url: Optional[str], auth_mode: Optional[str],
     if header_name:
         if not _HEADER_RE.match(header_name):
             raise _bad("`header_name` is a header NAME (e.g. x-api-key), not its value.")
+        if is_caller_header(header_name):
+            raise _bad(f"`header_name`: `{CALLER_HEADER}` is reserved, oto sets it itself.")
         out["header_name"] = header_name
     if query_param:
         if not _PARAM_RE.match(query_param):

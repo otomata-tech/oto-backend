@@ -23,3 +23,10 @@ LOGO_DOMAIN = "gmail.com"
 DESCRIPTION = (
     "Your Gmail inbox, on your Google account: search and read messages, draft or send, archive, move to trash, read an attachment. A consent that only asks for the Gmail scope."
 )
+
+# The arguments that carry a message or its recipients: the call log keeps their
+# fingerprint and size, never the value (`journal_messages.py`).
+MESSAGES = {
+    "gmail": "to subject body html cc bcc from_name attachments filename",
+    "gmail_act": "to subject body html cc bcc from_name attachments",
+}

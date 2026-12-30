@@ -27,3 +27,10 @@ DESCRIPTION = (
     "read an attachment, write a draft or a reply, send it, archive, move or trash a "
     "message. A consent that only asks for the mail permissions."
 )
+
+# The arguments that carry a message or its recipients: the call log keeps their
+# fingerprint and size, never the value (`journal_messages.py`).
+MESSAGES = {
+    "outlook": "to subject body html html_source cc bcc attachments filename",
+    "outlook_act": "to subject body html html_source cc bcc attachments",
+}

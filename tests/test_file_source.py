@@ -43,7 +43,7 @@ def test_non_dict_raises():
 def test_drive_dispatch(monkeypatch):
     class FakeDrive:
         def __init__(self, **kw): pass
-        def get_file_bytes(self, file_id):
+        def get_file_bytes(self, file_id, *, max_bytes):
             return {"filename": "Contrat.pdf", "mimeType": "application/pdf",
                     "size": 4, "data": b"%PDF"}
     _inject(monkeypatch, "oto.tools.google.drive.lib.drive_client", "DriveClient", FakeDrive)
@@ -59,7 +59,7 @@ def test_drive_missing_file_id():
 def test_gmail_dispatch(monkeypatch):
     class FakeGmail:
         def __init__(self, **kw): pass
-        def get_attachment(self, mid, filename, index):
+        def get_attachment(self, mid, filename, index, *, max_bytes):
             assert (mid, filename, index) == ("m1", "facture.pdf", 0)
             return {"filename": "facture.pdf", "mimeType": "application/pdf",
                     "size": 3, "data": b"abc"}
@@ -76,7 +76,7 @@ def test_gmail_missing_args():
 def test_size_cap_enforced(monkeypatch):
     class FakeDrive:
         def __init__(self, **kw): pass
-        def get_file_bytes(self, file_id):
+        def get_file_bytes(self, file_id, *, max_bytes):
             return {"filename": "big.bin", "mimeType": "application/octet-stream",
                     "size": 10, "data": b"x" * 10}
     _inject(monkeypatch, "oto.tools.google.drive.lib.drive_client", "DriveClient", FakeDrive)

@@ -36,6 +36,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 from .. import access, file_content, file_source, session_org
 from .lecture import ACTE, SIMULATION, documente
 from ..auth import google as google_oauth
+from ..fichier_borne import GMAIL_PIECE_MAX, sous_plafond
 
 # The ops of each tool. Single source: input validation AND the refusal message derive
 # from it, so an added op cannot be accepted without being announced (nor the reverse).
@@ -512,7 +513,11 @@ def register(mcp: FastMCP) -> None:
             mid = _need(message_id, "message_id", op)
             name = _need(filename, "filename", op)
             try:
-                att = await asyncio.to_thread(client.get_attachment, mid, name, index)
+                att = await asyncio.to_thread(
+                    sous_plafond,
+                    lambda: client.get_attachment(mid, name, index,
+                                                  max_bytes=GMAIL_PIECE_MAX),
+                    sinon="Open the message in Gmail.")
             except Exception as e:
                 raise _bad(str(e))
             data, att_filename, mime = att["data"], att["filename"], att["mimeType"]

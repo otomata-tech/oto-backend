@@ -14,6 +14,7 @@ import asyncio
 from unittest.mock import MagicMock
 
 import pytest
+from oto_mcp.fichier_borne import THREECX_ENREGISTREMENT_MAX
 from oto_mcp.mcp_errors import McpError
 
 _USER = {"base_url": "https://pbx.exemple.fr", "auth_mode": "user", "username": "u@exemple.fr",
@@ -137,7 +138,8 @@ def test_enregistrement_depose_en_transit(construits, egress_vu, monkeypatch, li
 
     monkeypatch.setattr("oto_mcp.transit.deposer", deposer)
     out = _tool("threecx_recording")(42, link=link)
-    inst.download_recording.assert_called_once_with(42)
+    inst.download_recording.assert_called_once_with(
+        42, max_bytes=THREECX_ENREGISTREMENT_MAX)
     assert vus == [("threecx-recordings", b"RIFF", "audio/x-wav", "a.wav", link)]
     assert out["source"]["kind"] == "transit"
 

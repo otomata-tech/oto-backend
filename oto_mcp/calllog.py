@@ -27,7 +27,8 @@ from typing import Any, Awaitable, Callable, Optional
 
 from fastmcp.server.middleware import Middleware
 
-from . import error_taxonomy, fin_d_appel, geste, journal_secrets, limite_refus_top, session_org
+from . import (appels_relayes, contenus_reduits, error_taxonomy, fin_d_appel, geste, journal_messages,
+               journal_reglages, journal_secrets, limite_refus_top, session_org)
 from .db._hors_boucle import HorsBoucle
 from .db.journal_calls import (ARGS_CANCELLED_KEY, ARGS_CLIENT_KEY, ARGS_REFUSED_KEY,
                                ARGS_TRUNCATED_KEY)
@@ -193,29 +194,6 @@ async def ecrire_ligne(row: dict) -> None:
     await fin_d_appel.ecrire(db.insert_tool_call, row)
 
 
-def _masque_en_profondeur(valeur: Any, caches, profondeur: int) -> Any:
-    """Remplace par une empreinte toute valeur portée par une clé DÉCLARÉE secrète,
-    quelle que soit sa profondeur d'imbrication.
-
-    Une déclaration porte sur un NOM de champ, pas sur une place : `smtp_password` est
-    un secret qu'il arrive à la racine des arguments, dans le sous-dictionnaire d'un
-    outil composite, ou sous l'enveloppe du dispatch universel (`oto_call` range les
-    arguments de l'outil visé sous `arguments`, ce qui ajoute un niveau). Ne masquer
-    qu'un niveau faisait tenir la déclaration sur le chemin direct et tomber sur le
-    dispatch — c'est-à-dire, pour un outil hors du registre servi, sur le seul chemin
-    par lequel il est appelé (mesuré le 2026-09-01).
-    """
-    if profondeur <= 0:
-        return valeur
-    if isinstance(valeur, dict):
-        return {k: (journal_secrets.mask(v) if k in caches and v is not None
-                    else _masque_en_profondeur(v, caches, profondeur - 1))
-                for k, v in valeur.items()}
-    if isinstance(valeur, list):
-        return [_masque_en_profondeur(v, caches, profondeur - 1) for v in valeur]
-    return valeur
-
-
 def truncated_args(arguments: dict | None, max_chars: int = MAX_ARG_CHARS,
                    *, tool: str | None = None) -> dict | None:
     """Arguments journalisables : scalaires gardés tels quels, le reste
@@ -231,17 +209,22 @@ def truncated_args(arguments: dict | None, max_chars: int = MAX_ARG_CHARS,
     jeton d'invitation arrive aussi par `oto_org op=accept_invite`. Sans `tool`,
     rien n'est masqué — un appelant qui ne sait pas de quel outil il parle ne peut
     pas décider, et masquer par le NOM seul cacherait des `code` métier qui n'ont
-    rien de secret.
+    rien de secret. Ce qui porte un message (`journal_messages`) part en empreinte et taille
+    si l'installation réduit les contenus gardés (`contenus_reduits`).
+
+    Un appel qui vise les RÉGLAGES d'un connecteur suit la règle inverse : tout est masqué
+    sauf ce qui est reconnu (`journal_reglages`).
     """
     if not arguments:
         return None
-    caches = journal_secrets.secret_arg_names(tool)
-    if tool == "oto_call":
-        # Dispatch universel (ADR 0036) : les arguments de l'outil VISÉ voyagent
-        # dans un sous-dictionnaire. Sans reprendre SA déclaration, `oto_call`
-        # rouvrirait le canal qu'on vient de fermer.
-        caches = caches | journal_secrets.secret_arg_names(arguments.get("name"))
-    caches = caches | journal_secrets.args_attribues(tool, arguments)
+    reglage = journal_reglages.arguments_reduits(tool, arguments)
+    if reglage is not None:
+        return reglage
+    # Un appel relayé (ADR 0036) range les arguments de l'outil VISÉ un niveau plus bas,
+    # en objet ou en texte JSON : c'est la déclaration de cet outil qui vaut.
+    caches = appels_relayes.noms_secrets(tool, arguments)
+    arguments = journal_messages.au_journal(tool, arguments,
+                                            appels_relayes.masquer(tool, arguments))
     # Avant la mise en texte ci-dessous : l'adresse d'une source de fichier se
     # reconnaît à sa STRUCTURE (`{kind: "url", url}`), que `str(v)` effacerait.
     # `db.insert_tool_call` repasse le même masque (idempotent) pour les écrivains
@@ -254,7 +237,7 @@ def truncated_args(arguments: dict | None, max_chars: int = MAX_ARG_CHARS,
             out[k] = journal_secrets.mask(v)
             continue
         if caches:
-            v = _masque_en_profondeur(v, caches, MAX_MASK_DEPTH)
+            v = appels_relayes.masque_en_profondeur(v, caches, MAX_MASK_DEPTH)
         if not (v is None or isinstance(v, (int, float, bool))):
             v = str(v)
             if len(v) > max_chars:
@@ -274,10 +257,8 @@ _REST_PENDING: set = set()
 
 
 def _outil_vise(tool: Optional[str], arguments: Any = None) -> Optional[str]:
-    """L'outil que l'appel exécute : la CIBLE d'un `oto_call`, sinon l'outil lui-même."""
-    if tool == "oto_call" and isinstance(arguments, dict):
-        return arguments.get("name")
-    return tool
+    """L'outil que l'appel exécute : la CIBLE d'un appel relayé, sinon l'outil lui-même."""
+    return appels_relayes.outil_vise(tool, arguments)
 
 
 def _cible_sensible(tool: Optional[str], arguments: Any = None) -> bool:
@@ -285,14 +266,43 @@ def _cible_sensible(tool: Optional[str], arguments: Any = None) -> bool:
     sensible, ou d'un connecteur déclaré `erreurs_tues` (`lectures_sensibles.garde.
     erreur_tue`) ; ou l'appel attribue son écriture (`via=`) à un outil servi sans
     conservation — le message d'une écriture refusée, d'une validation d'arguments
-    comprise, recopie les valeurs qu'elle portait (`journal_secrets.args_attribues`)."""
+    comprise, recopie les valeurs qu'elle portait (`journal_secrets.args_attribues`) ; ou
+    l'appel vise les réglages d'un connecteur (`journal_reglages.concerne`) ; ou il porte
+    ou envoie un message (`_message_tu`), ou a lancé un appel qui en porte un et a échoué."""
+    if (journal_reglages.concerne(tool, arguments) or _message_tu(tool, arguments)
+            or (session_org.current_call_trace() or {}).get(_MESSAGE_DE_LA_CIBLE)):
+        return True
     from .lectures_sensibles import garde
     return (garde.erreur_tue(_outil_vise(tool, arguments))
             or bool(journal_secrets.args_attribues(tool, arguments)))
 
 
+def _message_tu(tool: Optional[str], arguments: Any, *, relaye: bool = False) -> bool:
+    """L'appel, direct ou relayé, porte ou envoie un message (`journal_messages`), et son
+    erreur se tait : toujours si l'installation réduit les contenus gardés ; sinon, seulement
+    quand un secret voyage dans un appel relayé ou cité. `relaye` : `tool` est la cible."""
+    vise = _outil_vise(tool, arguments)
+    if not journal_messages.tait_l_erreur(
+            vise, arguments.get("arguments") if vise != tool else arguments):
+        return False
+    if contenus_reduits.actif():
+        return True
+    if relaye or vise != tool:
+        return not appels_relayes.sans_secret(tool, arguments)
+    return appels_relayes.masquer(tool, arguments) != arguments
+
+
+def _message_garde(tool: Optional[str], arguments: Any) -> bool:
+    """L'installation garde les messages entiers, et l'appel vise un outil de messagerie, ou
+    en cite un, sans porter aucun secret : son erreur se garde telle quelle."""
+    return (not contenus_reduits.actif()
+            and (bool(journal_messages.champs(_outil_vise(tool, arguments)))
+                 or journal_messages.porte_un_message(tool, arguments))
+            and appels_relayes.sans_secret(tool, arguments))
+
+
 def erreur_journalisable(tool: Optional[str], e: BaseException,
-                         arguments: Any = None) -> str:
+                         arguments: Any = None, *, relaye: bool = False) -> str:
     """Le texte d'erreur que le journal garde d'un appel : le message, borné — sauf pour
     une LECTURE SENSIBLE (#2029), un outil d'un connecteur qui tait ses erreurs, ou une
     écriture attribuée à un outil servi sans conservation, dont le
@@ -301,14 +311,16 @@ def erreur_journalisable(tool: Optional[str], e: BaseException,
     d'une personne.
 
     Un refus d'ÉCRITURE dans un tableau garde sa trace (`datastore/trace.py` : la colonne,
-    l'attendu, le type reçu), pas son message, qui cite la valeur refusée."""
-    sensible = _cible_sensible(tool, arguments)
+    l'attendu, le type reçu), pas son message, qui cite la valeur refusée.
+
+    `relaye` : `tool` est la cible d'un appel relayé (`_message_tu`)."""
+    sensible = _cible_sensible(tool, arguments) or _message_tu(tool, arguments, relaye=relaye)
     code = _code_nomme(e, sensible=sensible)
     if not sensible:
         refus = _trace_d_un_refus(_outil_vise(tool, arguments), e, code)
         if refus is not None:
             return refus[:MAX_ERROR_CHARS]
-        texte = str(e)
+        texte = _sans_les_valeurs(str(e), e, tool, arguments)
         # Un refus NOMMÉ garde son code en tête : son message seul ne permet pas de dire
         # lequel (`invalid_params`, `recipe_timeout`… d'une capacité, #2218). EN TÊTE, et
         # non « quelque part » : le texte de la `ToolError` de FastMCP commence par
@@ -317,7 +329,40 @@ def erreur_journalisable(tool: Optional[str], e: BaseException,
         if code and texte != code and not texte.startswith(f"{code}:"):
             texte = f"{code}: {texte}"
         return texte[:MAX_ERROR_CHARS]
-    return f"{_nature_tue(tool, arguments)}: {code or type(e).__name__} (message withheld)"
+    nature = code or type(e).__name__
+    if _message_tu(tool, arguments, relaye=relaye):
+        statut = error_taxonomy.upstream_status_in_chain(e)
+        nature += f" HTTP {statut}" if statut else ""
+    return f"{_nature_tue(tool, arguments)}: {nature} (message withheld)"
+
+
+def _nature_seule(e: BaseException) -> str:
+    """Le code nommé d'une erreur à nous, sinon son type."""
+    return f"withheld: {_code_nomme(e, sensible=True) or type(e).__name__} (message withheld)"
+
+
+def _sans_les_valeurs(texte: str, e: BaseException, tool: Optional[str],
+                      arguments: Any) -> str:
+    """`texte`, le détail d'une validation d'arguments réduit à l'emplacement, au message et
+    au type de chaque erreur : pydantic y recopie la valeur reçue, que la ligne porte déjà,
+    masquée, dans `args`. Le message d'une règle à nous peut la citer aussi : il tombe quand
+    l'appel est relayé ou porte des arguments secrets."""
+    texte = appels_relayes.sans_le_nom_illisible(texte, tool, arguments)
+    if _message_garde(tool, arguments):
+        return texte
+    refus = error_taxonomy.validation_error_in_chain(e)
+    if refus is None or (detail := str(refus)) not in texte:
+        return texte
+    secrets = (tool in appels_relayes.RELAIS
+               or bool(appels_relayes.noms_secrets(tool, arguments)))
+    lignes = [f"{refus.error_count()} validation error(s) for {refus.title}"]
+    for d in refus.errors(include_url=False, include_context=False, include_input=False):
+        libre = secrets and d["type"] in ("value_error", "assertion_error",
+                                          "union_tag_invalid")
+        lignes.append(".".join(str(p) for p in d["loc"]))
+        lignes.append(f"  [type={d['type']}]" if libre
+                      else f"  {d['msg']} [type={d['type']}]")
+    return texte.replace(detail, "\n".join(lignes))
 
 
 def _est_un_outil_de_tableau(tool: Optional[str]) -> bool:
@@ -365,10 +410,19 @@ def poser_refus(row: dict, tool: Optional[str], e: Optional[BaseException],
 _REFUS_DE_LA_CIBLE = "refus_de_la_cible"
 
 
-def noter_refus_de_la_cible(releve: dict, tool: str, e: BaseException) -> None:
+#: La clé qui dit qu'une cible a échoué sur un appel qui porte un message : ce qui l'a
+#: lancée (`oto_call`, une recette, une fonction) recopie son erreur.
+_MESSAGE_DE_LA_CIBLE = "message_de_la_cible"
+
+
+def noter_refus_de_la_cible(releve: dict, tool: str, e: BaseException,
+                            arguments: Any = None) -> None:
     """La cible d'un `oto_call` a échoué sur `e` : sa réponse, que l'enveloppe relit, cite
     la valeur refusée. L'enveloppe gardera la trace que garde la ligne de la cible (None :
-    ce n'est pas un refus de tableau, le message se garde)."""
+    ce n'est pas un refus de tableau, le message se garde). Si la cible porte un message,
+    rien de ce qui l'a lancée ne garde le texte de l'erreur."""
+    if _message_tu(tool, arguments, relaye=True):
+        releve[_MESSAGE_DE_LA_CIBLE] = True
     releve[_REFUS_DE_LA_CIBLE] = _trace_d_un_refus(tool, e, _code_nomme(e, sensible=False))
 
 
@@ -774,6 +828,11 @@ class ToolCallLogger(Middleware):
             # de CETTE requête, sans dépendre d'un identifiant fourni par le client.
             "call_uid": uuid.uuid4().hex,
         }
+        # Un outil qui n'existe pas ne déclare rien : ni valeur, ni message (`outils_connus`).
+        from . import outils_connus
+        inconnu = await outils_connus.reduire(context)
+        if inconnu is not None:
+            row["tool"], row["args"] = inconnu.outil, inconnu.arguments
         poser_emetteur(row)
         await self._poser_identite(row)
         # Le GESTE de l'appel (oto#273) : ce que le journal des révisions de ligne
@@ -795,8 +854,9 @@ class ToolCallLogger(Middleware):
             fin_d_appel.noter_issue(e)
             poser_refus(row, context.message.name, e, context.message.arguments)
             self._record({**row, "ok": False,
-                          "error": erreur_journalisable(context.message.name, e,
-                                                       context.message.arguments),
+                          "error": (inconnu.erreur or _nature_seule(e) if inconnu is not None
+                                    else erreur_journalisable(context.message.name, e,
+                                                              context.message.arguments)),
                           "error_kind": error_kind(e)}, t0)
             raise
         finally:
@@ -812,7 +872,9 @@ class ToolCallLogger(Middleware):
             # la lecture qu'un lecteur du journal suppose.
             ok, error = _oto_call_outcome(result)
             if error:
-                error = _erreur_de_l_enveloppe(error, context.message.arguments)
+                error = (inconnu.erreur or "withheld: target error (message withheld)"
+                         if inconnu is not None
+                         else _erreur_de_l_enveloppe(error, context.message.arguments))
         self._record({**row, "ok": ok, "error": error,
                       "result_size": taille_servie(result),
                       "result_shape": forme_servie(result)}, t0)

@@ -34,7 +34,7 @@ La commande est `scripts/purger_tenant.py`. Seul `tout` écrit ; `base`, `objets
 | 1. base | Les lignes du périmètre dans toute table `possedee`, `indirecte` ou `exclue`, avec les dérivés du journal par org (`journal_totaux_jour`, `journal_jobs_jour`), la ligne du tenant et ses comptes. | **Conservées** (`purge.CONSERVEES`) : nos pièces, c'est-à-dire les acceptations de nos documents légaux et les tables de commerce et de facturation (voir plus bas) ; le journal des lectures sensibles et sa durée ; les preuves d'effacement d'org terminées. **Non touchées** : les tables `instance` sans propriétaire, dont le budget d'unités (`credit_balances`, `credit_movements`, `credit_holds`). |
 | 2. journal | Les appels du périmètre (`tool_calls`), selon `purge.JOURNAL_REGLE` : une org du périmètre, ou un compte du tenant sans org. Les appels de nos administrateurs dans une org du tenant partent avec elle (leurs arguments portent des données du tenant) ; ils sont comptés à part (« dont N appels de support »). | Les appels d'un compte du tenant dans une org voisine, et ceux d'un voisin dont le compte effectif est du tenant : ils sont au voisin. |
 | 3. archives du journal | Dans chaque mois inscrit au registre `journal_archives`, quelle que soit sa date, EXACTEMENT les enregistrements que la règle du journal désigne (la même règle, compilée en Python). L'archive est réécrite sous la même clé ; la nouvelle version est relue par son versionId, puis l'ancienne est supprimée par le sien. | Les enregistrements des autres, octet pour octet. Un mois où la part du tenant vaut 0 n'est pas réécrit. |
-| 4. objets | Toutes les versions (et marqueurs de suppression) sous les préfixes de ses propriétaires, chacune supprimée par son versionId, `null` compris : `avatars/<sub>/`, `images/<sub>/`, `copilot-attachments/<sub>/`, `org-logos/<org>/`, `project-files/<projet>/`, `transcription-jobs/<projet>/`, `app-files/<app>/`. Le `/` final est exigé. | Les clés que la base désigne HORS de ces préfixes : comptées, jamais supprimées, à examiner. Les dépôts de transit (`tmp/`) expirent seuls en un jour. |
+| 4. objets | Toutes les versions (et marqueurs de suppression) sous les préfixes de ses propriétaires, chacune supprimée par son versionId, `null` compris : `avatars/<sub>/`, `images/<sub>/`, `copilot-attachments/<sub>/`, `org-logos/<org>/`, `project-files/<projet>/`, `transcription-jobs/<projet>/`, `app-files/<app>/`. Le `/` final est exigé. Et, clé par clé, les fichiers joints aux lignes de ses tableaux (`app_row_files`), dont l'app d'arrivée a pu être supprimée. | Les fichiers joints à une ligne d'un tableau HORS du périmètre, même rangés sous une app du tenant : ils suivent leur tableau (voir plus bas). Les clés que la base désigne HORS de ces préfixes : comptées, jamais supprimées, à examiner. Les dépôts de transit (`tmp/`) expirent seuls en un jour. |
 | 5. annuaire | **Hors script** : la base de comptes de connexion du tenant, avec d'autres identifiants et une autre base. | — |
 | 6. sauvegardes | **Hors script** : les sauvegardes de la base antérieures au passage gardent tout, jusqu'à leur expiration. | jusqu'à leur échéance |
 | 7. sièges de messagerie | **Hors script** : les comptes Unipile du tenant sur la clé plateforme. La purge efface les lignes qui les désignent ; le compte à blanc relève donc leurs identifiants (`etat.json`, `hors_base.sieges_unipile`), et le constat les nomme. | ouverts et facturés, tant qu'ils ne sont pas rendus |
@@ -65,6 +65,16 @@ leur échéance.
 preuve de l'effacement et ne porte plus rien de personnel : elle reste
 (`purge.CONSERVEES_SI`). Toute autre demande porte une adresse, un nom ou des comptes :
 elle part.
+
+**Les fichiers joints aux lignes** (`app_row_files`). Ils suivent leur TABLEAU, pas l'app
+par laquelle ils sont arrivés, dont leur clé porte pourtant le numéro
+(`app-files/<app>/…`). Tableau du tenant : ils partent, sous quelque app qu'ils soient
+rangés. Tableau cédé hors du tenant : ils restent, lisibles, et la base vide leur
+provenance (`app_id`, `uploaded_by` : `purge.DETACHEES`, qui ne fait donc pas refuser).
+Leurs clés sont relevées au compte à blanc, relevées à nouveau juste avant la purge de la
+base (`etat.json`, `cles_d_autrui`), puis relues en base juste avant de retirer les objets :
+une clé qu'une ligne désigne encore n'est pas retirée. Le constat les compte
+(`fichiers_d_autrui_gardes`).
 
 **Les lignes sans org.** Une ligne dont `org_id` est vide est à son compte, et part avec
 lui (`ParSubSansOrg`) : appels, droits, conversations et pièces jointes de l'agent
@@ -160,8 +170,8 @@ verrou de l'archivage quotidien. Le passage enchaîne :
    - si la nouvelle version ne se relit pas juste, l'ancienne est gardée : la nouvelle est
      retirée par son versionId si l'ancienne est relue présente (elle redevient
      courante), sinon le refus nomme les deux versionId et le geste à faire.
-5. **Objets** : toutes les versions sous les préfixes figés sont supprimées, chacune par
-   son versionId (une suppression sans versionId ne poserait qu'un marqueur).
+5. **Objets** : toutes les versions sous les préfixes figés, sauf celles des fichiers joints
+   au tableau d'autrui, sont supprimées, chacune par son versionId (une suppression sans versionId ne poserait qu'un marqueur).
 6. **Recompte**, dans une nouvelle transaction `READ ONLY`, depuis le périmètre figé :
    - toutes les tables purgées, la ligne du tenant et les comptes à son préfixe ;
    - l'inventaire des objets ;
@@ -192,7 +202,7 @@ nettoyage de la base. Un créneau creux suffit.
 
 ```
 base     : N ligne(s) avant (dont S appels de support), N supprimée(s), 0 restante(s) ; conservé : {legal_acceptances: …}
-objets   : V version(s) avant, V supprimée(s), 0 restante(s) ; H clé(s) hors préfixe non touchée(s)
+objets   : V version(s) avant, V supprimée(s), 0 restante(s) ; G fichier(s) d'un tableau d'autrui gardé(s) ; H clé(s) hors préfixe non touchée(s)
 archives : A ligne(s) du tenant avant, 0 restante(s)
   AAAA-MM : R ligne(s) retirée(s) ; ancienne version supprimée <versionId> ; nouvelle version <versionId>
 annuaire : À FAIRE HORS SCRIPT — …

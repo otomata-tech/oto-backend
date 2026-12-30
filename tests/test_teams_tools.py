@@ -19,6 +19,7 @@ import asyncio
 from unittest.mock import create_autospec
 
 import pytest
+from oto_mcp.fichier_borne import TEAMS_IMAGE_MAX
 from oto_mcp.mcp_errors import McpError
 
 ADMIN = ("ChannelMessage.Read.All Team.ReadBasic.All Channel.ReadBasic.All "
@@ -279,7 +280,8 @@ def test_une_image_de_conversation_se_voit(env):
 
     env.client.get_hosted_content.return_value = PNG
     out = _tool("teams")(op="image", image=IMG_CHAT)
-    env.client.get_hosted_content.assert_called_once_with(IMG_CHAT)
+    env.client.get_hosted_content.assert_called_once_with(
+        IMG_CHAT, max_bytes=TEAMS_IMAGE_MAX)
     texte, image = out.content
     assert "png" in texte.text and isinstance(image, ImageContent)
     assert image.mimeType == "image/png"
@@ -292,7 +294,8 @@ def test_une_image_de_canal_passe_par_le_palier_admin(env):
     env.client.get_hosted_content.assert_not_called()
     env.meta = {"scopes": ADMIN}
     _tool("teams")(op="image", image=IMG_CANAL)
-    env.client.get_hosted_content.assert_called_once_with(IMG_CANAL)
+    env.client.get_hosted_content.assert_called_once_with(
+        IMG_CANAL, max_bytes=TEAMS_IMAGE_MAX)
 
 
 def test_une_grosse_image_part_en_url(env, monkeypatch):

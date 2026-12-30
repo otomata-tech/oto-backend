@@ -249,7 +249,8 @@ def with_constant_headers(client, headers: Optional[dict]):
     parameter in oto-core, then drop this). Until then the headers go on the
     client's session when it is first prepared — AFTER the auth configured it, and
     a definition can never name an authenticating header (`custom_ops_definition`),
-    so the auth always wins. Coupled to one private hook, `_ready`, wrapped rather
+    so the auth always wins. A saved `X-Oto-Sub` never reaches the wire: the session
+    drops it (`api_appelant`). Coupled to one private hook, `_ready`, wrapped rather
     than replaced."""
     if not headers:
         return client

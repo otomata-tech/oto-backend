@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from oto_mcp.tools import api as outil_api
-from tests._client_hors_reseau import appeler, envois  # noqa: F401
+from _client_hors_reseau import appeler, envois  # noqa: F401
 
 BASE = "https://a.test/v1"
 

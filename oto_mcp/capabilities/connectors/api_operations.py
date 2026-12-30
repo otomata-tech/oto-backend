@@ -20,6 +20,7 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from ... import credentials_store, custom_ops, providers
+from ...auth import hooks as auth_hooks
 from ...connectors import adresse_de_carte, api_operations as store
 from ...db import api_apps as api_apps_store
 from .._authz import BY_OP, ORG_ADMIN_OF, ORG_MEMBER_OF
@@ -156,8 +157,10 @@ def _import(ctx: ResolvedCtx, inp: ImportInput) -> dict:
             row[0], row[1], store.CONNECTOR, row[2])
         fields = credentials_store.unpack_secret(store.CONNECTOR, cred["secret"]) if cred else {}
     try:
-        cands, skipped = store.import_candidates(
-            inp.source, url=inp.url, document=inp.document, fields=fields, row=row)
+        # The document is read as the caller, like a tool call.
+        with auth_hooks.sub_override(ctx.sub):
+            cands, skipped = store.import_candidates(
+                inp.source, url=inp.url, document=inp.document, fields=fields, row=row)
     except store.ImportFailed as e:
         raise AuthzDenied(400, "import_failed", str(e))
     return {"account": row[2], "operations": cands, "skipped": skipped}

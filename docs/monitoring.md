@@ -64,10 +64,11 @@ la même base : une base absente le perd aussi, reste le journal du service.
 ### `error_kind` — le résultat de la taxonomie, en colonne (oto#25 lot b1)
 
 `error` est un texte brut tronqué (`str(e)[:500]`) : lisible par un humain, pas
-filtrable. Il passe par `journal_secrets.masquer_urls` dans `db.insert_tool_call` (seul
-point d'écriture) : identité d'URL et valeur des clés de query secrètes masquées — un
-message amont recopie parfois une URL à clé (F-049, `connectUrl` Browserbase). `args`
-aussi, chaîne par chaîne (`journal_secrets.masquer_urls_des_valeurs`, 15/10/2026) : une
+filtrable. Il passe par `journal_secrets.erreur_au_journal` dans `db.insert_tool_call` (seul
+point d'écriture) : secrets masqués, puis chaque adresse réduite à son hôte — un
+message amont recopie parfois une URL à clé (F-049, `connectUrl` Browserbase), et un
+chemin ou un paramètre peut porter une donnée. `args`
+se masque chaîne par chaîne, adresse gardée (`journal_secrets.masquer_urls_des_valeurs`, 15/10/2026) : une
 URL pré-signée passée à un outil y écrivait sa signature (`X-Amz-Signature`,
 `X-Amz-Credential`, `X-Amz-Security-Token`, `sig` d'un SAS…). L'adresse d'une
 **source de fichier** (`{kind: "url", url}`, quel que soit l'outil) tombe entière :
@@ -179,8 +180,7 @@ branchement.
 Une route qui **reçoit un secret dans sa query** (protocole d'un tiers : le retour
 d'autorisation WordPress porte `password=`) se déclare dans
 `journal_secrets.routes_a_requete_secrete` : le même filtre remplace sa query par
-`[redacted]` au journal d'accès, et `sentry_setup` la retire des événements — une seule
-liste pour les deux canaux.
+`[redacted]` au journal d'accès.
 
 Cliquets : `tests/test_journal_secrets.py`, `tests/test_rest_call_logger.py`,
 `tests/test_journal_no_plaintext_secret.py`, `tests/test_journal_token_purge_558.py`.
@@ -209,6 +209,35 @@ Aucun secret n'avait fuité en pratique (0 appel aux deux outils qui en déclare
 `token`/`code` non masqué sur `oto_org`) : défaut latent, pas incident. Les deux chemins
 passent désormais par `truncated_args`, dont le masquage traverse les sous-dictionnaires
 et les listes jusqu'à `MAX_MASK_DEPTH`.
+
+**Les messages envoyés sont journalisés sans leur contenu** (`journal_messages.py`), si
+l'instance pose `OTO_CONTENUS_REDUITS=1` (`docs/commands.md`). Sinon la ligne garde le message
+et l'erreur tels quels, en appel direct comme relayé ; un secret qui voyage dans un appel
+relayé reste masqué, et l'erreur de cet appel se tait. Avec le réglage : un outil
+qui envoie, prépare ou planifie un message (mail, chat, SMS, LinkedIn, campagne, demande de
+signature) déclare les arguments qui le portent : corps, objet, destinataires, pièces
+jointes. La déclaration vit près du connecteur, `MESSAGES` dans `providers/<nom>.py` ; celle
+d'`email_send`, dans le module. Le journal en garde une empreinte et une taille
+(`#3f7a91c04e2b (128 characters)`), en appel direct comme relayé. Restent lisibles l'outil,
+l'opération, le compte, le fil, le brouillon, le canal et l'issue ; l'erreur d'un tel appel
+ne garde que son code ou son type, et le statut HTTP du fournisseur. La purge rétroactive ne
+lit pas cette table : les lignes déjà écrites ne changent pas. `tests/test_journal_messages.py`
+échoue sur un outil d'envoi, ou un champ libre ajouté à l'un d'eux, sans déclaration ni
+exemption écrite.
+
+**Un appel relayé suit la règle de l'outil visé** (`appels_relayes.py`) : `oto_call`,
+l'essai d'un outil et le corps d'une recette (`oto_recipe`), le tour enregistré d'un
+déroulé (`oto_run_thread`). Les arguments de la cible se lisent en objet, même arrivés en
+texte JSON ; ce qui ne se lit pas ne laisse que sa taille (`[not kept: N characters]`).
+Le détail d'une validation garde l'emplacement et le type de chaque erreur, sans la
+valeur reçue. `tests/test_appels_relayes.py` échoue sur un nouveau relais non couvert.
+
+**Un outil qui n'existe pas** (`outils_connus.py`, appel direct ou relayé) ne laisse ni valeur
+ni message : le nom visé s'il a la forme d'un nom d'outil, la taille des champs qu'un outil
+déclare, le nombre des autres (`args._undeclared`), et l'erreur `unknown_tool`. L'existence se
+juge au catalogue brut du serveur (`OTO_CONTENUS_REDUITS` n'y change rien), donc un outil
+masqué, désactivé ou d'un connecteur non installé garde sa ligne. Un connecteur du registre dont aucun outil n'est monté n'a, lui, que
+des noms inconnus.
 
 **Et la facturation (corrigé le 2026-09-10).** La ligne du nom cible n'avait ni
 `key_mode` ni `quantity` ni `instance`, et son `org_id` était relu **après** le reset des
@@ -1017,6 +1046,22 @@ L'export lui-même refuse d'écrire sur un objet existant, et un refus d'accès 
 n'est jamais pris pour une absence. Une inscription ne se réécrit plus (elle se posait
 en `ON CONFLICT DO UPDATE`). Bancs : `tests/deploy/test_archive_journal_reprise_1197.py`.
 
+**Contenu et durée des archives du journal** : trois réglages de l'instance, sans défaut.
+Aucun posé, une archive porte tout et n'expire jamais.
+
+- `OTO_JOURNAL_ARCHIVES_SANS_CONTENU=1` : les prochaines archives partent sans `args` ni
+  `error` (colonnes gardées dans l'en-tête, vides ; `COLONNES_GARDEES` du script). ⚠️ Passé
+  la rétention en ligne, ce contenu n'est plus nulle part. Le journal en ligne et les
+  archives déjà déposées ne changent pas.
+- `OTO_JOURNAL_ARCHIVES_JOURS=N` : durée depuis l'appel. Posé seul, chaque passage compte
+  les archives échues (journal de l'unité, et `detail` de la trace). Pour compter sans rien
+  poser : `--dry-run --archives-jours N`.
+- `OTO_JOURNAL_ARCHIVES_RETIRER=1` : les retire, toutes versions, puis vide l'inscription
+  (`cle = ''`, `lignes = 0`). Elle reste au registre : la page d'un run dit toujours
+  « contenu archivé le … » ; l'effacement d'une org et la purge d'un tenant la sautent.
+
+Bancs : `tests/deploy/test_archives_contenu_duree.py`.
+
 **Chaque passage laisse une trace, et son absence est une erreur.** Le registre
 `journal_archives` ne dit pas si le travail tourne : un passage qui ne trouve rien n'y
 laisse rien. Le script écrit donc, à la fin de chaque passage, une ligne
@@ -1105,7 +1150,18 @@ le serveur boote sans). Deux captures : **500 des routes REST `/api/*`** via
 l'intégration Starlette (auto) ; **exceptions des tools MCP** via
 `SentryToolErrorMiddleware` (`sentry_setup.py`) — une erreur de tool est une erreur
 JSON-RPC en **HTTP 200**, invisible à l'intégration Starlette, donc capturée là où
-l'exception est vivante (vrai traceback, tag `mcp.tool` + `user.id=sub`). RGPD :
+l'exception est vivante (vrai traceback, tag `mcp.tool` + `user.id=sub`). **Ce qu'un
+rapport garde** (`sentry_setup`, pannes et mesures) : de la requête reçue, la méthode, l'hôte
+et le modèle de la route (`/api/x/{id}`), jamais le chemin ni les paramètres reçus ; d'une
+ligne de log, son modèle et son texte ; d'une exception, son type, sa pile et son texte. Dans
+un texte, une miette ou un appel sortant, une adresse est réduite à son hôte. Les mesures
+suivent le taux de l'instance (`OTO_SENTRY_TRACES_SAMPLE_RATE`) et une trace commence chez
+nous : les en-têtes de suivi de
+l'appelant sont ignorés, et aucun ne part vers un tiers. L'hôte d'un projet publié est réduit
+à son domaine :
+`OTO_PROJECT_DOMAIN`, et les anciens domaines de l'instance s'il y en a
+(`OTO_FORMER_PROJECT_DOMAINS`, facultatif, séparés par des virgules ; ce réglage ne sert
+qu'à cela, et une valeur mal formée refuse le démarrage). RGPD :
 `send_default_pii=False` **et** `include_local_variables=False`. `before_send`
 **droppe les 4xx amont** (`HTTP 4xx` d'une API tierce = input rejeté, pas un bug
 backend). Release : `OTO_SENTRY_RELEASE` s'il est posé, sinon l'étiquette de la version

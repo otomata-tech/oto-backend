@@ -483,6 +483,8 @@ _SORTIES_ADMISES = {
     ("oto_mcp/tools/apify.py", "requests"): "hôte fixe de l'API Apify",
     ("oto_mcp/auth/annuaire.py", "requests"):
         "annuaire d'identité de l'instance, déclaré par l'opérateur",
+    ("oto_mcp/auth/assistants_logto.py", "requests"):
+        "annuaire d'identité de l'instance, déclaré par l'opérateur",
     ("oto_mcp/auth/inscription_dynamique.py", "requests"):
         "annuaire d'identité de l'instance, déclaré par l'opérateur",
     ("oto_mcp/mfa_mirror.py", "requests"):

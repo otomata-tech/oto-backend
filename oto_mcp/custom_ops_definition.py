@@ -21,6 +21,7 @@ import re
 from typing import Any, Iterable, Optional
 
 from . import custom_ops
+from .providers.api import CALLER_HEADER, is_caller_header
 
 KEYS = ("label", "description", "logo_domain", "headers", "variables", "operations",
         "mcp_tools")
@@ -50,6 +51,9 @@ def _header_errors(headers: Any, auth_header: Optional[str]) -> list[str]:
         low = str(name).lower()
         if not isinstance(name, str) or not _HEADER_RE.match(name):
             errs.append(f"header `{name}`: invalid name (an HTTP token: letters, digits, `-_.`…)")
+        elif is_caller_header(name):
+            errs.append(f"header `{name}` is reserved: `{CALLER_HEADER}` is set by oto "
+                        "itself, when the card's `caller_header` is `on`")
         elif low in _FORBIDDEN_HEADERS or low.startswith("proxy-") or (
                 auth_header and low == auth_header.lower()):
             errs.append(f"header `{name}` authenticates or routes the call — the key "

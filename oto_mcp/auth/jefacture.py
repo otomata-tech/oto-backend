@@ -46,6 +46,7 @@ from ..connectors import flow as connector_flow
 from ..connectors import health as connector_health
 from ..connectors import link as connector_link
 from . import flow as oauth_flow
+from .app_instance import commande
 
 logger = logging.getLogger("oto_mcp.auth.jefacture")
 
@@ -57,8 +58,6 @@ CALLBACK_PATH = "/api/jefacture/oauth/callback"
 #: `client_id` is a public setting, `client_secret` lives in the vault (`auth/app_instance`).
 _REGLAGES = ("client_id", "client_secret")
 
-_COMMANDE = ('oto_admin_connector_setting(op="set", connector="jefacture", '
-             'key="<key>", value="<value>")')
 
 _RECONNECTER = "reconnect from your connectors page, connector « jefacture.com »"
 
@@ -124,7 +123,7 @@ def app() -> tuple[str, str]:
         raise RuntimeError(
             f"The `jefacture` connector is not configured on this instance: missing "
             f"{', '.join(manquantes)}. Nothing to do on your account — the instance "
-            f"operator sets them with {_COMMANDE}.")
+            f"operator sets them with {commande('jefacture')}.")
     return poses["client_id"], poses["client_secret"]
 
 

@@ -195,6 +195,9 @@ def test_le_travail_purge_au_terme_du_delai_puis_retire_le_personnel(base, mails
                          "AND owner_id = %s", (str(base["org"]),)).fetchone()["n"] == 1
         assert c.execute("SELECT count(*) AS n FROM users WHERE sub = ANY(%s)",
                          ([TITULAIRE, MEMBRE],)).fetchone()["n"] == 2
+    # Ce que CET effacement détachera n'est pas de l'ancien stock : la file est datée d'avant.
+    with psycopg.connect(base["dsn"]) as c:
+        assert c.execute("SELECT count(*) FROM objets_a_retirer_debut").fetchone()[0] == 1
     # Le droit accordé, le passage suivant reprend.
     # Les comptes de connexion partent, puis la base ATTEND l'échéance des jetons émis.
     assert travail.passer()["en_attente"] == 1

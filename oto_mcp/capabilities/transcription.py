@@ -31,7 +31,9 @@ from typing import Callable, Literal, Optional
 from pydantic import BaseModel
 
 from .. import access, db, file_source, media_store
+from .. import transcript as _transcript
 from ..crypto import encrypt as _encrypt
+from ..db.conservation_transcriptions import CONSERVATION, ENTIERE, PAGE
 from . import _refus_de_depense
 from . import projects as _projects
 from ._authz import SUB_ONLY
@@ -123,6 +125,38 @@ def deposer(sub: str, pid: int, lire: Callable[[], file_source.ResolvedFile], *,
     return {"job_id": job_id, "status": "pending"}
 
 
+def _page_lisible(sub: str, job: dict) -> Optional[dict]:
+    """La page du travail telle qu'elle est aujourd'hui, ou None : supprimée, ou rangée
+    depuis dans un projet que l'appelant ne lit pas."""
+    from .docs import common as docs_common
+    page = db.get_doc_by_id(int(job["page_id"])) if job["page_id"] is not None else None
+    if page is None or not docs_common.can(sub, int(page["project_id"]), "read"):
+        return None
+    return page
+
+
+def _resultat(sub: str, job: dict, *, transcript: bool) -> dict:
+    """Le résultat d'un travail abouti. Sa page se lit À LA PAGE : titre, adresse, et le
+    texte des tours quand le travail n'en garde que les repères. Un travail d'avant cette
+    règle (sans marque de conservation), ou d'une installation qui garde les contenus entiers,
+    se rend tel qu'il est rangé."""
+    from .docs import view
+    out = dict(job["result"] or {})
+    conservation = out.pop(CONSERVATION, None)
+    tours = job.get("transcript")
+    if conservation not in (None, ENTIERE):
+        page = _page_lisible(sub, job)
+        out["page"] = page and {"id": page["id"], "project_id": page["project_id"],
+                                "title": page["title"], "url": view.doc_url(sub, page)}
+        if page is None:
+            tours = None
+        elif conservation == PAGE and tours is not None:
+            tours = _transcript.recomposer(page["body_md"] or "", tours)
+    if transcript:
+        out["transcript"] = tours
+    return out
+
+
 def relire(sub: str, job_id: int, *, transcript: bool) -> dict:
     """L'état d'un travail. `transcript=False` (face MCP) retire les tours verbatim :
     un agent lit la PAGE, jamais le texte brut dans son contexte. Un travail d'un projet
@@ -134,9 +168,7 @@ def relire(sub: str, job_id: int, *, transcript: bool) -> dict:
     out = {"job_id": job["id"], "project_id": job["project_id"],
            "status": job["status"], "filename": job["filename"]}
     if job["status"] == "done":
-        out.update(job["result"] or {})
-        if transcript:
-            out["transcript"] = job.get("transcript")
+        out.update(_resultat(sub, job, transcript=transcript))
     elif job["status"] == "failed":
         out["error"] = job["error"]
     elif job["status"] == "pending":
@@ -218,8 +250,10 @@ class TranscriptionTurn(BaseModel):
 
 class TranscriptionJob(BaseModel):
     """Les champs du résultat n'existent que sur `done`, `error` que sur `failed`.
-    `transcript` = `null` pour un travail terminé avant que les tours soient gardés
-    (28/09/2026) : sa page les porte, pas la base."""
+    Une instance qui réduit les contenus gardés relit `transcript` dans la page ; il vaut `null` si la page a été
+    supprimée ou réécrite au point qu'un tour ne s'y retrouve plus (`page` vaut alors
+    `null` ou porte le texte à jour) ; sept jours après la fin, `filename` est vide et le
+    détail d'un échec n'est plus donné. Une autre rend toujours ce que le travail a gardé."""
     job_id: int
     project_id: int
     status: Literal["pending", "running", "done", "failed"]

@@ -11,15 +11,17 @@ import logging
 import os
 import re
 import secrets
+from contextlib import nullcontext
 from datetime import date, datetime, timezone
 from typing import Any, Iterator, Optional
 
 import psycopg
+from .. import inscriptions
 from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
-from ._conn import _connect
+from ._conn import _connect, dans_la_transaction
 from .lecture_d_appel import lecture_d_appel
 
 
@@ -72,12 +74,18 @@ class CompteEnPause(RuntimeError):
 
 
 def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = None,
-                locale: Optional[str] = None, *, email_verified: bool = False) -> None:
+                locale: Optional[str] = None, *, email_verified: bool = False,
+                par_jeton: bool = False, invitation: Optional[str] = None) -> None:
     """Create the user row if missing, refresh email/name if known.
 
     `email_verified` : le claim OIDC du jeton qui présente `email` (vrai SEULEMENT si
     le jeton le dit). Il ouvre, à la naissance du compte, l'acceptation automatique des
     invitations et partages en attente pour cette adresse — fermée sans lui.
+
+    `par_jeton` : l'appelant est une porte d'entrée (REST, MCP) qui présente un jeton. Si
+    les inscriptions sont fermées, le compte ne naît alors qu'en acceptant une invitation
+    (`inscriptions.admettre`, avec le jeton d'`invitation` reçu s'il y en a un), dans la
+    transaction de sa naissance : les deux restent, ou aucun.
 
     ⚠️ **N'écrit que si une colonne posée CHANGE.** Appelée à chaque requête REST
     authentifiée et à chaque message MCP : l'ancien `INSERT … ON CONFLICT DO UPDATE`
@@ -105,7 +113,10 @@ def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = Non
     Les 14 autres sites d'appel ne passent rien (`None`) → `COALESCE(x, NULL) = x`,
     sans effet, comportement inchangé.
     """
-    with _connect() as conn:
+    sur_invitation = par_jeton and inscriptions.fermees_pour(sub)
+    admise: Optional[dict] = None     # l'invitation que la naissance a acceptée
+    suites: list = []                 # ce que cette acceptation fait après le commit
+    with _connect() as conn, (conn.transaction() if sur_invitation else nullcontext()):
         row = conn.execute(
             """
             WITH maj AS (
@@ -205,6 +216,11 @@ def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = Non
                     raise TenantDesactive(coupe["slug"],
                                           coupe.get("disabled_reason") or "sans motif",
                                           f"le compte {sub} n'est pas créé")
+            if sur_invitation:
+                with dans_la_transaction(conn, suites):
+                    admise = inscriptions.admettre(sub, email, email_verified, invitation)
+    for suite in suites:
+        suite()
     # Les DEUX effets de première inscription sont tentés, PUIS l'échec est rendu :
     # que l'un tombe ne dispense pas de l'autre, et l'erreur finale dit lesquels ont
     # manqué. Ils n'étaient ni journalisés ni remontés jusqu'au 2026-08-27 (sites B8
@@ -222,10 +238,12 @@ def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = Non
         # d'org en attente honorée par l'email VÉRIFIÉ (claim du jeton) → il rejoint
         # directement l'org au lieu de rester avec une invitation orpheline — si elle
         # relève de son tenant (`org_store.tenant_de_l_invitation`). Synchrone (une
-        # fois, au 1er insert).
+        # fois, au 1er insert). Déjà fait quand la naissance a accepté une invitation
+        # d'org ou de plateforme (`inscriptions.admettre`).
         try:
             from .. import org_store
-            org_store.reconcile_signup_with_invitation(sub, email)
+            if admise is None or admise.get("resource_kind"):
+                org_store.reconcile_signup_with_invitation(sub, email)
         except Exception:
             logger.error("upsert_user: invitation d'org NON honorée au signup "
                          "(sub=%s email=%s) — l'invité ne rejoint pas son org",
@@ -718,6 +736,13 @@ _SUB_COLUMNS = [
     # qui a déposé un fichier dans une app : c'est aussi qui le LIT (lui seul, et ses
     # runs) — il suit la personne, sinon ses fichiers lui deviendraient illisibles.
     ("app_files", "sub"),
+    # à qui était un objet qui attend son effacement : attribution, hors PK, UPDATE nu.
+    ("objets_a_retirer", "sub"),
+    # qui a joint un fichier à une ligne : attribution (`mine`), hors PK, UPDATE nu.
+    ("app_row_files", "uploaded_by"),
+    # qui l'avait joint, et qui l'a retiré : la trace suit la personne (l'effacement de son
+    # compte, lui, vide la colonne : `ON DELETE SET NULL`).
+    ("app_row_file_deletions", "uploaded_by"), ("app_row_file_deletions", "deleted_by"),
     # qui a ouvert un tableau à travers une app : attribution, hors PK, UPDATE nu.
     ("app_table_access", "granted_by"),
     # - qui a écrit un commentaire de ligne : une signature d'auteur (`mine`, le droit

@@ -9,9 +9,9 @@ import requests
 
 from oto_mcp.mcp_errors import McpError
 from oto_mcp.tools import hubspot_associate
-from tests._refus_de_segment import refus, sans_reseau  # noqa: F401
-from tests.test_hubspot_merge import FakeHub, _http, _rec, hub  # noqa: F401
-from tests.test_hubspot_push_rows import _MAPPING, _ligne, _table, banc  # noqa: F401
+from _refus_de_segment import refus, sans_reseau  # noqa: F401
+from test_hubspot_merge import FakeHub, _http, _rec, hub  # noqa: F401
+from test_hubspot_push_rows import _MAPPING, _ligne, _table, banc  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("sans_reseau")
 FICHE = "https://app.hubspot.com/contacts/77/record/0-1/12"

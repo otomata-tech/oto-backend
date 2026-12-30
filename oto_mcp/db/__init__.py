@@ -87,6 +87,8 @@ from . import (
     # NON aplati : `poser`/`retirer`/`lire` sont trop communs pour la surface plate.
     # Les liens entre agents — `db.runner_links.<fn>`.
     runner_links,
+    # NON aplati : `noter`/`prendre`/`compter` sont trop communs — `db.objets_a_retirer.<fn>`.
+    objets_a_retirer,
     # NON aplati : `create`/`get`/`update` sont trop communs — `db.apps.<fn>`.
     apps,
     # NON aplati : `draft`/`publish` sont trop communs — `db.app_versions.<fn>`.

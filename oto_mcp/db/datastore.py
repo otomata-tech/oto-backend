@@ -476,6 +476,10 @@ def datastore_merge_key_duplicates(ns_id: int, key: str) -> int:
                 merged.update(d if isinstance(d, dict) else json.loads(d))
             keeper = group[0]["row_id"]
             losers = [r["row_id"] for r in group[1:]]
+            # Les fichiers joints suivent leur ligne dans celle qui la garde.
+            conn.execute(
+                "UPDATE app_row_files SET row_id = %s WHERE ns_id = %s AND row_id = ANY(%s)",
+                (keeper, ns_id, losers))
             conn.execute(
                 "UPDATE datastore_rows SET data = %s::jsonb, updated_at = NOW() "
                 "WHERE ns_id = %s AND row_id = %s",

@@ -255,7 +255,7 @@ def test_sans_coordonnees_le_bouton_refuse_en_nommant_la_cle_et_le_geste(
     assert env.auth.app_disponible(SUB) is False
     with pytest.raises(RuntimeError) as e:
         env.auth.app()
-    assert "app_id" in str(e.value) and "oto_admin_connector_setting" in str(e.value)
+    assert "app_id" in str(e.value) and "POST /api/admin/connectors/settings" in str(e.value)
     assert "not your account" in str(e.value)     # dit que ce n'est PAS l'utilisatrice
 
 

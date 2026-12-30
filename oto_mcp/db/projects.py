@@ -18,10 +18,12 @@ import psycopg
 
 logger = logging.getLogger(__name__)
 
+from . import objets_a_retirer
 from ._conn import _connect, transaction_d_ecriture
 from . import jetons_de_lien as _jetons
 from ._partage_vivant import PARTAGE_VIVANT, PARTAGE_VIVANT_G
 from . import backlinks as _backlinks
+from . import conservation_transcriptions as _transcriptions
 from . import favoris as _favoris
 from .datastore import (
     create_datastore,
@@ -1601,14 +1603,18 @@ def delete_doc(doc_id: int) -> int:
 
     doc_links (Ship 4) est purgée en CASCADE des deux côtés (`from_doc` ET `to_doc`) :
     supprimer une page retire ses liens sortants ET les mentions vers elle. Les favoris
-    d'org des pages retirées partent dans la même transaction (`favoris.purger`).
+    d'org des pages retirées partent dans la même transaction (`favoris.purger`), et ce
+    que les travaux de transcription gardaient de ces pages aussi
+    (`conservation_transcriptions.vider_des_pages`), si l'installation réduit les contenus gardés.
     """
     with _connect() as conn, conn.transaction():
         rows = conn.execute(
             _SOUS_ARBRE
             + "DELETE FROM docs WHERE id IN (SELECT id FROM sub) RETURNING id",
             (doc_id,)).fetchall()
-        _favoris.purger(conn, "doc", [r["id"] for r in rows])
+        parties = [r["id"] for r in rows]
+        _favoris.purger(conn, "doc", parties)
+        _transcriptions.vider_des_pages(conn, parties)
         return max(0, len(rows) - 1)   # la page elle-même n'est pas un descendant
 
 
@@ -1929,16 +1935,26 @@ def list_project_files(project_id: int) -> list[dict]:
         return [dict(r) for r in rows]
 
 
-def project_files_expired(limit: int = 50) -> list[dict]:
-    """Les fichiers dont l'échéance est passée, les plus anciens d'abord."""
+def project_files_expired(limit: int, pas_avant: datetime) -> list[dict]:
+    """Les fichiers dont l'échéance est passée (après `pas_avant`,
+    `objets_a_retirer.pas_avant`), les plus anciens d'abord."""
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT id, project_id, s3_key, filename, title, expires_at, "
-            "expires_at < NOW() - INTERVAL '24 hours' AS en_retard FROM project_files "
-            "WHERE expires_at IS NOT NULL AND expires_at <= NOW() "
-            "ORDER BY expires_at LIMIT %s", (limit,),
+            "SELECT id, project_id, s3_key, filename, title, expires_at FROM project_files "
+            "WHERE expires_at <= NOW() AND expires_at >= %s "
+            "ORDER BY expires_at LIMIT %s", (pas_avant, limit),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def gros_fichiers_anciens(vie_s: int, pas_avant: datetime) -> dict[str, int]:
+    """Ce que `pas_avant` écarte des deux purges : fichiers échus, dépôts jamais clos."""
+    with _connect() as conn:
+        return dict(conn.execute(
+            "SELECT (SELECT count(*) FROM project_files WHERE expires_at < %(b)s) AS fichiers, "
+            "  (SELECT count(*) FROM large_upload_slots "
+            "    WHERE opened_at + make_interval(secs => %(v)s) < %(b)s) AS depots",
+            {"b": pas_avant, "v": int(vie_s)}).fetchone())
 
 
 def project_files_large_active(org_id: int) -> list[dict]:
@@ -2026,15 +2042,16 @@ def liberer_gros_depot(s3_key: str) -> None:
         conn.execute("DELETE FROM large_upload_slots WHERE s3_key = %s", (s3_key,))
 
 
-def gros_depots_echus(vie_s: int) -> list[str]:
+def gros_depots_echus(vie_s: int, pas_avant: datetime) -> list[str]:
     """Les clés de stockage des dépôts que plus aucun lien ne peut clore (ouverts depuis
-    `vie_s` secondes ou plus). Leur ligne reste : on la retire une fois l'objet traité
+    `vie_s` secondes ou plus, échus après `pas_avant`). Leur ligne reste : on la retire une fois l'objet traité
     (`liberer_gros_depot`)."""
     with _connect() as conn:
         rows = conn.execute(
             "SELECT s3_key FROM large_upload_slots "
-            "WHERE opened_at <= clock_timestamp() - make_interval(secs => %s) "
-            "ORDER BY opened_at", (int(vie_s),)).fetchall()
+            "WHERE opened_at <= clock_timestamp() - make_interval(secs => %(v)s) "
+            "  AND opened_at + make_interval(secs => %(v)s) >= %(b)s "
+            "ORDER BY opened_at", {"v": int(vie_s), "b": pas_avant}).fetchall()
         return [r["s3_key"] for r in rows]
 
 
@@ -2158,28 +2175,30 @@ def get_extracted_text(file_id: int) -> Optional[dict]:
 
 
 def delete_project_file(file_id: int) -> Optional[dict]:
-    """Supprime la ligne et renvoie la `s3_key` à purger (ou None si inconnu).
+    """Supprime la ligne et met son objet dans la file de retrait, d'un seul geste ; rend
+    `{s3_key}` (ou None si inconnu). Un gros fichier (`expires_at`) partira avec toutes ses
+    versions. À n'appeler que par `large_uploads.supprimer_fichier_projet`.
 
     Le texte extrait part avec (CASCADE) : aucune ligne d'extraction ne survit à son
     fichier, donc aucune tâche fantôme ne revient dans la file."""
-    with _connect() as conn:
-        row = conn.execute(
-            "DELETE FROM project_files WHERE id = %s RETURNING project_id, s3_key",
-            (file_id,),
-        ).fetchone()
-        return dict(row) if row else None
+    cles = objets_a_retirer.deplacer(
+        "project_files", [file_id], toutes_versions="expires_at IS NOT NULL",
+        project_id="project_id")
+    return {"s3_key": cles[0]} if cles else None
 
 
 def set_project_file_public(file_id: int, public: bool,
                             public_url: Optional[str]) -> Optional[dict]:
-    """Bascule l'état public d'un fichier (ADR 0032 §3, B4b) ; renvoie la ligne à jour."""
+    """Bascule l'état public d'un fichier (ADR 0032 §3, B4b) ; renvoie la ligne à jour, ou
+    None si elle n'existe plus. L'accès est celui de l'OBJET : les autres lignes qui le
+    désignent (deux dépôts identiques d'avant les clés par dépôt) prennent le même état."""
     with _connect() as conn:
-        row = conn.execute(
-            f"UPDATE project_files SET public = %s, public_url = %s WHERE id = %s "
-            f"RETURNING {_PFILE_COLS}",
+        rows = conn.execute(
+            f"UPDATE project_files SET public = %s, public_url = %s WHERE s3_key = "
+            f"  (SELECT s3_key FROM project_files WHERE id = %s) RETURNING {_PFILE_COLS}",
             (public, public_url, file_id),
-        ).fetchone()
-        return dict(row) if row else None
+        ).fetchall()
+        return next((dict(r) for r in rows if r["id"] == file_id), None)
 
 
 # --- Copie profonde d'un projet (« modèle », ADR 0032 §7 B5a) -----------------

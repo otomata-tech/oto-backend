@@ -100,6 +100,24 @@ class ParSub:
 
 
 @dataclass(frozen=True)
+class ParOrgSansParent:
+    """Une ligne qui a perdu son parent (`ON DELETE SET NULL`) reste à l'org où elle est
+    née. Complète `Via` par `Ou` : sans elle, ce que le parent supprimé laisse derrière lui
+    ne relèverait plus de personne."""
+    colonne_parent: str
+    colonne: str = "org_id"
+
+    def predicat(self, _parent: Callable[[str], str]) -> str:
+        return f"({self.colonne_parent} IS NULL AND {self.colonne} = ANY(%(orgs)s))"
+
+    def colonnes(self) -> tuple[str, ...]:
+        return (self.colonne, self.colonne_parent)
+
+    def comptes(self) -> tuple[Compte, ...]:
+        return ()
+
+
+@dataclass(frozen=True)
 class ParSubSansOrg:
     """Une ligne SANS org appartient à son compte (`org_id` NULL : un droit « personne,
     partout », un appel hors de toute org). Complète `ParOrg` par `Ou` — sans elle, ces
@@ -215,7 +233,7 @@ class Ou:
         return tuple(k for r in self.regles for k in r.comptes())
 
 
-Regle = Union[ParOrg, ParSub, ParSubSansOrg, ParGroupe, ParTenant, ParEntite, Via, Ou]
+Regle = Union[ParOrg, ParOrgSansParent, ParSub, ParSubSansOrg, ParGroupe, ParTenant, ParEntite, Via, Ou]
 
 
 def vias(regle: Regle) -> tuple[Via, ...]:

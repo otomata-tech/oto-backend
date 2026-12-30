@@ -126,7 +126,8 @@ def test_attachment_passes_filename_and_index_tiebreaker(client, monkeypatch):
     _stub_attachment(client, monkeypatch)
     out = _call("gmail", op="attachment", message_id="m1",
                 filename="Contrat.pdf", index=2)
-    assert client.get_attachment.call_args.args == ("m1", "Contrat.pdf", 2)
+    client.get_attachment.assert_called_once_with(
+        "m1", "Contrat.pdf", 2, max_bytes=150 * 1024 ** 2 * 3 // 4)
     assert out["encoding"] == "url"
 
 

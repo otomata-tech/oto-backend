@@ -70,13 +70,12 @@ def _project_files(ctx: ResolvedCtx, inp: ProjectFilesInput) -> dict:
         existing = _fichier_du_projet(inp)
         if not ownership.can_access(ctx.sub, _projects.RTYPE, str(inp.project_id), "write"):
             raise AuthzDenied(403, "forbidden", "Écriture refusée sur ce projet.")
-        # Un gros fichier : l'objet (toutes versions) d'abord, puis la ligne.
-        if not large_uploads.supprimer_fichier_projet(existing):
-            raise AuthzDenied(500, "delete_failed",
-                              "The stored file could not be removed: it is kept, try again "
-                              "later.")
+        efface = large_uploads.supprimer_fichier_projet(existing)
         db.log_project_activity(inp.project_id, ctx.sub, "project.file_delete",
                                 existing.get("title") or existing.get("filename"))
+        if not efface:
+            raise AuthzDenied(500, "delete_failed",
+                              large_uploads.suppression_en_attente(existing))
         return {"ok": True}
 
     return page_signee(inp.project_id, name_contains=inp.name_contains,
@@ -109,8 +108,9 @@ CAPABILITIES += [
         mcp="oto_project_files",
         errors=(
             DeclaredError(500, "delete_failed",
-                          "`op=delete` : le stockage a refusé de retirer un gros fichier "
-                          "(toutes ses versions) : le fichier est gardé, réessayer plus tard"),
+                          "`op=delete` : le fichier a quitté le projet, mais le stockage a "
+                          "refusé de l'effacer : l'effacement est réessayé tout seul, et le "
+                          "message dit s'il se lit encore à son ancienne adresse publique"),
         ),
     ),
 ]

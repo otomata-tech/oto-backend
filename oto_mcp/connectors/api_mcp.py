@@ -36,7 +36,7 @@ import requests
 
 from .. import egress, egress_transport
 from ..texte_tiers import cloture
-from . import api_session
+from . import api_appelant, api_session
 
 logger = logging.getLogger(__name__)
 
@@ -93,8 +93,13 @@ def _session(fields: dict, row) -> requests.Session:
     # On behalf of the card's holder (its vault row, `egress.titulaire_de`): only the
     # operator's named exceptions that name it apply; none without a row.
     titulaire = egress.titulaire_de(*(row or (None, None))[:2])
+    try:
+        appelant = api_appelant.pour(fields,
+                                     api_session.without_identifiers(fields, "base_url")[0])
+    except api_appelant.AppelantRefuse as e:
+        raise McpRefused("mcp_caller_refused", f"{e}.") from None
     s = egress_transport.harden(requests.Session(), connector="api", field="base_url",
-                                titulaire=titulaire)
+                                titulaire=titulaire, avant_envoi=appelant)
     s.max_redirects = 0
     if mode == "oauth2_user":
         from ..auth import api_oauth

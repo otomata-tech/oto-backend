@@ -8,7 +8,7 @@ import requests
 from oto.tools.common.errors import UpstreamHTTPError
 
 from oto_mcp import interrupted_write, session_org
-from tests._refus_de_segment import refus, sans_reseau  # noqa: F401
+from _refus_de_segment import refus, sans_reseau  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("sans_reseau")
 

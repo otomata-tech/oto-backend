@@ -74,7 +74,7 @@ class _FauxYousignClient:
     def get_signature_request(self, signature_request_id):
         return self.demandes[signature_request_id]
 
-    def download_document(self, signature_request_id, document_id):
+    def download_document(self, signature_request_id, document_id, *, max_bytes):
         if self.telecharge is not None:
             return self.telecharge
         return self.documents[document_id]["bytes"]

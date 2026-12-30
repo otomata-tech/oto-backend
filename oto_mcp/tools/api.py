@@ -44,7 +44,7 @@ from oto.tools.http import (HttpConnectorClient, SessionHopRefused, SessionRejec
                             VisitorRefused)
 
 from .. import access, egress, egress_transport
-from ..connectors import api_operations, api_session
+from ..connectors import api_appelant, api_operations, api_session
 from ..texte_tiers import cloture
 from .lecture import LECTURE
 from ..auth.hooks import current_user_sub_from_token
@@ -244,7 +244,8 @@ def client_for(fields: dict, headers: dict | None = None, *,
     In `session` mode, every hop of the login is also checked as it goes
     (`api_session.guard`), and `row` — the vault row of these fields, required in that
     mode and in `visitor` mode — keeps the cookie jar (`api_session`). `headers` = the saved
-    definition's constant headers. Every call goes out on behalf of the row's HOLDER
+    definition's constant headers. `X-Oto-Sub` is set or dropped by the session of the
+    called base, last (`api_appelant`). Every call goes out on behalf of the row's HOLDER
     (`egress.titulaire_de(row)`): only the operator's named exceptions that name it
     apply — none for a member's card, nor without a row. Raises `egress.EgressRefused` or `ValueError` (incomplete or
     invalid config): each caller translates them for its face."""
@@ -258,6 +259,7 @@ def client_for(fields: dict, headers: dict | None = None, *,
     # them, to that origin only.
     base_url, auth = api_session.without_identifiers(fields, "base_url")
     egress.check_url(base_url, connector="api", field="base_url", titulaire=titulaire)
+    appelant = api_appelant.pour(fields, base_url)
     token_url, token_auth = api_session.without_identifiers(fields, "token_url")
     sent = fields        # what the client reads; `fields` stays the card's own
     if mode.lower() in ("oauth2", "oauth2_user") and token_url:
@@ -278,7 +280,8 @@ def client_for(fields: dict, headers: dict | None = None, *,
         return api_operations.with_constant_headers(
             HttpConnectorClient(base_url, "bearer", {**fields, "token": token},
                                 timeout=TIMEOUT,
-                                session=_session("base_url", titulaire)), headers)
+                                session=_session("base_url", titulaire, appelant)),
+            headers)
     session = {}
     if api_session.keeps_jar(fields):
         if row is None:
@@ -287,20 +290,23 @@ def client_for(fields: dict, headers: dict | None = None, *,
         session = {"guard": api_session.guard(base_url, titulaire=titulaire),
                    "jar": api_session.read_jar(row, fields),
                    "on_jar": api_session.jar_writer(row, fields)}
-    calls, tokens = _session("base_url", titulaire), _session("token_url", titulaire)
+    calls = _session("base_url", titulaire, appelant)
+    tokens = _session("token_url", titulaire)
     calls.auth, tokens.auth = auth, token_auth
     client = HttpConnectorClient(base_url, mode, sent, timeout=TIMEOUT, session=calls,
                                  token_session=tokens, **session)
     return api_operations.with_constant_headers(client, headers)
 
 
-def _session(field: str, titulaire: tuple) -> requests.Session:
+def _session(field: str, titulaire: tuple,
+             avant_envoi: "egress_transport.AvantEnvoi | None" = None) -> requests.Session:
     """A session pinned by the egress guard (`egress_transport`): the guard holds at
     CONNECTION time, on the addresses actually joined — a resolution that changes
     after `check_url` (DNS rebinding) is refused there, and so is every redirect hop.
     `field` = the card's field this session goes to (`base_url`, `token_url`), named
     in the refusal; `titulaire` = on whose behalf (the card's row holder)."""
-    return egress_transport.session(connector="api", field=field, titulaire=titulaire)
+    return egress_transport.session(connector="api", field=field, titulaire=titulaire,
+                                    avant_envoi=avant_envoi)
 
 
 def client_from_fields(f: dict, headers: dict | None = None, *,

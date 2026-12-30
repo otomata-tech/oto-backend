@@ -6,7 +6,7 @@ from fastmcp.exceptions import ToolError
 from mcp.types import INVALID_PARAMS
 
 from oto_mcp import calllog, error_taxonomy
-from tests._refus_de_segment import refus
+from _refus_de_segment import refus
 
 
 def _enveloppe(cause: Exception) -> ToolError:

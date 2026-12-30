@@ -14,6 +14,7 @@ import importlib.util
 import json
 import pathlib
 import types
+import uuid
 
 import pytest
 
@@ -23,7 +24,7 @@ from psycopg.rows import dict_row  # noqa: E402
 
 from oto_mcp.export_perimetre import purge, purge_archives, purge_objets  # noqa: E402
 from _seau_versionne import FauxS3Versionne  # noqa: E402
-from perimetre_banc import BASE_SOURCE, membre, semer  # noqa: E402
+from perimetre_banc import BASE_SOURCE, fichiers_de_ligne, membre, semer  # noqa: E402
 
 E, F = "E3c7d", "F6a1b"
 MOIS = "2001-01"
@@ -391,6 +392,11 @@ def test_extraire_remet_le_journal_et_les_lignes_tardives_sans_secret(base, tmp_
 def test_tout_en_un_passage_avec_constat_puis_rien(base, tmp_path, script, s3, capsys):
     _poser_archive(base, s3, E, F)
     slug, dossier = base[E]["slug"], str(tmp_path / "passage")
+    with psycopg.connect(base["dsn"], autocommit=True, row_factory=dict_row) as c:
+        joints, voisins = (fichiers_de_ligne(c, base[m], m) for m in (E, F))
+    for cle in joints | voisins:
+        s3.poser(cle, b"v1")
+        s3.poser(cle, b"v2")
     # Sans compte à blanc sur ce dossier, pas de passage.
     assert script.main(["tout", "--tenant", slug, "--dossier", dossier, "--appliquer"]) == 2
     ancienne = s3.versions[CLE][0][0]
@@ -420,6 +426,8 @@ def test_tout_en_un_passage_avec_constat_puis_rien(base, tmp_path, script, s3, c
     assert f"project-files/{E}/abc/f.txt" in s3.versions               # hors préfixe
     assert not any(k in s3.versions for k in base[E]["objets"] if not k.startswith("project"))
     assert all(k in s3.versions for k in base[F]["objets"])            # le voisin
+    # Joints à ses lignes par une app supprimée depuis : partis, clé par clé.
+    assert not joints & set(s3.versions) and voisins <= set(s3.versions)
     # Rejoué sur le même dossier : tout est fait, rien n'est rejoué, le constat tient.
     assert script.main(["tout", "--tenant", slug, "--dossier", dossier, "--appliquer"]) == 0
     # Le tenant parti, un nouveau compte à blanc ne devine pas son périmètre.
@@ -447,3 +455,104 @@ def test_un_releve_perime_refuse_le_passage(base, tmp_path, script):
         assert c.execute("SELECT count(*) FROM tool_calls").fetchone()[0] == avant
         assert c.execute("SELECT count(*) FROM tenants WHERE slug = %s",
                          (f["slug"],)).fetchone()[0] == 1
+
+
+# ── les fichiers joints suivent leur tableau, pas l'app sous laquelle ils sont rangés ───
+
+def _app(c, org: int) -> int:
+    return c.execute("INSERT INTO apps (owner_type, owner_id, context_org_id, title, manifest, "
+                     "html) VALUES ('org', %s, %s, 'app', '{}', '') RETURNING id",
+                     (str(org), org)).fetchone()["id"]
+
+
+def _tableau_avec_fichier(c, s3, s: dict, app: int) -> tuple[int, str]:
+    """Un tableau de l'org de `s` et un fichier joint par `alice` à travers `app`."""
+    ns = c.execute("INSERT INTO user_datastores (owner_type, owner_id, namespace) VALUES "
+                   "('org', %s, %s) RETURNING id",
+                   (str(s["org"]), f"t-{uuid.uuid4().hex[:6]}")).fetchone()["id"]
+    cle = f"app-files/{app}/{uuid.uuid4().hex}/f.pdf"
+    c.execute("INSERT INTO app_row_files (ns_id, row_id, org_id, app_id, uploaded_by, s3_key, "
+              "name, media_type, size) VALUES (%s, 'l', %s, %s, %s, %s, 'f.pdf', "
+              "'application/pdf', 3)", (ns, s["org"], app, s["alice"], cle))
+    s3.poser(cle, b"v1")
+    s3.poser(cle, b"v2")
+    return ns, cle
+
+
+def _ceder(c, ns: int, org: int) -> None:
+    from oto_mcp.db import datastore_ns
+    c.execute("UPDATE user_datastores SET owner_id = %s WHERE id = %s", (str(org), ns))
+    datastore_ns._les_fichiers_suivent(c, ns)
+
+
+def test_un_fichier_joint_suit_son_tableau_a_la_purge(pg_module_dsn, base, tmp_path, script, s3):
+    G, H = "G" + uuid.uuid4().hex[:5], "H" + uuid.uuid4().hex[:5]
+    dossier = str(tmp_path / "passage")
+    with psycopg.connect(pg_module_dsn, autocommit=True, row_factory=dict_row) as c:
+        g, h = semer(c, G), semer(c, H)
+        c.execute("DELETE FROM billing_contracts WHERE org_id = %s", (g["org"],))
+        app_g, app_h = _app(c, g["org"]), _app(c, h["org"])
+        cede, cle_cede = _tableau_avec_fichier(c, s3, g, app_g)
+        recu, cle_recu = _tableau_avec_fichier(c, s3, h, app_h)
+        _, cle_propre = _tableau_avec_fichier(c, s3, g, app_g)
+        tard, cle_tard = _tableau_avec_fichier(c, s3, g, app_g)
+        recu_tard, cle_recu_tard = _tableau_avec_fichier(c, s3, h, app_h)
+        # Ni tableau ni org : à personne, il part avec l'app.
+        seul, cle_a_personne = _tableau_avec_fichier(c, s3, g, app_g)
+        c.execute("UPDATE app_row_files SET ns_id = NULL, org_id = NULL WHERE ns_id = %s", (seul,))
+        _ceder(c, cede, h["org"])
+        _ceder(c, recu, g["org"])
+        # L'un porte encore sa provenance (un dépôt arrivé pendant la cession), l'autre,
+        # cédé plus bas, l'a perdue avec la cession : gardés tous les deux.
+        c.execute("UPDATE app_row_files SET app_id = %s WHERE ns_id = %s", (app_g, cede))
+        appel = ["tout", "--tenant", g["slug"], "--dossier", dossier]
+        assert script.main(appel) == 0
+        etat = json.loads((tmp_path / "passage" / "etat.json").read_text())
+        assert etat["cles_d_autrui"] == [cle_cede] and cle_recu in etat["cles"]
+        # Cédés APRÈS le compte à blanc, dans les deux sens.
+        _ceder(c, tard, h["org"])
+        _ceder(c, recu_tard, g["org"])
+        assert [r["app_id"] for r in c.execute(
+            "SELECT app_id FROM app_row_files WHERE ns_id IN (%s, %s) ORDER BY ns_id",
+            (cede, tard))] == [app_g, None]
+        assert script.main([*appel, "--appliquer"]) == 0
+        lignes = {r["s3_key"]: r for r in c.execute("SELECT * FROM app_row_files")}
+    constat = json.loads((tmp_path / "passage" / "constat.json").read_text())
+    assert constat["complet"] and constat["elements"]["objets"]["fichiers_d_autrui_gardes"] == 2
+    for cle in (cle_cede, cle_tard):
+        assert [d for _, d in s3.versions[cle]] == [b"v1", b"v2"]
+        # La ligne reste entière, sa provenance vidée.
+        assert (lignes[cle]["org_id"], lignes[cle]["app_id"], lignes[cle]["uploaded_by"]) == (
+            h["org"], None, None)
+    for cle in (cle_recu, cle_recu_tard, cle_propre, cle_a_personne):
+        assert cle not in s3.versions
+    assert not {cle_recu, cle_recu_tard, cle_propre} & set(lignes)
+
+
+def test_la_base_se_relit_juste_avant_de_retirer_les_objets(pg_module_dsn, base, tmp_path,
+                                                            script, s3, monkeypatch):
+    """Un relevé qui manque un fichier d'autrui (ou d'avant cette règle) n'en retire pas
+    l'objet : une ligne le désigne encore."""
+    G, H = "G" + uuid.uuid4().hex[:5], "H" + uuid.uuid4().hex[:5]
+    monkeypatch.setattr(purge, "cles_d_autrui", lambda *a: set())
+    with psycopg.connect(pg_module_dsn, autocommit=True, row_factory=dict_row) as c:
+        g, h = semer(c, G), semer(c, H)
+        c.execute("DELETE FROM billing_contracts WHERE org_id = %s", (g["org"],))
+        ns, cle = _tableau_avec_fichier(c, s3, g, _app(c, g["org"]))
+        _ceder(c, ns, h["org"])
+    appel = ["tout", "--tenant", g["slug"], "--dossier", str(tmp_path / "p")]
+    assert script.main(appel) == 0 and script.main([*appel, "--appliquer"]) == 0
+    assert len(s3.versions[cle]) == 2
+    constat = json.loads((tmp_path / "p" / "constat.json").read_text())
+    assert constat["complet"] and constat["elements"]["objets"]["fichiers_d_autrui_gardes"] == 1
+
+
+def test_les_references_detachees_se_vident_en_base(base):
+    """`purge.DETACHEES` ne laisse passer que ce que la base vide elle-même."""
+    with psycopg.connect(base["dsn"], autocommit=True) as c:
+        for table, colonne in purge.DETACHEES:
+            assert c.execute(
+                "SELECT k.confdeltype FROM pg_constraint k JOIN pg_attribute a "
+                "ON a.attrelid = k.conrelid AND k.conkey = ARRAY[a.attnum] "
+                "WHERE k.contype = 'f' AND k.conrelid = %s::regclass AND a.attname = %s",
+                (table, colonne)).fetchall() == [("n",)], (table, colonne)

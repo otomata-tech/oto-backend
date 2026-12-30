@@ -42,3 +42,12 @@ DESCRIPTION = (
     "contacts, tags, memberships. API key of a Luma Plus calendar or "
     "organization."
 )
+
+# The arguments that carry a message or its recipients: the call log keeps their
+# fingerprint and size, never the value (`journal_messages.py`).
+MESSAGES = {
+    "luma_act": "content_md subject",
+    "luma_blasts": "content_md subject",
+    "luma_event_admin": "email message",
+    "luma_guest_admin": "guests guest message",
+}

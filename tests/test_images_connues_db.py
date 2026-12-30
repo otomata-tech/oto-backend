@@ -51,6 +51,7 @@ def _tableau(org: int, lu: bool = True) -> int:
 
 @pytest.fixture
 def org(live):
+    db.objets_a_retirer.arriver()       # la base a déjà la file : ce qui suit est neuf
     return _org()
 
 
@@ -216,6 +217,7 @@ def test_la_derniere_org_partie_l_adresse_et_sa_copie_suivent(monkeypatch, org):
     retirees = []
     monkeypatch.setattr(media_store, "supprimer_toutes_versions",
                         lambda key: retirees.append(key) or 1)
+    monkeypatch.setattr(media_store, "refermer", lambda key: 0)
     autre = _org()
     seule, partagee = _url("seule"), _url("partagee")
     with db._connect() as conn:
@@ -243,11 +245,104 @@ def test_un_stockage_qui_refuse_garde_l_adresse_pour_le_tour_suivant(monkeypatch
     with db._connect() as conn:
         conn.execute("DELETE FROM images_connues_orgs WHERE empreinte = %s",
                      (ic.empreinte(u),))
+    monkeypatch.setattr(media_store, "refermer", refuse)
     monkeypatch.setattr(media_store, "supprimer_toutes_versions", refuse)
-    with pytest.raises(media_store.MediaError):
-        while reg.balayer():
-            pass
-    assert reg.etat_de(u)["etat"] == reg.COPIEE
+    v = _url("refus-aussi")
+    with db._connect() as conn:
+        reg.retenir(conn, [v], "app", org)
+        conn.execute("DELETE FROM images_connues_orgs WHERE empreinte = %s", (ic.empreinte(v),))
+    assert reg.balayer() == 1, "l'adresse sans copie part, le refus de l'autre ne la retient pas"
+    assert reg.etat_de(u)["etat"] == reg.COPIEE and reg.etat_de(v) is None
+    # Au tour suivant, elle laisse passer les autres ; une heure après, elle repart.
+    monkeypatch.setattr(media_store, "supprimer_toutes_versions", lambda key: 1)
+    assert reg.balayer() == 0
+    with db._connect() as conn:
+        conn.execute("UPDATE images_connues SET reservee_jusqu_a = NOW() - INTERVAL '1 second'")
+    assert reg.balayer() == 1 and reg.etat_de(u) is None
+
+
+@pytest.fixture
+def avant_la_file(org, monkeypatch):
+    """Une base où la file n'est jamais arrivée, une copie déjà sans org, une clé qui efface."""
+    from oto_mcp import media_store
+    retirees = []
+    monkeypatch.delenv("OTO_EFFACEMENTS_ANCIENS", raising=False)
+    monkeypatch.setattr(media_store, "refermer", lambda key: 0)
+    monkeypatch.setattr(media_store, "supprimer_toutes_versions",
+                        lambda key: retirees.append(key) or 1)
+    with db._connect() as conn:
+        conn.execute("DELETE FROM images_connues")
+        conn.execute("DELETE FROM objets_a_retirer_debut")
+    vieille = _url("vieille")
+    _copiee(vieille, org)
+    _detacher(vieille)
+    return vieille, retirees
+
+
+def _copiee(u, org):
+    with db._connect() as conn:
+        reg.retenir(conn, [u], "app", org)
+    reg.conclure(ic.empreinte(u), reg.COPIEE, None, octets=1, type_image="image/png")
+
+
+def _detacher(u):
+    with db._connect() as conn:
+        conn.execute("DELETE FROM images_connues_orgs WHERE empreinte = %s", (ic.empreinte(u),))
+
+
+@pytest.mark.parametrize("premier", ["balayage", "boucle horaire", "effacement"])
+def test_une_copie_deja_sans_org_a_l_arrivee_de_la_file_attend(avant_la_file, org, premier):
+    """Quel que soit le premier passage ; et celle d'une org effacée ensuite part, elle."""
+    from datetime import timedelta
+    from oto_mcp import fichiers_echus
+    vieille, retirees = avant_la_file
+    assert reg.sans_org() == {"a_retirer": 0, "anciennes": 1}, "à blanc, avant tout passage"
+    {"balayage": reg.balayer, "effacement": db.objets_a_retirer.arriver,
+     "boucle horaire": lambda: db.objets_a_retirer.pas_avant(timedelta(0))}[premier]()
+    neuve = _url("neuve")
+    _copiee(neuve, org)
+    _detacher(neuve)
+    assert reg.sans_org() == {"a_retirer": 1, "anciennes": 1}
+    assert reg.balayer() == 1 and reg.balayer() == 0
+    assert retirees == [f"app-images/{ic.empreinte(neuve)}"] and reg.etat_de(vieille)
+    fichiers_echus.reprendre()
+    assert reg.sans_org() == {"a_retirer": 0, "anciennes": 1}
+
+
+def test_le_reglage_ouvre_les_vieilles_copies_et_un_refus_les_garde_vieilles(
+        avant_la_file, monkeypatch):
+    from oto_mcp import media_store
+    vieille, retirees = avant_la_file
+    assert reg.balayer() == 0
+
+    def refuse(key):
+        raise media_store.MediaError(500, "delete_failed", "non")
+    monkeypatch.setenv("OTO_EFFACEMENTS_ANCIENS", "1")
+    assert reg.sans_org() == {"a_retirer": 1, "anciennes": 0}
+    with monkeypatch.context() as m:
+        m.setattr(media_store, "supprimer_toutes_versions", refuse)
+        assert reg.balayer() == 0
+    assert reg.balayer() == 0, "refusée : pas avant une heure"
+    monkeypatch.delenv("OTO_EFFACEMENTS_ANCIENS")
+    assert reg.sans_org()["anciennes"] == 1, "le réglage retiré, elle attend de nouveau"
+    monkeypatch.setenv("OTO_EFFACEMENTS_ANCIENS", "1")
+    with db._connect() as conn:
+        conn.execute("UPDATE images_connues SET reservee_jusqu_a = reservee_jusqu_a "
+                     "- INTERVAL '1 hour'")
+    assert reg.balayer() == 1 and retirees == [f"app-images/{ic.empreinte(vieille)}"]
+
+
+def test_une_vieille_copie_reapprise_redevient_ordinaire(avant_la_file, org):
+    vieille, retirees = avant_la_file
+    assert reg.balayer() == 0
+    # Une copie qui se termine après coup ne la sort pas de l'ancien stock.
+    reg.conclure(ic.empreinte(vieille), reg.COPIEE, None, octets=1, type_image="image/png")
+    assert reg.balayer() == 0 and retirees == []
+    with db._connect() as conn:
+        reg.retenir(conn, [vieille], "app", org)
+    assert reg.balayer() == 0 and reg.etat_de(vieille)["reservee_jusqu_a"] is None
+    _detacher(vieille)
+    assert reg.balayer() == 1 and len(retirees) == 1
 
 
 def test_la_reprise_apprend_les_apps_d_avant_le_lot(monkeypatch, projet, org):

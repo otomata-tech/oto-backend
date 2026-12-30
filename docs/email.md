@@ -106,7 +106,11 @@ champ transport sur l'expéditeur).
   en `asyncio.to_thread` (ne bloque pas l'event loop) ; table `scheduled_emails`
   (claim `FOR UPDATE SKIP LOCKED`, retry ×3 — ⚠️ le claim incrémente `attempts` sans changer
   le statut : deux schedulers concurrents peuvent envoyer deux fois le même message, d'où un
-  seul environnement sur la file). Gestion : `oto_list/cancel_scheduled_emails`.
+  seul environnement sur la file). Gestion : `oto_list/cancel_scheduled_emails`. Si
+  l'instance pose `OTO_CONTENUS_REDUITS=1` (`docs/commands.md`), un email fini perd
+  destinataire, copies, objet et corps 7 jours après l'envoi, 30 après un échec définitif ou
+  une annulation (`db/conservation_emails.py`) : la liste le rend alors avec
+  `to_email` et `subject` vides.
 - **Vérif de domaine d'envoi = déléguée au provider** (les deux connecteurs sont
   BYO) : Scaleway TEM comme Resend refusent un `from` hors domaine vérifié dans le
   compte de l'org → pas de vérif côté oto (#64 sans objet depuis le passage BYO).

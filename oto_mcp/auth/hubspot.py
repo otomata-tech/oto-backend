@@ -66,6 +66,7 @@ import requests
 from .. import credentials_store
 from ..connectors import flow as connector_flow
 from . import flow as oauth_flow
+from .app_instance import commande
 
 logger = logging.getLogger(__name__)
 
@@ -160,8 +161,6 @@ class HubSpotReauthRequired(HubSpotOAuthError):
 _SETTINGS = {APP_ACCOUNT: ("client_id", "client_secret"),
              APP_USER: ("user_client_id", "user_client_secret")}
 _ALL_SETTINGS = tuple(k for keys in _SETTINGS.values() for k in keys)
-_COMMAND = ('oto_admin_connector_setting(op="set", connector="hubspot", '
-            'key="<{keys}>", value="<value>")')
 _APP_LABEL = {APP_ACCOUNT: "org", APP_USER: "personal"}
 
 
@@ -188,7 +187,8 @@ def app(kind: str = APP_ACCOUNT) -> tuple[str, str]:
             f"The {_APP_LABEL[kind]} HubSpot app is not configured on this instance: "
             f"missing {', '.join(missing)}. Nothing to do on your account — the "
             f"instance operator sets them with "
-            f"{_COMMAND.format(keys='|'.join(_SETTINGS[kind]))}. Meanwhile, a service "
+            f"{commande('hubspot', '<' + '|'.join(_SETTINGS[kind]) + '>')}. "
+            "Meanwhile, a service "
             "key pasted on the connector card works.")
     id_key, secret_key = _SETTINGS[kind]
     return poses[id_key], poses[secret_key]

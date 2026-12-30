@@ -13,10 +13,10 @@ operator only. Register oto as an application (traditional web application) at t
 
 {{callback:/api/mento/oauth/callback}}
 
-then set the two values at platform scope, once per base:
+then a platform admin sets the two values, once per base: `POST /api/admin/connectors/settings`, one call per value, in the JSON body — never in the address, in a command's arguments or in a conversation with an agent:
 
-- `oto_admin_connector_setting(op="set", connector="mento", key="client_id", value="…")`
-- `oto_admin_connector_setting(op="set", connector="mento", key="client_secret", value="…")`
+- `{"op": "set", "connector": "mento", "key": "client_id", "value": "…"}`
+- `{"op": "set", "connector": "mento", "key": "client_secret", "value": "…"}`
 
 until they are set, the card stays visible and « connect » refuses **naming the missing key**. `client_secret` is a real secret: never returned by an API, never logged. Each instance has its own callback URL — declare each one.
 

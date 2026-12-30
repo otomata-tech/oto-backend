@@ -110,7 +110,8 @@ def s(monkeypatch):
                         lambda cid, jid: list(rec["consents"].values())[cid - 1].update(job=jid))
     monkeypatch.setattr(db.apps, "agent_jobs", lambda org, tid, limit: rec["jobs"][:limit])
     monkeypatch.setattr(db.apps, "run_results",
-                        lambda ids: {i: rec["results"][i] for i in ids if i in rec["results"]})
+                        lambda ids, sub, org: {i: rec["results"][i] for i in ids
+                                               if i in rec["results"]})
     monkeypatch.setattr(db.apps, "job_of_org",
                         lambda org, jid: next((j for j in rec["jobs"] if j["id"] == jid), None))
     rec["droits"] = droits

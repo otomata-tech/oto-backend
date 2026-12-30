@@ -37,3 +37,9 @@ DESCRIPTION = (
     "plan; on lower plans, only lists, running campaigns and importing "
     "prospects are available."
 )
+
+# The arguments that carry a message or its recipients: the call log keeps their
+# fingerprint and size, never the value (`journal_messages.py`).
+MESSAGES = {
+    "waalaxy_prospect": "prospect prospects",
+}

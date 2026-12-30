@@ -245,6 +245,15 @@ def monde(monkeypatch):
     monkeypatch.setattr(db, "get_transcription_job", _get_job)
     monkeypatch.setattr(db, "mark_transcription_job_done", _mark_done)
     monkeypatch.setattr(db, "mark_transcription_job_failed", _mark_failed)
+    # La fin réussie demande le retrait de l'audio dans la file, qui vit en base : ici en
+    # mémoire (le vrai chemin : `test_transcription_audio_live.py`).
+    from contextlib import nullcontext
+
+    from oto_mcp import objets_a_retirer, transcription_worker
+    monkeypatch.setattr(transcription_worker, "transaction_d_ecriture", nullcontext)
+    monkeypatch.setattr(db.objets_a_retirer, "noter", lambda cles, **kw: None)
+    monkeypatch.setattr(objets_a_retirer, "reprendre",
+                        lambda cles: [media_store.delete_by_key(c) for c in cles])
     monkeypatch.setattr(db, "insert_tool_call", lambda row: etat["journal"].append(row))
     monkeypatch.setattr(session_org, "note_call_trace",
                         lambda **kw: etat["traces"].append(kw))
@@ -681,7 +690,7 @@ def test_la_file_est_servie_par_plusieurs_voies(monkeypatch):
         return 1
 
     monkeypatch.setattr(w, "_transcribe_batch", _lot)
-    monkeypatch.setattr(w.db, "fail_orphaned_transcription_jobs", lambda: 0)
+    monkeypatch.setattr(w.db, "fail_orphaned_transcription_jobs", lambda: [])
 
     async def _tourner():
         try:
@@ -691,3 +700,90 @@ def test_la_file_est_servie_par_plusieurs_voies(monkeypatch):
 
     asyncio.run(_tourner())
     assert w.CONCURRENCE > 1 and etat["max"] == w.CONCURRENCE
+
+
+# ── Durée de conservation des travaux ────────────────────────────────────────────
+
+
+def _abouti(rest, monde):
+    ref = rest._create(_ctx(), rest.TranscriptionCreateInput(
+        project_id=42, source={"kind": "project_file", "file_id": 7}))
+    _tourner(monde)
+    return ref["job_id"], monde["jobs"][ref["job_id"]]
+
+
+def _lu(rest, jid):
+    return rest._read(_ctx(), rest.TranscriptionReadInput(job_id=jid))
+
+
+@pytest.mark.usefixtures("contenus_reduits")
+def test_le_travail_ne_garde_pas_les_mots_que_la_page_porte(rest, monde):
+    jid, job = _abouti(rest, monde)
+    assert [t["text"] for t in job["transcript"]] == ["", ""]
+    assert "toiture" not in json.dumps(job, ensure_ascii=False)
+    assert "conservation" not in _lu(rest, jid), "la marque ne se sert pas"
+
+
+@pytest.mark.usefixtures("contenus_reduits")
+def test_une_page_incomplete_laisse_sa_copie_au_travail(rest, monde, monkeypatch):
+    from oto_mcp import db
+    creer = db.create_doc
+    monkeypatch.setattr(db, "create_doc", lambda pid, titre, **kw: creer(
+        pid, titre, **{**kw, "body_md": kw["body_md"][:60]}))
+    jid, job = _abouti(rest, monde)
+    assert "toiture" in job["transcript"][0]["text"]
+    assert _lu(rest, jid)["transcript"] == job["transcript"]
+
+
+@pytest.mark.usefixtures("contenus_reduits")
+def test_les_tours_suivent_la_page_corrigee(rest, monde):
+    jid, _ = _abouti(rest, monde)
+    page = monde["pages"][0]
+    page["body_md"] = ("Résumé ajouté.\n\n" + page["body_md"]).replace(
+        "**Locuteur 1**", "**Camille**").replace("toiture", "verrière")
+    lu = _lu(rest, jid)["transcript"]
+    assert "verrière" in lu[0]["text"] and (lu[0]["speaker"], lu[0]["end"]) == ("Locuteur 1", 9.6)
+    page["body_md"] = "Page réécrite."
+    page["title"] = "Visite"
+    out = _lu(rest, jid)
+    assert out["transcript"] is None and out["page"]["title"] == "Visite"
+
+
+@pytest.mark.usefixtures("contenus_reduits")
+def test_une_page_supprimee_ou_passee_dans_un_projet_illisible_ne_rend_rien(
+        rest, monde, monkeypatch):
+    from oto_mcp import db, ownership
+    jid, _ = _abouti(rest, monde)
+    monde["pages"][0]["project_id"] = 77
+    monkeypatch.setattr(ownership, "can_access",
+                        lambda sub, rtype, rid, want="read": str(rid) == "42")
+    out = _lu(rest, jid)
+    assert out["page"] is None and out["transcript"] is None and out["turns"] == 2
+    monkeypatch.setattr(db, "get_doc_by_id", lambda did: None)
+    assert _lu(rest, jid)["page"] is None
+
+
+def test_un_travail_d_avant_la_regle_se_rend_tel_quel(rest, monde):
+    jid, job = _abouti(rest, monde)
+    tours = [{"speaker": None, "start": None, "end": None, "text": "Ancien."}]
+    job["result"].pop("conservation")
+    job["transcript"] = tours
+    monde["pages"].clear()
+    out = _lu(rest, jid)
+    assert out["transcript"] == tours and out["page"]["title"]
+
+
+def test_l_audio_d_un_travail_interrompu_est_purge_a_sa_cloture(monde, monkeypatch):
+    from oto_mcp import transcription_worker as w
+    monde["s3"].objets["transcription-jobs/42/x/a.mp3"] = b"x"
+    monkeypatch.setattr(w.db, "fail_orphaned_transcription_jobs",
+                        lambda: [{"id": 5, "audio_key": "transcription-jobs/42/x/a.mp3"}])
+
+    async def _un_tour():
+        try:
+            await asyncio.wait_for(w._menage(interval=5), timeout=0.5)
+        except asyncio.TimeoutError:
+            pass
+
+    asyncio.run(_un_tour())
+    assert "transcription-jobs/42/x/a.mp3" in monde["s3"].supprimes

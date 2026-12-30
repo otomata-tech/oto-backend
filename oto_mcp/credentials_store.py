@@ -1072,6 +1072,16 @@ def _guard_prefixes(c, provided: dict) -> None:
                 f"{', '.join(p + '…' for p in f.prefixes)}.")
 
 
+def _guard_reserves(c, provided: dict) -> None:
+    """Refuse une valeur qu'oto se réserve pour ce champ (`CredentialField.reserved`)."""
+    for f in (c.secret_fields if c is not None else ()):
+        if f.reserved is not None and f.reserved(
+                str(clean_field_value(f, provided.get(f.name)) or "")):
+            raise CredentialFieldsInvalid(
+                "invalid_field_value",
+                f"{f.label or f.name} : valeur réservée par oto, en choisir une autre.")
+
+
 def _guard_reglages(c, provided: dict) -> None:
     """Refuse un RÉGLAGE de compte d'un connecteur décrit (`connector.settings` : une
     adresse, un nom de tenant, un choix) que le moteur refuserait à chaque appel — par
@@ -1099,8 +1109,8 @@ def validate_fields(connector: str, provided: dict) -> dict:
     """Les champs RETENUS d'une saisie multi-champs, ou un refus nommé.
 
     SOURCE UNIQUE des trois set-paths (membre, équipe, org) : jeu fermé d'abord
-    (`choices`), préfixes admis (`prefixes`) et réglages d'un connecteur décrit
-    (`_guard_reglages`), puis les seuls champs que le
+    (`choices`), préfixes admis (`prefixes`), valeurs réservées (`reserved`) et réglages
+    d'un connecteur décrit (`_guard_reglages`), puis les seuls champs que le
     discriminant rend PERTINENTS (`Connector.fields_for`), et parmi eux les
     `required` doivent être non vides.
 
@@ -1111,6 +1121,7 @@ def validate_fields(connector: str, provided: dict) -> dict:
     c = providers.REGISTRY.get(connector)
     _guard_choices(c, provided)
     _guard_prefixes(c, provided)
+    _guard_reserves(c, provided)
     _guard_reglages(c, provided)
     relevant = c.fields_for(provided) if c is not None else ()
     kept: dict[str, str] = {}

@@ -37,6 +37,7 @@ from typing import Any, Iterator, Optional
 from mcp.types import INVALID_PARAMS, ErrorData
 from starlette.concurrency import run_in_threadpool
 
+from .. import journal_reglages
 from ..mcp_errors import McpError
 from . import marque as marques
 
@@ -105,9 +106,9 @@ def en_cours(outil: str, appel: Optional["Appel"] = None) -> Iterator[None]:
 
 def erreur_tue(outil: Optional[str]) -> bool:
     """Le message d'erreur de `outil` ne se garde pas (journal d'appels, Sentry) : une
-    lecture sensible, ou un outil d'un connecteur déclaré `erreurs_tues` dans son entrée
-    du registre (`providers/<nom>.py`)."""
-    if marques.est_marque(outil):
+    lecture sensible, les réglages d'un connecteur (`journal_reglages`), ou un outil d'un
+    connecteur déclaré `erreurs_tues` dans son entrée du registre (`providers/<nom>.py`)."""
+    if marques.est_marque(outil) or journal_reglages.est_un_reglage(outil):
         return True
     con = _connecteur_de(outil)
     return con is not None and con.erreurs_tues

@@ -732,6 +732,9 @@ def test_un_membre_sans_org_est_TOUJOURS_refuse(espion):
 def test_les_verbes_du_bail_d_un_worker_passent_par_son_sub(espion, monkeypatch):
     """`bind_run`/`extend`/`complete` filtrent par `claimed_by` : le worker
     conclut ce qu'il a réservé, sans org — c'est tout ce que ces verbes exigent."""
+    monkeypatch.setattr(RJ.db, "tenu_par", lambda j, s: s == "worker:ab12cd34")
+    monkeypatch.setattr(RJ.db, "porteur_et_famille", lambda j: {"sub": "u", "org_id": 226})
+    monkeypatch.setattr(RJ.db, "get_run_head", lambda r: {"sub": "u", "org_id": 226})
     monkeypatch.setattr(RJ.db, "bind_job_run", lambda j, s, r: s == "worker:ab12cd34")
     assert _appel(_worker(), op="bind_run", job_id=3, run_id="r1") == {"ok": True}
 

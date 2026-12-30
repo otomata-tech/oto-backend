@@ -184,11 +184,9 @@ def _fichier(ctx: ResolvedCtx, pid: int, file_id: int) -> dict:
 # --- Handlers ---------------------------------------------------------------
 
 def _avatar_clear(ctx: ResolvedCtx, inp: AvatarClearInput) -> dict:
-    old = (db.get_user(ctx.sub) or {}).get("avatar_url")
-    db.set_avatar_url(ctx.sub, None)
-    if old:
-        from .. import media_store
-        media_store.delete_by_url(old)
+    from .. import objets_a_retirer
+    if (anciennes := objets_a_retirer.poser_avatar(ctx.sub, None)):
+        objets_a_retirer.reprendre(anciennes)
     return {"ok": True}
 
 
@@ -268,7 +266,7 @@ def _telecharger_photo(url: str) -> bytes:
 
 
 def _avatar_import(ctx: ResolvedCtx, inp: AvatarImportInput) -> dict:
-    from .. import media_store
+    from .. import media_store, objets_a_retirer
     _adresse_de_photo(inp.url)
     actuel = (db.get_user(ctx.sub) or {}).get("avatar_url")
     if actuel:
@@ -281,7 +279,9 @@ def _avatar_import(ctx: ResolvedCtx, inp: AvatarImportInput) -> dict:
     if db.set_avatar_url(ctx.sub, neuve, seulement_si_absent=True):
         return {"ok": True, "imported": True, "avatar_url": neuve}
     # Un upload est arrivé entre la lecture et l'écriture : il gagne, la copie part.
-    media_store.delete_by_url(neuve)
+    cles = media_store.cles_de_l_url(neuve)
+    db.objets_a_retirer.noter(cles, sub=ctx.sub)
+    objets_a_retirer.reprendre(cles)
     return {"ok": True, "imported": False,
             "avatar_url": (db.get_user(ctx.sub) or {}).get("avatar_url")}
 
@@ -299,11 +299,9 @@ def _org_logo_clear(ctx: ResolvedCtx, inp: OrgLogoClearInput) -> dict:
         raise AuthzDenied(404, "unknown_org")
     if not roles.is_org_admin(ctx.sub, org_id):
         raise AuthzDenied(403, "forbidden")
-    old = (org_store.get_org(org_id) or {}).get("logo_url")
-    org_store.set_org_logo(org_id, None)
-    if old:
-        from .. import media_store
-        media_store.delete_by_url(old)
+    from .. import objets_a_retirer
+    if (anciennes := objets_a_retirer.poser_logo(org_id, None, par=ctx.sub)):
+        objets_a_retirer.reprendre(anciennes)
     return {"ok": True}
 
 
@@ -330,12 +328,26 @@ def _file_get(ctx: ResolvedCtx, inp: ProjectFileInput) -> dict:
 
 def _file_delete(ctx: ResolvedCtx, inp: ProjectFileInput) -> dict:
     existing = _fichier(ctx, inp.project_id, inp.file_id)
-    if not large_uploads.supprimer_fichier_projet(existing):
-        raise AuthzDenied(500, "delete_failed",
-                          "The stored file could not be removed: it is kept, try again later.")
+    efface = large_uploads.supprimer_fichier_projet(existing)
     db.log_project_activity(inp.project_id, ctx.sub, "project.file_delete",
                             existing.get("title") or existing.get("filename"))
+    if not efface:
+        raise AuthzDenied(500, "delete_failed", large_uploads.suppression_en_attente(existing))
     return {"ok": True}
+
+
+def _acces_refuse(e) -> AuthzDenied:
+    """Le refus rendu quand le stockage n'a pas changé l'accès d'un fichier."""
+    from .. import media_store
+    if not isinstance(e, media_store.RefermetureRefusee):
+        return AuthzDenied(e.status, e.code, str(e))
+    return AuthzDenied(
+        e.status, e.code,
+        "The storage did not close every version of this file "
+        f"({e}): " + ("it can STILL BE READ without signing in"
+                      if e.encore_public else "whether it is private could not be checked")
+        + ", so it is still shown as public. Try again later; if it keeps failing, tell the "
+          "administrator of this instance.")
 
 
 def _file_public(ctx: ResolvedCtx, inp: ProjectFilePublicInput) -> dict:
@@ -374,15 +386,30 @@ def _file_public(ctx: ResolvedCtx, inp: ProjectFilePublicInput) -> dict:
             public_url = None
             media_store.make_private(existing["s3_key"])
     except media_store.MediaError as e:
-        raise AuthzDenied(e.status, e.code, str(e))
+        raise _acces_refuse(e) from None
     row = db.set_project_file_public(inp.file_id, make_public, public_url)
+    if row is not None and not make_public:
+        # Un partage croisé a pu rouvrir l'objet entre la fermeture et l'écriture : refermé une
+        # fois la ligne privée, il l'est pour de bon, ou la ligne redit « public ».
+        try:
+            media_store.make_private(existing["s3_key"])
+        except media_store.MediaError as e:
+            db.set_project_file_public(inp.file_id, True,
+                                       media_store.public_url(existing["s3_key"]))
+            raise _acces_refuse(e) from None
+    if row is None:
+        # Supprimé pendant le geste : l'objet qu'on vient d'ouvrir repart dans la file.
+        from .. import objets_a_retirer
+        db.objets_a_retirer.noter([existing["s3_key"]], project_id=inp.project_id)
+        objets_a_retirer.reprendre([existing["s3_key"]])
+        raise AuthzDenied(404, "unknown_file")
     db.log_project_activity(inp.project_id, ctx.sub, "project.file_public",
                             f"{existing.get('title') or existing.get('filename')}:{make_public}")
     return {"ok": True, "file": fichier_signe(row)}
 
 
-_D_AVATAR = ("Efface mon avatar. L'objet stocké est supprimé avec la référence — pas "
-             "d'orphelin dans le stockage.")
+_D_AVATAR = ("Efface mon avatar. L'image stockée est remise en privé puis supprimée ; si le "
+             "stockage refuse, le geste est réessayé tout seul.")
 _D_AVATAR_IMPORT = (
     "Importe ma photo de profil Google comme avatar, si je n'en ai AUCUN. `url` : "
     "l'adresse `picture` de mon jeton d'identité, sur un hôte d'images de Google (https, "
@@ -403,8 +430,8 @@ _D_LIST = ("Les fichiers bruts attachés à un projet (« Autre document »), du
 _D_GET = ("Un fichier d'un projet par son id, avec sa `download_url` signée et "
           "temporaire. Même droit que la liste ; un fichier inconnu ou rattaché à un AUTRE "
           "projet rend 404 `unknown_file`.")
-_D_DELETE = ("Supprime un fichier d'un projet (accès écriture). L'objet stocké part avec "
-             "la ligne.")
+_D_DELETE = ("Supprime un fichier d'un projet (accès écriture). L'objet stocké est remis en "
+             "privé, toutes versions, puis effacé.")
 _D_PUBLIC = ("Ouvre ou ferme le partage public d'un fichier. `public` est REQUIS : un "
              "corps sans lui est refusé plutôt que traité comme « rendre privé », parce "
              "qu'un corps mal formé ne doit pas départager un fichier en silence. Ouvrir "
@@ -449,8 +476,9 @@ CAPABILITIES += [
         authz=SUB_ONLY, Output=Cleared, description=_D_DELETE, mcp=None,
         rest=RestBinding("DELETE", _FILE), errors=(
             DeclaredError(500, "delete_failed",
-                          "le stockage a refusé de retirer un gros fichier (toutes ses "
-                          "versions) : le fichier est gardé, réessayer plus tard"),
+                          "le fichier a quitté le projet, mais le stockage a refusé de "
+                          "l'effacer : l'effacement est réessayé tout seul, et le message dit "
+                          "s'il se lit encore à son ancienne adresse publique"),
         ),
     ),
     Capability(

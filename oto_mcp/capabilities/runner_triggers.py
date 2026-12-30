@@ -615,9 +615,12 @@ class RunnerModel(BaseModel):
     #: déclare de famille (`families: []`) : il faut alors omettre `model`.
     default: bool = False
     served: bool = False
-    #: Où tourne le modèle (`runner_models.hebergement`) : ce que l'écran affiche pour
-    #: que le client sache dans quel pays partent les données de son agent.
+    #: La région déclarée du modèle et de ses hôtes (`runner_models.hebergement`). `null`
+    #: quand aucune n'est prouvée : lire alors `processing_location`.
     hosting: Optional["RunnerModelHosting"] = None
+    #: Ce qu'on sait du lieu où partent les données de l'agent, pour TOUT modèle
+    #: (`runner_models.lieu_de_traitement`) : un statut et la phrase à afficher.
+    processing_location: Optional["RunnerModelProcessingLocation"] = None
     #: False quand l'org a écarté la région où il tourne (`orgs.allow_cn_models`) ou
     #: éteint le modèle (`orgs.disabled_models`) : l'écran ne le propose pas, et la pose
     #: le refuse (`model_region_blocked`, `model_disabled`).
@@ -651,6 +654,15 @@ class RunnerModelHosting(BaseModel):
     hosts: list[RunnerModelHost]
     maker: RunnerModelMaker
     router: Optional[RunnerModelRouter] = None
+
+
+class RunnerModelProcessingLocation(BaseModel):
+    """Ce qu'on sait du lieu de traitement d'un modèle. `declared` : ses hôtes le
+    déclarent ; `not_guaranteed` : au moins un n'en garantit aucun ;
+    `installation_dependent` : le serveur de l'instance. `note` se montre telle quelle."""
+    status: Literal["declared", "not_guaranteed", "installation_dependent"]
+    note: str
+    maker: RunnerModelMaker
 
 
 RunnerArme.model_rebuild()
@@ -3759,7 +3771,8 @@ CAPABILITIES += [
             "`update enabled=true`) is REFUSED when no worker polls this org's "
             "queue — a trigger nothing executes would enqueue forever without an "
             "error; `list`/`get` carry `runner` (armed, workers, last_seen) so an "
-            "existing trigger can be told apart from a live one. `model` "
+            "existing trigger can be told apart from a live one. "
+            + runner_models.OU_LIRE_LE_LIEU + " `model` "
             "(REQUIRED) is the model the agent runs on, one of `runner.models` — "
             "each flagged `served`. It runs on the organization's model key: an "
             "agent without a model is REFUSED (`model_required`) on create and on "

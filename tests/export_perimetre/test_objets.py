@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import hashlib
 import os
+from datetime import datetime, timezone
 
 import pytest
 
 from oto_mcp.export_perimetre import objets as module_objets
 from oto_mcp.export_perimetre.classement import CLASSEMENT
 from oto_mcp.export_perimetre.objets import (
-    COLONNES_D_URL, COLONNES_DE_CLES, ObjetsRefuses, StockageS3, archiver, cles_dans,
+    COLONNES_D_URL, COLONNES_DE_CLES, DepotInterrompu, ObjetsRefuses, StockageS3, archiver, cles_dans,
     controler_archive, verser)
 from perimetre_banc import BASE_SOURCE, PNG, FauxS3, url_source
 
@@ -154,6 +155,21 @@ def test_un_objet_absent_de_la_source_refuse_sans_archive(tmp_path):
         archiver([*OBJETS, "project-files/99/perdu"], StockageS3(FauxS3(OBJETS), "src"),
                  chemin, CLE)
     assert not chemin.exists() and not list(tmp_path.iterdir())
+
+
+def test_un_depot_interrompu_dit_quand_reessayer(tmp_path):
+    a, b = "app-files/1/a/f.pdf", "app-files/1/b/f.pdf"
+    depots = {a: datetime(2027, 1, 5, 9, 30, tzinfo=timezone.utc),
+              b: datetime(2027, 1, 5, 10, 15, tzinfo=timezone.utc)}
+    vide = StockageS3(FauxS3({}), "src")
+    with pytest.raises(DepotInterrompu, match=r"2 dépôt.*2027-01-05 10:15 UTC.*"
+                                                 r"maintenance app-row-files"):
+        archiver([a, b], vide, tmp_path / "o.tar", CLE, depots)
+    # Un autre objet manque aussi : réessayer n'y changerait rien, le refus d'origine reste.
+    with pytest.raises(ObjetsRefuses, match="absent") as e:
+        archiver([a, "app-files/1/c/f.pdf"], vide, tmp_path / "o.tar", CLE, depots)
+    assert not isinstance(e.value, DepotInterrompu)
+    assert not list(tmp_path.iterdir())
 
 
 def test_les_cles_se_trouvent_par_leur_url_dans_n_importe_quel_texte():

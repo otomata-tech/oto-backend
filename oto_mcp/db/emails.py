@@ -18,6 +18,7 @@ import psycopg
 
 logger = logging.getLogger(__name__)
 
+from . import conservation_emails
 from ._conn import _connect
 
 
@@ -68,8 +69,8 @@ def claim_due_scheduled_emails(limit: int = 50) -> list[dict]:
 def mark_scheduled_sent(email_id: int) -> None:
     with _connect() as conn:
         conn.execute(
-            "UPDATE scheduled_emails SET status = 'sent', sent_at = NOW(), error = NULL "
-            "WHERE id = %s", (email_id,),
+            "UPDATE scheduled_emails SET status = 'sent', sent_at = NOW(), "
+            f"error = {conservation_emails.erreur_de_fin('NULL')} WHERE id = %s", (email_id,),
         )
 
 
@@ -78,16 +79,19 @@ def mark_scheduled_failed(email_id: int, error: str) -> None:
     tant que `attempts < _SCHED_MAX_ATTEMPTS` ; sinon fige en `failed`."""
     with _connect() as conn:
         conn.execute(
-            """UPDATE scheduled_emails
-               SET status = CASE WHEN attempts >= %s THEN 'failed' ELSE 'pending' END,
-                   error = %s
-               WHERE id = %s""",
-            (_SCHED_MAX_ATTEMPTS, error[:500], email_id),
+            f"""UPDATE scheduled_emails
+               SET status = CASE WHEN attempts >= %(max)s THEN 'failed' ELSE 'pending' END,
+                   error = CASE WHEN attempts >= %(max)s
+                                THEN {conservation_emails.erreur_de_fin('%(error)s::text')}
+                                ELSE %(error)s::text END
+               WHERE id = %(id)s""",
+            {"max": _SCHED_MAX_ATTEMPTS, "error": error[:500], "id": email_id},
         )
 
 
 def list_scheduled_emails(org_id: int, status: str = "pending", limit: int = 100) -> list[dict]:
-    """Emails programmés d'une org (par statut ; 'all' = tous). Sans le HTML."""
+    """Emails programmés d'une org (par statut ; 'all' = tous). Sans le HTML. Passé sa durée
+    de conservation, un email fini n'a plus ni destinataire ni objet (`conservation_emails`)."""
     where = "org_id = %s"
     params: list = [org_id]
     if status and status != "all":
@@ -97,7 +101,8 @@ def list_scheduled_emails(org_id: int, status: str = "pending", limit: int = 100
     with _connect() as conn:
         rows = conn.execute(
             f"""SELECT id, to_email, cc, subject, from_email, from_name, transport, status,
-                       scheduled_at, attempts, sent_at, error, created_at, created_by
+                       scheduled_at, attempts, sent_at,
+                       {conservation_emails.ERREUR_SERVIE} AS error, created_at, created_by
                 FROM scheduled_emails WHERE {where}
                 ORDER BY scheduled_at ASC LIMIT %s""",
             tuple(params),
@@ -109,7 +114,8 @@ def cancel_scheduled_email(org_id: int, email_id: int) -> bool:
     """Annule un email encore `pending` de l'org. False si introuvable / déjà parti."""
     with _connect() as conn:
         cur = conn.execute(
-            "UPDATE scheduled_emails SET status = 'cancelled' "
+            "UPDATE scheduled_emails SET status = 'cancelled', "
+            f"error = {conservation_emails.erreur_de_fin('error')} "
             "WHERE id = %s AND org_id = %s AND status = 'pending'",
             (email_id, org_id),
         )

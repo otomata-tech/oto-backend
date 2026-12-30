@@ -158,6 +158,18 @@ il devient impossible d'ajouter une route à la main sans le déclarer.
   pendant la lecture du multipart, `413 content_too_large`) ; Mistral en accepte 500 et
   3 h. Un travail dont le projet est illisible répond `404 unknown_transcription`, comme
   un inconnu.
+  **Durée de conservation** (`db/conservation_transcriptions.py`), si l'instance pose
+  `OTO_CONTENUS_REDUITS=1` ; sinon le travail garde et rend tout, seul l'audio part. La PAGE
+  est le domicile du texte. Dès qu'elle le porte mot pour mot, le travail n'en garde que
+  les repères (voix, début, fin) et `transcript` se relit dans la page : une correction faite dans la page s'y
+  voit, un nom de voix changé non (`speaker` reste « Locuteur N »). Si la page ne le porte
+  pas en entier, le travail garde sa copie jusqu'à la suppression de la page. `transcript`
+  vaut `null` si un tour ne se retrouve plus dans la page. Page supprimée : `page` et
+  `transcript` valent `null`, et le travail ne garde plus que des nombres. Sept jours après
+  la fin (`RETENTION_JOURS`), `filename` est vide, `vocabulary_dropped` part et le détail
+  d'un échec aussi. Dans tous les cas, l'audio d'une transcription réussie est
+  retiré avec ses versions, une fois la page enregistrée et relue ; après un échec, il est effacé et son ancienne version
+  part sept jours après.
 - `POST|DELETE /api/orgs/{id}/logo` — upload / efface le logo **uploadé** d'org (org_admin, multipart `file`). Le logo AFFICHÉ (`logo_url` des lectures + `active_org_logo_url` de `/api/me`) est l'**effectif** : upload sinon dérivé du CDN logo.dev via le `domain` déclaré (`org_store.effective_logo_url`, token `LOGODEV_TOKEN`) ; `logo_custom` (fiche org) dit si un upload existe.
 - `PATCH /api/orgs/{id}` (+ miroir `/api/admin/orgs/{id}`) — profil d'org (org_admin) : `name`, `description`, **`domain`** (domaine de marque, normalisé `org_store.normalize_domain` — `""` efface, saisie URL tolérée, invalide → 400 `invalid_domain`), `industry`, `location`. Capacité `org.update` (MCP `oto_org(op='update')`, console ADR 0047).
 > ⚠️ **`POST|DELETE /api/settings/linkedin` n'existe plus** — ce doc l'a annoncée comme

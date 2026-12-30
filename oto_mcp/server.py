@@ -1136,6 +1136,14 @@ def main():
     from .config import verifier_repli_identite_dev
     verifier_repli_identite_dev()
 
+    from .config import verifier_anciens_domaines
+    verifier_anciens_domaines()
+
+    # Durée et contenu des copies gardées (`OTO_CONTENUS_REDUITS`) : illisible, refus ici ;
+    # l'état retenu s'écrit au journal.
+    from . import contenus_reduits
+    contenus_reduits.verifier_reglage()
+
     # Error tracking Sentry — AVANT tout build d'app : l'intégration Starlette
     # patche au moment de l'init. No-op si OTO_SENTRY_DSN absent.
     from .sentry_setup import init_sentry
@@ -1172,6 +1180,10 @@ def main():
     # Exécutions simultanées du bac à sable (`functions/places.py`) : illisible, refus ici.
     from .functions import places
     places.verifier_configuration()
+    # Inscriptions libres ou sur invitation (`OTO_SIGNUPS_INVITE_ONLY`) : illisible,
+    # refus ici.
+    from . import inscriptions
+    inscriptions.verifier_reglages()
     # Durée des invitations (réglage d'instance, en heures) : illisible, ou l'ancien
     # réglage en jours encore défini, refus ici.
     from .config import verifier_duree_invitation
@@ -1311,6 +1323,7 @@ def main():
         # Inscription dynamique (RFC 7591) des clients sans CIMD : la description de Logto
         # + `registration_endpoint`, et `/oauth/register`. Servies sous le domaine de
         # l'émetteur, dont le proxy mène ces trois chemins ici (`auth.inscription_dynamique`).
+        # Un `client_id` d'assistant mal formé lève ici : le serveur ne démarre pas.
         from .auth import inscription_dynamique
         for route in reversed(inscription_dynamique.make_routes()):
             app.router.routes.insert(0, route)

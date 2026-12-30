@@ -15,7 +15,7 @@ from typing import Optional
 
 from .. import config
 from .. import logodev
-from ..db import _connect
+from ..db import _connect, apres_commit
 from ..db.tenants import TenantDesactive, tenant_desactive_de_l_org
 from ..tenancy import primary_slug
 from ..texte_tiers import tient_sur_une_ligne
@@ -79,7 +79,8 @@ def create_org(name: str, created_by: Optional[str] = None,
              tenant_slug),
         ).fetchone()
         org_id = int(row["id"])
-    org_created_hook.notify(org_id, tenant_slug)  # après le commit : le service rappelle l'API
+    # après le commit : le service rappelle l'API
+    apres_commit(lambda: org_created_hook.notify(org_id, tenant_slug))
     return org_id
 
 

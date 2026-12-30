@@ -814,6 +814,23 @@ def pg_module_dsn(pg_dsn: str) -> Iterator[str]:
         root.close()
 
 
+@pytest.fixture
+def contenus_reduits(monkeypatch):
+    """L'installation réduit la durée et le contenu des copies gardées
+    (`oto_mcp/contenus_reduits.py`). Sans cette fixture, le réglage est absent."""
+    monkeypatch.setenv("OTO_CONTENUS_REDUITS", "1")
+
+
+@pytest.fixture(params=["1", None], ids=["réduits", "entiers"])
+def contenus_deux_positions(request, monkeypatch):
+    """Le même essai, réglage allumé puis absent : ce qui n'en dépend pas."""
+    if request.param is None:
+        monkeypatch.delenv("OTO_CONTENUS_REDUITS", raising=False)
+    else:
+        monkeypatch.setenv("OTO_CONTENUS_REDUITS", request.param)
+    return request.param == "1"
+
+
 @pytest.fixture(scope="module")
 def live(pg_module_dsn):
     """Le schéma réel sur la base neuve du module (`pg_module_dsn`), pointé par

@@ -349,6 +349,11 @@ _REGLAGES: tuple[Variable, ...] = (
              "moins cette réserve (toutes orgs confondues), et au moins une. 0 = une personne peut prendre tout le "
              "processus. Pas un entier ≥ 0 : refus de démarrer.",
              ("oto_mcp/functions/places.py:146",)),
+    Variable("OTO_SIGNUPS_INVITE_ONLY", Classe.REGLAGE, "0",
+             "`1` : un compte ne naît qu'en acceptant une invitation en attente (adresse vérifiée, "
+             "ou lien reçu). Les comptes existants et ceux d'un annuaire tiers ne sont pas "
+             "concernés. Autre valeur que `0` ou `1` : refus de démarrer.",
+             ("oto_mcp/inscriptions.py:44",)),
     Variable("OTO_FUNCTIONS_ATTENTE_MAX_S", Classe.REGLAGE, "0",
              "Secondes qu'une demande d'exécution du bac à sable attend une place avant le "
              "refus 429 `sandbox_busy` (`functions/places.py`) ; la place libérée va au compte "
@@ -456,6 +461,21 @@ _REGLAGES: tuple[Variable, ...] = (
              "avertissements, rien n'est refusé. Toute autre valeur lève au démarrage. "
              "Aucun réglage par org.",
              ("oto_mcp/capabilities/apps.py:678",)),
+    Variable("OTO_APPS_RECIPES", Classe.REGLAGE, "",
+             "Les organisations dont les apps lancent des recettes (`start_recipe`, "
+             "`docs/apps.md` § Lancer une recette) : `all` = toute l'instance ; des numéros "
+             "d'organisations séparés par des virgules (`42,57`) = celles-là seules ; "
+             "absente, vide ou `0` = aucune. À n'ouvrir que si l'hôte des apps affiche ce "
+             "que l'accord montre (outils, publieur, envois). Illisible, même en partie, "
+             "ou `1` seul (un oui, ou l'organisation n° 1 ?) = aucune, avec une erreur au "
+             "journal. La description d'`oto_apps` se lit au démarrage, le reste à chaque "
+             "appel.",
+             ("oto_mcp/capabilities/apps_recettes_ouvertes.py:57",)),
+    Variable("OTO_APPS_ROW_FILES_DELETE", Classe.REGLAGE, "1",
+             "À 0 : les fichiers joints aux lignes d'un tableau (docs/apps.md) se joignent "
+             "et se lisent, mais ne se retirent pas (403 `file_delete_unavailable`, "
+             "`can_delete: false`). Pour une instance dont la clé de stockage n'a pas le "
+             "droit de supprimer.", ("oto_mcp/capabilities/apps_appel.py:1788",)),
     Variable("OTO_APPS_ACT_AS_DEFAULT", Classe.REGLAGE, "",
              "Le défaut de CETTE instance pour les orgs qui n'ont rien choisi : leurs apps "
              "peuvent-elles prêter l'accès d'une personne nommée à qui elles sont "
@@ -730,6 +750,19 @@ _REGLAGES: tuple[Variable, ...] = (
              "Rétention EN LIGNE (jours) du journal d'appels : au-delà, chaque jour clos "
              "est archivé sur S3 puis supprimé (`deploy/archive_tool_calls.py`).",
              ("oto_mcp/maintenance.py:98",)),
+    Variable("OTO_JOURNAL_ARCHIVES_SANS_CONTENU", Classe.REGLAGE, "",
+             "Les prochaines archives du journal partent sans les arguments ni les textes "
+             "d'erreur ; le journal en ligne ne change pas. Absente : elles portent tout.",
+             ("deploy/archive_tool_calls.py",)),
+    Variable("OTO_JOURNAL_ARCHIVES_JOURS", Classe.REGLAGE, None,
+             "Durée d'une archive du journal, en jours DEPUIS L'APPEL (temps en ligne "
+             "compris, donc plus que `OTO_JOURNAL_RETENTION_DAYS`). Absente : aucune "
+             "archive n'est échue. Posée seule, chaque passage compte les échues.",
+             ("deploy/archive_tool_calls.py",)),
+    Variable("OTO_JOURNAL_ARCHIVES_RETIRER", Classe.REGLAGE, "",
+             "Retire les archives que `OTO_JOURNAL_ARCHIVES_JOURS` dit échues, toutes "
+             "versions. Absente : elles sont comptées, jamais retirées.",
+             ("deploy/archive_tool_calls.py",)),
     Variable("OTO_JOURNAL_REVISIONS_RETENTION_DAYS", Classe.REGLAGE, "90",
              "Rétention (jours) du journal des révisions de ligne du datastore "
              "(oto#273) : `oto-mcp maintenance revisions` purge au-delà, sauf les "
@@ -951,6 +984,11 @@ _REGLAGES: tuple[Variable, ...] = (
              "durée. Réglage d'instance, 7 jours par défaut. Pas un entier ≥ 1 : refus "
              "de démarrer.",
              ("oto_mcp/config.py:279",)),
+    Variable("OTO_FORMER_PROJECT_DOMAINS", Classe.REGLAGE, "",
+             "Anciens domaines des projets publiés de cette instance, séparés par des "
+             "virgules. Ne sert qu'à réduire une adresse dans les rapports techniques, "
+             "jamais à servir, router ou autoriser. Mal formé : refus de démarrer.",
+             ("oto_mcp/config.py:118",)),
     Variable("OTO_MCP_INVITE_TTL_DAYS", Classe.REGLAGE, "",
              "RETIRÉE le 22/11/2026, remplacée par `OTO_MCP_INVITATION_TTL_HOURS` (en "
              "heures). Encore définie : refus de démarrer, jamais ignorée en silence.",
@@ -1044,6 +1082,16 @@ _REGLAGES: tuple[Variable, ...] = (
              "Hôtes https de rappel supplémentaires tolérés par le shim OAuth "
              "anonyme des projets publiés, séparés par des virgules.",
              ("oto_mcp/auth/anon.py:59",)),
+    Variable("OTO_MCP_DCR_LE_CHAT_CLIENT_ID", Classe.REGLAGE, None,
+             "Identifiant de l'application Logto tierce de Le Chat, créée par `oto-mcp "
+             "maintenance assistant-logto le-chat` (21 minuscules et chiffres ; mal formé "
+             "= refus de démarrer). Pas un secret. Absent, l'inscription de Le Chat est "
+             "refusée ; sans aucun assistant, `registration_endpoint` n'est pas annoncé.",
+             ("oto_mcp/auth/inscription_dynamique.py:86",)),
+    Variable("OTO_MCP_DCR_GROK_CLIENT_ID", Classe.REGLAGE, None,
+             "Même réglage que `OTO_MCP_DCR_LE_CHAT_CLIENT_ID`, pour Grok (`oto-mcp "
+             "maintenance assistant-logto grok`).",
+             ("oto_mcp/auth/inscription_dynamique.py:87",)),
     # -- interrupteurs booléens (défaut neutre = comportement historique) -----
     Variable("OTO_HANG_WATCH_ENABLED", Classe.REGLAGE, "1",
              "Surveillance des callbacks lents de l'event loop.",
@@ -1083,6 +1131,29 @@ _REGLAGES: tuple[Variable, ...] = (
     Variable("OTO_FORMULA_BACKFILL_ENABLED", Classe.REGLAGE, "1",
              "Boucle de fond : recalcul des colonnes formule (oto-backend#1008 v2).",
              ("oto_mcp/boucles_de_fond.py:166",)),
+    Variable("OTO_CONTENUS_REDUITS", Classe.REGLAGE, "0",
+             "Durée et contenu des copies gardées (docs/commands.md). À `1` : le journal ne "
+             "garde ni texte, ni objet, ni destinataires des messages envoyés ou préparés ; "
+             "les emails planifiés finis perdent les leurs après 7 ou 30 jours ; un travail "
+             "de transcription n'a pas de seconde copie du texte et perd le nom du fichier "
+             "après 7 jours. Absente ou `0` : ces copies restent entières et sans durée. Les "
+             "secrets sont masqués et l'audio effacé dans les deux cas. À poser aussi pour "
+             "`oto-mcp maintenance`. Mal formée : refus de démarrer.",
+             ("oto_mcp/contenus_reduits.py:34",)),
+    Variable("OTO_EMAILS_PLANIFIES_ANCIENS", Classe.REGLAGE, "",
+             "Sans effet si `OTO_CONTENUS_REDUITS` n'est pas posé. "
+             "Étend la durée de conservation des emails planifiés (travail de maintenance "
+             "`emails-planifies`) aux emails finis AVANT cette règle. Absente : ils sont "
+             "comptés chaque jour, jamais touchés. À lire d'abord : `oto-mcp maintenance "
+             "emails-planifies --dry-run`.",
+             ("oto_mcp/maintenance.py",)),
+    Variable("OTO_TRANSCRIPTIONS_ANCIENNES", Classe.REGLAGE, "",
+             "Sans `OTO_CONTENUS_REDUITS`, ne vaut que pour l'audio. "
+             "Étend la durée de conservation des travaux de transcription (travaux de "
+             "maintenance `transcriptions` et `transcriptions-audio`) aux travaux finis "
+             "AVANT cette règle. Absente : ils sont comptés chaque jour, jamais touchés. "
+             "À lire d'abord : `oto-mcp maintenance transcriptions --dry-run`.",
+             ("oto_mcp/maintenance.py",)),
     Variable("OTO_TRANSCRIPTION_WORKER_ENABLED", Classe.REGLAGE, "1",
              "Boucle de fond : worker de transcription (ADR 0074, #674) — prod "
              "seule, donc lu aussi par `est_la_production()`.",
@@ -1096,6 +1167,13 @@ _REGLAGES: tuple[Variable, ...] = (
              "d'unités passées leur échéance (`credits_echeances.py`). N'écrit qu'en "
              "base, tous environnements.",
              ("oto_mcp/boucles_de_fond.py:185",)),
+    Variable("OTO_EFFACEMENTS_ANCIENS", Classe.REGLAGE, "0",
+             "`1` rouvre la purge des fichiers échus AVANT que la base ait la file des "
+             "objets à retirer (gros fichiers, fichiers d'app, pièces jointes de l'agent "
+             "intégré, copies d'images d'apps sans organisation) : effacement DÉFINITIF pour "
+             "les gros fichiers et les copies d'images. Éteinte par défaut : "
+             "ils sont comptés et laissés en place (docs/projects.md).",
+             ("oto_mcp/db/objets_a_retirer.py:75",)),
     Variable("OTO_ALERTE_AGENTS_ENABLED", Classe.REGLAGE, "0",
              "Boucle de fond : prévient l'admin d'une org quand un de ses agents "
              "programmés est bloqué (`alerte_agents_bloques.py`) — AGIT sur un tiers "

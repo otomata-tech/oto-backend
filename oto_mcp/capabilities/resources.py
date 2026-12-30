@@ -20,7 +20,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
-from .. import (access, db, deprecations, email, group_store, org_store, ownership,
+from .. import (access, contenus_reduits, db, deprecations, email, group_store, org_store, ownership,
                partage_en_attente, roles)
 from ..access import heritage
 from . import _portee, _publication
@@ -293,8 +293,8 @@ def _notify_grant(sharer_sub: str, resource_type: str, rid: str, to_email: str,
             app_url=app_url, sharer=sharer, brand=brand, locale=locale,
             lien_d_invitation=lien is not None)
     except Exception as e:  # best-effort
-        log.warning("notify(%s %s %s → %s) failed: %s",
-                    event, resource_type, rid, to_email, type_de(e))
+        log.warning("notify(%s %s %s%s) failed: %s", event, resource_type, rid,
+                    contenus_reduits.en_clair(f" → {to_email}"), type_de(e))
         return False
 
 

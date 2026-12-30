@@ -12,6 +12,7 @@ Ce que ce fichier verrouille :
   retomberait sinon sur la résolution de secrets locale) — dans l'outil ET la sonde ;
 - un 404 amont est reconnu sur `status_code`, jamais sur le texte.
 """
+import os
 import asyncio
 from unittest.mock import MagicMock
 
@@ -438,6 +439,25 @@ def test_export_une_piece_en_echec_est_dite_et_n_arrete_pas_le_lot(client, depot
     assert out["failed"] == [{"document_id": 701, "error": "HTTP 403: {'error': 'expired'}"}]
     statuts = {r["document_id"]: r["status"] for r in _manifest(_zip(depot))}
     assert statuts["701"].startswith("failed: HTTP 403") and statuts["702"] == "ok"
+
+
+def test_export_une_piece_qui_ferait_deborder_le_zip_se_prend_seule(client, depot, monkeypatch):
+    from oto_mcp.tools import inqom as Q
+
+    monkeypatch.setattr(Q, "INQOM_ZIP_MAX", 6000)
+    _periode(client, [_piece(i, "606", i, 700 + i) for i in range(1, 4)])
+    tailles = {701: 4000, 702: 4000, 703: 100}
+    client.download_document.side_effect = lambda d, doc, session: {
+        "content": os.urandom(tailles[doc]), "filename": f"{doc}.pdf"}
+    out = _export()
+    assert out["documents_in_part"] == 2 and len(depot[-1]["data"]) < 6000
+    (echec,) = out["failed"]
+    assert echec["document_id"] == 702
+    for attendu in ("(4000 bytes)", "(6000 bytes)", "op='get', document_id=702"):
+        assert attendu in echec["error"]
+    statuts = {r["document_id"]: r["status"] for r in _manifest(_zip(depot))}
+    assert (statuts["701"], statuts["703"]) == ("ok", "ok")
+    assert statuts["702"].startswith("failed: weighs")
 
 
 def test_export_sans_piece_ne_depose_rien(client, depot):

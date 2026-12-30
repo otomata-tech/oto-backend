@@ -56,6 +56,7 @@ import os
 import socket
 import sys
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from urllib.parse import unquote, urljoin, urlsplit
@@ -172,6 +173,10 @@ def _classes_de_pool(politique: Politique) -> dict:
     return {"http": PoolHttp, "https": PoolHttps}
 
 
+#: Ce qu'un appelant change sur la requête préparée, juste avant qu'elle parte.
+AvantEnvoi = Callable[[requests.PreparedRequest], None]
+
+
 class AdaptateurEpingle(HTTPAdapter):
     """L'adaptateur `requests` qui monte les connexions épinglées d'une politique."""
 
@@ -181,10 +186,17 @@ class AdaptateurEpingle(HTTPAdapter):
     #: chaque connexion est jugée par la garde d'egress, sur l'adresse jointe.
     guarded_transport = True
 
-    def __init__(self, politique: Politique, **kw):
+    def __init__(self, politique: Politique, *, avant_envoi: AvantEnvoi | None = None, **kw):
         self._politique = politique
+        self._avant_envoi = avant_envoi
         self._pools = _classes_de_pool(politique)
         super().__init__(**kw)
+
+    def send(self, request, *a, **kw):
+        """Le dernier passage avant la connexion, à chaque saut d'une redirection suivie."""
+        if self._avant_envoi is not None:
+            self._avant_envoi(request)
+        return super().send(request, *a, **kw)
 
     def init_poolmanager(self, *a, **kw):
         super().init_poolmanager(*a, **kw)
@@ -196,7 +208,7 @@ class AdaptateurEpingle(HTTPAdapter):
         self._pools = _classes_de_pool(state["_politique"])
         super().__setstate__(state)
 
-    __attrs__ = HTTPAdapter.__attrs__ + ["_politique"]
+    __attrs__ = HTTPAdapter.__attrs__ + ["_politique", "_avant_envoi"]
 
     def proxy_manager_for(self, proxy, **proxy_kwargs):
         p = self._politique
@@ -214,12 +226,13 @@ def _magasin_ca() -> str | None:
 
 
 def harden(s: requests.Session, *, connector: str, field: str = "base_url",
-           titulaire: tuple) -> requests.Session:
+           titulaire: tuple, avant_envoi: AvantEnvoi | None = None) -> requests.Session:
     """Monte le transport épinglé sur `s` (http:// et https://), coupe les proxies
     d'environnement et reprend son magasin de certificats (`_magasin_ca`). Rend `s`.
-    `titulaire` OBLIGATOIRE : au nom de qui la session sort (`Politique`)."""
-    adaptateur = AdaptateurEpingle(Politique(connector, field,
-                                             egress._valider(titulaire)))
+    `titulaire` OBLIGATOIRE : au nom de qui la session sort (`Politique`). `avant_envoi` :
+    joué sur chaque requête préparée, redirections comprises."""
+    adaptateur = AdaptateurEpingle(Politique(connector, field, egress._valider(titulaire)),
+                                   avant_envoi=avant_envoi)
     s.mount("http://", adaptateur)
     s.mount("https://", adaptateur)
     s.trust_env = False
@@ -229,11 +242,11 @@ def harden(s: requests.Session, *, connector: str, field: str = "base_url",
     return s
 
 
-def session(*, connector: str, field: str = "url",
-            titulaire: tuple) -> requests.Session:
+def session(*, connector: str, field: str = "url", titulaire: tuple,
+            avant_envoi: AvantEnvoi | None = None) -> requests.Session:
     """Une session `requests` neuve, gardée (`harden`), au nom de `titulaire`."""
     return harden(requests.Session(), connector=connector, field=field,
-                  titulaire=titulaire)
+                  titulaire=titulaire, avant_envoi=avant_envoi)
 
 
 #: Ce qu'une lecture rend à la place des identifiants d'une adresse

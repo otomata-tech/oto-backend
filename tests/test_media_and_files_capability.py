@@ -23,6 +23,7 @@ from __future__ import annotations
 import pytest
 
 from _datastore_rest import call, stub_authz
+from _file_de_retrait import sans_base
 
 from oto_mcp import media_store, ownership
 from oto_mcp.capabilities import media_and_files as mf
@@ -36,11 +37,11 @@ _LIGNE = {"id": 3, "project_id": 12, "s3_key": "k/3", "filename": "cr.pdf",
 @pytest.fixture()
 def socle(monkeypatch):
     vus: list = []
-    monkeypatch.setattr(mf.db, "get_user", lambda sub: {"avatar_url": "https://x/a.png"})
+    monkeypatch.setattr(mf.db, "get_user", lambda sub: {"avatar_url": "https://x/avatars/a.png"})
     monkeypatch.setattr(mf.db, "set_avatar_url",
                         lambda sub, url: vus.append(("avatar", sub, url)))
     monkeypatch.setattr(mf.org_store, "get_org",
-                        lambda oid: {"id": oid, "logo_url": "https://x/l.png"} if oid == 35 else None)
+                        lambda oid: {"id": oid, "logo_url": "https://x/org-logos/l.png"} if oid == 35 else None)
     monkeypatch.setattr(mf.org_store, "set_org_logo",
                         lambda oid, url: vus.append(("logo", oid, url)))
     from oto_mcp import roles
@@ -53,17 +54,18 @@ def socle(monkeypatch):
     monkeypatch.setattr(mf.db, "page_project_files",
                         lambda pid, **kw: ([dict(_LIGNE)], 1))
     monkeypatch.setattr(mf.db, "get_project_file", lambda fid: dict(_LIGNE))
-    monkeypatch.setattr(mf.db, "delete_project_file",
-                        lambda fid: vus.append(("suppr", fid)))
     monkeypatch.setattr(mf.db, "set_project_file_public",
                         lambda fid, pub, url: dict(_LIGNE, public=pub, public_url=url))
     monkeypatch.setattr(mf.db, "log_project_activity",
                         lambda *a: vus.append(("journal",) + a[2:]))
     monkeypatch.setattr(media_store, "presign_get", lambda k, **kw: f"https://signed/{k}")
-    monkeypatch.setattr(media_store, "delete_by_url",
-                        lambda u: vus.append(("purge_url", u)))
-    monkeypatch.setattr(media_store, "delete_by_key",
-                        lambda k: vus.append(("purge_key", k)))
+    from oto_mcp import large_uploads
+    from oto_mcp.db import objets_a_retirer as file
+    sans_base(monkeypatch)
+    monkeypatch.setattr(file, "noter",
+                        lambda cles, **kw: vus.extend(("file", c) for c in cles))
+    monkeypatch.setattr(large_uploads, "supprimer_fichier_projet",
+                        lambda f: vus.append(("suppr", f["id"])) or True)
     monkeypatch.setattr(media_store, "make_public", lambda k: f"https://public/{k}")
     monkeypatch.setattr(media_store, "make_private", lambda k: vus.append(("prive", k)))
     return vus
@@ -76,7 +78,7 @@ def test_effacer_l_avatar_purge_aussi_l_objet_stocke(monkeypatch, socle):
     stub_authz(monkeypatch)
     code, out = call("me.avatar.clear")
     assert (code, out) == (200, {"ok": True})
-    assert socle == [("avatar", "u-1", None), ("purge_url", "https://x/a.png")]
+    assert socle == [("avatar", "u-1", None), ("file", "avatars/a.png")]
 
 
 def test_effacer_un_avatar_absent_ne_purge_rien(monkeypatch, socle):
@@ -106,7 +108,7 @@ def test_effacer_le_logo_uploade(monkeypatch, socle):
     stub_authz(monkeypatch)
     code, out = call("org.logo.clear", path_params={"id": "35"})
     assert (code, out) == (200, {"ok": True})
-    assert socle == [("logo", 35, None), ("purge_url", "https://x/l.png")]
+    assert socle == [("logo", 35, None), ("file", "org-logos/l.png")]
 
 
 # --- Fichiers d'un projet ---------------------------------------------------
@@ -208,7 +210,7 @@ def test_supprimer_un_fichier_purge_l_objet_et_journalise(monkeypatch, socle):
     code, out = call("me.project_file.delete",
                      path_params={"project_id": 12, "file_id": 3})
     assert (code, out) == (200, {"ok": True})
-    assert ("suppr", 3) in socle and ("purge_key", "k/3") in socle
+    assert ("suppr", 3) in socle
     assert any(v[0] == "journal" for v in socle)
 
 

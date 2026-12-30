@@ -459,6 +459,11 @@ _ACCESS_LEVELS_BY_CONNECTOR: dict = _curee("ACCESS_LEVELS")
 # letting an oversight pass for a choice — the 20 connectors without a logo on
 # 31/07 were all oversights, except these five. Ratchet: test_connector_logos.py.
 _SANS_LOGO_DE_MARQUE: frozenset = frozenset(_curee("SANS_LOGO_DE_MARQUE"))
+# The arguments that carry a message or its recipients, per tool: the call log keeps
+# their fingerprint and size (`journal_messages.py`).
+MESSAGES_PAR_OUTIL: dict[str, frozenset] = {
+    outil: frozenset(champs.split())
+    for declares in _curee("MESSAGES").values() for outil, champs in declares.items()}
 
 
 REGISTRY: dict[str, Connector] = {c.name: c for c in _REGISTRY_LIST}

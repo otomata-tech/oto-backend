@@ -42,3 +42,9 @@ DESCRIPTION = (
     "conversation, tag leads, and set webhooks that wake an agent on replies. Your "
     "own workspace API key."
 )
+
+# The arguments that carry a message or its recipients: the call log keeps their
+# fingerprint and size, never the value (`journal_messages.py`).
+MESSAGES = {
+    "heyreach_act": "message subject leads account_lead_pairs",
+}

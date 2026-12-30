@@ -23,6 +23,7 @@ PERSONNELLE de chacun) —, créées une fois par un admin, sans clé d'org. Ce 
 from __future__ import annotations
 
 import base64
+import io
 import os
 
 import pytest
@@ -1045,3 +1046,104 @@ def test_la_liste_et_la_fiche_disent_connexion_par_membre_et_test(rest, monde):
         False, False)
     fiche = _app_vue(rest, monde, "mcp_traits", sub=VENTE)
     assert (fiche["per_member"], fiche["testable"]) == (True, True)
+
+
+# --- `caller_header` while viewing oto as someone else ---------------------------------
+# Through the served routes AND the real `ViewAsMiddleware`: a super admin who accepted to
+# write as the member. The wire is cut below oto's transport: what would leave is recorded.
+
+OPERATEUR = "usr_app_operateur"
+
+
+@pytest.fixture
+def rest_vue(monde, monkeypatch):
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+    from oto_mcp import access, db
+    from oto_mcp.api import routes as api_routes
+    db.upsert_user(OPERATEUR, email=f"{OPERATEUR}@t.invalid", name=OPERATEUR)
+    for nom in ("is_super_admin", "is_platform_operator"):
+        monkeypatch.setattr(access, nom, lambda sub: sub == OPERATEUR)
+    app = Starlette(routes=api_routes.make_routes(_Verifier(), mcp_instance=None))
+    return TestClient(api_routes.ViewAsMiddleware(app, verifier=_Verifier()),
+                      raise_server_exceptions=False)
+
+
+@pytest.fixture
+def fil(monkeypatch):
+    """`[(path, X-Oto-Sub or None)]` of every request that reaches the wire."""
+    import json as _json
+    import requests
+    partis = []
+
+    def send(self, demande, **k):
+        chemin = demande.path_url
+        partis.append((chemin, demande.headers.get("X-Oto-Sub")))
+        corps = {"openapi": "3.0.0", "paths": {}}
+        if chemin == "/mcp" and demande.body:
+            corps = {"jsonrpc": "2.0", "id": _json.loads(demande.body).get("id"),
+                     "result": {"tools": [{"name": "search"}]}}
+        r = requests.Response()
+        r.status_code, r.request, r.url = 200, demande, demande.url
+        r.raw = io.BytesIO(_json.dumps(corps).encode())
+        r.headers["Content-Type"] = "application/json"
+        return r
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    return partis
+
+
+def _en_tant_que(sub: str, org: int) -> dict:
+    return {**_h(OPERATEUR, org), "X-Oto-View-As": sub, "X-Oto-View-As-Write": "1"}
+
+
+def _lisible(message: str) -> None:
+    assert "viewing oto as someone else" in message and "Nothing was sent" in message
+    assert all(sub not in message for sub in (OPERATEUR, ADMIN, VENTE))
+
+
+@pytest.mark.parametrize("reglage", ["on", "off"])
+def test_en_tant_que_tester_une_connexion(rest, rest_vue, monde, fil, reglage):
+    account = f"mcp_vue_{reglage}"
+    r = rest.post(_apps(monde), headers=_h(ADMIN, monde["org"]), json={
+        "account": account, "connection": {
+            "base_url": "https://crm2.example.test/mcp", "protocol": "mcp",
+            "auth_mode": "bearer", "caller_header": reglage}})
+    assert r.status_code == 200, r.text
+    assert _cle_perso(rest, monde, VENTE, account, {"token": "t"}).status_code == 200
+    fil.clear()
+    r = rest_vue.post(f"{_apps(monde)}/{account}/test", json={},
+                      headers=_en_tant_que(VENTE, monde["org"]))
+    assert r.status_code == 200, r.text
+    if reglage == "off":
+        assert r.json()["ok"] is True and fil and {sub for _, sub in fil} == {None}
+        return
+    assert (r.json()["ok"], r.json()["code"]) == (False, "mcp_caller_refused")
+    _lisible(r.json()["message"])
+    assert fil == []
+    # The member themself is served, and named.
+    assert _tester(rest, monde, account).json()["ok"] is True
+    assert {sub for _, sub in fil} == {VENTE}
+
+
+@pytest.mark.parametrize("scope,sub", [("org", ADMIN), ("member", VENTE)])
+@pytest.mark.parametrize("reglage", ["on", "off"])
+def test_en_tant_que_importer_un_document(rest, rest_vue, monde, fil, scope, sub, reglage):
+    account = f"doc_vue_{scope}_{reglage}"
+    fields = {"base_url": "https://crm.example.test", "auth_mode": "bearer", "token": "t",
+              "doc_path": "/openapi.json", "caller_header": reglage}
+    pose = (_cle_org(rest, monde, account, fields) if scope == "org"
+            else _cle_perso(rest, monde, sub, account, fields))
+    assert pose.status_code == 200, pose.text
+    fil.clear()
+    route = f"/api/orgs/{monde['org']}/connectors/api/operations/import"
+    corps = {"account": account, "scope": scope, "source": "doc_path"}
+    r = rest_vue.post(route, json=corps, headers=_en_tant_que(sub, monde["org"]))
+    if reglage == "off":
+        assert r.status_code == 200, r.text
+        assert fil == [("/openapi.json", None)]
+        return
+    assert (r.status_code, r.json()["error"]) == (400, "import_failed"), r.text
+    _lisible(r.text)
+    assert fil == []
+    assert rest.post(route, json=corps, headers=_h(sub, monde["org"])).status_code == 200
+    assert fil == [("/openapi.json", sub)]

@@ -126,6 +126,28 @@ def test_un_travail_PRIS_et_ceux_d_un_AUTRE_agent_ne_bougent_pas(live):
     assert db.get_trigger(autre["id"], oid)["sub"] == ancien
 
 
+@pytest.mark.parametrize("geste", ["reprise", "don", "transfert"])
+def test_un_travail_en_attente_porte_par_un_AUTRE_garde_son_porteur(live, geste):
+    """Seuls les travaux de l'ancien propriétaire passent au nouveau, quel que soit le
+    geste qui change l'agent de main."""
+    from oto_mcp import db
+    from oto_mcp.capabilities import _acces_agent
+    oid, admin = _org(f"d-{geste}")
+    ancien, membre = _personne(f"d-{geste}-ancien"), _personne(f"d-{geste}-membre")
+    t = db.create_trigger(oid, ancien, procedure="p", tz="UTC", tools=["t"],
+                          kind="webhook", model="sub:sonnet")
+    siens = [_travail(oid, ancien, t["id"], s) for s in ("pending", "held")]
+    d_un_autre = [_travail(oid, membre, t["id"], s) for s in ("pending", "held")]
+
+    if geste == "transfert":
+        _acces_agent._reparenter(str(t["id"]), "user", admin)
+    else:
+        assert db.reprendre_trigger(t["id"], oid, admin, eteindre=geste == "don")[2] == 2
+
+    assert [_sub_du_travail(j) for j in siens] == [admin] * 2
+    assert [_sub_du_travail(j) for j in d_un_autre] == [membre] * 2
+
+
 def test_un_declencheur_d_une_AUTRE_org_est_inconnu_et_rien_ne_s_ecrit(live):
     from oto_mcp import db
     oid, _ = _org("c")

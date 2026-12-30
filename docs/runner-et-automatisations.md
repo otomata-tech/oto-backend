@@ -2860,7 +2860,8 @@ pool. La reprise ne RELÂCHE pas la règle, elle change le propriétaire — l'a
   (`db.reprendre_trigger`). C'est ce `sub` qui fixe le jeton du run (`_delegue`) et
   l'abonnement qui paie (`porteur_du_forfait`) : laissés à l'ancien, ils agiraient encore
   en son nom après la reprise. Repris, jamais périmés — une livraison retenue ne se perd
-  pas. Un travail déjà pris finit sous l'identité qui l'a pris.
+  pas. Un travail déjà pris finit sous l'identité qui l'a pris, et un travail en attente
+  qui porte une autre identité que celle de l'ancien propriétaire la garde.
 - **Un agent ALLUMÉ sur un abonnement** passe la garde de pose jugée sur le repreneur
   (`exiger_a_la_pose`) : il partirait dès l'occurrence suivante sur son forfait, ou sur le
   pool. Éteint, il se reprend librement ; le rallumage rejuge le propriétaire stocké.

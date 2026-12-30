@@ -624,9 +624,7 @@ def reprendre_trigger(trigger_id: int, org_id: int, nouveau_sub: str, *,
     (`_regler_la_file_a_l_extinction`) : les occurrences d'un agent programmé périment,
     les événements d'un webhook sont retenus et passent au nouveau propriétaire, qui les
     rend en l'allumant. Lui seul l'allume la première fois (`COLONNE_DON_A_ALLUMER`,
-    jugé par `update_trigger`), que l'agent ait été allumé ou non avant le don. Un
-    travail retenu qui portait une AUTRE identité que celle du donneur (un membre reconnu
-    dans Slack) la garde.
+    jugé par `update_trigger`), que l'agent ait été allumé ou non avant le don.
 
     `eteindre=False` = un admin le REPREND : celui qui agit est celui qui reçoit, l'agent
     garde son état et sa file, et n'attend plus personne : qui reprend a fait le geste.
@@ -635,8 +633,10 @@ def reprendre_trigger(trigger_id: int, org_id: int, nouveau_sub: str, *,
     refuse) : c'est l'IDENTITÉ au nom de laquelle l'agent agit, et l'abonnement qui
     le paie. Il ne change que par ce geste.
 
-    ⚠️ Les travaux EN ATTENTE (`pending`, et `held` pour un webhook en pause)
-    passent au nouveau propriétaire DANS LA MÊME TRANSACTION : ils portent le `sub`
+    ⚠️ Les travaux EN ATTENTE (`pending`, et `held` pour un webhook en pause) de
+    l'ancien propriétaire, et eux seuls — celui qui porte une AUTRE identité (un membre
+    reconnu dans Slack) la garde, quel que soit le geste —, passent au nouveau
+    propriétaire DANS LA MÊME TRANSACTION : ils portent le `sub`
     qui a servi à les enfiler, et c'est lui qui fixe le jeton du run (`_delegue`) et
     l'abonnement qui paie (`porteur_du_forfait`). Laissés à l'ancien, ils agiraient
     encore en son nom APRÈS la reprise — et une réservation glissée entre deux
@@ -677,9 +677,9 @@ def reprendre_trigger(trigger_id: int, org_id: int, nouveau_sub: str, *,
             UPDATE runner_jobs SET sub = %s
              WHERE org_id = %s AND status IN ('pending', 'held')
                AND payload->>'trigger_id' = %s
-               AND (NOT %s OR sub IS NOT DISTINCT FROM %s)
+               AND sub IS NOT DISTINCT FROM %s
             """,
-            (nouveau_sub, org_id, str(trigger_id), eteindre, avant["sub"]),
+            (nouveau_sub, org_id, str(trigger_id), avant["sub"]),
         ).rowcount or 0
     return dict(row), avant["sub"], repris
 

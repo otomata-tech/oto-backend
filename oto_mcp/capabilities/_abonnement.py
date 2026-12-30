@@ -34,10 +34,10 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from .. import access, ferme, interrupteurs, runner_models
+from .. import access, ferme, interrupteurs, runner_models, tours_au_cout
 from ..db import org_subscription_limits, org_subscription_pool
 from ..db import runner_jobs as db_runner_jobs
-from ..db import user_subscriptions
+from ..db import modeles_eteints, regions_de_modeles, user_subscriptions
 from ._types import AuthzDenied
 
 logger = logging.getLogger(__name__)
@@ -545,7 +545,8 @@ def _pool_au_plafond(base: str, org_id: int, famille: str, modele: Optional[str]
     """Un pool AU PLAFOND, et pourquoi le repli ne l'a pas pris (21/10/2026) : fermé,
     ou ouvert sans clé déposée. Sans ce détail, l'expiration ne disait ni jusqu'à quand
     attendre, ni quel réglage aurait servi le travail. Les autres cas gardent le texte
-    d'avant. UNE lecture (`pool_au_plafond`).
+    d'avant. Le dépôt jugé est celui du modèle de repli de l'org
+    (`modele_de_repli`, 22/12/2026).
 
     Le repli sur la clé de PLATEFORME (19/11/2026), seulement sur une instance qui le
     PERMET — ailleurs, le nommer annoncerait un réglage que l'org ne peut pas ouvrir, et
@@ -553,7 +554,9 @@ def _pool_au_plafond(base: str, org_id: int, famille: str, modele: Optional[str]
     fermé (le réglage qui aurait servi), ou ouvert — alors ce qui l'a retenu ne se lit
     pas ici (un seul repli en vol par forfait, l'accès de l'org à la clé partagée, ses
     crédits), et le texte le dit sans trancher."""
-    depot = runner_models.famille(runner_models.repli_api(modele))
+    cible = org_subscription_pool.modele_de_repli(org_id, famille, modele)
+    choisie = cible != runner_models.repli_api(modele)
+    depot = runner_models.famille(cible)
     pause = org_subscription_pool.pool_au_plafond(org_id, famille, depot)
     repli = (org_subscription_pool.repli_api_par_defaut() if pause["repli_api"] is None
              else bool(pause["repli_api"]))
@@ -563,6 +566,15 @@ def _pool_au_plafond(base: str, org_id: int, famille: str, modele: Optional[str]
                   + (f" jusqu'au {reprise:%d/%m/%Y %H:%M} UTC" if reprise else ""))
     if not repli:
         return f"{au_plafond}, repli sur la clé d'org fermé."
+    if choisie and (
+            cible not in runner_models.MODELES_DE_REPLI_AU_CHOIX
+            or modeles_eteints.est_eteint(org_id, cible)
+            or (cible in runner_models.MODELES_EN_CHINE
+                and regions_de_modeles.chine_permise(org_id) is False)):
+        return (f"{au_plafond}, et le modèle de repli choisi (`{cible}`) ne peut pas "
+                "prendre le relais : "
+                "éteint par l'organisation, dans une région qu'elle a écartée, ou retiré "
+                "du catalogue.")
     if depot and not pause["cle_org"]:
         sans_cle = (f"{au_plafond}, repli sur la clé d'org ouvert mais aucune clé "
                     f"`{depot}` déposée par l'organisation")
@@ -573,8 +585,10 @@ def _pool_au_plafond(base: str, org_id: int, famille: str, modele: Optional[str]
         return (f"{sans_cle} ; repli sur la clé de plateforme ouvert, mais il n'a pas "
                 "servi cette occurrence à temps : un seul travail replié à la fois par "
                 "forfait, et la clé de plateforme ne sert que si elle est accordée à "
-                "l'organisation, que le modèle a un prix au barème et que les crédits "
-                "de l'organisation couvrent le travail.")
+                + ("l'organisation et que son quota du jour n'est pas atteint."
+                   if tours_au_cout.au_cout(cible) else
+                   "l'organisation, que le modèle a un prix au barème et que les crédits "
+                   "de l'organisation couvrent le travail."))
     return (f"{base} Le pool `{famille}` de l'organisation était en pause "
             "(plafond de consommation atteint) au moment où la suivante est arrivée.")
 

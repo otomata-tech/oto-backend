@@ -281,8 +281,9 @@ def relancer(panne: dict, episode: dict, *, acteur: str = ACTEUR,
             maximum=RELANCES_MAX, plafond_org=RELANCES_PAR_ORG) is None:
         return _refus_de_la_trace(int(episode["id"]), job_id)
     db.enqueue_job(int(panne["org_id"]), panne.get("kind") or "start",
-                   payload=dict(panne.get("payload") or {}), sub=panne.get("sub"),
-                   delai_s=delai_s or None)
+                   payload=dict(db.charge_sans_repli(panne.get("payload") or {})),
+                   sub=panne.get("sub"),
+                   delai_s=delai_s or None, relance_de=int(job_id))
     return None
 
 

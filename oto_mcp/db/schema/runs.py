@@ -758,6 +758,24 @@ ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_quand_by
 ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_quand_at TIMESTAMPTZ;
 """
 
+# VERS QUEL MODÈLE chaque modèle d'abonnement se replie (22/12/2026,
+# docs/repli-cle-plateforme.md §Vers quel modèle)
+MODEL_SUBSCRIPTION_REPLI_MODELES = """
+-- Le choix de l'org (org_admin) : `{modèle d'abonnement: modèle de repli}`, un modèle
+-- OpenRouter du catalogue. Un modèle absent — et NULL, jamais réglé — se replie au même
+-- palier chez Anthropic, la règle d'avant. Il ne choisit ni le repli (`repli_api`), ni
+-- quand (`repli_quand`), ni le payeur. Lu SEULEMENT sur une instance qui permet le repli
+-- sur la clé de plateforme (`OTO_REPLI_CLE_PLATEFORME_PERMIS`). Une cible retirée du
+-- catalogue depuis reste écrite : ses travaux attendent.
+--
+-- ⚠️ Qui l'a réglé et quand, sur des colonnes à lui (`_by`, `_at`), comme `repli_quand`.
+-- `_by` est une colonne de compte : `migrate_sub` la repointe (`users._SUB_COLUMNS`). Une
+-- ligne par ordre.
+ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_modeles JSONB CHECK (jsonb_typeof(repli_modeles) = 'object');
+ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_modeles_by TEXT;
+ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_modeles_at TIMESTAMPTZ;
+"""
+
 # Les LIENS entre agents (22/10/2026) — docs/runner-et-automatisations.md §Lier des agents
 AGENT_LINKS = """
 -- Ce qu'un agent fait à un autre, DÉCLARÉ par quelqu'un qui peut modifier les deux :

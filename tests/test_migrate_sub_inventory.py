@@ -461,6 +461,9 @@ def test_toute_colonne_jsonb_est_triee_pour_la_fusion():
     # Ne nomme personne : configuration, structure, contenu opaque des utilisateurs ou
     # d'un tiers. Le code n'y lit aucune référence de principal.
     sans_personne = {
+        # Le modèle de repli de chaque modèle d'abonnement : deux ids du catalogue, aucun
+        # compte (qui l'a réglé est `repli_modeles_by`, suivie par `_SUB_COLUMNS`).
+        ("org_model_subscription_modes", "repli_modeles"),
         # The in-app agent's transcript and pending state (messages, queue, results,
         # the page actions offered, the kinds remembered) and an undo's payload: the
         # content of a conversation, read by no principal check — ownership is the

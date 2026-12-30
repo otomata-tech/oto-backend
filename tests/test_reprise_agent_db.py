@@ -99,7 +99,7 @@ def test_le_declencheur_et_ses_travaux_EN_ATTENTE_changent_de_proprietaire(live)
     en_attente = _travail(oid, ancien, t["id"])
     retenu = _travail(oid, ancien, t["id"], "held")
 
-    nouveau, precedent, deplaces = db.reprendre_trigger(t["id"], oid, admin)
+    nouveau, precedent, deplaces = db.reprendre_trigger(t["id"], oid, admin, eteindre=False)
 
     assert nouveau["sub"] == admin
     assert db.get_trigger(t["id"], oid)["sub"] == admin
@@ -118,7 +118,7 @@ def test_un_travail_PRIS_et_ceux_d_un_AUTRE_agent_ne_bougent_pas(live):
     pris = _travail(oid, ancien, t["id"], "claimed")
     d_un_autre = _travail(oid, ancien, autre["id"])
 
-    _, _, deplaces = db.reprendre_trigger(t["id"], oid, admin)
+    _, _, deplaces = db.reprendre_trigger(t["id"], oid, admin, eteindre=False)
 
     assert deplaces == 0
     assert _sub_du_travail(pris) == ancien
@@ -133,5 +133,5 @@ def test_un_declencheur_d_une_AUTRE_org_est_inconnu_et_rien_ne_s_ecrit(live):
     ancien = _personne("c-ancien")
     t = _agent(oid, ancien)
 
-    assert db.reprendre_trigger(t["id"], autre_org, admin_ailleurs) is None
+    assert db.reprendre_trigger(t["id"], autre_org, admin_ailleurs, eteindre=False) is None
     assert db.get_trigger(t["id"], oid)["sub"] == ancien

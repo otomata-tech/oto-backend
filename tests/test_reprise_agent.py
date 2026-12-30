@@ -54,7 +54,8 @@ def monde(monkeypatch):
                         if etat["agent"] and tid == etat["agent"]["id"] and oid == _ORG
                         else None)
 
-    def _reprendre(tid, oid, sub):
+    def _reprendre(tid, oid, sub, *, eteindre):
+        assert eteindre is False, "une reprise garde l'agent dans son état"
         etat["reprises"].append((tid, oid, sub))
         ancien = etat["agent"]["sub"]
         etat["agent"] = {**etat["agent"], "sub": sub}

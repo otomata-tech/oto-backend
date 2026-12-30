@@ -51,8 +51,10 @@ collectif (`collectif` dans `exiger_le_droit_de_modifier`). Le mode non réglé,
 ne fait que COMPLÉTER, garde la règle du prêt. Quitter le pool éteint et liste les
 agents qu'un autre que leur propriétaire a changés en dernier
 (`db.eteindre_les_retouches_d_autrui`).
-⚠️ **`give`** ne prête JAMAIS le forfait du destinataire ni ne partage l'agent à l'org :
-il le partage et le prête lui-même (`op=share`, `op=lend`). `keep_previous_owner` (défaut true) garde l'ancien
+⚠️ **`give`** rend l'agent ÉTEINT (22/12/2026) : il agira avec les comptes du destinataire,
+c'est à lui de l'allumer (`db.reprendre_trigger(eteindre=True)`). Il ne prête
+JAMAIS le forfait du destinataire ni ne partage l'agent à l'org : il le partage et le
+prête lui-même (`op=share`, `op=lend`). `keep_previous_owner` (défaut true) garde l'ancien
 propriétaire en éditeur nommé, partage MARQUÉ (`db.MARQUE_GARDE_AU_DON`) : il ne prête
 rien, et n'ouvre l'écriture qu'en pool exclusif. Un geste de personne (`give_human_only`).
 ⚠️ Le prêt ne change PAS l'identité d'exécution : l'agent tourne toujours sous son
@@ -102,12 +104,13 @@ def _proprietaire(rid: str) -> Optional[tuple[str, str]]:
 
 def _reparenter(rid: str, new_owner_type: str, new_owner_id: str) -> None:
     """Un agent appartient à une PERSONNE (c'est elle qu'il incarne) : il ne passe
-    ni à une équipe ni à une org."""
+    ni à une équipe ni à une org. Il change de main ÉTEINT, comme par `op=give`."""
     if new_owner_type != "user":
         raise ValueError("un agent appartient à une personne de son org, jamais à "
                          "une équipe ou à une org : il tourne sous son identité.")
     t = db.trigger_sans_org(int(rid))
-    if t is None or db.reprendre_trigger(int(rid), int(t["org_id"]), new_owner_id) is None:
+    if t is None or db.reprendre_trigger(int(rid), int(t["org_id"]), new_owner_id,
+                                         eteindre=True) is None:
         raise ValueError(f"agent #{rid} introuvable")
 
 
@@ -221,6 +224,16 @@ def avec_visibilites(org_id: int, agents: list[dict]) -> list[dict]:
     l'affiche sur chaque ligne (« Privé » / « Toute l'org »), comme les tableaux."""
     vis = db.visibilites_d_agents([int(t["id"]) for t in agents], org_id)
     return [{**t, "visibility": vis[int(t["id"])]} for t in agents]
+
+
+def avec_allumage(t: dict) -> dict:
+    """`can_enable` : l'appelant peut-il ALLUMER cet agent maintenant ? Qui peut le
+    modifier — sauf un agent donné que son propriétaire n'a pas encore allumé
+    (`awaiting_owner`), que lui seul allume. Lu sur un agent déjà servi (`avec_acces`)."""
+    if "my_access" not in t:
+        return t
+    return {**t, "can_enable": bool(t["can_edit"] and (
+        t["my_access"] == "owner" or not t.get("awaiting_owner")))}
 
 
 def _inconnu() -> AuthzDenied:

@@ -248,3 +248,58 @@ def test_en_ABONNEMENT_la_part_s_applique_et_le_verrou_tient(live):
     assert _prise() is None
     for job in (de_a1, de_a2, de_b1):
         db.complete_job(job, "w-abo", ok=True)
+
+
+# ── Un travail LANCÉ À LA MAIN passe devant l'arriéré de son org (22/12/2026) ────
+
+def _a_la_main(org):
+    from oto_mcp import db
+    return db.enqueue_job(org, "start", payload={"input": "go", "tools": []},
+                          a_la_main=True)["id"]
+
+
+def test_la_main_passe_devant_l_arriere_programme_de_son_org(live):
+    """Une personne lance un run pendant que dix occurrences programmées de son org
+    attendent : le sien part au prochain sondage, puis l'arriéré reprend dans l'ordre."""
+    arriere = [_enfiler(9320) for _ in range(10)]
+    main = _a_la_main(9320)
+    assert _prendre(9320)["id"] == main
+    assert [_prendre(9320)["id"] for _ in range(10)] == arriere
+    assert _prendre(9320) is None
+
+
+def test_la_main_ne_passe_pas_devant_une_org_moins_chargee(live):
+    """La part équitable reste la PREMIÈRE clé : l'org qui a déjà un travail en vol ne
+    double pas, même à la main, l'org qui n'a rien en vol."""
+    a, b = 9321, 9322
+    _en_vol_direct(a, None, n=1)
+    de_b = _enfiler(b)
+    main_a = _a_la_main(a)
+    assert _prendre(a, b)["id"] == de_b
+    assert _prendre(a, b)["id"] == main_a
+    assert _prendre(a, b) is None
+    _clore_en_vol(a, b)
+
+
+def test_a_egalite_de_part_les_orgs_alternent_et_la_main_passe_d_abord(live):
+    a, b = 9323, 9324
+    arriere_a = [_enfiler(a) for _ in range(3)]
+    arriere_b = [_enfiler(b) for _ in range(3)]
+    main_b = _a_la_main(b)
+    pris = [_prendre(a, b)["id"] for _ in range(7)]
+    # Rien en vol : la main de B passe d'abord ; puis A (0 en vol) devant B (1) ; à
+    # égalité de charge, le plus ancien dû — la main n'a rien changé au reste.
+    assert pris == [main_b, arriere_a[0], arriere_a[1], arriere_b[0], arriere_a[2],
+                    arriere_b[1], arriere_b[2]]
+    assert _prendre(a, b) is None
+
+
+def test_un_marqueur_RECU_ne_donne_aucune_priorite(live):
+    """Le marqueur est posé par le serveur seul : une charge qui l'apporte le perd à
+    l'enfilage (`enqueue_job`), et ne passe pas devant."""
+    from oto_mcp import db
+    vieux = _enfiler(9325)
+    forge = db.enqueue_job(9325, "start",
+                           payload={"input": "go", db.CHAMP_A_LA_MAIN: True})["id"]
+    assert _prendre(9325)["id"] == vieux
+    assert _prendre(9325)["id"] == forge

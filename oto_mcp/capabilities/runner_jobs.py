@@ -28,8 +28,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import (_abonnement, _acces_agent, _cle_exigee, _limites_du_run, _refus_de_depense,
                _lignes_reservables, _modele, _ordre_de_service, _temps_gagne_borne)
-from .. import (db, outils_du_travail, runner_consigne, runner_models, time_saved, tool_alias,
-               tours_au_cout, tours_en_jetons)
+from .. import (db, outils_du_travail, runner_consigne, runner_models, runner_veille,
+               time_saved, tool_alias, tours_au_cout, tours_en_jetons)
 from ..db import org_subscription_pool, user_subscriptions
 from ..access import credits as budget
 from ..access import credits_tours as tours
@@ -57,7 +57,10 @@ class JobsInput(BaseModel):
                 # Un travail de RECETTE refusé AVANT d'avoir démarré (bac à sable plein,
                 # route lourde au plafond) retourne à la file sans tentative comptée —
                 # voir `_reporter_la_recette` (28/11/2026).
-                "defer"]
+                "defer",
+                # Attendre qu'un travail devienne dû, au lieu de dormir entre deux
+                # réservations vides : voir `_attendre_du_travail`.
+                "wait"]
     # enqueue —
     kind: Optional[Literal["start", "continue"]] = None
     payload: Optional[dict[str, Any]] = None
@@ -122,6 +125,9 @@ class JobsInput(BaseModel):
         "with `provider=anthropic`. Unset = the regular loop."))
     # claim / extend —
     lease_seconds: int = 600
+    # wait — combien de temps tenir la requête ouverte.
+    wait_seconds: int = Field(15, ge=0, le=runner_veille.ATTENTE_MAX_S, description=(
+        "wait: how long to hold the request when nothing becomes due, in seconds."))
     # bind_run / complete / extend / get —
     job_id: Optional[int] = None
     ok: Optional[bool] = None
@@ -152,6 +158,7 @@ class JobsInput(BaseModel):
     # list — la page suivante, telle que la réponse précédente l'a rendue. Opaque :
     # sa composition nous appartient (même parti que `data_rows` et les lignes d'un
     # nœud), le worker la renvoie telle quelle.
+    # wait — le `next_cursor` de l'attente précédente (absent à la première).
     cursor: Optional[str] = None
 
     @field_validator("limit")
@@ -436,6 +443,12 @@ class JobsOut(BaseModel):
             "complete: datastore rows the run still held, now back in the queue — "
             "0 is written explicitly (the run held nothing). null: no release was "
             "done, `release` says why."))
+    # wait — un travail est devenu dû depuis `cursor` : à réclamer (`claim`), sans
+    # promesse qu'il soit servi à ce worker.
+    woken: Optional[bool] = Field(None, description=(
+        "wait: true = a job became due since `cursor`, claim now (it may still go to "
+        "another worker); false = nothing new within `wait_seconds`. Either way, pass "
+        "`next_cursor` back as `cursor` on the next wait."))
     release: Optional[Literal["ok", "no_run", "failed"]] = Field(
         None, description=(
             "complete: outcome of the release step — ok (count in rows_released), "
@@ -458,6 +471,26 @@ def _curseur(dernier_id: int) -> str:
     CONTRAT — pas par secret : ce qu'il encode peut changer (un tri neuf changerait
     sa clé), et un worker qui l'aurait décodé casserait ce jour-là."""
     return base64.urlsafe_b64encode(f"job:{dernier_id}".encode()).decode()
+
+
+def _curseur_d_attente(marque: int) -> str:
+    """Le curseur de `op=wait`, opaque comme celui de `list`, et d'un autre préfixe : l'un
+    passé à la place de l'autre est refusé."""
+    return base64.urlsafe_b64encode(f"wait:{marque}".encode()).decode()
+
+
+def _depuis_curseur_d_attente(cursor: Optional[str]) -> int:
+    if not cursor:
+        return 0
+    try:
+        prefixe, _, valeur = base64.urlsafe_b64decode(cursor.encode()).decode().partition(":")
+        if prefixe != "wait":
+            raise ValueError(prefixe)
+        return int(valeur)
+    except ValueError:
+        raise AuthzDenied(400, "invalid_cursor",
+                          "`cursor` illisible — `wait` attend le `next_cursor` de "
+                          "l'attente précédente, ou rien")
 
 
 def _depuis_curseur(cursor: str) -> int:
@@ -1884,7 +1917,31 @@ def charge_et_modele(ctx: ResolvedCtx, inp: JobsInput) -> Optional[dict]:
 #: travail sont des gestes d'organisation : ils exigent une org, et un worker
 #: n'en a pas.
 _VERBES_DU_WORKER = frozenset({"claim", "bind_run", "extend", "complete", "reserve", "defer",
-                               "meter", "forfait"})
+                               "meter", "forfait", "wait"})
+
+
+async def _attendre_du_travail(inp: JobsInput, depuis: int) -> dict:
+    reveille, marque = await runner_veille.attendre(
+        inp.provider, famille_seule=_famille_seule(inp), org_ids=inp.org_ids,
+        depuis=depuis, duree_s=inp.wait_seconds)
+    return {"woken": reveille, "next_cursor": _curseur_d_attente(marque)}
+
+
+def _famille_seule(inp: JobsInput) -> bool:
+    """Ce worker ne prend-il QUE les travaux de sa famille ? La règle de `op=claim`, lue
+    aussi par `op=wait` : attendre ce qu'on ne peut pas réclamer réveillerait pour rien.
+
+    ⚠️ Un worker d'ABONNEMENT ne prend QUE sa famille, qu'il l'ait demandé ou
+    non (revue du 21/09/2026). Il n'exécute rien lui-même : tout part dans le
+    sandbox du demandeur. Un travail SANS famille — l'agent historique
+    posé sans modèle — n'a aucun sandbox : servi à ce worker, il échoue à
+    coup sûr, tentative après tentative. Le drapeau `org_key_only` le
+    garantissait déjà… à condition que l'unité systemd le pose. Une garde qui
+    dépend d'une variable d'environnement bien écrite n'en est pas une.
+    Le worker `recette` ne prend QUE les travaux d'agents-recettes : un travail
+    sans famille (agent historique) lui partirait sans modèle à appeler."""
+    return (inp.org_key_only or _abonnement.est_abonnement(inp.provider)
+            or inp.provider == runner_models.FAMILLE_RECETTE)
 
 
 def _exige_flotte_servie(statut: Optional[str]) -> None:
@@ -2134,17 +2191,7 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
                               "`provider=recette` est réservé aux workers de plateforme : "
                               "il sert les agents-recettes de toutes les orgs.")
         bail = max(30, min(inp.lease_seconds, 3600))
-        # ⚠️ Un worker d'ABONNEMENT ne prend QUE sa famille, qu'il l'ait demandé ou
-        # non (revue du 21/09/2026). Il n'exécute rien lui-même : tout part dans le
-        # sandbox du demandeur. Un travail SANS famille — l'agent historique
-        # posé sans modèle — n'a aucun sandbox : servi à ce worker, il échoue à
-        # coup sûr, tentative après tentative. Le drapeau `org_key_only` le
-        # garantissait déjà… à condition que l'unité systemd le pose. Une garde qui
-        # dépend d'une variable d'environnement bien écrite n'en est pas une.
-        # Le worker `recette` ne prend QUE les travaux d'agents-recettes : un travail
-        # sans famille (agent historique) lui partirait sans modèle à appeler.
-        famille_seule = (inp.org_key_only or _abonnement.est_abonnement(inp.provider)
-                         or recettes)
+        famille_seule = _famille_seule(inp)
         # ⚠️ Un MEMBRE ne réserve que SES travaux (10/10/2026). Le travail réservé
         # revient avec un jeton de délégation au nom de SON porteur (`_delegue`) :
         # un membre qui réservait le travail d'un collègue en recevait un qui agit au
@@ -2208,6 +2255,14 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
             _delegue(_charge_servie(job), bail, ctx.sub), inp.provider,
             ctx.sub, worker=ctx.platform_worker, org_key_only=inp.org_key_only,
             metre=inp.meters_usage, ferme=ferme)}
+
+    if inp.op == "wait":
+        if not ctx.platform_worker:
+            # Une requête tenue ouverte par appelant : réservée aux services de l'instance.
+            raise AuthzDenied(403, "platform_worker_only",
+                              "`wait` est réservé aux workers de plateforme.")
+        # Une COROUTINE : `_execution.execute` l'attend sur la boucle, le fil est rendu.
+        return _attendre_du_travail(inp, _depuis_curseur_d_attente(inp.cursor))
 
     if inp.op == "summary":
         return _resume(ctx, inp.days)
@@ -2401,7 +2456,8 @@ CAPABILITIES += [
             "The runner's execution queue (worker-facing, REST only). op=enqueue "
             "(kind start|continue — a job carries REFERENCES, never a secret) / "
             "claim (atomic, org-scoped, lease — also reclaims expired leases: that "
-            "IS the resume) / bind_run / extend (heartbeat) / complete (ok=false "
+            "IS the resume) / wait (platform workers only: holds the request until a job "
+            "becomes due, then claim) / bind_run / extend (heartbeat) / complete (ok=false "
             "backs off, then marks `failed` VISIBLY at the attempts cap — never "
             "loops) / get / summary (per visible agent: jobs per hour and status over "
             "`days`, the total, the latest failure and the time it saved — minutes per "

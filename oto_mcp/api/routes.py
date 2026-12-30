@@ -650,6 +650,8 @@ NON_JOURNALISES = frozenset({
     # `run_messages`. La lecture du fil (`op=read`), elle, reste écrite : un admin
     # d'org peut y lire le fil d'un autre.
     ("POST", "/api/me/runs/thread", "append"),
+    # Un worker qui attend du travail : ne réserve rien, la réclamation qui suit s'écrit.
+    ("POST", "/api/me/runner/jobs", "wait"),
 })
 # - Gestes écrits seulement s'ils rendent quelque chose : une réclamation de travail
 #   qui n'attribue rien (`{"job": null}`) ne s'écrit pas ; celle qui attribue un

@@ -158,7 +158,10 @@ ECRITURES = {
     "resources.govern.v2": {"share", "unshare", "transfer"},
     "runner.fleets": {"create", "update", "launch", "stop", "take", "beat", "ack_stop"},
     "runner.jobs": {"enqueue", "claim", "bind_run", "extend", "complete", "defer", "reserve",
-                    "meter", "forfait"},
+                    "meter", "forfait",
+                    # N'écrit rien, mais n'est servie qu'aux workers : une consultation
+                    # n'a pas à tenir une requête ouverte. Refusée, comme le reste.
+                    "wait"},
     "runner.triggers": {"create", "update", "delete", "clear_queue", "rotate_secret",
                         "take_over", "give", "rotate_address", "share", "unshare",
                         "connect_source", "disconnect_source", "run_now", "rerun", "link",

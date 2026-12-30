@@ -2520,6 +2520,27 @@ ne compte pas comme en vol.
   quadratique en rafale. Garde : `tests/test_runner_jobs_index_vivant.py`, qui mesure le
   plan de la requête **émise** par `claim_next_job` (espion), pas une copie.
 
+### Attendre du travail sans sonder : `op=wait` (30/12/2026)
+
+Un worker dont la réservation revenait vide dormait 15 s : un travail déclenché par une
+personne (réponse dans Slack, webhook) attendait ce sommeil. `op=wait` tient la requête
+ouverte (`wait_seconds`, 25 s au plus) et la rend (`woken: true`) dès qu'un travail de la
+famille du worker devient dû ; le worker réclame ensuite, comme avant (`runner_veille.py`).
+
+- ⚠️ **`wait` ne réserve rien** : `claim` garde toutes ses gardes, la présence du worker et
+  la production des campagnes. Un worker qui prend une place de la box avant de réclamer
+  n'en tient aucune pendant l'attente.
+- **Le curseur** : `next_cursor` se rend en `cursor`. Un travail arrivé entre la réservation
+  vide et l'attente reste au-dessus de lui, donc réveille ; un travail que personne ne peut
+  prendre ne réveille qu'une fois.
+- **Ce qui ne réveille pas** : un forfait qui se libère, un bail expiré, une ligne de plus
+  pour une campagne. La réclamation de fin d'attente les prend.
+- **Coût** : aucun fil ni connexion tenus ; une lecture par demi-seconde et par processus,
+  partagée, sur les échéances de la dernière minute (`idx_runner_jobs_live`), et aucune
+  quand personne n'attend.
+- Workers de plateforme seulement (`403 platform_worker_only`). ⚠️ Backend d'abord : un
+  worker récent face à un backend qui ne connaît pas `wait` dort comme avant.
+
 ### Un worker peut ne servir que certaines orgs : `org_ids` (25/09/2026)
 
 `op=claim` accepte `org_ids` (1 à 50 identifiants) : le worker ne réserve QUE les

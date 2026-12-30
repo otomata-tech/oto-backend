@@ -27,6 +27,8 @@ _REVISION = "20261219_0125_cle_metier_colonne"
 _RETRAIT = "20261219_0130_retrait_ds_bkey"
 _AVANT_TABLE = "20261225_1300_app_row_files"
 _TABLE = "20261229_1500_cles_metier_table"
+#: Cinq poses sous écritures continues : une seconde, une trentaine sur la colonne.
+_DUREE_MAX_S = 180
 
 #: La première forme de `20261219_0125`, FIGÉE : ce que portent les bases qui l'ont jouée.
 _PREMIERE_FORME = (
@@ -215,7 +217,7 @@ def test_depuis_la_colonne_l_ancienne_version_reprend_la_main(colonne):
     from oto_mcp import db
     c, t = colonne
     ns = t["siren"]
-    command.upgrade(_alembic(), "head")
+    command.upgrade(_alembic(), _TABLE)
     assert _estampille(c) == _TABLE and _justes(c) and _colonne(c)
 
     def la_colonne_dit_pareil() -> bool:
@@ -244,7 +246,7 @@ def test_depuis_la_colonne_l_ancienne_version_reprend_la_main(colonne):
     assert not _table(c) and _colonne(c)
     c.execute("UPDATE datastore_rows SET data = data || '{\"siren\": \"300\"}' "
               "WHERE ns_id = %s AND row_id = 'r2'", (ns,))
-    command.upgrade(_alembic(), "head")
+    command.upgrade(_alembic(), _TABLE)
     assert _cles(c, ns)["r2"] == "300" and la_colonne_dit_pareil()
 
 
@@ -320,13 +322,19 @@ def test_les_entrees_nees_entre_deux_declencheurs_ne_restent_pas(avant):
 def test_les_ecritures_pendant_la_pose_restent_justes(depart, request, pg_module_dsn):
     """Pendant toute la pose, on insère, modifie, vide, supprime et change la clé. Aucune
     écriture n'échoue ; sur la colonne, l'ancien changement de clé réécrit les lignes, donc
-    s'interbloque parfois avec une suppression, table ou pas : l'écriture se retente."""
+    s'interbloque parfois avec une suppression, table ou pas : l'écriture se retente.
+
+    Le tableau garde sa taille : chaque ligne ajoutée est retirée plus loin. Sans quoi, sur la
+    colonne, chaque changement de clé réécrit un tableau qui grossit, sous le verrou que la
+    pose attend. Passé `_DUREE_MAX_S`, les écritures s'arrêtent et l'essai échoue."""
     from oto_mcp.db import cle_metier
     c, t = request.getfixturevalue(depart)
     c.execute("INSERT INTO datastore_rows (ns_id, row_id, data) SELECT %s, 'p' || g, "
               "jsonb_build_object('siren', 'p' || g, 'email', 'e' || g) "
               "FROM generate_series(1, 400) g", (t["siren"],))
     fini, erreurs, faites = threading.Event(), [], []
+    trop_long = threading.Event()
+    garde = threading.Timer(_DUREE_MAX_S, lambda: (trop_long.set(), fini.set()))
 
     def ecrire(n):
         def jouer(d, *ordre):
@@ -346,6 +354,8 @@ def test_les_ecritures_pendant_la_pose_restent_justes(depart, request, pg_module
                     jouer(d, "INSERT INTO datastore_rows (ns_id, row_id, data) VALUES "
                               "(%s, %s, %s::jsonb)", (ns, f"q{i}", json.dumps(
                                   {"siren": f"q{i}", "email": f"qe{i}"})))
+                    jouer(d, "DELETE FROM datastore_rows WHERE ns_id = %s AND row_id = %s",
+                              (ns, f"q{i - 60}"))
                     jouer(d, "UPDATE datastore_rows SET data = %s::jsonb WHERE ns_id = %s "
                               "AND row_id = %s", (json.dumps(
                                   {} if i % 5 == 0 else {"siren": f"m{i}", "email": f"me{i}"}), ns, r))
@@ -360,6 +370,7 @@ def test_les_ecritures_pendant_la_pose_restent_justes(depart, request, pg_module
         except psycopg.Error as e:
             erreurs.append(e)
     fils = [threading.Thread(target=ecrire, args=(n,)) for n in range(3)]
+    garde.start()
     for f in fils:
         f.start()
     try:
@@ -369,9 +380,12 @@ def test_les_ecritures_pendant_la_pose_restent_justes(depart, request, pg_module
                 cle_metier._en_reessayant(c, "2s", lambda o=ordre: c.execute(o))
         cle_metier.installer(c, lot=20)
     finally:
+        garde.cancel()
         fini.set()
         for f in fils:
             f.join(30)
+    assert not trop_long.is_set(), f"la pose n'a pas fini en {_DUREE_MAX_S} s sous écritures"
+    assert not any(f.is_alive() for f in fils)
     assert erreurs == [] and len(faites) > 20
     assert _justes(c)
 

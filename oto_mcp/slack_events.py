@@ -57,7 +57,8 @@ any credential. A DM is never narrowed (Slack sends no `app_mention` there):
    in its own thread in someone's name would otherwise restart itself. The note is
    written once `chat.postMessage` has returned, so its event may come FIRST: read
    once on arrival, read again just before enqueuing, after waiting out what remains
-   of `ATTENTE_DE_LA_NOTE_S` for a message that young (`_a_nous`).
+   of `ATTENTE_DE_LA_NOTE_S` for a message that young (`_a_nous`). A message TYPED in
+   Slack (`client_msg_id`) is nobody's API post: it does not wait.
 
 1. **Which message**: `(channel, thread_ts)` in `slack_agent_posts`, younger than 30
    days, of the org that installed the app in this workspace. Read BEFORE any
@@ -147,7 +148,8 @@ SOUS_TYPES_D_UNE_REPONSE = frozenset({"thread_broadcast", "file_share"})
 #: noted: a message posted with a user token carries no `bot_id`, and it is noted only
 #: once `chat.postMessage` has returned (`tools/slack._noter_pour_les_reponses`) — its
 #: event may arrive first. Younger than this, the route waits out the rest, then reads
-#: the note again (`_a_nous`).
+#: the note again (`_a_nous`) — unless the message was typed by a person
+#: (`Demande.tape`), which no agent's post is.
 ATTENTE_DE_LA_NOTE_S = 3.0
 
 #: The fences of a request or a reply in the run's instruction — what a text written
@@ -229,6 +231,10 @@ class Demande:
     #: The Enterprise Grid the event's workspace belongs to ('' = not a Grid), as the
     #: signed body names it — what a member from a sibling workspace must share.
     enterprise_id: str = ""
+    #: TYPED in a Slack client: the event carries a `client_msg_id`, which the client
+    #: gives what a person sends and `chat.postMessage` does not. Slack does not document
+    #: it: its ABSENCE proves nothing, and the message is then handled as possibly ours.
+    tape: bool = False
 
     @property
     def reponse(self) -> bool:
@@ -283,7 +289,8 @@ def demande_de(corps: dict) -> Optional[Demande]:
                    channel=channel, ts=ts, thread_ts=str(ev.get("thread_ts") or ts),
                    texte=texte, dm=dm, mention=mention,
                    bot_user=_bot_de(corps) if mention else "",
-                   enterprise_id=_chaine(corps.get("enterprise_id")))
+                   enterprise_id=_chaine(corps.get("enterprise_id")),
+                   tape=bool(_chaine(ev.get("client_msg_id"))))
 
 
 # --- the org, its bot, the member -------------------------------------------
@@ -517,9 +524,12 @@ def _a_nous(d: Demande, maintenant: Optional[float] = None) -> bool:
     the agent would restart itself on its own words. `users.info` has given the note
     time to land; a message younger than `ATTENTE_DE_LA_NOTE_S` is waited out (after
     the ACK, off the loop), then read once more. Older, no wait: its note, if any, is
-    long written."""
+    long written. TYPED by a person (`d.tape`), no wait either: no agent's post is, and
+    those seconds were most of what a reply waited before its run was queued."""
     if db.slack_agent_posts.est_note(d.channel, d.ts):
         return True
+    if d.tape:
+        return False
     try:
         age = (time.time() if maintenant is None else maintenant) - float(d.ts)
     except ValueError:

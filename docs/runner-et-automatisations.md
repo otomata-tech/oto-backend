@@ -2416,8 +2416,11 @@ Un agent hébergé qui poste **en tant que l'app** (`slack_post_message(author="
   donc `est_note` juste avant d'enfiler (après `users.info`, qui a laissé le temps à la
   note), et un message plus jeune que `ATTENTE_DE_LA_NOTE_S` (3 s, comptées depuis son
   `ts`) attend le reste avant cette relecture — après l'accusé, hors de la boucle
-  (`slack_events._a_nous`). Une réponse plus ancienne ne patiente pas. Vaut aussi pour
-  un DM à l'agent Slack de l'org.
+  (`slack_events._a_nous`). Une réponse plus ancienne ne patiente pas, ni un message
+  **tapé par une personne** : son événement porte un `client_msg_id`, que le client Slack
+  pose et que `chat.postMessage` ne pose pas (`Demande.tape`). Slack ne documente pas ce
+  champ : son absence ne prouve rien, et l'attente s'applique alors. Vaut aussi pour un
+  DM à l'agent Slack de l'org.
 - **Retrouver** : l'événement ne nomme que `channel` et `thread_ts`. `demande_de` ne garde,
   hors DM, qu'une **réponse dans un fil** (`thread_ts` ≠ `ts`, sans `bot_id`, sous-type
   absent ou `thread_broadcast`/`file_share`). Après l'accusé, `traiter` écarte d'abord

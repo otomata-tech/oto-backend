@@ -51,7 +51,7 @@ def _inviter(m, courriels, role):
     from oto_mcp import db
     adresse = f"nouvelle_{m['partenaire']}@example.test"
     assert _partager(m, {"email": adresse}, role)["pending"] is True
-    db.upsert_user(m["partenaire"], email=adresse)
+    db.upsert_user(m["partenaire"], email=adresse, email_verified=True)
     return courriels["liens"][-1].rsplit("/", 1)[1]
 
 
@@ -167,7 +167,8 @@ def test_l_acceptation_sans_partage_echu_ne_dit_aucune_reprise(monde, courriels)
     ownership.revoke("app", str(m["app"]), "user", m["partenaire"])
     _echoir(m, "user", m["gerant"])                          # l'échu d'un autre
     from oto_mcp import db
-    db.upsert_user(m["partenaire"], email=f"{m['partenaire']}@example.test")
+    db.upsert_user(m["partenaire"], email=f"{m['partenaire']}@example.test",
+                   email_verified=True)
     jeton = _inviter(m, courriels, "viewer")
     out = _accepter(m, jeton)
     assert out["resource_role"] == "viewer" and not DIT_AU_BENEFICIAIRE & set(out)

@@ -22,8 +22,8 @@ name: Deploy prod
 #    §Suite parallèle en CI).
 on:
   push:
-    # `v1.1122.2` à `v1.1122.6` : étiquettes de reprise, sans déploiement automatique.
-    tags: ["v*", "!v1.1122.2", "!v1.1122.3", "!v1.1122.4", "!v1.1122.5", "!v1.1122.6"]
+    # `v1.1122.2` à `v1.1122.9` : étiquettes de reprise, sans déploiement automatique.
+    tags: ["v*", "!v1.1122.2", "!v1.1122.3", "!v1.1122.4", "!v1.1122.5", "!v1.1122.6", "!v1.1122.7", "!v1.1122.8", "!v1.1122.9"]
   workflow_dispatch:
     inputs:
       tag:

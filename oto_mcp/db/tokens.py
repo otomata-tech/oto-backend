@@ -23,6 +23,10 @@ from .users import upsert_user
 
 
 _TOKEN_PREFIX = "oto_"
+#: Le début d'un jeton de lecture d'org (`auth/lecture_d_org`). Il se reconnaît avant toute
+#: lecture en base : une route réservée à une session refuse les autres sans les chercher.
+#: Il n'ouvre rien par lui-même : seule la portée écrite en base compte.
+PREFIXE_LECTURE_D_ORG = _TOKEN_PREFIX + "lecture_"
 
 #: La durée de vie MAXIMALE d'un jeton `oto_` neuf, en jours — et celle que reçoit un
 #: jeton demandé sans échéance. Un jeton sans échéance survivait à tout : un mot de
@@ -132,7 +136,8 @@ def create_api_token(sub: str, label: str = "cli", ttl_days: Optional[int] = Non
     # vérifie donc AVANT d'appeler ici — sinon on ressusciterait silencieusement
     # un compte supprimé, et on lui délivrerait un accès dans la foulée.
     upsert_user(sub)
-    token = _TOKEN_PREFIX + secrets.token_urlsafe(32)
+    prefixe = PREFIXE_LECTURE_D_ORG if (scopes or {}).get("orgs") else _TOKEN_PREFIX
+    token = prefixe + secrets.token_urlsafe(32)
     with _connect() as conn:
         conn.execute(
             f"INSERT INTO user_api_tokens (sub, label, token_hash, expires_at, "

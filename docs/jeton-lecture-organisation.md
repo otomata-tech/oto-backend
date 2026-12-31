@@ -46,6 +46,7 @@ tout jeton à portée.
 | cran | où |
 | --- | --- |
 | les routes, `op` et champs ouverts : une table, tout le reste est fermé | `auth/lecture_d_org.LECTURES` |
+| une route réservée à une session (`/api/me/apps`) : le jeton se reconnaît à son début `oto_lecture_`, les autres sont refusés sans être cherchés ; la portée en base décide seule | `api.base._authenticate` |
 | l'organisation : un verrou de nature `LECTURE`, strict quels que soient les réglages, et qui n'est pas un travail hébergé | `verrou_org` |
 | la propriété : l'organisation et toutes ses équipes, rien d'autre, par liste comme par identifiant | `ownership.a_l_org_lue` |
 | aucune écriture : chaque transaction est `READ ONLY` ; la transaction, jamais la session | `db._conn.lecture_seule` |

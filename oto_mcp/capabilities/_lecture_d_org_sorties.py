@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Iterable, Optional
 
-from .. import db, org_store, ownership, verrou_org
+from .. import db, org_store, ownership, project_exposure, url_perimeter, verrou_org
 from ..auth import token_scopes
 from . import _publication
 from ._types import ResolvedCtx
@@ -27,9 +27,8 @@ _PROPRIETAIRE = ("owner_type", "owner_id")
 _DATES = ("created_at", "updated_at", "archived_at")
 
 _PROJET = ("id", "name", "icon", "folder", "position", "url", "brief_md", *_PROPRIETAIRE,
-           "context_org_id", "is_template", "mcp_access", "mcp_expose_datastore",
-           "mcp_expose_datastore_write", "mcp_expose_docs", "excluded_url_prefixes",
-           *_DATES, "entity_count")
+           "context_org_id", "is_template", "mcp_access",
+           *project_exposure.COLONNES, url_perimeter.OPTION, *_DATES, "entity_count")
 _PAGE = ("id", "project_id", "parent_id", "title", "description", "position", "body_md",
          "kind", *_DATES, "updated_by", "verified_at", "verified_by", "owner_sub", "url",
          "rev", "public")

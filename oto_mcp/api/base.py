@@ -355,7 +355,10 @@ async def _authenticate(
         # La lecture d'org admise sur cette route (`lecture_d_org.LECTURES`), déposée par
         # l'adaptateur des capacités ; None partout ailleurs.
         lecture = request.scope.get(lecture_d_org.CLE)
-        if not allow_api_token and not allow_issuer_token and lecture is None:
+        # Une route de session refuse tout autre jeton AVANT de le chercher en base.
+        lecture_possible = (lecture is not None
+                            and token.startswith(db.PREFIXE_LECTURE_D_ORG))
+        if not allow_api_token and not allow_issuer_token and not lecture_possible:
             token_scopes.set_current(None)
             return None, _json_error(request, 403, "api_token_forbidden", interdit)
         # DB HORS de la loop (threadpool) : un blip DB ne doit jamais geler le

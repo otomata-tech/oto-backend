@@ -15,7 +15,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel
 
-from .. import config, db, session_tableau_de_bord
+from .. import calllog, config, db, session_tableau_de_bord
 from ..auth import lecture_d_org, token_scopes
 from ..db import shell as db_shell
 from ._authz import ORG_ADMIN_OF
@@ -81,8 +81,9 @@ def tracer_revocation(token_id: int, par: str) -> None:
 def _tracer(fait: str, par: str, jeton: dict) -> None:
     db.insert_tool_call({
         "kind": "rest", "tool": fait, "sub": par, "org_id": jeton["org_id"], "ok": True,
-        "args": {"token_id": jeton["id"], "bearer": jeton["sub"],
-                 "expires_at": str(jeton["expires_at"])}})
+        "args": calllog.truncated_args(
+            {"token_id": jeton["id"], "bearer": jeton["sub"],
+             "expires_at": str(jeton["expires_at"])}, tool=fait)})
 
 
 # --- Liste et révocation par les admins de l'org ------------------------------

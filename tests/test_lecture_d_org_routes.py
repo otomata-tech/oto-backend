@@ -264,3 +264,24 @@ def test_une_portee_que_le_code_ne_connait_pas_n_ouvre_rien():
         assert token_scopes.filter_datastores([{"id": 1}]) == []
     finally:
         token_scopes.set_current(None)
+
+
+def test_une_route_de_session_ne_cherche_que_ce_jeton(monde, http, monkeypatch):  # noqa: F811
+    """`/api/me/apps` refuse les jetons `oto_`. Elle s'ouvre à la lecture d'org sans se mettre
+    à chercher les autres en base ; et le début du jeton ne l'ouvre pas, sa portée si."""
+    from oto_mcp.api import base
+    cherches, chercher = [], db.verify_api_token
+    monkeypatch.setattr(base.db, "verify_api_token",
+                        lambda t: cherches.append(t) or chercher(t))
+    ordinaire = db.create_api_token(banc.ADMIN)
+    assert not ordinaire.startswith(db.PREFIXE_LECTURE_D_ORG)
+    for bearer in (ordinaire, "oto_deadbeef"):
+        r = banc.appeler(http, bearer, "POST", "/api/me/apps", org=monde.a, corps={"op": "list"})
+        assert (r.status_code, r.json()["error"]) == (403, "api_token_forbidden")
+    assert cherches.count("oto_deadbeef") == 1   # par le middleware, jamais par la route
+
+    monkeypatch.setattr(base.db, "verify_api_token", lambda t: {
+        "sub": banc.ADMIN, "scopes": None, "token_kind": "user", "token_id": 0})
+    r = banc.appeler(http, db.PREFIXE_LECTURE_D_ORG + "x", "POST", "/api/me/apps", org=monde.a,
+                     corps={"op": "list"})
+    assert (r.status_code, r.json()["error"]) == (403, "api_token_forbidden")

@@ -17,12 +17,16 @@ DIT_AU_BENEFICIAIRE = {"reopened", "app_role", "scoped_tables"}
 @pytest.fixture
 def courriels(monde, monkeypatch):  # noqa: F811
     """Les courriels de partage (`lien`) et de partage retenu (`retenus`)."""
+    from oto_mcp import db
     from oto_mcp import partage_en_attente as P
     from oto_mcp.auth import annuaire
     from oto_mcp.capabilities import resources as R
     partis = {"liens": [], "retenus": []}
     monkeypatch.setattr(annuaire, "magic_url", lambda url, email, **_: url)
     monkeypatch.setattr(P, "_prevenus", {})
+    # L'annuaire garantit l'adresse de chaque compte : l'accepter la lit.
+    monkeypatch.setattr(annuaire, "logto_user_primary_email",
+                        lambda sub, strict=False: (db.get_user(sub) or {}).get("email"))
     monkeypatch.setattr(R.email, "send_resource_shared_email",
                         lambda to, **kw: partis["liens"].append(kw["app_url"]) or True)
     monkeypatch.setattr(R.email, "send_app_share_on_hold_email",

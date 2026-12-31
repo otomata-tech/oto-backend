@@ -103,7 +103,8 @@ def _acceptee(inv: dict, sub: str, adresse: Optional[str], verifiee: bool, *,
         # Par l'adresse, personne n'a cliqué : c'est le système qui accepte.
         return org_store._accept_invitation_row(
             inv, sub, actor=sub if par_lien else None) is not None
-    if inv["resource_kind"] in invites._PARTAGES_LIES_A_L_ADRESSE and not la_sienne:
+    if (inv["resource_kind"] in invites._PARTAGES_LIES_A_L_ADRESSE
+            and not (verifiee and la_sienne)):
         return False
     return partage_en_attente.ouvre_un_compte(inv, sub,
                                               adresse_garantie=verifiee and la_sienne)

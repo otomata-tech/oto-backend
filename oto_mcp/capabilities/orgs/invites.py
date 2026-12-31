@@ -444,8 +444,8 @@ def _garde_rang_d_admin(ctx: ResolvedCtx, token: str) -> None:
             "ou demande à l'émetteur d'inviter la tienne.")
 
 
-def _adresse_verifiee_pour(sub: str, org_id: int) -> str | None:
-    """L'adresse vérifiée du compte, pour rejoindre `org_id` : celle que garantit notre
+def _adresse_verifiee_pour(sub: str, org_id: int | None) -> str | None:
+    """L'adresse vérifiée du compte, pour rejoindre `org_id` ou un objet qui y vit : celle que garantit notre
     annuaire (`_adresse_verifiee`). Quand il ne répond pas, ou que le compte relève de
     l'annuaire du tenant de cette org, celle que le jeton de CETTE requête dit vérifiée
     (`email_verified`). L'annuaire d'un autre tenant ne garantit rien ici."""
@@ -455,7 +455,7 @@ def _adresse_verifiee_pour(sub: str, org_id: int) -> str | None:
     except annuaire.AnnuaireIndisponible:
         pass
     except tenancy.ForeignTenantDirectory:
-        if tenancy.current().tenant_of(sub) != db.org_tenant_slug(org_id):
+        if org_id is None or tenancy.current().tenant_of(sub) != db.org_tenant_slug(org_id):
             return None
     if email_verifie_de(sub) is not True:
         return None
@@ -546,14 +546,21 @@ _PARTAGES_LIES_A_L_ADRESSE = frozenset({"app"})
 
 
 def _garde_partage_d_app(ctx: ResolvedCtx, token: str) -> None:
-    """Refuse d'accepter le partage en attente d'une APP depuis un compte qui n'a pas
-    l'adresse invitée (l'adresse du compte, `users.email`, celle que l'annuaire a
-    vérifiée à l'inscription). Une invitation déjà consommée ou inconnue passe : c'est
-    l'acceptation qui la juge (idempotence, 410)."""
+    """Refuse d'accepter le partage en attente d'une APP depuis un compte dont l'adresse
+    VÉRIFIÉE n'est pas l'adresse invitée (`_adresse_verifiee_pour`, jugée sur l'org où
+    vit l'app). Une invitation déjà consommée ou inconnue passe : c'est l'acceptation qui
+    la juge (idempotence, 410)."""
     inv = org_store.get_invitation_by_token(token)
     if not inv or inv.get("resource_kind") not in _PARTAGES_LIES_A_L_ADRESSE:
         return
-    if not _same_address(inv.get("email"), (db.get_user(ctx.sub) or {}).get("email")):
+    adresse = _adresse_verifiee_pour(
+        ctx.sub, _org_de_la_ressource(inv["resource_kind"], inv.get("resource_id")))
+    if not adresse:
+        raise AuthzDenied(
+            403, "email_not_verified",
+            "Ce partage d'app s'accepte avec l'adresse invitée, et celle de ton compte "
+            "n'a pas pu être vérifiée. Vérifie-la puis reconnecte-toi, et rouvre le lien.")
+    if not _same_address(inv.get("email"), adresse):
         raise AuthzDenied(
             403, "not_the_invitee",
             "Ce partage d'app est adressé à une autre adresse que celle de ton compte : "
@@ -684,7 +691,7 @@ CAPABILITIES += [
                      "nothing. An invitation to an ADMIN role (org or team) is accepted "
                      "only by the account whose verified email it was sent to. "
                      "A pending share of an APP is accepted only by the "
-                     "account whose address it was sent to; if that account's earlier "
+                     "account whose verified email it was sent to; if that account's earlier "
                      "share of the app had expired, it is reopened (`reopened: true`) "
                      "with the `app_role` and row scope it had (`scoped_tables`: the "
                      "tables where only part of the rows is theirs)."),
@@ -695,8 +702,8 @@ CAPABILITIES += [
                               "invitation plateforme qui porte une org sans avoir été "
                               "émise par le super admin"),
                 DeclaredError(403, "email_not_verified",
-                              "invitation au rang d'admin : l'adresse du compte n'est pas "
-                              "vérifiée"),
+                              "invitation au rang d'admin, ou partage en attente d'une "
+                              "app : l'adresse du compte n'est pas vérifiée"),
                 DeclaredError(403, "not_the_invitee",
                               "invitation au rang d'admin, ou partage en attente d'une "
                               "app, accepté depuis un compte dont l'adresse n'est pas "

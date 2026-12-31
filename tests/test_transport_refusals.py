@@ -214,12 +214,9 @@ def test_hors_du_endpoint_mcp_le_compteur_est_transparent(lignes):
 # --- ce qui ne doit JAMAIS être enregistré -----------------------------------
 
 def test_aucune_donnee_du_client_n_atteint_la_ligne(lignes):
-    """Le corps d'une erreur de validation porte le détail pydantic, donc le payload
-    du client. On n'en garde qu'une étiquette : un canari envoyé dans la requête ne
-    doit se retrouver NULLE PART dans ce qu'on écrit."""
-    # Court exprès : pydantic TRONQUE le milieu des valeurs longues qu'il cite, donc
-    # un canari long ne survivrait pas au corps servi et le contrôle ci-dessous
-    # passerait sans rien prouver.
+    """Un corps refusé porte les données du client : un canari envoyé dans la requête
+    ne doit se retrouver NULLE PART dans ce qu'on écrit. Depuis `mcp` 2.4, la réponse
+    servie ne le cite plus non plus."""
     canari = "CANARI42"
     reponses = anyio.run(_jouer, lambda sid: [
         ({"Content-Type": "application/json", "Accept": ACCEPT},
@@ -227,10 +224,8 @@ def test_aucune_donnee_du_client_n_atteint_la_ligne(lignes):
                      "params": {"jeton": canari}}), "/mcp"),
     ])
 
-    # Contrôle de l'instrument : le canari est bien DANS la réponse servie, sinon ce
-    # test passerait pour une raison sans rapport avec ce qu'il prétend prouver.
     assert reponses[0].status_code == 400
-    assert canari in reponses[0].text
+    assert canari not in reponses[0].text
     assert _causes(lignes) == ["refus:message_non_conforme"]
     assert canari not in json.dumps(lignes[0])
     assert lignes[0].get("sub") is None        # pas d'identité à cette couche

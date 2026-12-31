@@ -22,10 +22,11 @@ CONNECTOR = _c(
     modules=("threecx", "threecx_config", "threecx_act"),
     href="https://www.3cx.com", field_discriminator="auth_mode", credential_fields=(
         CredentialField(
-            "base_url", "Phone system address", secret=False,
+            "base_url", "Phone system address", secret=False, destination="url",
             help="The https address of the 3CX web client, e.g. https://your-company.3cx.fr"),
         CredentialField(
             "auth_mode", "Access", secret=False, choices=AUTH_MODES,
+            destination="setting",
             help="api_client: an API client from the 3CX admin console "
                  "(Integrations > API). user: a 3CX account."),
         CredentialField(

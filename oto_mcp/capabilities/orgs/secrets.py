@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from ...connectors import adresse_de_carte, api_apps
 from ... import providers, credentials_store, org_store
 from .._authz import ORG_ADMIN_OF
-from .._refus_de_pose import REFUS_DE_VERIFICATION, refus_de_pose
+from .._refus_de_pose import REFUS_DE_POSE, refus_de_pose
 from .._retrait_hubspot import REFUS_DE_DESINSTALLATION, desinstaller_avant_retrait
 from .._types import (AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding)
 
@@ -146,7 +146,7 @@ CAPABILITIES += [
                 DeclaredError(409, "account_required",
                               "connecteur multi-compte sans `account` : il faut "
                               "nommer le compte, sans quoi la pose est ambiguë"),
-                DeclaredError(404, "unknown_org", "org inconnue")) + REFUS_DE_VERIFICATION,
+                DeclaredError(404, "unknown_org", "org inconnue")) + REFUS_DE_POSE,
         rest=(RestBinding("PUT", "/api/orgs/{id}/secrets/{provider}", _ID),
               RestBinding("PUT", "/api/admin/orgs/{id}/secrets/{provider}", _ID)),
     ),

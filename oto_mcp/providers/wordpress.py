@@ -22,7 +22,7 @@ CONNECTOR = _c(
     help="posts, pages, media and taxonomies (application password)",
     href="https://wordpress.org",
     credential_fields=(
-        CredentialField("site_url", "Site URL", secret=False,
+        CredentialField("site_url", "Site URL", secret=False, destination="url",
                         help="e.g. https://blog.example.com"),
         CredentialField("username", "WordPress username", secret=False,
                         help="your wp-admin login username"),

@@ -197,7 +197,7 @@ def cablage(registre, monkeypatch):
                          4_102_444_800)
     appels = {"mark": [], "post": []}
     monkeypatch.setattr(connector_health, "mark_rejected",
-                        lambda et, eid, prov, acct, err: appels["mark"].append(acct))
+                        lambda et, eid, prov, acct, err, verdict=None, conn=None: appels["mark"].append(acct))
     monkeypatch.setattr(connector_health, "record_health", lambda *a, **k: None)
     import requests
     monkeypatch.setattr(requests, "post",

@@ -15,7 +15,6 @@ the other two consume) and depends on a distinct OAuth scope (settings vs data).
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
 from typing import Literal, Optional
 
 import requests
@@ -26,9 +25,9 @@ from mcp.types import ErrorData, INVALID_PARAMS
 from .. import access, providers, status_hints
 from ..auth import zoho as zoho_oauth
 from ..connectors import flow as connector_flow
-from ..connectors import health as connector_health
 from ..connectors import verify as connector_verify
 from ..providers.zoho import REGIONS
+from . import zoho_session
 
 # Standard CRM modules probed to prove a real READ scope (at least one
 # `ZohoCRM.modules.<m>.READ`). We stop at the first readable one; all in scope-mismatch =
@@ -269,43 +268,13 @@ def _verify(fields: dict, config: dict | None = None) -> None:  # noqa: ARG001 (
                      "(modules disabled or inaccessible).")
 
 
-def _demarque_apres_refresh(rc):
-    """Unmark the vault row when the Zoho refresh SUCCEEDS (oto#25 lot b3).
-
-    Symmetric to the Salesforce wiring, which did not exist here: unmarking
-    excluded Zoho, for lack of knowing when a credential starts working again. A
-    row marked rejected stayed red until a manual re-set, even after
-    its owner had repaired their application.
-
-    ⚠️ The callback is only invoked after a SUCCESSFUL refresh, and never on a cache
-    hit (guaranteed on the oto-core side): that is what makes it proof of life and
-    not stale information. The Zoho cache lasts an hour — a valid token
-    proves a refresh from an hour ago, not a healthy credential right now.
-
-    At MODULE level, outside `register()`: a factory locked inside the closure
-    can only be exercised by mounting the whole connector, and this is precisely the kind
-    of piece we want to be able to attack on its own.
-    """
-    if rc.entity_type is None:
-        return None              # platform grant: no vault row to mark
-
-    def _demarque(_token_data: dict) -> None:
-        connector_health.record_health(
-            "zoho", (rc.entity_type, rc.entity_id, rc.account), True, None)
-
-    return _demarque
-
-
 def register(mcp: FastMCP) -> None:
     connector_verify.register("zoho", _verify)
-    from oto.tools.zoho import ZohoAuthError
     from oto.tools.zoho.client import ZohoClient
 
-    def _client() -> tuple[ZohoClient, "access.ResolvedCredential"]:
-        # `resolve_credential(want="byo")` — not `resolve_credential_fields`, which is
-        # only a thin view of it (same fields, identical user > group > org cascade,
-        # see `access/views.py`) — because we need the winning ENTITY in order to
-        # mark a rejected row (oto#25 lot b2, `rc` returned to the caller).
+    def _client() -> ZohoClient:
+        # The resolved row, not its fields alone: a refused renewal marks it
+        # (`zoho_session`).
         rc = access.resolve_credential("zoho", want="byo")
         creds = rc.fields
         # TWO-step connection: the app can be set up without consent having been
@@ -322,24 +291,8 @@ def register(mcp: FastMCP) -> None:
             refresh_token=creds.get("refresh_token"),
             api_domain=api_domain,
             accounts_url=accounts_url,
-            on_refresh=_demarque_apres_refresh(rc),
         )
-        return client, rc
-
-    @contextmanager
-    def _marks_rejection(rc):
-        """On `ZohoAuthError` (REFRESH refusal — dead grant; never a bare 401 from an
-        ordinary application gesture, with an otherwise healthy key — see
-        `oto.tools.zoho.auth`, the only place that raises it), mark the VAULT row
-        actually served as rejected (`connectors.health.mark_rejected`, same scope
-        guard as `verify`), THEN RE-RAISE — marking is never a fallback that
-        swallows the real error (oto#25 lot b2)."""
-        try:
-            yield
-        except ZohoAuthError as e:
-            connector_health.mark_rejected(
-                rc.entity_type, rc.entity_id, "zoho", rc.account, str(e))
-            raise
+        return zoho_session.brancher(client, rc, "zoho")
 
     def _bad(msg: str) -> McpError:
         return McpError(ErrorData(code=INVALID_PARAMS, message=msg))
@@ -361,10 +314,9 @@ def register(mcp: FastMCP) -> None:
         the settings scope added.
         """
         from oto.tools.common.errors import UpstreamHTTPError
-        client, rc = _client()
+        client = _client()
         try:
-            with _marks_rejection(rc):
-                return {"modules": client.list_modules()}
+            return {"modules": client.list_modules()}
         except UpstreamHTTPError as e:
             if "OAUTH_SCOPE_MISMATCH" in str(e.body):
                 raise McpError(ErrorData(code=INVALID_PARAMS, message=(
@@ -409,26 +361,25 @@ def register(mcp: FastMCP) -> None:
             fields: op="list" — comma-separated field names. Optional — a sensible
                 default set is used per known module if omitted.
         """
-        client, rc = _client()
+        client = _client()
 
-        with _marks_rejection(rc):
-            if op == "list":
-                return client.list_records(module, page=page, per_page=per_page,
-                                           fields=fields)
-            if op == "get":
-                return client.get_record(module, _need(record_id, "record_id", op))
-            if op == "search":
-                return client.search_records(module, _need(criteria, "criteria", op),
-                                             page=page, per_page=per_page)
-            if op == "create":
-                return client.create_record(module, _need(data, "data", op))
-            if op == "update":
-                return client.update_record(module, _need(record_id, "record_id", op),
-                                            _need(data, "data", op))
-            if op == "delete":
-                return client.delete_record(module, _need(record_id, "record_id", op))
-            raise _bad("op must be 'list', 'get', 'search', 'create', 'update' "
-                       "or 'delete'")
+        if op == "list":
+            return client.list_records(module, page=page, per_page=per_page,
+                                       fields=fields)
+        if op == "get":
+            return client.get_record(module, _need(record_id, "record_id", op))
+        if op == "search":
+            return client.search_records(module, _need(criteria, "criteria", op),
+                                         page=page, per_page=per_page)
+        if op == "create":
+            return client.create_record(module, _need(data, "data", op))
+        if op == "update":
+            return client.update_record(module, _need(record_id, "record_id", op),
+                                        _need(data, "data", op))
+        if op == "delete":
+            return client.delete_record(module, _need(record_id, "record_id", op))
+        raise _bad("op must be 'list', 'get', 'search', 'create', 'update' "
+                   "or 'delete'")
 
     @mcp.tool()
     def zoho_note(
@@ -451,13 +402,12 @@ def register(mcp: FastMCP) -> None:
             title: op="create" — the note title.
             content: op="create" — the note body.
         """
-        client, rc = _client()
+        client = _client()
 
-        with _marks_rejection(rc):
-            if op == "list":
-                return {"notes": client.list_notes(module, record_id)}
-            if op == "create":
-                return client.create_note(module, record_id,
-                                          _need(title, "title", op),
-                                          _need(content, "content", op))
-            raise _bad("op must be 'list' or 'create'")
+        if op == "list":
+            return {"notes": client.list_notes(module, record_id)}
+        if op == "create":
+            return client.create_note(module, record_id,
+                                      _need(title, "title", op),
+                                      _need(content, "content", op))
+        raise _bad("op must be 'list' or 'create'")

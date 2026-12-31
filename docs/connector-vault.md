@@ -1880,8 +1880,8 @@ crierait au loup à tort sur un simple throttle passager :
      imposent pas, et le démarquage ne doit pas attendre un événement qui n'arrivera
      peut-être jamais).
    - `zoho` : **couvert depuis oto-core v1.116.0.** Le client expose désormais un
-     `on_refresh` symétrique à celui de Salesforce, et le backend le câble sur le
-     démarquage. C'était un manque assumé tant que le refresh réussi restait
+     `on_refresh` symétrique à celui de Salesforce. Le backend note depuis la réussite
+     autour du client (`tools/zoho_session.py`, cf. « Renouveler un jeton » plus bas). C'était un manque assumé tant que le refresh réussi restait
      entièrement interne au client (cache process-wide), donc invisible du backend :
      le corriger demandait de toucher oto-core, ce qu'un lot backend-only ne pouvait
      pas faire.
@@ -1904,7 +1904,17 @@ Une ligne remplacée pendant l'appel n'est ni écrite ni marquée. Si elle est d
 repris **une** fois avec le jeton neuf ; sinon il est refusé, en disant de réessayer. Quand
 rien ne désigne le compte, `microsoft`, `api`, `salesforce` et `instagram_meta` refusent. Une
 connexion d'API ne dit jamais de quel compte elle est : seule une ligne de même `connected_at`
-(un autre renouvellement) y est reprise. Banc : `tests/test_renouvellement_ligne_relue.py`.
+(un autre renouvellement) y est reprise. Chez **Google**, la ligne est le compte (son
+`account` est l'adresse) : une ligne remplacée est reprise une fois. Chez **Zoho** (CRM,
+Analytics, Desk, Sign), rien n'y désigne le compte : l'appel est refusé. Le jeton de ces deux
+fournisseurs ne tourne pas, le renouvellement n'écrit donc que l'état de santé, à la même
+condition : le refus par `mark_rejected_if_unchanged`, la réussite sur la connexion de
+`remplacer_secret`. Pour Zoho, `tools/zoho_session.brancher` pose les deux autour du client.
+
+Banc : `tests/test_renouvellement_ligne_relue.py`. Un module qui parle d'un jeton de
+renouvellement sans passer par ces gestes, un marquage direct de plus, ou un paquet de la
+bibliothèque qui renouvelle un jeton sans être rangé, fait rougir
+`tests/test_renouvellement_mecanisme_commun.py`.
 
 ## Validation
 

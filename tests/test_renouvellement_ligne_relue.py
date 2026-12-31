@@ -11,7 +11,13 @@ import types
 
 import pytest
 
-from _coffre_relu import ENTITE, TOUS, Amont, Salesforce
+from _coffre_relu import (ENTITE, TOUS, Amont, Google, Salesforce, ZohoAnalytics, ZohoCrm,
+                          ZohoDesk, ZohoSign)
+
+#: Leur jeton de renouvellement ne tourne pas : deux renouvellements de front ne se gênent
+#: pas, et personne n'attend.
+ZOHO = (ZohoCrm, ZohoAnalytics, ZohoDesk, ZohoSign)
+SANS_FILE = ("google", *(c.connecteur for c in ZOHO))
 
 
 @pytest.fixture(params=TOUS, ids=lambda c: c.connecteur)
@@ -31,7 +37,7 @@ def _ko(ligne) -> bool:
 def test_un_renouvellement_normal(cas):
     assert cas.appeler()
     ligne = cas.lire()
-    assert cas.jeton(ligne["secret"]) == "RT2" and ligne["set_by"] == "u"
+    assert cas.jeton(ligne["secret"]) == ("RT2" if cas.tourne else "RT1") and ligne["set_by"] == "u"
     assert cas.meta().items() <= ligne["meta"].items() and not _ko(ligne)
     assert cas.amont.recus == ["RT1"]
 
@@ -72,10 +78,15 @@ def test_une_ligne_d_un_autre_compte_ne_bouge_pas(cas, mort):
 def test_une_reconnexion_du_meme_compte_sert_l_appel(cas, mort):
     cas.amont.morts = {"RT1"} if mort else set()
     cas.amont.pendant = lambda: cas.poser("NEUF", set_by="autre")
-    assert cas.appeler()
+    if cas.reprend:
+        assert cas.appeler()
+    else:
+        with pytest.raises(Exception, match="changed during the call"):
+            cas.appeler()
     ligne = cas.lire()
     # La ligne garde le jeton neuf, ou celui que le renouvellement du jeton neuf a rendu.
-    assert cas.jeton(ligne["secret"]) == ("RT3" if "NEUF" in cas.amont.recus else "NEUF")
+    assert cas.jeton(ligne["secret"]) == (
+        "RT3" if cas.tourne and "NEUF" in cas.amont.recus else "NEUF")
     assert ligne["set_by"] == "autre" and not _ko(ligne)
 
 
@@ -216,7 +227,7 @@ def test_connexions_tenues_pendant_l_appel(cas, monkeypatch):
 
 def test_l_attente_de_la_meme_ligne_est_bornee(cas, monkeypatch):
     """Au-delà de la borne : refus nommé, rien d'envoyé."""
-    if cas.connecteur in ("microsoft", "api"):
+    if cas.connecteur in ("microsoft", "api", *SANS_FILE):
         pytest.skip("rien n'y attend en tenant une connexion")
     from oto_mcp.auth import ligne_relue
     from oto_mcp.mcp_errors import McpError
@@ -241,7 +252,7 @@ def test_l_attente_de_la_meme_ligne_est_bornee(cas, monkeypatch):
 
 
 def test_le_compte_est_releve_a_l_entree(cas):
-    if cas.connecteur in ("microsoft", "api", "instagram_meta", "salesforce"):
+    if cas.connecteur in ("microsoft", "api", "instagram_meta", "salesforce", *SANS_FILE):
         pytest.skip("le compte s'y relève ailleurs")
     cas.poser("NEUF", "B")
     with pytest.raises(Exception, match="changed during the call"):
@@ -338,7 +349,7 @@ def test_les_attentes_de_toutes_les_lignes_sont_comptees_ensemble(monkeypatch):
 
 
 def test_dix_appels_de_front_un_seul_renouvellement(cas):
-    if cas.connecteur == "microsoft":
+    if cas.connecteur in ("microsoft", *SANS_FILE):
         pytest.skip("aucune attente en mémoire : chacun renouvelle")
     cas.amont.pendant = lambda: time.sleep(0.5)
     rendus: list = []
@@ -368,3 +379,37 @@ def test_un_etat_de_sante_lent_ne_fait_pas_renouveler_deux_fois(cas, monkeypatch
         return note(*a, **k)
     monkeypatch.setattr(health, "record_health", lente)
     test_dix_appels_de_front_un_seul_renouvellement(cas)
+
+
+@pytest.mark.parametrize("cas", [Google], indirect=True, ids=["google"])
+@pytest.mark.parametrize("reconnecte", [False, True])
+def test_un_jeton_d_une_autre_application(cas, reconnecte):
+    """L'application servie n'est plus celle qui a émis le jeton : la ligne lue est marquée,
+    pas celle qu'une reconnexion vient de poser, et l'appel la reprend."""
+    def etranger(row, app):
+        if reconnecte and row["refresh_token"] == "RT1":
+            cas.poser("NEUF")
+        return row["refresh_token"] == "RT1"
+    cas.etranger = etranger
+    if reconnecte:
+        assert cas.appeler() == "AT-NEUF" and not _ko(cas.lire())
+    else:
+        with pytest.raises(Exception, match="different OAuth app"):
+            cas.appeler()
+        assert _ko(cas.lire()) and cas.amont.recus == []
+
+
+@pytest.mark.parametrize("cas", ZOHO, indirect=True, ids=lambda c: c.connecteur)
+@pytest.mark.parametrize("remplacee", [False, True])
+def test_l_enveloppe_ne_marque_pas_une_seconde_fois(cas, remplacee):
+    """Le refus servi mène à la reconnexion sans que l'enveloppe marque la clé : elle le
+    ferait sans relire la ligne."""
+    from oto_mcp import error_taxonomy
+    from oto_mcp.middleware.error_envelope import _reconnexion_demandee
+    cas.amont.morts = {"RT1"}
+    if remplacee:
+        cas.amont.pendant = lambda: cas.poser("NEUF")
+    with pytest.raises(Exception) as e:
+        cas.appeler()
+    assert not error_taxonomy.credential_rejected_in_chain(e.value)
+    assert _reconnexion_demandee(e.value) is not remplacee

@@ -26,6 +26,7 @@ from .. import access, file_content, status_hints
 from ..connectors import verify as connector_verify
 from ..fichier_borne import ZOHOSIGN_DOCUMENT_MAX, sous_plafond
 from ..mcp_errors import ErreurAmont, McpError
+from . import zoho_session
 from .lecture import ACTE, LECTURE
 
 if TYPE_CHECKING:  # the client is imported lazily, at call time
@@ -81,11 +82,12 @@ def _build(fields: dict) -> ZohoSignClient:
 
 def _client() -> ZohoSignClient:
     from .zoho import _credential_state_for
-    fields = access.resolve_credential_fields(CONNECTOR)
+    rc = access.resolve_credential(CONNECTOR, want="byo")
+    fields = rc.fields
     state = _credential_state_for(CONNECTOR)(fields)
     if not state.complete:
         raise _bad(state.next_action)
-    return _build(fields)
+    return zoho_session.brancher(_build(fields), rc, CONNECTOR, jeton="_token")
 
 
 def _run(call):

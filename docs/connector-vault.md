@@ -1196,14 +1196,18 @@ secret ; l'application de Custom API aussi :
 `connectors/api_bornes.py`, pour toutes les faces (outils `api_*`, source de fichier `api`,
 import d'une description, serveur MCP distant) :
 
-- **8 appels en cours par fiche** (sa ligne du coffre) ; le suivant attend 3 s une place, puis
-  est refusé sans rien envoyer (`api_busy`, à rejouer) ;
-- **180 s par appel**, connexion au service et téléchargement compris : au-delà, ses connexions
+- **8 appels en cours par fiche** (sa ligne du coffre), **12 par organisation** (toutes ses
+  fiches, celles de ses équipes et de ses membres comprises), **16 pour le serveur** ; sans
+  place, un appel attend 3 s, puis est refusé sans rien envoyer (`api_busy`, à rejouer). Le
+  refus dit laquelle des trois est pleine ;
+- **4 appels en attente par fiche, 8 pour le serveur** : au-delà, le même refus, tout de suite ;
+- **110 s par appel**, connexion au service et téléchargement compris : au-delà, ses connexions
   sont coupées, même gardées d'un appel précédent (`api_too_slow`). Le refus d'une écriture dit
   de vérifier avant de rejouer : elle a pu passer.
 
 `tools/api.client_for` pose la borne sur le client de chaque appel ; `api_mcp` sur sa session.
-Un appel qui met plus de 180 s se découpe (filtre, pages) ou se lance en tâche côté service.
+L'attente et l'appel tiennent ensemble dans le délai d'un outil (`OTO_BORNE_OUTIL_S`, 120 s) :
+c'est ce refus-ci, avec sa consigne, que l'appelant lit. Un appel qui met plus de 110 s se découpe (filtre, pages) ou se lance en tâche côté service.
 
 ### Un serveur MCP comme Custom API : `protocol: mcp` (23/11/2026)
 

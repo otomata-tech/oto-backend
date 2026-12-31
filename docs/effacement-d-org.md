@@ -184,21 +184,49 @@ d'origine encore dans le seau … `<clé>` (remplacé par l'effacement `<id>`) �
 1. **Ne pas remettre d'effacement en service tant que la sonde refuse** (`DroitManquant`
    dans `last_error`) : chaque refus compte un essai sur 5, et la demande finit en
    `failed`. Accorder d'abord le droit nommé à la clé du stockage.
-2. **Vérifier** la clé nommée : le registre du mois (`SELECT cle, lignes FROM
-   journal_archives WHERE mois = '<mois>'`) pointe une archive dont la chaîne
-   (`archives.origines`) contient la clé nommée, et cette archive se relit au compte
-   inscrit. Alors la clé nommée n'est plus qu'une copie remplacée.
-3. **La retirer avec ses versions**, depuis le commit déployé, sur la box de prod :
+2. **Lire le cas**, avant tout geste : le registre du mois (`SELECT cle, lignes FROM
+   journal_archives WHERE mois = '<mois>'`), et l'effacement qui a laissé l'origine
+   (`SELECT org_id, state FROM org_erasures WHERE id = <id>`).
+   - Il n'est pas `done` : ne rien retirer à la main. Le remettre en file (point 4) : sa
+     reprise refait la preuve et retire elle-même son origine.
+   - Il est `done` : seule la preuve de contenu du point 3 autorise le retrait. ⚠️ Un nombre
+     de lignes juste, une clé plus courte que celle du registre ou une date ancienne n'en
+     sont pas une.
+3. **Prouver, puis retirer**, d'un seul geste, depuis le commit déployé, sur la box de prod.
+   La preuve est celle de l'effacement (`archives._prouver`) : l'archive inscrite et chaque
+   version de l'origine sont relues en entier, et gardent les mêmes lignes (même nombre,
+   même empreinte, rien de l'org). Le retrait relit ensuite le registre et les versions.
 
    ```python
    from oto_mcp import media_store, retrait_seau
+   from oto_mcp.db._conn import _connect_autocommit
+   from oto_mcp.effacement import archives
+
+   mois, origine = "<mois>", "<clé>"     # ce que nomme l'erreur
+   id_effacement, org_id = <id>, <org>   # l'effacement qui l'a remplacée, et son org
+   partants = set()                      # vide : un effacement `done` ne les garde plus
+
    s3, seau = media_store.client_et_seau()
-   cle = "journal/tool_calls/<mois>.csv.gz"           # la clé que nomme l'erreur
-   statut = retrait_seau.statut_versionnement(s3, seau)
-   print(statut, retrait_seau.versions(s3, seau, cle))  # ce qui va partir
-   retrait_seau.retirer(s3, seau, statut, cle)
-   assert not retrait_seau.reste(s3, seau, statut, cle)
+   with _connect_autocommit(bornee=False) as conn:
+       assert conn.execute("SELECT pg_try_advisory_lock(%s) AS ok",
+                           (archives.LOCK_KEY,)).fetchone()["ok"], "l'archivage tourne"
+       neuve = conn.execute("SELECT cle FROM journal_archives WHERE mois = %s",
+                            (mois,)).fetchone()["cle"]
+       assert neuve == archives.cle_neuve(origine, id_effacement), "réécrite depuis"
+       statut = retrait_seau.statut_versionnement(s3, seau)
+       preuve = archives._prouver(s3, seau, statut, origine, neuve,
+                                  archives._regle(org_id, partants))
+       print(statut, preuve)             # les versions qui vont partir, et leur relevé
+       archives._retirer_prouvee(conn, s3, seau, statut, mois, origine, neuve, preuve)
+       assert not retrait_seau.reste(s3, seau, statut, origine)
    ```
+
+   **Une ligne du bloc lève : ne rien retirer, et faire examiner le cas.** Sans preuve, on ne
+   sait pas laquelle des deux copies est la bonne. C'est ce qui arrive notamment quand un
+   autre effacement a réécrit le mois depuis (« réécrite depuis »), quand l'origine porte des
+   lignes sans org d'un compte parti (les partants d'un effacement `done` ne sont plus
+   connus), ou quand une version ne se relit pas. Ne pas contourner en appelant
+   `retrait_seau.retirer` à la main, et ne pas remettre en file la demande arrêtée.
 
 4. **Remettre la demande en file.** Une demande `running` est reprise seule au tir
    suivant. Une demande déjà `failed` ne l'est PAS : la repasser en `running`, essais

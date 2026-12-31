@@ -4,7 +4,11 @@ ou sans gestion de versions. Preuve impossible : rien n'est retiré.
 """
 from __future__ import annotations
 
+import contextlib
 import gzip
+import pathlib
+import re
+import textwrap
 
 import pytest
 
@@ -225,3 +229,70 @@ def test_une_version_apparue_apres_la_preuve_n_est_pas_retiree(conn, versionne):
     with pytest.raises(archives.ArchiveNonReecrite, match="ont changé depuis la preuve"):
         _jouer(conn, versionne)
     assert len(versionne.versions[CLE]) == 2
+
+
+# ── la marche à suivre manuelle ──────────────────────────────────────────────────────
+
+def _geste_de_la_doc() -> str:
+    """Le bloc de `docs/effacement-d-org.md` qui prouve puis retire, rempli pour `CLE`."""
+    doc = (pathlib.Path(__file__).resolve().parents[2] / "docs" / "effacement-d-org.md"
+           ).read_text(encoding="utf-8")
+    bloc, = [b for b in re.findall(r"```python\n(.*?)```", doc, re.S) if "_prouver" in b]
+    for trou, valeur in {"<mois>": "2026-08", "<clé>": CLE, "<id>": str(ID),
+                         "<org>": str(ORG)}.items():
+        assert trou in bloc
+        bloc = bloc.replace(trou, valeur)
+    return textwrap.dedent(bloc)
+
+
+@pytest.fixture
+def geste(conn, s3, pg_module_dsn, monkeypatch):
+    @contextlib.contextmanager
+    def connexion(**_):
+        with psycopg.connect(pg_module_dsn, autocommit=True, row_factory=dict_row) as c:
+            yield c
+
+    monkeypatch.setattr("oto_mcp.db._conn._connect_autocommit", connexion)
+    monkeypatch.setattr("oto_mcp.media_store.client_et_seau", lambda: (s3, "seau"))
+    return lambda: exec(compile(_geste_de_la_doc(), "doc", "exec"), {})
+
+
+def _laissee(conn, s3, neuve: bytes, sans_partant: bool = True) -> None:
+    """Un effacement terminé qui a laissé son origine."""
+    if sans_partant:
+        _remplacer(s3, CLE, gzip.compress(ORIGINE.replace(RETIREES[1].encode(), b"")))
+    s3.poser(NEUVE, gzip.compress(neuve))
+    conn.execute("UPDATE journal_archives SET cle = %s, lignes = 4", (NEUVE,))
+
+
+def test_le_geste_manuel_retire_une_origine_prouvee(conn, s3, geste):
+    _laissee(conn, s3, GARDE)
+    geste()
+    assert sorted(s3.versions) == [NEUVE] and _registre(conn) == (NEUVE, 4)
+
+
+@alteration
+def test_le_geste_manuel_ne_se_contente_pas_du_nombre_de_lignes(conn, s3, geste, alterer):
+    _laissee(conn, s3, alterer(GARDE))
+    origine = list(s3.versions[CLE])
+    with pytest.raises(archives.ArchiveNonReecrite, match="rien n'est retiré"):
+        geste()
+    assert s3.versions[CLE] == origine
+
+
+def test_le_geste_manuel_refuse_ce_qu_il_ne_sait_pas_comparer(conn, s3, geste):
+    """Un compte parti a laissé des lignes sans org, puis un autre effacement a réécrit le
+    mois, puis l'archivage tourne : aucun des trois ne retire l'origine."""
+    _laissee(conn, s3, GARDE, sans_partant=False)
+    with pytest.raises(archives.ArchiveNonReecrite, match="rien n'est retiré"):
+        geste()
+    conn.execute("UPDATE journal_archives SET cle = %s", (archives.cle_neuve(NEUVE, 11),))
+    with pytest.raises(AssertionError, match="réécrite depuis"):
+        geste()
+    conn.execute("SELECT pg_advisory_lock(%s)", (archives.LOCK_KEY,))
+    try:
+        with pytest.raises(AssertionError, match="l'archivage tourne"):
+            geste()
+    finally:
+        conn.execute("SELECT pg_advisory_unlock(%s)", (archives.LOCK_KEY,))
+    assert CLE in s3.versions

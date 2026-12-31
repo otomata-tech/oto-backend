@@ -293,6 +293,50 @@ def test_les_attentes_d_une_ligne_sont_comptees(monkeypatch):
     assert codes.count("servi") == 4 and codes.count("connection_renewal_busy") == 12
 
 
+def test_les_attentes_de_toutes_les_lignes_sont_comptees_ensemble(monkeypatch):
+    """Au plafond du processus, refus immédiat ; les places rendues resservent."""
+    from oto_mcp.auth import ligne_relue
+    from oto_mcp.mcp_errors import McpError
+
+    monkeypatch.setattr(ligne_relue, "ATTENTE_MAX_S", 10)
+    monkeypatch.setattr(ligne_relue, "ATTENTES_EN_TOUT", 4)
+    suite, rendus = threading.Event(), []
+
+    def appel(ligne):
+        try:
+            with ligne_relue.un_a_la_fois("S", (ligne,)):
+                suite.wait(10)
+            rendus.append("servi")
+        except McpError as e:
+            rendus.append(e.error.message)
+
+    def jusqu_a(condition):
+        fin = time.monotonic() + 5
+        while not condition() and time.monotonic() < fin:
+            time.sleep(0.01)
+        assert condition()
+
+    for tour in ("premier", "second"):
+        suite.clear()
+        rendus.clear()
+        lignes = [f"{tour}-{i}" for i in range(3)]
+        fils = [threading.Thread(target=appel, args=(ligne,)) for ligne in lignes]
+        fils += [threading.Thread(target=appel, args=(lignes[i % 2],)) for i in range(4)]
+        for f in fils:
+            f.start()
+        jusqu_a(lambda: ligne_relue._en_attente == 4)
+        depart = time.monotonic()
+        appel(lignes[2])                        # la troisième ligne n'a aucune attente
+        assert time.monotonic() - depart < 1
+        assert "server already has too many calls waiting" in rendus[0], rendus
+        with ligne_relue.un_a_la_fois("S", (f"{tour}-libre",)):
+            pass                                # une ligne libre ne compte pas
+        suite.set()
+        for f in fils:
+            f.join(10)
+        assert rendus.count("servi") == 7 and ligne_relue._en_attente == 0, rendus
+
+
 def test_dix_appels_de_front_un_seul_renouvellement(cas):
     if cas.connecteur == "microsoft":
         pytest.skip("aucune attente en mémoire : chacun renouvelle")

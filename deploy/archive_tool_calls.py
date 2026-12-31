@@ -54,7 +54,8 @@ toute façon contre deux exécutions simultanées — prod et preprod partagent 
 **Un passage est reprenable, et ne réécrit jamais une archive** (oto-backend#1197). Le
 travail tourne chaque jour ; un passage sans jour éligible ne fait rien. Pour chaque jour
 éligible, l'état se LIT avant d'agir :
-- ni inscription ni objet : export, relecture, inscription, suppression (le cas nominal) ;
+- ni inscription ni objet : export, puis l'objet déposé passe la même preuve qu'un objet
+  adopté (ci-dessous), inscription, suppression (le cas nominal) ;
 - inscrit, objet présent : c'est la reprise d'une suppression interrompue (délai du
   service, crash). L'objet est relu, recompté contre l'inscription, et CHAQUE ligne encore
   en base doit y figurer (par son `id`) — alors on finit la suppression, sans réexporter ;
@@ -62,6 +63,9 @@ travail tourne chaque jour ; un passage sans jour éligible ne fait rien. Pour c
   `--export-only`) : adopté seulement s'il porte EXACTEMENT les lignes encore en base
   (même compte, chaque `id` couvert, aucun doublon), puis inscrit ;
 - tout le reste lève `ArchiveIncoherente`, qui dit quoi vérifier, et rien n'est supprimé.
+Dans tous les cas, la suppression vise les `id` relus dans l'archive, un par un, jamais une
+plage de dates : une ligne entrée dans le jour après la preuve reste en base, et le passage
+s'arrête en erreur après avoir supprimé les autres (`_refuser_lignes_tardives`).
 Deux refus le précèdent, pour tout jour éligible : un jour pas encore consolidé dans
 `journal_jours_consolides` (ses totaux par jour se calculent depuis ces lignes : les
 supprimer avant les consoliderait à zéro, en silence), et un jour dont le MOIS est inscrit
@@ -86,12 +90,13 @@ sans passage réussi.
 base, et ce jour est celui des lecteurs (`oto_mcp/db/_conn.py` force `TimeZone=UTC`) et
 des totaux par jour (`journal_jours_consolides`, jours UTC).
 
-**Ce que coûte la suppression.** Elle avance par PLAGE de `created_at` (index
-`idx_tool_calls_created_at`) avec un curseur : chaque lot lit les 20 000 lignes suivantes
-du jour, jamais la table ni ce qui est déjà purgé. Le prédicat d'avant
-(`to_char(date_trunc(...)) = mois`) ne pouvait servir aucun index : chaque lot relisait
-toute la table. La pause entre deux lots (`--pause`) laisse au WAL et à l'autovacuum le
-temps de suivre (`docs/monitoring.md` §Rétention, mesures).
+**Ce que coûtent la preuve et la suppression.** La preuve relit l'objet en flux et le jour
+en base par sa plage de `created_at` (index `idx_tool_calls_created_at`), jamais la table.
+En mémoire : un bitmap des `id` de l'archive et 8 octets par ligne à supprimer, soit une
+dizaine de Mo pour un million de lignes, quelle que soit la taille des arguments. La
+suppression prend ces `id` par lots de 20 000, sur la clé primaire. La pause entre deux lots
+(`--pause`) laisse au WAL et à l'autovacuum le temps de suivre (`docs/monitoring.md`
+§Rétention, mesures).
 
 Usage :
     archive_tool_calls.py [--dry-run] [--export-only] [--retention-days N] [--pause S]
@@ -119,6 +124,7 @@ import sys
 import tempfile
 import re
 import time
+from array import array
 from datetime import datetime, timezone
 
 import boto3
@@ -204,7 +210,7 @@ def _s3_client():
 class ArchiveIncoherente(RuntimeError):
     """L'état d'un jour ne permet ni d'exporter ni de reprendre sans risquer de perdre des
     lignes (ou leurs totaux). Le message dit quoi vérifier ; RIEN n'a été supprimé pour ce
-    jour."""
+    jour, sauf si le message dit le contraire (`_refuser_lignes_tardives`)."""
 
 
 def _connecter() -> psycopg.Connection:
@@ -233,10 +239,10 @@ def _cle(jour: str) -> str:
 def _bornes(conn: psycopg.Connection, jour: str) -> tuple[datetime, datetime]:
     """[début, fin) du jour calendaire, calculés PAR LA BASE dans le fuseau de la session :
     le même que celui de `date_trunc('day', created_at)` dans `_jours_a_archiver`. Le
-    jour compté là et la plage purgée ici sont donc le même ensemble de lignes. Ce fuseau
+    jour compté là et la plage relue ici sont donc le même ensemble de lignes. Ce fuseau
     est UTC, fixé à l'ouverture (`_connecter`) : le jour d'ici est celui des lecteurs.
 
-    ⚠️ C'est ce qui rend la suppression indexable : une PLAGE sur `created_at` se sert de
+    ⚠️ C'est ce qui rend ces lectures indexables : une PLAGE sur `created_at` se sert de
     `idx_tool_calls_created_at`, un prédicat sur `to_char(date_trunc(...))` d'aucun index."""
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", jour):
         raise ValueError(f"jour invalide : {jour!r} (attendu AAAA-MM-JJ)")
@@ -249,24 +255,13 @@ def _bornes(conn: psycopg.Connection, jour: str) -> tuple[datetime, datetime]:
 
 
 # Les lignes archivables d'un jour : la plage, moins les faits de run. Une seule écriture,
-# partagée par l'export, la vérification de reprise et la suppression.
+# partagée par l'export et la preuve qui autorise la suppression.
 _DU_JOUR = ("created_at >= %(debut)s AND created_at < %(fin)s "
             "AND coalesce(tool, '') <> ALL(%(facts)s)")
 
-# Un lot de suppression : les `lot` lignes suivantes du jour à partir du curseur, dans
-# l'ordre de l'index `idx_tool_calls_created_at`. Rend le nombre supprimé et la date de
-# la dernière, qui devient le curseur suivant : un lot ne relit jamais ce qu'un lot
-# précédent a purgé. `>=` (et non `>`) : deux appels peuvent partager un instant.
-_SQL_LOT = f"""
-WITH lot AS (
-    SELECT id FROM tool_calls
-     WHERE {_DU_JOUR.replace('%(debut)s', '%(curseur)s')}
-     ORDER BY created_at
-     LIMIT %(lot)s),
-supprimees AS (
-    DELETE FROM tool_calls WHERE id IN (SELECT id FROM lot) RETURNING created_at)
-SELECT count(*) AS n, max(created_at) AS dernier FROM supprimees
-"""
+# Un lot de suppression : des `id` relus dans l'archive, et rien d'autre. Pas de plage de
+# dates ici : elle prendrait une ligne entrée dans le jour après la preuve.
+_SQL_LOT = "DELETE FROM tool_calls WHERE id = ANY(%(ids)s::bigint[])"
 
 
 def _jours_a_archiver(conn: psycopg.Connection, retention_days: int) -> list[tuple[str, int]]:
@@ -443,8 +438,13 @@ class _Ids:
         return bloc is not None and bool(bloc[(n & 0xFFFF) >> 3] & (1 << (n & 7)))
 
 
-def _relire_archive(s3, bucket: str, key: str, *, avec_ids: bool = False):
+def _relire_archive(s3, bucket: str, key: str) -> tuple[int, int, _Ids]:
     """Relit l'archive DEPUIS l'Object Storage, en flux : (enregistrements, colonnes, ids).
+
+    ⚠️ C'est la garantie qui autorise la suppression, et elle ne se déduit d'aucune autre.
+    Comparer la taille du dépôt à celle du fichier local prouve que l'upload n'a rien
+    perdu — pas que l'export contenait tout, ni qu'il se relit. La seule preuve est de
+    refaire le chemin du jour où on en aura besoin : télécharger, décompresser, parser.
 
     Lu en flux : une archive pèse plusieurs centaines de Mo, la charger entière en
     mémoire sur la box la mettrait en difficulté."""
@@ -457,82 +457,64 @@ def _relire_archive(s3, bucket: str, key: str, *, avec_ids: bool = False):
     limite_avant = csv.field_size_limit(10_000_000)
     try:
         body = s3.get_object(Bucket=bucket, Key=key)["Body"]
-        ids = _Ids() if avec_ids else None
+        ids = _Ids()
         with gzip.GzipFile(fileobj=body) as gz:
             lecteur = csv.reader(io.TextIOWrapper(gz, encoding="utf-8"))
             entete = next(lecteur, None)
             if not entete:
                 raise SystemExit(f"archive {key} vide ou illisible — AUCUNE suppression effectuée")
-            if ids is None:
-                relus = sum(1 for _ in lecteur)
-            else:
-                col, relus = entete.index("id"), 0
-                for rec in lecteur:
-                    ids.ajouter(int(rec[col]))
-                    relus += 1
+            col, relus = entete.index("id"), 0
+            for rec in lecteur:
+                ids.ajouter(int(rec[col]))
+                relus += 1
     finally:
         csv.field_size_limit(limite_avant)
     return relus, len(entete), ids
 
 
-def _verify_archive(s3, bucket: str, key: str, attendu: int) -> None:
-    """Relit l'archive DEPUIS l'Object Storage et recompte ses enregistrements.
-
-    ⚠️ C'est la garantie qui autorise la suppression, et elle ne se déduit d'aucune autre.
-    Comparer la taille du dépôt à celle du fichier local prouve que l'upload n'a rien
-    perdu — pas que l'export contenait tout, ni qu'il se relit. La seule preuve est de
-    refaire le chemin du jour où on en aura besoin : télécharger, décompresser, parser,
-    compter. Le surcoût d'une relecture par jour archivé est sans commune mesure avec une
-    suppression définitive fondée sur une supposition."""
-    relus, colonnes, _ = _relire_archive(s3, bucket, key)
-    if relus != attendu:
-        raise SystemExit(
-            f"archive {key} : {relus} enregistrements relus pour {attendu} attendus — "
-            "AUCUNE suppression effectuée")
-    log.info("archive vérifiée à la relecture : %s enregistrements, %s colonnes",
-             relus, colonnes)
-
-
-def _hors_archive(conn: psycopg.Connection, jour: str, ids: _Ids) -> tuple[int, int, list[int]]:
-    """Lignes archivables du jour encore en base : (combien, combien absentes de
-    l'archive, quelques `id` absents). Lu en flux, par la plage indexée."""
+def _hors_archive(conn: psycopg.Connection, jour: str, ids: _Ids) -> tuple[array, int, list[int]]:
+    """Lignes archivables du jour encore en base : (les `id` présents dans l'archive,
+    combien en sont absentes, quelques `id` absents). Lu en flux, par la plage indexée.
+    Les `id` présents sont les seuls que la suppression visera : 8 octets chacun."""
     debut, fin = _bornes(conn, jour)
-    restantes, absentes, exemples = 0, 0, []
+    presentes, absentes, exemples = array("q"), 0, []
     with conn.cursor().copy(
         f"COPY (SELECT id FROM tool_calls WHERE {_DU_JOUR}) TO STDOUT",
         {"facts": list(RUN_FACTS), "debut": debut, "fin": fin},
     ) as copy:
         copy.set_types(["int8"])
         for (id_,) in copy.rows():
-            restantes += 1
-            if id_ not in ids:
+            if id_ in ids:
+                presentes.append(id_)
+            else:
                 absentes += 1
                 if len(exemples) < 5:
                     exemples.append(id_)
-    return restantes, absentes, exemples
+    return presentes, absentes, exemples
 
 
-def _reprendre(conn: psycopg.Connection, s3, bucket: str, jour: str,
-               inscription: dict | None, taille: int | None) -> int:
-    """Un jour qui a déjà un objet ou une inscription : prouve que la suppression peut
-    (re)partir SANS réexporter, et rend le compte de l'archive. Lève sinon.
+def _prouver(conn: psycopg.Connection, s3, bucket: str, jour: str,
+             inscription: dict | None, objet_present: bool) -> tuple[int, array]:
+    """Seule autorisation de supprimer, pour un objet qui vient d'être déposé comme pour une
+    reprise : rend le compte de l'archive et les `id` à supprimer, tous relus dans l'archive.
+    Lève sinon. Ne réexporte jamais.
 
     La preuve : l'objet se relit ; son compte est celui de l'inscription ; chaque ligne
-    du jour encore en base y figure par son `id`. Sans inscription (passage coupé entre
-    dépôt et inscription, ou `--export-only`), l'objet n'est adopté que s'il porte
+    du jour encore en base y figure par son `id`. Sans inscription (dépôt de ce passage,
+    passage coupé avant l'inscription, ou `--export-only`), l'objet n'est accepté que s'il porte
     EXACTEMENT les lignes en base — même compte, aucun doublon, chaque `id` couvert."""
     key = _cle(jour)
     if inscription is not None and inscription["cle"] != key:
         raise ArchiveIncoherente(
             f"{jour} : le registre désigne {inscription['cle']}, ce script écrit {key}. "
             "Vérifier lequel porte le jour avant toute suppression.")
-    if taille is None:
+    if not objet_present:
         raise ArchiveIncoherente(
             f"{jour} : inscrit au registre ({inscription['lignes']} lignes) mais "
             f"s3://{bucket}/{key} est ABSENT. Les lignes déjà supprimées ne sont peut-être "
             "plus nulle part : retrouver l'objet (versions, autre bucket) avant tout ; "
             "ne PAS retirer l'inscription pour réexporter.")
-    relus, _, ids = _relire_archive(s3, bucket, key, avec_ids=True)
+    relus, colonnes, ids = _relire_archive(s3, bucket, key)
     if ids.distincts != relus:
         raise ArchiveIncoherente(
             f"{jour} : s3://{bucket}/{key} porte {relus} enregistrements pour "
@@ -542,23 +524,25 @@ def _reprendre(conn: psycopg.Connection, s3, bucket: str, jour: str,
             f"{jour} : s3://{bucket}/{key} relu à {relus} enregistrements, le registre en "
             f"inscrit {inscription['lignes']}. L'objet a été remplacé ou tronqué : comparer "
             "aux versions de l'objet avant toute suppression.")
-    restantes, absentes, exemples = _hors_archive(conn, jour, ids)
+    presentes, absentes, exemples = _hors_archive(conn, jour, ids)
+    restantes = len(presentes) + absentes
     if inscription is None and (absentes or relus != restantes):
         raise ArchiveIncoherente(
             f"{jour} : s3://{bucket}/{key} existe sans inscription et ne porte pas exactement "
             f"les {restantes} lignes en base ({relus} enregistrements, {absentes} lignes en "
             "base absentes de l'objet). Ce n'est pas l'export de ce qui reste : l'examiner "
-            "(dépôt d'un autre passage, autre base ?) ; il ne sera ni écrasé ni adopté, "
+            "(lignes entrées dans ce jour depuis l'export, dépôt d'un autre passage, autre "
+            "base ?) ; il ne sera ni écrasé ni adopté, "
             "rien supprimé.")
     if absentes:
         raise ArchiveIncoherente(
             f"{jour} : {absentes} des {restantes} lignes encore en base ne sont PAS dans "
             f"s3://{bucket}/{key} (ex. id {exemples}). Des lignes sont entrées dans ce jour "
             "après l'export : les examiner ; rien supprimé.")
-    log.info("%s : s3://%s/%s relu, %s enregistrements, couvre les %s lignes encore en base "
-             "— %s, sans réexport", jour, bucket, key, relus, restantes,
-             "reprise de la suppression" if inscription else "objet adopté")
-    return relus
+    log.info("%s : s3://%s/%s relu, %s enregistrements, %s colonnes, couvre les %s lignes "
+             "encore en base (%s)", jour, bucket, key, relus, colonnes, restantes,
+             "déjà inscrit" if inscription else "à inscrire")
+    return relus, presentes
 
 
 def _record_archive(conn: psycopg.Connection, jour: str, key: str, lignes: int) -> None:
@@ -584,24 +568,32 @@ def _record_archive(conn: psycopg.Connection, jour: str, key: str, lignes: int) 
     log.info("registre : %s inscrit comme archivé (%s)", jour, key)
 
 
-def _delete_jour(conn: psycopg.Connection, jour: str, pause_s: float = DELETE_PAUSE_S) -> int:
-    """Supprime les lignes archivées, par lots bornés qui avancent sur l'index de
-    `created_at` (#1197). Chaque lot est sa propre transaction : interrompu, le passage
-    suivant reprend là où la base en est."""
-    debut, fin = _bornes(conn, jour)
-    curseur, total = debut, 0
-    while True:
-        lot = conn.cursor(row_factory=dict_row).execute(
-            _SQL_LOT,
-            {"facts": list(RUN_FACTS), "curseur": curseur, "fin": fin, "lot": DELETE_BATCH},
-        ).fetchone()
-        if lot["n"] == 0:
-            break
-        total += lot["n"]
-        curseur = lot["dernier"]
-        log.info("  supprimé %s lignes (cumul %s)", lot["n"], total)
+def _delete_jour(conn: psycopg.Connection, ids: array, pause_s: float = DELETE_PAUSE_S) -> int:
+    """Supprime les lignes dont `_prouver` a relu l'`id` dans l'archive, par lots bornés sur
+    la clé primaire. Chaque lot est sa propre transaction : interrompu, le passage suivant
+    reprend là où la base en est."""
+    total = 0
+    for i in range(0, len(ids), DELETE_BATCH):
+        # Un tableau PostgreSQL écrit en texte : en `list`, psycopg gardait en mémoire une
+        # centaine d'octets par `id` d'un lot à l'autre (mesuré, +90 Mo au million).
+        lot = "{" + ",".join(map(str, ids[i:i + DELETE_BATCH])) + "}"
+        n = conn.execute(_SQL_LOT, {"ids": lot}).rowcount
+        total += n
+        log.info("  supprimé %s lignes (cumul %s)", n, total)
         time.sleep(pause_s)
     return total
+
+
+def _refuser_lignes_tardives(conn: psycopg.Connection, jour: str, key: str) -> None:
+    """Lève si le jour porte encore des lignes archivables une fois l'archive purgée : elles
+    y sont entrées après la preuve, donc ne sont pas dans l'archive. Elles restent en base.
+    La même fin que la reprise, qui les refuserait au passage suivant."""
+    _, restantes, exemples = _hors_archive(conn, jour, _Ids())
+    if restantes:
+        raise ArchiveIncoherente(
+            f"{jour} : {restantes} lignes entrées dans ce jour pendant la suppression ne sont "
+            f"PAS dans {key} (ex. id {exemples}). Elles restent en base, à examiner ; les "
+            "lignes archivées, elles, ont été supprimées.")
 
 
 def _archives_echues(conn: psycopg.Connection, jours: int) -> list[dict]:
@@ -696,25 +688,24 @@ def _passage(conn: psycopg.Connection, bucket: str, args: argparse.Namespace,
         return
 
     s3 = _s3_client()
-    for jour, restantes in jours:
+    for jour, _ in jours:
         _refuser_mois_inscrit(conn, jour)
         _refuser_jour_non_consolide(conn, jour)
         key = _cle(jour)
         inscription = _inscription(conn, jour)
-        taille = _objet_present(s3, bucket, key)
-        if inscription is None and taille is None:
+        depose = _objet_present(s3, bucket, key) is not None
+        if inscription is None and not depose:
             _export_jour(conn, s3, bucket, jour)
-            _verify_archive(s3, bucket, key, restantes)
-            lignes = restantes
-        else:
-            lignes = _reprendre(conn, s3, bucket, jour, inscription, taille)
+            depose = True
+        lignes, ids = _prouver(conn, s3, bucket, jour, inscription, depose)
         if args.export_only:
             log.info("%s : %s lignes archivées dans %s — suppression NON demandée",
                      jour, lignes, key)
             continue
         if inscription is None:
             _record_archive(conn, jour, key, lignes)
-        supprimees = _delete_jour(conn, jour, args.pause)
+        supprimees = _delete_jour(conn, ids, args.pause)
+        _refuser_lignes_tardives(conn, jour, key)
         faits.append(jour)
         log.info("%s : %s lignes archivées dans %s, %s supprimées de la base",
                  jour, lignes, key, supprimees)

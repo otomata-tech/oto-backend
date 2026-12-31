@@ -1013,7 +1013,8 @@ le … » (registre `journal_archives`, #665 — cf. plus haut).
 
 **Trois précautions dans le script, chacune payée par une mesure du jour même :**
 - **La suppression n'est autorisée que par une RELECTURE de l'archive** (téléchargée,
-  décompressée, parsée, recomptée contre la base). Comparer la taille déposée à la taille
+  décompressée, parsée), et elle ne vise que les `id` relus dans l'archive, jamais une
+  plage de dates. Comparer la taille déposée à la taille
   locale prouve que l'upload n'a rien perdu — pas que l'export contenait tout, ni qu'il se
   relit. Sur une opération irréversible, la seule preuve est de refaire le chemin.
 - **Le jour doit être ENTIÈREMENT sorti de la fenêtre.** Archiver un jour à cheval
@@ -1032,7 +1033,7 @@ LIT avant d'agir :
 
 | registre `journal_archives` | objet S3 | ce que fait le passage |
 | --- | --- | --- |
-| absent | absent | nominal : export, relecture, inscription, suppression |
+| absent | absent | nominal : export, puis la même preuve que l'adoption (même compte, aucun doublon, chaque `id` couvert), inscription, suppression |
 | présent | présent | **reprise** : relit l'objet, exige son compte = l'inscription et CHAQUE ligne restante présente par son `id`, puis finit la suppression — sans réexporter |
 | absent | présent | passage coupé entre dépôt et inscription, ou `--export-only` : l'objet est **adopté** (inscrit, pas réécrit) s'il porte exactement les lignes en base — même compte, aucun doublon, chaque `id` couvert |
 | présent | absent | erreur |
@@ -1042,6 +1043,8 @@ supprimé : objet relu à un autre compte que l'inscription (remplacé ou tronqu
 sans inscription qui n'est pas l'export de ce qui reste, ligne entrée dans le jour après
 l'export, inscription qui désigne un autre objet, objet inscrit introuvable — ce dernier
 cas est le plus grave : ne PAS retirer l'inscription pour réexporter, retrouver l'objet.
+Une ligne entrée dans le jour APRÈS la preuve n'est pas supprimée non plus : le passage
+supprime ce que l'archive porte, puis s'arrête sur la même erreur, qui la nomme.
 L'export lui-même refuse d'écrire sur un objet existant, et un refus d'accès au `HEAD`
 n'est jamais pris pour une absence. Une inscription ne se réécrit plus (elle se posait
 en `ON CONFLICT DO UPDATE`). Bancs : `tests/deploy/test_archive_journal_reprise_1197.py`.
@@ -1079,9 +1082,8 @@ chaque lot de 20 000 relisait la table depuis son début (ou toute la table, sel
 — 53 s pour un mois d'un million de lignes à l'étude, plus de 3 h estimées pour
 septembre 2026 (8 à 9 M lignes sur ~12 M). Elle filtre maintenant sur la PLAGE
 `created_at >= début AND created_at < fin` (bornes calculées par la base dans le fuseau
-de la session, le même que celui du `date_trunc` qui compte les mois), sert
-`idx_tool_calls_created_at`, et chaque lot repart de la date de la dernière ligne
-supprimée : il ne relit ni la table ni ce qui est déjà purgé. L'export lit la même plage,
+de la session, le même que celui du `date_trunc` qui compte les mois) et sert
+`idx_tool_calls_created_at`. L'export lit la même plage,
 sans `ORDER BY` (les lignes sortent dans l'ordre de lecture, chacune porte son `id`).
 Mesuré sur une base jetable de 6 M lignes, DDL et 13 index réels, mois de 1,94 M lignes :
 
@@ -1102,6 +1104,12 @@ lots, réglable** (`--pause S`, 1 s par défaut) : ~4,7 Mo de WAL par lot en pro
 checkpoints. Sans pause, ~60 Mo/s atteindraient ce plafond en une vingtaine de secondes.
 Septembre avec la pause : ~450 lots, une dizaine de minutes de suppression, loin du
 `TimeoutStartSec=3h`.
+
+Depuis le 31/12/2026, la plage sert à la preuve, plus à la suppression : celle-ci prend, par
+lots de 20 000 et par la clé primaire, les `id` relus dans l'archive. Mesuré sur une base
+jetable, un jour de 1 M de lignes dans une table de 5 M (deux index) : preuve 3,4 s contre
+2,1 s pour l'ancienne relecture, suppression sans pause 2,5 s contre 3,7 s, une dizaine de Mo
+de mémoire en plus. Le coût suit le nombre de lignes du jour, pas la taille des arguments.
 
 **Où il tourne** : sur la box, en travail planifié, jamais dans le processus MCP —
 mono-boucle, et c'est ce même journal qui l'a gelé le 27/08. Un verrou consultatif PG

@@ -116,6 +116,8 @@ from . import (
     unipile_limites,
     # NON aplati : `noter`/`lire`/`marquer` sont trop communs — `db.apify_runs.<fn>`.
     apify_runs,
+    # NON aplati, même raison — `db.travaux_lances.<fn>`.
+    travaux_lances,
     # NON aplati, même raison — `db.higgsfield_jobs.<fn>`.
     higgsfield_jobs,
     # NON aplati : `lister`/`lire`/`garder` sont trop communs — `db.guide_revisions.<fn>`.

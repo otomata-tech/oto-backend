@@ -962,3 +962,10 @@ def procedures_connues(monkeypatch):
     monkeypatch.setattr(_procedure_du_travail, "exiger_connue",
                         lambda org, proprietaire, slug: vus.append(slug))
     return vus
+
+
+@pytest.fixture
+def trace_sans_base(monkeypatch: pytest.MonkeyPatch) -> None:
+    """La trace d'un lancement (`travaux_lances`) écrit en base : sans base, l'essai la
+    double, pour que son journal reste celui du geste qu'il regarde."""
+    monkeypatch.setattr("oto_mcp.db.travaux_lances.noter", lambda *a, **k: None)

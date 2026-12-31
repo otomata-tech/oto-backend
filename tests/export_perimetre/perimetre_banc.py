@@ -215,6 +215,8 @@ def semer_cas_du_role(c, s: dict, m: str) -> dict:
                f"piece {m}.txt"))
     c.execute("INSERT INTO apify_runs (apify_run_id, org_id, sub, outil, actor_id, plafond_usd) "
               "VALUES (%s, NULL, %s, 'fictif', 'acteur', 1)", (f"apify-{m}", bob))
+    c.execute("INSERT INTO travaux_lances (genre, travail_id, org_id, sub) "
+              "VALUES ('fictif', %s, NULL, %s)", (f"travail-{m}", bob))
     c.execute("INSERT INTO higgsfield_jobs (request_id, org_id, sub, model, "
               "prix_microdollars, approximatif) VALUES (%s, NULL, %s, 'fictif', 1, false)",
               (f"higgs-{m}", bob))

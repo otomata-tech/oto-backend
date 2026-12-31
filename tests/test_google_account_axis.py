@@ -222,7 +222,7 @@ def test_le_renouvellement_s_ecrit_sur_la_ligne_du_compte_qui_sert(env, monkeypa
     env.coffre.oublier(B)
     sante = []
     monkeypatch.setattr(health, "record_health",
-                        lambda prov, scope, ok, err: sante.append(scope))
+                        lambda prov, scope, ok, err, conn=None: sante.append(scope))
 
     class _OK:
         status_code, text = 200, ""

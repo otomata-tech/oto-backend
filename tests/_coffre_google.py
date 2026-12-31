@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import types
 
+import _coffre_memoire
+
 
 class Coffre:
     """Une ligne par (entité, compte), le secret à part du meta — mêmes signatures que
@@ -103,6 +105,8 @@ def installer(monkeypatch, *, org: int, sub: str, group=None):
     monkeypatch.setattr(credentials_store, "get_credential", coffre.get)
     monkeypatch.setattr(credentials_store, "list_accounts", coffre.list_accounts)
     monkeypatch.setattr(credentials_store, "update_meta", coffre.update_meta)
+    # L'issue d'un renouvellement se note sur la ligne relue (`auth/google._noter`).
+    _coffre_memoire.brancher(monkeypatch, connexion=True)
     monkeypatch.setattr(credentials_store, "get_editor_app", lambda c, k: None)
     monkeypatch.setattr(db, "get_member_api_key",
                         lambda s, o, prov, account="": coffre.get(

@@ -44,7 +44,7 @@ from oto.tools.http import (HttpConnectorClient, SessionHopRefused, SessionRejec
                             VisitorRefused)
 
 from .. import access, egress, egress_transport, error_taxonomy
-from ..connectors import api_appelant, api_operations, api_session
+from ..connectors import api_appelant, api_bornes, api_operations, api_session
 from ..lost_answer import unknown_status
 from ..texte_tiers import cloture
 from .lecture import LECTURE
@@ -248,7 +248,8 @@ def client_for(fields: dict, headers: dict | None = None, *,
     definition's constant headers. `X-Oto-Sub` is set or dropped by the session of the
     called base, last (`api_appelant`). Every call goes out on behalf of the row's HOLDER
     (`egress.titulaire_de(row)`): only the operator's named exceptions that name it
-    apply — none for a member's card, nor without a row. Raises `egress.EgressRefused` or `ValueError` (incomplete or
+    apply — none for a member's card, nor without a row. Each exchange of the client is
+    bounded, in number per card and in time (`api_bornes`). Raises `egress.EgressRefused` or `ValueError` (incomplete or
     invalid config): each caller translates them for its face."""
     titulaire = egress.titulaire_de(*(row or (None, None))[:2])
     base_url = (fields.get("base_url") or "").strip()
@@ -278,11 +279,11 @@ def client_for(fields: dict, headers: dict | None = None, *,
             token = api_oauth.access_token_for(row, fields)
         except api_oauth.ApiOAuthRefused as e:
             raise ValueError(e.message) from None
-        return api_operations.with_constant_headers(
+        return api_bornes.borner(api_operations.with_constant_headers(
             HttpConnectorClient(base_url, "bearer", {**fields, "token": token},
                                 timeout=TIMEOUT,
                                 session=_session("base_url", titulaire, appelant)),
-            headers)
+            headers), row)
     session = {}
     if api_session.keeps_jar(fields):
         if row is None:
@@ -296,7 +297,7 @@ def client_for(fields: dict, headers: dict | None = None, *,
     calls.auth, tokens.auth = auth, token_auth
     client = HttpConnectorClient(base_url, mode, sent, timeout=TIMEOUT, session=calls,
                                  token_session=tokens, **session)
-    return api_operations.with_constant_headers(client, headers)
+    return api_bornes.borner(api_operations.with_constant_headers(client, headers), row)
 
 
 def _session(field: str, titulaire: tuple,
@@ -388,6 +389,9 @@ def _value_error(e: ValueError, route: str = "") -> McpError:
     account to set again; it is refused by name, `api_visitor_refused`.
 
     `route` = where the path comes from, when the caller of the tool did not write it."""
+    if isinstance(e, api_bornes.BorneAtteinte):
+        return McpError(ErrorData(code=INVALID_PARAMS, message=f"Refusal `{e.code}`: {e}.",
+                                  data={"code": e.code, "retryable": e.retryable}))
     if isinstance(e, VisitorRefused):
         return McpError(ErrorData(code=INVALID_PARAMS, message=(
             f"Refusal `api_visitor_refused`: the site gave this Custom API's visitor no "

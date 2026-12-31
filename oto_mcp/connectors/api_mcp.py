@@ -36,7 +36,7 @@ import requests
 
 from .. import egress, egress_transport
 from ..texte_tiers import cloture
-from . import api_appelant, api_session
+from . import api_appelant, api_bornes, api_session
 
 logger = logging.getLogger(__name__)
 
@@ -296,8 +296,16 @@ def _meme_connexion(depart: Optional[dict], row) -> None:
 
 
 def _une_fois(fields: dict, row, fn):
-    """`fn(client)` in one session; a refused per-member token is dropped and the call
-    replayed ONCE with a fresh one."""
+    """`fn(client)` in one session, bounded like any call to this card (`api_bornes`); a
+    refused per-member token is dropped and the call replayed ONCE with a fresh one."""
+    try:
+        with api_bornes.appel(row):
+            return _rejoue(fields, row, fn)
+    except api_bornes.BorneAtteinte as e:
+        raise McpRefused(e.code, f"{e}.") from None
+
+
+def _rejoue(fields: dict, row, fn):
     depart = _connexion(fields, row)
     for tentative in (0, 1):
         c = None

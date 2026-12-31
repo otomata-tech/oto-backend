@@ -1191,6 +1191,20 @@ secret ; l'application de Custom API aussi :
   essai avec une autre : un code ne sert qu'une fois. Sans secret posé, la requête est
   celle d'un client public, inchangée.
 
+### Un appel à une Custom API tient dans un nombre et dans une durée
+
+`connectors/api_bornes.py`, pour toutes les faces (outils `api_*`, source de fichier `api`,
+import d'une description, serveur MCP distant) :
+
+- **8 appels en cours par fiche** (sa ligne du coffre) ; le suivant attend 3 s une place, puis
+  est refusé sans rien envoyer (`api_busy`, à rejouer) ;
+- **180 s par appel**, connexion au service et téléchargement compris : au-delà, ses connexions
+  sont coupées, même gardées d'un appel précédent (`api_too_slow`). Le refus d'une écriture dit
+  de vérifier avant de rejouer : elle a pu passer.
+
+`tools/api.client_for` pose la borne sur le client de chaque appel ; `api_mcp` sur sa session.
+Un appel qui met plus de 180 s se découpe (filtre, pages) ou se lance en tâche côté service.
+
 ### Un serveur MCP comme Custom API : `protocol: mcp` (23/11/2026)
 
 Une carte (ou une application) de Custom API peut désigner un SERVEUR MCP distant

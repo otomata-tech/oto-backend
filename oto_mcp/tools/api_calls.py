@@ -234,7 +234,7 @@ def _mcp_card(rc):
 def _mcp_refus(e) -> McpError:
     return McpError(ErrorData(code=INVALID_PARAMS, message=f"Refusal `{e.code}`: {e.message}",
                               data={"code": e.code, "retryable": e.code in (
-                                  "mcp_unreachable", "mcp_no_answer")}))
+                                  "mcp_unreachable", "mcp_no_answer", "api_busy")}))
 
 
 def mcp_tools() -> dict:

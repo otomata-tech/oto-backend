@@ -360,6 +360,12 @@ comme tout geste LinkedIn : InMail, projets, offres, vérification d'email d'ent
 sessions (`tools/unipile_recruiter.py`). La recherche « Open to Work » reste
 `linkedin_unipile_search(api="recruiter", spotlights=["OPEN_TO_WORK"])`.
 
+- **Fermé par défaut** : tout Recruiter (lectures, gestes, recherche `api="recruiter"` ou adresse
+  `/talent/`, vue Recruiter d'un profil, projets de `linkedin_unipile_job`, solde InMail
+  Recruiter, `update_member` en `api="recruiter"`) est refusé tant que l'option
+  `linkedin_recruiter` n'est pas posée sur l'organisation ou le compte (`oto_admin_set_option`,
+  seam `access.has_option`). Un argument Recruiter sur une autre op est refusé avant tout appel.
+
 - **Aperçu par défaut de tous les gestes Recruiter** (`A_CONFIRMER`) : la requête est construite par le client
   d'oto-core sur une copie dont le transport enregistre au lieu d'envoyer — l'aperçu est
   exactement ce que `dry_run=False` enverra.

@@ -27,6 +27,13 @@ def _tool(name: str):
     return asyncio.run(m.get_tool(name)).fn
 
 
+@pytest.fixture(autouse=True)
+def recruiter_ouvert(monkeypatch):
+    """Recruiter opened, as on an organization that has the option."""
+    monkeypatch.setattr("oto_mcp.access.has_option", lambda sub, option, **k: True)
+    monkeypatch.setattr("oto_mcp.access.current_user_sub_or_raise", lambda: "sub-1")
+
+
 @pytest.fixture
 def client(monkeypatch):
     from oto_mcp.tools import unipile as U
@@ -518,3 +525,43 @@ def test_publier_une_offre_ne_propose_pas_de_sauter_la_verification():
     import inspect
     assert not [p for p in inspect.signature(_tool("linkedin_unipile_act")).parameters
                 if "bypass" in p]
+
+
+# --- closed by default ---------------------------------------------------------
+
+FERMES = [
+    ("linkedin_unipile_recruiter", {"op": "projects"}),
+    ("linkedin_unipile_act", {"op": "send_inmail", "recipient_id": "r", "text": "t",
+                              "inbox": "i", "recruiter": {"subject": "s"}}),
+    ("linkedin_unipile_act", {"op": "update_member", "identifier": "ACoAA1",
+                              "api": "recruiter", "action": "addToPipeline"}),
+    ("linkedin_unipile_search", {"api": "recruiter", "keywords": "data"}),
+    ("linkedin_unipile_search", {"spotlights": ["OPEN_TO_WORK"]}),
+    ("linkedin_unipile_search", {"url": "https://www.linkedin.com/talent/search?x=1"}),
+    ("linkedin_unipile_profile", {"identifier": "jane-doe", "variant": "linkedin_recruiter"}),
+    ("linkedin_unipile_job", {"op": "projects"}),
+    ("linkedin_unipile_account", {"op": "inmail_balance", "service": "recruiter"}),
+]
+
+
+@pytest.mark.parametrize("outil,kwargs", FERMES)
+def test_recruiter_ferme_sans_option(client, monkeypatch, outil, kwargs):
+    vu = []
+    monkeypatch.setattr("oto_mcp.access.has_option", lambda sub, opt, **k: vu.append(opt))
+    with pytest.raises(McpError, match="not open for this organization"):
+        _tool(outil)(**kwargs)
+    assert vu == [R.OPTION]
+    assert client.appels == 0
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"recipient_id": "r", "text": "t", "inbox": "i"},
+    {"op": "send", "recipient_id": "r", "text": "t", "recruiter": {"subject": "s"}},
+    {"recipient_id": "r", "text": "t", "api": "recruiter"},
+    {"recipient_id": "r", "text": "t", "hiring_project_id": "p1"},
+    {"op": "publish_post", "text": "t", "fields": {"a": 1}},
+])
+def test_argument_recruiter_hors_des_gestes_refuse(client, kwargs):
+    with pytest.raises(McpError, match="does not take"):
+        _tool("linkedin_unipile_act")(**kwargs)
+    assert client.appels == 0 and not client.send_message.called

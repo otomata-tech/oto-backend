@@ -1570,6 +1570,12 @@ def register(mcp: FastMCP) -> None:
             raise _bad(f"op='{op}' requires {name}")
         return value
 
+    def _exiger_recruiter() -> None:
+        """Recruiter is closed until opened (`unipile_recruiter.OPTION`), checked before
+        any client is built."""
+        if not access.has_option(_actor_key(), unipile_recruiter.OPTION):
+            raise _bad(unipile_recruiter.REFUS_FERME)
+
     # ---- search ----------------------------------------------------------
 
     @mcp.tool()
@@ -1591,6 +1597,8 @@ def register(mcp: FastMCP) -> None:
         recruiter_lookup: Literal["classic", "recruiter"] = "classic",
     ) -> dict:
         """LinkedIn search via Unipile.
+
+        ⚠️ LinkedIn Recruiter is closed unless opened for the organization.
 
         **Open to Work candidates** (LinkedIn Recruiter seat): `api="recruiter"` +
         `spotlights=["OPEN_TO_WORK"]` keeps only the members who said they are looking.
@@ -1711,6 +1719,9 @@ def register(mcp: FastMCP) -> None:
                 `save_search` / `save_custom_filter` (they would save on the account: a
                 search only reads) is refused before any call.
         """
+        if unipile_recruiter.recherche_recruiter(
+                api, url, spotlights, recruiter_filters, recruiter_lookup != "classic"):
+            _exiger_recruiter()
         sub = _actor_key()
         poses = dict(company=company, location=location, industry=industry,
                      skills=skills, network_distance=network_distance,
@@ -1856,6 +1867,8 @@ def register(mcp: FastMCP) -> None:
         sub = _actor_key()
         if variant is not None and op != "person":
             raise _bad("`variant` only applies to op='person'")
+        if variant == "linkedin_recruiter":
+            _exiger_recruiter()
 
         if op == "me":
             return unipile_client().get_own_profile()
@@ -2150,7 +2163,8 @@ def register(mcp: FastMCP) -> None:
           `pipeline.stages[].id` — not a stage name). Any other combination is
           refused.
 
-        `op` — LinkedIn Recruiter seat (`unipile_connect_start(premium="recruiter")`;
+        `op` — LinkedIn Recruiter seat, closed unless opened for the organization (so is
+        op="update_member" with api="recruiter") (`unipile_connect_start(premium="recruiter")`;
         reads are `linkedin_unipile_recruiter`). ⚠️ ALL of them are PREVIEW ONLY for now:
         they return the exact request without sending it, and `dry_run=False` is refused
         (never tried on a real seat).
@@ -2232,6 +2246,7 @@ def register(mcp: FastMCP) -> None:
         # Every refusal below comes BEFORE the client is built: an incomplete act never
         # reaches LinkedIn.
         if op in unipile_recruiter.ACTES:
+            _exiger_recruiter()
             a = dict(recipient_id=recipient_id, text=text, inbox=inbox, recruiter=recruiter,
                      fields=fields, hiring_project_id=hiring_project_id, job_id=job_id,
                      publish_mode=publish_mode, budget=budget,
@@ -2248,6 +2263,16 @@ def register(mcp: FastMCP) -> None:
             raise _bad("`dry_run` applies to the Recruiter ops "
                        f"({', '.join(sorted(unipile_recruiter.A_CONFIRMER))}); op='{op}' "
                        "acts at once")
+        try:
+            unipile_recruiter.hors_des_actes(op, dict(
+                inbox=inbox, recruiter=recruiter, fields=fields, job_id=job_id,
+                publish_mode=publish_mode, budget=budget, email=email, code=code,
+                challenge_id=challenge_id, api=api, hiring_project_id=hiring_project_id,
+                stage=stage))
+        except unipile_recruiter.Refus as e:
+            raise _bad(str(e)) from None
+        if op == "update_member" and str(api or "").lower() == "recruiter":
+            _exiger_recruiter()
 
         if op == "send":
             if chat_id is None and recipient_id is None:
@@ -2642,6 +2667,8 @@ def register(mcp: FastMCP) -> None:
                        "to link on return from a connection flow)")
         if service is not None and op != "inmail_balance":
             raise _bad("`service` only applies to op='inmail_balance'")
+        if str(service or "").lower() == "recruiter":
+            _exiger_recruiter()
 
         client = unipile_client()
 
@@ -2691,6 +2718,8 @@ def register(mcp: FastMCP) -> None:
             cursor: pagination.
             limit: page size.
         """
+        if op == "projects":
+            _exiger_recruiter()
         client = unipile_client()
 
         if op == "postings":
@@ -2737,7 +2766,9 @@ def register(mcp: FastMCP) -> None:
         limit: Optional[int] = None,
         fields: Optional[list[str]] = None,
     ) -> dict:
-        """Reads a LinkedIn Recruiter seat: hiring projects, their pipeline, the talent
+        """Closed unless LinkedIn Recruiter is opened for the organization.
+
+        Reads a LinkedIn Recruiter seat: hiring projects, their pipeline, the talent
         pool (applicants), the seat's job postings. Needs the seat on the connected account
         and the premium access at connect (`unipile_connect_start(premium="recruiter")`),
         otherwise upstream answers 403. Several Recruiter contracts on the account →
@@ -2809,6 +2840,7 @@ def register(mcp: FastMCP) -> None:
                 pipeline items and applicants carry them). A key no item carries is
                 refused. Omitted = every field.
         """
+        _exiger_recruiter()
         if fields is not None and op not in unipile_recruiter.LISTES:
             raise _bad(f"`fields` applies to the list ops "
                        f"({', '.join(unipile_recruiter.LISTES)}), not op='{op}'")

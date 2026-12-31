@@ -67,6 +67,13 @@ def _reponse(method: str, url: str, body):
     return {"object": "List", "items": [], "cursor": None}
 
 
+@pytest.fixture(autouse=True)
+def recruiter_ouvert(monkeypatch):
+    """Recruiter opened, as on an organization that has the option."""
+    monkeypatch.setattr("oto_mcp.access.has_option", lambda sub, option, **k: True)
+    monkeypatch.setattr("oto_mcp.access.current_user_sub_or_raise", lambda: "sub-1")
+
+
 @pytest.fixture
 def envoye(monkeypatch):
     from oto.tools.unipile.client import UnipileClient

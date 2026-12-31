@@ -79,6 +79,8 @@ résultats : la facette seule est fiable.
 
 ## Candidats « Open to Work » (siège Recruiter)
 
+Recruiter est fermé tant qu'il n'est pas ouvert à l'organisation : un refus le dit, ne pas réessayer.
+
 Seul un siège **Recruiter** filtre sur la disponibilité déclarée :
 `linkedin_unipile_search(api="recruiter", spotlights=["OPEN_TO_WORK"], …)`. Chaque résultat le dit
 lui-même (`is_open_to_work`, `is_recently_open_to_work`, `can_send_inmail`) et porte son

@@ -15,11 +15,21 @@ so the preview is exactly what `dry_run=False` would send.
 
 **All of them only preview for now** (`ENVOI_REEL_FERME`): `dry_run=False` is refused until
 they have been tried on a real Recruiter seat.
+
+**Closed by default** (`OPTION`): every Recruiter read and op is refused unless the option is
+set on the organization (or the account) with `oto_admin_set_option`.
 """
 from __future__ import annotations
 
 import copy
 from typing import Any, Callable, Optional
+
+#: The option that opens LinkedIn Recruiter (`access.has_option`), unset by default.
+OPTION = "linkedin_recruiter"
+
+REFUS_FERME = ("LinkedIn Recruiter is not open for this organization. Nothing was read or "
+               "sent, and retrying will be refused again; a platform administrator opens it. "
+               "The other LinkedIn tools work as usual.")
 
 #: The reads of `linkedin_unipile_recruiter`.
 LECTURES = ("parameters", "projects", "project", "pipeline", "applicants",
@@ -68,6 +78,33 @@ ECRITURES_DE_RECHERCHE = ("save_search", "save_custom_filter")
 # its ids at the top; a pipeline item (`{object, profile}`) and an applicant carry them under
 # `profile` (v2 reference: `candidate_id`, `id`, `member_id`, `public_identifier`).
 IDS = ("id", "candidate_id", "member_id", "public_identifier")
+
+
+#: Arguments of `linkedin_unipile_act` that only a Recruiter op takes.
+ARGUMENTS_DES_ACTES = ("inbox", "recruiter", "fields", "job_id", "publish_mode", "budget",
+                       "email", "code", "challenge_id")
+
+#: Arguments of op="update_member" alone, among the other ops.
+ARGUMENTS_DE_MEMBRE = ("api", "hiring_project_id", "stage")
+
+
+def hors_des_actes(op: str, a: dict) -> None:
+    """A Recruiter argument on another op is refused, never ignored: `op` defaults to
+    "send", so a call meant as an InMail would otherwise send an ordinary message."""
+    noms = ARGUMENTS_DES_ACTES
+    if op != "update_member":
+        noms += ARGUMENTS_DE_MEMBRE
+    donnes = [k for k in noms if a.get(k) is not None]
+    if donnes:
+        raise Refus(f"op='{op}' does not take {', '.join(donnes)}: nothing was sent. A "
+                    "Recruiter op must be named in `op` (e.g. op='send_inmail')")
+
+
+def recherche_recruiter(api: Optional[str], url: Optional[str], *reserves) -> bool:
+    """Whether a search is a Recruiter one: its `api`, a Recruiter address, or any argument
+    only that search takes (`reserves`)."""
+    return (str(api or "").lower() == "recruiter" or "linkedin.com/talent/" in (url or "").lower()
+            or any(reserves))
 
 
 def ecritures_de_recherche(filtres: Optional[dict]) -> list[str]:

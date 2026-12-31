@@ -350,6 +350,59 @@ publier ou inviter : l'autorisation se perd, on l'ajoute explicitement), une lis
 masque masque aussi `linkedin_unipile_act`. Si le lot des messageries a été joué seul
 avant, `linkedin_unipile_act` autorisé (pour la messagerie) se perd de même.
 
+## LinkedIn Recruiter : un lecteur, et l'acteur unique
+
+Un siège Recruiter (activé à la connexion, `unipile_connect_start(premium="recruiter")`) se
+lit par **`linkedin_unipile_recruiter`** (`LECTURE` : paramètres, projets, pipeline, vivier,
+CV rendu comme `source` de fichier, offres du siège) et agit par **`linkedin_unipile_act`**,
+comme tout geste LinkedIn : InMail, projets, offres, vérification d'email d'entreprise,
+sessions (`tools/unipile_recruiter.py`). La recherche « Open to Work » reste
+`linkedin_unipile_search(api="recruiter", spotlights=["OPEN_TO_WORK"])`.
+
+- **Aperçu par défaut de ce qui coûte ou met fin à quelque chose** (`A_CONFIRMER` : InMail,
+  publication, fermeture d'offre, sessions) : la requête est construite par le client
+  d'oto-core sur une copie dont le transport enregistre au lieu d'envoyer — l'aperçu est
+  exactement ce que `dry_run=False` envoie (ou enverra, point suivant).
+  `dry_run` est refusé sur les autres ops : un `dry_run=True` sur un envoi ordinaire aurait
+  envoyé en croyant simuler.
+- **L'envoi d'un InMail et la publication d'une offre ne sont pas ouverts** : tant qu'aucun
+  essai sur un vrai siège n'a eu lieu, `dry_run=False` y est refusé avant tout appel, quels que
+  soient les arguments ; l'aperçu reste servi et le dit. Après l'essai, ouvrir une op = la retirer
+  de `ENVOI_REEL_FERME` (`tools/unipile_recruiter.py`), et retirer « PREVIEW ONLY » de sa
+  description. Aucune autre op ne fait ces deux gestes : `create_job` crée un
+  brouillon, `update_job` change les champs d'une offre, `send` ouvre un fil dans la boîte
+  classique, sans options Recruiter. ⚠️ `send` avec `chat_id` répond en revanche dans tout fil
+  déjà ouvert, Recruiter compris : ce n'est pas un nouvel InMail, et ce n'est pas fermé.
+- **Une lecture Recruiter respecte la pause après un 429** (`_scrape`, comme la recherche et les
+  profils) ; `op="cv"`, qui n'appelle rien, reste servi pendant la pause.
+- **L'InMail compte dans la limite de messages** du propriétaire (`unipile_limites.MESSAGE`),
+  comme un message ; l'aperçu ne la consomme pas.
+- **Aucun id deviné** : une étape de pipeline et un canal du vivier sont des ids lus sur le
+  projet, une boîte un id de `linkedin_unipile(op="inboxes")`, le destinataire d'un InMail
+  l'`id` d'un résultat de recherche Recruiter tel quel (la référence n'en documente pas le
+  format).
+- **Tenu contre la référence, aux deux étages.** Sans siège réel pour essayer, oto-core tient
+  son client par ses tests de contrat ; ici, `tests/test_unipile_recruiter_contrat.py` appelle
+  CHAQUE op des outils avec le vrai client dont le transport enregistre, et valide la requête
+  (chemin, requête, corps fermé) contre l'extrait de la référence copié d'oto-core — aperçus
+  compris. Il compare aussi la documentation à la référence : énumérés cités (spotlights, tris),
+  liste ou chaîne pour chaque paramètre, forme d'un intitulé (`name` exigé). Un défaut de la
+  couche outil ne se voit pas dans les tests du client : c'est là qu'une revue en a trouvé.
+- **Deux voies pour les filtres de la recherche Recruiter** (`recruiter_lookup`) : **A** (défaut)
+  = la forme prouvée en production le 21/07/2026 sur un vrai siège (ids de la recherche de facettes
+  classique, compétence `{name: <id>}`) ; **B** = la forme de la référence v2 (ids des paramètres
+  Recruiter, compétence `{name: libellé, id}`), jamais exécutée sur un vrai siège. En B, un nom
+  ambigu se DIT dans `warnings` (celui gardé, les autres avec leur id). Le premier essai sur un vrai
+  siège bascule de l'un à l'autre sans changer de code.
+- **Une recherche ne sauvegarde rien** : `save_search` / `save_custom_filter` sont refusés par
+  la recherche et par `op="talent_search"` (une écriture passée par un lecteur).
+- **`fields` garde de quoi agir** : un élément du pipeline (`{object, profile}`) et un candidat
+  portent leurs ids sous `profile` — la projection garde `id`, `candidate_id`, `member_id`,
+  `public_identifier`, en tête et sous `profile`, quoi qu'on nomme.
+- **Le corps d'un refus 400/422 d'Unipile arrive à l'agent** (`error_taxonomy._corps_du_refus`,
+  borné, nettoyé) : un champ refusé par sa validation y est nommé. Unipile seul : cette
+  voie ne rend pas le corps d'un autre connecteur.
+
 ## « Mon LinkedIn est-il connecté ? » → `linkedin_unipile_account(op="status")`
 
 Ajouté le 28/08/2026 (signal **#452**, 14/08). Le NOM du tool promettait l'état

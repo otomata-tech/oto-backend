@@ -253,7 +253,13 @@ OPS_DEPLACEES: tuple[Renommage, ...] = OPS_DEPLACEES_ENVOIS + OPS_DEPLACEES_PERS
 #: aucun refus ni annonce ne les nomme. Elles comptent dans ce que l'acteur fait
 #: (`ops_de_l_acteur`), pour qu'un ancien outil autorisé ne le donne jamais à tort.
 OPS_NEES_SUR_L_ACTEUR: dict[str, frozenset[str]] = {
-    "linkedin_unipile_act": frozenset({"invite_to_follow_page", "repost_post"}),
+    "linkedin_unipile_act": frozenset({
+        "invite_to_follow_page", "repost_post",
+        # LinkedIn Recruiter (tools/unipile_recruiter.py)
+        "send_inmail", "create_project", "update_project", "create_job", "update_job",
+        "publish_job", "disable_job", "request_company_email_check",
+        "set_company_email_code", "revoke_recruiter_session",
+        "revoke_other_recruiter_sessions"}),
     "apollo_act": frozenset({"create_task"}),
 }
 

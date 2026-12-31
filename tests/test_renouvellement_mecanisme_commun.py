@@ -30,6 +30,7 @@ SANS_RENOUVELER: dict[str, str] = {
     "auth/slack.py": "refuse une app dont les jetons tournent",
     "auth/zoho.py": "le consentement ; le renouvellement est dans zoho_session",
     "connectors/api_apps.py": "refuse un jeton personnel sur une app partagée ; api_oauth renouvelle",
+    "connectors/destination_de_carte.py": "nomme le champ d'un secret posé, sans le renouveler",
     "tools/hubspot.py": "la sonde lit l'état du jeton sans le renouveler",
     "tools/stripe.py": "le client prend son jeton d'auth/stripe, qui renouvelle",
 }

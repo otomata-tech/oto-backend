@@ -33,7 +33,7 @@ La commande est `scripts/purger_tenant.py`. Seul `tout` écrit ; `base`, `objets
 |---|---|---|
 | 1. base | Les lignes du périmètre dans toute table `possedee`, `indirecte` ou `exclue`, avec les dérivés du journal par org (`journal_totaux_jour`, `journal_jobs_jour`), la ligne du tenant et ses comptes. | **Conservées** (`purge.CONSERVEES`) : nos pièces, c'est-à-dire les acceptations de nos documents légaux et les tables de commerce et de facturation (voir plus bas) ; le journal des lectures sensibles et sa durée ; les preuves d'effacement d'org terminées. **Non touchées** : les tables `instance` sans propriétaire, dont le budget d'unités (`credit_balances`, `credit_movements`, `credit_holds`). |
 | 2. journal | Les appels du périmètre (`tool_calls`), selon `purge.JOURNAL_REGLE` : une org du périmètre, ou un compte du tenant sans org. Les appels de nos administrateurs dans une org du tenant partent avec elle (leurs arguments portent des données du tenant) ; ils sont comptés à part (« dont N appels de support »). | Les appels d'un compte du tenant dans une org voisine, et ceux d'un voisin dont le compte effectif est du tenant : ils sont au voisin. |
-| 3. archives du journal | Dans chaque mois inscrit au registre `journal_archives`, quelle que soit sa date, EXACTEMENT les enregistrements que la règle du journal désigne (la même règle, compilée en Python). L'archive est réécrite sous la même clé ; la nouvelle version est relue par son versionId, puis l'ancienne est supprimée par le sien. | Les enregistrements des autres, octet pour octet. Un mois où la part du tenant vaut 0 n'est pas réécrit. |
+| 3. archives du journal | Dans chaque mois inscrit au registre `journal_archives`, quelle que soit sa date, EXACTEMENT les enregistrements que la règle du journal désigne (la même règle, compilée en Python). L'archive est réécrite sous la même clé ; la nouvelle version est relue par son versionId et comparée à ce qu'on garde de l'ancienne, puis l'ancienne est supprimée par le sien. | Les enregistrements des autres, octet pour octet. Un mois où la part du tenant vaut 0 n'est pas réécrit. |
 | 4. objets | Toutes les versions (et marqueurs de suppression) sous les préfixes de ses propriétaires, chacune supprimée par son versionId, `null` compris : `avatars/<sub>/`, `images/<sub>/`, `copilot-attachments/<sub>/`, `org-logos/<org>/`, `project-files/<projet>/`, `transcription-jobs/<projet>/`, `app-files/<app>/`. Le `/` final est exigé. Et, clé par clé, les fichiers joints aux lignes de ses tableaux (`app_row_files`), dont l'app d'arrivée a pu être supprimée. | Les fichiers joints à une ligne d'un tableau HORS du périmètre, même rangés sous une app du tenant : ils suivent leur tableau (voir plus bas). Les clés que la base désigne HORS de ces préfixes : comptées, jamais supprimées, à examiner. Les dépôts de transit (`tmp/`) expirent seuls en un jour. |
 | 5. annuaire | **Hors script** : la base de comptes de connexion du tenant, avec d'autres identifiants et une autre base. | — |
 | 6. sauvegardes | **Hors script** : les sauvegardes de la base antérieures au passage gardent tout, jusqu'à leur expiration. | jusqu'à leur échéance |
@@ -99,10 +99,15 @@ reste refusée si personne ne l'a classée. Ses tests se jouent sous ce rôle.
   Un partage reçu d'un tiers part avec son destinataire.
 - `copie_par_un_tiers` : une entrée de la bibliothèque publique a été écrite par une autre org à partir d'une org du tenant.
 - `reference_entrante` : une ligne qui reste désigne par clé étrangère une ligne supprimée (la facturation, ci-dessus).
+- `EtapeEchouee` : un autre passage tourne sur le même dossier, ou l'archivage quotidien
+  tient son verrou.
 - `ArchiveDiscordante` :
   - une archive ne se relit pas au compte inscrit au registre ;
   - une archive touchée n'a pas de filet : version courante `null`, gestion de versions jamais activée, plusieurs versions ou un marqueur de suppression ;
-  - la nouvelle version d'une archive ne se relit pas juste (l'ancienne est gardée) ;
+  - la nouvelle version d'une archive ne porte pas exactement ce qu'on garde de l'ancienne
+    (l'ancienne est gardée) ;
+  - une reprise ne peut pas refaire cette comparaison (rien n'est supprimé, le registre ne
+    bouge pas) ;
   - une extraction déjà là est incomplète.
 
 ## Le passage, dans l'ordre
@@ -163,12 +168,18 @@ verrou de l'archivage quotidien. Le passage enchaîne :
      les lignes à retirer ;
    - la part du tenant est extraite dans `P/journal-archive/`, ou dans
      `--extraction-faite`. Une extraction complète déjà là est reprise ;
-   - chaque mois concerné est réécrit ; la NOUVELLE version, lue par son versionId, est
-     recomptée (part 0, reste égal au compte) ;
-   - le registre est mis à jour, puis l'ANCIENNE version est supprimée par son versionId :
-     sans cela, la purge n'est pas finie, elle porte encore le tenant ;
-   - si la nouvelle version ne se relit pas juste, l'ancienne est gardée : la nouvelle est
-     retirée par son versionId si l'ancienne est relue présente (elle redevient
+   - chaque mois concerné est réécrit ; la NOUVELLE version, relue par son versionId, doit
+     porter part 0, le même nombre de lignes et la même **empreinte** que ce qu'on garde de
+     l'ancienne : le sha256 de l'en-tête et des lignes gardées, dans l'ordre, sur les octets
+     décompressés. Un encodage, une fin de ligne, un champ vide ou un ordre qui change
+     change l'empreinte ; la compression n'y compte pas. L'empreinte de la nouvelle version
+     se recalcule à la main : `gunzip -c <objet> | sha256sum` ;
+   - le registre est mis à jour, l'empreinte est notée dans `etat.json` (`archives_mois`),
+     puis l'ANCIENNE version est supprimée par son versionId : sans cela, la purge n'est
+     pas finie, elle porte encore le tenant. Le registre est relu juste avant, sur la
+     connexion qui tient le verrou : connexion perdue, rien n'est supprimé ;
+   - si la nouvelle version ne se relit pas à l'identique, l'ancienne est gardée : la
+     nouvelle est retirée par son versionId si l'ancienne est relue présente (elle redevient
      courante), sinon le refus nomme les deux versionId et le geste à faire.
 5. **Objets** : toutes les versions sous les préfixes figés, sauf celles des fichiers joints
    au tableau d'autrui, sont supprimées, chacune par son versionId (une suppression sans versionId ne poserait qu'un marqueur).
@@ -179,18 +190,24 @@ verrou de l'archivage quotidien. Le passage enchaîne :
 
    Il alimente le **constat** (`P/constat.json`, et en texte) : par élément, ce qui était
    là, ce qui a été supprimé, ce qui reste (attendu 0), ce qui est conservé et pourquoi,
-   les appels de support, et les gestes hors script. Le code de sortie est 0 si
-   tout reste vaut 0, 1 sinon.
+   les appels de support, l'empreinte de chaque archive réécrite, et les
+   gestes hors script. Le code de sortie est 0 si tout reste vaut 0, 1 sinon.
 
 **Reprise.** `P/etat.json` dit les étapes faites. Une étape qui échoue arrête tout et s'y
 inscrit (`echec` : l'étape, l'erreur, les étapes faites). Rejoué sur le même dossier, le
-passage saute ce qui est fait et reprend là. Pour les archives :
+passage saute ce qui est fait et reprend là. Un seul passage tourne à la fois sur un
+dossier. Pour les archives :
 
 - une panne entre le dépôt d'une archive et la mise à jour du registre est reconnue à la
   relecture : l'objet courant est déjà la version purgée (part 0, total égal à
   l'inscrit moins la part extraite). Seuls le registre et les versions anciennes (par
   leur versionId) sont alors traités ;
-- une panne avant la suppression des versions anciennes est reprise de même.
+- une panne avant la suppression des versions anciennes est reprise de même ;
+- dans les deux cas, la preuve est refaite d'abord : la version courante et chaque version
+  ancienne sont relues par leur versionId, et doivent garder le même contenu, l'ancienne
+  portant en plus les lignes extraites. Sans version ancienne à comparer, avec une version
+  illisible ou un contenu différent, le passage s'arrête sans rien supprimer et sans
+  toucher au registre : les deux versions sont à examiner.
 
 **Le volume.** Sur une base jetable, 1,5 M lignes de journal sur 4,2 M sont parties en
 3,8 s par lots de 50 000 ids, et la transaction de la base a pris 1,8 s. Sur la prod,
@@ -204,7 +221,7 @@ nettoyage de la base. Un créneau creux suffit.
 base     : N ligne(s) avant (dont S appels de support), N supprimée(s), 0 restante(s) ; conservé : {legal_acceptances: …}
 objets   : V version(s) avant, V supprimée(s), 0 restante(s) ; G fichier(s) d'un tableau d'autrui gardé(s) ; H clé(s) hors préfixe non touchée(s)
 archives : A ligne(s) du tenant avant, 0 restante(s)
-  AAAA-MM : R ligne(s) retirée(s) ; ancienne version supprimée <versionId> ; nouvelle version <versionId>
+  AAAA-MM : R ligne(s) retirée(s) ; ancienne version supprimée <versionId> ; nouvelle version <versionId> ; empreinte <sha256>
 annuaire : À FAIRE HORS SCRIPT — …
 sauvegardes: À FAIRE HORS SCRIPT — …
 sieges_unipile: À FAIRE HORS SCRIPT — … : n

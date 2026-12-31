@@ -10,6 +10,7 @@ doit les rendre octet pour octet.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import importlib.util
 import json
 import pathlib
@@ -93,6 +94,10 @@ def _tenant(base, m) -> purge_archives.Tenant:
 ENTETE = "id,sub,effective_sub,org_id,args\n"
 
 
+def _empreinte(gardes: list[str]) -> str:
+    return hashlib.sha256((ENTETE + "".join(gardes)).encode()).hexdigest()
+
+
 def _poser_archive(base, s3, m: str, voisin: str) -> tuple[list[str], list[str]]:
     """L'archive, une seule version, écrite quand les versions étaient actives (versionId
     réel), comme sur le stockage avant une suspension."""
@@ -165,7 +170,8 @@ def test_archives_compter_extraire_reecrire_et_reprendre(base, seau, tmp_path):
             mois, autre = purge_archives.compter(c, s3, SEAU, tenant, extrait)
             assert mois.registre_en_retard and (mois.total, mois.tenant) == (5, 0)
             fait = purge_archives.reecrire(c, s3, SEAU, tenant, [mois, autre], extrait)
-            assert fait == {MOIS: {"retirees": 3, "reste": 5, "version_nouvelle": nouvelle,
+            assert fait == {MOIS: {"retirees": 3, "reste": 5, "empreinte": _empreinte(autres),
+                                   "version_nouvelle": nouvelle,
                                    "versions_supprimees": [ancienne], "reprise": "registre"}}
             assert [v for v, _ in s3.versions[CLE]] == [nouvelle]
             reecrit = gzip.decompress(s3.versions[CLE][-1][1]).decode()
@@ -193,7 +199,8 @@ def test_reecrire_verifie_la_nouvelle_puis_supprime_l_ancienne(base, seau, tmp_p
             purge_archives.extraire(s3, SEAU, tenant, mois, extrait)
             fait = purge_archives.reecrire(c, s3, SEAU, tenant, mois, extrait)
         nouvelle = "null" if statut == "Suspended" else s3.versions[CLE][-1][0]
-        assert fait == {MOIS: {"retirees": 3, "reste": 5, "version_supprimee": ancienne,
+        assert fait == {MOIS: {"retirees": 3, "reste": 5, "empreinte": _empreinte(autres),
+                               "version_supprimee": ancienne,
                                "version_nouvelle": nouvelle}}
         assert [v for v, _ in s3.versions[CLE]] == [nouvelle]
         assert gzip.decompress(s3.versions[CLE][0][1]).decode() == ENTETE + "".join(autres)
@@ -390,7 +397,7 @@ def test_extraire_remet_le_journal_et_les_lignes_tardives_sans_secret(base, tmp_
 
 
 def test_tout_en_un_passage_avec_constat_puis_rien(base, tmp_path, script, s3, capsys):
-    _poser_archive(base, s3, E, F)
+    _, autres = _poser_archive(base, s3, E, F)
     slug, dossier = base[E]["slug"], str(tmp_path / "passage")
     with psycopg.connect(base["dsn"], autocommit=True, row_factory=dict_row) as c:
         joints, voisins = (fichiers_de_ligne(c, base[m], m) for m in (E, F))
@@ -413,11 +420,12 @@ def test_tout_en_un_passage_avec_constat_puis_rien(base, tmp_path, script, s3, c
     assert e["archives"]["avant"] == {MOIS: 3} and e["archives"]["reste"] == 0
     nouvelle = s3.versions[CLE][-1][0]
     assert e["archives"]["fait"] == {MOIS: {"retirees": 3, "reste": 5,
+                                            "empreinte": _empreinte(autres),
                                             "version_supprimee": ancienne,
                                             "version_nouvelle": nouvelle}}
     assert [v for v, _ in s3.versions[CLE]] == [nouvelle]
     assert (f"{MOIS} : 3 ligne(s) retirée(s) ; ancienne version supprimée {ancienne} ; "
-            f"nouvelle version {nouvelle}") in capsys.readouterr().out
+            f"nouvelle version {nouvelle} ; empreinte {_empreinte(autres)}") in capsys.readouterr().out
     assert "annuaire" in e and "sauvegardes" in e
     # Ce que la purge ne rend pas est nommé : relevé avant elle, elle en efface la trace.
     assert e["sieges_unipile"]["identifiants"] == ["siege-plateforme"]

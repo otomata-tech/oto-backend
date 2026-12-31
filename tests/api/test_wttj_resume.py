@@ -199,9 +199,9 @@ def test_an_expired_token_is_refused(bench):
     assert r.status_code == 401 and r.json()["error"] == "invalid_or_expired_token"
 
 
-def test_the_token_lives_thirty_days():
+def test_the_token_lives_seven_days():
     from oto_mcp.tools import wttj_resume
-    assert wttj_resume.TTL_S == 30 * 24 * 3600
+    assert wttj_resume.TTL_S == 7 * 24 * 3600
 
 
 # ── The replay ───────────────────────────────────────────────────────────────────

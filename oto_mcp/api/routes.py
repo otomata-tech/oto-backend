@@ -945,7 +945,7 @@ def make_routes(verifier: JWTVerifier, mcp_instance=None) -> Iterable:
         # Le manifeste d'un lot de liens de relais (TSV), jeton `typ="relay_batch"`.
         # Aucune collision avec la ligne au-dessus : `{token}` n'avale pas de `/`.
         Route("/api/relay/batch/{token}", api_pennylane_firm.relay_manifest, methods=["GET"]),
-        # Lien DURABLE vers le CV d'un candidat WTTJ, jeton `typ="wttj_resume"` (30 jours,
+        # Lien DURABLE vers le CV d'un candidat WTTJ, jeton `typ="wttj_resume"` (7 jours,
         # réutilisable) : rejoue compte / org / équipe scellés, redemande le candidat à
         # WTTJ et redirige (302) vers son `resume_url` signé à l'instant (`api/wttj.py`).
         Route("/api/wttj/resume/{token}", api_wttj.resume_open, methods=["GET"]),

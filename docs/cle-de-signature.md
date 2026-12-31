@@ -19,7 +19,7 @@ Recensé dans le code (lecteurs directs : `auth/flow.py`, `upload_tokens.py`,
 | upload signé (`upload`) | `upload_tokens.sign` / `verify` | 15 min | **refusé** |
 | gros dépôt par parties (`upload_large`) | `large_uploads` | 24 h au plus | **refusé** |
 | relais Pennylane cabinet (`relay`, `relay_batch`) | `tools/pennylane_firm_relais` | 15 min | **refusé** |
-| lien de CV (`wttj_resume`) | `tools/wttj_resume` | 30 jours | **refusé** |
+| lien de CV (`wttj_resume`) | `tools/wttj_resume` | 7 jours | **refusé** |
 | lien de fichier (`file_get`, `file_part`) | `liens_fichiers` (sous-clé `file-link/v1`) | 7 jours au plus | **refusé** |
 | code du bureau (`desktop_handoff`) | `desktop_handoff` (sous-clé du même nom) | 60 s | **refusé** |
 | désinscription des relances (`optout`) | `outreach_optout` | aucune | **accepté** si l'ancienne clé est posée |
@@ -67,7 +67,7 @@ valeur d'AVANT la rotation.
 - **Ce qui tombe tout de suite** : les connexions OAuth en cours (l'utilisateur relance la
   connexion), les liens d'upload, de gros dépôt et de relais non encore utilisés (on en
   frappe un nouveau), les liens de fichiers servis par l'instance (jusqu'à 7 jours : l'outil
-  qui les a rendus en rend de nouveaux), les liens de CV (jusqu'à 30 jours), un code du
+  qui les a rendus en rend de nouveaux), les liens de CV (jusqu'à 7 jours), un code du
   bureau en vol.
 - **Ce qui tombe pour de bon** : les liens de désinscription des alertes d'agents déjà
   envoyés. La page de refus dit de répondre à une alerte (ci-dessus).

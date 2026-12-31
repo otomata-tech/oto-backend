@@ -60,6 +60,7 @@ from starlette.requests import Request
 from starlette.concurrency import run_in_threadpool
 
 from .. import db, journal_secrets, session_org, tenancy
+from ..auth import lecture_d_org
 from . import (accords as api_routes_accords,
                hooks as api_routes_hooks,
                slack as api_routes_slack,
@@ -667,6 +668,8 @@ def _a_journaliser(method: str, route: str, code: int, scope) -> bool:
         return True
     if scope.get(CLE_VIEW_AS_ECRITURE):
         return True    # un geste fait au nom d'un autre s'écrit toujours, avec son auteur
+    if scope.get(lecture_d_org.CLE_JETON):
+        return True    # la lecture d'une org entière s'écrit toujours, requête par requête
     cle = (method, route, scope.get(_cap_rest_adapter.CLE_OP))
     if cle in NON_JOURNALISES:
         return False
@@ -779,6 +782,10 @@ class RestCallLogger:
                     masques = {**(masques or {}), "view_as_write": True}
                     if org is None:
                         org = scope.get(CLE_VIEW_AS_ORG)
+                op = scope.get(_cap_rest_adapter.CLE_OP)
+                if op and scope.get(lecture_d_org.CLE_JETON):
+                    # Lister et lire partagent la même route : l'`op` les distingue.
+                    masques = {**(masques or {}), "op": op}
                 if forme_ref.get("ref_kind"):
                     # La forme, jamais le nom : la route réduite peut porter le nom (un
                     # segment non numérique reste tel quel), `args` n'en reçoit aucun.

@@ -188,6 +188,7 @@ chemins = [
   "oto_mcp/auth/platform_worker.py",
   "oto_mcp/auth/service_identity.py",
   "oto_mcp/auth/token_scopes.py",
+  "oto_mcp/auth/lecture_d_org.py",  # ce qu'ouvre un jeton qui ne lit qu'une org
   # lecteur et migration des secrets d'application de l'instance : sept connecteurs
   "oto_mcp/auth/app_instance.py",
   "oto_mcp/auth/app_instance_rangement.py",
@@ -997,6 +998,17 @@ sources = [
   "oto_mcp/session_humaine.py",
 ]
 tests = ["tests/**/test_lectures_sensibles*.py"]
+
+[[volet]]
+nom = "jeton de lecture d'une org"
+# Un jeton qui ne fait que lire une organisation : sa vie, ce qu'il laisse, ce que ses
+# réponses taisent. La table des routes ouvertes (`auth/lecture_d_org.py`) est transverse.
+sources = [
+  "oto_mcp/capabilities/org_read_tokens.py",
+  "oto_mcp/capabilities/transfer_scope.py",
+  "oto_mcp/db/transfer_scope.py",
+]
+tests = ["tests/**/test_lecture_d_org*.py"]
 
 [[volet]]
 nom = "connexion du client de bureau"

@@ -124,6 +124,12 @@ JAMAIS `owner_pairs()`** (union de toutes les orgs = fuite fail-open ; tripwire
 (`orgs.personal_of`), défauts de création = org active.
 **Détail (datastore pilote, oto_resource, migration, abolition du perso) : `docs/ownership.md`**.
 
+## Sous un jeton qui ne fait que lire une org : la propriété, et elle seule
+
+`verrou_org.org_lue()` rend alors l'org : listes et accès par identifiant se bornent à ce
+que l'org et TOUTES ses équipes possèdent (`a_l_org_lue`). Ni objet personnel, ni objet
+reçu, ni gouvernance d'ailleurs. Détail : `docs/jeton-lecture-organisation.md`.
+
 ## Une liste s'en tient à l'org consultée (décision d'Alexis du 07/10/2026)
 
 « L'affichage s'en tient à l'org consultée, on ne mélange pas. » Un objet personnel

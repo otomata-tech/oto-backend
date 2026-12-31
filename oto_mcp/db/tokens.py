@@ -177,7 +177,8 @@ def verify_api_token(token: str) -> Optional[dict]:
             "  AND p.revoked_at IS NULL "
             "  AND (p.expires_at IS NULL OR p.expires_at > NOW()))) "
             "RETURNING t.id, t.sub, t.scopes, t.kind, t.job_id, t.verrou_org, "
-            "t.verrou_org_id, EXTRACT(EPOCH FROM t.created_at)::float8 AS cree_le",
+            "t.verrou_org_id, EXTRACT(EPOCH FROM t.created_at)::float8 AS cree_le, "
+            "EXTRACT(EPOCH FROM t.expires_at)::float8 AS expire_le",
             (h,),
         ).fetchone()
         if not row:
@@ -193,7 +194,9 @@ def verify_api_token(token: str) -> Optional[dict]:
                 "verrou_org_id": row.get("verrou_org_id"),
                 # La date de création, jugée par la garde d'identité contre l'instant
                 # « révoqué avant » du compte (`session_revoquee.py`).
-                "cree_le": row.get("cree_le")}
+                "cree_le": row.get("cree_le"),
+                # L'échéance : ce que le jeton émet ne lui survit pas au-delà d'elle.
+                "expire_le": row.get("expire_le")}
 
 
 def _as_scopes(raw: object) -> Optional[dict]:
@@ -221,6 +224,36 @@ def nature_api_token(token_id: int) -> Optional[dict]:
         row = conn.execute("SELECT kind, created_by FROM user_api_tokens WHERE id = %s",
                            (token_id,)).fetchone()
         return dict(row) if row else None
+
+
+# Un jeton qui ne fait que lire une org (`auth/lecture_d_org`) : sa portée le dit, et le
+# verrou porte la même org.
+_LIT_UNE_ORG = "kind = 'user' AND verrou_org AND jsonb_exists(scopes, 'orgs')"
+_COLS_LECTURE_D_ORG = ("id, sub, label, verrou_org_id AS org_id, created_at, last_used_at, "
+                       "expires_at, revoked_at, revoked_by")
+
+
+def jetons_de_lecture_de_l_org(org_id: int, include_revoked: bool = False) -> list[dict]:
+    """Les jetons qui lisent cette org entière, tous porteurs confondus."""
+    revoques = "" if include_revoked else "AND revoked_at IS NULL "
+    with _connect() as conn:
+        rows = conn.execute(
+            f"SELECT {_COLS_LECTURE_D_ORG} FROM user_api_tokens "
+            f"WHERE {_LIT_UNE_ORG} AND verrou_org_id = %s {revoques}"
+            "ORDER BY created_at DESC, id DESC", (org_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def jeton_de_lecture_d_org(*, token_id: Optional[int] = None,
+                           token: Optional[str] = None) -> Optional[dict]:
+    """Un tel jeton, par son identifiant ou par le jeton lui-même ; None pour tout autre."""
+    cle, valeur = (("token_hash", _hash_token(token)) if token is not None
+                   else ("id", token_id))
+    with _connect() as conn:
+        row = conn.execute(
+            f"SELECT {_COLS_LECTURE_D_ORG} FROM user_api_tokens "
+            f"WHERE {_LIT_UNE_ORG} AND {cle} = %s", (valeur,)).fetchone()
+    return dict(row) if row else None
 
 
 def list_api_tokens(sub: str, include_revoked: bool = False,

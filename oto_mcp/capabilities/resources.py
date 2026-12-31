@@ -21,7 +21,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from .. import (access, contenus_reduits, db, deprecations, email, group_store, org_store, ownership,
-               partage_en_attente, roles)
+               partage_en_attente, roles, verrou_org)
 from ..access import heritage
 from . import _portee, _publication
 from ._authz import RESOURCE_GOVERN
@@ -821,7 +821,11 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
     if inp.op == "list":
         # PLATEFORME → tout ; sinon → ce que l'acteur gouverne (perso + orgs/groupes
         # qu'il administre). Plan gouvernance : métadonnées seulement, pas de contenu.
-        if access.is_platform_operator(ctx.sub):
+        if verrou_org.org_lue() is not None:
+            # Lecture d'une org : ce qu'elle et TOUTES ses équipes possèdent, rien du porteur.
+            rows = ops["list_for_owners"](
+                ownership.active_org_principals(ctx.sub, ctx.org_id))
+        elif access.is_platform_operator(ctx.sub):
             rows = ops["list_all"]()
         else:
             scope = ownership.accessor_scope(ctx.sub)

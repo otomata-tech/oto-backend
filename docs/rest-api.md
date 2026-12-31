@@ -1348,6 +1348,11 @@ déploiement : **`docs/version-servie.md`**.
   enfant porte le verrou d'org. `kind='org'`, `created_by` = l'admin émetteur (révision
   Alembic `0047_cles_d_org`) ; la liste rend aussi les enfants (`parent_id`). L'archivage
   de l'org révoque ses clés ; la désactivation de son tenant aussi, par le préfixe du sub.
+- **Jeton de lecture d'une org** (`docs/jeton-lecture-organisation.md`) — `scopes`
+  `{"orgs": {"<id>": "read"}}` sur `POST /api/me/tokens` : ne fait que lire ce que l'org et
+  ses équipes possèdent, un jour au plus, créé par un admin de l'org depuis le tableau de
+  bord. `GET /api/orgs/{id}/read-tokens` et `DELETE …/{token_id}` : tout admin de l'org voit
+  et coupe ceux-là. `GET /api/orgs/{id}/transfer-scope` : ce qu'il ne lit pas, en nombres.
 - **Les gestes sensibles demandent une session de connexion complète** (22/11/2026,
   `capabilities/_session_exigee.py`). Un jeton `oto_` — d'une personne, d'un agent hébergé,
   une clé d'org — et un secret de worker en sont refusés en `403 api_token_forbidden`, à

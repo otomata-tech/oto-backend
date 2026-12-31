@@ -128,4 +128,6 @@ def test_les_deux_chemins_d_authentification_PUBLIENT(monkeypatch):
     # republie ce que le premier appel a publié.
     assert len(succes) == 5, f"{len(succes)} chemins de succès — le banc doit suivre"
     src = inspect.getsource(ab._authenticate)
-    assert src.count("_publier_principal(") == 5
+    # Une de plus que de chemins de succès : un jeton de lecture d'org publie AVANT d'être
+    # jugé, pour que ses refus s'écrivent à son nom.
+    assert src.count("_publier_principal(") == 6

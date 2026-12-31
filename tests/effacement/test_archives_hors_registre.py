@@ -179,3 +179,57 @@ def test_un_listage_refuse_n_est_pas_un_seau_en_ordre(conn, s3):
     with pytest.raises(Exception, match="AccessDenied"):
         _effacer(conn, s3, 9, 77)
     assert s3.objets == [CLE] and _registre(conn) == CLE
+
+
+# ── le même relevé, au départ de l'effacement ────────────────────────────────────────
+
+def _depart(conn, s3, id_effacement: int = 9) -> dict:
+    return archives.verifier_au_depart(conn, s3, "seau", id_effacement)
+
+
+def _verrou_libre(dsn) -> bool:
+    with psycopg.connect(dsn, autocommit=True) as c:
+        libre = c.execute("SELECT pg_try_advisory_lock(%s)", (archives.LOCK_KEY,)).fetchone()[0]
+        # Rendu ici : à la fermeture, le serveur ne le rend qu'un peu plus tard.
+        if libre:
+            c.execute("SELECT pg_advisory_unlock(%s)", (archives.LOCK_KEY,))
+        return libre
+
+
+def test_au_depart_un_objet_hors_registre_arrete_et_rend_le_verrou(conn, s3, pg_module_dsn):
+    assert _depart(conn, s3)["hors_registre"] == 0
+    s3.poser(ORPHELIN, TROIS)
+    avant = {k: list(v) for k, v in s3.versions.items()}
+    with pytest.raises(archives.ObjetsHorsRegistre, match="2026-07-14.*jamais inscrit"):
+        _depart(conn, s3)
+    assert s3.versions == avant
+    assert _verrou_libre(pg_module_dsn)
+
+
+def test_au_depart_ce_que_l_effacement_reprendra_ne_l_arrete_pas(conn, s3):
+    """Sa propre neuve coupée ; celle d'un autre l'arrête."""
+    _couper_au_depot(conn, s3)
+    assert _depart(conn, s3, 5)["hors_registre"] == 0
+    with pytest.raises(archives.ObjetsHorsRegistre, match="l'effacement 5"):
+        _depart(conn, s3, 9)
+
+
+def test_au_depart_un_archivage_en_cours_remet_au_passage_suivant(conn, s3, pg_module_dsn):
+    s3.poser(ORPHELIN, TROIS)
+    with psycopg.connect(pg_module_dsn, autocommit=True) as archivage:
+        archivage.execute("SELECT pg_advisory_lock(%s)", (archives.LOCK_KEY,))
+        with pytest.raises(archives.ArchiveNonReecrite, match="l'archivage du journal tourne"):
+            _depart(conn, s3)
+        archivage.execute("SELECT pg_advisory_unlock(%s)", (archives.LOCK_KEY,))
+
+
+def test_au_depart_le_releve_se_joue_sous_le_verrou(conn, s3, pg_module_dsn, monkeypatch):
+    libre = []
+    vrai = archives.refuser_hors_registre
+
+    def espion(*a, **kw):
+        libre.append(_verrou_libre(pg_module_dsn))
+        return vrai(*a, **kw)
+    monkeypatch.setattr(archives, "refuser_hors_registre", espion)
+    _depart(conn, s3)
+    assert libre == [False]

@@ -33,7 +33,9 @@ chaque version et chaque marqueur est donc supprimé par son versionId.
 L'étape n'est faite que si le registre cite TOUT ce que porte le préfixe des archives
 (`refuser_hors_registre`, un relevé du seau, qui ne supprime rien). Un objet qu'il ne cite pas
 porte peut-être des lignes de l'org, et rien ne le réécrira : se dire fait en le laissant serait
-faux. Le relevé est joué deux fois, sous le verrou :
+faux. Le relevé est joué trois fois, sous le verrou :
+- au DÉPART de l'effacement (`verifier_au_depart`), avant tout geste irréversible, avec la même
+  exception que le suivant ;
 - AVANT toute réécriture, en laissant de côté ce que ce passage va traiter lui-même (son
   origine à retirer, sa neuve à adopter). L'origine ou la neuve d'un AUTRE effacement coupé
   arrête celui-ci : réécrire le mois par-dessus changerait l'archive à laquelle elles se
@@ -58,6 +60,7 @@ import os
 import re
 import shutil
 import tempfile
+from contextlib import contextmanager
 
 from .. import retrait_seau
 from ..export_perimetre import purge_archives
@@ -157,14 +160,22 @@ def _retirer_prouvee(conn, s3, seau: str, statut: str | None, mois: str, origine
     retrait_seau.retirer(s3, seau, statut, origine)
 
 
+@contextmanager
+def _sous_le_verrou(conn, geste: str):
+    """Tient le verrou de l'archivage, ou lève : `geste` est remis au passage suivant."""
+    if not conn.execute("SELECT pg_try_advisory_lock(%s) AS ok", (LOCK_KEY,)).fetchone()["ok"]:
+        raise ArchiveNonReecrite(f"l'archivage du journal tourne : {geste} au passage suivant")
+    try:
+        yield
+    finally:
+        conn.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+
+
 def reecrire(conn, s3, seau: str, *, id_effacement: int, org_id: int,
              partants: tuple[str, ...], depuis_mois: str) -> dict:
     """Réécrit chaque mois archivé ≥ `depuis_mois` ('YYYY-MM'). `conn` est une connexion
     AUTOCOMMIT qui tient le verrou de l'archivage le temps de l'appel."""
-    if not conn.execute("SELECT pg_try_advisory_lock(%s) AS ok", (LOCK_KEY,)).fetchone()["ok"]:
-        raise ArchiveNonReecrite("l'archivage du journal tourne : réécriture remise au "
-                                 "passage suivant")
-    try:
+    with _sous_le_verrou(conn, "réécriture remise"):
         statut = retrait_seau.statut_versionnement(s3, seau)
         refuser_hors_registre(conn, s3, seau, statut, sauf=id_effacement)
         regle = _regle(org_id, set(partants))
@@ -180,8 +191,6 @@ def reecrire(conn, s3, seau: str, *, id_effacement: int, org_id: int,
                 retirees_total += n
         refuser_hors_registre(conn, s3, seau, statut)
         return {"mois_lus": len(mois), "mois_reecrits": reecrits, "lignes_retirees": retirees_total}
-    finally:
-        conn.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
 
 
 def _un_mois(conn, s3, seau, statut: str | None, m: dict, id_effacement: int,
@@ -286,6 +295,16 @@ def refuser_hors_registre(conn, s3, seau: str, statut: str | None,
             f"{len(restes)} objet(s) sous {PREFIXE}/ que le registre ne cite pas "
             f"(versionnement {statut!r} : objet ou version) — aucun n'est retiré ici, l'étape "
             "n'est pas faite tant qu'ils restent : " + " ; ".join(restes))
+
+
+def verifier_au_depart(conn, s3, seau: str, id_effacement: int) -> dict:
+    """Le relevé d'avant la réécriture, joué au DÉPART de l'effacement : découvert à l'étape
+    `archives`, un objet hors registre arrêterait un effacement dont la base est déjà purgée.
+    Lève `ObjetsHorsRegistre`. `conn` : une connexion AUTOCOMMIT, qui tient le verrou."""
+    with _sous_le_verrou(conn, "relevé du stockage remis"):
+        statut = retrait_seau.statut_versionnement(s3, seau)
+        refuser_hors_registre(conn, s3, seau, statut, sauf=id_effacement)
+    return {"hors_registre": 0}
 
 
 def sonder(s3, seau: str, id_effacement: int) -> dict:

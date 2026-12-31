@@ -117,6 +117,9 @@ travail liste ce qu'il ferait et n'écrit rien. Dans l'ordre, chaque étape not�
    relu, supprimé, puis, sur un seau versionné, ses versions et marqueurs par leur versionId ;
    un refus lève `DroitManquant`, qui nomme le droit en cause (`DeleteObject`,
    `DeleteObjectVersion`…), AVANT la purge de la base ;
+   **relevé** (`archives.verifier_au_depart`) : le relevé du seau de l'étape 6, sous le verrou de
+   l'archivage, rejoué à chaque passage tant que l'étape 1 n'est pas faite. Un objet hors
+   registre arrête l'effacement ici (`ObjetsHorsRegistre`), rien d'irréversible n'étant fait ;
    **répétition** : la purge entière jouée puis ANNULÉE dans une seule transaction
    (journal sauté) — une clé étrangère qu'une ligne restante pose sur une ligne effacée
    lève ici, nommée, AVANT tout geste irréversible hors base ;
@@ -152,9 +155,9 @@ travail liste ce qu'il ferait et n'écrit rien. Dans l'ordre, chaque étape not�
    retiré. Une suppression coupée se rejoue au passage suivant, preuve refaite ; un objet retiré l'est pour de bon (versions et
    marqueurs compris sur un seau versionné) ; l'étape n'est notée que si le registre cite tout ce que
    porte le préfixe des archives. Un **relevé du seau** (`archives.refuser_hors_registre`,
-   qui ne supprime rien) le vérifie avant et après la réécriture : un objet, ou une version
-   même sous un marqueur, que le registre ne cite pas lève `ObjetsHorsRegistre`, qui liste
-   les clés (marche à suivre plus bas). Avant, il laisse de côté l'origine et la neuve de CET
+   qui ne supprime rien), déjà joué au départ, le vérifie avant et après la réécriture :
+   un objet, ou une version même sous un marqueur, que le registre ne cite pas lève
+   `ObjetsHorsRegistre`, qui liste les clés (marche à suivre plus bas). Avant, il laisse de côté l'origine et la neuve de CET
    effacement, que le passage traite lui-même ; celles d'un AUTRE effacement coupé
    l'arrêtent avant toute réécriture (cet autre doit pouvoir finir la sienne) ;
 7. **done**.

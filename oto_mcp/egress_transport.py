@@ -150,6 +150,12 @@ class _Epinglee:
         raise derniere or ConnectTimeoutError(
             self, f"Connection to {hote} timed out.")
 
+    def putrequest(self, *a, **kw):
+        # Une connexion gardée d'une requête à l'autre peut dater d'avant la borne en cours.
+        if self.sock is not None:
+            duree_totale.tenir(self.sock)
+        return super().putrequest(*a, **kw)
+
 
 @lru_cache(maxsize=4096)
 def _classes_de_pool(politique: Politique) -> dict:

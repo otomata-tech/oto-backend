@@ -146,13 +146,14 @@ def test_import_doc_path_lu_avec_l_auth_du_compte(org, monkeypatch):
     monkeypatch.setattr(egress, "resolved_addresses", lambda h, p: {"93.184.216.34"})
     doc = {"openapi": "3.0.0", "paths": {"/teams": {"get": {"operationId": "listTeams"}}}}
     with patch("oto_mcp.tools.api.HttpConnectorClient") as cls:
-        cls.return_value.get_raw.return_value = (json.dumps(doc).encode(), "application/json")
+        lire = cls.return_value.get_raw   # l'appel d'origine, que la borne enveloppe
+        lire.return_value = (json.dumps(doc).encode(), "application/json")
         code, out = _import("u-admin", {"source": "doc_path"})
     assert code == 200 and [o["name"] for o in out["operations"]] == ["list_teams"]
     assert cls.call_args.args[:2] == ("https://payroll.example.test/v1", "bearer")
-    path, = cls.return_value.get_raw.call_args.args
+    path, = lire.call_args.args
     assert path == "/openapi.json"
-    assert cls.return_value.get_raw.call_args.kwargs["max_bytes"] == 2 * 1024 * 1024
+    assert lire.call_args.kwargs["max_bytes"] == 2 * 1024 * 1024
 
 
 # ── la définition : export sans secret, pose par l'admin ─────────────────────

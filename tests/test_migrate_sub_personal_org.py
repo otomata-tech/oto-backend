@@ -42,6 +42,8 @@ class _Conn:
             row = {"role": "member"}
         elif "SELECT id FROM orgs WHERE personal_of=" in plat:
             row = self._perso
+        elif "pg_try_advisory_xact_lock_shared" in plat:
+            row = {"ok": True}
         conn = self
 
         class _R:

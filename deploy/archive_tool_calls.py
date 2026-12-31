@@ -139,6 +139,9 @@ if _RACINE not in sys.path:
     sys.path.insert(0, _RACINE)
 from oto_mcp import retrait_seau  # noqa: E402
 from oto_mcp.effacement.archives import origines  # noqa: E402
+# Verrou consultatif : deux exécutions concurrentes exporteraient le même mois deux fois,
+# et la seconde supprimerait ce que la première est en train de lire.
+from oto_mcp.journal_verrou import CLE as LOCK_KEY  # noqa: E402
 from oto_mcp.maintenance import journal_retention_days  # noqa: E402
 
 # Les faits qui RECONSTRUISENT un run : jamais archivés, jamais supprimés. Toucher à
@@ -166,10 +169,6 @@ S3_PREFIX = "journal/tool_calls"
 # page de tas touchée pour la première fois après un checkpoint s'écrit ENTIÈRE au WAL.
 DELETE_BATCH = 20_000
 DELETE_PAUSE_S = 1.0
-
-# Verrou consultatif : deux exécutions concurrentes exporteraient le même mois deux fois,
-# et la seconde supprimerait ce que la première est en train de lire.
-LOCK_KEY = 0x07C11  # constante arbitraire, stable — ne la change pas sans raison
 
 log = logging.getLogger("archive_tool_calls")
 

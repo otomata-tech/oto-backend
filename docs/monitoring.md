@@ -1139,6 +1139,16 @@ durée), sa route est ramenée à la forme réduite et l'argument secret à son 
 Ce qu'elle cherche est **dérivé de la même déclaration** que le masquage à l'écriture —
 pas d'une seconde liste qui divergerait.
 
+**Jamais pendant l'archivage** (`oto_mcp/journal_verrou.py`). L'archivage prouve ses lignes
+par leur `id` : une ligne réécrite entre son export et sa suppression partirait au froid avec
+son ancien contenu. Tout geste qui réécrit des lignes de `tool_calls` prend donc le verrou de
+l'archivage, partagé, le temps de sa transaction : `journal-tokens --apply` (sortie 1), la
+fusion de comptes (`migrate_sub`) et `scripts/repointer_residus_alias.py`. Verrou tenu, il
+lève `ArchivageEnCours` et n'écrit rien : le rejouer une fois l'archivage fini. Dans l'autre
+sens, un archivage qui démarre pendant une réécriture abandonne, et reprend au tir suivant.
+L'écriture ordinaire d'un appel ne prend pas ce verrou. Une archive déjà déposée n'est pas
+réparée par ce geste.
+
 ⚠️ **À blanc par défaut, hors timer et hors `all`** (comme `journal-tokens`, #558) :
 elle réécrit des lignes servies aux lentilles de supervision, sur une base **partagée
 prod/preprod**. La lancer est une décision, pas un effet de bord de sortie de maintenance.

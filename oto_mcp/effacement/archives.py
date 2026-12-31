@@ -62,12 +62,11 @@ import tempfile
 from .. import retrait_seau
 from ..export_perimetre import purge_archives
 from ..export_perimetre.purge_archives import Releve, Tenant
+from ..journal_verrou import CLE as LOCK_KEY
 
 _log = logging.getLogger("oto_mcp.effacement")
 
-# Le verrou consultatif et le préfixe de `deploy/archive_tool_calls.py` — les MÊMES
-# constantes.
-LOCK_KEY = 0x07C11
+# Le préfixe de `deploy/archive_tool_calls.py` — la MÊME constante.
 PREFIXE = "journal/tool_calls"
 _ESPACE_MIN = 2 * 1024**3
 

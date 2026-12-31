@@ -18,6 +18,7 @@ from typing import Any, Iterator, Optional
 import psycopg
 from .. import inscriptions
 from ..journal_erreurs import type_de
+from ..journal_verrou import ecarter_l_archivage
 
 logger = logging.getLogger(__name__)
 
@@ -818,6 +819,9 @@ def repointer_patrimoine(conn, old_sub: str, new_sub: str, *,
     inconnues = set(sauf) - set(_SUB_COLUMNS)
     if inconnues:
         raise ValueError(f"repointer_patrimoine: `sauf` hors de _SUB_COLUMNS : {sorted(inconnues)}")
+    # Le journal (`tool_calls`) est de l'inventaire : ses lignes ne se réécrivent pas pendant
+    # qu'on les archive. En tête : un refus (`ArchivageEnCours`) ne laisse rien d'entamé.
+    ecarter_l_archivage(conn)
     # 2. user_account_profile (PK sub) : retirer le frais du new PUIS repointer
     #    l'ancien (garde l'historique). DELETE d'abord → pas de conflit PK.
     #    (La NOTE de l'user suit désormais par `("nodes", "owner_id")` dans

@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Callable
 
+from ..db import noms_de_projet
 from ..export_perimetre.classement import (CLASSEMENT, JOURNAL, NOURRIES_PAR_DECLENCHEUR,
                                            Table)
 from ..export_perimetre.decouverte import Schema, lire_schema, verifier_classement
@@ -187,6 +188,14 @@ def cles_d_objet(conn, inst: Instantane, base_publique: str | None,
                     f"AND {col} LIKE %(prefixe)s", {**params, "prefixe": prefixe + "%"}):
                 cles.add(cle_du_chemin(r["v"][len(prefixe):]))
     return cles
+
+
+def noms_publics(conn, inst: Instantane) -> list[str]:
+    """Les empreintes des noms publics des projets qui partent : le reçu les garde, pour
+    qu'aucun autre projet ne prenne une adresse que des tiers connaissent encore."""
+    _, classement = preparer(conn)
+    return noms_de_projet.empreintes(conn, compilateur(cibles(classement))("projects"),
+                                     inst.parametres())
 
 
 def _par_lots(conn, sql: str, params: dict, *, arret: Callable[[], bool]) -> int:

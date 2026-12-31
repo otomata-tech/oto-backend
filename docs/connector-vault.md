@@ -275,6 +275,15 @@ Bancs : `tests/test_egress_lecture_adresse.py`, `tests/test_identifiants_adresse
 `tests/test_adresse_de_carte_lecture_et_pose.py`,
 `tests/connectors/test_adresse_de_carte_live.py`.
 
+**Un secret n'a pas sa place dans l'adresse quand la carte sait le garder**
+(`connectors/secret_dans_adresse`). Est refusé à la pose : un paramètre au nom de secret (ou une
+valeur au format de clé reconnu) dans une adresse à laquelle le chemin de l'appel s'ajoute ; le
+même, seul, sur un serveur MCP ou une route de documentation que le mode `query` sait porter ;
+des identifiants devant l'hôte là où l'appel les refuse. Reste admis : un jeton dans le chemin,
+plusieurs secrets sur une adresse appelée telle quelle, les identifiants là où ils servent. Une
+adresse déjà enregistrée se repose sans ce refus tant qu'elle ne porte rien de nouveau. Banc :
+`tests/connectors/test_secret_dans_adresse.py`.
+
 **L'instance elle-même est refusée (#1499)**, quelle que soit la politique et sans
 exception possible : l'hôte de `OTO_MCP_PUBLIC_URL` (`config.public_host()`), ses
 sous-domaines et ses hôtes épinglés par org (`<slug>--<hôte>`). Un agent n'appelle pas

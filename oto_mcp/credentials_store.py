@@ -1163,6 +1163,9 @@ def merge_with_existing(entity_type: str, entity_id: str, connector: str,
     session), aucun secret n'est repris, et la saisie qui n'apporte pas un secret requis
     est refusée (`secret_to_reenter`), en nommant ce qu'il faut saisir à nouveau.
 
+    Un secret neuf dans une adresse, là où la carte a un champ pour lui, est refusé
+    (`connectors/secret_dans_adresse`).
+
     Une adresse reposée avec ses identifiants masqués (`***@`) garde ceux du coffre ;
     des identifiants nouveaux ne se posent que par une personne
     (`connectors/adresse_de_carte.reprendre`, qui lève `CredentialFieldsInvalid`).
@@ -1173,9 +1176,10 @@ def merge_with_existing(entity_type: str, entity_id: str, connector: str,
     manque. Une repose complète doit rester possible quand le coffre ne se relit plus."""
     c = providers.REGISTRY.get(connector)
     declared = {f.name for f in (c.secret_fields if c is not None else ())}
-    from .connectors import adresse_de_carte, destination_de_carte
+    from .connectors import adresse_de_carte, destination_de_carte, secret_dans_adresse
     adresse = adresse_de_carte.a_reprendre(connector, provided)
-    if not adresse and (len(declared) < 2 or declared <= set(provided)):
+    a_juger = secret_dans_adresse.a_examiner(connector, provided)
+    if not adresse and not a_juger and (len(declared) < 2 or declared <= set(provided)):
         return dict(provided)          # mono-champ, ou saisie déjà complète
     try:
         ligne = get_credential_with_meta(entity_type, entity_id, connector, account)
@@ -1192,6 +1196,9 @@ def merge_with_existing(entity_type: str, entity_id: str, connector: str,
         prior = None
     if adresse:
         provided = adresse_de_carte.reprendre(connector, provided, prior or {})
+    # Après la reprise : des identifiants masqués sont alors redevenus ceux d'avant.
+    if a_juger and (refus := secret_dans_adresse.refus(connector, provided, prior or {})):
+        raise CredentialFieldsInvalid("invalid_field_value", refus)
     if prior is None:
         return dict(provided)
     prior, refus = destination_de_carte.sans_reprise(connector, provided, prior)

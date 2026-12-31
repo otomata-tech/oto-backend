@@ -899,7 +899,9 @@ la sonde équipe de la résolution (`access.resolve._group_fetch` →
 compte de l'équipe elle-même sert, sinon le palier suivant (org, tenant) ; si seuls des
 prêts auraient servi, refus `account_required` qui les nomme avec leur prêteur — jamais la
 clé plateforme à leur place. Le prêt servi est la ligne du PRÊTEUR (trace du journal, écho
-`lent_by`/`lent_via_group`, rotation d'un jeton). Il reste au prêteur : même org que
+`lent_by`/`lent_via_group`, rotation d'un jeton). Qui atteint l'équipe sans en être membre
+(admin de l'org, bénéficiaire d'un projet partagé) n'y trouve que les clés de l'équipe
+elle-même (`PretsDuParcours.au_palier_equipe`). Il reste au prêteur : même org que
 l'équipe seulement (un prêt à une équipe ne traverse pas d'org), ignoré dès que le prêteur
 quitte l'org, se met en pause, suspend l'instance, ou que l'org interdit la clé perso pour
 ce connecteur (#1239, refusé aussi à la pose) ; un nom de compte que l'équipe détient déjà

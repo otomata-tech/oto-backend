@@ -6,8 +6,8 @@ base64 ; et, pour une forme coupée, son début ou sa fin sur `FRAGMENT` caract�
 Une valeur de moins de `MINIMUM` caractères reste : la remplacer abîmerait le texte.
 
 Le travail est borné : seuls les `TEXTE_MAX` premiers caractères d'un texte s'examinent ; au
-delà de `VALEURS_MAX` valeurs ou de `VALEURS_TAILLE_MAX` caractères de valeurs, ou si le
-masquage échoue, le texte entier est retenu (`RETENU`). Sans valeur à chercher, le texte est
+delà de `VALEURS_MAX` valeurs, de `VALEURS_TAILLE_MAX` caractères de valeurs ou de huit niveaux
+d'imbrication, ou si le masquage échoue, le texte entier est retenu (`RETENU`). Sans valeur à chercher, le texte est
 rendu tel quel.
 """
 from __future__ import annotations
@@ -32,12 +32,19 @@ _PROFONDEUR = 8
 logger = logging.getLogger("oto_mcp.valeurs_secretes")
 
 
+class _TropProfond(Exception):
+    """Une valeur est rangée plus bas que `_PROFONDEUR` : elle n'a pas été relevée."""
+
+
 def valeurs(tool: Optional[str], arguments: Any) -> Optional[dict[str, str]]:
-    """`{valeur → marque}` des champs libres d'un appel ; None s'il y en a trop pour les
-    chercher."""
+    """`{valeur → marque}` des champs libres d'un appel ; None s'il y en a trop, ou de trop
+    imbriquées, pour les chercher."""
     trouvees: dict[str, str] = {}
-    for libre in journal_valeurs.valeurs(tool, arguments):
-        _relever(libre, _PROFONDEUR, trouvees)
+    try:
+        for libre in journal_valeurs.valeurs(tool, arguments):
+            _relever(libre, _PROFONDEUR, trouvees)
+    except _TropProfond:
+        return None
     if len(trouvees) > VALEURS_MAX or sum(map(len, trouvees)) > VALEURS_TAILLE_MAX:
         return None
     return trouvees
@@ -48,13 +55,12 @@ def _relever(v: Any, reste: int, trouvees: dict) -> None:
         return
     if isinstance(v, str):
         lu = appels_relayes.lire_json(v) if v.lstrip().startswith(("{", "[")) else None
-        if lu is not None and reste > 0:
+        if lu is not None:
             _relever(lu, reste - 1, trouvees)
-    if isinstance(v, dict) and reste > 0:
-        for sous in v.values():
-            _relever(sous, reste - 1, trouvees)
-    elif isinstance(v, (list, tuple)) and reste > 0:
-        for sous in v:
+    if isinstance(v, (dict, list, tuple)):
+        if v and reste <= 0:
+            raise _TropProfond
+        for sous in (v.values() if isinstance(v, dict) else v):
             _relever(sous, reste - 1, trouvees)
     elif isinstance(v, (str, int, float)) and not isinstance(v, bool):
         entiere = str(v)

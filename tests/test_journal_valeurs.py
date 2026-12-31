@@ -8,7 +8,7 @@ import json
 import pytest
 
 from _mcp_app import static_mcp
-from oto_mcp import calllog, journal_messages, journal_valeurs, providers
+from oto_mcp import calllog, journal_messages, journal_valeurs, providers, valeurs_secretes
 from oto_mcp.mcp_errors import McpError
 
 V = "valeur-inventee-4821"
@@ -147,3 +147,19 @@ def test_la_ligne_d_enveloppe_masque_avant_de_couper():
     garde = calllog._erreur_de_l_enveloppe(brut, args)
     assert len(garde) <= calllog.MAX_ERROR_CHARS and V[:8] not in garde
     assert calllog._erreur_de_l_enveloppe("y" * 900, {"name": "un_outil"}) == "y" * 500
+
+
+@pytest.mark.parametrize("en_texte", [False, True])
+def test_au_dela_de_la_profondeur_tout_le_texte_est_retenu(en_texte):
+    def ranger(niveaux):
+        v = "valeur-rangee-bas"
+        for _ in range(niveaux):
+            v = {"a": [v]}
+        return {"params": {"p": json.dumps(v) if en_texte else v}}
+
+    proche = valeurs_secretes.valeurs("oto_recipe", ranger(3))
+    assert "valeur-rangee-bas" not in valeurs_secretes.masquer(
+        "refus : valeur-rangee-bas", proche)
+    loin = valeurs_secretes.valeurs("oto_recipe", ranger(5))
+    assert valeurs_secretes.masquer(
+        "refus : valeur-rangee-bas", loin) == valeurs_secretes.RETENU

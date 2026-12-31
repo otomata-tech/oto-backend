@@ -222,7 +222,8 @@ def test_deux_effacements_enchaines_sur_le_meme_mois(conn):
 def test_l_origine_laissee_par_un_effacement_anterieur_bloque_sans_etre_retiree(conn):
     """Un effacement antérieur a laissé son origine (suppression coupée avant ce
     correctif) : elle porte aussi les lignes de l'org courante. Le second ne la retire
-    pas — elle n'est pas la sienne — mais ne se dit pas fait : il la nomme."""
+    pas — elle n'est pas la sienne — mais ne se dit pas fait : il la nomme, avant d'avoir
+    réécrit quoi que ce soit (l'archive à laquelle elle se compare doit rester en place)."""
     seau = Seau()
     origine = "journal/tool_calls/2026-08.csv.gz"
     apres_9 = "journal/tool_calls/2026-08.effacement-9.csv.gz"
@@ -234,8 +235,8 @@ def test_l_origine_laissee_par_un_effacement_anterieur_bloque_sans_etre_retiree(
     with pytest.raises(archives.ArchiveNonReecrite, match=r"effacement 9"):
         archives.reecrire(conn, seau, "seau", id_effacement=11, org_id=77, partants=(),
                           depuis_mois="2026-01")
-    assert origine in seau.objets
-    assert "journal/tool_calls/2026-08.effacement-9.effacement-11.csv.gz" in seau.objets
+    assert sorted(seau.objets) == [origine, apres_9]
+    assert conn.execute("SELECT cle FROM journal_archives").fetchone()["cle"] == apres_9
 
 
 # ── Seau versionné : retirer, c'est supprimer chaque version et chaque marqueur ──────
@@ -349,10 +350,10 @@ def test_la_sonde_vise_le_prefixe_des_archives():
     assert (archives.PREFIXE, archives.LOCK_KEY) == (mod.S3_PREFIX, mod.LOCK_KEY)
 
 
-def test_le_premier_effacement_reprend_sous_le_suffixe_d_un_second(conn):
-    """A (5) réécrit le mois, sa suppression est coupée ; B (9) empile son suffixe, retire
-    SON origine, puis s'arrête sur celle de A. A reprend : son id est dans la chaîne, plus
-    au plus proche — il retire son origine ; B finit ensuite."""
+def test_un_second_effacement_attend_que_le_premier_ait_fini_sa_reprise(conn):
+    """A (5) réécrit le mois, sa suppression est coupée ; B (9) s'arrête sur l'origine de A
+    sans rien réécrire. A reprend : son archive est encore là, la preuve se refait ; B
+    passe ensuite."""
     seau = SeauQuiRefuseUneSuppression()
     origine = "journal/tool_calls/2026-08.csv.gz"
     apres_5 = "journal/tool_calls/2026-08.effacement-5.csv.gz"
@@ -369,14 +370,14 @@ def test_le_premier_effacement_reprend_sous_le_suffixe_d_un_second(conn):
                                                           r"l'effacement 5\)"):
         archives.reecrire(conn, seau, "seau", id_effacement=9, org_id=77, partants=(),
                           depuis_mois="2026-01")
-    assert sorted(seau.objets) == [origine, apres_9]
+    assert sorted(seau.objets) == [origine, apres_5]
     archives.reecrire(conn, seau, "seau", id_effacement=5, org_id=ORG, partants=(),
                       depuis_mois="2026-01")
+    assert sorted(seau.objets) == [apres_5]
     archives.reecrire(conn, seau, "seau", id_effacement=9, org_id=77, partants=(),
                       depuis_mois="2026-01")
     assert sorted(seau.objets) == [apres_9]
     assert [r[0] for r in _relire(seau, apres_9)] == ["3"]
-    assert apres_5 not in seau.objets
 
 
 def test_seau_versionne_un_marqueur_sans_version_ne_bloque_pas_un_marqueur_sur_version_si(conn):

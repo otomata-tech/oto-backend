@@ -87,6 +87,11 @@ class Releve(NamedTuple):
     tenant: int
     empreinte: str      # sha256 de l'en-tête et des enregistrements HORS tenant, dans l'ordre
 
+    @property
+    def reecrite(self) -> Releve:
+        """Ce que doit porter, exactement, cette archive une fois réécrite."""
+        return Releve(self.total - self.tenant, 0, self.empreinte)
+
 
 @dataclass
 class Mois:
@@ -156,12 +161,15 @@ def _parcourir(corps, tenant: Tenant) -> Iterator[tuple[str, bool | None]]:
             yield brut, du_tenant(champs)
 
 
-def _compter(corps, tenant: Tenant) -> Releve:
+def _compter(corps, tenant: Tenant, sortie: io.TextIOBase | None = None) -> Releve:
+    """Le relevé d'une archive ; ce qu'on en garde est recopié dans `sortie`, s'il y en a une."""
     total = part = 0
     empreinte = hashlib.sha256()
     for brut, du in _parcourir(corps, tenant):
         if not du:
             empreinte.update(brut.encode("utf-8"))
+            if sortie is not None:
+                sortie.write(brut)
         if du is None:
             continue
         total += 1
@@ -201,13 +209,20 @@ def _lire(s3, bucket: str, cle: str, version: str | None):
     return s3.get_object(Bucket=bucket, Key=cle, **lecture)["Body"]
 
 
-def _relever(s3, bucket: str, cle: str, version: str | None, tenant: Tenant) -> Releve:
+def relever(s3, bucket: str, cle: str, version: str | None, tenant: Tenant) -> Releve:
     """Relit une version entière. Tout échec de lecture (stockage, gzip, encodage, CSV) est
     le même refus : une version qui ne se relit pas ne prouve rien."""
     try:
         return _compter(_lire(s3, bucket, cle, version), tenant)
     except Exception as e:  # noqa: BLE001 — nommé, jamais tu
         raise ArchiveDiscordante(f"illisible ({type(e).__name__} : {e})") from e
+
+
+def filtrer(s3, bucket: str, cle: str, version: str | None, tenant: Tenant,
+            chemin: str) -> Releve:
+    """Écrit dans `chemin` ce qu'on garde d'une version, octet pour octet ; rend son relevé."""
+    with gzip.open(chemin, "wt", encoding="utf-8", newline="") as sortie:
+        return _compter(_lire(s3, bucket, cle, version), tenant, sortie)
 
 
 def _anciennes(s3, bucket: str, cle: str) -> list[str]:
@@ -253,7 +268,7 @@ def compter(conn, s3, bucket: str, tenant: Tenant, extrait: str | None = None) -
             continue
         chemin = _nom_extrait(extrait, m.mois) if extrait else None
         if m.tenant == 0 and chemin and os.path.exists(chemin):
-            n, part, _ = _compter_fichier(chemin, tenant)
+            n, part, _ = compter_fichier(chemin, tenant)
             if n == part and m.total == m.inscrites - n:
                 m.registre_en_retard = True
                 continue
@@ -274,7 +289,7 @@ def _nom_extrait(dossier: str, mois: str) -> str:
     return os.path.join(dossier, f"{mois}.csv.gz")
 
 
-def _compter_fichier(chemin: str, tenant: Tenant) -> Releve:
+def compter_fichier(chemin: str, tenant: Tenant) -> Releve:
     with open(chemin, "rb") as f:
         return _compter(f, tenant)
 
@@ -298,7 +313,7 @@ def extraire(s3, bucket: str, tenant: Tenant, mois: list[Mois], dossier: str) ->
             for brut, du in _parcourir(_lire(s3, bucket, m.cle, m.version), tenant):
                 if du is None or du:
                     sortie.write(brut)
-        total, part, _ = _compter_fichier(partiel, tenant)
+        total, part, _ = compter_fichier(partiel, tenant)
         if not (total == part == m.tenant):
             raise ArchiveDiscordante(f"{partiel} : {total} enregistrements relus dont {part} "
                                      f"du tenant, pour {m.tenant} comptés")
@@ -309,7 +324,7 @@ def extraire(s3, bucket: str, tenant: Tenant, mois: list[Mois], dossier: str) ->
 
 def _compter_fichier_sur(chemin: str, tenant: Tenant) -> tuple[int, int]:
     try:
-        return _compter_fichier(chemin, tenant)[:2]
+        return compter_fichier(chemin, tenant)[:2]
     except (OSError, EOFError, ArchiveDiscordante):
         return (-1, -1)
 
@@ -373,14 +388,14 @@ def _prouver_reprise(s3, bucket: str, tenant: Tenant, m: Mois,
                                      f"({m.version} → {courante})")
         if not ids:
             raise ArchiveDiscordante(f"aucune version ancienne à comparer à {courante}")
-        relue = _relever(s3, bucket, m.cle, courante, tenant)
+        relue = relever(s3, bucket, m.cle, courante, tenant)
         if relue[:2] != (m.total, 0):
             raise ArchiveDiscordante(f"la version courante {courante} porte {relue.total} "
                                      f"enregistrements dont {relue.tenant} du tenant, pour "
                                      f"{m.total} et 0 comptés")
         for vid in ids:
             attendu = Releve(m.total + retirees, retirees, relue.empreinte)
-            ancienne = _relever(s3, bucket, m.cle, vid, tenant)
+            ancienne = relever(s3, bucket, m.cle, vid, tenant)
             if ancienne != attendu:
                 raise ArchiveDiscordante(
                     f"la version ancienne {vid} et la version courante {courante} ne gardent "
@@ -411,11 +426,8 @@ def _reecrire_mois(conn, s3, bucket: str, tenant: Tenant, m: Mois,
     fd, chemin = tempfile.mkstemp(prefix=f"tool_calls-{m.mois}-", suffix=".csv.gz")
     os.close(fd)
     try:
-        with gzip.open(chemin, "wt", encoding="utf-8", newline="") as sortie:
-            for brut, du in _parcourir(_lire(s3, bucket, m.cle, ancienne), tenant):
-                if not du:
-                    sortie.write(brut)
-        if _compter_fichier(chemin, tenant) != attendu:
+        filtrer(s3, bucket, m.cle, ancienne, tenant, chemin)
+        if compter_fichier(chemin, tenant) != attendu:
             raise ArchiveDiscordante(f"{m.mois} : la réécriture locale ne porte pas "
                                      f"exactement les {m.reste} lignes gardées — rien n'est "
                                      "déposé")
@@ -428,7 +440,7 @@ def _reecrire_mois(conn, s3, bucket: str, tenant: Tenant, m: Mois,
                                  f"(ancienne {ancienne}, nouvelle {nouvelle}) — rien n'est "
                                  "supprimé, examiner les versions de la clé")
     try:
-        relu = _relever(s3, bucket, m.cle, nouvelle, tenant)
+        relu = relever(s3, bucket, m.cle, nouvelle, tenant)
     except ArchiveDiscordante as e:
         _echec(s3, bucket, m, ancienne, nouvelle, f"{e}, pour {m.reste} et 0 attendus")
     if relu != attendu:

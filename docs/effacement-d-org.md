@@ -144,15 +144,19 @@ travail liste ce qu'il ferait et n'écrit rien. Dans l'ordre, chaque étape not�
    (il élargirait un accès), une instance de connecteur héritée est détachée ;
 6. **archives froides du journal** (`effacement/archives.py`) : chaque mois archivé depuis
    la création de l'org est relu en flux et redéposé SANS ses lignes, sous une clé neuve
-   (une archive n'est jamais écrasée), recompté, repointé dans `journal_archives`, puis
-   l'ancien objet retiré — sous le verrou consultatif de l'archivage. Une suppression
-   coupée se rejoue au passage suivant ; un objet retiré l'est pour de bon (versions et
+   (une archive n'est jamais écrasée), repointé dans `journal_archives`, puis l'ancien objet
+   retiré — sous le verrou consultatif de l'archivage. Une **preuve de contenu**, la même que
+   la purge d'un tenant (`export_perimetre/purge_archives.py`), précède tout retrait : l'objet
+   neuf et chaque version de l'ancien, relus du stockage, gardent les mêmes lignes (même
+   nombre, même empreinte, rien de l'org). Preuve impossible : le mois lève, rien n'est
+   retiré. Une suppression coupée se rejoue au passage suivant, preuve refaite ; un objet retiré l'est pour de bon (versions et
    marqueurs compris sur un seau versionné) ; l'étape n'est notée que s'il ne reste rien
    d'aucun objet d'origine (la chaîne entière, quand plusieurs effacements ont touché le
    mois : ni objet, ni version — un marqueur sans version ne porte rien), sinon elle lève
    en le nommant (marche à suivre plus bas). Une origine
    laissée par un effacement ANTÉRIEUR n'est pas retirée d'office : elle arrête
-   l'effacement en cours, nommée ;
+   l'effacement en cours, nommée, avant toute réécriture d'archive (l'effacement antérieur
+   doit pouvoir y comparer son origine) ;
 7. **done**.
 
 Les objets du stockage sont ceux des colonnes de clé, des colonnes d'URL, ET de toute URL

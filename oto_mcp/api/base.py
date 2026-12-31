@@ -566,7 +566,8 @@ async def _authenticate(
                 sub, email=access_token.claims.get("email"),
                 name=access_token.claims.get("name"),
                 locale=_locale_from_accept_language(request.headers.get("accept-language")),
-                email_verified=email_verifie is True, par_jeton=True,
+                email_verified=email_verifie is True,
+                mention_absente=access_token.claims.get("email_verified") is None, par_jeton=True,
                 invitation=request.headers.get(inscriptions.EN_TETE)))
     except (db.CompteEnPause, db.TenantDesactive, inscriptions.InscriptionsFermees) as refus:
         # L'ANCIEN identifiant d'un compte mis en pause. Il n'a pas de ligne à lui

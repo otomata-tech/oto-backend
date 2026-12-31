@@ -82,8 +82,13 @@ _ADRESSE_RETENUE_SQL = """CASE WHEN %(verifiee)s
 
 def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = None,
                 locale: Optional[str] = None, *, email_verified: bool = False,
+                mention_absente: bool = False,
                 par_jeton: bool = False, invitation: Optional[str] = None) -> None:
     """Create the user row if missing, refresh email/name if known.
+
+    `mention_absente` : le jeton présenté ne porte pas `email_verified` du tout. Seul ce
+    cas fait consulter l'annuaire sur une adresse nouvelle (`auth.adresse_annuaire`) ;
+    une mention fausse ou illisible ne consulte rien.
 
     `email_verified` : le claim OIDC du jeton qui présente `email` (vrai SEULEMENT si
     le jeton le dit). Il ouvre, à la naissance du compte, l'acceptation automatique des
@@ -151,7 +156,8 @@ def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = Non
             )
             SELECT EXISTS (SELECT 1 FROM ins) AS inserted,
                    (SELECT ancienne FROM maj) AS ancienne,
-                   (SELECT nouvelle FROM maj) AS nouvelle
+                   (SELECT nouvelle FROM maj) AS nouvelle,
+                   (SELECT email FROM users WHERE sub = %(sub)s) AS enregistree
             """,
             {"sub": sub, "email": email, "name": name, "locale": locale,
              "verifiee": email_verified},
@@ -240,6 +246,11 @@ def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = Non
     if row and row.get("ancienne") and row["ancienne"] != row.get("nouvelle"):
         from ..auth import alerte_adresse_admin
         alerte_adresse_admin.signaler(sub, row["ancienne"], row["nouvelle"])
+    enregistree = row.get("enregistree") if row else None
+    if (mention_absente and email and enregistree
+            and enregistree.strip().lower() != email.strip().lower()):
+        from ..auth import adresse_annuaire
+        adresse_annuaire.confirmer(sub, email)
     # Les DEUX effets de première inscription sont tentés, PUIS l'échec est rendu :
     # que l'un tombe ne dispense pas de l'autre, et l'erreur finale dit lesquels ont
     # manqué. Ils n'étaient ni journalisés ni remontés jusqu'au 2026-08-27 (sites B8
@@ -311,6 +322,22 @@ def upsert_user(sub: str, email: Optional[str] = None, name: Optional[str] = Non
     # Le rapprochement reste possible en acte d'OPÉRATEUR : `migrate_sub(old, new,
     # operator_source=…)`, où « ces deux subs sont la même personne » est tranché hors
     # du code (ADR 0052 §6). Ce qui est retiré, c'est son déclenchement automatique.
+
+
+def remplacer_adresse(sub: str, adresse: str) -> None:
+    """Remplace l'adresse d'un compte EXISTANT par une adresse que l'annuaire garantit
+    (`auth.adresse_annuaire`), et signale le remplacement comme `upsert_user`. Ne crée
+    aucune ligne."""
+    with _connect() as conn:
+        row = conn.execute(
+            "UPDATE users SET email = %(email)s, updated_at = NOW() FROM users AS avant "
+            "WHERE users.sub = %(sub)s AND avant.sub = users.sub "
+            "AND users.email IS DISTINCT FROM %(email)s "
+            "RETURNING avant.email AS ancienne",
+            {"sub": sub, "email": adresse}).fetchone()
+    if row and row["ancienne"]:
+        from ..auth import alerte_adresse_admin
+        alerte_adresse_admin.signaler(sub, row["ancienne"], adresse)
 
 
 @lecture_d_appel

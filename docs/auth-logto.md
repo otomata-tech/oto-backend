@@ -716,9 +716,10 @@ jeton API (`oto_`), jeton sans le claim ou d'une autre forme qu'un booléen (jou
 
 **L'adresse enregistrée (`users.email`) ne se remplace que par une adresse dite vérifiée**
 (`db.users.upsert_user`, les deux faces) : un jeton où `email_verified` n'est pas `true`
-remplit une ligne neuve ou sans adresse, et ne change jamais celle qui y est. Un annuaire
-qui n'émet pas le claim garde donc l'adresse de la première connexion : pour qu'elle suive,
-son script de claims doit le poser. Sur un compte `admin` ou `super_admin`, le remplacement
+remplit une ligne neuve ou sans adresse, et ne change jamais celle qui y est. Quand le jeton
+n'a pas le claim, l'adresse primaire de l'annuaire de l'installation est lue hors de la
+requête (`auth/adresse_annuaire.py`) : la même que celle du jeton, elle remplace. Un compte
+d'un annuaire tiers qui n'émet pas le claim garde l'adresse de la première connexion. Sur un compte `admin` ou `super_admin`, le remplacement
 est signalé à l'ancienne adresse, aux autres admins de la plateforme et au suivi d'erreurs
 (`auth/alerte_adresse_admin.py`, #1986).
 

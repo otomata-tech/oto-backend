@@ -185,6 +185,7 @@ chemins = [
   "oto_mcp/auth/revocation_2fa.py",
   "oto_mcp/auth/alerte_facteurs_admin.py",  # alerte des facteurs d'un admin : courriels + suivi
   "oto_mcp/auth/alerte_adresse_admin.py",  # alerte d'un changement d'adresse d'un admin
+  "oto_mcp/auth/adresse_annuaire.py",  # adresse confirmée par l'annuaire, hors requête
   "oto_mcp/auth/empreintes_2fa_pose.py",
   "oto_mcp/auth/platform_worker.py",
   "oto_mcp/auth/service_identity.py",

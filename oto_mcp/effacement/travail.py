@@ -33,7 +33,7 @@ import logging
 import os
 from datetime import datetime, timedelta, timezone
 
-from . import archives, demandes, externes, purge
+from . import alerte, archives, demandes, externes, purge
 from .perimetre import Instantane, rafraichir
 
 _log = logging.getLogger("oto_mcp.effacement")
@@ -71,6 +71,8 @@ def passer(*, dry_run: bool = False) -> dict:
             out["echecs"] += 1
             continue
         out["terminees" if fini else "en_attente"] += 1
+    # Même sans rien à faire avancer : un courriel refusé hier repart.
+    alerte.signaler_arretes()
     return out
 
 

@@ -979,6 +979,27 @@ def send_role_applicatif_email(to: str, *, ecart: str) -> bool:
         mention=_charte.mention_transactionnelle(m, None), locale="fr"))
 
 
+def send_effacement_arrete_email(to: str, *, id_effacement: int, org_id: int, essais: int,
+                                 erreur: str, base_purgee: bool) -> bool:
+    """L'alerte d'équipe du minuteur de maintenance : un effacement d'org est arrêté
+    (`effacement.alerte`, docs/effacement-d-org.md). `erreur` : son type, jamais son texte."""
+    m = _charte.marque(None)
+    subject = f"[équipe] Effacement {int(id_effacement)} arrêté après {int(essais)} échecs"
+    fait = ("La base est déjà purgée : il reste les archives du journal." if base_purgee else
+            "La base n'est pas purgée ; des gestes hors base ont pu être faits, le reçu les dit.")
+    contenu = (
+        f'<p style="{_charte.PARA}">L\'effacement <strong>{int(id_effacement)}</strong> (org '
+        f'{int(org_id)}) a échoué {int(essais)} fois : plus aucun passage ne le reprend. '
+        f'Dernière erreur : <code>{_email._esc(erreur)}</code>.</p>'
+        f'<p style="{_charte.PARA}">{fait}</p>'
+        f'<p style="{_charte.PARA}">Lire <code>last_error</code> et <code>receipt</code> dans '
+        f'<code>org_erasures</code>, corriger la cause, puis remettre la demande en file '
+        f'(<code>docs/effacement-d-org.md</code>).</p>')
+    return _envoyer(m, to, subject, _charte.page(
+        m, contenu, preheader="un effacement attend un opérateur",
+        mention=_charte.mention_transactionnelle(m, None), locale="fr"))
+
+
 #: Le changement de double authentification, lu par une personne (événement Logto, ou
 #: la remise à zéro par un opérateur, `alerte_facteurs_admin.REMISE_A_ZERO`).
 _CHANGEMENTS_FACTEURS = {

@@ -35,7 +35,7 @@ restent des gestes qui ne détruisent rien.
 | `cancelled` | admin de l'org ou super admin | possible jusqu'au début de la purge ; la suspension posée par la confirmation est levée (et elle seule : une suspension d'une autre origine reste). |
 | `expired` | — | lien non utilisé en 72 h. |
 | `running` | `oto-mcp maintenance effacements` | les étapes ci-dessous, chacune notée au reçu ; un échec garde l'état et rejoue au passage suivant. |
-| `failed` | — | 5 échecs : un opérateur lit `last_error`. |
+| `failed` | — | 5 échecs : l'équipe reçoit un courriel, un opérateur lit `last_error`. |
 | `done` | — | reçu écrit ; nom de l'org, adresse de confirmation et périmètre retirés de la demande ; mail « c'est fait ». |
 
 Surfaces (REST seule — le jeton est un secret porteur, aucune face MCP ne le reçoit) :
@@ -177,8 +177,16 @@ l'annulation** : `op=resume` (super admin, commerce) refuse en 409 `erasure_sche
 Ce que l'effacement ne touche pas, et le dit : les **sauvegardes** de la base expirent selon
 leur rétention (dépôt `infra`) ; les événements **Sentry** selon la leur ; le **bac à
 sable** d'un abonnement de modèle (`user_model_subscriptions.sandbox_id`) vit hors base et
-n'est pas détruit par ce geste. Un passage en échec est journalisé (Sentry) et rejoué ;
-au-delà de 5, la demande passe en `failed` et attend un opérateur — aucune alerte dédiée.
+n'est pas détruit par ce geste.
+
+Un passage en échec est au journal de l'unité `oto-mcp-maintenance` (pas à Sentry, que ce
+processus n'initialise pas) et rejoué ; au cinquième, la demande passe en `failed` et attend un
+opérateur. **L'équipe est prévenue au même passage** (`effacement/alerte.py`) : un courriel aux
+admins de plateforme de l'instance, comme les autres alertes du minuteur, avec le numéro de
+l'effacement, celui de l'org, le type de l'erreur et si la base est déjà purgée. Une fois par
+arrêt (`receipt.alerte_echec`) ; refusé par toutes les adresses, il repart au passage suivant.
+Il ne part pas si le minuteur ne tourne pas, si `OTO_EFFACEMENTS` est absent, ou si l'instance
+n'a aucun admin de plateforme joignable (une ligne ERROR le dit).
 
 ### Marche à suivre : un objet d'archive hors registre
 

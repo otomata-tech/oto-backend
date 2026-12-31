@@ -45,6 +45,9 @@ CAS = {
                              "body": [LIBRE], "params": {"q": V}, "headers": {"X-Version": V}},
                  ("/fiches", "X-Version")),
     "api-post": ("api_post", {"path": "/fiches", "body": LIBRE}, ("/fiches", "nom")),
+    "champs-personnalises": ("skipcall_act", {"op": "create_contact", "custom_fields": LIBRE},
+                             ("create_contact", "nom")),
+    "filtres": ("skipcall", {"op": "list_calls", "filters": LIBRE}, ("list_calls", "nom")),
     "ancien-nom": ("http_act", {"op": "call", "operation": "lire_fiche", "args": LIBRE},
                    ("lire_fiche", "nom")),
 }

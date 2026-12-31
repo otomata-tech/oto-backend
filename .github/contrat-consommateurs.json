@@ -1,12 +1,5 @@
 [
   {
-    "nom": "oto-dashboard",
-    "depot": "otomata-tech/oto-app",
-    "chemin": "dashboard/frontend/openapi/oto-openapi.json",
-    "chemin_admin": "dashboard/frontend/openapi/oto-openapi-admin.json",
-    "secret": "OTO_COMMERCE_CONTRACT_KEY"
-  },
-  {
     "nom": "oto-commerce",
     "depot": "otomata-tech/oto-app",
     "chemin": "commerce/api/openapi-service.json",

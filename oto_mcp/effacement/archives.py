@@ -245,15 +245,16 @@ def _temoin(id_effacement: int | str) -> str:
     return f"{PREFIXE}/sonde-effacement-{id_effacement}"
 
 
-def refuser_hors_registre(conn, s3, seau: str, statut: str | None,
-                          sauf: int | None = None) -> None:
-    """Lève `ObjetsHorsRegistre` si le préfixe des archives porte une donnée que le registre
-    ne cite pas. Ne supprime rien. `sauf` : l'effacement en cours, dont le passage retire
-    l'origine et adopte la neuve.
+def hors_registre(conn, s3, seau: str, statut: str | None,
+                  sauf: int | None = None) -> list[str]:
+    """Ce que le préfixe des archives porte et que le registre ne cite pas, une ligne par clé
+    avec ce qu'on en sait. Ne lève pas pour ce qu'il trouve, ne supprime rien. `sauf` :
+    l'effacement en cours, dont le passage retire l'origine et adopte la neuve.
 
-    L'appelant tient le verrou de l'archivage : un objet que l'archivage vient de déposer et
-    n'a pas encore inscrit ne se voit donc pas ici, sauf d'un passage coupé, que le suivant
-    reprend. Le registre se lit APRÈS le seau, sur la connexion du verrou : perdue, elle lève."""
+    Sous le verrou de l'archivage, un objet que l'archivage vient de déposer et n'a pas encore
+    inscrit ne se voit pas ici, sauf d'un passage coupé, que le suivant reprend ; SANS le
+    verrou, il peut y paraître. Le registre se lit APRÈS le seau, sur la connexion du verrou :
+    perdue, elle lève."""
     presentes = retrait_seau.cles(s3, seau, statut, f"{PREFIXE}/")
     citees = {r["cle"] for r in conn.execute(
         "SELECT cle FROM journal_archives WHERE cle <> ''").fetchall()}
@@ -272,6 +273,14 @@ def refuser_hors_registre(conn, s3, seau: str, statut: str | None,
             a_reprendre = chaine[0][1] in citees
         if not (a_reprendre and id_eff == sauf):
             restes.append(f"{cle} ({etat}{'' if id_eff is None else f' {id_eff}'})")
+    return restes
+
+
+def refuser_hors_registre(conn, s3, seau: str, statut: str | None,
+                          sauf: int | None = None) -> None:
+    """Lève `ObjetsHorsRegistre` si le relevé (`hors_registre`) trouve quelque chose.
+    L'appelant tient le verrou de l'archivage."""
+    restes = hors_registre(conn, s3, seau, statut, sauf)
     if restes:
         raise ObjetsHorsRegistre(
             f"{len(restes)} objet(s) sous {PREFIXE}/ que le registre ne cite pas "

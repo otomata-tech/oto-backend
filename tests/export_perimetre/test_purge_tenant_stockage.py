@@ -396,6 +396,57 @@ def test_extraire_remet_le_journal_et_les_lignes_tardives_sans_secret(base, tmp_
     assert manifeste["tables"]["runner_triggers"] == 1
 
 
+OUBLIE = "journal/tool_calls/2026-01-02.csv.gz"
+
+
+def _a_blanc(script, base, dossier) -> int:
+    return script.main(["tout", "--tenant", base[F]["slug"], "--dossier", str(dossier)])
+
+
+@STATUTS
+def test_a_blanc_les_objets_hors_registre_sont_nommes_sans_rien_ecrire(base, seau, tmp_path,
+                                                                       monkeypatch, capsys):
+    """Le relevé du passage, après les comptes, sans refuser et sans le verrou."""
+    script = _script(monkeypatch, seau)
+    monkeypatch.setenv("DATABASE_URL", base["dsn"])
+    _poser_archive(base, seau, F, E)
+    seau.poser(OUBLIE, seau.versions[CLE][0][1])
+    avant = {k: list(v) for k, v in seau.versions.items()}
+    try:
+        with psycopg.connect(base["dsn"], autocommit=True) as archivage:
+            archivage.execute("SELECT pg_advisory_lock(%s)", (0x07C11,))
+            assert _a_blanc(script, base, tmp_path / "un") == 0
+            archivage.execute("SELECT pg_advisory_unlock(%s)", (0x07C11,))
+        sortie = capsys.readouterr().out
+        assert "Objets d'archive hors registre : 1 " in sortie
+        assert "relevé fait hors verrou, un archivage en cours peut y paraître" in sortie
+        assert f"{OUBLIE} (jamais inscrit)" in sortie and "s'arrêterait" in sortie
+        assert sortie.index("3 ligne(s) à retirer") < sortie.index("hors registre")
+        assert seau.versions == avant and _lignes(base) == 8
+        del seau.versions[OUBLIE]
+        assert _a_blanc(script, base, tmp_path / "deux") == 0
+        sortie = capsys.readouterr().out
+        assert "hors registre : 0 " in sortie and "s'arrêterait" not in sortie
+    finally:
+        _vider(base, seau)
+
+
+def test_a_blanc_un_releve_refuse_ne_fait_pas_perdre_les_comptes(base, tmp_path, script, s3,
+                                                                 monkeypatch, capsys):
+    from oto_mcp import retrait_seau
+
+    def refus(*_):
+        raise ClientError({"Error": {"Code": "AccessDenied"}}, "ListObjectVersions")
+    monkeypatch.setattr(retrait_seau, "cles", refus)
+    _poser_archive(base, s3, F, E)
+    try:
+        with pytest.raises(ClientError):
+            _a_blanc(script, base, tmp_path / "un")
+        assert "3 ligne(s) à retirer" in capsys.readouterr().out
+    finally:
+        _vider(base, s3)
+
+
 def test_tout_en_un_passage_avec_constat_puis_rien(base, tmp_path, script, s3, capsys):
     _, autres = _poser_archive(base, s3, E, F)
     slug, dossier = base[E]["slug"], str(tmp_path / "passage")

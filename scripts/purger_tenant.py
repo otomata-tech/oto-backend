@@ -42,7 +42,11 @@ from psycopg.rows import dict_row
 _RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_RACINE))
 
-from oto_mcp.effacement.archives import ObjetsHorsRegistre, refuser_hors_registre  # noqa: E402
+from oto_mcp.effacement.archives import (  # noqa: E402
+    ObjetsHorsRegistre,
+    hors_registre,
+    refuser_hors_registre,
+)
 from oto_mcp.export_perimetre import (purge, purge_archives, purge_objets,  # noqa: E402
                                       purge_remise)
 from oto_mcp.export_perimetre.perimetre import PerimetreRefuse  # noqa: E402
@@ -200,6 +204,19 @@ def _archives_texte(archives: dict) -> str:
                      f"{a['tenant']} ligne(s) à retirer" for mois, a in archives.items())
 
 
+def _releve_texte(conn, s3, bucket: str, statut: str | None) -> str:
+    """Le relevé que le passage joue avant de réécrire les archives, dit sans refuser."""
+    with purge.en_lecture_seule(conn):
+        restes = hors_registre(conn, s3, bucket, statut)
+    lignes = [f"\nObjets d'archive hors registre : {len(restes)} "
+              "(relevé fait hors verrou, un archivage en cours peut y paraître)",
+              *(f"  {r}" for r in restes)]
+    if restes:
+        lignes.append("  Le passage s'arrêterait dessus (ObjetsHorsRegistre) : à traiter avant, "
+                      "voir docs/purge-de-tenant.md.")
+    return "\n".join(lignes)
+
+
 # ── tout ─────────────────────────────────────────────────────────────────────────────
 
 def tout(args) -> int:
@@ -230,6 +247,8 @@ def _a_blanc(args, conn, _mod, bucket, s3) -> int:
                      ensure_ascii=False, default=str))
     print(f"\nArchives (versionnement du seau : {avant['seau_versionnement']}) :\n"
           + _archives_texte(avant["archives"]))
+    # APRÈS les comptes : un relevé que le stockage refuse ne les fait pas perdre.
+    print(_releve_texte(conn, s3, bucket, avant["seau_versionnement"]))
     print(f"\nÀ BLANC : rien n'a été écrit en base ni sur le stockage. Périmètre figé dans "
           f"{os.path.join(args.dossier, 'etat.json')}.")
     return 0

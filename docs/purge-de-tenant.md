@@ -112,7 +112,8 @@ reste refusée si personne ne l'a classée. Ses tests se jouent sous ce rôle.
 - `ObjetsHorsRegistre` : le préfixe des archives porte un objet que le registre ne cite pas,
   nommé par sa clé. Il peut porter des lignes du tenant, et ne serait ni compté ni réécrit. À
   traiter d'abord (`docs/effacement-d-org.md`, « un objet d'archive hors registre »), puis
-  rejouer sur le même dossier.
+  rejouer sur le même dossier. Le compte à blanc joue le même relevé et nomme ces clés, sans
+  s'arrêter : les traiter avant le passage, qui ne les rencontre qu'une fois la base purgée.
 
 ## Le passage, dans l'ordre
 
@@ -143,7 +144,9 @@ On garde du passage le constat remis, sans les listes d'identifiants, dans le do
 demande. Une extraction prise ailleurs (`--extraction-faite E`) se détruit avec le reste.
 
 Le compte à blanc tourne dans une transaction `READ ONLY` explicite, et ne prend pas le
-verrou de l'archivage quotidien. Le passage enchaîne :
+verrou de l'archivage quotidien : son relevé des objets hors registre, donné après les comptes,
+est « fait hors verrou, un archivage en cours peut y paraître » (le rejouer si une clé du jour y
+figure). Le passage enchaîne :
 
 1. **Vérification du relevé** : tant que le tenant existe, son périmètre frais doit
    égaler le périmètre figé, sinon `releve_perime`.

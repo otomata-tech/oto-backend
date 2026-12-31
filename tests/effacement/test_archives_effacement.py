@@ -50,6 +50,14 @@ class Seau:
     def delete_object(self, Bucket, Key):  # noqa: N803
         self.objets.pop(Key, None)
 
+    def get_paginator(self, nom):
+        assert nom == "list_objects_v2"
+
+        class _P:
+            def paginate(_, Bucket, Prefix):  # noqa: N803
+                return [{"Contents": [{"Key": k}]} for k in self.objets if k.startswith(Prefix)]
+        return _P()
+
 
 def _archive(lignes: list[list[str]]) -> bytes:
     tampon = io.StringIO()
@@ -406,8 +414,10 @@ def test_seau_versionne_le_retrait_traverse_les_pages_pour_la_seule_cle_exacte(c
     seau, origine = _versionne_avec(conn, [["1", "t", "x", str(ORG), "t", "{}"],
                                            ["2", "t", "voisin", "7", "t", "{}"]])
     seau.poser(origine, seau.versions[origine][0][1])               # une 2e version
-    voisine = origine + ".partiel"                                  # même préfixe
+    voisine = origine + ".partiel"            # même préfixe, archive d'un mois plus ancien
     seau.poser(voisine, b"autre")
+    conn.execute("INSERT INTO journal_archives (mois, cle, lignes) VALUES ('2025-12', %s, 1)",
+                 (voisine,))
     seau.par_page = 1
     archives.reecrire(conn, seau, "seau", id_effacement=9, org_id=ORG, partants=(),
                       depuis_mois="2026-01")

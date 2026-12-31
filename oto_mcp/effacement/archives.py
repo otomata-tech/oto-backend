@@ -30,14 +30,17 @@ Retirer un objet, c'est le retirer POUR DE BON (`retrait_seau`) : sur un seau ve
 un `delete_object` sans versionId ne pose qu'un marqueur et laisse ses versions lisibles ;
 chaque version et chaque marqueur est donc supprimé par son versionId.
 
-L'étape n'est faite que si RIEN d'un objet d'origine ne reste : avant de rendre, chaque
-clé d'origine des mois réécrits (la chaîne entière, quand plusieurs effacements ont touché
-le même mois) est contrôlée — ni objet, ni version (un marqueur sans aucune version ne
-porte aucune donnée). Celle de cet effacement est retirée ci-dessus ; celle d'un effacement
-ANTÉRIEUR n'est pas la sienne à retirer : elle lève, nommée, et AVANT toute réécriture.
-Réécrire par-dessus ferait disparaître l'objet auquel cette origine se compare, et
-l'effacement antérieur ne pourrait plus refaire sa preuve. Elle porte pourtant les lignes de
-l'org (une archive réécrite ne fait que retirer) : se dire fait en la laissant serait faux.
+L'étape n'est faite que si le registre cite TOUT ce que porte le préfixe des archives
+(`refuser_hors_registre`, un relevé du seau, qui ne supprime rien). Un objet qu'il ne cite pas
+porte peut-être des lignes de l'org, et rien ne le réécrira : se dire fait en le laissant serait
+faux. Le relevé est joué deux fois, sous le verrou :
+- AVANT toute réécriture, en laissant de côté ce que ce passage va traiter lui-même (son
+  origine à retirer, sa neuve à adopter). L'origine ou la neuve d'un AUTRE effacement coupé
+  arrête celui-ci : réécrire le mois par-dessus changerait l'archive à laquelle elles se
+  comparent, et leur effacement ne pourrait plus ni les adopter ni refaire sa preuve ;
+- APRÈS, sans exception.
+Sur un seau versionné, une version compte, même sous un marqueur ; un marqueur sans version ne
+porte aucune donnée.
 
 `sonder` éprouve, au démarrage de l'effacement et avant tout geste irréversible, les
 droits de suppression de la clé du stockage sur le préfixe des archives.
@@ -71,6 +74,11 @@ _ESPACE_MIN = 2 * 1024**3
 
 class ArchiveNonReecrite(RuntimeError):
     pass
+
+
+class ObjetsHorsRegistre(ArchiveNonReecrite):
+    """Des objets du préfixe des archives que `journal_archives` ne cite pas. Le message les
+    nomme par leur clé ; aucun n'est lu ni retiré."""
 
 
 class DroitManquant(RuntimeError):
@@ -159,7 +167,7 @@ def reecrire(conn, s3, seau: str, *, id_effacement: int, org_id: int,
                                  "passage suivant")
     try:
         statut = retrait_seau.statut_versionnement(s3, seau)
-        _aucune_origine_restante(conn, s3, seau, statut, depuis_mois, sauf=id_effacement)
+        refuser_hors_registre(conn, s3, seau, statut, sauf=id_effacement)
         regle = _regle(org_id, set(partants))
         mois = conn.execute(
             "SELECT mois, cle, lignes FROM journal_archives "
@@ -171,7 +179,7 @@ def reecrire(conn, s3, seau: str, *, id_effacement: int, org_id: int,
             if n:
                 reecrits += 1
                 retirees_total += n
-        _aucune_origine_restante(conn, s3, seau, statut, depuis_mois)
+        refuser_hors_registre(conn, s3, seau, statut)
         return {"mois_lus": len(mois), "mois_reecrits": reecrits, "lignes_retirees": retirees_total}
     finally:
         conn.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
@@ -233,23 +241,43 @@ def _un_mois(conn, s3, seau, statut: str | None, m: dict, id_effacement: int,
     return lue.tenant
 
 
-def _aucune_origine_restante(conn, s3, seau, statut: str | None, depuis_mois: str,
-                             sauf: int | None = None) -> None:
-    """Lève s'il reste quelque chose d'un objet d'origine d'un mois réécrit (l'objet, ou
-    sur un seau versionné une version, même sous un marqueur) : il porte des lignes que la
-    réécriture a retirées, cité par aucun registre. `sauf` : l'effacement en cours, dont le
-    passage retire lui-même les origines."""
+def _temoin(id_effacement: int | str) -> str:
+    """La clé de l'objet témoin de `sonder`, toujours vide."""
+    return f"{PREFIXE}/sonde-effacement-{id_effacement}"
+
+
+def refuser_hors_registre(conn, s3, seau: str, statut: str | None,
+                          sauf: int | None = None) -> None:
+    """Lève `ObjetsHorsRegistre` si le préfixe des archives porte une donnée que le registre
+    ne cite pas. Ne supprime rien. `sauf` : l'effacement en cours, dont le passage retire
+    l'origine et adopte la neuve.
+
+    L'appelant tient le verrou de l'archivage : un objet que l'archivage vient de déposer et
+    n'a pas encore inscrit ne se voit donc pas ici, sauf d'un passage coupé, que le suivant
+    reprend. Le registre se lit APRÈS le seau, sur la connexion du verrou : perdue, elle lève."""
+    presentes = retrait_seau.cles(s3, seau, statut, f"{PREFIXE}/")
+    citees = {r["cle"] for r in conn.execute(
+        "SELECT cle FROM journal_archives WHERE cle <> ''").fetchall()}
+    remplacees = {cle: id_eff for c in citees for id_eff, cle in origines(c)}
+    temoin = re.compile(re.escape(_temoin("")) + r"\d+")
     restes = []
-    for m in conn.execute("SELECT mois, cle FROM journal_archives WHERE mois >= %s "
-                          "ORDER BY mois", (depuis_mois,)).fetchall():
-        for id_eff, cle in origines(m["cle"]):
-            if id_eff != sauf and retrait_seau.reste(s3, seau, statut, cle):
-                restes.append(f"{m['mois']} : {cle} (remplacé par l'effacement {id_eff})")
+    for cle in sorted(presentes - citees):
+        if temoin.fullmatch(cle):       # vide, laissé par une sonde refusée qui le retirera
+            continue
+        id_eff, etat, a_reprendre = None, "jamais inscrit", False
+        if cle in remplacees:
+            id_eff, etat, a_reprendre = remplacees[cle], "remplacé par l'effacement", True
+        elif chaine := origines(cle):
+            # Une neuve n'est adoptée que si son mois pointe encore ce qu'elle remplace.
+            id_eff, etat = chaine[0][0], "déposé et jamais inscrit par l'effacement"
+            a_reprendre = chaine[0][1] in citees
+        if not (a_reprendre and id_eff == sauf):
+            restes.append(f"{cle} ({etat}{'' if id_eff is None else f' {id_eff}'})")
     if restes:
-        raise ArchiveNonReecrite(
-            f"objet(s) d'origine encore dans le seau (versionnement {statut!r} : objet "
-            "ou version), hors registre — l'effacement n'est pas fait tant "
-            "qu'ils restent : " + " ; ".join(restes))
+        raise ObjetsHorsRegistre(
+            f"{len(restes)} objet(s) sous {PREFIXE}/ que le registre ne cite pas "
+            f"(versionnement {statut!r} : objet ou version) — aucun n'est retiré ici, l'étape "
+            "n'est pas faite tant qu'ils restent : " + " ; ".join(restes))
 
 
 def sonder(s3, seau: str, id_effacement: int) -> dict:
@@ -263,7 +291,7 @@ def sonder(s3, seau: str, id_effacement: int) -> dict:
     effacée en base et ses archives intactes."""
     # Une clé par effacement, la même à chaque passage : une sonde refusée laisse son
     # témoin (vide), le passage suivant le retire.
-    temoin = f"{PREFIXE}/sonde-effacement-{id_effacement}"
+    temoin = _temoin(id_effacement)
 
     def geste(droit: str, faire):
         try:

@@ -38,6 +38,15 @@ def versions(s3, seau: str, cle: str) -> tuple[list[dict], list[dict]]:
     return vs, marqueurs
 
 
+def cles(s3, seau: str, statut: str | None, prefixe: str) -> set[str]:
+    """Les clés sous `prefixe` dont il reste une DONNÉE, au sens de `reste`, toutes pages
+    lues. Un refus du stockage remonte : une liste tronquée se lirait comme complète."""
+    geste, champ = (("list_object_versions", "Versions") if versionne(statut)
+                    else ("list_objects_v2", "Contents"))
+    return {o["Key"] for page in s3.get_paginator(geste).paginate(Bucket=seau, Prefix=prefixe)
+            for o in page.get(champ) or ()}
+
+
 def supprimer_toutes_versions(s3, seau: str, cle: str) -> int:
     """Supprime chaque version et chaque marqueur de `cle` par son versionId ; rend leur
     nombre. Une version déjà partie n'est pas un refus ; un refus du stockage remonte tel

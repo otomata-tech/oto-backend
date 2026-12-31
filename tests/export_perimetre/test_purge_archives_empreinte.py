@@ -310,3 +310,19 @@ def test_le_verrou_de_l_archivage_pris_ailleurs_arrete_le_passage(conn, passage)
     finally:
         conn.execute("SELECT pg_advisory_unlock(%s)", (0x07C11,))
     assert s3.versions[CLE] == avant and _lignes(conn) == 7
+
+
+def test_un_objet_hors_registre_arrete_le_passage_avant_les_archives(conn, passage, capsys):
+    """Il peut porter des lignes de l'espace, et ne serait ni compté ni réécrit."""
+    jouer, s3, dossier = passage
+    _poser(conn, s3)
+    oublie = "journal/tool_calls/2026-01-02.csv.gz"
+    s3.poser(oublie, gzip.compress(ORIGINE))
+    avant = {k: list(v) for k, v in s3.versions.items()}
+    assert jouer() == 2
+    erreur = capsys.readouterr().err
+    assert "ObjetsHorsRegistre : 1 objet(s)" in erreur and oublie in erreur
+    assert s3.versions == avant
+    assert "archives" not in json.loads((dossier / "etat.json").read_text())["fait"]
+    del s3.versions[oublie]
+    assert jouer() == 0

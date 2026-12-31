@@ -117,8 +117,11 @@ class FauxS3Versionne:
                 and (cle, v) in self.publiques]
 
     def get_paginator(self, nom):
-        assert nom == "list_object_versions"
-        self._refuser("ListBucketVersions")
+        """`list_object_versions` : versions et marqueurs. `list_objects_v2` : les objets
+        courants, sans ceux que cache un marqueur."""
+        droit, vue = {"list_object_versions": ("ListBucketVersions", self._page_de_versions),
+                      "list_objects_v2": ("ListBucket", self._page_d_objets)}[nom]
+        self._refuser(droit)
         faux = self
 
         class _P:
@@ -126,8 +129,18 @@ class FauxS3Versionne:
                 tout = [({"Key": k, "VersionId": vid, "IsLatest": i == len(l) - 1}, d)
                         for k, l in sorted(faux.versions.items()) if k.startswith(Prefix)
                         for i, (vid, d) in enumerate(l)]
+                if nom == "list_objects_v2":
+                    tout = [(v, d) for v, d in tout if v["IsLatest"] and d is not None]
                 n = faux.par_page or max(len(tout), 1)
-                return [{"Versions": [{**v, "Size": len(d)} for v, d in page if d is not None],
-                         "DeleteMarkers": [v for v, d in page if d is None]}
-                        for page in (tout[i:i + n] for i in range(0, max(len(tout), 1), n))]
+                return [vue(tout[i:i + n]) for i in range(0, max(len(tout), 1), n)]
         return _P()
+
+    @staticmethod
+    def _page_de_versions(page) -> dict:
+        return {"Versions": [{**v, "Size": len(d)} for v, d in page if d is not None],
+                "DeleteMarkers": [v for v, d in page if d is None]}
+
+    @staticmethod
+    def _page_d_objets(page) -> dict:
+        contenu = [{"Key": v["Key"], "Size": len(d)} for v, d in page]
+        return {"Contents": contenu} if contenu else {}      # boto omet le champ vide

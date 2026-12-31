@@ -109,6 +109,10 @@ reste refusée si personne ne l'a classée. Ses tests se jouent sous ce rôle.
   - une reprise ne peut pas refaire cette comparaison (rien n'est supprimé, le registre ne
     bouge pas) ;
   - une extraction déjà là est incomplète.
+- `ObjetsHorsRegistre` : le préfixe des archives porte un objet que le registre ne cite pas,
+  nommé par sa clé. Il peut porter des lignes du tenant, et ne serait ni compté ni réécrit. À
+  traiter d'abord (`docs/effacement-d-org.md`, « un objet d'archive hors registre »), puis
+  rejouer sur le même dossier.
 
 ## Le passage, dans l'ordre
 
@@ -160,6 +164,8 @@ verrou de l'archivage quotidien. Le passage enchaîne :
    clé étrangère : rien n'empêche cet ordre.
 4. **Archives**, sous le verrou de l'archivage quotidien (`deploy/archive_tool_calls.py`,
    `LOCK_KEY`) :
+   - le registre doit citer tout objet du préfixe des archives (le relevé de l'effacement
+     d'une org). La réécriture garde la même clé : elle n'en crée pas de nouveau ;
    - chaque archive touchée doit avoir UNE version, au versionId réel (pas `null`), sans
      marqueur de suppression, et la gestion de versions doit être `Enabled` ou
      `Suspended` : en `Suspended`, l'écriture crée la version `null` et laisse vivre la

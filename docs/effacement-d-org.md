@@ -150,13 +150,13 @@ travail liste ce qu'il ferait et n'écrit rien. Dans l'ordre, chaque étape not�
    neuf et chaque version de l'ancien, relus du stockage, gardent les mêmes lignes (même
    nombre, même empreinte, rien de l'org). Preuve impossible : le mois lève, rien n'est
    retiré. Une suppression coupée se rejoue au passage suivant, preuve refaite ; un objet retiré l'est pour de bon (versions et
-   marqueurs compris sur un seau versionné) ; l'étape n'est notée que s'il ne reste rien
-   d'aucun objet d'origine (la chaîne entière, quand plusieurs effacements ont touché le
-   mois : ni objet, ni version — un marqueur sans version ne porte rien), sinon elle lève
-   en le nommant (marche à suivre plus bas). Une origine
-   laissée par un effacement ANTÉRIEUR n'est pas retirée d'office : elle arrête
-   l'effacement en cours, nommée, avant toute réécriture d'archive (l'effacement antérieur
-   doit pouvoir y comparer son origine) ;
+   marqueurs compris sur un seau versionné) ; l'étape n'est notée que si le registre cite tout ce que
+   porte le préfixe des archives. Un **relevé du seau** (`archives.refuser_hors_registre`,
+   qui ne supprime rien) le vérifie avant et après la réécriture : un objet, ou une version
+   même sous un marqueur, que le registre ne cite pas lève `ObjetsHorsRegistre`, qui liste
+   les clés (marche à suivre plus bas). Avant, il laisse de côté l'origine et la neuve de CET
+   effacement, que le passage traite lui-même ; celles d'un AUTRE effacement coupé
+   l'arrêtent avant toute réécriture (cet autre doit pouvoir finir la sienne) ;
 7. **done**.
 
 Les objets du stockage sont ceux des colonnes de clé, des colonnes d'URL, ET de toute URL
@@ -173,13 +173,24 @@ sable** d'un abonnement de modèle (`user_model_subscriptions.sandbox_id`) vit h
 n'est pas détruit par ce geste. Un passage en échec est journalisé (Sentry) et rejoué ;
 au-delà de 5, la demande passe en `failed` et attend un opérateur — aucune alerte dédiée.
 
-### Marche à suivre : une origine d'archive laissée par un effacement antérieur
+### Marche à suivre : un objet d'archive hors registre
 
-Avant le retrait par versions et la reprise des suppressions coupées, un effacement a pu
-se dire fait en laissant l'objet d'origine d'un mois réécrit (suppression coupée), ou ses
-versions sous un marqueur (seau versionné). Cette origine porte encore des lignes : elle
-arrête désormais tout effacement qui relit ce mois, avec `ArchiveNonReecrite` « objet(s)
-d'origine encore dans le seau … `<clé>` (remplacé par l'effacement `<id>`) ».
+`ObjetsHorsRegistre` arrête l'effacement (ou la purge d'un tenant) tant que le seau porte,
+sous `journal/tool_calls/`, un objet que `journal_archives` ne cite pas : il peut porter des
+lignes de l'org, et rien ne le réécrirait. L'erreur liste les clés et dit, pour chacune :
+
+| ce que dit l'erreur | ce que c'est | quoi faire |
+|---|---|---|
+| `remplacé par l'effacement <id>` | l'origine d'un mois réécrit, dont le retrait a été coupé | la marche ci-dessous |
+| `déposé et jamais inscrit par l'effacement <id>` | la neuve d'un effacement coupé entre le dépôt et le registre | laisser finir cet effacement (point 4 s'il est `failed`) : il l'adopte sur preuve. Si un autre a réécrit le mois depuis, il ne l'adoptera pas : faire examiner |
+| `jamais inscrit` | un jour dont l'archivage a été coupé avant l'inscription, ou `--export-only` | attendre l'archivage suivant, qui l'adopte ou dit pourquoi (`ArchiveIncoherente`) ; toute autre clé : faire examiner |
+
+Aucun de ces objets ne se supprime parce qu'il n'est pas cité : il peut être la seule copie
+de ses lignes.
+
+**Une origine laissée par un effacement antérieur.** Avant le retrait par versions et la
+reprise des suppressions coupées, un effacement a pu se dire fait en laissant l'objet
+d'origine d'un mois réécrit, ou ses versions sous un marqueur (seau versionné).
 
 1. **Ne pas remettre d'effacement en service tant que la sonde refuse** (`DroitManquant`
    dans `last_error`) : chaque refus compte un essai sur 5, et la demande finit en

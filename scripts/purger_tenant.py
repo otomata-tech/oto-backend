@@ -42,6 +42,7 @@ from psycopg.rows import dict_row
 _RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_RACINE))
 
+from oto_mcp.effacement.archives import ObjetsHorsRegistre, refuser_hors_registre  # noqa: E402
 from oto_mcp.export_perimetre import (purge, purge_archives, purge_objets,  # noqa: E402
                                       purge_remise)
 from oto_mcp.export_perimetre.perimetre import PerimetreRefuse  # noqa: E402
@@ -270,6 +271,9 @@ def _passage(args, conn, mod, bucket, s3) -> int:
                 fait = {"supprime": purge.vider_journal(conn, fige, rapport=_avancement)}
             elif etape == "archives":
                 with _Verrou(conn, mod):
+                    # Un objet que le registre ne cite pas ne serait ni compté ni réécrit.
+                    refuser_hors_registre(conn, s3, bucket,
+                                          purge_archives.statut_versionnement(s3, bucket))
                     mois = purge_archives.compter(conn, s3, bucket, tenant, extrait)
                     purge_archives.exiger_acceptees(mois)
                     etat.setdefault("archives_avant", {m.mois: m.tenant for m in mois})
@@ -435,7 +439,7 @@ def main(argv: list[str] | None = None) -> int:
         return {"tout": tout, "base": base, "objets": objets, "archives": archives,
                 "extraire": extraire}[args.commande](args)
     except (purge.PurgeRefusee, purge.PurgeIncoherente, PerimetreRefuse,
-            purge_archives.ArchiveDiscordante, EtapeEchouee) as e:
+            purge_archives.ArchiveDiscordante, ObjetsHorsRegistre, EtapeEchouee) as e:
         print(f"✗ REFUS — {type(e).__name__} : {e}", file=sys.stderr)
         return 2
 

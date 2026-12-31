@@ -198,6 +198,17 @@ reçue (`CredentialFieldsDialog.vue`, garde `!f.secret`).
   **vide est un effacement explicite**. Le formulaire du dashboard, qui poste tous
   ses champs, garde donc son comportement de remplacement. **C'est le seul chemin de
   changement d'une clé** : on repose, on ne relit pas.
+- **Un secret vaut pour sa destination** (`connectors/destination_de_carte`, 31/12/2026).
+  Un champ qui choisit l'hôte le déclare (`CredentialField.destination`) : `url`, comparée
+  par son origine (schéma, hôte, port), `host` (un sous-domaine) ou `setting` (région, mode
+  de connexion, étapes de session). Destination inchangée, le merge complète ; un chemin, un
+  libellé, un nom d'en-tête se corrigent donc sans la clé. Destination changée, aucun secret
+  n'est repris : la pose qui n'apporte pas un secret requis est refusée (`400
+  secret_to_reenter`, le champ nommé, rien d'écrit), et un jeton posé par une connexion au
+  service (`refresh_token`) est laissé, la carte demandant de se reconnecter. Même règle à
+  tous les paliers (membre, équipe, org, tenant, plateforme), et que celle d'une application
+  de Custom API envers ses clés (`api_apps.destination`). Un champ non secret ajouté sans
+  être classé fait échouer `tests/connectors/test_destination_de_carte.py`.
 - **La lecture existe à TOUS les paliers** (oto-backend#448, 2026-08-27).
   `me.credential.get` prend un `scope` (`member` défaut / `group` / `org`, les deux
   derniers gardés admin du palier, l'org_admin subsumant l'admin d'équipe).

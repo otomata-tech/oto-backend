@@ -22,7 +22,7 @@ CONNECTOR = _c(
             "api_key", "API key", secret=True,
             help="Lucca account → Settings → API → generate an application key."),
         CredentialField(
-            "domain", "Subdomain", secret=False,
+            "domain", "Subdomain", secret=False, destination="host",
             help="ONLY the subdomain of your Lucca instance — e.g. \"acme\" for "
                  "acme.ilucca.net (not the full URL)."),
     ),

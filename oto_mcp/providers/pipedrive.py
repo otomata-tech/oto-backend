@@ -19,7 +19,7 @@ CONNECTOR = _c(
         CredentialField("api_token", "API token", secret=True,
                         help="Pipedrive → Personal preferences → API"),
         CredentialField("company_domain", "Account subdomain",
-                        secret=False, required=False,
+                        secret=False, required=False, destination="host",
                         help="acme for acme.pipedrive.com — optional"),
     ),
 )

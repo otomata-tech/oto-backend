@@ -66,7 +66,7 @@ from ..datastore.errors import est_un_nom_de_tableau
 from .datastore.common import refus_nom_de_tableau
 from ._authz import SERVICE_OU, SUB_ONLY, SUPER_ADMIN
 from ..auth.service_identity import COMMERCE
-from ._refus_de_pose import REFUS_DE_VERIFICATION, refus_de_pose
+from ._refus_de_pose import REFUS_DE_POSE, refus_de_pose
 from ._types import AuthzDenied, Capability, ResolvedCtx, RestBinding
 from .registry import CAPABILITIES
 
@@ -689,7 +689,7 @@ CAPABILITIES += [
     Capability(
         key="platform.key.create", handler=_keys_create, Input=PlatformKeyCreateInput,
         authz=SUPER_ADMIN, Output=PlatformKeyCreated, description=_D_K_CREATE,
-        errors=REFUS_DE_VERIFICATION,
+        errors=REFUS_DE_POSE,
         mcp=None,   # `api_key` est un secret brut : jamais un argument d'outil
         # Poser ou retirer une clé plateforme : session seule (`_session_exigee`).
         rest=RestBinding("POST", _KEYS, allow_api_token=False),

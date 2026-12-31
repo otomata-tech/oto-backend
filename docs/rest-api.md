@@ -218,7 +218,9 @@ il devient impossible d'ajouter une route à la main sans le déclarer.
   (`base_url`, `auth_mode`, `region`, email) continuent de sortir tels quels, donc la
   modification partielle de #448 est intacte. Demander la valeur (`?reveal=1`) rend
   `403 secret_never_revealed`. **Pour changer une clé, on la repose** — le POST
-  conserve les champs qu'il ne reçoit pas.
+  conserve les champs qu'il ne reçoit pas, tant que la destination (hôte, région, mode de
+  connexion, étapes de session) ne change pas : sinon la clé se saisit à nouveau
+  (`400 secret_to_reenter`, rien d'écrit).
   Le **corps du POST est plat et dynamique** : ses clés sont les `credential_fields` du
   connecteur (publiés par `GET /api/connectors`), plus `account` — le nom du compte visé
   quand le connecteur en porte plusieurs (le mot d'usage est dans `auth.account_noun` :

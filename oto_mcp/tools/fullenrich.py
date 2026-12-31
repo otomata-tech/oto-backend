@@ -38,7 +38,7 @@ from ..mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 from oto.tools.common.errors import UpstreamHTTPError
 
-from .. import access, path_ids, session_org
+from .. import access, path_ids, session_org, travaux_lances
 from ..access import credits as budget
 from ..access import credits_releve
 from ..connectors import verify as connector_verify
@@ -226,6 +226,7 @@ def register(mcp: FastMCP) -> None:
             budget.rien_envoye()
             raise McpError(ErrorData(code=INVALID_PARAMS, message=str(e)))
         budget.reponses([{"enrichment_id": enrichment_id}])
+        travaux_lances.noter("fullenrich", enrichment_id)
         if is_platform:
             # One job = one contact billed per contact: consumption is the
             # NUMBER of contacts, counted in a single operation (the old loop made

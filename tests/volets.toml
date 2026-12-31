@@ -555,6 +555,9 @@ sources = [
   "oto_mcp/db/slack_reglage.py",
   "oto_mcp/db/apify_runs.py",
   "oto_mcp/db/higgsfield_jobs.py",
+  # Quelle org relit un travail différé, sous une clé partagée.
+  "oto_mcp/travaux_lances.py",
+  "oto_mcp/db/travaux_lances.py",
   "oto_mcp/higgsfield_releve.py",
   # Le tour d'un modèle facturé au coût (OpenRouter), journalisé au `meter` du runner.
   "oto_mcp/tours_au_cout.py",

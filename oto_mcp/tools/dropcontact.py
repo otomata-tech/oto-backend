@@ -17,7 +17,7 @@ from fastmcp import FastMCP
 from ..mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import access, path_ids
+from .. import access, path_ids, travaux_lances
 from ..connectors import verify as connector_verify
 
 
@@ -109,6 +109,7 @@ def register(mcp: FastMCP) -> None:
             raise _bad(str(e))
         except UpstreamHTTPError as e:
             raise _bad(_upstream_message(e))
+        travaux_lances.noter("dropcontact", result.get("request_id"))
         return {
             "request_id": result.get("request_id"),
             "submitted": len(contacts),

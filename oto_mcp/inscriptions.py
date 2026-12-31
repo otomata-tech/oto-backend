@@ -5,7 +5,8 @@ l'annuaire de l'installation n'ouvre un compte qu'en ACCEPTANT une invitation, d
 organisation, de la plateforme ou d'un partage. Deux façons de la désigner :
 
 - le lien reçu : la page d'invitation présente son jeton en en-tête (`EN_TETE`), l'adresse
-  ne compte pas, sauf pour un partage d'app (comme à `org.invite.accept`) ;
+  ne compte pas, sauf pour un partage d'app et pour un rang d'admin (comme à
+  `org.invite.accept`) ;
 - l'adresse que le jeton dit VÉRIFIÉE est celle d'une invitation en attente.
 
 L'acceptation est dans la transaction de la naissance (`db.users.upsert_user`,
@@ -95,11 +96,13 @@ def _acceptee(inv: dict, sub: str, adresse: Optional[str], verifiee: bool, *,
     from .capabilities.orgs import invites
     if not db.invitation_du_tenant_de(inv, sub) or _organisation_fermee(inv):
         return False
+    la_sienne = invites._same_address(inv.get("email"), adresse)
     if not inv.get("resource_kind"):
+        if invites.donne_le_rang_d_admin(inv) and not (verifiee and la_sienne):
+            return False
         # Par l'adresse, personne n'a cliqué : c'est le système qui accepte.
         return org_store._accept_invitation_row(
             inv, sub, actor=sub if par_lien else None) is not None
-    la_sienne = invites._same_address(inv.get("email"), adresse)
     if inv["resource_kind"] in invites._PARTAGES_LIES_A_L_ADRESSE and not la_sienne:
         return False
     return partage_en_attente.ouvre_un_compte(inv, sub,

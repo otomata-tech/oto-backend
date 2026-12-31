@@ -427,6 +427,15 @@ def test_a_blanc_les_objets_hors_registre_sont_nommes_sans_rien_ecrire(base, sea
         assert _a_blanc(script, base, tmp_path / "deux") == 0
         sortie = capsys.readouterr().out
         assert "hors registre : 0 " in sortie and "s'arrêterait" not in sortie
+        assert "Archives inscrites à plusieurs versions : 0 (0 attendu)" in sortie
+        # Dit, sans arrêter le compte à blanc.
+        statut, seau.statut = seau.statut, "Enabled"
+        seau.poser(CLE, seau.versions[CLE][0][1])
+        seau.statut = statut
+        assert _a_blanc(script, base, tmp_path / "trois") == 0
+        sortie = capsys.readouterr().out
+        assert "Archives inscrites à plusieurs versions : 1 (0 attendu)" in sortie
+        assert f"{CLE} (2 versions)" in sortie
     finally:
         _vider(base, seau)
 

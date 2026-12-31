@@ -44,8 +44,8 @@ sys.path.insert(0, str(_RACINE))
 
 from oto_mcp.effacement.archives import (  # noqa: E402
     ObjetsHorsRegistre,
-    hors_registre,
     refuser_hors_registre,
+    relever_seau,
 )
 from oto_mcp.export_perimetre import (purge, purge_archives, purge_objets,  # noqa: E402
                                       purge_remise)
@@ -207,13 +207,15 @@ def _archives_texte(archives: dict) -> str:
 def _releve_texte(conn, s3, bucket: str, statut: str | None) -> str:
     """Le relevé que le passage joue avant de réécrire les archives, dit sans refuser."""
     with purge.en_lecture_seule(conn):
-        restes = hors_registre(conn, s3, bucket, statut)
+        restes, doubles = relever_seau(conn, s3, bucket, statut)
     lignes = [f"\nObjets d'archive hors registre : {len(restes)} "
               "(relevé fait hors verrou, un archivage en cours peut y paraître)",
               *(f"  {r}" for r in restes)]
     if restes:
         lignes.append("  Le passage s'arrêterait dessus (ObjetsHorsRegistre) : à traiter avant, "
                       "voir docs/purge-de-tenant.md.")
+    lignes += [f"Archives inscrites à plusieurs versions : {len(doubles)} (0 attendu)",
+               *(f"  {d}" for d in doubles)]
     return "\n".join(lignes)
 
 

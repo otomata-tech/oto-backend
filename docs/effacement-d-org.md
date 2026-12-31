@@ -119,7 +119,11 @@ travail liste ce qu'il ferait et n'écrit rien. Dans l'ordre, chaque étape not�
    `DeleteObjectVersion`…), AVANT la purge de la base ;
    **relevé** (`archives.verifier_au_depart`) : le relevé du seau de l'étape 6, sous le verrou de
    l'archivage, rejoué à chaque passage tant que l'étape 1 n'est pas faite. Un objet hors
-   registre arrête l'effacement ici (`ObjetsHorsRegistre`), rien d'irréversible n'étant fait ;
+   registre arrête l'effacement ici (`ObjetsHorsRegistre`), rien d'irréversible n'étant fait.
+   Une archive inscrite qui a plus d'une version l'arrête aussi (`ArchivesAPlusieursVersions`) :
+   l'ancienne peut porter des lignes de l'org, qu'un mois sans rien à réécrire laisserait. Ce
+   contrôle se rejoue après la réécriture (étape 6) : l'effacement reste alors inachevé, repris
+   au passage suivant ;
    **répétition** : la purge entière jouée puis ANNULÉE dans une seule transaction
    (journal sauté) — une clé étrangère qu'une ligne restante pose sur une ligne effacée
    lève ici, nommée, AVANT tout geste irréversible hors base ;
@@ -190,6 +194,11 @@ lignes de l'org, et rien ne le réécrirait. L'erreur liste les clés et dit, po
 
 Aucun de ces objets ne se supprime parce qu'il n'est pas cité : il peut être la seule copie
 de ses lignes.
+
+`ArchivesAPlusieursVersions` nomme les archives inscrites qui ont plus d'une version. Celle d'une
+purge de tenant arrêtée avant son dernier retrait se finit en rejouant cette purge sur son
+dossier (`docs/purge-de-tenant.md`), qui refait la preuve ; toute autre est à faire examiner.
+Une version ne se supprime pas parce qu'elle est ancienne.
 
 **Une origine laissée par un effacement antérieur.** Avant le retrait par versions et la
 reprise des suppressions coupées, un effacement a pu se dire fait en laissant l'objet

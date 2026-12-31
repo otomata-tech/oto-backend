@@ -41,6 +41,8 @@ faux. Le relevé est joué trois fois, sous le verrou :
   arrête celui-ci : réécrire le mois par-dessus changerait l'archive à laquelle elles se
   comparent, et leur effacement ne pourrait plus ni les adopter ni refaire sa preuve ;
 - APRÈS, sans exception.
+Au départ et après, une archive inscrite qui a plus d'une version arrête aussi l'effacement
+(`ArchivesAPlusieursVersions`) : l'ancienne peut porter des lignes de l'org.
 Sur un seau versionné, une version compte, même sous un marqueur ; un marqueur sans version ne
 porte aucune donnée.
 
@@ -61,6 +63,7 @@ import re
 import shutil
 import tempfile
 from contextlib import contextmanager
+from typing import NamedTuple
 
 from .. import retrait_seau
 from ..export_perimetre import purge_archives
@@ -81,6 +84,18 @@ class ArchiveNonReecrite(RuntimeError):
 class ObjetsHorsRegistre(ArchiveNonReecrite):
     """Des objets du préfixe des archives que `journal_archives` ne cite pas. Le message les
     nomme par leur clé ; aucun n'est lu ni retiré."""
+
+
+class ArchivesAPlusieursVersions(ArchiveNonReecrite):
+    """Des archives inscrites ont, sur le seau, plus d'une version. Le message les nomme par
+    leur clé ; aucune n'est lue ni retirée."""
+
+
+class EtatDuSeau(NamedTuple):
+    """Ce que dit un relevé du préfixe des archives, une ligne par clé."""
+
+    hors_registre: list[str]        # une donnée que le registre ne cite pas
+    plusieurs_versions: list[str]   # citée, avec plus d'une version : zéro attendu
 
 
 class DroitManquant(RuntimeError):
@@ -189,7 +204,7 @@ def reecrire(conn, s3, seau: str, *, id_effacement: int, org_id: int,
             if n:
                 reecrits += 1
                 retirees_total += n
-        refuser_hors_registre(conn, s3, seau, statut)
+        _refuser_versions_en_trop(refuser_hors_registre(conn, s3, seau, statut))
         return {"mois_lus": len(mois), "mois_reecrits": reecrits, "lignes_retirees": retirees_total}
 
 
@@ -254,11 +269,14 @@ def _temoin(id_effacement: int | str) -> str:
     return f"{PREFIXE}/sonde-effacement-{id_effacement}"
 
 
-def hors_registre(conn, s3, seau: str, statut: str | None,
-                  sauf: int | None = None) -> list[str]:
-    """Ce que le préfixe des archives porte et que le registre ne cite pas, une ligne par clé
-    avec ce qu'on en sait. Ne lève pas pour ce qu'il trouve, ne supprime rien. `sauf` :
-    l'effacement en cours, dont le passage retire l'origine et adopte la neuve.
+def relever_seau(conn, s3, seau: str, statut: str | None,
+                 sauf: int | None = None) -> EtatDuSeau:
+    """Ce que le préfixe des archives porte et que le registre ne cite pas, avec ce qu'on en
+    sait, et ce qu'il cite en plusieurs versions. Ne lève pas pour ce qu'il trouve, ne supprime
+    rien. `sauf` : l'effacement en cours, dont le passage retire l'origine et adopte la neuve.
+
+    Une archive inscrite n'a qu'UNE version : l'archivage et l'effacement n'écrasent jamais une
+    clé, et la purge d'un tenant, qui réécrit sous la même, retire l'ancienne aussitôt.
 
     Sous le verrou de l'archivage, un objet que l'archivage vient de déposer et n'a pas encore
     inscrit ne se voit pas ici, sauf d'un passage coupé, que le suivant reprend ; SANS le
@@ -270,7 +288,7 @@ def hors_registre(conn, s3, seau: str, statut: str | None,
     remplacees = {cle: id_eff for c in citees for id_eff, cle in origines(c)}
     temoin = re.compile(re.escape(_temoin("")) + r"\d+")
     restes = []
-    for cle in sorted(presentes - citees):
+    for cle in sorted(presentes.keys() - citees):
         if temoin.fullmatch(cle):       # vide, laissé par une sonde refusée qui le retirera
             continue
         id_eff, etat, a_reprendre = None, "jamais inscrit", False
@@ -282,29 +300,50 @@ def hors_registre(conn, s3, seau: str, statut: str | None,
             a_reprendre = chaine[0][1] in citees
         if not (a_reprendre and id_eff == sauf):
             restes.append(f"{cle} ({etat}{'' if id_eff is None else f' {id_eff}'})")
-    return restes
+    return EtatDuSeau(restes, [f"{cle} ({presentes[cle]} versions)"
+                               for cle in sorted(citees) if presentes[cle] > 1])
 
 
 def refuser_hors_registre(conn, s3, seau: str, statut: str | None,
-                          sauf: int | None = None) -> None:
-    """Lève `ObjetsHorsRegistre` si le relevé (`hors_registre`) trouve quelque chose.
-    L'appelant tient le verrou de l'archivage."""
-    restes = hors_registre(conn, s3, seau, statut, sauf)
+                          sauf: int | None = None) -> EtatDuSeau:
+    """Lève `ObjetsHorsRegistre` si le relevé (`relever_seau`) trouve une donnée hors
+    registre ; le rend sinon. L'appelant tient le verrou de l'archivage."""
+    etat = relever_seau(conn, s3, seau, statut, sauf)
+    restes = etat.hors_registre
     if restes:
         raise ObjetsHorsRegistre(
             f"{len(restes)} objet(s) sous {PREFIXE}/ que le registre ne cite pas "
             f"(versionnement {statut!r} : objet ou version) — aucun n'est retiré ici, l'étape "
-            "n'est pas faite tant qu'ils restent : " + " ; ".join(restes))
+            "n'est pas faite tant qu'ils restent : " + " ; ".join(restes)
+            + (f" — et {len(etat.plusieurs_versions)} archive(s) inscrite(s) à plusieurs versions"
+               if etat.plusieurs_versions else ""))
+    return etat
+
+
+def _refuser_versions_en_trop(etat: EtatDuSeau) -> None:
+    doubles = etat.plusieurs_versions
+    if doubles:
+        raise ArchivesAPlusieursVersions(
+            f"{len(doubles)} archive(s) que le registre cite ont plus d'une version (aucune "
+            "attendue) — aucune n'est retirée ici, l'étape n'est pas faite tant qu'elles "
+            "restent : " + " ; ".join(doubles))
 
 
 def verifier_au_depart(conn, s3, seau: str, id_effacement: int) -> dict:
     """Le relevé d'avant la réécriture, joué au DÉPART de l'effacement : découvert à l'étape
     `archives`, un objet hors registre arrêterait un effacement dont la base est déjà purgée.
-    Lève `ObjetsHorsRegistre`. `conn` : une connexion AUTOCOMMIT, qui tient le verrou."""
+    Lève `ObjetsHorsRegistre`. `conn` : une connexion AUTOCOMMIT, qui tient le verrou.
+
+    Lève aussi `ArchivesAPlusieursVersions`. Refuser, et non seulement le dire : l'ancienne
+    version peut porter des lignes de l'org. Si la courante n'en porte pas, le mois n'est pas
+    réécrit et l'ancienne resterait, l'effacement se disant fait ; si elle en porte, la preuve
+    compare chaque version et lèverait, base purgée, si leurs lignes gardées diffèrent. Ici, le
+    refus ne coûte qu'un délai."""
     with _sous_le_verrou(conn, "relevé du stockage remis"):
         statut = retrait_seau.statut_versionnement(s3, seau)
-        refuser_hors_registre(conn, s3, seau, statut, sauf=id_effacement)
-    return {"hors_registre": 0}
+        _refuser_versions_en_trop(
+            refuser_hors_registre(conn, s3, seau, statut, sauf=id_effacement))
+    return {"hors_registre": 0, "plusieurs_versions": 0}
 
 
 def sonder(s3, seau: str, id_effacement: int) -> dict:

@@ -15,6 +15,8 @@ configuration.
 """
 from __future__ import annotations
 
+from collections import Counter
+
 STATUTS_AVEC_FILET = ("Enabled", "Suspended")
 
 
@@ -38,13 +40,15 @@ def versions(s3, seau: str, cle: str) -> tuple[list[dict], list[dict]]:
     return vs, marqueurs
 
 
-def cles(s3, seau: str, statut: str | None, prefixe: str) -> set[str]:
-    """Les clés sous `prefixe` dont il reste une DONNÉE, au sens de `reste`, toutes pages
-    lues. Un refus du stockage remonte : une liste tronquée se lirait comme complète."""
+def cles(s3, seau: str, statut: str | None, prefixe: str) -> Counter[str]:
+    """Les clés sous `prefixe` dont il reste une DONNÉE, au sens de `reste`, et le nombre de
+    versions de chacune (1 sans gestion de versions), toutes pages lues. Un refus du
+    stockage remonte : une liste tronquée se lirait comme complète."""
     geste, champ = (("list_object_versions", "Versions") if versionne(statut)
                     else ("list_objects_v2", "Contents"))
-    return {o["Key"] for page in s3.get_paginator(geste).paginate(Bucket=seau, Prefix=prefixe)
-            for o in page.get(champ) or ()}
+    return Counter(
+        o["Key"] for page in s3.get_paginator(geste).paginate(Bucket=seau, Prefix=prefixe)
+        for o in page.get(champ) or ())
 
 
 def supprimer_toutes_versions(s3, seau: str, cle: str) -> int:

@@ -114,6 +114,9 @@ reste refusée si personne ne l'a classée. Ses tests se jouent sous ce rôle.
   traiter d'abord (`docs/effacement-d-org.md`, « un objet d'archive hors registre »), puis
   rejouer sur le même dossier. Le compte à blanc joue le même relevé et nomme ces clés, sans
   s'arrêter : les traiter avant le passage, qui ne les rencontre qu'une fois la base purgée.
+  Il compte aussi les archives inscrites qui ont plus d'une version (0 attendu) : celle d'une
+  purge arrêtée avant son dernier retrait se finit en rejouant cette purge sur son dossier ;
+  toute autre est à faire examiner.
 
 ## Le passage, dans l'ordre
 

@@ -233,3 +233,56 @@ def test_au_depart_le_releve_se_joue_sous_le_verrou(conn, s3, pg_module_dsn, mon
     monkeypatch.setattr(archives, "refuser_hors_registre", espion)
     _depart(conn, s3)
     assert libre == [False]
+
+
+@pytest.mark.parametrize("statut", ["Enabled", "Suspended"])
+def test_au_depart_une_archive_inscrite_a_deux_versions_arrete(conn, pg_module_dsn, statut):
+    """L'ancienne porte des lignes de l'org, la courante non : rien ne la retirerait."""
+    s3 = Seau("Enabled")
+    s3.poser(CLE, TROIS)
+    s3.statut = statut
+    s3.poser(CLE, gzip.compress(b"id,sub,org_id,args\n3,c,8,\n"))
+    conn.execute("INSERT INTO journal_archives (mois, cle, lignes) VALUES ('2026-08', %s, 1)",
+                 (CLE,))
+    avant = {k: list(v) for k, v in s3.versions.items()}
+    with pytest.raises(archives.ArchivesAPlusieursVersions) as e:
+        _depart(conn, s3)
+    assert "1 archive(s)" in str(e.value) and f"{CLE} (2 versions)" in str(e.value)
+    assert s3.versions == avant and _verrou_libre(pg_module_dsn)
+    # Les deux à la fois : le nombre se lit aussi dans le refus de l'objet hors registre.
+    s3.poser(ORPHELIN, TROIS)
+    with pytest.raises(archives.ObjetsHorsRegistre, match="et 1 archive.s. inscrite"):
+        _depart(conn, s3)
+
+
+def test_au_depart_un_marqueur_ne_fait_pas_deux_versions(conn, s3):
+    s3.poser(f"{PREFIXE}2026-06.csv.gz", TROIS)
+    conn.execute("INSERT INTO journal_archives (mois, cle, lignes) VALUES ('2026-06', %s, 3)",
+                 (f"{PREFIXE}2026-06.csv.gz",))
+    if s3.statut == "Enabled":
+        s3.poser(CLE, None)
+    assert _depart(conn, s3) == {"hors_registre": 0, "plusieurs_versions": 0}
+
+
+@pytest.mark.parametrize("statut", ["Enabled", "Suspended"])
+def test_une_version_en_trop_nee_apres_le_depart_empeche_de_se_dire_fait(conn, pg_module_dsn,
+                                                                         statut):
+    """Sur un mois que l'effacement ne réécrit pas : sa version courante n'a rien de l'org,
+    l'ancienne si. Rien n'en est retiré, et le passage suivant, une fois l'archive en ordre,
+    finit."""
+    s3 = Seau("Enabled")
+    s3.poser(CLE, TROIS)
+    conn.execute("INSERT INTO journal_archives (mois, cle, lignes) VALUES ('2026-08', %s, 3)",
+                 (CLE,))
+    assert _depart(conn, s3)["plusieurs_versions"] == 0
+    s3.statut = statut
+    s3.poser(CLE, gzip.compress(b"id,sub,org_id,args\n3,c,8,\n"))
+    conn.execute("UPDATE journal_archives SET lignes = 1")
+    avant = {k: list(v) for k, v in s3.versions.items()}
+    for _ in range(2):
+        with pytest.raises(archives.ArchivesAPlusieursVersions, match="2 versions"):
+            _effacer(conn, s3, 9, 77)
+        assert s3.versions == avant and _registre(conn) == CLE
+        assert _verrou_libre(pg_module_dsn)
+    s3.versions[CLE] = s3.versions[CLE][-1:]
+    assert _effacer(conn, s3, 9, 77)["mois_reecrits"] == 0

@@ -863,6 +863,8 @@ sources = [
   "oto_mcp/journal_messages.py",
   "oto_mcp/journal_reglages.py",
   "oto_mcp/journal_secrets.py",
+  "oto_mcp/journal_valeurs.py",
+  "oto_mcp/valeurs_secretes.py",
   "oto_mcp/journal_erreurs.py",
   "oto_mcp/capabilities/monitoring.py",
   "oto_mcp/capabilities/org_monitoring.py",

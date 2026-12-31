@@ -234,3 +234,11 @@ DESCRIPTION = (
     "site with no account is read in visitor mode: oto opens its entry page and calls with "
     "the cookies it sets."
 )
+
+# The arguments whose shape the remote API decides: the call log keeps their field names and sizes,
+# never the values (`journal_valeurs.py`).
+VALEURS_LIBRES = {
+    "api_act": "args params body document headers variables",
+    "api_get": "params",
+    "api_post": "body params",
+}

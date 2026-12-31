@@ -42,3 +42,10 @@ DESCRIPTION = (
     "custom content types, media, categories and tags. Everything starts as a "
     "draft, publishing is a separate step."
 )
+
+# The arguments whose shape the site decides: the call log keeps their field names and sizes,
+# never the values (`journal_valeurs.py`).
+VALEURS_LIBRES = {
+    "wordpress_article": "markdown excerpt",
+    "wordpress_content": "data",
+}

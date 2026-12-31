@@ -56,3 +56,10 @@ DESCRIPTION = (
     "first. Access through an API client or a 3CX account: its rights bound what "
     "is visible and what can change."
 )
+
+# The arguments whose shape the phone system decides: the call log keeps their field names and sizes,
+# never the values (`journal_valeurs.py`).
+VALEURS_LIBRES = {
+    "threecx_act": "body arguments",
+    "threecx_config": "arguments filter",
+}

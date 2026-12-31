@@ -9,9 +9,10 @@ import socket
 import threading
 import time
 
+import anyio.to_thread
 import pytest
 
-from oto_mcp import duree_totale, egress, egress_transport
+from oto_mcp import bornes_processus, duree_totale, egress, egress_transport
 from oto_mcp.connectors import api_bornes, api_mcp, api_operations
 from oto_mcp.mcp_errors import McpError
 from oto_mcp.tools import api, api_calls
@@ -164,6 +165,80 @@ def test_un_appel_de_trop_part_des_qu_une_place_se_libere(serveur):
     for f in fils:
         f.join(5)
     assert len(recus) == api_bornes.EN_COURS + 1
+
+
+def _tenir(lignes):
+    """Un appel par ligne, chacun dans son fil, tenu jusqu'à `lacher()`. `issues` : `(ligne,
+    "tenu" | le refus)`, dans l'ordre."""
+    libre, issues = threading.Event(), []
+
+    def un(ligne):
+        try:
+            with api_bornes.appel(ligne):
+                issues.append((ligne, "tenu"))
+                libre.wait(20)
+        except api_bornes.BorneAtteinte as e:
+            issues.append((ligne, str(e)))
+
+    fils = [threading.Thread(target=un, args=(ligne,)) for ligne in lignes]
+    for f in fils:
+        f.start()
+
+    def lacher():
+        libre.set()
+        for f in fils:
+            f.join(10)
+        assert not api_bornes._en_cours and not api_bornes._en_attente
+    return issues, lacher
+
+
+def _tenus(issues):
+    return sum(i == "tenu" for _, i in issues)
+
+
+def test_les_attentes_d_une_carte_sont_comptees_et_le_reste_refuse_aussitot(monkeypatch):
+    monkeypatch.setattr(api_bornes, "ATTENTE_S", 20)
+    issues, lacher = _tenir([LIGNE] * 40)
+    refus = 40 - api_bornes.EN_COURS - api_bornes.ATTENTES_PAR_CARTE
+    _attendre_que(lambda: len(issues) == api_bornes.EN_COURS + refus)
+    assert _tenus(issues) == api_bornes.EN_COURS
+    assert api_bornes._en_attente["tout"] == api_bornes.ATTENTES_PAR_CARTE
+    lacher()
+    assert _tenus(issues) == api_bornes.EN_COURS + api_bornes.ATTENTES_PAR_CARTE
+
+
+@pytest.mark.parametrize("ligne", [
+    lambda i: ("org", "1", f"c{i}"), lambda i: ("group", str(i), ""),
+    lambda i: ("member", f"1:u{i}", "")], ids=["org", "equipes", "membres"])
+def test_les_cartes_d_une_organisation_ont_une_borne_commune(monkeypatch, ligne):
+    monkeypatch.setattr(api_bornes, "ATTENTE_S", 0.1)
+    monkeypatch.setattr("oto_mcp.group_store.get_group", lambda g: {"id": g, "org_id": 1})
+    issues, lacher = _tenir([ligne(i) for i in range(5) for _ in range(4)])
+    _attendre_que(lambda: len(issues) == 20)
+    refus = [i for _, i in issues if i != "tenu"]
+    assert _tenus(issues) == api_bornes.PAR_ORG
+    assert all("this organization already has 12" in r for r in refus)
+    with api_bornes.appel(("org", "2", "")):
+        pass                        # une autre organisation passe
+    lacher()
+
+
+def test_le_serveur_a_une_borne_et_garde_des_fils_aux_autres_outils(monkeypatch):
+    monkeypatch.setattr(api_bornes, "ATTENTE_S", 20)
+    issues, lacher = _tenir([("org", str(i), "") for i in range(30)] + [None] * 30)
+    refus = 60 - api_bornes.EN_TOUT - api_bornes.ATTENTES_EN_TOUT
+    _attendre_que(lambda: len(issues) == api_bornes.EN_TOUT + refus)
+    assert _tenus(issues) == api_bornes.EN_TOUT
+    assert all("the server already has 16" in i for _, i in issues if i != "tenu")
+    lacher()
+
+    async def fils():
+        return anyio.to_thread.current_default_thread_limiter().total_tokens
+    assert api_bornes.EN_TOUT + api_bornes.ATTENTES_EN_TOUT <= anyio.run(fils) - 16
+
+
+def test_l_attente_et_l_appel_tiennent_dans_le_delai_d_un_outil():
+    assert api_bornes.ATTENTE_S + api_bornes.DUREE_S < bornes_processus.OUTIL_S
 
 
 def test_une_connexion_reutilisee_est_coupee_aussi(serveur, monkeypatch):

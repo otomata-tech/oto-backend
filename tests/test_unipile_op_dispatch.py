@@ -134,7 +134,7 @@ def test_contacts_is_refused_before_any_call_naming_what_works(client):
     m = FastMCP("t")
     U.register(m)
     outil = asyncio.run(m.get_tool("linkedin_unipile"))
-    assert outil.parameters["properties"]["op"]["enum"] == ["list", "read", "attendees"]
+    assert outil.parameters["properties"]["op"]["enum"] == ["list", "read", "attendees", "inboxes"]
     with pytest.raises(Exception) as e:
         asyncio.run(m.call_tool("linkedin_unipile", {"op": "contacts", "limit": 5}))
     info = error_taxonomy.classify(e.value)

@@ -781,6 +781,8 @@ sources = [
   "oto_mcp/capabilities/project_files.py",
   "oto_mcp/project_audit.py",
   "oto_mcp/db/projects.py",
+  # Un ancien nom public reste réservé à son projet.
+  "oto_mcp/db/noms_de_projet.py",
   "oto_mcp/db/project_nodes.py",
   "oto_mcp/db/schema/projects.py",
 ]

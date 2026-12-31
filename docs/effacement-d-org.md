@@ -91,7 +91,7 @@ Ce qui reste, à dessein :
   `lectures_sensibles_conservation`) : la preuve de qui a lu quel dossier, en ajout seul ;
   sa purge datée la retire à l'échéance (`docs/lectures-sensibles.md`) ;
 - **la demande elle-même** (`org_erasures`) : la preuve (RGPD art. 5 §2), qui ne garde à
-  la fin que des comptes et des dates.
+  la fin que des comptes, des dates et l'empreinte des noms publics de projet.
 
 Un PARTAGE (`destinataire` du classement) part si sa ressource **ou** son destinataire est
 de l'org — l'export exige les deux.
@@ -133,7 +133,11 @@ travail liste ce qu'il ferait et n'écrit rien. Dans l'ordre, chaque étape not�
    (`a_faire_par_le_tenant`). ⚠️ Puis **attente d'une heure** (`ATTENTE_APRES_COMPTES`) :
    un JWT déjà émis vit encore, et son premier appel recréerait la ligne `users` — la
    purge se termine donc au tir du lendemain ;
-5. **base** : un restant dont l'org active était l'org effacée bascule sur sa plus
+5. **noms publics** : l'empreinte (SHA-256) de chaque nom public (`<nom>.mcp.<domaine>`)
+   qu'un projet effacé portait ou avait porté est notée au reçu (`noms_publics`), jamais le
+   nom : l'adresse est connue de tiers, elle reste réservée et personne ne la reprend
+   (`db/noms_de_projet.py`) ;
+   **base** : un restant dont l'org active était l'org effacée bascule sur sa plus
    ancienne org non archivée (le geste d'`archive_org`) ; la pierre tombale EN PREMIER
    (elle vide des colonnes qui désignent des lignes effacées, `kb_project_id`) ; puis les
    ENFANTS avant leurs parents (FK et `Via`), un journal qu'un déclencheur nourrit après

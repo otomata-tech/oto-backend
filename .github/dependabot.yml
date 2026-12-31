@@ -7,7 +7,8 @@ updates:
       interval: "weekly"
   # Dépendances Python (pyproject.toml). oto-core est une dép git pinnée sur tag
   # (ADR 0020) → Dependabot ne la touche pas (géré à la main). Groupé = 1 PR/semaine.
-  - package-ecosystem: "pip"
+  # `uv`, et non `pip` : la PR met `uv.lock` à jour avec le manifeste.
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
@@ -15,6 +16,8 @@ updates:
       python-deps:
         patterns: ["*"]
     ignore:
+      # oto-core se monte à la main (tag git).
+      - dependency-name: "oto-core"
       # Le plafond de fastmcp (pyproject.toml) est délibéré : une montée hors de
       # `<3.5` a déjà fait disparaître `fastmcp.tools.tool` en amont, cassant un
       # middleware qui l'importe (PR #950, 15/09/2026). Monter le plafond est un

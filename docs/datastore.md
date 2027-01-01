@@ -4332,6 +4332,11 @@ table `datastore_service_writers`.
   un autre tableau de la même. Une org suspendue n'est pas écrite (`409 org_suspended`).
 - **L'auteur** : l'historique de ligne porte `service:<client_id>` (source `api`), le
   journal du tableau aussi — plus le nom d'une personne.
+- **Sans échéance** : une ouverture dure jusqu'à `DELETE`, et survit au départ de qui l'a
+  posée (`granted_by` le dit, `GET …/service-writers` la montre). Elle ne vaut que sous
+  l'org qui l'a faite (`org_id`) : un tableau cédé à une autre org n'y emporte pas l'accès.
+- Un rôle vaut pour TOUTE l'instance : chaque client machine qui le porte écrit chaque
+  tableau ouvert à ce rôle. Un second service a son propre rôle, jamais un second client.
 - Supprimer le tableau retire l'ouverture (FK en cascade). Hors de l'export de périmètre
   (`export_perimetre/classement.py`, `exclue`) : l'instance qui reçoit un périmètre a ses
   propres services. `granted_by` est une colonne-compte (`migrate_sub`, indexée).

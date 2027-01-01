@@ -114,7 +114,7 @@ def _ouvrir(ctx: ResolvedCtx, inp: ServiceWriterInput) -> dict:
         raise AuthzDenied(400, "org_table_required",
                           "Seul un tableau d'org s'ouvre à un service : celui-ci "
                           "appartient à une personne ou à une équipe.")
-    return _vue(db.ecrivains_de_service.poser(ns_id, role, ctx.sub))
+    return _vue(db.ecrivains_de_service.poser(ns_id, int(owner[1]), role, ctx.sub))
 
 
 def _refermer(ctx: ResolvedCtx, inp: ServiceWriterInput) -> dict:
@@ -150,16 +150,14 @@ def _ecrire(ctx: ResolvedCtx, inp: ServiceWriteRowsInput) -> dict:
     # Le rôle vient de la RÈGLE qui a laissé passer (`SERVICE_ROLE`), jamais de l'entrée.
     role = str(ctx.role or "").removeprefix("service:")
     adresse = (inp.datastore or "").strip()
-    if not adresse.isdigit():
+    if not (adresse.isascii() and adresse.isdigit() and len(adresse) <= 18):
         raise AuthzDenied(400, "datastore_by_id_required",
                           "Un service désigne le tableau par son numéro (`ns_id`).")
     ns_id = int(adresse)
     if not org_store.get_org(inp.org_id) or org_store.is_archived_org(inp.org_id):
         raise AuthzDenied(404, "unknown_org", f"Org #{inp.org_id} inconnue ou archivée.")
-    if db.ecrivains_de_service.ouvert(ns_id, role) is None:
-        raise _introuvable()
-    owner = ownership.owner_of(ownership.TYPE_RESSOURCE_DATASTORE, str(ns_id))
-    if not owner or (str(owner[0]), str(owner[1])) != ("org", str(inp.org_id)):
+    # Ouvert à ce rôle, par l'org du chemin, qui possède toujours le tableau : un seul refus.
+    if not db.ecrivains_de_service.ouvert(ns_id, inp.org_id, role):
         raise _introuvable()
     if org_suspension.etat(inp.org_id):
         raise AuthzDenied(409, "org_suspended",

@@ -250,9 +250,12 @@ ECRIVAINS_DE_SERVICE = """
 -- de CE tableau, et qui le lui a ouvert. Le service, lui, n'a ni compte ni org : sans
 -- ligne ici, il n'écrit nulle part. Posé par qui GOUVERNE le tableau, sur un tableau
 -- d'org seulement. FK vers le tableau, en cascade : supprimer le tableau retire l'accès.
+-- `org_id` : l'org sous laquelle l'ouverture a été faite. Un tableau cédé à une autre org
+-- n'y emporte pas l'accès : l'ouverture ne vaut que tant que le tableau est à CETTE org.
 -- L'index sur `granted_by` sert la fusion de comptes (`migrate_sub` repointe la colonne).
 CREATE TABLE IF NOT EXISTS datastore_service_writers (
     ns_id BIGINT NOT NULL REFERENCES user_datastores(id) ON DELETE CASCADE,
+    org_id BIGINT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
     role TEXT NOT NULL,
     granted_by TEXT NOT NULL,
     granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),

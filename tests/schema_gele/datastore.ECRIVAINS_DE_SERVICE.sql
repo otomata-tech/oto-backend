@@ -1,5 +1,6 @@
 CREATE TABLE IF NOT EXISTS datastore_service_writers (
 ns_id BIGINT NOT NULL REFERENCES user_datastores(id) ON DELETE CASCADE,
+org_id BIGINT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
 role TEXT NOT NULL,
 granted_by TEXT NOT NULL,
 granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),

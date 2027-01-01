@@ -232,9 +232,31 @@ def test_un_tableau_referme_est_un_404(monde):
     assert (e.value.status, e.value.code) == (404, "service_writer_not_found")
 
 
-def test_un_tableau_se_designe_par_son_numero(monde):
+def test_un_tableau_cede_a_une_autre_org_n_emporte_pas_l_ouverture(monde):
+    """L'org qui le reçoit n'a rien ouvert : le service n'y écrit pas, et son admin ne voit
+    aucune ouverture — jusqu'à ce qu'il l'ouvre lui-même."""
+    from oto_mcp import db
+    from oto_mcp.capabilities.datastore import ecrivains_de_service as E
+    m, ns = monde, monde["t"]["a2"]
+    _ouvrir(m["admin"], m["org_a"], ns)
+    with db._connect() as conn:
+        conn.execute("UPDATE user_datastores SET owner_id = %s WHERE id = %s",
+                     (str(m["org_b"]), ns))
+    for org in (m["org_a"], m["org_b"]):
+        with pytest.raises(AuthzDenied) as e:
+            _ecrire(org, ns, [{"domain": "cede.example"}])
+        assert (e.value.status, e.value.code) == (404, "datastore_not_found")
+    ctx_b = ResolvedCtx(sub=m["admin_b"], org_id=m["org_b"])
+    assert E._lister(ctx_b, E.ServiceWritersInput(datastore=str(ns))) == {"service_writers": []}
+    assert _ouvrir(m["admin_b"], m["org_b"], ns)["granted_by"] == m["admin_b"]
+    _ecrire(m["org_b"], ns, [{"domain": "rouvert.example"}])
+    assert [l["domain"] for l in _lignes(ns)] == ["rouvert.example"]
+
+
+@pytest.mark.parametrize("adresse", ["va_nom", "²", "9" * 30])
+def test_un_tableau_se_designe_par_son_numero(monde, adresse):
     with pytest.raises(AuthzDenied) as e:
-        _ecrire(monde["org_a"], "va_nom", [{"domain": "x.example"}])
+        _ecrire(monde["org_a"], adresse, [{"domain": "x.example"}])
     assert (e.value.status, e.value.code) == (400, "datastore_by_id_required")
 
 

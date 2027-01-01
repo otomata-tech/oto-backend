@@ -99,6 +99,7 @@ DROITS: dict[str, tuple[str, ...]] = {
     "datastore_form_links": DML,
     "datastore_forms": DML,
     "datastore_row_comments": DML,
+    "datastore_service_writers": DML,
     "datastore_row_embeddings": DML,
     "datastore_row_revisions": DML,
     "datastore_rows": DML,

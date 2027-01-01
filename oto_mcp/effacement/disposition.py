@@ -112,6 +112,8 @@ NON_EXPORTEES: dict[str, Decision] = {
                                   "de l'org"),
     "objets_a_retirer": effacer("objets retirés qui attendent leur effacement du stockage "
                                 "(l'objet part avec la ligne)"),
+    "datastore_service_writers": effacer("l'ouverture d'un tableau de l'org à un service : "
+                                         "elle part avec elle"),
     "apify_runs": effacer("suivi des runs de l'org sur la clé plateforme"),
     "travaux_lances": effacer("qui a lancé un travail sous une clé partagée"),
     "higgsfield_jobs": effacer("suivi des travaux de l'org sur la clé plateforme"),

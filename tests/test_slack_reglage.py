@@ -1,8 +1,9 @@
 """Le réglage Slack d'une org, « mention seule » (`db/slack_reglage.py`,
 `oto_org_settings domain=slack`).
 
-1. Défaut TRUE (19/11/2026) : hors d'un DM, une org qui ne pose rien ne répond qu'à qui
-   tague l'app ; FALSE rend le comportement du 29/10/2026.
+1. Défaut d'une org neuve : FALSE (30/12/2026). Tant qu'elle ne pose rien, une
+   réponse dans le fil d'un agent le relance sans mention ; TRUE = hors d'un DM, l'app ne
+   répond qu'à qui la tague.
 2. La console : `get` rend le réglage, `set` exige `mention_only`, une org inconnue est
    un 404 nommé — jamais un « faux » deviné.
 3. En base : la colonne se pose et se relit ; une org absente se dit (None / False).
@@ -65,6 +66,7 @@ def test_la_description_servie_nomme_le_domaine():
     cap = next(c for c in OC.CAPABILITIES if c.key == "org.settings.console")
     assert "slack (the org's Slack app" in cap.description
     assert "mention_only" in cap.description
+    assert "false (a new org's default) = a reply in the thread" in cap.description
 
 
 def test_la_colonne_se_pose_et_se_relit(live, pg_module_dsn):
@@ -72,10 +74,10 @@ def test_la_colonne_se_pose_et_se_relit(live, pg_module_dsn):
     with psycopg.connect(pg_module_dsn, autocommit=True) as c:
         org = c.execute("INSERT INTO orgs (name) VALUES ('Slack') RETURNING id"
                         ).fetchone()[0]
-    assert slack_reglage.mention_seule(org) is True, "une org neuve : le défaut"
-    assert slack_reglage.poser_mention_seule(org, False)
-    assert slack_reglage.mention_seule(org) is False
+    assert slack_reglage.mention_seule(org) is False, "une org neuve : le défaut"
     assert slack_reglage.poser_mention_seule(org, True)
     assert slack_reglage.mention_seule(org) is True
+    assert slack_reglage.poser_mention_seule(org, False)
+    assert slack_reglage.mention_seule(org) is False
     assert slack_reglage.mention_seule(10**12) is None
     assert slack_reglage.poser_mention_seule(10**12, True) is False

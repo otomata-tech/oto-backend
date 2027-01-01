@@ -2423,25 +2423,35 @@ Un agent hébergé qui poste **en tant que l'app** (`slack_post_message(author="
 
 - **Réglage d'org « mention seule »** : `oto_org_settings domain=slack` (`get` membre,
   `set` admin de l'org, `mention_only` true|false ; colonne `orgs.slack_mention_only`,
-  défaut `true` depuis le 19/11/2026, orgs existantes comprises — révisions
-  `20261109_2100_slack_mention_only` puis `20261119_1200_slack_mention_dflt`,
-  `db/slack_reglage.py`). Posé à `false`, une réponse dans le fil relance l'agent sans
-  mention, et la réponse de la même personne dans une conversation de l'agent intégré la
-  poursuit (`docs/copilot.md` §Dans Slack). **Par défaut**, hors d'un DM, l'app ne répond
-  qu'à un message qui la **tague** (`@<app>`), réponses en fil comprises : une réponse sans
-  mention est jetée **avant tout credential** (`ignored: mention_only`) — l'org se lit
-  sur le fil lui-même (`slack_agent_posts.org_id`, ou l'org de la conversation de
-  l'agent intégré, `copilot.slack_org_du_fil`), jamais sur l'installation. Les DM ne
-  changent jamais (Slack n'y envoie pas `app_mention`).
+  défaut `false` pour une org neuve depuis le 30/12/2026 — révisions
+  `20261109_2100_slack_mention_only`, `20261119_1200_slack_mention_dflt` puis
+  `20261230_1200_slack_mention_off`, `db/slack_reglage.py` ; les orgs d'avant gardent leur
+  valeur, voir « Faire passer les orgs d'avant » ci-dessous). À **`false`**, une réponse
+  dans le fil relance l'agent sans mention, et la réponse de la même personne dans une
+  conversation de l'agent intégré la poursuit (`docs/copilot.md` §Dans Slack). Posé à
+  `true`, hors d'un DM, l'app ne répond qu'à un message qui la **tague** (`@<app>`),
+  réponses en fil comprises : une réponse sans mention est jetée **avant tout credential**
+  (`ignored: mention_only`) — l'org se lit sur le fil lui-même (`slack_agent_posts.org_id`,
+  ou l'org de la conversation de l'agent intégré, `copilot.slack_org_du_fil`), jamais sur
+  l'installation. Les DM ne changent jamais (Slack n'y envoie pas `app_mention`).
 - **Une phrase, un run** : une réponse qui tague l'app arrive deux fois (`message` et
-  `app_mention`). Par défaut, l'événement `message` relance l'agent et la mention est
-  jetée (`ignored: agent_thread`) ; en « mention seule », la mention relance l'agent —
+  `app_mention`). À `false`, l'événement `message` relance l'agent et la mention est
+  jetée (`ignored: agent_thread`) — ⚠️ sans les abonnements `message.channels`,
+  `message.groups` et `message.mpim` de l'app Slack, une réponse TAGUÉE ne relance donc
+  plus l'agent non plus ; en « mention seule », la mention relance l'agent —
   l'adresse `<@app>` ôtée du texte que le run lit (`slack_events.sans_la_mention`) — et
   l'événement `message` est jeté (`ignored: mention_only`). Les deux décisions se
   prennent avant tout credential.
 - **Le même réglage en REST**, pour un écran : `GET|PUT /api/orgs/{id}/slack-settings`
   → `{org_id, mention_only}` (`capabilities/orgs/slack.py`), lire = membre, régler = admin
   de l'org.
+- **Faire passer les orgs d'avant** à `false` : un geste d'opérateur, sur l'installation
+  qui le demande, jamais une révision — `python -m scripts.slack_sans_tag` (à blanc par
+  défaut, des nombres seulement). La base ne garde pas qui a choisi : `true` posé exprès et
+  `true` posé par la révision du 19/11/2026 sont la même valeur. La seule trace est le
+  journal des appels (`tool_calls`, 30 jours en ligne). Une org à `true` dont le réglage a
+  été écrit au journal l'a choisi : elle n'est jamais touchée. Une org plus ancienne que le
+  journal est **incertaine** : laissée, sauf `--inclure-incertaines`.
 
 - **Noter** : `slack_post_message` (`tools/slack.py`), juste après l'envoi, note **tout**
   message d'un run hébergé — son auteur (`app`/`me`), son fil, chaque partie d'un texte

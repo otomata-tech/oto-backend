@@ -1961,7 +1961,8 @@ l'agent écartait le reste en première étape, au prix d'un run entier par év�
 `hook_filter` (colonne `runner_triggers.hook_filter`, module `oto_mcp/hook_filtre.py`) :
 une liste de clauses `{path, op, value?, if_missing?}` toutes tenues, ou
 `{"any_of": [[…], […]]}`. Opérateurs : `eq ne in not_in gte lte prefix exists`, rien
-d'autre (pas de langage d'expression sur une donnée hostile). Jugé dans `enfiler`, après
+d'autre (pas de langage d'expression sur une donnée hostile). Bornes : 10 clauses, 5 groupes,
+50 valeurs, 200 caractères par chemin et par valeur. Jugé dans `enfiler`, après
 les gardes d'état (pause, suspension, procédure, modèle) et AVANT le verrou, la
 déduplication, le plafond et le lissage.
 
@@ -1972,7 +1973,8 @@ déduplication, le plafond et le lissage.
 - Une livraison écartée est ENREGISTRÉE (`outcome = filtered`, `reason` = la clause qui
   a coupé, une par groupe), répond **200** (la source a bien fait, rien à retenter) et
   n'enfile rien. Elle n'est ni acceptée (le plafond journalier ne la compte pas) ni
-  `refused%` (l'écran ne la compte pas en échec).
+  `refused%` (l'écran ne la compte pas en échec). Sa ligne vit comme les autres
+  livraisons : effacée avec l'organisation, sans purge par âge (le journal n'en a pas).
 - Pose à `create` et `update` (webhook seulement, sinon `not_a_webhook`), validée à la
   pose (`invalid_hook_filter`, rien d'écrit) ; `[]` ou `{}` le retirent (NULL).
 

@@ -320,6 +320,7 @@ class TriggerInput(BaseModel):
             "`if_missing` pass (default) or cut — by default a MISSING field lets the "
             "event through: only a present, contrary value cuts it. A cut event is "
             "recorded (`filtered`, with the clause), answered 200, and starts nothing. "
+            "`path` and each value are at most 200 characters. "
             "`[]` removes the filter."))
     #: L'adresse PRIVÉE : `true` en donne une à l'agent (et l'adresse numérique
     #: cesse d'ouvrir), `false` la retire. Absent = on ne touche à rien.

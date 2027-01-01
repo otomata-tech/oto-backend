@@ -38,6 +38,8 @@ OPS = ("eq", "ne", "in", "not_in", "gte", "lte", "prefix", "exists")
 MAX_CLAUSES = 10
 MAX_GROUPES = 5
 MAX_VALEURS = 50
+MAX_CHEMIN = 200
+MAX_TEXTE = 200
 _ABSENT = object()
 
 
@@ -54,6 +56,8 @@ def _valider_clause(c: Any, ou: str) -> dict:
     chemin, op = c.get("path"), c.get("op")
     if not isinstance(chemin, str) or not chemin.lstrip("$").strip("."):
         raise FiltreInvalide(f"{ou} : `path` manque (un chemin dans le corps reçu)")
+    if len(chemin) > MAX_CHEMIN:
+        raise FiltreInvalide(f"{ou} : `path` fait au plus {MAX_CHEMIN} caractères")
     if op not in OPS:
         raise FiltreInvalide(f"{ou} : `op` parmi {', '.join(OPS)}")
     valeur = c.get("value")
@@ -71,6 +75,11 @@ def _valider_clause(c: Any, ou: str) -> dict:
             raise FiltreInvalide(f"{ou} : `{op}` veut une valeur simple")
     elif "value" in c:
         raise FiltreInvalide(f"{ou} : `exists` ne prend pas de `value`")
+    for v in valeur if isinstance(valeur, list) else [valeur]:
+        if isinstance(v, (dict, list)):
+            raise FiltreInvalide(f"{ou} : `{op}` compare des valeurs simples")
+        if v is not None and len(_texte(v)) > MAX_TEXTE:
+            raise FiltreInvalide(f"{ou} : une valeur fait au plus {MAX_TEXTE} caractères")
     si_absent = c.get("if_missing", "pass")
     if si_absent not in ("pass", "cut"):
         raise FiltreInvalide(f"{ou} : `if_missing` vaut `pass` ou `cut`")

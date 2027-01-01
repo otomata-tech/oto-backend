@@ -87,6 +87,23 @@ def test_une_pose_invalide_est_refusee_par_son_nom(filtre):
         hook_filtre.valider(filtre)
 
 
+@pytest.mark.parametrize("clause", [
+    {"path": "a." * 101, "op": "exists"},
+    {"path": "a", "op": "eq", "value": "x" * 201},
+    {"path": "a", "op": "prefix", "value": "x" * 201},
+    {"path": "a", "op": "in", "value": ["ok", "x" * 201]},
+    {"path": "a", "op": "not_in", "value": [{"k": 1}]},
+    {"path": "a", "op": "gte", "value": 10 ** 250},
+])
+def test_chemin_et_valeurs_sont_bornes(clause):
+    with pytest.raises(hook_filtre.FiltreInvalide):
+        hook_filtre.valider([clause])
+
+
+def test_a_la_borne_la_pose_passe():
+    assert hook_filtre.valider([{"path": "a" * 200, "op": "eq", "value": "x" * 200}])
+
+
 def test_vide_retire():
     assert hook_filtre.valider([]) is None and hook_filtre.valider({}) is None
 

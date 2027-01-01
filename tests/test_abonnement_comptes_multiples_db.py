@@ -14,7 +14,9 @@ Une personne peut connecter plusieurs comptes Claude : chacun a son bac à sable
 5. un travail pris avant la clé vise le plus ancien compte de son porteur ;
 6. le pool : chaque compte prêté est un prêteur ;
 7. un identifiant de compte est borné à sa personne ;
-8. fusionner deux personnes abonnées garde les comptes des deux.
+8. fusionner deux personnes abonnées garde les comptes des deux, jusqu'au nombre que
+   l'instance permet (`OTO_ABONNEMENT_COMPTES_PAR_PERSONNE`) ;
+9. baisser ce réglage n'efface aucun compte : on ne peut plus en ajouter.
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ import pytest
 
 _F = "claude_subscription"
 _API = "anthropic"
+_VAR = "OTO_ABONNEMENT_COMPTES_PAR_PERSONNE"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -36,6 +39,11 @@ def _cle_maitre():
         os.environ.pop("OTO_MCP_MASTER_KEY", None)
     else:
         os.environ["OTO_MCP_MASTER_KEY"] = avant
+
+
+@pytest.fixture(autouse=True)
+def _dix_comptes_permis(monkeypatch):
+    monkeypatch.setenv(_VAR, "10")
 
 
 def _personne(sub):
@@ -359,3 +367,97 @@ def test_fusionner_deux_ABONNES_garde_les_comptes_des_deux(live):
     assert [c["id"] for c in US.comptes_ouverts_dans("fus-reste", _F, oid)] == [a, b]
     assert [(p["sub"], p["subscription_id"]) for p in P.preteurs(oid, _F)] == [
         ("fus-reste", a), ("fus-reste", b)]
+
+
+@pytest.mark.parametrize("permis,attendus", [(1, 1), (2, 2), (3, 3), (10, 4)])
+def test_fusionner_ne_depasse_pas_le_nombre_permis(live, monkeypatch, permis, attendus):
+    """Un compte au survivant, trois à l'autre : le sien reste, puis ceux de l'autre, un
+    compte déconnecté en dernier. Chaque compte garde SES prêts et SES ouvertures ; à un,
+    le compte conservé reprend ceux des comptes partis."""
+    from oto_mcp import db
+    from oto_mcp.db import org_subscription_pool as P
+    from oto_mcp.db import user_subscriptions as US
+    ancien, reste = f"fp{permis}-ancien", f"fp{permis}-reste"
+    oid, autre = _org(f"fp{permis}", ancien, reste), _org(f"fp{permis}b", ancien)
+    coupe = _compte(ancien, statut="disconnected", ouvert_dans=[oid, autre], pret_a=[autre])
+    a, b = _compte(ancien, ouvert_dans=[oid, autre]), _compte(ancien, ouvert_dans=[oid])
+    sien = _compte(reste, ouvert_dans=[oid])
+    monkeypatch.setenv(_VAR, str(permis))
+
+    assert db.migrate_sub(ancien, reste, operator_source="test") is True
+    gardes = [sien, a, b, coupe][:attendus]
+    assert [c["id"] for c in US.comptes(reste, _F)] == sorted(gardes)
+    assert US.comptes(ancien, _F) == []
+    assert [c["id"] for c in US.comptes_ouverts_dans(reste, _F, oid)] == sorted(gardes)
+    assert [c["id"] for c in US.comptes_ouverts_dans(reste, _F, autre)] == {
+        1: [sien], 2: [a], 3: [a], 10: [coupe, a]}[permis]
+    assert [p["subscription_id"] for p in P.preteurs(autre, _F)] == {
+        1: [sien], 2: [], 3: [], 10: [coupe]}[permis], \
+        "aucun prêt ne passe à un compte que la personne n'a pas prêté"
+
+
+def test_un_survivant_sans_compte_recoit_tous_ceux_de_l_autre(live, monkeypatch):
+    """Le réglage baissé n'efface aucun compte, une fusion non plus."""
+    from oto_mcp import db
+    from oto_mcp.db import user_subscriptions as US
+    _personne("tous-reste")
+    ids = [_compte("tous-ancien") for _ in range(2)]
+    monkeypatch.setenv(_VAR, "1")
+    assert db.migrate_sub("tous-ancien", "tous-reste", operator_source="test") is True
+    assert [c["id"] for c in US.comptes("tous-reste", _F)] == ids
+
+
+@pytest.mark.parametrize("permis,refus", [("1", "UnSeulCompte"), ("2", "TropDeComptes")])
+def test_baisser_le_reglage_n_efface_rien_et_n_en_ajoute_plus(live, monkeypatch, permis, refus):
+    from oto_mcp.db import user_subscriptions as US
+    moi = f"baisse-{permis}"
+    oid = _org(moi, moi)
+    ids = [_compte(moi, ouvert_dans=[oid]) for _ in range(3)]
+    # Une connexion ouverte avant la baisse, pas finie.
+    US.ouvrir_compte(moi, _F)
+    monkeypatch.setenv(_VAR, permis)
+    with pytest.raises(getattr(US, refus)):
+        US.ouvrir_compte(moi, _F)
+    assert US.compte_en_attente(moi, _F) is None, "elle ne se finira pas"
+    for _ in ids:
+        _travail(oid, moi)
+    assert {_compte_pris(_claim(oid)) for _ in ids} == set(ids), "tous servent toujours"
+
+
+@pytest.mark.parametrize("brut,lu", [(None, 1), ("", 1), (" 3 ", 3), ("10", 10)])
+def test_le_reglage_se_lit(monkeypatch, brut, lu):
+    from oto_mcp.db import user_subscriptions as US
+    monkeypatch.delenv(_VAR, raising=False)
+    if brut is not None:
+        monkeypatch.setenv(_VAR, brut)
+    assert US.comptes_par_personne() == lu
+
+
+@pytest.mark.parametrize("brut", ["0", "11", "-1", "deux", "1.5"])
+def test_une_valeur_illisible_refuse_le_DEMARRAGE(monkeypatch, brut):
+    """Par le vrai `server.main`, avant la base et les étapes suivantes."""
+    from oto_mcp import links, sentry_setup, server
+    from oto_mcp.interrupteurs import InterrupteurIllisible
+
+    def _trop_loin():
+        raise AssertionError("le démarrage a continué")
+    monkeypatch.setenv(_VAR, brut)
+    monkeypatch.setattr(sentry_setup, "init_sentry", lambda: None)
+    monkeypatch.setattr(server.sys, "setswitchinterval", lambda s: None)
+    monkeypatch.setattr(links, "verifier_reglages", _trop_loin)
+    with pytest.raises(InterrupteurIllisible, match=_VAR):
+        server.main()
+
+
+def test_un_pret_ne_vaut_que_pour_le_compte_de_SA_personne(live):
+    """Un prêt dont l'identifiant désigne le compte d'un autre ne fait servir personne."""
+    from oto_mcp.db import org_subscription_pool as P
+    from oto_mcp.db._conn import _connect
+    oid = _org("croise", "croise-dem", "croise-un", "croise-deux", mode="pool")
+    sien = _compte("croise-deux")
+    with _connect() as conn:
+        conn.execute("INSERT INTO user_model_subscription_loans (sub, famille, org_id, "
+                     "subscription_id) VALUES ('croise-un', %s, %s, %s)", (_F, oid, sien))
+    assert P.preteurs(oid, _F) == [] and P.taille_du_pool(oid, _F) == 0
+    _travail(oid, "croise-dem")
+    assert _claim(oid) is None

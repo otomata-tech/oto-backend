@@ -437,6 +437,14 @@ _REGLAGES: tuple[Variable, ...] = (
              "Agent de la ferme de recettes : connexions ouvertes à la fois (en attente "
              "comprises) ; au-delà, fermées aussitôt.",
              ("ferme_recettes/agent.py:103",)),
+    Variable("OTO_ABONNEMENT_COMPTES_PAR_PERSONNE", Classe.REGLAGE, "1",
+             "Agents sur l'abonnement de la personne : combien de comptes elle peut "
+             "connecter par famille de modèles (de 1 à 10). À 1, se connecter reconnecte "
+             "le compte qu'elle a. Ne monter qu'une fois la révision "
+             "`20270101_2200_abo_comptes_pk` jouée. Baisser le réglage n'efface aucun "
+             "compte : aucun ne s'ajoute, c'est tout. Absente ou vide = 1 ; toute autre "
+             "valeur refuse le démarrage.",
+             ("oto_mcp/db/user_subscriptions.py:57",)),
     Variable("OTO_ABONNEMENT_OUVERT_A_TOUS", Classe.REGLAGE, "",
              "Agents sur l'abonnement Claude de la personne : ouverts à TOUT compte "
              "de l'instance (`1`, `true`, `yes`, `on`). Absente, vide ou un non = "

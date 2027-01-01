@@ -1,7 +1,8 @@
 """L'ABONNEMENT d'une personne à un fournisseur de modèles (OTO-130).
 
 Une ligne par COMPTE dans `user_model_subscriptions` — une personne peut en connecter
-plusieurs par famille (`COMPTES_MAX`, 18/12/2026). Ce qu'elle porte : le sandbox où le
+plusieurs par famille, autant que l'instance le permet (`comptes_par_personne`, un par
+défaut). Ce qu'elle porte : le sandbox où le
 programme officiel du fournisseur est installé, et l'état de la connexion que la
 personne y a ouverte ELLE-MÊME.
 
@@ -25,8 +26,10 @@ puisse en fabriquer un.
 """
 from __future__ import annotations
 
+import os
 from typing import Any, Optional
 
+from .. import interrupteurs
 from ._conn import _connect
 
 #: Les états d'une connexion, et ce que chacun veut dire pour la réservation.
@@ -38,8 +41,29 @@ DECONNECTE = "disconnected"     # la personne a coupé, ou n'a jamais connecté
 _CHAMPS = ("id, sub, famille, sandbox_id, statut, plan, method, limit_reset_at, "
            "last_ok_at, created_at, updated_at, limite_pct, limit_fenetre, label")
 
-#: Combien de comptes une personne peut connecter par famille.
+ENV_COMPTES_PAR_PERSONNE = "OTO_ABONNEMENT_COMPTES_PAR_PERSONNE"
+#: Le plus haut que le réglage accepte.
 COMPTES_MAX = 10
+
+
+def comptes_par_personne() -> int:
+    """Combien de comptes une personne peut avoir par famille : un choix de l'INSTANCE
+    (`ENV_COMPTES_PAR_PERSONNE`, de 1 à 10 ; 1 si elle ne déclare rien). Lu aux deux
+    portes par où un compte arrive : l'ouverture (`ouvrir_compte`) et la fusion de deux
+    personnes (`fusion_abonnements.reunir`). Baisser le réglage n'efface aucun compte :
+    ceux qui existent servent toujours, aucun ne s'ajoute. Une valeur illisible lève
+    (`interrupteurs`), et refuse le démarrage (`server.main`)."""
+    return interrupteurs.entier_borne(
+        ENV_COMPTES_PAR_PERSONNE, os.environ.get("OTO_ABONNEMENT_COMPTES_PAR_PERSONNE"),
+        defaut=1, mini=1, maxi=COMPTES_MAX)
+
+
+def verrou_des_comptes(conn, sub: str, famille: str) -> None:
+    """Un seul geste à la fois sur le NOMBRE de comptes d'une personne, jusqu'à la fin de la
+    transaction : sous la clé `id`, la base n'en refuse plus aucun."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                 (f"abonnement-comptes:{famille}:{sub}",))
+
 
 #: Le compte visé : `compte_id` s'il est donné (et à la personne), sinon son PLUS
 #: ANCIEN compte de la famille, un compte déjà connecté (un sandbox posé) avant une
@@ -57,12 +81,13 @@ def _cible(sub: str, famille: str, compte_id: Optional[int]) -> tuple:
 
 
 class TropDeComptes(Exception):
-    """La personne a déjà `COMPTES_MAX` comptes de cette famille."""
+    """La personne a déjà autant de comptes de cette famille que l'instance en permet."""
 
 
 class UnSeulCompte(Exception):
-    """La base n'accepte pas encore un second compte : la clé `(sub, famille)` y tient
-    toujours (révision `20270101_2200_abo_comptes_pk` non jouée)."""
+    """La personne a un compte et n'en aura pas d'autre : l'instance n'en permet qu'un
+    (`comptes_par_personne`), ou la clé `(sub, famille)` tient encore (révision
+    `20270101_2200_abo_comptes_pk` non jouée). Se connecter reconnecte ce compte."""
 
 
 class NomDejaPris(Exception):
@@ -192,52 +217,72 @@ def list_subscriptions(sub: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def _connectes(conn, sub: str, famille: str) -> int:
+    """Combien de comptes déjà connectés un jour (un sandbox posé)."""
+    return conn.execute(
+        "SELECT COUNT(*) AS n FROM user_model_subscriptions "
+        "WHERE sub = %s AND famille = %s AND sandbox_id IS NOT NULL",
+        (sub, famille)).fetchone()["n"]
+
+
+def _en_attente(conn, sub: str, famille: str) -> Optional[dict]:
+    return conn.execute(
+        f"SELECT {_CHAMPS} FROM user_model_subscriptions "
+        f"WHERE sub = %s AND famille = %s AND sandbox_id IS NULL "
+        f"ORDER BY id DESC LIMIT 1", (sub, famille)).fetchone()
+
+
+def place_libre(sub: str, famille: str) -> bool:
+    """La personne peut-elle avoir un compte connecté de PLUS dans cette famille ? Une
+    connexion commencée ne se finit que si oui : le réglage a pu baisser entre-temps."""
+    with _connect() as conn:
+        return _connectes(conn, sub, famille) < comptes_par_personne()
+
+
 def compte_en_attente(sub: str, famille: str) -> Optional[dict]:
     """Le compte dont la connexion est EN COURS : ouvert par `POST …/login` (`ouvrir_compte`),
-    jamais connecté (aucun sandbox posé), le plus récent. None s'il n'y en a pas."""
+    jamais connecté (aucun sandbox posé), le plus récent. None s'il n'y en a pas, ou si la
+    personne n'a plus de place pour lui (`place_libre`)."""
     with _connect() as conn:
-        row = conn.execute(
-            f"SELECT {_CHAMPS} FROM user_model_subscriptions "
-            f"WHERE sub = %s AND famille = %s AND sandbox_id IS NULL "
-            f"ORDER BY id DESC LIMIT 1",
-            (sub, famille),
-        ).fetchone()
+        if _connectes(conn, sub, famille) >= comptes_par_personne():
+            return None
+        row = _en_attente(conn, sub, famille)
     return dict(row) if row else None
 
 
 def ouvrir_compte(sub: str, famille: str, label: Optional[str] = None) -> dict:
     """Ouvre un compte NEUF, sans sandbox ni connexion (`disconnected`) : la connexion
     le complète (`upsert_sandbox` avec son `compte_id`). Réutilise un compte déjà en
-    attente (`compte_en_attente`) plutôt que d'en empiler un par tentative.
+    attente plutôt que d'en empiler un par tentative.
 
-    Lève `TropDeComptes` au-delà de `COMPTES_MAX`, et `UnSeulCompte` tant que la base
-    garde la clé `(sub, famille)` (révision `20270101_2200_abo_comptes_pk` non jouée)."""
+    Au nombre permis par l'instance (`comptes_par_personne`), lève `UnSeulCompte` s'il est
+    d'un — et tant que la base garde la clé `(sub, famille)` (révision
+    `20270101_2200_abo_comptes_pk` non jouée) —, `TropDeComptes` au-delà."""
     import psycopg
-    attente = compte_en_attente(sub, famille)
-    if attente:
-        if label and not attente.get("label"):
-            return poser_label(sub, famille, label, compte_id=attente["id"]) or attente
-        return attente
-    with _connect() as conn:
+    permis = comptes_par_personne()
+    with _connect() as conn, conn.transaction():
         # Le compte des comptes et l'insertion sous un même verrou par personne : deux
-        # ouvertures simultanées ne dépassent pas le plafond.
-        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                     (f"abonnement-comptes:{famille}:{sub}",))
-        n = conn.execute("SELECT COUNT(*) AS n FROM user_model_subscriptions "
-                         "WHERE sub = %s AND famille = %s", (sub, famille)).fetchone()["n"]
-        if n >= COMPTES_MAX:
-            raise TropDeComptes(f"{n} comptes `{famille}` déjà")
-        try:
-            with conn.transaction():
-                row = conn.execute(
-                    f"INSERT INTO user_model_subscriptions (sub, famille, label) "
-                    f"VALUES (%s, %s, %s) RETURNING {_CHAMPS}",
-                    (sub, famille, label or None)).fetchone()
-        except psycopg.errors.UniqueViolation as e:
-            if e.diag.constraint_name == INDEX_LABEL:
-                raise NomDejaPris(label) from e
-            raise UnSeulCompte(str(e)) from e
-    return dict(row)
+        # ouvertures simultanées ne dépassent pas le nombre permis.
+        verrou_des_comptes(conn, sub, famille)
+        n = _connectes(conn, sub, famille)
+        if n >= permis:
+            raise (UnSeulCompte if permis == 1 else TropDeComptes)(
+                f"{n} compte(s) `{famille}` pour {permis} permis")
+        attente = _en_attente(conn, sub, famille)
+        if attente is None:
+            try:
+                with conn.transaction():
+                    return dict(conn.execute(
+                        f"INSERT INTO user_model_subscriptions (sub, famille, label) "
+                        f"VALUES (%s, %s, %s) RETURNING {_CHAMPS}",
+                        (sub, famille, label or None)).fetchone())
+            except psycopg.errors.UniqueViolation as e:
+                if e.diag.constraint_name == INDEX_LABEL:
+                    raise NomDejaPris(label) from e
+                raise UnSeulCompte(str(e)) from e
+    if label and not attente.get("label"):
+        return poser_label(sub, famille, label, compte_id=attente["id"]) or dict(attente)
+    return dict(attente)
 
 
 def upsert_sandbox(sub: str, famille: str, sandbox_id: str,
@@ -251,7 +296,9 @@ def upsert_sandbox(sub: str, famille: str, sandbox_id: str,
 
     ⚠️ Plus d'`ON CONFLICT (sub, famille)` : cette clé n'est plus unique (révision
     `20270101_2200_abo_comptes_pk`)."""
-    with _connect() as conn:
+    with _connect() as conn, conn.transaction():
+        # Sans compte nommé, deux connexions simultanées n'en créent qu'un.
+        verrou_des_comptes(conn, sub, famille)
         row = conn.execute(
             f"""UPDATE user_model_subscriptions
                    SET sandbox_id = %s, updated_at = NOW()
@@ -532,7 +579,7 @@ def poser_orgs_servies(sub: str, famille: str, org_ids,
             "DELETE FROM user_model_subscription_orgs "
             "WHERE subscription_id = %s AND NOT (org_id = ANY(%s))",
             (cible, voulus))
-        # Sous la clé `(sub, famille, org_id)`, une ouverture inerte ferait taire
+        # Tant que la clé `(sub, famille, org_id)` tient, une ouverture inerte ferait taire
         # l'`INSERT` ci-dessous.
         retirer_les_lignes_sans_compte(conn, "user_model_subscription_orgs", sub, famille)
         for org_id in voulus:

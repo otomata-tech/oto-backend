@@ -3083,7 +3083,7 @@ bac à sable) reste une par personne, mais en mode `personnel` elle ne sert que 
 la personne l'a ouverte, une à une : `PATCH /api/me/model-subscriptions/{family}`
 `{"used_in": [org_id, …]}` (l'ensemble, qui remplace ; membre de chaque org, sinon
 `403 not_org_member` ; porter l'option pour ouvrir), rendu par la liste (`used_in`). Table
-`user_model_subscription_orgs` (`sub, famille, org_id`). Ailleurs, la pose refuse
+`user_model_subscription_orgs` (`subscription_id, org_id`). Ailleurs, la pose refuse
 (`subscription_not_used_here`) et la réservation fait ATTENDRE les travaux (`pending`,
 aucune tentative brûlée) — elle exige une ligne pour l'org du travail ET que la personne
 en soit toujours membre (une org quittée ne sert plus et ne se rend plus dans
@@ -3093,9 +3093,10 @@ passe pas par ici : un prêt est son propre consentement. Reprise de l'existant 
 `0046_abonnement_par_org`, à jouer AVANT le tag) : chaque abonnement est ouvert là où il
 servait déjà — un agent posé dessus, un travail en file, un prêt.
 
-**Plusieurs COMPTES par personne (18/12/2026).** Une personne peut connecter jusqu'à
-dix comptes d'une même famille (`user_subscriptions.COMPTES_MAX`). Chaque compte est une
-ligne de `user_model_subscriptions` à clé `id` (`(sub, famille)` n'est plus unique) : son
+**Plusieurs COMPTES par personne (18/12/2026).** Combien de comptes d'une même famille
+une personne peut connecter est un réglage de l'INSTANCE,
+`OTO_ABONNEMENT_COMPTES_PAR_PERSONNE` (`user_subscriptions.comptes_par_personne`) : 1 par
+défaut, 10 au plus, une valeur illisible refuse le démarrage. Chaque compte est une ligne de `user_model_subscriptions` à clé `id` (`(sub, famille)` n'est plus unique) : son
 bac à sable (`ferme.sandbox_de(sub, id)` ; les comptes d'avant gardent le leur), son
 état, son plafond, son nom (`label`, posé par la personne, jamais lu chez le
 fournisseur ; 80 caractères au plus, unique par personne sans tenir compte de la casse,
@@ -3127,13 +3128,33 @@ sinon `409 label_taken`), son `servi_at`. Prêts et orgs ouvertes sont PAR COMPT
 - **Repli** : la clé de l'org ne paie que si AUCUN compte ne peut servir — au moins un
   au plafond, les autres au plafond ou hors service ; un compte libre ou occupé fait
   attendre.
+- **Le nombre permis se lit aux deux portes** par où un compte arrive :
+  - *l'ouverture* (`ouvrir_compte`) : à 1, se connecter sans identifiant RECONNECTE le
+    compte qui existe ; au-delà, une personne au nombre permis reçoit
+    `409 too_many_subscriptions`, qui lui dit de reconnecter l'un des siens par son
+    `subscription_id` ou d'en effacer un ;
+  - *la fusion de deux personnes* (`fusion_abonnements.reunir`) : le survivant garde ses
+    comptes et reçoit ceux de l'autre jusqu'au nombre permis ; sans compte à lui, il les
+    reçoit tous. À 1, son compte reste, sauf s'il n'a jamais été connecté. Un prêt et
+    une ouverture suivent leur compte et partent avec lui ; à 1 seulement, le compte
+    conservé reprend ceux du compte connecté qui part. Une ligne qui ne désignait aucun
+    compte vivant ne revit pas.
+- **Baisser le réglage n'efface aucun compte** : ceux d'une personne qui en a plus
+  continuent de servir, de se reconnecter et de se régler ; elle ne peut plus en ajouter,
+  ni finir une connexion commencée avant.
 - **Bascule**, en deux lots. Lot A (révision `20270101_2100_abo_comptes`, AVANT le tag) :
-  colonnes additives, et un déclencheur qui pose `subscription_id` pour l'ancien code. Lot
-  B (révision `20270101_2200_abo_comptes_pk`), une fois ce tag servi et avant le tag qui porte ce
-  lot : la clé passe à `id`, prêts et orgs à `(subscription_id, org_id)`. Entre les deux,
-  un second compte est refusé par l'ancienne clé : la connexion sans identifiant reconnecte
-  alors le compte existant. Une fusion de comptes garde tous les comptes d'abonnement des
-  deux (`migrate_sub`).
+  colonnes additives, et un déclencheur qui pose `subscription_id` pour l'ancien code, et
+  le fait suivre quand il fusionne deux personnes. Lot B (révision
+  `20270101_2200_abo_comptes_pk`) : la clé passe à `id`, celle des prêts et des ouvertures à
+  `(subscription_id, org_id)`. Son code tourne sous les deux clés tant que le réglage vaut
+  1 : la révision se joue avant ou après lui, de préférence après (le code du lot A
+  ouvrirait un second compte à qui se reconnecte sous la nouvelle clé), jamais pendant que
+  sert un code d'avant le lot A. Le réglage ne se monte qu'une fois les deux en place ;
+  sous l'ancienne clé, il reste sans effet.
+- **Revenir** : `downgrade` de `20270101_2200_abo_comptes_pk` rend la base du lot A, puis le
+  code d'avant se sert de nouveau. Il refuse, sans rien changer, tant qu'une personne a
+  plusieurs comptes d'une famille (une connexion jamais finie compte). Pour seulement
+  arrêter d'en ouvrir, le réglage à 1 suffit, sans toucher à la base.
 
 **Le POOL d'org (25/09/2026).** Deux modes, réglés PAR ORG et par famille :
 `personnel` (tout ce qui précède, à l'octet près) et `pool` — les travaux de l'org

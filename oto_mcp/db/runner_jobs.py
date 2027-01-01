@@ -278,8 +278,9 @@ def _ouvert_ici(ab: str) -> str:
     le travail ATTEND) et par le repli (un compte qui n'est pas ouvert ici ne compte
     pas : un travail qui attend pour ça n'est pas bloqué par un plafond).
 
-    ⚠️ `u.sub` et `u.famille` répètent ce que `subscription_id` dit déjà : c'est la clé
-    `(sub, famille, org_id)`, et sans eux chaque travail dû relit toute la table."""
+    ⚠️ `u.sub` et `u.famille` répètent ce que `subscription_id` dit déjà : tant que la clé
+    est `(sub, famille, org_id)` (révision `20270101_2200_abo_comptes_pk` non jouée), sans
+    eux chaque travail dû relit toute la table."""
     return f"""(rj.org_id IS NULL OR EXISTS (
                     SELECT 1 FROM user_model_subscription_orgs u
                       JOIN org_members om

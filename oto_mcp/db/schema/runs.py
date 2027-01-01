@@ -545,8 +545,8 @@ CREATE TABLE IF NOT EXISTS runner_platform_depots (
 -- les rend, on n'en garde RIEN. Le palier (`plan`) sert l'écran ; la méthode de
 -- connexion (`method`) dit si c'est bien un abonnement et pas une clé d'API.
 --
--- Plusieurs COMPTES par personne et par famille (18/12/2026, dix au plus) : une ligne
--- par compte, identifiée par `id` — `(sub, famille)` n'est PAS unique. Chaque compte a
+-- Plusieurs COMPTES par personne et par famille (18/12/2026), autant que l'instance le
+-- permet (`user_subscriptions.comptes_par_personne`, un par défaut) : une ligne par compte, identifiée par `id` — `(sub, famille)` n'est PAS unique. Chaque compte a
 -- son bac à sable, son état, son plafond, ses prêts et ses orgs. Sur une base
 -- existante : révisions `20270101_2100_abo_comptes` puis `20270101_2200_abo_comptes_pk`.
 CREATE TABLE IF NOT EXISTS user_model_subscriptions (

@@ -1,8 +1,6 @@
 """DEUX comptes d'une même personne : chacun sa borne, chacun son prêt, EN BASE.
 
-La clé `(sub, famille)` n'admet encore qu'un compte par personne et par famille. Le code
-doit pourtant savoir en servir plusieurs AVANT qu'elle ne parte : ces bancs la retirent de
-leur propre base, comme le fera la bascule de clé, et jugent la réservation dans cet état.
+Ces bancs permettent trois comptes par personne (`OTO_ABONNEMENT_COMPTES_PAR_PERSONNE`).
 La borne d'un compte (`OTO_ABONNEMENT_RUNS_PAR_COMPTE`) ne déborde pas sur l'autre ; le
 prêt de l'un ne ramène pas l'autre à un.
 """
@@ -17,15 +15,9 @@ from test_pool_abonnements_db import (_F, _claim, _org, _travail,
 _VAR = "OTO_ABONNEMENT_RUNS_PAR_COMPTE"
 
 
-@pytest.fixture(scope="module")
-def sans_cle(live):
-    from oto_mcp.db._conn import _connect
-    with _connect() as conn:
-        conn.execute("ALTER TABLE user_model_subscriptions "
-                     "DROP CONSTRAINT user_model_subscriptions_pkey, ADD PRIMARY KEY (id)")
-        for t in ("user_model_subscription_loans", "user_model_subscription_orgs"):
-            conn.execute(f"ALTER TABLE {t} DROP CONSTRAINT {t}_pkey, "
-                         "ADD PRIMARY KEY (subscription_id, org_id)")
+@pytest.fixture
+def plusieurs_permis(live, monkeypatch):
+    monkeypatch.setenv("OTO_ABONNEMENT_COMPTES_PAR_PERSONNE", "3")
 
 
 @pytest.fixture(params=[1, 2])
@@ -58,7 +50,7 @@ def _prendre_tout(org):
     return pris
 
 
-def test_chaque_compte_a_SA_borne(sans_cle, borne):
+def test_chaque_compte_a_SA_borne(plusieurs_permis, borne):
     nom = f"dc-borne{borne}"
     oid = _org(nom, nom, mode="personnel")
     un, deux = _deux_comptes(nom, [oid])
@@ -67,7 +59,7 @@ def test_chaque_compte_a_SA_borne(sans_cle, borne):
     assert _comptes_servis(_prendre_tout(oid)) == sorted([un, deux] * borne)
 
 
-def test_des_prises_SIMULTANEES_ne_depassent_aucune_borne(sans_cle, borne):
+def test_des_prises_SIMULTANEES_ne_depassent_aucune_borne(plusieurs_permis, borne):
     nom = f"dc-course{borne}"
     oid = _org(nom, nom, mode="personnel")
     comptes = _deux_comptes(nom, [oid])
@@ -78,7 +70,7 @@ def test_des_prises_SIMULTANEES_ne_depassent_aucune_borne(sans_cle, borne):
     assert servis == sorted(comptes * borne)
 
 
-def test_le_pret_d_un_compte_ne_borne_que_LUI(sans_cle, borne):
+def test_le_pret_d_un_compte_ne_borne_que_LUI(plusieurs_permis, borne):
     from oto_mcp.db import org_subscription_pool as P
     nom = f"dc-pret{borne}"
     oid = _org(nom, nom, mode="personnel")
@@ -90,7 +82,7 @@ def test_le_pret_d_un_compte_ne_borne_que_LUI(sans_cle, borne):
     assert _comptes_servis(_prendre_tout(oid)) == sorted([prete] + [libre] * borne)
 
 
-def test_un_travail_du_pool_n_occupe_que_le_compte_PRETE(sans_cle, borne):
+def test_un_travail_du_pool_n_occupe_que_le_compte_PRETE(plusieurs_permis, borne):
     from oto_mcp.db import org_subscription_pool as P
     nom = f"dc-pool{borne}"
     oid = _org(nom, nom, mode="personnel")
@@ -104,7 +96,7 @@ def test_un_travail_du_pool_n_occupe_que_le_compte_PRETE(sans_cle, borne):
     assert _comptes_servis(_prendre_tout(oid)) == [libre] * borne
 
 
-def test_deux_comptes_ne_portent_pas_le_meme_nom(sans_cle):
+def test_deux_comptes_ne_portent_pas_le_meme_nom(plusieurs_permis):
     from oto_mcp.db import user_subscriptions as US
     _org("dc-nom", "dc-nom")
     un, deux = _deux_comptes("dc-nom", [])

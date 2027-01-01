@@ -9,7 +9,9 @@ Le contrat que l'écran « Modèles » suit :
    sien ; `PUT …/login/code` connecte le compte nommé ;
 3. `PATCH|DELETE …/{family}/{subscription_id}` agissent sur un compte, `label` compris ;
    les routes sans identifiant restent l'alias du PLUS ANCIEN ;
-4. un identifiant qui n'est pas à moi est un 404 nommé ; dix comptes au plus.
+4. un identifiant qui n'est pas à moi est un 404 nommé ;
+5. au nombre que l'instance permet (`OTO_ABONNEMENT_COMPTES_PAR_PERSONNE`, dix ici), un
+   refus qui dit quoi faire.
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ from starlette.testclient import TestClient
 
 ROUTE = "/api/me/model-subscriptions"
 _F = "claude_subscription"
+_VAR = "OTO_ABONNEMENT_COMPTES_PAR_PERSONNE"
 
 
 class _Claims:
@@ -40,6 +43,11 @@ def client(live):
     from oto_mcp.api import routes as api_routes
     return TestClient(Starlette(routes=api_routes.make_routes(_Verifier(),
                                                               mcp_instance=None)))
+
+
+@pytest.fixture(autouse=True)
+def _dix_comptes_permis(monkeypatch):
+    monkeypatch.setenv(_VAR, "10")
 
 
 @pytest.fixture
@@ -167,6 +175,7 @@ def test_un_compte_jamais_connecte_se_retire_sans_pause(client, ferme):
     cid = client.post(f"{ROUTE}/{_F}/login", json={}, headers=_h(moi)).json()["subscription_id"]
     r = client.delete(f"{ROUTE}/{_F}/{cid}", headers=_h(moi))
     assert r.status_code == 200, r.text
+    assert ferme["appels"][-1][0] == "detruire" and r.json()["sandbox_destroyed"] is True
     assert US.get_subscription(moi, _F, cid) is None
 
 
@@ -229,8 +238,8 @@ def test_un_nom_deja_pris_est_un_409_et_ne_pose_RIEN(client, ferme, par_id):
     from oto_mcp.db import user_subscriptions as US
     moi = _personne(f"cpt-pris-{par_id}")
     un = _connecter(client, moi)
-    # Un second compte à elle, d'une autre famille : la clé d'aujourd'hui n'en admet pas
-    # deux de la même.
+    # Un second compte à elle, d'une autre famille : le nom est unique toutes familles
+    # confondues.
     US.upsert_sandbox(moi, "autre_subscription", "sb-autre")
     US.poser_label(moi, "autre_subscription", "Pro")
     chemin = f"{ROUTE}/{_F}/{un['id']}" if par_id else f"{ROUTE}/{_F}"
@@ -238,3 +247,38 @@ def test_un_nom_deja_pris_est_un_409_et_ne_pose_RIEN(client, ferme, par_id):
     assert (r.status_code, r.json()["error"]) == (409, "label_taken")
     ligne = US.get_subscription(moi, _F, un["id"])
     assert (ligne["label"], ligne["limite_pct"]) == (None, None)
+
+
+@pytest.mark.parametrize("permis", ["1", "2"])
+def test_au_nombre_permis_un_compte_se_RECONNECTE_et_aucun_ne_s_ajoute(
+        client, ferme, monkeypatch, permis):
+    """Trois connexions d'avant la baisse du réglage, dont une jamais finie."""
+    from oto_mcp.db import user_subscriptions as US
+    moi = _personne(f"cpt-permis-{permis}")
+    un, deux = _connecter(client, moi), _connecter(client, moi)
+    en_cours = client.post(f"{ROUTE}/{_F}/login", json={},
+                           headers=_h(moi)).json()["subscription_id"]
+    monkeypatch.setenv(_VAR, permis)
+    login = lambda **c: client.post(f"{ROUTE}/{_F}/login", json=c, headers=_h(moi))
+
+    r = login()
+    if permis == "1":
+        assert (r.status_code, r.json()["subscription_id"]) == (200, un["id"])
+        r = client.put(f"{ROUTE}/{_F}/login/code", json={"code": "c"}, headers=_h(moi))
+        assert (r.status_code, r.json()["id"]) == (200, un["id"]), \
+            "le code va au compte reconnecté, pas à la connexion en cours"
+    else:
+        assert (r.status_code, r.json()["error"]) == (409, "too_many_subscriptions")
+        assert "subscription_id" in r.text and "destroy=true" in r.text, "quoi faire"
+    assert login(subscription_id=deux["id"]).status_code == 200, "reconnecter reste ouvert"
+
+    r = login(subscription_id=en_cours)
+    assert (r.status_code, r.json()["error"]) == (409, "too_many_subscriptions")
+    ferme["appels"].clear()
+    r = client.put(f"{ROUTE}/{_F}/login/code",
+                   json={"code": "c", "subscription_id": en_cours}, headers=_h(moi))
+    assert (r.status_code, r.json()["error"]) == (409, "login_failed")
+    assert ferme["appels"] == [], "refusé avant la ferme"
+    assert [s["id"] for s in client.get(ROUTE, headers=_h(moi)).json()["subscriptions"]] \
+        == [un["id"], deux["id"]]
+    assert US.get_subscription(moi, _F, en_cours)["sandbox_id"] is None

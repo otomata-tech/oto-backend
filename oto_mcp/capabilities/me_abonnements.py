@@ -18,12 +18,12 @@ explicite, PAR ORG — une personne de deux orgs choisit laquelle son forfait se
 prêt ne sert que si l'org est en mode `pool` et que la personne en est membre ; il se
 retire pour le travail suivant, jamais pour celui en cours.
 
-**Plusieurs comptes par famille** (18/12/2026, `user_subscriptions.COMPTES_MAX`) : une
-personne peut connecter plusieurs comptes Claude ; chacun a son identifiant
+**Plusieurs comptes par famille** (18/12/2026) : une personne peut en connecter autant que
+l'instance le permet (`user_subscriptions.comptes_par_personne`, un par défaut) ; chacun a son identifiant
 (`subscription_id`), son sandbox, son état, son plafond, ses prêts et ses orgs. Les
 routes sans identifiant (`…/{family}`) visent le PLUS ANCIEN compte : l'alias de
 l'écran d'avant. `POST …/login` sans identifiant ouvre un compte NEUF ; avec, reconnecte
-celui-là.
+celui-là. Où un seul compte est permis, il se reconnecte sans identifiant.
 
 **Se connecter** passe par la ferme (`oto_mcp.ferme`) en deux temps : la route rend
 l'URL du fournisseur, que la personne ouvre dans SON navigateur ; elle y colle le
@@ -91,8 +91,9 @@ class ConnexionInput(BaseModel):
         None, description="Pre-fills the provider's sign-in page. Optional. Not kept.")
     subscription_id: Optional[int] = Field(
         None, description=("The account to reconnect (its `id`). Omitted: a NEW account "
-                           "is opened (up to 10 per family) — or, while one of yours is "
-                           "still being connected, that one."))
+                           "is opened (up to 10 per family) where several are enabled; "
+                           "otherwise your existing account is reconnected. While one of "
+                           "yours is still being connected, that one is used."))
 
 
 class ConnexionOuverte(BaseModel):
@@ -293,28 +294,42 @@ def _sandbox_du_compte(sub: str, ligne: dict) -> str:
     return ligne.get("sandbox_id") or ferme.sandbox_de(sub, ligne["id"])
 
 
+def _peut_se_connecter(sub: str, famille: str, ligne: dict) -> bool:
+    """Un compte déjà connecté un jour se reconnecte toujours ; une connexion jamais finie
+    ne se finit que s'il reste une place (`user_subscriptions.place_libre`)."""
+    return bool(ligne.get("sandbox_id")) or db.user_subscriptions.place_libre(sub, famille)
+
+
+def _trop_de_comptes(famille: str) -> AuthzDenied:
+    permis = db.user_subscriptions.comptes_par_personne()
+    return AuthzDenied(
+        409, "too_many_subscriptions",
+        f"tu as déjà autant de comptes `{famille}` que cette instance en permet "
+        f"({permis} par personne). Pour en reconnecter un, envoie son `subscription_id` ; "
+        "pour en connecter un autre, efface d'abord l'un des tiens (`?destroy=true`).")
+
+
 def _compte_a_connecter(sub: str, famille: str, compte_id: Optional[int]) -> dict:
     """Le compte que `POST …/login` connecte : celui nommé, sinon un compte NEUF.
 
-    ⚠️ Tant que la base garde la clé `(sub, famille)` (révision
-    `20270101_2200_abo_comptes_pk` pas encore jouée), un second compte ne s'ouvre pas :
-    la connexion sans identifiant RECONNECTE alors le compte existant — le geste de
-    l'écran d'avant, qui ne doit pas casser pendant la bascule."""
+    Où un seul compte est permis (`user_subscriptions.UnSeulCompte`), la connexion sans
+    identifiant RECONNECTE celui qui existe : le geste de l'écran d'avant. Au-delà, une
+    personne au nombre permis est refusée, et le refus dit quoi faire."""
     if compte_id is not None:
-        return _compte(sub, famille, compte_id)
+        ligne = _compte(sub, famille, compte_id)
+        if not _peut_se_connecter(sub, famille, ligne):
+            raise _trop_de_comptes(famille)
+        return ligne
     try:
         # `email` ne nomme PAS le compte : la plateforme ne garde aucune adresse du
         # compte du fournisseur (docs/runner-et-automatisations.md) — le nom se pose
         # par `PATCH`, choisi par la personne.
         return db.user_subscriptions.ouvrir_compte(sub, famille)
     except db.user_subscriptions.TropDeComptes:
-        raise AuthzDenied(
-            409, "too_many_subscriptions",
-            f"tu as déjà {db.user_subscriptions.COMPTES_MAX} comptes `{famille}` : "
-            "retires-en un avant d'en connecter un autre.")
+        raise _trop_de_comptes(famille)
     except db.user_subscriptions.UnSeulCompte:
-        logger.info("second compte `%s` refusé par la clé (sub, famille) : la connexion "
-                    "reconnecte le compte existant", famille)
+        logger.info("un seul compte `%s` par personne : la connexion reconnecte celui "
+                    "qui existe", famille)
         return db.user_subscriptions.get_subscription(sub, famille)
 
 
@@ -336,6 +351,12 @@ def _valider_code(ctx: ResolvedCtx, inp: CodeInput) -> dict:
     # d'avant les comptes multiples (la ligne naît à la réussite).
     if inp.subscription_id is not None:
         ligne = _compte(ctx.sub, inp.family, inp.subscription_id)
+        if not _peut_se_connecter(ctx.sub, inp.family, ligne):
+            raise AuthzDenied(
+                409, "login_failed",
+                "cette connexion ne peut plus se finir : tu as déjà autant de comptes "
+                f"`{inp.family}` que cette instance en permet. Efface d'abord l'un des "
+                "tiens (`?destroy=true`), puis recommence depuis le début.")
     else:
         ligne = (db.user_subscriptions.compte_en_attente(ctx.sub, inp.family)
                  or db.user_subscriptions.get_subscription(ctx.sub, inp.family))
@@ -366,10 +387,11 @@ def _retirer(ctx: ResolvedCtx, inp: AbonnementInput) -> dict:
     if not ligne.get("sandbox_id"):
         # Un compte JAMAIS connecté (sa connexion a été ouverte, pas finie) : rien à
         # mettre en pause — il part, et son sandbox avec, s'il a été créé.
-        if _abonnement.propose():
+        detruit = _abonnement.propose()
+        if detruit:
             _par_la_ferme(lambda: ferme.detruire(ferme.sandbox_de(ctx.sub, compte_id)))
         db.user_subscriptions.oublier(ctx.sub, inp.family, compte_id)
-        return {**fait, "sandbox_destroyed": False}
+        return {**fait, "sandbox_destroyed": detruit}
     if not inp.destroy:
         # ⚠️ On marque `disconnected` SANS toucher au sandbox, et c'est le
         # geste courant : la session y dort encore, mais plus aucun travail n'y
@@ -462,7 +484,7 @@ A subscription lets your own agents run on the plan you already pay for, inside 
 sandbox that belongs to you. The platform never holds your provider session: you
 sign in inside that sandbox, through the provider's own flow.
 
-You may connect several accounts of the same family (up to 10): each is one item,
+Where several accounts per family are enabled (up to 10), each is one item,
 with its own `id`, state, cap, loans and orgs. Your jobs run on whichever of your
 accounts is free and under its cap, least recently used first.
 
@@ -476,8 +498,9 @@ shows a code. Send it to `PUT /api/me/model-subscriptions/{family}/login/code`.
 Your session is created inside your sandbox and never leaves it — the platform
 never sees your credentials. Open to named people only.
 
-Without `subscription_id`, a NEW account is opened (up to 10 per family); the response
-gives its `subscription_id`, to send back with the code. With it, that account is
+Without `subscription_id`, a NEW account is opened (up to 10 per family) where several
+are enabled, otherwise your existing account is reconnected; the response gives the
+`subscription_id` being connected, to send back with the code. With it, that account is
 reconnected in its own sandbox."""
 
 _DOC_CODE = """Finish connecting a model subscription with the code the provider showed.
@@ -513,7 +536,7 @@ names one."""
 
 _DOC_RETIRER_COMPTE = """Sign out of ONE of your model subscription accounts, or destroy its sandbox.
 
-You may connect several accounts per family; `subscription_id` names which. An account
+`subscription_id` names which. An account
 whose sign-in was never finished is simply removed. Default (`?destroy=false`): signed
 out, the sandbox is kept. `?destroy=true`: the sandbox itself is destroyed, with its
 loans and the orgs it served. Irreversible."""

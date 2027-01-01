@@ -45,11 +45,12 @@ def preteur_servable(sonde: bool = False) -> str:
 
 PRETEUR_SERVABLE = preteur_servable()
 
-# Le prêt `l` vaut : son COMPTE existe, et son auteur est TOUJOURS membre de
-# l'org. Quitter l'org rend le prêt inerte sans qu'aucun chemin de départ n'ait à
+# Le prêt `l` vaut : son COMPTE existe, à la personne et dans la famille que le prêt
+# nomme, et son auteur est TOUJOURS membre de l'org. Quitter l'org rend le prêt inerte sans qu'aucun chemin de départ n'ait à
 # penser à lui.
 PRET_VIVANT = (
     "JOIN user_model_subscriptions ab ON ab.id = l.subscription_id "
+    "  AND ab.sub = l.sub AND ab.famille = l.famille "
     "JOIN org_members om ON om.org_id = l.org_id AND om.sub = l.sub")
 
 
@@ -434,7 +435,7 @@ def poser_prets(sub: str, famille: str, org_ids: Iterable[int],
             "DELETE FROM user_model_subscription_loans "
             "WHERE subscription_id = %s AND NOT (org_id = ANY(%s))",
             (cible, voulus))
-        # Sous la clé `(sub, famille, org_id)`, un prêt inerte ferait taire l'`INSERT`
+        # Tant que la clé `(sub, famille, org_id)` tient, un prêt inerte ferait taire l'`INSERT`
         # ci-dessous.
         retirer_les_lignes_sans_compte(conn, "user_model_subscription_loans", sub, famille)
         for org_id in voulus:

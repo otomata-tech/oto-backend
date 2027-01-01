@@ -132,7 +132,7 @@ def agents_sans_forfait(attente_min: int = ATTENTE_FORFAIT_MIN) -> list[dict[str
     Sort sans lire les travaux quand aucun abonnement personnel n'est à reconnecter :
     le cas de presque tous les passages."""
     from .. import runner_models
-    from .runner_jobs import _par_le_pool
+    from .runner_jobs import _ouvert_ici, _par_le_pool
     familles = sorted(runner_models.FAMILLES_PERSONNELLES)
     modeles = runner_models.MODELES_PERSONNELS
     if not familles or not modeles:
@@ -160,8 +160,10 @@ def agents_sans_forfait(attente_min: int = ATTENTE_FORFAIT_MIN) -> list[dict[str
                       FROM runner_jobs rj
                       -- Le compte qui fait attendre (18/12/2026, plusieurs comptes par
                       -- personne) : à reconnecter ou déconnecté, et AUCUN autre compte
-                      -- de la personne connecté ou au plafond — sinon il sert, ou
-                      -- servira à l'échéance : rien à annoncer.
+                      -- de la personne connecté ou au plafond ET ouvert dans l'org du
+                      -- travail — sinon il sert, ou servira à l'échéance : rien à
+                      -- annoncer. Un compte à reconnecter qui n'est pas ouvert ici ne
+                      -- changerait rien à l'attente : n'importe quel autre le fait taire.
                       JOIN LATERAL (
                             SELECT a.statut, a.last_ok_at, a.updated_at
                               FROM user_model_subscriptions a
@@ -174,8 +176,10 @@ def agents_sans_forfait(attente_min: int = ATTENTE_FORFAIT_MIN) -> list[dict[str
                                AND NOT EXISTS (
                                      SELECT 1 FROM user_model_subscriptions sert
                                       WHERE sert.sub = a.sub AND sert.famille = a.famille
-                                        AND sert.statut IN ('connected', 'paused_limit'))
-                             ORDER BY a.updated_at DESC, a.id
+                                        AND sert.statut IN ('connected', 'paused_limit')
+                                        AND ({_ouvert_ici("sert")}
+                                             OR NOT {_ouvert_ici("a")}))
+                             ORDER BY NOT {_ouvert_ici("a")}, a.updated_at DESC, a.id
                              LIMIT 1) ab ON TRUE
                      WHERE rj.org_id = t.org_id
                        -- Le travail porte l'identité du TITULAIRE : celui qu'un autre

@@ -22,6 +22,7 @@ from ..journal_erreurs import type_de
 logger = logging.getLogger(__name__)
 
 from ._conn import _connect, dans_la_transaction
+from . import fusion_abonnements
 from .lecture_d_appel import lecture_d_appel
 
 
@@ -488,10 +489,10 @@ _JSONB_SUB_COLUMNS = (
 _SUB_COLUMNS = [
     # Les abonnements d'une personne (OTO-130) suivent le compte fusionné : chaque ligne
     # est un COMPTE (PK `id`, 18/12/2026, plus `(sub, famille)`), qui porte son
-    # `sandbox_id` — le sandbox reste celui où elle s'est connectée. Les comptes des deux
-    # identifiants s'ajoutent, aucun ne tombe. Ses PRÊTS et les orgs où ils servent (PK
-    # `(subscription_id, org_id)`) suivent aussi : un consentement ne se redemande pas
-    # parce que l'identifiant a changé.
+    # `sandbox_id` — le sandbox reste celui où elle s'est connectée. Ses PRÊTS et les orgs
+    # où ils servent (PK `(subscription_id, org_id)`) suivent aussi. `fusion_abonnements.
+    # reunir` les a déjà repointés, comptes en trop retirés : ici, il ne reste rien à
+    # faire, mais l'inventaire des colonnes de sub est complet.
     ("user_model_subscriptions", "sub"),
     ("user_model_subscription_loans", "sub"),
     ("user_model_subscription_orgs", "sub"),
@@ -862,24 +863,9 @@ def repointer_patrimoine(conn, old_sub: str, new_sub: str, *,
     #    repointe. Sans ce pré-traitement, ces lignes partaient en CASCADE avec
     #    l'ancien compte à l'étape 4 : un canal de messagerie à reconnecter et
     #    des prêts à re-consentir, sans trace de ce qui a disparu.
-    #    L'abonnement d'abord : à famille égale, la règle générale garde la ligne du
-    #    survivant. Or une connexion ouverte puis abandonnée laisse une ligne SANS bac à
-    #    sable (`user_subscriptions.ouvrir_compte`) : elle cède la place au compte connecté
-    #    de l'ancien, qui serait sinon effacé avec sa session.
-    conn.execute(
-        "DELETE FROM user_model_subscriptions a WHERE a.sub = %s AND a.sandbox_id IS NULL "
-        "AND EXISTS (SELECT 1 FROM user_model_subscriptions b WHERE b.sub = %s "
-        "             AND b.famille = a.famille AND b.sandbox_id IS NOT NULL)",
-        (new_sub, old_sub))
-    #    Et le nom d'un compte est unique par personne, sans casse : un nom que le
-    #    survivant porte déjà prend son identifiant en suffixe, plutôt que de faire
-    #    échouer la fusion.
-    conn.execute(
-        "UPDATE user_model_subscriptions a "
-        "   SET label = left(a.label, 55) || ' (' || a.id || ')' "
-        " WHERE a.sub = %s AND EXISTS (SELECT 1 FROM user_model_subscriptions b "
-        "                               WHERE b.sub = %s AND lower(b.label) = lower(a.label))",
-        (old_sub, new_sub))
+    #    Les abonnements de modèles d'abord : quels comptes restent dépend du nombre que
+    #    l'instance permet par personne.
+    fusion_abonnements.reunir(conn, old_sub, new_sub)
     for table, col, reste in _PK_SUB_TABLES:
         # `reste` VIDE = la colonne de sub est à elle seule la clé (PK `sub`
         # nue) : « la même ligne » veut alors dire « une ligne, n'importe

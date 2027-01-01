@@ -1223,6 +1223,10 @@ def main():
     # Sans elle, une valeur illisible ferait échouer chaque réservation d'abonnement.
     from .db import runner_jobs as file_des_travaux
     file_des_travaux.runs_par_compte()
+    # Comptes par personne et par famille (`OTO_ABONNEMENT_COMPTES_PAR_PERSONNE`) : même
+    # garde. Sans elle, une valeur illisible ferait échouer connexions et fusions.
+    from .db import user_subscriptions
+    user_subscriptions.comptes_par_personne()
     # Chemins des liens de l'instance (`OTO_DASHBOARD_LINK_PATHS`) : une déclaration
     # illisible ou un type de lien inconnu refuse le démarrage ici, jamais nos chemins
     # par défaut en silence. Cf. `links.verifier_reglages`.

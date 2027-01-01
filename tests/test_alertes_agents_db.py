@@ -229,6 +229,46 @@ def test_une_connexion_jamais_finie_n_est_pas_un_forfait_deconnecte(agent_forfai
     assert agent_forfait not in _en_attente_de_forfait()
 
 
+def _second_compte(statut):
+    from oto_mcp.db._conn import _connect
+    with _connect() as conn:
+        return conn.execute(
+            "INSERT INTO user_model_subscriptions (sub, famille, sandbox_id, statut, "
+            "updated_at) VALUES ('jane', 'claude_subscription', 'sb2', %s, "
+            "NOW() - interval '1 hour') RETURNING id", (statut,)).fetchone()["id"]
+
+
+def test_un_second_compte_ne_tait_l_alerte_que_s_il_est_OUVERT_dans_l_org(agent_forfait):
+    """Connecté ailleurs, il ne sert pas ce travail : sans alerte, l'attente serait
+    muette."""
+    from oto_mcp.db._conn import _connect
+    _forfait("needs_login")
+    _en_attente(agent_forfait, 45)
+    with _connect() as conn:
+        conn.execute("INSERT INTO orgs (id, name) VALUES (%s, 'o') ON CONFLICT DO NOTHING",
+                     (ORG,))
+        conn.execute("INSERT INTO users (sub) VALUES ('jane') ON CONFLICT DO NOTHING")
+        conn.execute("INSERT INTO org_members (org_id, sub) VALUES (%s, 'jane') "
+                     "ON CONFLICT DO NOTHING", (ORG,))
+        conn.execute("DELETE FROM user_model_subscription_orgs WHERE sub = 'jane'")
+
+        def ouvrir(compte):
+            conn.execute("INSERT INTO user_model_subscription_orgs (sub, famille, org_id, "
+                         "subscription_id) VALUES ('jane', 'claude_subscription', %s, %s)",
+                         (ORG, compte))
+            conn.commit()
+        premier = conn.execute("SELECT id FROM user_model_subscriptions "
+                               "WHERE sub = 'jane'").fetchone()["id"]
+        conn.commit()
+        second = _second_compte("connected")
+        assert agent_forfait not in _en_attente_de_forfait(), \
+            "aucun n'est ouvert ici : reconnecter le premier ne changerait rien"
+        ouvrir(premier)
+        assert _en_attente_de_forfait()[agent_forfait]["forfait"] == "needs_login"
+        ouvrir(second)
+        assert agent_forfait not in _en_attente_de_forfait(), "le second sert ici"
+
+
 def test_rien_tant_que_l_attente_est_courte_ou_le_forfait_sert(agent_forfait):
     _forfait("needs_login", depuis_min=5)
     _en_attente(agent_forfait, 45)

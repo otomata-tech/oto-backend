@@ -20,10 +20,18 @@ Named tools remain where the verbs do not factor out: `sellsy_contact`
 (the person, not the third party: no `convert`, no collection), `sellsy_ref`
 (read-only, neither `op` nor pagination) and `sellsy_search` (full text, `q` only).
 
-Credential = multi-field OAuth2 client_credentials (client_id + client_secret,
-created in Settings → Developer portal → API V2), resolved per call via
-`access.resolve_credential_fields("sellsy")`. byo-only: each org connects ITS OWN
-Sellsy account, there is no platform key to share.
+Credential, two shapes on the same vault row (`auth/sellsy.py`), resolved per call
+via `access.resolve_credential("sellsy", want="byo")`:
+- "Connect Sellsy" (authorization code + PKCE, the instance's public Sellsy app):
+  the row holds a refresh token, `meta.auth="oauth"`; the tools get an access token
+  renewed under the row's lock;
+- a pasted personal access (client_id + client_secret, client_credentials) — the
+  former way in, kept for connections made before.
+byo-only: each org connects ITS OWN Sellsy account, there is no platform key to share.
+
+Quotas are per Sellsy account, shared by all its integrations: the client retries a
+429 (and a 502/503/504 on a read) within ~30 s per call, never past an exhausted day
+or month quota.
 
 Two guards are worth knowing before writing:
 - **`op="create"` accepts `dry_run=True`** (the API's `verify` parameter): Sellsy
@@ -45,6 +53,23 @@ from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access
 from ..connectors import verify as connector_verify
+
+# Seconds ONE Sellsy request may spend waiting on 429/5xx retries (lib >= 1.1.0,
+# `max_retry_wait=`; its default is 75 s). A tool call is cut at 120 s
+# (`OTO_BORNE_OUTIL_S`, bornes_processus) and a request has its own 30 s HTTP timeout:
+# 65 s still lets one wait to the next minute through (minute quota = 150 GET/min)
+# and leaves the call room to answer before the tool timeout.
+_MAX_RETRY_WAIT_S = 65.0
+
+
+def _new_client(cls, **kwargs):
+    """`cls(**kwargs)` with the retry budget above — without it on a lib older than
+    1.1.0, whose `SellsyClient` does not know `max_retry_wait` (TypeError)."""
+    try:
+        return cls(max_retry_wait=_MAX_RETRY_WAIT_S, **kwargs)
+    except TypeError:
+        return cls(**kwargs)
+
 
 # The two faces of the third party: agent name → API resource.
 _THIRD_PARTIES = {
@@ -86,8 +111,12 @@ def _bad(msg: str) -> McpError:
     return McpError(ErrorData(code=INVALID_PARAMS, message=msg))
 
 
-def _upstream_message(e) -> str:
+def _upstream_message(e, oauth: bool = False) -> str:
     status = e.status_code
+    if status in (401, 403) and oauth:
+        return (f"Sellsy rejected access (HTTP {status}) — the signed-in Sellsy user may "
+                "lack the rights for this operation, or the connection was revoked: "
+                f"reconnect Sellsy from the connector card if it persists. {e.body}")
     if status in (401, 403):
         return (f"Sellsy rejected access (HTTP {status}) — check the connector's client_id / "
                 "client_secret, and that the API V2 access carries the rights "
@@ -100,43 +129,76 @@ def _upstream_message(e) -> str:
     if status == 409:
         return f"Sellsy: conflict with the object's current state (409). {e.body}"
     if status == 429:
-        return ("Sellsy: request quota exhausted (429) — quotas are counted "
-                "per second/minute/day/month, retry later or reduce "
-                "pagination (limit, all_pages).")
+        window = getattr(e, "window", None)
+        if window in ("day", "month"):
+            adj = "daily" if window == "day" else "monthly"
+            return (f"Sellsy: the account's {adj} API quota is used up (429) — it is "
+                    "shared by every integration of this Sellsy account; no call can "
+                    f"succeed before the {window} ends.")
+        wait = getattr(e, "retry_after", None)
+        when = f" in about {int(wait) + 1} s" if wait else " later"
+        return ("Sellsy: request quota exhausted (429), already retried — quotas are "
+                "counted per second/minute/day/month for the whole Sellsy account; "
+                f"retry{when} or reduce pagination (limit, all_pages).")
     if status in (500, 502, 503, 504):
         return f"Sellsy is temporarily unavailable (HTTP {status}) — retry later."
     return f"Sellsy refused the request (HTTP {status}): {e.body}"
 
 
-def _verify(fields: dict, config: dict | None = None) -> None:  # noqa: ARG001
-    """"Test the connection" probe: mints a token then reads ONE staff member —
-    the cheapest authenticated call, with no side effect or required data."""
+def _verify(fields: dict, config: dict | None = None,
+            instance: tuple | None = None) -> None:
+    """"Test the connection" probe: reads ONE staff member — the cheapest
+    authenticated call, with no side effect or required data. An OAuth row is probed
+    with an access token obtained under the row's lock (`instance` = the row tested):
+    a refresh ROTATES the refresh token, so it is never done outside that path."""
     from oto.tools.sellsy import SellsyClient
-    SellsyClient(client_id=fields.get("client_id"),
-                 client_secret=fields.get("client_secret")).list_records(
-                     "staffs", limit=1)
+    from ..auth import sellsy as sellsy_auth
+
+    if sellsy_auth.is_oauth(config):
+        if instance is None:
+            raise RuntimeError("Sellsy connection test: the tested row is unknown, a "
+                               "signed-in connection cannot be renewed safely.")
+        row = tuple(str(x or "") for x in instance)
+        client = SellsyClient(access_token=sellsy_auth.access_token_for_row(
+            row, sellsy_auth.pack(fields.get("refresh_token") or "")))
+    else:
+        client = SellsyClient(client_id=fields.get("client_id"),
+                              client_secret=fields.get("client_secret"))
+    client.list_records("staffs", limit=1)
 
 
 def register(mcp: FastMCP) -> None:
     from oto.tools.common.errors import UpstreamHTTPError
     from oto.tools.sellsy import SellsyClient
+    from ..auth import sellsy as sellsy_auth
 
     connector_verify.register("sellsy", _verify)
 
     def _client() -> SellsyClient:
-        creds = access.resolve_credential_fields("sellsy")
-        return SellsyClient(client_id=creds.get("client_id"),
-                            client_secret=creds.get("client_secret"))
+        rc = access.resolve_credential("sellsy", want="byo")
+        if sellsy_auth.is_oauth(rc.config):
+            try:
+                token = sellsy_auth.access_token_for(rc)
+            except sellsy_auth.SellsyOAuthError as e:
+                raise _bad(str(e))
+            return _new_client(SellsyClient, access_token=token,
+                               renew_token=lambda old: sellsy_auth.renew_after_401(rc, old))
+        creds = rc.fields
+        return _new_client(SellsyClient, client_id=creds.get("client_id"),
+                           client_secret=creds.get("client_secret"))
 
     @contextmanager
-    def _upstream():
+    def _upstream(c: Optional[SellsyClient] = None):
         """Translates a Sellsy refusal into an actionable tool error."""
         try:
             yield
         except ValueError as e:
             raise _bad(str(e))
+        except sellsy_auth.SellsyOAuthError as e:
+            raise _bad(str(e))
         except UpstreamHTTPError as e:
-            raise _bad(_upstream_message(e))
+            raise _bad(_upstream_message(
+                e, oauth=c is not None and c.client_id is None))
 
     def _need(value, name: str, op: str):
         """Required argument for THIS op — actionable error, never a fallback."""
@@ -250,7 +312,7 @@ def register(mcp: FastMCP) -> None:
         extra = ("contacts", "convert", "link_contact", "unlink_contact",
                  "record_payment")
         c = _client()
-        with _upstream():
+        with _upstream(c):
             out = _crud(c, resource, op, record_id=record_id, data=data,
                         filters=filters, limit=limit, offset=offset, order=order,
                         direction=direction, fields=fields, embed=embed,
@@ -309,7 +371,7 @@ def register(mcp: FastMCP) -> None:
             dry_run: op="create" — validates the payload WITHOUT persisting anything.
         """
         c = _client()
-        with _upstream():
+        with _upstream(c):
             out = _crud(c, "contacts", op, record_id=record_id, data=data,
                         filters=filters, limit=limit, offset=offset, order=order,
                         direction=direction, fields=fields, embed=embed,
@@ -360,7 +422,7 @@ def register(mcp: FastMCP) -> None:
             dry_run: op="create" — validates the payload WITHOUT persisting anything.
         """
         c = _client()
-        with _upstream():
+        with _upstream(c):
             out = _crud(c, "opportunities", op, record_id=record_id, data=data,
                         filters=filters, limit=limit, offset=offset, order=order,
                         direction=direction, fields=fields, embed=embed,
@@ -431,7 +493,7 @@ def register(mcp: FastMCP) -> None:
         if resource is None:
             raise _bad(f"kind must be one of {', '.join(_DOCUMENTS)}")
         c = _client()
-        with _upstream():
+        with _upstream(c):
             out = _crud(c, resource, op, record_id=record_id, data=data,
                         filters=filters, limit=limit, offset=offset, order=order,
                         direction=direction, fields=fields, embed=embed,
@@ -490,7 +552,7 @@ def register(mcp: FastMCP) -> None:
             all_pages / max_pages: walks the pagination (1 request per page).
         """
         c = _client()
-        with _upstream():
+        with _upstream(c):
             return _crud(c, "payments", op, record_id=record_id, filters=filters,
                          limit=limit, offset=offset, order=order,
                          direction=direction, fields=fields, embed=embed,
@@ -529,7 +591,7 @@ def register(mcp: FastMCP) -> None:
             dry_run: op="create" — validates the payload WITHOUT persisting anything.
         """
         c = _client()
-        with _upstream():
+        with _upstream(c):
             out = _crud(c, "items", op, record_id=record_id, data=data,
                         filters=filters, limit=limit, offset=offset, order=order,
                         direction=direction, fields=fields, embed=embed,
@@ -574,7 +636,7 @@ def register(mcp: FastMCP) -> None:
             dry_run: op="create" — validates the payload WITHOUT persisting anything.
         """
         c = _client()
-        with _upstream():
+        with _upstream(c):
             return _crud(c, "tasks", op, record_id=record_id, data=data,
                          filters=filters, limit=limit, offset=offset, order=order,
                          direction=direction, fields=fields, embed=embed,
@@ -613,7 +675,7 @@ def register(mcp: FastMCP) -> None:
             limit: page size.
         """
         c = _client()
-        with _upstream():
+        with _upstream(c):
             if kind == "smart_tags":
                 return c.smart_tags_autocomplete(
                     _need(linked_type, "linked_type", "smart_tags"))
@@ -645,6 +707,7 @@ def register(mcp: FastMCP) -> None:
             limit: number of results (max 100).
             archived: include archived objects.
         """
-        with _upstream():
-            return _client().global_search(q, types=types, limit=limit,
+        c = _client()
+        with _upstream(c):
+            return c.global_search(q, types=types, limit=limit,
                                            archived=archived)

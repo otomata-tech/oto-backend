@@ -62,6 +62,7 @@ GET,HEAD /api/mento/oauth/callback -> callback
 GET,HEAD /api/meta_ads/oauth/callback -> callback
 GET,HEAD /api/microsoft/oauth/callback -> callback
 GET,HEAD /api/salesforce/oauth/callback -> callback
+GET,HEAD /api/sellsy/oauth/callback -> callback
 GET,HEAD /api/slack/oauth/callback -> callback
 GET,HEAD /api/stripe/oauth/callback -> callback
 GET,HEAD /api/ubersuggest/oauth/callback -> callback

@@ -67,6 +67,7 @@ from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
 from . import distant, executor, places
+from .places import BacASableOccupe as _Occupe, mesurer_attente as _mesurer_attente
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +123,8 @@ async def executer_avec_pont(*, sources: dict, entrypoint: str, appeler: Appeler
     async with places.place_async(sub, duree_max_s(budget), org_id=org_id):
         return await _executer_avec_pont(sources=sources, entrypoint=entrypoint,
                                          appeler=appeler, budget=budget,
-                                         requirements=requirements, entree=entree)
+                                         requirements=requirements, entree=entree,
+                                         org_id=org_id)
 
 
 def duree_max_s(budget: Budget) -> float:
@@ -144,7 +146,8 @@ async def _avant(fin_dure: float, attente, delai_s: float):
 
 async def _executer_avec_pont(*, sources: dict, entrypoint: str, appeler: Appeler,
                               budget: Budget, requirements: tuple,
-                              entree: Optional[dict]) -> dict:
+                              entree: Optional[dict],
+                              org_id: Optional[int] = None) -> dict:
     nonce = secrets.token_hex(16)
     job = {"sources": sources, "entrypoint": entrypoint,
            "input": entree if entree is not None else {}}
@@ -155,14 +158,24 @@ async def _executer_avec_pont(*, sources: dict, entrypoint: str, appeler: Appele
         # pleine, injoignable ou d'une autre empreinte : `BacASableOccupe`, avant tout
         # départ. Les chemins de Pyodide et des roues sont ceux de la box.
         executor.exiger_liste_blanche(requirements)
+        # L'attente d'une place CHEZ la ferme se mesure ici (`places.mesurer_attente`,
+        # lieu `farm`), pas dans `distant.py` : il fait partie de l'empreinte. (Les noms
+        # importés : `places`, dans cette fonction, est le sémaphore des appels en vol.)
+        debut = time.monotonic()
         try:
             ouverture = await distant.ouvrir(
                 script="pont", requirements=sorted(set(requirements)),
                 duree_max_s=budget.delai_s + GRACE_S, empreinte=executor.empreinte(),
                 limite=executor.MAX_REPONSE)
+        except _Occupe:
+            _mesurer_attente(debut, lieu="farm", portee="server", issue="busy",
+                             org_id=org_id)
+            raise
         except distant.FermeIndisponible as e:
             # Une configuration, pas une saturation : 503 `sandbox_unavailable`.
             raise executor.BacASableAbsent(str(e)) from None
+        _mesurer_attente(debut, lieu="farm", portee="server", issue="got",
+                         org_id=org_id)
         tache = {"pyodide": ouverture.pyodide, "wheels": ouverture.wheels,
                  "nonce": nonce, "harness": harnais, "job": job}
         proc, arreter = ouverture.proc, (lambda: None)

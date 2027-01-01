@@ -102,16 +102,14 @@ def test_un_champ_que_le_manifeste_n_ouvre_pas_est_refuse_comme_au_tri(monde):
 
 
 @pytest.mark.parametrize("fields", [[], "nom", {"nom": True}, ["nom", 3], [None], [["nom"]],
-                                    [""], 0, False])
+                                    [""], 0, False, ["nom.comment"], ["nom", "tags[]"],
+                                    ["contacts[].role"]])
 def test_une_forme_invalide_est_nommee(monde, fields):
     assert _refus(monde, fields=fields) == (400, "invalid_fields")
 
 
 def test_la_demande_ne_donne_rien_de_plus_que_le_manifeste(monde):
-    """Une couche d'un champ déclaré se nomme comme au filtre, mais ne se lit pas plus
-    qu'avant sous une liste de champs ; `*` n'est jamais « toute la ligne »."""
-    assert set(_lire(monde, limit=1, fields=["nom.comment"])["rows"][0]) == META
-    assert _lire(monde, "tout", limit=1, fields=["nom.comment"])["rows"][0]["nom.comment"] == "vu"
+    """`*` n'est jamais « toute la ligne » ; une métadonnée seule ne rend qu'elles."""
     assert set(_lire(monde, "tout", limit=1, fields=["*", "inconnue"])["rows"][0]) == META
     assert set(_lire(monde, limit=1, fields=["_id", "_updated_at"])["rows"][0]) == META
 

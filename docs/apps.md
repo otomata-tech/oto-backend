@@ -671,7 +671,8 @@ d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
   la lecture rend tout ce que le manifeste ouvre. Elle ne fait que RESSERRER : un champ
   que le manifeste (et le rôle du lecteur) n'ouvre pas est refusé comme au filtre et au
   tri (403 `undeclared_field`), une forme invalide — pas une liste, vide, un élément qui
-  n'est pas une chaîne non vide — est un 400 `invalid_fields`. Filtre, tri et périmètre
+  n'est pas une chaîne non vide, un nom qui contient `.` ou `[` (couche, chemin de liste) — est
+  un 400 `invalid_fields`. Filtre, tri et périmètre
   de lignes portent sur la ligne entière : un champ déclaré absent de `fields` y sert
   toujours, et la règle de `q` (tableau déclaré sans liste de champs) ne bouge pas. La
   projection descend jusqu'à PostgreSQL (`page_rows(fields=…)`, `cles_data`) : une

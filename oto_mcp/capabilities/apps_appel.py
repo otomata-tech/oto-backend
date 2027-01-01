@@ -839,6 +839,11 @@ def _colonnes_demandees(t: dict, o: dict) -> Optional[frozenset]:
             or not all(isinstance(f, str) and f for f in demandes)):
         raise _refus(400, "invalid_fields",
                      "`options.fields` is a non-empty list of column names.")
+    # Une couche (`champ.comment`) ou un chemin de liste (`tags[]`) passerait le contrôle
+    # par sa colonne de base puis serait écarté de la réponse : on le refuse.
+    if any("." in f or "[" in f for f in demandes):
+        raise _refus(400, "invalid_fields",
+                     "`options.fields` takes column names only, without `.` or `[`.")
     caches = sorted({f for f in demandes if f not in _META and not lisible(t, f)})
     if caches:
         raise _refus(403, "undeclared_field",

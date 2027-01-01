@@ -594,7 +594,7 @@ tests = [
   "tests/**/test_repli*.py",
   "tests/**/test_migration_20261212_repli_plateforme.py",
   "tests/**/test_migration_20261215_repli_quand.py",
-  "tests/**/test_migration_20261230_repli_modeles.py",
+  "tests/**/test_migration_20270102_repli_modeles.py",
   "tests/**/test_declencheur*.py",
   "tests/**/test_webhook*.py",
   "tests/**/test_slack_events.py",

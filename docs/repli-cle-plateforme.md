@@ -286,7 +286,7 @@ Opus que pour Haiku.
 
 Un réglage d'org, posé par un org_admin, **à part** des trois autres :
 `org_model_subscription_modes.repli_modeles` (qui `_by`, quand `_at`), révision
-`20261230_2200_repli_modeles`. Une correspondance `{modèle d'abonnement: modèle de repli}`,
+`20270102_0200_repli_modeles`. Une correspondance `{modèle d'abonnement: modèle de repli}`,
 la même pour tous les agents de l'org. Une cible est un modèle OpenRouter du catalogue
 (`runner_models.MODELES_DE_REPLI_AU_CHOIX`) ; un modèle sans cible, et une org qui n'a rien
 réglé, gardent le même palier chez Anthropic (`repli_api`).

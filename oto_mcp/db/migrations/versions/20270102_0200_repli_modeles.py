@@ -26,8 +26,8 @@ applicatif, il ne le fait plus.
 Retour arrière : retire les colonnes, APRÈS être revenu à l'ancien code (le choix des orgs
 se perd, leurs replis repartent au même palier chez Anthropic).
 
-Révision : 20261230_2200_repli_modeles
-Précédente : 20261225_1300_app_row_files
+Révision : 20270102_0200_repli_modeles
+Précédente : 20270102_0100_hook_filter
 """
 from __future__ import annotations
 
@@ -35,8 +35,8 @@ from alembic import op
 
 from oto_mcp.db.schema.runs import MODEL_SUBSCRIPTION_REPLI_MODELES
 
-revision = "20261230_2200_repli_modeles"
-down_revision = "20261225_1300_app_row_files"
+revision = "20270102_0200_repli_modeles"
+down_revision = "20270102_0100_hook_filter"
 branch_labels = None
 depends_on = None
 

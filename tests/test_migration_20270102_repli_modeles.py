@@ -1,4 +1,4 @@
-"""La révision `20261230_2200_repli_modeles` pose VERS QUEL MODÈLE une org se replie
+"""La révision `20270102_0200_repli_modeles` pose VERS QUEL MODÈLE une org se replie
 (`org_model_subscription_modes.repli_modeles`, `_by`, `_at`).
 
 Sur une base d'AVANT (colonnes absentes, une ligne de réglage existante) : les colonnes
@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 
 RACINE = Path(__file__).resolve().parent.parent
-_PRECEDENTE = "20261225_1300_app_row_files"
-_REVISION = "20261230_2200_repli_modeles"
+_PRECEDENTE = "20270102_0100_hook_filter"
+_REVISION = "20270102_0200_repli_modeles"
 _COLONNES = ("repli_modeles", "repli_modeles_by", "repli_modeles_at")
 
 

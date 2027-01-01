@@ -1171,14 +1171,18 @@ def claim_next_job(org_id: Optional[int], worker_sub: str,
                    AND {_servi_par_ce_worker("rj", de_la_famille_ferme)}
                    {frag['clause_abonnement']}
                  -- ⚠️ PART ÉQUITABLE : d'abord l'org la moins chargée DANS CETTE
-                 -- famille (aucune ligne dans `charge` = rien en vol), puis le plus
-                 -- ancien dû.
+                 -- famille (aucune ligne dans `charge` = rien en vol), puis un travail
+                 -- LANCÉ À LA MAIN par une personne (22/12/2026, marqueur posé par le
+                 -- serveur seul), puis le plus ancien dû. La main passe devant
+                 -- l'arriéré programmé de SON rang de part, jamais devant une org moins
+                 -- chargée : la part équitable reste la première clé.
                  -- ⚠️ `OF rj`, dans les DEUX modes : seul le travail se verrouille.
                  -- Sans lui, en abonnement, `FOR UPDATE` viserait aussi le prêteur,
                  -- côté nullable d'une jointure externe : refusé par PostgreSQL
                  -- (le prêteur se tranche à `_deja_en_vol`). La CTE `charge` n'est
                  -- jamais verrouillée.
-                 ORDER BY COALESCE(c.n, 0), rj.due_at
+                 ORDER BY COALESCE(c.n, 0), (rj.payload ? '{CHAMP_LANCE_PAR}') DESC,
+                          rj.due_at
                    FOR UPDATE OF rj SKIP LOCKED
                  LIMIT 1
             ), clos AS (

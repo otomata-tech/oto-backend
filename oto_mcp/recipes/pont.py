@@ -147,6 +147,11 @@ _ARGS_SUPPRIMER = frozenset({"datastore", "id", "ids", "expected_revision"})
 #: que son corps nomme dans `tables`), comptée ligne par ligne dans `max_writes`,
 #: jamais en épreuve — un appel ordinaire de l'outil, avec ses gardes.
 SUPPRIMER = "data_delete_row"
+#: Les plafonds de PLATEFORME d'une exécution, au-dessus desquels une recette-code ne se
+#: publie pas : écritures (`limits.max_writes`) et lignes supprimées
+#: (`limits.max_deletes`, appliqué aussi au pont aux versions déjà rangées).
+PLAFOND_ECRITURES = 1000
+PLAFOND_SUPPRESSIONS = 100
 
 
 #: Les jetons de contexte qu'une écriture chez un tiers ne prend pas : elle se fait dans
@@ -255,7 +260,8 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
                         max_envois: Optional[int] = None,
                         compteur: Optional[dict] = None,
                         tableaux: frozenset = frozenset(),
-                        org_id: Optional[int] = None):
+                        org_id: Optional[int] = None,
+                        max_suppressions: Optional[int] = None):
     """L'`appeler` d'une recette-code (lot 2) : celui de la lecture, plus les tableaux.
 
     - `data_rows(datastore, filter?, fields?, limit?, cursor?)` : lire un tableau que
@@ -391,6 +397,15 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
         if refus:
             return refus
         fiches = len(lot) if lot is not None else 1
+        plafond = PLAFOND_SUPPRESSIONS if max_suppressions is None \
+            else min(max_suppressions, PLAFOND_SUPPRESSIONS)
+        libre = plafond - etat["writes"].get(SUPPRIMER, 0)
+        if fiches > libre:
+            etat["stopped"] = etat["stopped"] or "max_deletes"
+            return {"ok": False, "code": "budget_exhausted",
+                    "message": f"This run's delete budget (max_deletes={plafond}) has "
+                               f"{max(libre, 0)} row(s) left; this call deletes {fiches}. "
+                               "Nothing was called."}
         reste = max_ecritures - etat["total"]
         if fiches > reste:
             etat["stopped"] = etat["stopped"] or "max_writes"

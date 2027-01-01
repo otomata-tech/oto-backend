@@ -123,7 +123,10 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   `no_target_table`). **Supprimer des lignes** (19/12/2026) : `data_delete_row(id | ids
   ≤ 50, datastore?, expected_revision?)` dans ces MÊMES tableaux, si `writes` déclare
   `data_delete_row` (`write_not_declared` sinon), jamais en épreuve, chaque ligne comptée
-  dans `max_writes` (`budget_exhausted`, réservée avant l'appel).
+  dans `max_writes` et dans `limits.max_deletes` (`budget_exhausted`, `stopped:
+  "max_deletes"`, réservée avant l'appel ; 100 par exécution au plus,
+  `pont.PLAFOND_SUPPRESSIONS`). La suppression est définitive : pas de corbeille ; le
+  journal des révisions, quand il est actif, garde les champs le temps de sa rétention.
   Les droits restent ceux de l'outil, pour l'EXÉCUTANT : le pont ne juge que la liste.
   Ces appels sont des appels ORDINAIRES des outils `data_*` (`meta.executer_cible`,
   comme tout appel du pont) : leurs gardes (droits sur le tableau, org suspendue, org du
@@ -264,8 +267,8 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   épreuve (`write_in_test`), se fait dans l'org du run (`_org`, `_group`, `_project`
   refusés : `write_outside_run_org` ; `_account` choisit le compte), avec le compte de
   connecteur de qui exécute, et compte dans `limits.max_writes` (50 par défaut dès qu'une
-  écriture est déclarée, sans plafond de plateforme : c'est la borne de qui écrit la
-  recette), compté à la TENTATIVE et PAR FICHE (un lot de 50 = 50 écritures) ; un lot qui
+  écriture est déclarée, 1000 au plus, `pont.PLAFOND_ECRITURES` : une version au-dessus
+  ne s'écrit ni ne se publie), compté à la TENTATIVE et PAR FICHE (un lot de 50 = 50 écritures) ; un lot qui
   ne tient pas dans ce qui reste n'est pas joué du tout (`budget_exhausted`, le message
   dit combien il reste) — atteint, `stopped: "max_writes"`. Un ENVOI exige
   `allow_sending: true` et compte en plus dans `limits.max_sends` s'il est posé (absent :

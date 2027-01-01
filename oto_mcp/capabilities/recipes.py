@@ -153,7 +153,7 @@ class RecipeInput(BaseModel):
         "|url |digits. "
         "A CODE recipe instead: {kind: \"code\", sources: {\"recipe.py\": \"async def "
         "run(oto, params): ...\"}, entrypoint: \"recipe:run\", params, writes?, "
-        "allow_sending?, limits {max_units, max_calls?, max_seconds?, max_writes?}} — the "
+        "allow_sending?, limits {max_units, max_calls?, max_seconds?, max_writes? (≤1000), max_deletes? (≤100)}} — the "
         "code calls `await oto.call(tool, arguments)` (any connector tool: reads freely, "
         "`data_rows`, `data_write(rows, key, datastore?)` into the run's `datastore` or a "
         "table listed in the body's `tables` [numbers, ≤20, owned by the run's org or "
@@ -556,6 +556,12 @@ async def _recipe(ctx: ResolvedCtx, inp: RecipeInput) -> dict:
         return {"recipe": fiche, "version": {"version": version["version"]},
                 "receipt": await _executer(ctx, inp, version["body"], ecrire=True,
                                            temoin=version.get("test_report"))}
+    if inp.op == "publish" and code.est_code(version["body"]):
+        # Une version rangée avant un plafond ne se publie pas au-dessus.
+        trop = code.probs_plafonds(version["body"])
+        if trop:
+            raise AuthzDenied(400, "invalid_recipe", "; ".join(trop),
+                              details={"problems": trop})
     await _personne_pour_le_code(version["body"], inp.op)
     recu = await _executer(ctx, inp, version["body"], ecrire=False, pages_max=1)
     if inp.op == "test":
@@ -641,7 +647,8 @@ CAPABILITIES += [
             "(test and publish by a person, never a hosted agent); it runs with the rights "
             "of whoever RUNS it. A code recipe may also write or send through any "
             "connector tool, only the `tool:op` writes it declares (`writes`, never a "
-            "delete, merge or bulk op), at most `limits.max_writes` per run (default 50) "
+            "delete, merge or bulk op), at most `limits.max_writes` per run (default 50, "
+            "at most 1000; row deletions at most 100) "
             "and `limits.max_sends` sends when set, in the run's org, with the caller's "
             "own connector account. PROVISIONAL surface."),
         mcp="oto_recipe",

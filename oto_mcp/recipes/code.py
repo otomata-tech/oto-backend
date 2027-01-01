@@ -53,6 +53,9 @@ _CLES = {"kind", "sources", "entrypoint", "params", "limits", "writes", "allow_s
 #: relue par qui épingle la version —, jamais « tout tableau que l'exécutant peut
 #: écrire ». Au plus tant.
 MAX_TABLEAUX = 20
+#: Les plafonds de plateforme par exécution (`pont`), refusés à la publication au-dessus.
+PLAFOND_ECRITURES = pont.PLAFOND_ECRITURES
+PLAFOND_SUPPRESSIONS = pont.PLAFOND_SUPPRESSIONS
 #: Le reçu que rend le code : des comptes, pas un canal de données. Au-delà, l'épreuve le
 #: refuse (l'auteur l'apprend avant de publier) ; l'exécution, dont les écritures sont
 #: déjà faites, le rend RACCOURCI (`raccourcir`) au lieu de passer pour un échec.
@@ -62,9 +65,9 @@ _CHAINES = (500, 100)
 #: Les chemins nommés dans `receipt_truncated`, et la longueur de chacun.
 _MAX_CHEMINS = 8
 _MAX_CHEMIN = 60
-#: Pas de plafond de plateforme sur `max_calls`, `max_units` ni `max_writes` : ce sont les
-#: bornes de qui écrit la recette (`max_calls` absent = pas de borne). La durée garde le
-#: sien, celui du bac à sable.
+#: Pas de plafond de plateforme sur `max_calls` ni `max_units` : ce sont les bornes de qui
+#: écrit la recette (`max_calls` absent = pas de borne). La durée garde le sien, celui du
+#: bac à sable ; les écritures et les suppressions ont le leur (ci-dessus).
 MAX_SECONDES = 600
 
 
@@ -110,11 +113,29 @@ def valider(corps: Any) -> dict:
                                    or envois < 0):
             probs.append("`limits.max_sends`: 0 or more, or absent (then `max_writes` "
                          "bounds the sends too)")
+    if isinstance(lim, dict):
+        probs += probs_plafonds(c)
     probs += _probs_ecritures(c)
     probs += _probs_tableaux(c)
     if probs:
         raise contrat.RecetteInvalide(probs)
     return c
+
+
+def probs_plafonds(c: dict) -> list[str]:
+    """Les bornes déclarées au-dessus des plafonds de plateforme. Jugé à l'écriture d'une
+    version ET à sa publication (une version rangée avant un plafond ne passe pas)."""
+    lim = c.get("limits") or {}
+    probs = []
+    ecritures = lim.get("max_writes")
+    if isinstance(ecritures, int) and ecritures > PLAFOND_ECRITURES:
+        probs.append(f"`limits.max_writes`: at most {PLAFOND_ECRITURES} per run")
+    if "max_deletes" in lim:
+        n = lim["max_deletes"]
+        if not isinstance(n, int) or isinstance(n, bool) \
+                or not 0 <= n <= PLAFOND_SUPPRESSIONS:
+            probs.append(f"`limits.max_deletes`: 0 to {PLAFOND_SUPPRESSIONS} per run")
+    return probs
 
 
 def _probs_tableaux(c: dict) -> list[str]:
@@ -324,7 +345,8 @@ async def executer(corps: dict, params: dict, *, fastmcp, sub: Optional[str],
             ecritures=frozenset(corps.get("writes") or ()),
             tableaux=frozenset(str(int(t)) for t in corps.get("tables") or ()),
             max_ecritures=lim.get("max_writes", 0), max_envois=lim.get("max_sends"),
-            compteur=ecritures, org_id=org_id),
+            compteur=ecritures, org_id=org_id,
+            max_suppressions=lim.get("max_deletes")),
         budget=pont_bac.Budget(appels=lim.get("max_calls"), unites=float(lim["max_units"]),
                                delai_s=float(lim["max_seconds"])))
     recu = {k: sortie.get(k) for k in ("ok", "calls", "units", "refused", "stopped")}

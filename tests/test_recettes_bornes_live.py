@@ -158,3 +158,54 @@ def test_une_lecture_d_organisation_vise_l_org_du_run(orgs, m, lentilles):
         r = _appeler(m, outil, args, org_id=org_id)
         assert r["ok"] is False and r["code"] == "org_outside_run_org", (outil, args, r)
     assert len(lentilles) == 3
+
+
+def test_les_plafonds_de_plateforme_a_la_validation():
+    from oto_mcp.recipes import code, contrat
+    ecrit = {"writes": ["data_delete_row"]}
+    ok = code.valider(_corps(**ecrit, limits={"max_units": 1,
+                                              "max_writes": code.PLAFOND_ECRITURES,
+                                              "max_deletes": code.PLAFOND_SUPPRESSIONS}))
+    assert ok["limits"]["max_deletes"] == code.PLAFOND_SUPPRESSIONS
+    for cle, trop in (("max_writes", code.PLAFOND_ECRITURES + 1),
+                      ("max_deletes", code.PLAFOND_SUPPRESSIONS + 1),
+                      ("max_deletes", -1)):
+        with pytest.raises(contrat.RecetteInvalide) as e:
+            code.valider(_corps(**ecrit, limits={"max_units": 1, cle: trop}))
+        assert cle in str(e.value.problemes)
+
+
+def test_publier_une_version_rangee_au_dessus_du_plafond_est_refuse(monkeypatch):
+    from oto_mcp.capabilities import recipes as REC
+    from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
+    from oto_mcp.recipes import code
+    corps = _corps(limits={"max_units": 1, "max_writes": code.PLAFOND_ECRITURES + 1})
+    monkeypatch.setattr(REC, "_fiche", lambda ctx, inp: {"id": 1, "slug": "x"})
+    monkeypatch.setattr(REC, "_version", lambda fiche, n: {"version": 1, "body": corps,
+                                                           "status": "proposee"})
+
+    async def joue(*a, **kw):
+        raise AssertionError("rien ne se joue")
+    monkeypatch.setattr(REC, "_executer", joue)
+    with pytest.raises(AuthzDenied) as e:
+        asyncio.run(REC._recipe(ResolvedCtx(sub=SUB, org_id=1),
+                                REC.RecipeInput(op="publish", slug="x")))
+    assert e.value.code == "invalid_recipe" and "max_writes" in e.value.message
+
+
+def test_les_suppressions_d_un_run_sont_plafonnees(orgs, m):
+    from oto_mcp.recipes import code
+    ici, _, _ = orgs
+    ns = _table("org", ici)
+    compteur = {"writes": {}, "total": 0, "envois": 0, "stopped": None}
+    kw = dict(org_id=ici, datastore=ns, compteur=compteur, max_ecritures=1000)
+
+    def supprimer(n, **plus):
+        return _appeler(m, "data_delete_row", {"ids": [f"x{i}" for i in range(n)]},
+                        **{**kw, **plus})
+    assert supprimer(2, max_suppressions=3)["ok"]
+    r = supprimer(2, max_suppressions=3)
+    assert r["code"] == "budget_exhausted" and compteur["stopped"] == "max_deletes"
+    # Sans borne posée, celle de la plateforme.
+    compteur.update(writes={"data_delete_row": code.PLAFOND_SUPPRESSIONS}, stopped=None)
+    assert supprimer(1)["code"] == "budget_exhausted"

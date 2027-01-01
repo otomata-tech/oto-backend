@@ -120,6 +120,14 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   comme tout appel du pont) : leurs gardes (droits sur le tableau, org suspendue, org du
   run), leur ligne dans `tool_calls`. Le pont rétrécit ce que le code leur passe, il
   n'ouvre jamais le store lui-même.
+- **L'heure locale** (19/12/2026) : `oto.call("time_now", {tz?, at?})` rend l'heure d'un
+  fuseau IANA (défaut `Europe/Paris`) — maintenant, ou l'instant `at` (ISO 8601 ; sans
+  décalage, lu en UTC ; ou secondes epoch) converti : `iso`, `date`, `time`, `hour`,
+  `weekday` (1 = lundi), `iso_week`, `utc_offset`, `dst`, `utc`, `epoch`. Servie par le
+  serveur (`pont.horloge`), sans outil derrière : ni journal, ni facture, jamais citée
+  (`outils_cites.SERVIS_PAR_LE_PONT`, donc jamais un outil à donner à un agent). Le bac
+  à sable n'a pas `tzdata` (`zoneinfo.ZoneInfo("Europe/Paris")` y lève), et l'y ajouter
+  changerait l'empreinte de la ferme de recettes.
 - **Le budget** est `limits` : unités facturées (`max_units`, obligatoire), appels,
   secondes. Les `units` du reçu additionnent la `quantity` de chaque appel, **dans l'unité
   de chaque outil** (crédits Serper, profils AI Ark… ; **micro-dollars** pour Apify,

@@ -136,6 +136,62 @@ _ARGS_ECRIRE = frozenset({"rows", "key", "datastore"})
 _AXES_HORS_RUN = frozenset({"_org", "_group", "_project"})
 
 
+#: L'HORLOGE du pont (19/12/2026) : `oto.call("time_now", {tz?, at?})` rend l'heure dans
+#: un fuseau, servie ICI — pas un outil (ni journal ni facture). Le bac à sable n'a pas
+#: la base des fuseaux (Pyodide sans `tzdata` : `zoneinfo.ZoneInfo("Europe/Paris")` y
+#: lève), et l'y ajouter changerait l'empreinte de la ferme ; le serveur l'a.
+HORLOGE = "time_now"
+FUSEAU_DEFAUT = "Europe/Paris"
+_ARGS_HORLOGE = frozenset({"tz", "at"})
+_JOURS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def horloge(arguments: dict, maintenant: Optional[Any] = None) -> dict:
+    """L'heure dans le fuseau `tz` (IANA, défaut Europe/Paris) : maintenant, ou l'instant
+    `at` (ISO 8601 avec décalage — sans décalage il est lu en UTC — ou secondes epoch)
+    converti. Rend `{ok, result}` ou un refus `invalid_call` nommé ; ne lève pas."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    inconnus = sorted(set(arguments or {}) - _ARGS_HORLOGE)
+    if inconnus:
+        return {"ok": False, "code": "invalid_call",
+                "message": f"`{HORLOGE}` takes tz?, at? (unknown: {inconnus})"}
+    nom = (arguments or {}).get("tz") or FUSEAU_DEFAUT
+    try:
+        fuseau = ZoneInfo(str(nom))
+    except (ZoneInfoNotFoundError, ValueError):
+        return {"ok": False, "code": "invalid_call",
+                "message": f"`tz`: unknown time zone `{nom}` (an IANA name, e.g. "
+                           "\"Europe/Paris\")"}
+    at = (arguments or {}).get("at")
+    try:
+        if at is None:
+            instant = maintenant or datetime.now(timezone.utc)
+        elif isinstance(at, (int, float)) and not isinstance(at, bool):
+            instant = datetime.fromtimestamp(float(at), timezone.utc)
+        elif isinstance(at, str):
+            instant = datetime.fromisoformat(at.strip().replace("Z", "+00:00"))
+            if instant.tzinfo is None:
+                instant = instant.replace(tzinfo=timezone.utc)
+        else:
+            raise ValueError
+    except (ValueError, OverflowError, OSError):
+        return {"ok": False, "code": "invalid_call",
+                "message": "`at`: an ISO 8601 date-time or epoch seconds"}
+    local = instant.astimezone(fuseau)
+    decalage = local.utcoffset()
+    minutes = int(decalage.total_seconds() // 60) if decalage is not None else 0
+    signe = "+" if minutes >= 0 else "-"
+    return {"ok": True, "result": {
+        "tz": str(nom), "iso": local.isoformat(), "date": local.date().isoformat(),
+        "time": local.strftime("%H:%M:%S"), "hour": local.hour, "minute": local.minute,
+        "weekday": local.isoweekday(), "weekday_name": _JOURS[local.weekday()],
+        "iso_week": local.isocalendar()[1],
+        "utc_offset": f"{signe}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}",
+        "dst": bool(local.dst()), "utc": instant.astimezone(timezone.utc).isoformat(),
+        "epoch": instant.timestamp()}}
+
+
 def compteur_neuf() -> dict:
     """L'état des écritures chez un tiers d'UNE exécution, lu par le reçu. `envois` :
     celles d'entre elles qui envoient."""
@@ -177,6 +233,8 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
     trouveurs: set[str] = set()
 
     async def appeler(outil: str, arguments: dict) -> dict:
+        if outil == HORLOGE:
+            return horloge(arguments)
         if outil == "data_rows":
             refus = _refus_lire(arguments)
             if refus:

@@ -43,8 +43,14 @@ _APPEL = re.compile(r"""\boto\s*\.\s*call\s*\(\s*["']([A-Za-z0-9_]+)["']""")
 _SLUG = re.compile(r"""slug\s*[=:]\s*["`']?([a-z0-9][a-z0-9-]{1,80})""")
 
 
+#: Ce que le pont sert lui-même, sans outil derrière (`pont.HORLOGE`) : jamais un
+#: outil à donner à un agent, donc jamais cité.
+SERVIS_PAR_LE_PONT = frozenset({"time_now"})
+
+
 def outils_cites(corps: Any) -> list[str]:
-    """Les outils que ce corps de recette appelle, dédupliqués, dans l'ordre."""
+    """Les outils que ce corps de recette appelle, dédupliqués, dans l'ordre (hors ce
+    que le pont sert lui-même, `SERVIS_PAR_LE_PONT`)."""
     if not isinstance(corps, dict):
         return []
     noms: list[str] = []
@@ -53,7 +59,7 @@ def outils_cites(corps: Any) -> list[str]:
     for texte in (corps.get("sources") or {}).values():
         if isinstance(texte, str):
             noms += _APPEL.findall(texte)
-    vus: set[str] = set()
+    vus: set[str] = set(SERVIS_PAR_LE_PONT)
     return [n for n in noms if not (n in vus or vus.add(n))]
 
 

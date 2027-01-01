@@ -873,6 +873,20 @@ def repointer_patrimoine(conn, old_sub: str, new_sub: str, *,
             (old_sub, new_sub))
         conn.execute(f"UPDATE {table} SET {col}=%s WHERE {col}=%s",
                      (new_sub, old_sub))
+    #    Un prêt ou une ouverture désigne un COMPTE d'abonnement (`subscription_id`) :
+    #    ceux de l'ancien, dont l'abonnement vient de tomber au profit de celui du
+    #    survivant (même famille), désignent désormais ce dernier. Sinon ils resteraient
+    #    sur un identifiant effacé, donc inertes.
+    for table in ("user_model_subscription_loans", "user_model_subscription_orgs"):
+        conn.execute(
+            f"UPDATE {table} t SET subscription_id = ("
+            "    SELECT MIN(ab.id) FROM user_model_subscriptions ab"
+            "     WHERE ab.sub = t.sub AND ab.famille = t.famille) "
+            "WHERE t.sub = %s AND NOT EXISTS ("
+            "    SELECT 1 FROM user_model_subscriptions c WHERE c.id = t.subscription_id) "
+            "  AND EXISTS ("
+            "    SELECT 1 FROM user_model_subscriptions ab"
+            "     WHERE ab.sub = t.sub AND ab.famille = t.famille)", (new_sub,))
     # 2 quinquies. Colonnes de sub sous un INDEX UNIQUE qui n'est PAS la PK.
     #    Même geste qu'en 2 ter, mais la clé de « la même ligne » est celle de
     #    l'INDEX, pas celle de la table : la ranger en 2 ter aurait pris ses

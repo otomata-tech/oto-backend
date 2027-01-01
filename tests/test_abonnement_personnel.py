@@ -97,7 +97,13 @@ def _abonnements(monkeypatch):
     chercher une clé, le banc tomberait au lieu de passer en silence."""
     lignes: dict[tuple[str, str], dict] = {}
     monkeypatch.setattr(US, "get_subscription",
-                        lambda sub, famille: lignes.get((sub, famille)))
+                        lambda sub, famille, compte_id=None: lignes.get((sub, famille)))
+    # Un compte par personne dans ces bancs ; ouvert là où `_ouvert_ici` le dit.
+    monkeypatch.setattr(US, "comptes", lambda sub, famille: [
+        l for l in [lignes.get((sub, famille))] if l])
+    monkeypatch.setattr(US, "comptes_ouverts_dans", lambda sub, famille, org_id: [
+        l for l in US.comptes(sub, famille)
+        if org_id is None or US.sert_dans(sub, famille, org_id)])
     monkeypatch.setattr(
         "oto_mcp.capabilities.runner_jobs._cle_de_modele",
         lambda *a, **k: pytest.fail(
@@ -411,7 +417,8 @@ class TestRapport:
                                      else {"limite_pct": reglages["org"]}))
         monkeypatch.setattr(
             US, "get_subscription",
-            lambda sub, famille: {"statut": US.CONNECTE, "limite_pct": reglages["perso"]})
+            lambda sub, famille, compte_id=None: {"statut": US.CONNECTE,
+                                                  "limite_pct": reglages["perso"]})
         return reglages
 
     def _conclu(self, famille=_FAMILLE, sub=_PORTEUR, org_id=7):
@@ -711,8 +718,8 @@ class TestRetoucheParUnAutre:
         """Le jour où une connexion se partage, UNE fonction change — et les trois
         chemins de pose comme la retouche suivent. Ce banc tient qu'ils la lisent."""
         monkeypatch.setattr(_abonnement, "peut_agir_pour", lambda *a: True)
-        monkeypatch.setattr(US, "get_subscription",
-                            lambda s, f: {"statut": US.CONNECTE, "sandbox_id": _BAC})
+        monkeypatch.setattr(US, "comptes",
+                            lambda s, f: [{"statut": US.CONNECTE, "sandbox_id": _BAC}])
         _abonnement.exiger_le_droit_de_modifier(
             "un-collegue", self._AGENT, _FAMILLE, {"input": "x"})
         _abonnement.exiger_a_la_pose("un-collegue", "le-proprietaire", _FAMILLE)

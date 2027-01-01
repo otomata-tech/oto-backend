@@ -217,8 +217,15 @@ def _membre_abonne(org, sub):
                      (org, f"Org {org}"))
         conn.execute("INSERT INTO org_members (org_id, sub) VALUES (%s, %s) "
                      "ON CONFLICT DO NOTHING", (org, sub))
-        conn.execute("INSERT INTO user_model_subscription_orgs (sub, famille, org_id) "
-                     "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", (sub, _ABO, org))
+        conn.execute("INSERT INTO user_model_subscriptions (sub, famille, sandbox_id, "
+                     "statut) SELECT %s, %s, %s, 'connected' WHERE NOT EXISTS ("
+                     "SELECT 1 FROM user_model_subscriptions WHERE sub = %s "
+                     "AND famille = %s)", (sub, _ABO, f"sandbox-{sub}", sub, _ABO))
+        conn.execute("INSERT INTO user_model_subscription_orgs "
+                     "(sub, famille, org_id, subscription_id) "
+                     "SELECT ab.sub, ab.famille, %s, ab.id FROM user_model_subscriptions ab "
+                     "WHERE ab.sub = %s AND ab.famille = %s ON CONFLICT DO NOTHING",
+                     (org, sub, _ABO))
     return sub
 
 

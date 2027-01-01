@@ -142,13 +142,16 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   changerait l'empreinte de la ferme de recettes.
 - **Lectures de plateforme** (19/12/2026) : une liste FERMÉE de lentilles d'ORG, op par
   op (`pont.PLATEFORME_EN_LECTURE` : `oto_org_monitoring`
-  summary|connectors|adoption|runs|run|gaps|tool_quality|agents_en_echec, `oto_trigger`
+  summary|connectors|adoption|runs|gaps|tool_quality|agents_en_echec, `oto_trigger`
   list|get|deliveries|links|graph|shares) — tout autre outil de plateforme reste refusé,
   une op qui écrit aussi (`write_op_not_allowed`, rien d'appelé). Appels ordinaires
   (`meta.executer_cible`) sous l'identité de l'EXÉCUTANT : la garde de chaque outil
   décide (rôle d'org), le pont n'élève rien. Ils ne lisent que l'org du run : `org_id`
   absent la vaut, un autre est refusé (`org_outside_run_org`, comme `_org`, `_group`,
-  `_project` et un run sans org). ⚠️ Aucun `oto_admin_*` : tout membre publie
+  `_project` et un run sans org). Des comptes et des états : pas de détail d'un run
+  appel par appel (`run`), pas de corps de livraison (`with_input` refusé), et
+  l'instruction d'un agent est retirée de la réponse ; les libellés, les paramètres et les
+  messages d'erreur restent. ⚠️ Aucun `oto_admin_*` : tout membre publie
   une recette-code, et un opérateur qui la lancerait de sa session lui prêterait le rôle
   plateforme sans l'avoir nommé ; sous un jeton de délégation, ce rôle est de toute
   façon ramené à `member` (`verrou_org`), et un agent-recette ne tient pas de

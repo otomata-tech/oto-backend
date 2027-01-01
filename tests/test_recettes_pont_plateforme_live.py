@@ -78,7 +78,7 @@ def test_aucun_outil_d_admin_meme_pour_un_operateur(serveur, monkeypatch, outil)
     assert r["ok"] is False and r["code"] == "tool_not_allowed"
 
 
-@pytest.mark.parametrize("op", ["calls", "call", "export", "signals", "ajoutee_demain", None])
+@pytest.mark.parametrize("op", ["calls", "call", "run", "export", "signals", "ajoutee_demain", None])
 def test_une_op_de_supervision_hors_liste_n_appelle_rien(serveur, op):
     m, appels = serveur
 
@@ -99,3 +99,20 @@ def test_les_ops_ouvertes_existent_sur_l_outil():
     from oto_mcp.recipes import pont
     connues = set(get_args(OrgMonitoringInput.model_fields["op"].annotation))
     assert pont.PLATEFORME_EN_LECTURE["oto_org_monitoring"] <= connues
+
+
+def test_ni_corps_de_livraison_ni_instruction_d_agent(live, serveur):
+    from fastmcp import FastMCP
+    m = FastMCP("t-recettes-suivi")
+    appels: list = []
+    agent = {"id": 1, "label": "veille", "input": "la consigne"}
+
+    @m.tool()
+    def oto_trigger(op: str, with_input: bool | None = None) -> dict:
+        appels.append(op)
+        return {"triggers": [agent]} if op == "list" else {"trigger": agent}
+    refus = _appeler(m, "oto_trigger", {"op": "deliveries", "with_input": True})
+    assert refus["code"] == "argument_not_allowed" and appels == []
+    sans = {"id": 1, "label": "veille"}
+    assert _appeler(m, "oto_trigger", {"op": "get"})["result"] == {"trigger": sans}
+    assert _appeler(m, "oto_trigger", {"op": "list"})["result"] == {"triggers": [sans]}

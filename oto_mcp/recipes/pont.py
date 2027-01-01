@@ -221,8 +221,11 @@ def horloge(arguments: dict, maintenant: Optional[Any] = None) -> dict:
 
 #: Les outils de PLATEFORME qu'une recette-code peut LIRE (19/12/2026) : une liste
 #: fermée de lentilles d'observation, op par op (une op ajoutée à l'outil n'y entre que
-#: nommée ici). Les comptes et les états seulement : ni le journal ligne à ligne
-#: (`calls`, `call`, `export`) ni le corps des signalements (`signals`). Appels
+#: nommée ici). Les comptes et les états : ni le journal ligne à ligne (`calls`, `call`,
+#: `export`, ni `run`, qui détaille un run appel par appel) ni le corps des signalements
+#: (`signals`) ; d'`oto_trigger`, ni le corps des livraisons (`with_input`) ni
+#: l'instruction de l'agent (`input`, retirée de la réponse). Les libellés, les params
+#: et les messages d'erreur restent. Appels
 #: ORDINAIRES (`meta.executer_cible`) sous l'identité de l'exécutant : la garde de
 #: chaque outil (rôle d'org, liste du travail) décide, le pont n'élève rien. Aucune
 #: écriture de plateforme : c'est le travail d'une personne ou d'un agent. ⚠️ AUCUN
@@ -230,7 +233,7 @@ def horloge(arguments: dict, maintenant: Optional[Any] = None) -> dict:
 #: de sa session lui prêterait le rôle plateforme sans l'avoir nommé — la règle des
 #: agents (`platform_tools`, nommés par le propriétaire seul) n'a pas d'équivalent ici.
 PLATEFORME_EN_LECTURE: dict[str, frozenset] = {
-    "oto_org_monitoring": frozenset({"summary", "connectors", "adoption", "runs", "run",
+    "oto_org_monitoring": frozenset({"summary", "connectors", "adoption", "runs",
                                      "gaps", "tool_quality", "agents_en_echec"}),
     "oto_trigger": frozenset({"list", "get", "deliveries", "links", "graph", "shares"}),
 }
@@ -247,6 +250,23 @@ def _refus_hors_de_l_org_lue(arguments: dict, org_id: Optional[int]) -> Optional
     return {"ok": False, "code": "org_outside_run_org",
             "message": f"A recipe reads its run's org only ({ici}): leave `org_id` and "
                        f"{sorted(_AXES_HORS_RUN)} out. Nothing was called."}
+
+
+def _sans_instructions(reponse: dict) -> dict:
+    """La réponse d'`oto_trigger` sans l'instruction des agents qu'elle rend."""
+    resultat = reponse.get("result")
+    if not isinstance(resultat, dict):
+        return reponse
+
+    def nu(agent):
+        return {k: v for k, v in agent.items() if k != "input"} \
+            if isinstance(agent, dict) else agent
+    resultat = dict(resultat)
+    if "trigger" in resultat:
+        resultat["trigger"] = nu(resultat["trigger"])
+    if isinstance(resultat.get("triggers"), list):
+        resultat["triggers"] = [nu(a) for a in resultat["triggers"]]
+    return {**reponse, "result": resultat}
 
 
 def compteur_neuf() -> dict:
@@ -429,6 +449,10 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
         refus = _refus_hors_de_l_org_lue(arguments, org_id)
         if refus:
             return refus
+        if arguments.get("with_input") not in (None, False):
+            return {"ok": False, "code": "argument_not_allowed",
+                    "message": "A recipe reads deliveries without `with_input`: leave it "
+                               "out. Nothing was called."}
         from ..tools import meta
         tool = await meta.resoudre_outil(fastmcp, outil)
         if tool is None:
@@ -437,7 +461,8 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
         arguments = {k: v for k, v in arguments.items() if k != "org_id"}
         if "org_id" in ((getattr(tool, "parameters", None) or {}).get("properties") or {}):
             arguments["org_id"] = int(org_id)
-        return await _executer(tool, sub, outil, arguments)
+        reponse = await _executer(tool, sub, outil, arguments)
+        return _sans_instructions(reponse) if outil == "oto_trigger" else reponse
 
     async def _chez_un_tiers(outil: str, arguments: dict) -> dict:
         from ..tools import meta

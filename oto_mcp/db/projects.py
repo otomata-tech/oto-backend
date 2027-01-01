@@ -1189,6 +1189,14 @@ def set_doc_public(doc_id: int, public: bool) -> Optional[str]:
         return token
 
 
+def pages_ouvertes_par_lien(doc_ids: list[int]) -> set[int]:
+    """Celles de ces pages qui portent un lien public, sans l'ouvrir."""
+    with _connect() as conn:
+        return {r["id"] for r in conn.execute(
+            "SELECT id FROM docs WHERE id = ANY(%s) AND public_token_enc IS NOT NULL",
+            (doc_ids,)).fetchall()}
+
+
 def get_doc_by_public_token(token: str) -> Optional[dict]:
     """Lecture publique d'un doc par son token (gap #4a) — son contenu ET son
     PROPRIÉTAIRE.

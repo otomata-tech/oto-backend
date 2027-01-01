@@ -17,6 +17,11 @@ O, `session_org.current_view_as_bound_org()` vaut O et ce seam ne rend visible q
 que le membre voit DANS O (`vue_bornee`, `visible_in_org`). Hors de cette vue, chaque
 fonction suit son chemin d'avant, à l'identique.
 
+**Lecture d'une org** (`verrou_org.org_lue()`) : le jeton qui ne fait que lire une org ne
+voit que ce qu'elle POSSÈDE, elle et ses équipes (`a_l_org_lue`) — ni objet personnel,
+celui du porteur compris, ni objet reçu d'ailleurs, ni bibliothèque. Une seule règle, pour
+les listes et pour l'accès par identifiant.
+
 Sens unique (ADR 0004) : lit `db`/`roles`/`org_store`/`group_store`, jamais l'inverse.
 """
 from __future__ import annotations
@@ -24,7 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
 
-from . import db, group_store, org_origin, org_store, roles, session_org
+from . import db, group_store, org_origin, org_store, roles, session_org, verrou_org
 
 
 # --- Scope de l'acteur (les principals sous lesquels il peut accéder) --------
@@ -47,8 +52,31 @@ class AccessorScope:
         return self.principal_pairs()
 
 
+def a_l_org_lue(owner: Optional[tuple]) -> bool:
+    """`owner` est-il l'org que lit le jeton de la requête, ou l'une de ses équipes ? Vrai
+    pour tout propriétaire hors d'une lecture d'org : la règle n'y existe pas."""
+    org = verrou_org.org_lue()
+    if org is None:
+        return True
+    if owner is None:
+        return False
+    otype, oid = str(owner[0]), str(owner[1])
+    if otype == "group":
+        return (group_store.get_group(int(oid)) or {}).get("org_id") == org
+    return (otype, oid) == ("org", str(org))
+
+
+def _proprietaires_de_l_org_lue(org: int) -> list[tuple[str, str]]:
+    """L'org et TOUTES ses équipes, que le porteur en soit membre ou non."""
+    return [("org", str(org))] + [("group", str(g["id"]))
+                                  for g in group_store.list_groups(org)]
+
+
 def vue_bornee(sub: Optional[str] = None) -> Optional[int]:
-    """L'org O d'une vue bornée, sinon None. Deux sources, une seule règle :
+    """L'org O d'une vue bornée, sinon None. Trois sources, une seule règle :
+
+    - la lecture d'une org (`verrou_org.org_lue`) : quel que soit `sub`, rien n'existe
+      hors d'elle ;
 
     - une vue « en tant que » posée par un org_admin (oto#270), par `ViewAsMiddleware`
       après ses gardes ;
@@ -61,10 +89,12 @@ def vue_bornee(sub: Optional[str] = None) -> Optional[int]:
     Toute fonction de ce seam qui la lit garde, quand elle vaut None, son chemin d'avant
     À L'IDENTIQUE. Un travail SANS org (`org_id` None) ne borne rien ici : ses rôles
     d'org et son org d'appel sont déjà refusés par le verrou lui-même."""
+    lue = verrou_org.org_lue()
+    if lue is not None:
+        return lue
     vue = session_org.current_view_as_bound_org()
     if vue is not None or sub is None:
         return vue
-    from . import verrou_org
     v = verrou_org.borne(sub, route="vue_bornee", ecart=True)
     return v.org_id if v is not None else None
 
@@ -82,7 +112,6 @@ def accessor_scope(sub: str) -> AccessorScope:
                      for g in group_store.list_groups_for_user(sub, borne)]
     # Jeton de délégation : les partages reçus ne comptent que dans l'org du travail
     # (`verrou_org.py`) — ni les autres orgs du porteur, ni leurs équipes.
-    from . import verrou_org
     v = verrou_org.courant()
     ecart = v is not None and any(o != v.org_id for o in org_ids)
     if (verrou := verrou_org.borne(sub, route="accessor_scope", ecart=ecart)) is not None:
@@ -127,6 +156,8 @@ def active_org_principals(sub: str, org_id: Optional[int]) -> list[tuple[str, st
     l'org (projet partagé) n'y a pas l'org pour principal (`owner_de_portee`)."""
     if org_id is None:
         return []
+    if verrou_org.org_lue() is not None:
+        return _proprietaires_de_l_org_lue(int(org_id))
     owner = owner_de_portee(sub, org_id)
     return ([owner] if owner is not None else []) + [("user", sub)] + [
         ("group", str(g["group_id"]))
@@ -157,6 +188,8 @@ def perso_de_la_liste(sub: str, org_id: Optional[int]) -> list[tuple[str, str]]:
     `owner_in_scope` gardent le principal personnel, parce qu'ils servent l'accès par
     id (`visible_in_org`), qui ne change pas — un projet ou un tableau perso s'ouvre
     toujours par son identifiant depuis n'importe quelle org."""
+    if verrou_org.org_lue() is not None:
+        return []
     return [("user", sub)] if org_perso_de(sub, org_id) else []
 
 
@@ -226,7 +259,7 @@ def mes_objets_ici(sub: Optional[str], org_id: Optional[int]
     les listait tous depuis le 28/09, et l'on croyait qu'ils y vivaient) : elle ne
     garde que ceux qui n'ont d'org de création nulle part, faute de quoi ils ne
     sortiraient dans aucune liste. En vue bornée (oto#270), seul le contexte O compte."""
-    if not sub or org_id is None:
+    if not sub or org_id is None or verrou_org.org_lue() is not None:
         return None
     sans_org = vue_bornee(sub) is None and org_perso_de(sub, org_id)
     return (sub, int(org_id), sans_org)
@@ -308,7 +341,7 @@ def partages_a_moi_ici(sub: str, org_id: Optional[int], rows: list[dict],
 
     Un filtre de LISTE, jamais un droit : la lecture par id (`visible_in_org`) ne
     change pas. Source unique des projets, tableaux, pages et apps reçus."""
-    if org_id is None or not rows:
+    if org_id is None or not rows or verrou_org.org_lue() is not None:
         return []
     maison = org_perso_de(sub, org_id)
     mes_orgs = {int(o["org_id"]) for o in org_store.list_orgs_for_user(sub)}
@@ -337,6 +370,8 @@ def projets_recus_ici(sub: str, org_id: Optional[int]) -> list[dict]:
     nominatifs rangés ici (`projets_partages_a_moi_ici`). Une ligne par projet, la
     meilleure `permission`. Source unique d'`oto_project op=list` et
     d'`accessible_project_ids` — « cherchable ⇔ lisible »."""
+    if verrou_org.org_lue() is not None:
+        return []
     par_id: dict[int, dict] = {}
     for r in (db.list_projects_granted_to(proprietaires_collectifs_de_liste(sub, org_id))
               + projets_partages_a_moi_ici(sub, org_id)):
@@ -400,6 +435,8 @@ def visible_in_org(sub: str, org_id: Optional[int],
     if borne is not None and (org_id is None or int(org_id) != borne):
         return False
     o = owner_of(resource_type, resource_id)
+    if verrou_org.org_lue() is not None:
+        return a_l_org_lue(o)
     if o is not None and owner_in_scope(sub, org_id, o) and not (
             borne is not None
             and _perso_range_hors_de(sub, resource_type, resource_id, o, borne)):
@@ -484,6 +521,8 @@ def owner_in_scope(sub: str, org_id: Optional[int],
     borne = vue_bornee(sub)
     if borne is not None and (org_id is None or int(org_id) != borne):
         return False
+    if verrou_org.org_lue() is not None:
+        return a_l_org_lue(owner)
     otype, oid = str(owner[0]), str(owner[1])
     # 1. L'org active elle-même — sauf pour un bénéficiaire HORS d'elle (projet partagé).
     if (otype, oid) == owner_de_portee(sub, org_id):
@@ -623,6 +662,8 @@ def can_access(sub: str, resource_type: str, resource_id: str, want: str = "read
     borne = vue_bornee(sub)
     if borne is not None and not visible_in_org(sub, borne, resource_type, resource_id):
         return False
+    if verrou_org.org_lue() is not None:
+        return want == "read"
     owner = owner_of(resource_type, resource_id)
     if owner is None:
         return False
@@ -657,6 +698,9 @@ def can_access_many(sub: str, resource_type: str, owners: dict[str, tuple[str, s
     a_lire: list[str] = []
     for rid, owner in owners.items():
         rid = str(rid)
+        if verrou_org.org_lue() is not None:
+            out[rid] = want == "read" and a_l_org_lue(owner)
+            continue
         if borne is not None and not visible_in_org(sub, borne, resource_type, rid):
             out[rid] = False
             continue
@@ -692,7 +736,8 @@ def owns(sub: str, resource_type: str, resource_id: str) -> bool:
     croisent sans s'inclure (un membre d'org possède sans gouverner ; un gérant
     gouverne sans posséder). Un cran qui veut les deux les demande tous les deux."""
     owner = owner_of(resource_type, resource_id)
-    return owner is not None and _owner_match_content(sub, owner[0], owner[1])
+    return (owner is not None and a_l_org_lue(owner)
+            and _owner_match_content(sub, owner[0], owner[1]))
 
 
 def org_can_access(org_id: int, resource_type: str, resource_id: str,
@@ -792,7 +837,7 @@ def _gouverne(owner: Optional[tuple], transfere: Callable[[], bool],
     de `_can_transfer_owner`), puis un grant `gérant` VIVANT de l'un des principals de
     l'acteur (`gerant`). `can_govern` (une ressource) et `can_govern_many` (une liste)
     la servent toutes deux ; elles ne diffèrent que par la façon de LIRE ces deux faits."""
-    return owner is not None and (transfere() or gerant())
+    return owner is not None and a_l_org_lue(owner) and (transfere() or gerant())
 
 
 def can_govern(sub: str, resource_type: str, resource_id: str) -> bool:

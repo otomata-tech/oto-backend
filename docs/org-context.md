@@ -204,3 +204,8 @@ MCP — depuis la ligne du jeton. `OTO_VERROU_ORG_DELEGATION` : `enforce` (défa
 verrouillé jusqu'à la fin de son bail (quelques minutes). Hors périmètre : la portée
 personnelle du porteur (ses ressources et comptes personnels) et les outils hors de la
 liste d'outils du déclencheur.
+
+**Une autre nature de verrou : la LECTURE d'une org** (`Verrou.nature`), celle du jeton qui
+ne fait que lire une organisation. Ce n'est pas un travail (`travail_de_la_requete` ne le
+rend pas), et les deux réglages ne le desserrent pas : `verrou_org._regime` le tient en
+`enforce`. Détail : `docs/jeton-lecture-organisation.md`.

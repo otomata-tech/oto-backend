@@ -27,6 +27,7 @@ import logging
 import os
 import re
 import secrets
+import time
 from dataclasses import dataclass
 from typing import Callable
 from urllib.parse import quote, unquote, urlsplit
@@ -1046,8 +1047,28 @@ def presign_get(key: str, *, expiry: int | None = None,
             f"attachment; filename*=UTF-8''{quote(download_as, safe='')}")
     try:
         return _lien_de_lecture(params, expiry or presign_expiry())
+    except MediaError:
+        raise
     except Exception as e:
         raise MediaError(500, "presign_failed", str(e))
+
+
+#: La durée maximale d'un lien signé pour un jeton qui ne fait que lire une org.
+LIEN_LECTURE_D_ORG_MAX_S = 3600
+
+
+def _duree_admise(expiry: int) -> int:
+    """La durée d'un lien signé sous la requête en cours. Pour un jeton qui ne fait que
+    lire une org : une heure au plus, et jamais au-delà de l'échéance du jeton — le lien se
+    suffit à lui-même, il lui survivrait. Inchangée pour tout autre porteur."""
+    from . import verrou_org
+    lecture = verrou_org.lecture_de_la_requete()
+    if lecture is None:
+        return expiry
+    reste = int((lecture.expire_le or 0) - time.time())
+    if reste <= 0:
+        raise MediaError(403, "token_expired", "Le jeton qui demande ce lien est échu.")
+    return min(expiry, LIEN_LECTURE_D_ORG_MAX_S, reste)
 
 
 def _lien_de_lecture(params: dict, expiry: int, client=None) -> str:
@@ -1056,6 +1077,7 @@ def _lien_de_lecture(params: dict, expiry: int, client=None) -> str:
     l'instance sert ses liens elle-même (`OTO_MCP_FILES_BASE_URL`) — le lien de
     l'instance qui scelle ces mêmes paramètres pour la même durée (`liens_fichiers`)."""
     from . import liens_fichiers
+    expiry = _duree_admise(expiry)
     if liens_fichiers.actif():
         return liens_fichiers.lien(liens_fichiers.LECTURE, params, expiry=expiry)
     return (client or _get_client()).generate_presigned_url(

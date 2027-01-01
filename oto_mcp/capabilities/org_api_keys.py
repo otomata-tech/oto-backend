@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from .. import db, org_store, verrou_org
 from ..auth import token_scopes
+from . import org_read_tokens
 from ._authz import ORG_ADMIN_OF, ORG_ADMIN_OF_LIVE
 from ._types import AuthzDenied, Capability, ResolvedCtx, RestBinding
 from .api_tokens import (_INCLURE_REVOQUES, _LABEL_MAX, _MOTIF, ApiToken,
@@ -99,6 +100,7 @@ def _portee_de_cle(brut: Any) -> dict:
         raise AuthzDenied(400, "scopes_required",
                           "Une clé d'org est toujours à portée : nomme ses tableaux et "
                           "projets, ou son plafond d'émission (`issue`).")
+    org_read_tokens.refuser(scopes, "Une clé d'org")
     if scopes.get(token_scopes.RUNNER):
         raise AuthzDenied(400, "invalid_scopes",
                           "Une clé d'org ne porte pas la portée `runner`.")

@@ -157,6 +157,7 @@ orphelin (ni email, ni dashboard, org à poser par `PUT /api/me/active-org` faut
 ⚠️ **Un jeton PORTÉ (`scopes`) est refusé ici** : son gate `auth.token_scopes.authorize`
 raisonne sur méthode + chemin HTTP, notions absentes d'un appel MCP — l'accepter
 élargirait sa portée en silence. Fail-closed figé par `tests/test_mcp_api_token.py`.
+La portée qui lit une org entière : `docs/jeton-lecture-organisation.md`.
 Procédure côté utilisateur = guide plateforme `claude-tag` (+ template public
 `otomata-tech/oto-claude-tag-template`, Claude Tag n'acceptant qu'un dépôt privé
 comme source de plugins).

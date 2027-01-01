@@ -10,14 +10,19 @@ base, continue de tourner tel quel :
   forme des autres identifiants de la base), sous la contrainte unique
   `user_model_subscriptions_id_key` ;
   `label TEXT` (le nom que la personne donne au compte) et `servi_at TIMESTAMPTZ` (le
-  tourniquet de la voie personnelle), nullables sans défaut. La PK `(sub, famille)`
+  tourniquet de la voie personnelle), nullables sans défaut. Le nom est unique par
+  personne, sans casse (index partiel `uq_user_model_subscriptions_label`). La PK `(sub, famille)`
   RESTE : l'ancien code arbitre dessus (`ON CONFLICT (sub, famille)`) — un second compte
   ne s'ouvre qu'au lot B ;
 - `subscription_id BIGINT` sur `user_model_subscription_loans` et
   `user_model_subscription_orgs`, rempli depuis `(sub, famille)` ; un déclencheur
-  `BEFORE INSERT` le remplit aussi pour les lignes que l'ancien code écrit sans lui
-  (`oto_compte_d_abonnement`). Un prêt ou une ouverture sans abonnement reste NULL :
+  le remplit aussi pour les lignes que l'ancien code écrit sans lui
+  (`oto_compte_d_abonnement`), et le corrige quand l'ancien code fusionne deux personnes
+  abonnées : il efface un des deux comptes, puis repointe `sub`, et la ligne désignerait
+  sinon le compte effacé. Un prêt ou une ouverture sans abonnement reste NULL :
   inerte avant comme après (la réservation joint l'abonnement).
+
+Rejouable : chaque ordre est sans effet sur une base qui le porte déjà.
 
 **Verrous.** `AccessExclusiveLock` sur les trois tables (petites : une ligne par personne
 connectée) — l'ajout d'une colonne à défaut volatil (`nextval`) RÉÉCRIT `user_model_subscriptions`.
@@ -33,15 +38,17 @@ Retour arrière : retire le déclencheur, sa fonction, les colonnes et l'index (
 libellés se perdent). Impossible après le lot B, la bascule de clé, qui part dans sa
 propre révision, jouée une fois ce code servi.
 
-Révision : 20261230_0935_abo_comptes
-Précédente : 20261225_1300_app_row_files
+Révision : 20270101_2100_abo_comptes
+Précédente : 20261230_0900_don_a_allumer
 """
 from __future__ import annotations
 
 from alembic import op
 
-revision = "20261230_0935_abo_comptes"
-down_revision = "20261225_1300_app_row_files"
+from oto_mcp.db.user_subscriptions import DDL_COLONNE_LABEL, DDL_INDEX_LABEL
+
+revision = "20270101_2100_abo_comptes"
+down_revision = "20261230_0900_don_a_allumer"
 branch_labels = None
 depends_on = None
 
@@ -60,7 +67,8 @@ def upgrade() -> None:
     op.execute("ALTER TABLE user_model_subscriptions "
                "ADD COLUMN IF NOT EXISTS id BIGSERIAL "
                "CONSTRAINT user_model_subscriptions_id_key UNIQUE")
-    op.execute("ALTER TABLE user_model_subscriptions ADD COLUMN IF NOT EXISTS label TEXT")
+    op.execute(DDL_COLONNE_LABEL)
+    op.execute(DDL_INDEX_LABEL)
     op.execute("ALTER TABLE user_model_subscriptions "
                "ADD COLUMN IF NOT EXISTS servi_at TIMESTAMPTZ")
     for table, _ in _DECLENCHEURS:
@@ -73,7 +81,9 @@ def upgrade() -> None:
         CREATE OR REPLACE FUNCTION {FONCTION}() RETURNS trigger
         LANGUAGE plpgsql AS $$
         BEGIN
-            IF NEW.subscription_id IS NULL THEN
+            IF NEW.subscription_id IS NULL OR (TG_OP = 'UPDATE' AND NOT EXISTS (
+                    SELECT 1 FROM user_model_subscriptions c
+                     WHERE c.id = NEW.subscription_id)) THEN
                 SELECT MIN(ab.id) INTO NEW.subscription_id
                   FROM user_model_subscriptions ab
                  WHERE ab.sub = NEW.sub AND ab.famille = NEW.famille;
@@ -82,7 +92,7 @@ def upgrade() -> None:
         END $$""")
     for table, nom in _DECLENCHEURS:
         op.execute(f"DROP TRIGGER IF EXISTS {nom} ON {table}")
-        op.execute(f"CREATE TRIGGER {nom} BEFORE INSERT ON {table} "
+        op.execute(f"CREATE TRIGGER {nom} BEFORE INSERT OR UPDATE OF sub ON {table} "
                    f"FOR EACH ROW EXECUTE FUNCTION {FONCTION}()")
 
 

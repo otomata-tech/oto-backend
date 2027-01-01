@@ -549,7 +549,7 @@ CREATE TABLE IF NOT EXISTS runner_platform_depots (
 -- son plafond, ses prêts et ses orgs. Le code sait en servir plusieurs par personne et
 -- par famille ; la clé `(sub, famille)` n'en admet encore qu'UN (lot A). La bascule de
 -- clé (lot B) part dans sa propre révision. Sur une base existante : révision
--- `20261230_0935_abo_comptes`.
+-- `20270101_2100_abo_comptes`.
 CREATE TABLE IF NOT EXISTS user_model_subscriptions (
     -- L'identifiant du COMPTE : ce que la réservation écrit dans la charge
     -- (`_plateforme.abonnement_id`), ce que les prêts et les ouvertures désignent.
@@ -597,7 +597,8 @@ CREATE TABLE IF NOT EXISTS user_model_subscriptions (
     -- (`user_subscriptions.DDL_COLONNE_FENETRE`, même forme).
     limit_fenetre TEXT,
     -- Le nom que la personne donne au compte (`PATCH`). Jamais lu chez le fournisseur,
-    -- ni pris de l'adresse tapée pour se connecter.
+    -- ni pris de l'adresse tapée pour se connecter. Unique sans casse par personne :
+    -- l'index se pose au démarrage (`user_subscriptions.DDL_INDEX_LABEL`).
     label TEXT,
     -- La dernière fois que ce compte a SERVI un travail de son titulaire (voie
     -- personnelle) : la réservation prend le compte servi le MOINS récemment. NULL =

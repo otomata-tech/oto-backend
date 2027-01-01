@@ -25,7 +25,8 @@ from typing import Iterable, Optional
 
 from .. import interrupteurs
 from ._conn import _connect
-from .user_subscriptions import _CIBLE, _cible, pause_en_vigueur
+from .user_subscriptions import (_CIBLE, _cible, pause_en_vigueur,
+                                 retirer_les_lignes_sans_compte)
 
 PERSONNEL = "personnel"
 POOL = "pool"
@@ -408,6 +409,15 @@ def orgs_pretees(sub: str, famille: str, compte_id: Optional[int] = None) -> lis
     return [r["org_id"] for r in rows]
 
 
+def est_prete(compte_id: int) -> bool:
+    """Ce compte a-t-il un prêt, à n'importe quelle org ? La question que la réservation
+    pose pour ramener sa borne à un (`runner_jobs._en_vol`)."""
+    with _connect() as conn:
+        return conn.execute(
+            "SELECT 1 FROM user_model_subscription_loans WHERE subscription_id = %s "
+            "LIMIT 1", (compte_id,)).fetchone() is not None
+
+
 def poser_prets(sub: str, famille: str, org_ids: Iterable[int],
                 compte_id: Optional[int] = None) -> list[int]:
     """Remplace l'ensemble des orgs auxquelles un compte (`compte_id`, sinon le plus
@@ -424,12 +434,9 @@ def poser_prets(sub: str, famille: str, org_ids: Iterable[int],
             "DELETE FROM user_model_subscription_loans "
             "WHERE subscription_id = %s AND NOT (org_id = ANY(%s))",
             (cible, voulus))
-        # Un prêt resté SANS compte (d'avant les comptes) prend celui-ci : sous la clé
-        # `(sub, famille, org_id)`, il ferait taire l'`INSERT` et resterait inerte.
-        conn.execute(
-            "UPDATE user_model_subscription_loans SET subscription_id = %s "
-            "WHERE subscription_id IS NULL AND sub = %s AND famille = %s "
-            "AND org_id = ANY(%s)", (cible, sub, famille, voulus))
+        # Sous la clé `(sub, famille, org_id)`, un prêt inerte ferait taire l'`INSERT`
+        # ci-dessous.
+        retirer_les_lignes_sans_compte(conn, "user_model_subscription_loans", sub, famille)
         for org_id in voulus:
             conn.execute(
                 "INSERT INTO user_model_subscription_loans "

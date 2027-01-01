@@ -265,26 +265,32 @@ def test_une_valeur_illisible_refuse_le_DEMARRAGE(monkeypatch):
         server.main()
 
 
-def test_a_un_la_requete_reste_un_EXISTS_nu():
+def test_a_un_la_requete_ne_regroupe_rien():
+    """À 1, tout travail en vol remplit son compte : ni compte à faire, ni prêt à lire."""
     from oto_mcp.db import runner_jobs
-    assert runner_jobs._en_vol("a", "b").startswith("EXISTS (")
+    nu = runner_jobs._en_vol("a", "b")
+    assert "GROUP BY" not in nu and "loans" not in nu
 
 
-def test_sans_porteur_la_borne_vaut_FAUX_jamais_NULL(live, deux):
-    """Comme l'`EXISTS` : un NULL dans un `NOT IN` écarterait le travail sans un mot."""
+@pytest.mark.parametrize("borne", [1, 2])
+def test_sans_compte_la_borne_vaut_FAUX_jamais_NULL(live, deux, borne):
+    """Un NULL dans un `NOT IN` écarterait le travail sans un mot."""
     from oto_mcp.db import runner_jobs
     from oto_mcp.db._conn import _connect
-    oid = _org("rpc-nul", "rpc-z", mode=None)
-    _abonne("rpc-z")
+    from oto_mcp.db import user_subscriptions
+    qui = f"rpc-z{borne}"
+    oid = _org(f"rpc-nul{borne}", qui, mode=None)
+    _abonne(qui)
+    compte = user_subscriptions.get_subscription(qui, "claude_subscription")["id"]
     for _ in range(2):
-        _travail(oid, "rpc-z")
+        _travail(oid, qui)
         assert _claim(oid)
     with _connect() as conn:
-        def pleine(porteur):
-            sql = runner_jobs._en_vol("%s::text", "%s::text", borne=2)
+        def pleine(compte):
+            sql = runner_jobs._en_vol("%s::bigint", "%s::text", borne=borne)
             return conn.execute(f"SELECT {sql} AS p",
-                                ("claude_subscription", porteur)).fetchone()["p"]
-        assert pleine("rpc-z") is True
+                                ("claude_subscription", compte)).fetchone()["p"]
+        assert pleine(compte) is True
         assert pleine(None) is False
 
 
@@ -294,7 +300,7 @@ def test_a_deux_la_charge_se_lit_UNE_fois_par_reservation(live, deux):
     les prêts, une fois par abonnement en vol, jamais par travail dû."""
     from oto_mcp.db import runner_jobs
     from oto_mcp.db._conn import _connect
-    borne = runner_jobs._en_vol("rj.sub", "rj.payload->>'model_family'", borne=2)
+    borne = runner_jobs._en_vol("rj.id", "rj.payload->>'model_family'", borne=2)
     with _connect() as conn:
         plan = conn.execute(
             "EXPLAIN (ANALYZE, FORMAT JSON) SELECT rj.id FROM runner_jobs rj "
@@ -318,16 +324,97 @@ def test_a_deux_la_charge_se_lit_UNE_fois_par_reservation(live, deux):
 def test_la_raison_de_peremption_dit_la_borne(monkeypatch):
     from oto_mcp.capabilities import _abonnement
     dire = lambda: _abonnement._sert_un_travail_a_la_fois(
-        "x", "claude_subscription", "rpc-dit")
+        "x", "claude_subscription", [{"id": 1}, {"id": 2}])
     prets = []
-    monkeypatch.setattr(_abonnement.org_subscription_pool, "orgs_pretees",
-                        lambda sub, famille: prets)
+    monkeypatch.setattr(_abonnement.org_subscription_pool, "est_prete",
+                        lambda compte: compte in prets)
     monkeypatch.delenv(_VAR, raising=False)
     assert "un travail à la fois" in dire()
     monkeypatch.setenv(_VAR, "2")
     assert "2 travaux à la fois" in dire()
     prets.append(1)
-    assert "un travail à la fois" in dire(), "un abonnement prêté reste à un"
+    assert "2 travaux à la fois" in dire(), "l'autre compte ouvert ici n'est pas prêté"
+    prets.append(2)
+    assert "un travail à la fois" in dire(), "un compte prêté reste à un"
     prets.clear()
     monkeypatch.setenv(_VAR, "illisible")
     assert "un travail à la fois" in dire(), "un diagnostic n'arrête pas le tick"
+
+
+# ── la version d'avant les comptes, sur la même base ────────────────────────────
+def test_la_prise_attend_le_verrou_de_la_version_D_AVANT(live, monkeypatch):
+    """Pendant une bascule, deux versions réservent sur la même base. L'ancienne verrouille
+    la PERSONNE (`abonnement:{famille}:{sub}`) et n'écrit pas le compte : la nouvelle doit
+    attendre ce verrou-là, puis voir sa prise."""
+    from oto_mcp.db._conn import _connect
+    monkeypatch.delenv(_VAR, raising=False)
+    oid = _org("rpc-av", "rpc-av", mode=None)
+    _abonne("rpc-av")
+    ancien, neuf = _travail(oid, "rpc-av"), _travail(oid, "rpc-av")
+    rendu = {}
+    fil = threading.Thread(target=lambda: rendu.update(j=_claim(oid, worker="w-neuf")))
+    with _connect() as conn, conn.transaction():
+        conn.execute(
+            "UPDATE runner_jobs SET status = 'claimed', claimed_by = 'w-ancien', "
+            "lease_until = NOW() + interval '1 minute', attempts = 1, "
+            "payload = payload || jsonb_build_object('_plateforme', jsonb_build_object("
+            "'abonnement', 'rpc-av', 'pool', false)) WHERE id = %s", (ancien,))
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                     (f"abonnement:{_F}:rpc-av",))
+        fil.start()
+        limite, attend = time.monotonic() + 10, 0
+        while not attend and fil.is_alive() and time.monotonic() < limite:
+            attend = conn.execute(
+                "SELECT COUNT(*) AS n FROM pg_locks WHERE locktype = 'advisory' "
+                "AND NOT granted AND database = (SELECT oid FROM pg_database "
+                "WHERE datname = current_database())").fetchone()["n"]
+            time.sleep(0.02)
+    fil.join(20)
+    assert attend == 1, "la prise n'a pas attendu le verrou de la version d'avant"
+    assert rendu == {"j": None}, "deux travaux en vol sur un même bac à sable"
+    assert _etat(neuf) == {"status": "pending", "attempts": 0}
+
+
+@pytest.mark.parametrize("borne", ["1", "2"])
+def test_la_reservation_ne_relit_rien_d_entier_par_travail_DU(live, monkeypatch, borne):
+    """Le plan de la VRAIE prise, avec 60 travaux dus et tous les comptes occupés : ni les
+    travaux en vol, ni les prêts, ni les ouvertures ne se relisent en entier à chacun."""
+    import psycopg
+
+    from oto_mcp import db
+    from oto_mcp.db._conn import _connect
+    monkeypatch.setenv(_VAR, borne)
+    nom = f"rpc-plan{borne}"
+    oid = _org(nom, nom, mode=None)
+    _abonne(nom)
+    for _ in range(60 + int(borne)):
+        _travail(oid, nom)
+    for _ in range(int(borne)):
+        assert _claim(oid)
+    plans, brut = [], psycopg.Connection.execute
+
+    def _expliquer(self, requete, params=None, **k):
+        if isinstance(requete, str) and "WITH charge AS" in requete:
+            brut(self, "SET LOCAL enable_seqscan = off")     # de petites tables d'essai
+            plan = brut(self, "EXPLAIN (ANALYZE, FORMAT JSON) " + requete, params).fetchone()
+            plans.append(next(iter(plan.values()))[0]["Plan"])
+        return brut(self, requete, params, **k)
+    monkeypatch.setattr(psycopg.Connection, "execute", _expliquer)
+    assert db.claim_next_job(oid, "w", depot=_F, famille_seule=True) is None
+    monkeypatch.setattr(psycopg.Connection, "execute", brut)
+
+    def noeuds(p):
+        yield p
+        for e in p.get("Plans", []):
+            yield from noeuds(e)
+    (plan,) = plans
+    tous = list(noeuds(plan))
+    en_vol = [n["Actual Loops"] for n in tous
+              if str(n.get("Alias", "")).startswith("vol")]
+    assert en_vol and max(en_vol) <= 1, "les travaux en vol se relisent par travail dû"
+    ouvertures = [n for n in tous if n["Actual Loops"] >= 60
+                  and n.get("Relation Name") == "user_model_subscription_orgs"]
+    assert ouvertures, "chaque travail dû cherche l'ouverture de son compte"
+    for n in ouvertures:
+        assert "sub" in n.get("Index Cond", ""), ("ouvertures lues sans la personne", n)
+    assert len(ouvertures) <= 2, "la voie (`viap`) se recalcule à chacun de ses emplois"

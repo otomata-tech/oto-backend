@@ -861,6 +861,24 @@ def repointer_patrimoine(conn, old_sub: str, new_sub: str, *,
     #    repointe. Sans ce pré-traitement, ces lignes partaient en CASCADE avec
     #    l'ancien compte à l'étape 4 : un canal de messagerie à reconnecter et
     #    des prêts à re-consentir, sans trace de ce qui a disparu.
+    #    L'abonnement d'abord : à famille égale, la règle générale garde la ligne du
+    #    survivant. Or une connexion ouverte puis abandonnée laisse une ligne SANS bac à
+    #    sable (`user_subscriptions.ouvrir_compte`) : elle cède la place au compte connecté
+    #    de l'ancien, qui serait sinon effacé avec sa session.
+    conn.execute(
+        "DELETE FROM user_model_subscriptions a WHERE a.sub = %s AND a.sandbox_id IS NULL "
+        "AND EXISTS (SELECT 1 FROM user_model_subscriptions b WHERE b.sub = %s "
+        "             AND b.famille = a.famille AND b.sandbox_id IS NOT NULL)",
+        (new_sub, old_sub))
+    #    Et le nom d'un compte est unique par personne, sans casse : un nom que le
+    #    survivant porte déjà prend son identifiant en suffixe, plutôt que de faire
+    #    échouer la fusion.
+    conn.execute(
+        "UPDATE user_model_subscriptions a "
+        "   SET label = left(a.label, 55) || ' (' || a.id || ')' "
+        " WHERE a.sub = %s AND EXISTS (SELECT 1 FROM user_model_subscriptions b "
+        "                               WHERE b.sub = %s AND lower(b.label) = lower(a.label))",
+        (old_sub, new_sub))
     for table, col, reste in _PK_SUB_TABLES:
         # `reste` VIDE = la colonne de sub est à elle seule la clé (PK `sub`
         # nue) : « la même ligne » veut alors dire « une ligne, n'importe

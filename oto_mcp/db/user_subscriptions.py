@@ -42,10 +42,12 @@ _CHAMPS = ("id, sub, famille, sandbox_id, statut, plan, method, limit_reset_at, 
 COMPTES_MAX = 10
 
 #: Le compte visé : `compte_id` s'il est donné (et à la personne), sinon son PLUS
-#: ANCIEN compte de la famille. Trois paramètres : `sub`, `famille`, `compte_id`.
+#: ANCIEN compte de la famille, un compte déjà connecté (un sandbox posé) avant une
+#: connexion ouverte et pas finie. Trois paramètres : `sub`, `famille`, `compte_id`.
 _CIBLE = ("(SELECT c.id FROM user_model_subscriptions c "
           "WHERE c.sub = %s AND c.famille = %s "
-          "AND (%s::bigint IS NULL OR c.id = %s::bigint) ORDER BY c.id LIMIT 1)")
+          "AND (%s::bigint IS NULL OR c.id = %s::bigint) "
+          "ORDER BY c.sandbox_id IS NULL, c.id LIMIT 1)")
 
 
 def _cible(sub: str, famille: str, compte_id: Optional[int]) -> tuple:
@@ -61,6 +63,24 @@ class TropDeComptes(Exception):
 class UnSeulCompte(Exception):
     """La base n'accepte pas encore un second compte : la clé `(sub, famille)` y tient
     toujours (la bascule de clé, lot B, n'y est pas jouée)."""
+
+
+class NomDejaPris(Exception):
+    """La personne a déjà un compte de ce nom, sans tenir compte de la casse."""
+
+
+#: Le NOM qu'une personne donne à un compte. La règle d'oto-core (`accounts.label`) : 80
+#: caractères au plus, unique sans casse par propriétaire. Un compte sans nom ne prend la
+#: place de personne. Mêmes formes dans le `CREATE TABLE` (`db/schema/runs.py`), dans la
+#: révision `20270101_2100_abo_comptes` et au démarrage.
+COLONNE_LABEL = "label"
+LABEL_MAX = 80
+DDL_COLONNE_LABEL = (f"ALTER TABLE user_model_subscriptions "
+                     f"ADD COLUMN IF NOT EXISTS {COLONNE_LABEL} TEXT")
+INDEX_LABEL = "uq_user_model_subscriptions_label"
+DDL_INDEX_LABEL = (f"CREATE UNIQUE INDEX IF NOT EXISTS {INDEX_LABEL} "
+                   f"ON user_model_subscriptions (sub, lower({COLONNE_LABEL})) "
+                   f"WHERE {COLONNE_LABEL} IS NOT NULL")
 
 # Le plafond PERSO de consommation (% de l'usage total du compte). Même forme dans le
 # `CREATE TABLE` (`db/schema/runs.py`), dans la révision `0019` et au démarrage : une
@@ -214,6 +234,8 @@ def ouvrir_compte(sub: str, famille: str, label: Optional[str] = None) -> dict:
                     f"VALUES (%s, %s, %s) RETURNING {_CHAMPS}",
                     (sub, famille, label or None)).fetchone()
         except psycopg.errors.UniqueViolation as e:
+            if e.diag.constraint_name == INDEX_LABEL:
+                raise NomDejaPris(label) from e
             raise UnSeulCompte(str(e)) from e
     return dict(row)
 
@@ -250,13 +272,21 @@ def upsert_sandbox(sub: str, famille: str, sandbox_id: str,
 
 def poser_label(sub: str, famille: str, label: Optional[str],
                 compte_id: Optional[int] = None) -> Optional[dict]:
-    """Nomme un compte (`None` : retire le nom). Ne crée rien."""
-    with _connect() as conn:
-        row = conn.execute(
-            f"""UPDATE user_model_subscriptions SET label = %s, updated_at = NOW()
-                 WHERE id = {_CIBLE} RETURNING {_CHAMPS}""",
-            ((label or None), *_cible(sub, famille, compte_id)),
-        ).fetchone()
+    """Nomme un compte (`None` : retire le nom). Ne crée rien. Lève `NomDejaPris` si un
+    autre compte de la personne porte ce nom : l'index tranche, jamais une lecture avant.
+
+    ⚠️ `updated_at` ne bouge pas : il date l'ÉTAT (`marquer_statut`, `pause_en_vigueur`),
+    et renommer un compte ne dit rien de son forfait."""
+    import psycopg
+    try:
+        with _connect() as conn, conn.transaction():
+            row = conn.execute(
+                f"""UPDATE user_model_subscriptions SET label = %s
+                     WHERE id = {_CIBLE} RETURNING {_CHAMPS}""",
+                ((label or None), *_cible(sub, famille, compte_id)),
+            ).fetchone()
+    except psycopg.errors.UniqueViolation as e:
+        raise NomDejaPris(label) from e
     return dict(row) if row else None
 
 
@@ -429,6 +459,17 @@ def oublier(sub: str, famille: str, compte_id: Optional[int] = None) -> Optional
     return dict(row).get("sandbox_id")
 
 
+def retirer_les_lignes_sans_compte(conn, table: str, sub: str, famille: str) -> None:
+    """Retire de `table` (prêts ou ouvertures) les lignes de la personne qui ne désignent
+    AUCUN compte : jamais rempli, ou un compte effacé depuis (une fusion jouée par une
+    version d'avant les comptes). Inertes, elles ne servaient rien, mais empêchaient d'en
+    poser une vraie."""
+    conn.execute(
+        f"DELETE FROM {table} t WHERE t.sub = %s AND t.famille = %s "
+        "AND NOT EXISTS (SELECT 1 FROM user_model_subscriptions c "
+        "                 WHERE c.id = t.subscription_id)", (sub, famille))
+
+
 # ── où l'abonnement sert (`user_model_subscription_orgs`) ───────────────────
 def orgs_servies(sub: str, famille: str, compte_id: Optional[int] = None) -> list[int]:
     """Les orgs où un compte de `sub` (`compte_id`, sinon le plus ancien) sert ses
@@ -491,12 +532,9 @@ def poser_orgs_servies(sub: str, famille: str, org_ids,
             "DELETE FROM user_model_subscription_orgs "
             "WHERE subscription_id = %s AND NOT (org_id = ANY(%s))",
             (cible, voulus))
-        # Une ouverture restée SANS compte (d'avant les comptes) prend celui-ci : sous la
-        # clé `(sub, famille, org_id)`, elle ferait taire l'`INSERT` et resterait inerte.
-        conn.execute(
-            "UPDATE user_model_subscription_orgs SET subscription_id = %s "
-            "WHERE subscription_id IS NULL AND sub = %s AND famille = %s "
-            "AND org_id = ANY(%s)", (cible, sub, famille, voulus))
+        # Sous la clé `(sub, famille, org_id)`, une ouverture inerte ferait taire
+        # l'`INSERT` ci-dessous.
+        retirer_les_lignes_sans_compte(conn, "user_model_subscription_orgs", sub, famille)
         for org_id in voulus:
             conn.execute(
                 "INSERT INTO user_model_subscription_orgs "

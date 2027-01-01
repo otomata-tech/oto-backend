@@ -168,6 +168,9 @@ def agents_sans_forfait(attente_min: int = ATTENTE_FORFAIT_MIN) -> list[dict[str
                              WHERE a.sub = rj.sub
                                AND a.famille = rj.payload->>'model_family'
                                AND a.statut IN ('needs_login', 'disconnected')
+                               -- Une connexion ouverte et jamais finie n'est pas un
+                               -- abonnement déconnecté.
+                               AND a.sandbox_id IS NOT NULL
                                AND NOT EXISTS (
                                      SELECT 1 FROM user_model_subscriptions sert
                                       WHERE sert.sub = a.sub AND sert.famille = a.famille

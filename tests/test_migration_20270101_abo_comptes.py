@@ -1,11 +1,12 @@
-"""La révision `20261230_0935_abo_comptes` (lot A) : chaque abonnement devient un COMPTE,
+"""La révision `20270101_2100_abo_comptes` (lot A) : chaque abonnement devient un COMPTE,
 désigné par `id`, sans que la clé `(sub, famille)` bouge.
 
 Joué sur une vraie base ramenée à la forme d'AVANT (ni `id`, ni `subscription_id`) :
 
 1. la révision numérote chaque compte, remplit `subscription_id` des prêts et ouvertures,
    et laisse l'ANCIEN code écrire comme avant (`ON CONFLICT (sub, famille)`, un prêt sans
-   `subscription_id`, que le déclencheur remplit) ; rejouée, rien ne bouge ;
+   `subscription_id`, que le déclencheur remplit, une fusion, qu'il fait suivre) ;
+   rejouée, rien ne bouge ;
 2. la base montée a la forme d'une base neuve, au déclencheur près ;
 3. son retour arrière retire tout.
 """
@@ -16,8 +17,8 @@ from pathlib import Path
 import pytest
 
 RACINE = Path(__file__).resolve().parent.parent
-_PRECEDENTE = "20261225_1300_app_row_files"
-_LOT_A = "20261230_0935_abo_comptes"
+_PRECEDENTE = "20261230_0900_don_a_allumer"
+_LOT_A = "20270101_2100_abo_comptes"
 _F = "claude_subscription"
 _LIEES = ("user_model_subscription_loans", "user_model_subscription_orgs")
 _TABLES = ["user_model_subscriptions", *_LIEES]
@@ -123,6 +124,15 @@ def test_le_lot_A_numerote_et_laisse_l_ancien_code_ecrire(base_d_avant, forme_ne
         assert c.execute("SELECT subscription_id FROM user_model_subscription_loans "
                          "WHERE org_id = 8802").fetchone()[0] == ids["mig-a"], \
             "le déclencheur remplit le prêt que l'ancien code écrit sans compte"
+
+        # L'ANCIEN code fusionne deux abonnés : il efface l'un, puis repointe `sub`. Le prêt
+        # repris ne doit pas garder l'identifiant du compte effacé.
+        c.execute("DELETE FROM user_model_subscriptions WHERE sub = 'mig-a'")
+        c.execute("UPDATE user_model_subscription_loans SET sub = 'mig-b' "
+                  "WHERE sub = 'mig-a'")
+        assert {r[0] for r in c.execute(
+            "SELECT subscription_id FROM user_model_subscription_loans "
+            "WHERE sub = 'mig-b'")} == {ids["mig-b"]}
 
     montee = _forme(base_d_avant)
     assert montee == forme_neuve, "une base montée = une base neuve"

@@ -180,8 +180,8 @@ def _forfait(statut, *, depuis_min=120, sub="jane", last_ok_il_y_a_min=None):
         conn.execute("DELETE FROM user_model_subscriptions WHERE sub = %s "
                      "AND famille = 'claude_subscription'", (sub,))
         conn.execute(
-            "INSERT INTO user_model_subscriptions (sub, famille, statut, updated_at, "
-            "last_ok_at) VALUES (%s, 'claude_subscription', %s, "
+            "INSERT INTO user_model_subscriptions (sub, famille, sandbox_id, statut, "
+            "updated_at, last_ok_at) VALUES (%s, 'claude_subscription', 'sb', %s, "
             "NOW() - make_interval(mins => %s), "
             "CASE WHEN %s::int IS NULL THEN NULL "
             "     ELSE NOW() - make_interval(mins => %s::int) END)",
@@ -217,6 +217,16 @@ def test_un_forfait_a_reconnecter_sous_un_travail_qui_attend_s_annonce(agent_for
     assert (a["org_id"], a["proprietaire"], a["libelle"]) == (ORG, "jane", "Alerte réponses")
     assert (a["forfait"], a["travaux"]) == ("needs_login", 2)
     assert agent_forfait not in _bloques(), "aucun travail mort : l'autre épisode est aveugle"
+
+
+def test_une_connexion_jamais_finie_n_est_pas_un_forfait_deconnecte(agent_forfait):
+    from oto_mcp.db._conn import _connect
+    _forfait("disconnected")
+    with _connect() as conn:
+        conn.execute("UPDATE user_model_subscriptions SET sandbox_id = NULL "
+                     "WHERE sub = 'jane'")
+    _en_attente(agent_forfait, 90)
+    assert agent_forfait not in _en_attente_de_forfait()
 
 
 def test_rien_tant_que_l_attente_est_courte_ou_le_forfait_sert(agent_forfait):

@@ -40,7 +40,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .. import db, ferme, org_store
 from . import _abonnement
@@ -140,10 +140,17 @@ class PlafondInput(BaseModel):
                            "on its own, by you, and only orgs you are a member of. "
                            "Omitted leaves it unchanged."))
     label: Optional[str] = Field(
-        None, max_length=120,
+        None, max_length=db.user_subscriptions.LABEL_MAX,
         description=("A name for this account, shown to you only (e.g. which Claude "
-                     "account it is). `null` or empty removes it; omitted leaves it "
-                     "unchanged."))
+                     "account it is). Up to 80 characters, and no two of your accounts "
+                     "may share one, whatever the case. `null` or empty removes it; "
+                     "omitted leaves it unchanged."))
+
+    @field_validator("label", mode="before")
+    @classmethod
+    def _sans_bords(cls, v):
+        # Avant la borne de longueur : les espaces du bord ne comptent pas.
+        return v.strip() or None if isinstance(v, str) else v
 
 
 class PlafondCompteInput(PlafondInput):
@@ -236,7 +243,9 @@ def _complet(sub: str, ligne: dict) -> dict:
 # Écrits `async` au premier jet — les bancs passaient, c'est la prod qui aurait gelé.
 def _liste(ctx: ResolvedCtx, inp: AbonnementsInput) -> dict:
     return {"subscriptions": [
-        _complet(ctx.sub, l) for l in db.user_subscriptions.list_subscriptions(ctx.sub)]}
+        _complet(ctx.sub, l) for l in db.user_subscriptions.list_subscriptions(ctx.sub)
+        # Une connexion ouverte et pas finie n'est pas un abonnement : rien à montrer.
+        if l.get("sandbox_id")]}
 
 
 def _exiger_famille(famille: str) -> None:
@@ -268,10 +277,13 @@ def _par_la_ferme(geste):
 
 
 def _compte(sub: str, famille: str, compte_id: Optional[int]) -> Optional[dict]:
-    """Le compte visé : `compte_id` (borné à la personne), sinon le plus ancien. Un
+    """Le compte visé : `compte_id` (borné à la personne), sinon le plus ancien DÉJÀ
+    CONNECTÉ — une connexion ouverte et pas finie n'est pas un abonnement. Un
     identifiant nommé qui n'est pas à elle est un 404 nommé, jamais un autre compte."""
     ligne = db.user_subscriptions.get_subscription(sub, famille, compte_id)
-    if compte_id is not None and not ligne:
+    if compte_id is None:
+        return ligne if ligne and ligne.get("sandbox_id") else None
+    if not ligne:
         raise AuthzDenied(404, "subscription_not_found",
                           f"aucun compte `{famille}` #{compte_id} pour toi.")
     return ligne
@@ -426,12 +438,18 @@ def _plafonner(ctx: ResolvedCtx, inp: PlafondInput) -> dict:
         raise AuthzDenied(404, "not_connected",
                           f"aucun abonnement `{inp.family}` pour toi.")
     compte = ligne["id"]
+    if poser_nom:
+        # En premier : seul geste que la base peut refuser, il ne laisse rien à moitié.
+        try:
+            ligne = db.user_subscriptions.poser_label(
+                ctx.sub, inp.family, inp.label, compte) or ligne
+        except db.user_subscriptions.NomDejaPris:
+            raise AuthzDenied(409, "label_taken",
+                              f"un autre de tes comptes s'appelle déjà « {inp.label} » "
+                              "(majuscules ou non) : choisis un autre nom.")
     if poser_plafond:
         ligne = db.user_subscriptions.poser_limite(ctx.sub, inp.family,
                                                    inp.limit_pct, compte) or ligne
-    if poser_nom:
-        ligne = db.user_subscriptions.poser_label(
-            ctx.sub, inp.family, (inp.label or "").strip() or None, compte) or ligne
     if inp.lent_to is not None:
         db.org_subscription_pool.poser_prets(ctx.sub, inp.family, inp.lent_to, compte)
     if inp.used_in is not None:
@@ -565,6 +583,9 @@ CAPABILITIES += [
                           "pas membre"),
             DeclaredError(404, "not_connected",
                           "aucun abonnement de cette famille pour cette personne"),
+            DeclaredError(409, "label_taken",
+                          "un autre compte de cette personne porte déjà ce nom, sans "
+                          "tenir compte de la casse"),
         ),
         rest=RestBinding("PATCH", _PATH_UN),
     ),
@@ -607,6 +628,9 @@ CAPABILITIES += [
                           "pas membre"),
             DeclaredError(404, "subscription_not_found",
                           "aucun compte de cet identifiant pour cette personne"),
+            DeclaredError(409, "label_taken",
+                          "un autre compte de cette personne porte déjà ce nom, sans "
+                          "tenir compte de la casse"),
         ),
         rest=RestBinding("PATCH", _PATH_COMPTE),
     ),

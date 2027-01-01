@@ -463,7 +463,7 @@ def test_la_reprise_garde_l_abonnement_LA_OU_IL_SERT(live):
                      "subscription_id) SELECT %s, %s, 9492, id FROM user_model_subscriptions "
                      "WHERE sub = %s", (p, _FAMILLE, p))
         # La reprise de 0046 écrit sans `subscription_id`, comme le code d'avant les
-        # comptes : le déclencheur de la révision `20261230_0935_abo_comptes` le pose.
+        # comptes : le déclencheur de la révision `20270101_2100_abo_comptes` le pose.
         conn.execute("""CREATE OR REPLACE FUNCTION oto_compte_d_abonnement() RETURNS trigger
                         LANGUAGE plpgsql AS $$
                         BEGIN

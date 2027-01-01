@@ -3099,7 +3099,8 @@ qu'UN, tant que la clé `(sub, famille)` tient (« Bascule », plus bas). Chaque
 une ligne de `user_model_subscriptions`, désignée par `id` : son
 bac à sable (`ferme.sandbox_de(sub, id)` ; les comptes d'avant gardent le leur), son
 état, son plafond, son nom (`label`, posé par la personne, jamais lu chez le
-fournisseur), son `servi_at`. Prêts et orgs ouvertes sont PAR COMPTE
+fournisseur ; 80 caractères au plus, unique par personne sans tenir compte de la casse,
+sinon `409 label_taken`), son `servi_at`. Prêts et orgs ouvertes sont PAR COMPTE
 (`user_model_subscription_loans|orgs.subscription_id`).
 
 - **REST** : la liste rend un élément par compte (`id`, `label`). `POST …/{family}/login`
@@ -3107,22 +3108,33 @@ fournisseur), son `servi_at`. Prêts et orgs ouvertes sont PAR COMPTE
   empilée) et rend son `subscription_id` ; avec, reconnecte ce compte dans son bac.
   `PUT …/login/code` prend `subscription_id` (sans : le compte en attente, sinon le plus
   ancien). `PATCH|DELETE …/{family}/{subscription_id}` visent un compte ; les routes sans
-  identifiant restent l'ALIAS du plus ancien.
+  identifiant restent l'ALIAS du plus ancien. Une connexion ouverte et jamais finie laisse
+  une ligne sans bac à sable : elle n'est pas un abonnement (ni dans la liste, ni pour les
+  routes sans identifiant, ni pour une alerte), et la connexion suivante la reprend.
 - **Réservation** : la voie personnelle prend un compte du demandeur ouvert dans l'org,
-  servable et sans travail en vol (un travail à la fois PAR COMPTE), le moins récemment
-  servi d'abord ; en pool, chaque compte prêté est un prêteur. La charge porte
+  servable et libre, le moins récemment servi d'abord ; en pool, chaque compte prêté est un
+  prêteur. Un travail à la fois PAR COMPTE, sauf `OTO_ABONNEMENT_RUNS_PAR_COMPTE` ; le prêt
+  d'un compte ne ramène que LUI à un, jamais les autres de la personne. La charge porte
   `_plateforme.abonnement` (la personne, inchangé) et `_plateforme.abonnement_id` (le
   compte) ; remise, sonde du forfait, rapport, alertes et causes visent ce compte, et le
   plus ancien pour un travail pris avant (`runner_jobs._compte_sql`).
+- **Pourquoi un tourniquet, et pas un choix demandé** : ailleurs, deux comptes qui
+  conviennent font un refus, et la personne nomme celui qu'elle veut. Un travail en file
+  n'a personne devant l'écran : refuser le ferait échouer, attendre une réponse le
+  bloquerait. Le compte libre servi le moins récemment est pris, et la charge dit lequel.
+  Ce qui reste à la personne : où chaque compte sert, son plafond, ses prêts.
+- **Deux versions sur la même base** : la prise prend deux verrous, celui d'avant, par
+  personne, puis celui du compte. Le premier part dans la livraison suivante.
 - **Repli** : la clé de l'org ne paie que si AUCUN compte ne peut servir — au moins un
   au plafond, les autres au plafond ou hors service ; un compte libre ou occupé fait
   attendre.
-- **Bascule**, en deux lots. Lot A (révision `20261230_0935_abo_comptes`, AVANT le tag) :
-  colonnes additives, et un déclencheur qui pose `subscription_id` pour l'ancien code. Lot
+- **Bascule**, en deux lots. Lot A (révision `20270101_2100_abo_comptes`, AVANT le tag) :
+  colonnes additives, et un déclencheur qui pose `subscription_id` pour l'ancien code, et
+  le fait suivre quand il fusionne deux personnes. Lot
   B, dans sa propre livraison, une fois ce tag servi : la clé passe à `id`, prêts et orgs à
   `(subscription_id, org_id)`. Entre les deux, un second compte est refusé par l'ancienne
   clé : la connexion sans identifiant reconnecte alors le compte existant, et une fusion
-  de comptes garde celui du survivant (`migrate_sub`).
+  de comptes garde celui du survivant, sauf s'il n'a jamais été connecté (`migrate_sub`).
 
 **Le POOL d'org (25/09/2026).** Deux modes, réglés PAR ORG et par famille :
 `personnel` (tout ce qui précède, à l'octet près) et `pool` — les travaux de l'org

@@ -260,12 +260,13 @@ def servable(sub: Optional[str], famille: str) -> tuple[bool, Optional[str], Opt
 def meilleur_compte(lignes: list[dict]) -> dict:
     """Le compte qui DIT l'état d'une personne qui en a plusieurs (18/12/2026) : le
     premier servable (`servable_de_la_ligne`), sinon un compte qui a déjà été connecté
-    (un sandbox posé), sinon le plus ancien ; `{}` sans compte."""
+    (un sandbox posé) ; `{}` sans compte, ou avec une seule connexion jamais finie : ce
+    n'est pas encore un abonnement."""
     for ligne in lignes:
         if servable_de_la_ligne(ligne)[0]:
             return ligne
     connus = [l for l in lignes if l.get("sandbox_id")]
-    return (connus or lignes or [{}])[0]
+    return (connus or [{}])[0]
 
 
 def servable_de_la_ligne(ligne: dict) -> tuple[bool, Optional[str], Optional[str]]:
@@ -518,10 +519,10 @@ def raison_de_peremption(sub: Optional[str], org_id: int,
     # résolue. Le diagnostic lit donc la ligne lui-même.
     # Plusieurs comptes (18/12/2026) : ceux ouverts ici disent l'état ; aucun ouvert,
     # tous ses comptes (la cause est alors l'ouverture, plus bas). Un compte jamais
-    # connecté (aucun sandbox) ne dit rien tant qu'un autre l'a été.
+    # connecté (aucun sandbox) ne dit rien.
     ouverts = user_subscriptions.comptes_ouverts_dans(sub, famille, org_id)
     lignes = ouverts or user_subscriptions.comptes(sub, famille)
-    lignes = [l for l in lignes if l.get("sandbox_id")] or lignes
+    lignes = [l for l in lignes if l.get("sandbox_id")]
     if not any(_ligne_sert(l, a_la_pose=False) for l in lignes):
         if lignes and all(l.get("statut") in (user_subscriptions.A_RECONNECTER,
                                               user_subscriptions.DECONNECTE)
@@ -541,19 +542,20 @@ def raison_de_peremption(sub: Optional[str], org_id: int,
         return (f"{base} L'abonnement `{famille}` de son propriétaire est connecté, "
                 "mais pas ouvert dans cette organisation : ouvre-le dans Réglages › "
                 "Fournisseurs de modèles — il repartira tout seul.")
-    return _sert_un_travail_a_la_fois(base, famille, sub)
+    return _sert_un_travail_a_la_fois(base, famille, ouverts)
 
 
-def _sert_un_travail_a_la_fois(base: str, famille: str, sub: str) -> str:
+def _sert_un_travail_a_la_fois(base: str, famille: str, ouverts: list[dict]) -> str:
     """Tout est en place — worker vivant, abonnement connecté et ouvert ici : la
     réservation borne les travaux à la fois par abonnement (un, sauf réglage de
-    l'instance : `runner_jobs.runs_par_compte` ; toujours un s'il est prêté), et celui-ci
+    l'instance : `runner_jobs.runs_par_compte` ; toujours un pour un compte prêté, et le
+    texte ne dit la borne montée que si un des comptes `ouverts` ici l'a), et celui-ci
     n'est pas parti avant la suivante. Le dire renvoie à la cadence, pas à un agent absent."""
     try:
         borne = db_runner_jobs.runs_par_compte()
     except interrupteurs.InterrupteurIllisible:
         borne = 1       # la réservation le dit déjà ; un diagnostic n'arrête pas le tick
-    if borne > 1 and not org_subscription_pool.orgs_pretees(sub, famille):
+    if borne > 1 and not all(org_subscription_pool.est_prete(c["id"]) for c in ouverts):
         return (f"{base} Un agent `{famille}` est en ligne et l'abonnement de son "
                 f"propriétaire peut servir, mais il ne sert que {borne} travaux à la fois : "
                 "celui-ci attendait encore son tour (des travaux plus longs que la "

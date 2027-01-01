@@ -124,3 +124,33 @@ def test_un_compte_jamais_connecte_se_retire_sans_pause(client, ferme):
     r = client.delete(f"{ROUTE}/{_F}/{cid}", headers=_h(moi))
     assert r.status_code == 200, r.text
     assert US.get_subscription(moi, _F, cid) is None
+
+
+def test_le_nom_d_un_compte_est_borne_et_sans_bords(client, ferme):
+    moi = _personne("cpt-nom")
+    un = _connecter(client, moi)
+    chemin = f"{ROUTE}/{_F}/{un['id']}"
+    poser = lambda v: client.patch(chemin, json={"label": v}, headers=_h(moi))
+    r = poser(f"  {'x' * 80}  ")
+    assert r.status_code == 200 and r.json()["label"] == "x" * 80
+    assert poser("x" * 81).status_code in (400, 422)
+    for vide in ("   ", None):
+        poser("pro")
+        r = poser(vide)
+        assert r.status_code == 200 and r.json()["label"] is None
+
+
+@pytest.mark.parametrize("par_id", [True, False])
+def test_un_nom_deja_pris_est_un_409_et_ne_pose_RIEN(client, ferme, par_id):
+    from oto_mcp.db import user_subscriptions as US
+    moi = _personne(f"cpt-pris-{par_id}")
+    un = _connecter(client, moi)
+    # Un second compte à elle, d'une autre famille : la clé d'aujourd'hui n'en admet pas
+    # deux de la même.
+    US.upsert_sandbox(moi, "autre_subscription", "sb-autre")
+    US.poser_label(moi, "autre_subscription", "Pro")
+    chemin = f"{ROUTE}/{_F}/{un['id']}" if par_id else f"{ROUTE}/{_F}"
+    r = client.patch(chemin, json={"label": "pRO", "limit_pct": 40}, headers=_h(moi))
+    assert (r.status_code, r.json()["error"]) == (409, "label_taken")
+    ligne = US.get_subscription(moi, _F, un["id"])
+    assert (ligne["label"], ligne["limite_pct"]) == (None, None)

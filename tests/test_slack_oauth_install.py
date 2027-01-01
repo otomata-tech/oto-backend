@@ -316,7 +316,7 @@ def test_refus_chez_slack_revient_en_denied(env, usage_unique):
     _out, q = _etat(env)
     issue, out = _callback({"error": "access_denied", "state": q["state"]})
     assert issue == "denied"
-    assert out["location"].endswith("?connector=slack&connect=denied")
+    assert out["location"].endswith("&connector=slack&connect=denied")
     assert not env.coffre.lignes
 
 

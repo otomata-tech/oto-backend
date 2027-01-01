@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS orgs (
     -- sans mention. Base existante : révisions `20261109_2100_slack_mention_only` puis
     -- `20261119_1200_slack_mention_dflt`.
     slack_mention_only BOOLEAN NOT NULL DEFAULT TRUE,
+    -- Le CHOIX de l'org sur ce même réglage, ou rien (NULL) : elle suit alors le défaut de
+    -- l'instance (`OTO_SLACK_MENTION_ONLY`, `db/slack_reglage.py`). Base existante :
+    -- révision `20270101_2200_slack_mention_org`.
+    slack_mention_only_choice BOOLEAN,
     -- Les agents de l'org peuvent tourner sur un modèle qui tourne en Chine
     -- (`db/regions_de_modeles.py`). TRUE = toutes les orgs d'avant. Base existante :
     -- révision `20261112_1900_allow_cn_models`.

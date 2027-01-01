@@ -1177,6 +1177,9 @@ def main():
     # Tours simultanés de l'agent intégré dans Slack : un réglage illisible refuse ici.
     from . import slack_copilot_places
     slack_copilot_places.verifier_configuration()
+    # Réponses dans un fil Slack sans mention (`db/slack_reglage.py`) : illisible, refus ici.
+    from .db import slack_reglage
+    slack_reglage.verifier_configuration()
     # Exécutions simultanées du bac à sable (`functions/places.py`) : illisible, refus ici.
     from .functions import places
     places.verifier_configuration()

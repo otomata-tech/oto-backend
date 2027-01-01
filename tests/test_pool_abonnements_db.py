@@ -97,8 +97,11 @@ def _ouvert_ici(org, sub, famille):
                      (org, f"Org {org}"))
         conn.execute("INSERT INTO org_members (org_id, sub) VALUES (%s, %s) "
                      "ON CONFLICT DO NOTHING", (org, sub))
-        conn.execute("INSERT INTO user_model_subscription_orgs (sub, famille, org_id) "
-                     "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", (sub, famille, org))
+        conn.execute("INSERT INTO user_model_subscription_orgs "
+                     "(sub, famille, org_id, subscription_id) "
+                     "SELECT ab.sub, ab.famille, %s, ab.id FROM user_model_subscriptions ab "
+                     "WHERE ab.sub = %s AND ab.famille = %s ON CONFLICT DO NOTHING",
+                     (org, sub, famille))
 
 
 def _travail(org, sub, famille=_F):
@@ -349,9 +352,12 @@ def test_sans_mode_REGLE_un_pret_DECONNECTE_ne_compte_pas(live):
     _abonne("cpl-deco-p", statut="disconnected", pret_a=[oid])
     _travail(oid, "cpl-deco-dem")
     assert _forfait(_claim(oid)) == "cpl-deco-dem"
+    # Sans compte, rien n'est ouvert ici (18/12/2026 : une ouverture est celle d'un
+    # COMPTE) : son travail ATTEND sur la voie personnelle, comme sans pool.
+    from oto_mcp.capabilities import _abonnement
     _travail(oid, "cpl-deco-nu")
-    pris = _claim(oid)
-    assert _forfait(pris) == "cpl-deco-nu" and _voie(pris) is False
+    assert _abonnement.par_le_pool(oid, _F, "cpl-deco-nu") is False
+    assert _claim(oid) is None
 
 
 def test_sans_mode_REGLE_un_preteur_AU_PLAFOND_ne_compte_pas(live):
@@ -380,12 +386,12 @@ def test_sans_mode_REGLE_sans_abonnement_et_SEUL_preteur_au_plafond(live, monkey
                         lambda job_id, appelant, raison: arrets.append(raison))
     oid = _org("cpl-nu-pp", "cpl-nu-pp-dem", "cpl-nu-pp-p", mode=None)
     _abonne("cpl-nu-pp-p", statut="paused_limit", reset=_echeance_dans_une_heure(), pret_a=[oid])
+    # Sans compte, rien n'est ouvert ici (18/12/2026 : une ouverture est celle d'un
+    # COMPTE) : la voie personnelle le fait ATTENDRE, il ne passe pas par le pool.
+    from oto_mcp.capabilities import _abonnement
     _travail(oid, "cpl-nu-pp-dem")
-    pris = _claim(oid)
-    from oto_mcp import db
-    assert pris is not None and db.par_le_pool(pris) is False
-    servi = RJ._avec_cle(pris, _F, "w-pool", worker=True, org_key_only=True)
-    assert "sandbox_id" not in servi and arrets
+    assert _abonnement.par_le_pool(oid, _F, "cpl-nu-pp-dem") is False
+    assert _claim(oid) is None and not arrets
 
 
 def test_sans_mode_REGLE_une_FLOTTE_attend_un_preteur_au_plafond(live):
@@ -452,6 +458,7 @@ def test_le_repli_API_ne_fige_pas_le_defaut(live):
 
 def test_un_PERSONNEL_regle_garde_les_prets_sans_effet(live):
     oid = _org("perso-regle", "pr-dem", "pr-p", mode="personnel")
+    _abonne("pr-dem")
     _abonne("pr-p", pret_a=[oid])
     _travail(oid, "pr-dem")
     pris = _claim(oid)

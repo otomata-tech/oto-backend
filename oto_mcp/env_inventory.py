@@ -437,12 +437,29 @@ _REGLAGES: tuple[Variable, ...] = (
              "Agent de la ferme de recettes : connexions ouvertes à la fois (en attente "
              "comprises) ; au-delà, fermées aussitôt.",
              ("ferme_recettes/agent.py:103",)),
+    Variable("OTO_ABONNEMENT_COMPTES_PAR_PERSONNE", Classe.REGLAGE, "1",
+             "Agents sur l'abonnement de la personne : combien de comptes elle peut "
+             "connecter par famille de modèles (de 1 à 10). À 1, se connecter reconnecte "
+             "le compte qu'elle a. Ne monter qu'une fois la révision "
+             "`20270101_2200_abo_comptes_pk` jouée. Baisser le réglage n'efface aucun "
+             "compte : aucun ne s'ajoute, c'est tout. Absente ou vide = 1 ; toute autre "
+             "valeur refuse le démarrage.",
+             ("oto_mcp/db/user_subscriptions.py:57",)),
     Variable("OTO_ABONNEMENT_OUVERT_A_TOUS", Classe.REGLAGE, "",
              "Agents sur l'abonnement Claude de la personne : ouverts à TOUT compte "
              "de l'instance (`1`, `true`, `yes`, `on`). Absente, vide ou un non = "
              "seulement les porteurs de l'option `claude_subscription` ; toute autre "
              "valeur lève.",
              ("oto_mcp/capabilities/_abonnement.py:205",)),
+    Variable("OTO_ABONNEMENT_RUNS_PAR_COMPTE", Classe.REGLAGE, "1",
+             "Agents sur l'abonnement Claude de la personne : combien de ses travaux "
+             "tournent à la fois sur SON abonnement (de 1 à 4). Un abonnement prêté au "
+             "pool d'une org en sert toujours un seul, pour son titulaire aussi. À ne "
+             "monter qu'après la ferme (`FERME_SESSIONS_PAR_SANDBOX`, "
+             "claude-sandbox-manager), jamais au-dessus d'elle : le run en trop y est "
+             "refusé et coûte une tentative. Absente ou vide = 1 ; "
+             "toute autre valeur refuse le démarrage.",
+             ("oto_mcp/db/runner_jobs.py:213",)),
     Variable("OTO_APPS_LIENS_EXTERIEURS", Classe.REGLAGE, "",
              "L'hôte des apps de CETTE instance ouvre un lien vers l'extérieur, après "
              "l'accord du lecteur (message `open-link`, `oto.open(url)`, `docs/apps.md` "

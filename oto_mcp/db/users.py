@@ -22,6 +22,7 @@ from ..journal_erreurs import type_de
 logger = logging.getLogger(__name__)
 
 from ._conn import _connect, dans_la_transaction
+from . import fusion_abonnements
 from .lecture_d_appel import lecture_d_appel
 
 
@@ -360,14 +361,6 @@ _PK_SUB_TABLES = (
     # même app le même jour ⟹ la ligne du survivant reste, ses compteurs seuls (ceux de
     # l'absorbé pour ce jour-là se perdent : un journal, pas une facture).
     ("app_reads", "sub", ("app_id", "day", "ns_id", "access")),
-    # L'abonnement d'une personne (OTO-130) suit le compte fusionné : sa ligne porte
-    # le `sandbox_id`, que le worker relit — le sandbox reste celui où elle s'est connectée.
-    ("user_model_subscriptions", "sub", ("famille",)),
-    # Ses PRÊTS au pool de ses orgs le suivent aussi : un prêt est un consentement, il
-    # ne se redemande pas parce que le compte a changé d'identifiant.
-    ("user_model_subscription_loans", "sub", ("famille", "org_id")),
-    # Et les orgs où il sert : même raison, c'est un choix de la personne.
-    ("user_model_subscription_orgs", "sub", ("famille", "org_id")),
     ("connector_account_grants", "owner_sub", ("provider", "grantee_sub")),
     ("connector_account_grants", "grantee_sub", ("owner_sub", "provider")),
     # Le même prêt, cible GROUPE (oto#40) : `owner_sub` entre dans la PK
@@ -494,6 +487,15 @@ _JSONB_SUB_COLUMNS = (
 # (PK sub), les appartenances ci-dessus et connector_credentials (coffre user),
 # traités à part.
 _SUB_COLUMNS = [
+    # Les abonnements d'une personne (OTO-130) suivent le compte fusionné : chaque ligne
+    # est un COMPTE (PK `id`, 18/12/2026, plus `(sub, famille)`), qui porte son
+    # `sandbox_id` — le sandbox reste celui où elle s'est connectée. Ses PRÊTS et les orgs
+    # où ils servent (PK `(subscription_id, org_id)`) suivent aussi. `fusion_abonnements.
+    # reunir` les a déjà repointés, comptes en trop retirés : ici, il ne reste rien à
+    # faire, mais l'inventaire des colonnes de sub est complet.
+    ("user_model_subscriptions", "sub"),
+    ("user_model_subscription_loans", "sub"),
+    ("user_model_subscription_orgs", "sub"),
     # ⚠️ Chaque entrée DOIT exister en DB : la boucle fait des UPDATE nus dans UNE
     # transaction — une table absente fait échouer TOUT le merge (vécu : `user_grants`,
     # droppée par 0044 §F mais restée listée → migrate_sub cassé jusqu'au nettoyage
@@ -861,6 +863,9 @@ def repointer_patrimoine(conn, old_sub: str, new_sub: str, *,
     #    repointe. Sans ce pré-traitement, ces lignes partaient en CASCADE avec
     #    l'ancien compte à l'étape 4 : un canal de messagerie à reconnecter et
     #    des prêts à re-consentir, sans trace de ce qui a disparu.
+    #    Les abonnements de modèles d'abord : quels comptes restent dépend du nombre que
+    #    l'instance permet par personne.
+    fusion_abonnements.reunir(conn, old_sub, new_sub)
     for table, col, reste in _PK_SUB_TABLES:
         # `reste` VIDE = la colonne de sub est à elle seule la clé (PK `sub`
         # nue) : « la même ligne » veut alors dire « une ligne, n'importe

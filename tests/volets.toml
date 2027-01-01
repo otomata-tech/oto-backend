@@ -572,6 +572,7 @@ sources = [
   # Les partages d'agents posés d'office : leur compte à blanc, la révision du réglage d'org.
   "oto_mcp/db/agents_sans_office.py",
   "oto_mcp/db/run_thread.py",
+  "oto_mcp/db/fusion_abonnements.py",
   "oto_mcp/db/user_subscriptions.py",
   "oto_mcp/db/org_subscription_*.py",
   "oto_mcp/db/schema/runs.py",

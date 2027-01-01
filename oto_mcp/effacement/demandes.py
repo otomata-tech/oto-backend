@@ -11,7 +11,13 @@
 - `running` : la purge a commencé — plus d'annulation. Un passage qui échoue garde
   l'état et note `last_error` ; le suivant reprend. Au-delà de `ESSAIS_MAX`, `failed`
   appelle un opérateur.
-- `done` : le reçu est écrit ; ce qui était personnel dans la demande est retiré.
+- `done` : le reçu est écrit.
+
+**Une demande close ne garde rien d'une personne** (`SANS_PERSONNE`) : annulée, échue ou
+terminée, elle perd dans la même écriture le nom de l'org, les comptes, l'adresse et le
+motif. Restent l'id de l'org, l'état, des dates et des nombres. `failed` n'est pas une
+clôture : la demande les garde, sa reprise en a besoin ; elle les perd quand elle aboutit,
+ou quand une autre demande efface l'org.
 """
 from __future__ import annotations
 
@@ -28,6 +34,12 @@ DELAI_DE_GRACE = timedelta(days=7)       # décision du 12/11/2026
 DUREE_DU_LIEN = timedelta(hours=72)
 ESSAIS_MAX = 5
 VIVANTES = ("requested", "scheduled", "running")
+
+# Le compte retiré de `requested_by`, que le schéma veut non nul.
+COMPTE_RETIRE = ""
+SANS_PERSONNE = (f"org_name = NULL, reason = NULL, requested_by = '{COMPTE_RETIRE}', "
+                 "confirm_sub = NULL, confirm_email = NULL, cancelled_by = NULL, "
+                 "snapshot = NULL, token_hash = NULL")
 
 _COLONNES_PUBLIQUES = (
     "id, org_id, state, via, reason, requested_by, requested_at, token_expires_at, "
@@ -114,22 +126,21 @@ def confirmer(id_: int, *, sub: str, snapshot: dict, plan: dict) -> Optional[dic
     return dict(r) if r else None
 
 
-def annuler(id_: int, *, by: str) -> Optional[dict]:
-    """`requested` | `scheduled` → `cancelled`. Ce qui était personnel est retiré."""
+def annuler(id_: int) -> Optional[dict]:
+    """`requested` | `scheduled` → `cancelled`, sans plus rien d'une personne : qui a
+    annulé n'est dit qu'au journal du service."""
     with _connect() as conn:
         r = conn.execute(
-            "UPDATE org_erasures SET state = 'cancelled', cancelled_by = %s, "
-            "  cancelled_at = NOW(), token_hash = NULL, confirm_email = NULL, snapshot = NULL "
+            f"UPDATE org_erasures SET state = 'cancelled', cancelled_at = NOW(), {SANS_PERSONNE} "
             "WHERE id = %s AND state IN ('requested', 'scheduled') "
-            f"RETURNING {_COLONNES_PUBLIQUES}", (by, id_)).fetchone()
+            f"RETURNING {_COLONNES_PUBLIQUES}", (id_,)).fetchone()
     return dict(r) if r else None
 
 
 def expirer() -> int:
     with _connect() as conn:
         return conn.execute(
-            "UPDATE org_erasures SET state = 'expired', token_hash = NULL, "
-            "  confirm_email = NULL "
+            f"UPDATE org_erasures SET state = 'expired', {SANS_PERSONNE} "
             "WHERE state = 'requested' AND token_expires_at <= NOW()").rowcount
 
 
@@ -177,15 +188,19 @@ def echec(id_: int, erreur: str) -> str:
 
 
 def terminer(id_: int, recu: dict) -> None:
-    """`running` → `done`. Ce qui était personnel est retiré de la demande : le nom de
-    l'org, l'adresse et le compte du titulaire, les comptes du périmètre (seuls leurs
-    nombres restent, dans le plan et le reçu)."""
+    """`running` → `done`, sans plus rien d'une personne ; les demandes closes et en échec
+    de la même org perdent la même chose : elle est effacée, aucune ne se reprendra."""
     with _connect() as conn:
-        conn.execute(
+        r = conn.execute(
             "UPDATE org_erasures SET state = 'done', finished_at = NOW(), last_error = NULL, "
-            "  receipt = COALESCE(receipt, '{}'::jsonb) || %s, org_name = NULL, "
-            "  confirm_email = NULL, confirm_sub = NULL, snapshot = NULL, token_hash = NULL "
-            "WHERE id = %s AND state = 'running'", (Jsonb(recu), id_))
+            f"  receipt = COALESCE(receipt, '{{}}'::jsonb) || %s, {SANS_PERSONNE} "
+            "WHERE id = %s AND state = 'running' RETURNING org_id",
+            (Jsonb(recu), id_)).fetchone()
+        if r is not None:
+            conn.execute(
+                f"UPDATE org_erasures SET last_error = NULL, {SANS_PERSONNE} "
+                "WHERE org_id = %s AND state IN ('cancelled', 'expired', 'failed')",
+                (r["org_id"],))
 
 
 def commerce_a_efface(id_: int) -> bool:

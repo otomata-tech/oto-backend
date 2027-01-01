@@ -149,7 +149,7 @@ def _org_erasure(ctx: ResolvedCtx, inp: OrgErasureInput) -> dict:
         if d["state"] == "running":
             raise AuthzDenied(409, "erasure_running",
                               "La purge a commencé : elle ne s'annule plus.")
-        annulee = demandes.annuler(d["id"], by=ctx.sub)
+        annulee = demandes.annuler(d["id"])
         if annulee is None:
             raise AuthzDenied(409, "erasure_running", "La purge vient de commencer.")
         etat = org_store.get_org_suspension(inp.org_id)

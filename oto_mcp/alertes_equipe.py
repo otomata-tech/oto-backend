@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import os
+from typing import Callable
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +43,22 @@ def destinataires() -> list[str]:
             continue
         adresses.append(r["email"].strip())
     return list(dict.fromkeys(a for a in adresses if a))
+
+
+def prevenir(alerte: str, envoyer: Callable[[str], bool]) -> None:
+    """Un courriel d'équipe qui ne suit aucun courriel client : `envoyer(adresse)`, une
+    fois par admin de plateforme. Ne lève pas : l'appelant traite déjà l'échec qu'il
+    signale. Personne à qui écrire, ou un envoi refusé : une ligne ERROR."""
+    try:
+        equipe = destinataires()
+        if not equipe:
+            log.error("%s : aucun admin de plateforme actif sur l'instance — alerte NON "
+                      "envoyée", alerte)
+        for adresse in equipe:
+            if not envoyer(adresse):
+                log.error("%s : alerte refusée pour une adresse de l'équipe", alerte)
+    except Exception as e:  # noqa: SILENT — dit au journal, l'échec signalé est déjà traité
+        log.error("%s : alerte NON envoyée (%s)", alerte, type(e).__name__)
 
 
 def signaler_sans_equipe(alerte: str, org_id: int) -> None:

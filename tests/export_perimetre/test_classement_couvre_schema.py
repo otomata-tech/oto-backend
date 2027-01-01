@@ -69,6 +69,27 @@ def test_sous_le_role_une_table_inconnue_sans_droits_est_refusee(conn, dsn_role_
     assert "table `table_sans_droits` non classée" in message
 
 
+def test_une_regle_de_purge_qui_vise_une_colonne_absente_est_refusee(schema):
+    entree = dataclasses.replace(cl.CLASSEMENT["process_shares"],
+                                 purge_seule=ParSub("colonne_disparue"))
+    with pytest.raises(ClassementIncomplet, match="colonne_disparue"):
+        verifier_classement(schema, {**cl.CLASSEMENT, "process_shares": entree})
+
+
+def test_une_regle_de_purge_ne_change_pas_l_export(schema):
+    """`purge_seule` ne sert qu'aux purges : l'export compile le même prédicat sans elle."""
+    from oto_mcp.export_perimetre.extraction import compilateur
+    avec = verifier_classement(schema, cl.CLASSEMENT)
+    sans = {t: dataclasses.replace(e, purge_seule=None) for t, e in avec.items()}
+    visees = {t for t, e in avec.items() if e.purge_seule is not None}
+    assert "process_shares" in visees
+    for t, e in avec.items():
+        if e.classe in cl.EXPORTEES:
+            assert compilateur(avec, schema)(t) == compilateur(sans, schema)(t), t
+    for t in visees:
+        assert cl.regle_de_purge(avec[t]) != avec[t].regle, t
+
+
 def test_les_tables_qu_un_declencheur_nourrit_sont_declarees(conn):
     """Un déclencheur de suppression qui ÉCRIT ailleurs change ce que les purges comptent
     et l'ordre où elles vident : chacun est déclaré, lu dans les déclencheurs réels."""

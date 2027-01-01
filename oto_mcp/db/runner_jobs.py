@@ -170,6 +170,12 @@ CHAMP_RELANCE = "rerun_of"
 #: l'horloge, un webhook, un autre agent. Servi en `launched_by` (`runner.jobs`).
 CHAMP_LANCE_PAR = "_lance_par"
 
+#: Combien de travaux lancés à la main sont passés DEVANT ce travail programmé. Écrit par
+#: `claim_next_job` seul, retiré de toute charge reçue. À `MANUELS_DEVANT_MAX`, il passe
+#: à son tour avant la main : un flot de lancements à la main n'affame pas l'arriéré.
+CHAMP_DEPASSE = "_depasse"
+MANUELS_DEVANT_MAX = 5
+
 # L'entrée ajoutée à la trace — SQL évalué dans l'UPDATE de la réservation, donc sur
 # les valeurs d'AVANT (`j.run_id`, `j.attempts`). Un run déjà tracé ne l'est pas deux fois.
 _TRACE_RUN_CLOS = f"""
@@ -423,7 +429,7 @@ def enqueue_job(org_id: int, kind: str, payload: Optional[dict] = None,
     if payload is not None:
         payload = {k: v for k, v in payload.items()
                   if k not in (_CHAMP_PLATEFORME, "_perime_apres_s", CHAMP_CHAINE,
-                               CHAMP_LANCE_PAR)}
+                               CHAMP_LANCE_PAR, CHAMP_DEPASSE)}
     charge = dict(payload) if payload is not None else None
     # Un travail de RECETTE ne se rejoue jamais (ses écritures ont pu être faites) :
     # UNE tentative. Sans ça, un échec repartait en file avec backoff, le worker le
@@ -1188,12 +1194,18 @@ def claim_next_job(org_id: Optional[int], worker_sub: str,
                  -- serveur seul), puis le plus ancien dû. La main passe devant
                  -- l'arriéré programmé de SON rang de part, jamais devant une org moins
                  -- chargée : la part équitable reste la première clé.
+                 -- Borne : un travail programmé que la main a doublé
+                 -- MANUELS_DEVANT_MAX fois (`CHAMP_DEPASSE`) passe avant elle.
                  -- ⚠️ `OF rj`, dans les DEUX modes : seul le travail se verrouille.
                  -- Sans lui, en abonnement, `FOR UPDATE` viserait aussi le prêteur,
                  -- côté nullable d'une jointure externe : refusé par PostgreSQL
                  -- (le prêteur se tranche à `_deja_en_vol`). La CTE `charge` n'est
                  -- jamais verrouillée.
-                 ORDER BY COALESCE(c.n, 0), (rj.payload ? '{CHAMP_LANCE_PAR}') DESC,
+                 ORDER BY COALESCE(c.n, 0),
+                          CASE WHEN COALESCE((rj.payload->>'{CHAMP_DEPASSE}')::int, 0)
+                                    >= {MANUELS_DEVANT_MAX} THEN 0
+                               WHEN rj.payload ? '{CHAMP_LANCE_PAR}' THEN 1
+                               ELSE 2 END,
                           rj.due_at
                    FOR UPDATE OF rj SKIP LOCKED
                  LIMIT 1
@@ -1242,7 +1254,34 @@ def claim_next_job(org_id: Optional[int], worker_sub: str,
                     "WHERE sub = %s AND famille = %s",
                     (preteur, (row.get("payload") or {}).get("model_family")))
             conn.execute("RELEASE SAVEPOINT prise_abonnement")
+        if row and CHAMP_LANCE_PAR in (row.get("payload") or {}):
+            _noter_le_depasse(conn, row)
     return row
+
+
+def _noter_le_depasse(conn, pris: dict) -> None:
+    """Le travail `pris`, lancé à la main, est passé devant : UNE marque au plus ancien
+    travail programmé dû avant lui, de son org et de sa famille, qui n'a pas encore son
+    compte (`CHAMP_DEPASSE`). Un travail compté mais pas servable (abonnement occupé) ne
+    retient donc pas les marques des suivants."""
+    conn.execute(
+        f"""
+        UPDATE runner_jobs
+           SET payload = jsonb_set(payload, '{{{CHAMP_DEPASSE}}}', to_jsonb(
+                   COALESCE((payload->>'{CHAMP_DEPASSE}')::int, 0) + 1))
+         WHERE id = (
+               SELECT p.id FROM runner_jobs p, runner_jobs m
+                WHERE m.id = %s AND p.org_id = m.org_id AND p.status = 'pending'
+                  AND p.due_at < m.due_at AND NOT p.payload ? '{CHAMP_LANCE_PAR}'
+                  AND p.payload->>'model_family'
+                      IS NOT DISTINCT FROM m.payload->>'model_family'
+                  AND COALESCE((p.payload->>'{CHAMP_DEPASSE}')::int, 0)
+                      < {MANUELS_DEVANT_MAX}
+                ORDER BY p.due_at, p.id
+                LIMIT 1
+                  FOR UPDATE OF p SKIP LOCKED)
+        """,
+        (pris["id"],))
 
 
 #: ────────────────────────────────────────────────────────────────────────────

@@ -303,3 +303,23 @@ def test_un_marqueur_RECU_ne_donne_aucune_priorite(live):
                            payload={"input": "go", db.CHAMP_LANCE_PAR: "sub-forge"})["id"]
     assert _prendre(9325)["id"] == vieux
     assert _prendre(9325)["id"] == forge
+
+
+def test_un_flot_a_la_main_n_affame_pas_l_arriere(live):
+    """Cinq travaux à la main passent devant, puis un programmé dû passe."""
+    org = 9326
+    arriere = [_enfiler(org) for _ in range(2)]
+    mains = [_a_la_main(org) for _ in range(12)]
+    pris = [_prendre(org)["id"] for _ in range(14)]
+    assert pris == [*mains[:5], arriere[0], *mains[5:10], arriere[1], *mains[10:]]
+    assert _prendre(org) is None
+
+
+def test_une_marque_RECUE_ne_donne_aucune_priorite(live):
+    from oto_mcp import db
+    org = 9327
+    main = _a_la_main(org)
+    forge = db.enqueue_job(org, "start",
+                           payload={"input": "go", db.runner_jobs.CHAMP_DEPASSE: 9})["id"]
+    assert _prendre(org)["id"] == main
+    assert _prendre(org)["id"] == forge

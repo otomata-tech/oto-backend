@@ -204,3 +204,32 @@ def test_app_en_plusieurs_fichiers(monde, qui):
     vue = _ouvrir(monde, qui, avant["html_version"])
     assert vue["html"] == avant["html"] + "<p>fin</p>"
     assert vue["html_version"] == _sha(vue["html"])
+
+
+def test_par_la_route_rest_la_cle_html_est_absente(monde):
+    """Sur le fil, un HTML déjà tenu n'est pas `null` : la clé `html` n'y est pas."""
+    import types
+
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from oto_mcp import org_store
+    from oto_mcp.api import routes as api_routes
+
+    class Verificateur:
+        async def verify_token(self, token):
+            return types.SimpleNamespace(claims={"sub": monde["auteur"]})
+
+    org_store.set_active_org(monde["auteur"], monde["org"])
+    c = TestClient(Starlette(routes=list(api_routes.make_routes(Verificateur()))))
+    # L'écran hôte : son origine est déclarée par l'instance (`conftest.ORIGINES_CORS`).
+    c.headers.update({"Authorization": "Bearer jwt-de-test", "Origin": "https://manage.oto.cx"})
+
+    def get(**kw):
+        r = c.post("/api/me/apps", json={"op": "get", "app_id": monde["app"], **kw})
+        assert r.status_code == 200, r.text
+        return r.json()["app"]
+
+    entier = get()
+    tenu = get(html_version=entier["html_version"])
+    assert tenu["html_unchanged"] is True and "html" not in tenu

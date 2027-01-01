@@ -27,6 +27,10 @@ from __future__ import annotations
 
 from typing import Mapping
 
+#: Les colonnes d'opt-in, pour qui les MONTRE sans décider de rien : la règle se demande aux
+#: fonctions ci-dessous, jamais à ces noms.
+COLONNES = ("mcp_expose_docs", "mcp_expose_datastore", "mcp_expose_datastore_write")
+
 
 def docs_exposed(project: Mapping) -> bool:
     """Les PAGES du projet (`docs`) sont-elles exposées au destinataire ?

@@ -563,7 +563,7 @@ _REGLAGES: tuple[Variable, ...] = (
              "(défaut) refuse toute résolution du porteur hors de l'org de son travail, "
              "`report` la journalise et la laisse passer, `off` le coupe. Une valeur "
              "inconnue vaut `enforce`.",
-             ("oto_mcp/verrou_org.py:142",)),
+             ("oto_mcp/verrou_org.py:164",)),
     Variable("OTO_MCP_PROTOCOLE_2026", Classe.REGLAGE, "",
              "Ère MCP 2026-07-28 (`server/discover`, extensions Tasks et Skills), réglage "
              "d'instance : non posé ou `off` = fermée, `server/discover` et toute requête de "
@@ -587,7 +587,7 @@ _REGLAGES: tuple[Variable, ...] = (
              "(posé explicitement) journalise ce qui serait retiré et ne retire rien, "
              "`off` le coupe. Une valeur inconnue vaut `enforce`. Indépendant "
              "d'`OTO_VERROU_ORG_DELEGATION`.",
-             ("oto_mcp/verrou_org.py:227",)),
+             ("oto_mcp/verrou_org.py:270",)),
     Variable("OTO_SERVICE_READ_AUDIT_ORGS", Classe.REGLAGE, "",
              "Les orgs que chaque client de service `read_audit` peut lire (journal des "
              "lectures sensibles, `GET /api/service/orgs/{id}/connector-reads`, "

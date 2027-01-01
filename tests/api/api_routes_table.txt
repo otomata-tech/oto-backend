@@ -604,6 +604,12 @@ GET,HEAD /api/me/connectors/{name}/oauth-status -> _handler
 OPTIONS /api/me/connectors/{name}/oauth-status -> options_handler
 DELETE /api/me/connectors/{name}/oauth -> _handler
 OPTIONS /api/me/connectors/{name}/oauth -> options_handler
+GET,HEAD /api/orgs/{id}/transfer-scope -> _handler
+OPTIONS /api/orgs/{id}/transfer-scope -> options_handler
+GET,HEAD /api/orgs/{id}/read-tokens -> _handler
+OPTIONS /api/orgs/{id}/read-tokens -> options_handler
+DELETE /api/orgs/{id}/read-tokens/{token_id} -> _handler
+OPTIONS /api/orgs/{id}/read-tokens/{token_id} -> options_handler
 GET,HEAD /api/me/tokens -> _handler
 OPTIONS /api/me/tokens -> options_handler
 POST /api/me/tokens -> _handler

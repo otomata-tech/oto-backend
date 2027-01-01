@@ -218,6 +218,8 @@ def appel_indirect() -> Optional[str]:
         return "a platform service"
     if verrou_org.travail_de_la_requete() is not None:
         return "a hosted agent's job"
+    if verrou_org.org_lue() is not None:
+        return "a token that only reads one organization"
     if session_org.current_view_user() or session_org.current_view_as_operator():
         return "a platform operator viewing as another user"
     return None

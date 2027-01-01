@@ -45,7 +45,8 @@ autre que son auteur, chaque geste demande l'accord du lecteur (`apps_appel.acco
 
 **Face REST : session interactive seule** (`allow_api_token=False`) — aucun jeton
 `oto_`, délégation d'agent hébergé comprise : une app s'écrit par un humain ou par son
-agent en MCP, pas par un script porteur de clé.
+agent en MCP, pas par un script porteur de clé. Une exception, `op=list` : un jeton qui ne
+fait que lire une organisation en obtient l'inventaire (`auth/lecture_d_org.LECTURES`).
 """
 from __future__ import annotations
 

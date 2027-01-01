@@ -293,6 +293,39 @@ def connexion_partagee() -> bool:
     return _emprunt_partage.get() is not None or _transaction_partagee.get() is not None
 
 
+# Une portée de LECTURE SEULE (`lecture_seule`) : chaque transaction ouverte dedans porte
+# `READ ONLY`. La TRANSACTION, jamais la session — la connexion repart au pool et sert
+# ensuite une écriture ordinaire.
+_lecture_seule: ContextVar[bool] = ContextVar("_lecture_seule", default=False)
+
+
+class HorsPoolEnLecture(RuntimeError):
+    """Une connexion hors pool (autocommit) demandée dans une portée `lecture_seule()` :
+    elle n'a pas de transaction où poser la lecture seule."""
+
+
+@contextmanager
+def lecture_seule() -> Iterator[None]:
+    """Tout ce que le bloc demande à la base se fait en transaction `READ ONLY` : une
+    écriture échoue (`ReadOnlySqlTransaction`). Vaut pour chaque emprunt au pool, celui
+    d'un fil de travail compris (la variable de contexte suit la copie du contexte)."""
+    jeton = _lecture_seule.set(True)
+    try:
+        yield
+    finally:
+        _lecture_seule.reset(jeton)
+
+
+def _borner_la_transaction(conn: psycopg.Connection) -> None:
+    """Pose, dans la transaction qui s'ouvre, ce que la portée en cours exige d'elle —
+    `LOCAL` : rendu avec la transaction, jamais laissé sur la connexion."""
+    if _lecture_seule.get():
+        conn.execute("SET TRANSACTION READ ONLY")
+    duree = _duree_bornee_ms.get()
+    if duree is not None:
+        conn.execute(f"SET LOCAL statement_timeout = {int(duree)}")
+
+
 class TransactionEnEchec(RuntimeError):
     """Une requête du bloc `transaction_d_ecriture()` a échoué sans que l'erreur
     remonte : la transaction est annulée, et le dit."""
@@ -329,9 +362,7 @@ def transaction_d_ecriture() -> Iterator[None]:
     _hors_boucle.verifier()
     with _get_pool().connection() as conn:
         with conn.transaction():
-            duree = _duree_bornee_ms.get()
-            if duree is not None:
-                conn.execute(f"SET LOCAL statement_timeout = {int(duree)}")
+            _borner_la_transaction(conn)
             jeton = _transaction_partagee.set(conn)
             try:
                 yield
@@ -393,16 +424,21 @@ def _connect() -> Iterator[psycopg.Connection]:
         return
     emprunt = _emprunt_partage.get()
     if emprunt is not None:
-        yield emprunt.obtenir()
-        return
-    pool = _get_pool()
-    with pool.connection() as conn:
-        duree = _duree_bornee_ms.get()
-        if duree is None:
+        conn = emprunt.obtenir()
+        if not _lecture_seule.get():
             yield conn
             return
         with conn.transaction():
-            conn.execute(f"SET LOCAL statement_timeout = {int(duree)}")
+            _borner_la_transaction(conn)
+            yield conn
+        return
+    pool = _get_pool()
+    with pool.connection() as conn:
+        if _duree_bornee_ms.get() is None and not _lecture_seule.get():
+            yield conn
+            return
+        with conn.transaction():
+            _borner_la_transaction(conn)
             yield conn
 
 
@@ -435,6 +471,10 @@ def _connect_autocommit(*, bornee: bool = True) -> Iterator[psycopg.Connection]:
     en plein appel, et un verrou de session oublié survivrait au retour de la connexion
     dans le pool ; ici, la fermeture de la connexion le rend."""
     _hors_boucle.verifier()
+    if _lecture_seule.get():
+        raise HorsPoolEnLecture(
+            "connexion hors pool demandée dans une portée lecture_seule() : une lecture "
+            "n'en a pas besoin")
     options = _ddl_options() if bornee else _connect_options(borne_par_defaut=False)
     with _place_hors_pool(attendre=not bornee):
         with psycopg.connect(_database_url(), options=options,

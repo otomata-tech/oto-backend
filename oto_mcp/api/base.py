@@ -33,7 +33,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from .. import config, db
-from ..auth import platform_worker, service_identity, token_scopes
+from ..auth import lecture_d_org, platform_worker, service_identity, token_scopes
 from ..datastore.errors import (CODE_TABLEAU_PAR_NOM, est_un_nom_de_tableau,
                                refus_tableau_par_nom)
 from .. import verrou_org
@@ -305,7 +305,8 @@ async def _authenticate(
 
     auth = request.headers.get("authorization", "")
     token: str | None = None
-    if auth.lower().startswith("bearer "):
+    en_tete = auth.lower().startswith("bearer ")
+    if en_tete:
         token = auth[7:].strip()
     elif allow_query_token:
         # Fallback pour SSE via EventSource (qui n'autorise pas les headers).
@@ -351,7 +352,13 @@ async def _authenticate(
             "La gestion des jetons demande une session interactive (JWT) ou un jeton "
             "émetteur (portée `issue`) — un autre jeton API ne peut ni lister, ni "
             "créer, ni révoquer de jeton.")
-        if not allow_api_token and not allow_issuer_token:
+        # La lecture d'org admise sur cette route (`lecture_d_org.LECTURES`), déposée par
+        # l'adaptateur des capacités ; None partout ailleurs.
+        lecture = request.scope.get(lecture_d_org.CLE)
+        # Une route de session refuse tout autre jeton AVANT de le chercher en base.
+        lecture_possible = (lecture is not None
+                            and token.startswith(db.PREFIXE_LECTURE_D_ORG))
+        if not allow_api_token and not allow_issuer_token and not lecture_possible:
             token_scopes.set_current(None)
             return None, _json_error(request, 403, "api_token_forbidden", interdit)
         # DB HORS de la loop (threadpool) : un blip DB ne doit jamais geler le
@@ -363,7 +370,14 @@ async def _authenticate(
         # Portée du jeton (`token_scopes`) : posée à CHAQUE requête (None comprise),
         # puis gate deny-by-default. Un jeton non porté (`scopes` NULL) est inchangé.
         scopes = row.get("scopes")
-        if not allow_api_token and not (scopes or {}).get(token_scopes.ISSUE):
+        lit_une_org = token_scopes.org_lue(scopes) is not None
+        if lit_une_org:
+            # Chacune de ses requêtes s'écrit au journal, refus compris, avec son `op`.
+            request.scope[lecture_d_org.CLE_JETON] = True
+            _publier_principal(request, row["sub"], token_id=row.get("token_id"),
+                               token_kind=row.get("token_kind"))
+        if (not allow_api_token and not (scopes or {}).get(token_scopes.ISSUE)
+                and not lit_une_org):
             token_scopes.set_current(None)
             return None, _json_error(request, 403, "api_token_forbidden", interdit)
         token_scopes.set_current(scopes, row.get("token_id"))
@@ -386,6 +400,16 @@ async def _authenticate(
             token_scopes.set_current(None)
             return None, _json_error(request, 400, CODE_TABLEAU_PAR_NOM,
                                      refus_tableau_par_nom(adresse))
+        if lit_une_org and not en_tete:
+            token_scopes.set_current(None)
+            return None, _refus_lecture_d_org(request, lecture_d_org.Ecart(
+                lecture_d_org.EN_TETE, "Ce jeton se présente dans l'en-tête "
+                "Authorization, jamais dans l'adresse."))
+        if lit_une_org and not token_scopes.authorize(scopes, request.method, chemin):
+            token_scopes.set_current(None)
+            return None, _refus_lecture_d_org(request, lecture_d_org.Ecart(
+                lecture_d_org.ROUTE,
+                "Cette route n'est pas ouverte à un jeton de lecture d'organisation."))
         if not token_scopes.authorize(scopes, request.method, chemin):
             granted = []
             if token_scopes.namespaces(scopes):
@@ -444,15 +468,23 @@ async def _authenticate(
                 request, 403, CODE_DELEGATION_REST,
                 "A hosted agent's token does not call the REST API: a hosted agent works "
                 "through MCP, where its tool list is enforced.")
+        if lit_une_org and (ecart := await run_in_threadpool(
+                lecture_d_org.ecart_a_l_entree, row, request.headers, request.path_params,
+                lecture, dans_la_route=apply_view_as)) is not None:
+            token_scopes.set_current(None)
+            return None, _refus_lecture_d_org(request, ecart)
         verrou_org.poser(verrou := verrou_org.depuis_ligne(row))
         porteur = garde_admin.Porteur(
             garde_admin.DELEGATION if row.get("token_kind") == "delegation"
             else garde_admin.JETON, row["sub"])
         garde_admin.poser(porteur)
-        _memoriser_porteur(request, cle, row["sub"], scopes=scopes,
-                           token_id=row.get("token_id"),
-                           token_kind=row.get("token_kind"), verrou=verrou,
-                           porteur=porteur)
+        if not lit_une_org:
+            # Une lecture d'org se juge en entier à chaque authentification : le
+            # middleware l'a faite avant le routage, sans connaître la route.
+            _memoriser_porteur(request, cle, row["sub"], scopes=scopes,
+                               token_id=row.get("token_id"),
+                               token_kind=row.get("token_kind"), verrou=verrou,
+                               porteur=porteur)
         servi = _maybe_view_as(row["sub"], apply_view_as)
         # Le verrou ne vise que le porteur : « voir en tant que » un autre compte
         # l'éteindrait. Sous un jeton verrouillé, la consultation est refusée.
@@ -585,6 +617,12 @@ def _json_error(request: Request, status: int, code: str,
         status_code=status,
         headers=_cors_headers(request.headers.get("origin")),
     )
+
+
+def _refus_lecture_d_org(request: Request, ecart: lecture_d_org.Ecart) -> JSONResponse:
+    """Le refus d'un jeton de lecture d'org : un code, et sa raison dans `details`."""
+    return _json_error(request, 403, lecture_d_org.CODE, ecart.detail,
+                       {"reason": ecart.raison})
 
 
 def _json(request: Request, payload: dict, status: int = 200,

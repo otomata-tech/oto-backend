@@ -410,8 +410,8 @@ def load_returns() -> dict[str, OAuthReturn]:
     """Les retours déclarés, une fois chargés les modules qui les déclarent — quel que
     soit l'ordre d'import du processus (serveur, test, script)."""
     from . import (api_oauth, google, hubspot, instagram_meta, jefacture,  # noqa: F401
-                   linkedin_ads, mento, meta_ads, microsoft, salesforce, sellsy, slack,
-                   stripe, ubersuggest, wordpress, zoho)
+                   linkedin_ads, mento, meta_ads, microsoft, posthog, salesforce, sellsy,
+                   slack, stripe, ubersuggest, wordpress, zoho)
     return dict(_RETURNS)
 
 

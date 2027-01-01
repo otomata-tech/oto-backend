@@ -31,6 +31,7 @@ CHEMINS = {
     "mento": "/api/mento/oauth/callback",
     "meta_ads": "/api/meta_ads/oauth/callback",
     "microsoft": "/api/microsoft/oauth/callback",
+    "posthog": "/api/posthog/oauth/callback",
     "salesforce": "/api/salesforce/oauth/callback",
     "sellsy": "/api/sellsy/oauth/callback",
     "slack": "/api/slack/oauth/callback",

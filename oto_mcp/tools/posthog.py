@@ -116,6 +116,18 @@ def _upstream_message(e) -> str:
     return f"PostHog refused the request (HTTP {status}): {detail}"
 
 
+def _oauth_message(e) -> str:
+    """A refusal on a "Connect with PostHog" token: no `phx_` advice, which would mislead."""
+    body = e.body if isinstance(e.body, dict) else {}
+    detail = body.get("detail") or body.get("error") or ""
+    if e.status_code == 401:
+        return (f"PostHog refused the sign-in token (HTTP 401): {detail} — retry once; if "
+                "it persists, reconnect PostHog from your connectors page.")
+    return (f"PostHog refused this request (HTTP 403): {detail} — the PostHog sign-in "
+            "does not grant it (read-only scopes, or a project outside the consent). "
+            "Reconnect choosing that project, or use a personal key with that scope.")
+
+
 def _verify(fields: dict, config: dict | None = None,
             instance: tuple | None = None) -> None:
     """"Test the connection" probe: identity → project → query.
@@ -126,11 +138,20 @@ def _verify(fields: dict, config: dict | None = None,
     unusable — hence the three steps, the last one really exercising `/query/`.
     """
     from oto.tools.posthog.client import PostHogClient
+    from ..auth import posthog as posthog_auth
     cfg = config or {}
+    cle = fields.get("api_key")
+    if posthog_auth.is_oauth(fields):
+        # A "Connect with PostHog" row: renewed on the very row tested (`instance`),
+        # then probed like a key — a dead sign-in fails here as it should.
+        if instance is None:
+            raise RuntimeError("A PostHog sign-in can only be tested once saved.")
+        cle = posthog_auth.access_token_for(tuple(instance), fields)
+        cfg = {**cfg, "host": fields.get("host"), "project_id": fields.get("project_id")}
     titulaire = egress.titulaire_d_instance(instance)
     _check_host(cfg.get("host"), titulaire=titulaire)
     client = egress_transport.pinned(
-        PostHogClient(fields["api_key"], host=cfg.get("host") or None,
+        PostHogClient(cle, host=cfg.get("host") or None,
                       project_id=cfg.get("project_id") or None),
         connector="posthog", field="host", titulaire=titulaire)
     client.current_user()
@@ -150,12 +171,36 @@ def register(mcp: FastMCP) -> None:
 
     connector_verify.register("posthog", _verify)
 
+    from ..auth import posthog as posthog_auth
+
+    import contextvars
+
+    # The OAuth row `_client()` used in THIS call (a context variable: concurrent calls
+    # never see each other's), for a 401 to drop its cached access token. A pasted
+    # key leaves it empty: nothing changes for it.
+    _signe: contextvars.ContextVar = contextvars.ContextVar("posthog_oauth_row",
+                                                            default=None)
+
+    def _jeton_oauth(fields) -> str:
+        ligne = posthog_auth.ligne_courante()
+        _signe.set((ligne, fields.get("refresh_token") or ""))
+        try:
+            return posthog_auth.access_token_for(ligne, fields)
+        except (posthog_auth.PostHogReauthRequired,
+                posthog_auth.PostHogRenewalRefused) as e:
+            raise _bad(str(e))
+
     def _client() -> PostHogClient:
         fields = access.resolve_credential_fields("posthog")
         titulaire = egress.titulaire_des_champs(fields)
         _check_host(fields.get("host"), titulaire=titulaire)
+        _signe.set(None)
+        # "Connect with PostHog" (refresh token) or a pasted personal key — same client,
+        # Bearer either way: the lib refuses only `phc_`/`phs_`, an OAuth `pha_` passes.
+        cle = (_jeton_oauth(fields) if posthog_auth.is_oauth(fields)
+               else fields["api_key"])
         return egress_transport.pinned(
-            PostHogClient(fields["api_key"], host=fields.get("host") or None,
+            PostHogClient(cle, host=fields.get("host") or None,
                           project_id=fields.get("project_id") or None),
             connector="posthog", field="host", titulaire=titulaire)
 
@@ -165,6 +210,11 @@ def register(mcp: FastMCP) -> None:
         except ValueError as e:
             raise _bad(str(e))
         except UpstreamHTTPError as e:
+            oauth = _signe.get()
+            if oauth and e.status_code in (401, 403):
+                if e.status_code == 401:
+                    posthog_auth.oublier(*oauth)
+                raise _bad(_oauth_message(e))
             raise _bad(_upstream_message(e))
 
     # ================================================================

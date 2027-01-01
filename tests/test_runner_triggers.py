@@ -1275,11 +1275,11 @@ def test_une_personne_qui_passe_un_handoff_est_bornee_par_la_file(agent_lancable
 
 
 # ── la liste se LIT par pages (feedback 2568) ─────────────────────────────────
-# Un run hébergé lit ~120 000 caractères d'un tool result : la liste de l'org 196
-# (~420 000) arrivait coupée, le superviseur ne voyait que les agents jusqu'à l'id 142.
+# Un run hébergé lit ~120 000 caractères d'un tool result : la liste d'une grande org
+# arrivait coupée, un agent superviseur n'en voyait que le début.
 
 def _liste_d_org(monkeypatch, n=7):
-    agents = [{"id": i, "org_id": 2, "sub": "alexis", "label": f"agent {i}",
+    agents = [{"id": i, "org_id": 2, "sub": "jane-example", "label": f"agent {i}",
                "procedure": "p", "enabled": i % 2 == 0, "cron": "0 8 * * *",
                "tz": "Europe/Paris", "model": "claude-sonnet-5", "kind": "schedule",
                "input": "x" * 3000, "tools": ["oto_doc"] * 20,

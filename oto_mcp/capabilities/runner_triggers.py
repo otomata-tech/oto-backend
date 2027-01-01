@@ -230,8 +230,8 @@ class TriggerInput(BaseModel):
         "create/update: switch the agent on or off. list: only the agents switched on "
         "(`true`) or off (`false`); omitted = both."))
     #: `list` : la PAGE (`offset` + `limit`), dans l'ordre des ids — le seul ordre qui
-    #: tienne d'une page à l'autre. Une liste d'org entière dépasse ce qu'un run hébergé
-    #: peut lire (~420 000 caractères pour l'org 196, coupés vers 120 000 : feedback 2568).
+    #: tienne d'une page à l'autre. Une liste d'une grande org dépasse ce qu'un run hébergé
+    #: peut lire (des centaines de milliers de caractères, coupés vers 120 000 : feedback 2568).
     offset: Optional[int] = Field(default=None, ge=0, description=(
         "list only: skip this many agents (ordered by id) — the page starts after them. "
         "Pass back the reply's `next_offset` to read the next page."))
@@ -1125,9 +1125,9 @@ def _avec_hook(org_id: int, t: dict, compte: Optional[dict] = None,
 LISTE_PAGE_MAX = 500
 
 #: `op=list view=compact` : la CARTE d'un agent — de quoi trier, écarter et choisir
-#: quoi ouvrir (`op=get`). Né du superviseur de l'org 196 (feedback 2568) : la liste
-#: entière (~420 000 caractères) était coupée vers 120 000, il ne voyait que les
-#: agents jusqu'à l'id 142.
+#: quoi ouvrir (`op=get`). Né d'un agent superviseur (feedback 2568) : la liste
+#: entière était coupée vers 120 000 caractères, il ne voyait que les
+#: premiers agents.
 CARTE_AGENT = ("id", "label", "procedure", "kind", "enabled", "cron", "tz", "next_due",
                "model", "sub", "folder", "project_id", "recipe", "last_run",
                "last_done_at", "expired_count", "my_access")

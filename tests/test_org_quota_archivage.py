@@ -570,9 +570,14 @@ def test_la_console_admin_dit_aussi_l_org_deja_archivee(store):
                    "already_archived": True}
 
 
-def test_un_retrait_ne_promeut_jamais_une_org_archivee(store):
+def test_un_retrait_ne_promeut_jamais_une_org_archivee(store, monkeypatch):
     """Retiré de son org active, le compte bascule sur sa plus ancienne org VIVANTE :
     une org archivée plus ancienne ne redevient pas son contexte."""
+    # Ce banc n'a que les tables d'org : ce que le départ emporte d'autre se prouve sur le
+    # schéma entier (`orgs/test_depart_org_db.py`).
+    from oto_mcp.db import depart_org
+    monkeypatch.setattr(depart_org, "lire", lambda *a: {})
+    monkeypatch.setattr(depart_org, "nettoyer", lambda *a: None)
     archivee = _espace(store, SUB, "Mon espace")          # la plus ancienne
     store.archive_org(archivee)
     perso = _perso(store, SUB, "Espace perso")            # vivante, plus récente

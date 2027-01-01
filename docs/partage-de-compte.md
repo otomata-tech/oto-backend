@@ -138,8 +138,10 @@ lui signale.
   épinglé : refus de l'instance perso désignée).
 - **Le prêt suit son propriétaire** : en pause, il est suspendu (refus nommé
   `lender_suspended`) ; quand le propriétaire quitte l'org, ses prêts nés dans cette org
-  cessent, à une personne comme à une équipe (refus nommé `lender_left_org` à l'épinglage,
-  prêt à une équipe ignoré) — lu à chaque appel, rien n'est détaché du coffre.
+  cessent, à une personne comme à une équipe : **la clé est supprimée avec le départ**, et
+  chaque prêt laisse un `revoke` au journal (§ Quitter une org). La garde à la lecture
+  (refus nommé `lender_left_org` à l'épinglage, prêt à une équipe ignoré) reste, pour les
+  départs d'avant cette règle.
 - **La pose et le retrait se journalisent** : qui, quoi, vers qui, quand
   (`connector_loan_events`, révision `0058_journal_des_prets`), dans la transaction qui
   écrit le `share_side` ; seul un geste qui change l'état y entre, jamais un secret.
@@ -147,6 +149,41 @@ lui signale.
   `GET /api/orgs/{id}/loans`) : prêteur, compte, emprunteur, services, date de la dernière
   pose journalisée (`since: null` pour un prêt antérieur au journal). La lecture par le
   propriétaire reste à exposer (lot 4, avec l'écran).
+
+## Quitter une org (décision du 30/12/2026)
+
+Partir d'une org, ou en être retiré, retire de CETTE org ce que la personne y avait
+branché (`db/depart_org.py`, dans la transaction de `org_store.remove_org_member`). La
+pause d'un compte, elle, ne détruit toujours rien (ADR 0062-D4) : elle est réversible et
+souvent subie, un départ est un geste explicite.
+
+| Quoi | Au départ | Reste |
+|---|---|---|
+| Abonnement de modèles | ses prêts au pool et ses ouvertures dans l'org | la connexion, ses autres orgs |
+| Clés du coffre (`member`) | supprimées, leurs prêts avec | clés `user`, de l'org, des équipes, de ses autres orgs |
+| Messagerie hébergée | comptes déliés ; siège plateforme supprimé chez le fournisseur si aucune autre org ne s'en sert (**irréversible**) | la ligne, preuve de propriété |
+| Prêts de messagerie | ceux de l'org, dans les deux sens (ci-dessous), et les pointeurs qui les suivaient | prêts vers ou depuis l'extérieur |
+| Agents | éteints (`updated_by` = qui agit) ; occurrences programmées périmées, événements de webhook retenus | l'agent et son propriétaire : un admin le reprend (`take_over`) |
+
+**Quels prêts de messagerie nommés tombent.** Un prêt (`connector_account_grants`) ne dit
+pas dans quelle org il est né. Entre deux membres de l'org quittée, il tombe, sauf s'ils
+partagent une autre org vivante où le compte prêté est branché. Avec quelqu'un qui n'est
+pas membre de l'org quittée, c'est un partage voulu vers l'extérieur : il reste. Un prêt à
+une équipe de l'org tombe toujours. Un prêt de clé du coffre REÇU à titre personnel reste
+aussi : il est le consentement du prêteur, qui le reprend (`op=unlend`).
+
+**Chez les fournisseurs, hors transaction** (`capabilities/orgs/_depart.py`) : l'app
+HubSpot se désinstalle avant (il faut la clé), les sièges de messagerie se rendent après.
+Un fournisseur en panne ne retient pas la personne : l'échec se journalise, un siège resté
+vivant lève le signal `gap`/`billing` (`docs/unipile.md` § Délier un canal).
+
+**L'aperçu** : `GET /api/me/orgs/{id}/departure` (la personne) et
+`GET /api/orgs/{id}/members/{sub}/departure` (admin de l'org, session complète) rendent le
+même corps, lu par la même sélection que le nettoyage : `claude`, `connections`,
+`messaging`, `borrowed_accounts`, `agents`, toujours présents, vides s'il n'y a rien.
+
+**Les départs d'avant ne sont pas repris** : leurs restes sont en base, tenus par les
+gardes à la lecture — sauf les prêts de messagerie, que rien ne juge à la lecture.
 
 ## Les règles de comptes (oto-backend#1499, étape 3)
 

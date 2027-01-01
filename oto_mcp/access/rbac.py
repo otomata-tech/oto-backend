@@ -91,7 +91,8 @@ def _refuser_si_preteur_en_pause(ref) -> None:
 
 def _refuser_si_preteur_parti(ref) -> None:
     """A loan stops when its lender leaves the org it was made in — to a person as to a
-    team; nothing is detached, the row and its `share_side` stay (ADR 0062-D4)."""
+    team. Leaving now deletes the key itself (`db.depart_org`); this guard holds for the
+    rows that departures from before that rule left behind."""
     from .. import roles
     if not roles.is_org_member(ref.sub, ref.org_id):
         raise McpError(ErrorData(

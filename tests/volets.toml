@@ -198,6 +198,7 @@ chemins = [
   "oto_mcp/auth/mcp_discovery.py",
   "oto_mcp/middleware/**",
   "oto_mcp/org_store/**",
+  "oto_mcp/db/depart_org.py",
   "oto_mcp/org_created_hook.py",
   "oto_mcp/credentials_store.py",
   "oto_mcp/anthropic_cle.py",

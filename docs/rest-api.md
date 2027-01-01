@@ -1359,7 +1359,8 @@ déploiement : **`docs/version-servie.md`**.
   l'authentification (`allow_api_token=False`, la route entière) :
   `DELETE /api/orgs/{id}` et `DELETE /api/admin/orgs/{id}` (archiver une org),
   `POST|DELETE /api/orgs/{id}/members/{sub}` et leurs miroirs `/api/admin/…` (rôle,
-  retrait), `POST|DELETE /api/groups/{id}/members/{sub}`, `PUT /api/orgs/{id}/mfa`,
+  retrait), `GET /api/orgs/{id}/members/{sub}/departure` (ce que le retrait emporte :
+  `docs/partage-de-compte.md` § Quitter une org), `POST|DELETE /api/groups/{id}/members/{sub}`, `PUT /api/orgs/{id}/mfa`,
   `POST /api/admin/users/{sub}/role`, `POST /api/admin/users/{sub}/reset-mfa`
   — en plus des jetons et clés ci-dessus. **Sur la face MCP** (qui accepte un jeton `oto_`
   non porté) et pour les gestes CONDITIONNELS, la même garde vit dans le handler, même code :

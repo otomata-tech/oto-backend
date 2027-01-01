@@ -2853,6 +2853,8 @@ pool. La reprise ne RELÂCHE pas la règle, elle change le propriétaire — l'a
 
 - **Admin d'org seulement** (`roles.is_org_admin`), sinon `403 org_admin_required`.
   Reprendre son propre agent ne fait rien (`jobs_moved: 0`).
+- Le départ du propriétaire **éteint** ses agents (`docs/partage-de-compte.md` § Quitter
+  une org) : après la reprise, il reste à les rallumer.
 - ⚠️ **Seulement si le propriétaire n'est plus membre de l'org** — membre RÉEL, lu dans
   `org_members` (`org_store.get_org_role`), pas le rôle effectif, qui fait d'un super
   admin un admin de toute org et rendait son agent irreprenable une fois parti —, sinon

@@ -125,6 +125,8 @@ from . import (
     regles_de_comptes,
     # NON aplati : `poser`/`suivre` sont trop communs — `db.sous_instances.<fn>`.
     sous_instances,
+    # NON aplati : `lire`/`nettoyer` sont trop communs — `db.depart_org.<fn>`.
+    depart_org,
 )
 
 # Ré-export plat (publics + privés à un underscore). Les noms dunder restent au

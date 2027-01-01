@@ -21,6 +21,7 @@ from .._types import (AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestB
                       cap_limit)
 from ..registry import CAPABILITIES
 from .._session_exigee import exiger_session
+from . import _depart
 from .core import refuser_maison_sous_verrou
 
 _ID = {"id": "org_id"}  # placeholder de route {id} → champ Input org_id
@@ -249,7 +250,7 @@ def _remove_member(ctx: ResolvedCtx, inp: RemoveMemberInput) -> dict:
     # Anti-lockout : ne pas retirer le dernier org_admin.
     if org_store.get_org_role(inp.org_id, target_sub) == "org_admin" and _count_org_admins(inp.org_id) <= 1:
         raise AuthzDenied(409, "last_org_admin", "Impossible de retirer le dernier org_admin.")
-    if not org_store.remove_org_member(inp.org_id, target_sub, actor=ctx.sub):
+    if not _depart.retirer(inp.org_id, target_sub, actor=ctx.sub):
         raise AuthzDenied(404, "not_a_member", "Cible non-membre de l'org.")
     _rendre_un_espace(target_sub)
     return {"ok": True, "org_id": inp.org_id, "sub": target_sub, "removed": True}
@@ -278,10 +279,21 @@ def _leave_org(ctx: ResolvedCtx, inp: LeaveOrgInput) -> dict:
     if role == "org_admin" and _count_org_admins(inp.org_id) <= 1:
         raise AuthzDenied(409, "last_org_admin",
                           "Tu es le dernier admin — nomme un autre admin avant de quitter l'org.")
-    if not org_store.remove_org_member(inp.org_id, ctx.sub, actor=ctx.sub):
+    if not _depart.retirer(inp.org_id, ctx.sub, actor=ctx.sub):
         raise AuthzDenied(404, "not_a_member", "Tu n'es pas membre de cette org.")
     _rendre_un_espace(ctx.sub)
     return {"ok": True, "org_id": inp.org_id, "left": True}
+
+
+def _my_departure(ctx: ResolvedCtx, inp: LeaveOrgInput) -> dict:
+    refuser_maison_sous_verrou(ctx, "me.departure")
+    _require_org_exists(inp.org_id)
+    return _depart.apercu(inp.org_id, ctx.sub)
+
+
+def _member_departure(ctx: ResolvedCtx, inp: RemoveMemberInput) -> dict:
+    exiger_session("Voir ce qu'emporte le départ d'un membre")  # `_session_exigee`
+    return _depart.apercu(inp.org_id, _resolve_target(inp.target))
 
 
 class LeftOrg(BaseModel):
@@ -379,7 +391,10 @@ CAPABILITIES += [
     Capability(
         key="org.member.remove", handler=_remove_member, Input=RemoveMemberInput,
         authz=ORG_ADMIN_OF("org_id"), Output=MemberRemoved,
-        description="Remove a member (by email or sub) from an org you administer.",
+        description=("Remove a member (by email or sub) from an org you administer. Their "
+                     "connections and hosted messaging accounts in this org are deleted for "
+                     "good, and their agents here are switched off (`org.member.departure` "
+                     "lists them first)."),
         # MCP fusionné dans oto_admin_org_member(op=remove). REST conservé (dashboard).
         # Session interactive seule (`_session_exigee`) sur les DEUX paliers.
         rest=(RestBinding("DELETE", "/api/orgs/{id}/members/{sub}",
@@ -401,9 +416,33 @@ CAPABILITIES += [
                               "c'est ta seule org — rejoins-en ou crée-en une autre avant"),
                 DeclaredError(409, "last_org_admin",
                               "tu es le dernier admin — nomme un successeur avant")),
-        description="Leave an org you belong to (self-removal). Refused for your personal org or if you are its last admin.",
+        description=("Leave an org you belong to (self-removal). Refused for your last org or if "
+                     "you are its last admin. Your connections and hosted messaging accounts in "
+                     "this org are deleted for good, and your agents here are switched off "
+                     "(`me.departure` lists them first)."),
         # Self-service dashboard (REST-only) : quitter depuis « paramètres » de l'org.
         rest=RestBinding("DELETE", "/api/me/orgs/{id}/membership", {"id": "org_id"}),
+    ),
+    Capability(
+        key="me.departure", handler=_my_departure, Input=LeaveOrgInput,
+        authz=SUB_ONLY, Output=_depart.DeparturePreview,
+        errors=(DeclaredError(403, "org_out_of_job",
+                              "sous le jeton d'un agent hébergé"),
+                DeclaredError(404, "unknown_org", "l'org n'existe pas"),
+                DeclaredError(404, "not_a_member", "tu n'es pas membre de cette org")),
+        description=("What leaving this org removes: my plan here, my connections, my "
+                     "messaging accounts, the accounts I borrow, and the agents it "
+                     "switches off. Read only, no secret."),
+        rest=RestBinding("GET", "/api/me/orgs/{id}/departure", {"id": "org_id"}),
+    ),
+    Capability(
+        key="org.member.departure", handler=_member_departure, Input=RemoveMemberInput,
+        authz=ORG_ADMIN_OF("org_id"), Output=_depart.DeparturePreview,
+        errors=(DeclaredError(404, "not_a_member", "cible non-membre de l'org"),),
+        description=("What removing this member takes away, before doing it: same body "
+                     "as `me.departure`. Read only, no secret."),
+        rest=RestBinding("GET", "/api/orgs/{id}/members/{sub}/departure",
+                         {"id": "org_id", "sub": "target"}, allow_api_token=False),
     ),
     Capability(
         key="org.member.events", handler=_member_events, Input=MemberEventsInput,

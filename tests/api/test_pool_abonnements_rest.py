@@ -275,6 +275,27 @@ def test_une_org_quittee_sort_de_used_in_et_ne_bloque_pas_le_patch(client, abonn
     client.patch(f"{_ME}/{_F}", json={"used_in": []}, headers=_h(o["membre"]))
 
 
+def test_un_pret_reste_a_une_org_quittee_ne_bloque_pas_le_patch(client, abonne, option):
+    """Un prêt laissé par un départ d'AVANT le nettoyage (`db.depart_org`) : `lent_to` ne
+    le rend plus, et le front qui renvoie l'ensemble plus une org n'est pas refusé."""
+    from oto_mcp import org_store
+    from oto_mcp.db._conn import _connect
+    o = abonne
+    option.add(o["membre"])
+    quittee = org_store.create_org("Org quittée", created_by=o["admin"])
+    org_store.add_org_member(quittee, o["membre"], "org_member")
+    r = client.patch(f"{_ME}/{_F}", json={"lent_to": [quittee]}, headers=_h(o["membre"]))
+    assert r.status_code == 200, r.text
+    with _connect() as conn:    # le reste d'avant : l'appartenance seule est partie
+        conn.execute("DELETE FROM org_members WHERE org_id = %s AND sub = %s",
+                     (quittee, o["membre"]))
+    (mien,) = client.get(_ME, headers=_h(o["membre"])).json()["subscriptions"]
+    r = client.patch(f"{_ME}/{_F}", json={"lent_to": [*mien["lent_to"], o["id"]]},
+                     headers=_h(o["membre"]))
+    assert r.status_code == 200 and r.json()["lent_to"] == [o["id"]], r.text
+    client.patch(f"{_ME}/{_F}", json={"lent_to": []}, headers=_h(o["membre"]))
+
+
 def test_rien_n_est_prete_par_defaut(client, abonne):
     (mien,) = client.get(_ME, headers=_h(abonne["membre"])).json()["subscriptions"]
     assert mien["lent_to"] == []

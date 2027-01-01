@@ -37,6 +37,9 @@ def _patch(monkeypatch, *, org=True, derniere=False, role="org_member",
     monkeypatch.setattr(om.org_store, "list_orgs_for_user",
                         lambda sub: [{"org_id": 7}] + ([] if derniere else [{"org_id": 99}]))
     monkeypatch.setattr(om.org_store, "ensure_home_org", _jamais)
+    # Rien de branché dans l'org (ce que le départ emporte : `orgs/test_depart_org_db.py`).
+    monkeypatch.setattr(om.db.depart_org, "apercu",
+                        lambda oid, sub: {"cles": [], "comptes": []})
     return calls
 
 

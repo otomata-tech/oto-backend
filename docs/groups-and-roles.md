@@ -274,8 +274,9 @@ Stores : `group_store.py` (miroir d'`org_store` au grain groupe — **hors proc�
   qui ont fusionné dans `org_store/instructions.py`). **Aucun module
 du package `org_store/` n'importe `group_store`** : l'invariant org↔groupe est
 tenu en SQL direct dans `org_store/members.py` (`remove_org_member` sort le membre
-de tous les groupes de l'org, `set_active_org` invalide le groupe actif) → pas de
-cycle. Règle **vérifiée** depuis la découpe du 2026-08-27 par
+de tous les groupes de l'org, et ce qu'il y avait branché part avec lui :
+`docs/partage-de-compte.md` § Quitter une org ; `set_active_org` invalide le groupe
+actif) → pas de cycle. Règle **vérifiée** depuis la découpe du 2026-08-27 par
 `tests/test_org_store_surface_frozen.py`, plus seulement tenue à la main. Surfaces : capacités `capabilities/groups*.py` (REST `/api/orgs/{id}/groups`,
 `/api/groups/{id}*`, `/api/me/active-group` + MCP `oto_*_group*`). `/api/me`
 expose `active_group`/`active_group_name`/`group_role` ; `providers[].mode` peut

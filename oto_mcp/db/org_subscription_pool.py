@@ -44,8 +44,8 @@ def preteur_servable(sonde: bool = False) -> str:
 PRETEUR_SERVABLE = preteur_servable()
 
 # Le prêt `l` vaut : son abonnement existe, et son auteur est TOUJOURS membre de
-# l'org. Quitter l'org rend le prêt inerte sans qu'aucun chemin de départ n'ait à
-# penser à lui.
+# l'org. Un départ supprime ses prêts (`db.depart_org`) ; la jointure tient ceux que les
+# départs d'avant ont laissés.
 PRET_VIVANT = (
     "JOIN user_model_subscriptions ab ON ab.sub = l.sub AND ab.famille = l.famille "
     "JOIN org_members om ON om.org_id = l.org_id AND om.sub = l.sub")
@@ -393,11 +393,16 @@ def preteurs(org_id: int, famille: str) -> list[dict]:
 
 
 def orgs_pretees(sub: str, famille: str) -> list[int]:
-    """Les orgs au pool desquelles cette personne prête cet abonnement."""
+    """Les orgs au pool desquelles cette personne prête cet abonnement.
+
+    Seulement celles dont elle est TOUJOURS membre (comme `user_subscriptions.
+    orgs_servies`) : un prêt laissé à une org quittée ne sert plus, et le rendre ferait
+    refuser le PATCH qui renvoie l'ensemble."""
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT org_id FROM user_model_subscription_loans "
-            "WHERE sub = %s AND famille = %s ORDER BY org_id",
+            "SELECT l.org_id FROM user_model_subscription_loans l "
+            "JOIN org_members om ON om.org_id = l.org_id AND om.sub = l.sub "
+            "WHERE l.sub = %s AND l.famille = %s ORDER BY l.org_id",
             (sub, famille)).fetchall()
     return [r["org_id"] for r in rows]
 

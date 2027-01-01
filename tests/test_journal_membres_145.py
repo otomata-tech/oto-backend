@@ -40,10 +40,10 @@ def _appels_du_store() -> list[tuple[str, int, ast.Call]]:
 
 
 def test_le_banc_voit_les_appels():
-    """Le garde ne vaut que s'il voit quelque chose : les sept chemins connus au
-    25/09/2026 (création d'org ×2, ajout, changement de rôle, retrait, départ,
-    espace personnel, invitation)."""
-    assert len(_appels_du_store()) >= 7
+    """Le garde ne vaut que s'il voit quelque chose : les six chemins connus au
+    30/12/2026 (création d'org ×2, ajout ou changement de rôle, espace personnel,
+    invitation ; retrait et départ n'en font qu'un, `capabilities/orgs/_depart.retirer`)."""
+    assert len(_appels_du_store()) >= 6
 
 
 def test_chaque_appel_de_production_nomme_son_acteur():

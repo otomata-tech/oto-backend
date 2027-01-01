@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from ..db import _connect, apres_commit, upsert_user
+from ..db import _connect, apres_commit, depart_org, upsert_user
 from ..db.lecture_d_appel import lecture_d_appel
 from ..db.org_d_inscription import seule_d_inscription
 
@@ -256,7 +256,8 @@ def remove_org_member(org_id: int, sub: str, *, actor: Optional[str] = None) -> 
     la plus ancienne restante (mirroir delete_google_oauth).
 
     Journalise `removed` (ancien rôle, `actor` = qui agit, lui-même s'il part) dans la
-    transaction du retrait. Aucune notification à la personne retirée."""
+    transaction du retrait, où part aussi ce qu'il avait branché ICI (`db.depart_org`).
+    Aucune notification à la personne retirée."""
     with _connect() as conn:
         with conn.transaction():
             gone = conn.execute(
@@ -266,6 +267,7 @@ def remove_org_member(org_id: int, sub: str, *, actor: Optional[str] = None) -> 
             removed = gone is not None
             if removed:
                 _journaliser(conn, org_id, sub, "removed", gone["org_role"], None, actor)
+                part = depart_org.lire(conn, org_id, sub)   # avant la sortie des équipes
                 # Retirer de l'org = sortir de tous ses groupes (ADR 0012 :
                 # l'appartenance groupe est subordonnée à l'appartenance org).
                 conn.execute(
@@ -284,6 +286,7 @@ def remove_org_member(org_id: int, sub: str, *, actor: Optional[str] = None) -> 
                     "DELETE FROM org_favorites WHERE org_id = %s AND owner_sub = %s",
                     (org_id, sub),
                 )
+                depart_org.nettoyer(conn, org_id, sub, actor, part)
                 has_active = conn.execute(
                     "SELECT 1 FROM org_members WHERE sub = %s AND is_active", (sub,)
                 ).fetchone()

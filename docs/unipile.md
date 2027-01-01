@@ -772,6 +772,9 @@ Désormais :
    `seat: alive`, `reason: in_use_elsewhere`, sans signal ; une suppression faite rend
    `seat: deleted`.
 
+**Quitter l'org délie de même** tous ses comptes de messagerie dans cette org, et retire
+les prêts qui les visaient (`docs/partage-de-compte.md` § Quitter une org).
+
 Sans org courante, la déconnexion est refusée (400 `no_org_context`) : il n'y a rien à délier.
 
 ⚠️ Un compte **BYO** (`platform_seat = false`) vit sur l'abonnement de l'org : jamais supprimé.

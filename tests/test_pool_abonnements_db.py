@@ -271,11 +271,25 @@ def test_un_pret_ne_sert_QUE_l_org_a_laquelle_il_est_fait(live):
 
 def test_un_membre_PARTI_ne_prete_plus(live):
     from oto_mcp import org_store
+    from oto_mcp.db import org_subscription_pool as P
     oid = _org("depart", "depart-dem", "depart-p")
     _abonne("depart-p", pret_a=[oid])
     _travail(oid, "depart-dem")
     org_store.remove_org_member(oid, "depart-p")
-    assert _claim(oid) is None, "le prêt survit en base mais ne sert plus : non membre"
+    assert _claim(oid) is None
+    assert P.orgs_pretees("depart-p", _F) == [], "le départ emporte le prêt"
+
+
+def test_un_pret_reste_d_un_VIEUX_depart_ne_sert_pas(live):
+    """Un départ d'avant le nettoyage (`db.depart_org`) a laissé son prêt en base : la
+    réservation joint l'appartenance, il est inerte."""
+    from oto_mcp.db._conn import _connect
+    oid = _org("vieux", "vieux-dem", "vieux-p")
+    _abonne("vieux-p", pret_a=[oid])
+    _travail(oid, "vieux-dem")
+    with _connect() as conn:
+        conn.execute("DELETE FROM org_members WHERE org_id = %s AND sub = 'vieux-p'", (oid,))
+    assert _claim(oid) is None, "le prêt est en base mais ne sert plus : non membre"
 
 
 def test_une_org_en_PERSONNEL_ignore_les_prets(live):

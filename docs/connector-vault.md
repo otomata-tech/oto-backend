@@ -894,8 +894,9 @@ quitte l'org, se met en pause, suspend l'instance, ou que l'org interdit la clé
 ce connecteur (#1239, refusé aussi à la pose) ; un nom de compte que l'équipe détient déjà
 masque le prêt ; l'équipe ne le renomme pas et n'en fait pas son défaut
 (`connectors.identities._refuse_lent`). Un prêt à une PERSONNE (`user:<sub>`) s'épingle
-(`_instance=`) et cesse de même quand son prêteur quitte l'org où il est né (refus
-`lender_left_org`, `access.guard_instance_access`) — rien n'est détaché. La garde des
+(`_instance=`) et cesse de même quand son prêteur quitte l'org où il est né : la clé part
+avec lui (`docs/partage-de-compte.md` § Quitter une org) ; le refus `lender_left_org`
+(`access.guard_instance_access`) tient les départs d'avant. La garde des
 niveaux d'accès juge un prêt désigné sous l'org du prêteur et sous l'équipe emprunteuse
 (`connectors/access_level_gate._loan_contexts`).
 

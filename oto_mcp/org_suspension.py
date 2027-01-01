@@ -64,7 +64,7 @@ CODE = "org_suspended"
 #: consomme ou agit dans l'org (`me.tools.call`, `me.project_file.*`, les connexions).
 OUVERTES = frozenset({
     # se repérer, changer d'org, en partir
-    "me.get", "me.context", "me.leave_org",
+    "me.get", "me.context", "me.leave_org", "me.departure",
     "org.list", "org.get", "org.use_org", "org.set_home", "org.clear",
     # rejoindre une AUTRE org par l'invitation qui y attend : l'appel résout sous
     # l'org maison, mais l'org rejointe est `{id}` — c'est elle que la capacité juge.

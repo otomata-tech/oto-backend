@@ -231,6 +231,7 @@ def _sortie(monkeypatch, restantes):
     monkeypatch.setattr(M, "_require_org_exists", lambda org_id: None)
     monkeypatch.setattr(org_store, "get_org_role", lambda org_id, sub: "org_member")
     monkeypatch.setattr(org_store, "remove_org_member", lambda org_id, sub, actor=None: True)
+    monkeypatch.setattr(db.depart_org, "apercu", lambda org_id, sub: {"cles": [], "comptes": []})
     monkeypatch.setattr(org_store, "list_orgs_for_user", lambda sub: restantes)
     monkeypatch.setattr(db, "get_user", lambda sub: {"email": "a@b.c", "name": "A"})
     crees = []

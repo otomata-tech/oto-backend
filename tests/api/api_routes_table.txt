@@ -1010,8 +1010,6 @@ POST /api/datastores/{datastore}/columns/{column}/comments -> _handler
 OPTIONS /api/datastores/{datastore}/columns/{column}/comments -> options_handler
 DELETE /api/datastores/{datastore}/columns/{column}/comments/{comment_id} -> _handler
 OPTIONS /api/datastores/{datastore}/columns/{column}/comments/{comment_id} -> options_handler
-POST /api/me/forms -> _handler
-OPTIONS /api/me/forms -> options_handler
 POST /api/me/access-requests -> _handler
 OPTIONS /api/me/access-requests -> options_handler
 GET,HEAD /api/me/access-requests -> _handler

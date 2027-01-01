@@ -5,13 +5,15 @@ Synchrone À DESSEIN : la route l'appelle hors de la boucle (`run_in_threadpool`
 
 L'ordre est le contrat, et chaque étape a une raison :
 
-1. le lien (empreinte), le formulaire, son état — fermé, expiré, lien révoqué ou servi ;
+1. l'instance sert des formulaires (`formulaires_ouverts`), puis le lien (empreinte), le
+   formulaire, son état — fermé, expiré, lien révoqué ou servi, org archivée ;
 2. l'org du tableau n'est pas suspendue — l'appel n'a pas de `sub`, aucune garde
    d'appel ne le verrait (`docs/orgs-suspendues.md`) ;
 3. le pot de miel : accepté EN SILENCE, rien d'écrit, aucune place prise ;
 4. le débit par adresse, puis le jugement de la réponse (rien n'est pris avant : une
    réponse à corriger ne brûle ni la place du jour ni un lien à usage unique) ;
-5. la place du jour, puis l'usage unique — chacun RENDU si l'écriture échoue ;
+5. la place du jour, puis l'usage unique — chacun RENDU si l'écriture échoue (sauf la
+   place d'une réponse en double : voir `recevoir`) ;
 6. l'écriture, sous l'org, signée `service:form:<id>` ;
 7. l'agent prévenu, s'il y en a un — son refus ne fait jamais échouer la réception.
 """
@@ -25,6 +27,7 @@ from ..db import formulaires as dbf
 from ..db import jetons_de_lien
 from . import declaration as decl
 from . import formulaires as fm
+from . import formulaires_ouverts
 from .errors import (BusinessKeyExists, BusinessKeyRequired, DatastoreNotFound,
                      DatastoreReadOnly, RowNotFound)
 
@@ -37,7 +40,7 @@ INTROUVABLE = "This form link is not valid."
 
 def _resoudre(jeton: str, *, avec_page: bool = False) -> dict:
     """Le lien et son formulaire, ouverts — ou `FormRefus`."""
-    if not jeton or len(jeton) > 200:
+    if not formulaires_ouverts.ouverts() or not jeton or len(jeton) > 200:
         raise fm.FormRefus(404, "form_not_found", INTROUVABLE)
     lien = dbf.par_empreinte(jetons_de_lien.empreinte(jeton), avec_page=avec_page)
     if lien is None or lien.get("revoked_at") is not None:
@@ -50,16 +53,21 @@ def _resoudre(jeton: str, *, avec_page: bool = False) -> dict:
         raise fm.FormRefus(410, "form_closed", "This form is closed.")
     if lien.get("single_use") and lien.get("used_at") is not None:
         raise fm.FormRefus(410, "link_used", "This link has already been used.")
-    from .. import org_suspension
+    from .. import org_store, org_suspension
+    if org_store.is_archived_org(int(lien["org_id"])):
+        raise fm.FormRefus(410, "form_closed", "This form is closed.")
     if org_suspension.refus(int(lien["org_id"])):
         raise fm.FormRefus(403, org_suspension.CODE, "This form is not available.")
     return lien
 
 
-def _schema(ns_id: int) -> Optional[dict]:
+def _schema(lien: dict) -> Optional[dict]:
+    """Le schéma du tableau, s'il appartient TOUJOURS à l'org du formulaire : un tableau
+    cédé ou supprimé ferme le formulaire, et sa structure ne se lit plus par le lien."""
     from .. import db
-    ns = db.get_datastore_by_id(int(ns_id))
-    if ns is None:
+    ns = db.get_datastore_by_id(int(lien["ns_id"]))
+    if ns is None or (str(ns.get("owner_type")), str(ns.get("owner_id"))) != (
+            "org", str(lien["org_id"])):
         raise fm.FormRefus(410, "form_closed", "This form is closed.")
     return ns.get("schema")
 
@@ -70,7 +78,7 @@ def apercu(jeton: str) -> dict:
     valeurs de CES champs dans SA ligne, rien d'autre (ni valeurs cachées, ni colonnes
     hors formulaire)."""
     lien = _resoudre(jeton)
-    schema = _schema(lien["ns_id"])
+    schema = _schema(lien)
     champs = fm.vue_publique(lien, schema)
     out = {"title": lien["title"], "fields": champs, "values": None}
     if lien.get("prefill") and lien.get("row_id"):
@@ -105,7 +113,7 @@ def recevoir(jeton: str, data: Any, ip: Optional[str]) -> dict:
     if isinstance(data, dict) and str(data.get(fm.HONEYPOT) or "").strip():
         logger.info("formulaire %s : pot de miel rempli, rien d'écrit", form_id)
         return succes
-    schema = _schema(ns_id)
+    schema = _schema(lien)
     ligne = fm.juger(lien, schema, data)
     # Le débit borne les ÉCRITURES : pris après le jugement, une réponse à corriger
     # ne coûte rien à qui la corrige (une adresse de bureau, trois fautes de saisie).
@@ -125,8 +133,11 @@ def recevoir(jeton: str, data: Any, ip: Optional[str]) -> dict:
         raise fm.FormRefus(410, "link_used", "This link has already been used.")
     try:
         ecrite = _ecrire(form_id, org_id, ns_id, row_id, ligne)
-    except BaseException:
-        dbf.rendre_une_place(form_id)
+    except BaseException as e:
+        # Une réponse en double GARDE sa place : rendue, le plafond du jour ne bornerait
+        # pas qui essaierait des valeurs pour savoir lesquelles sont déjà dans le tableau.
+        if not (isinstance(e, fm.FormRefus) and e.code == "duplicate_answer"):
+            dbf.rendre_une_place(form_id)
         if lien.get("single_use"):
             dbf.rendre(link_id)
         raise
@@ -185,7 +196,10 @@ def _prevenir(lien: dict, row_id: str) -> None:
         # saurait pas quelle ligne lire.
         entree = runner_hook.instruction_augmentee(t.get("input") or "", corps,
                                                    runner_hook.INLINE, None,
-                                                   trigger_id=int(t["id"]))
+                                                   trigger_id=int(t["id"]),
+                                                   # La ligne qu'il va lire vient d'un
+                                                   # inconnu : l'agent doit le savoir.
+                                                   sans_preuve=True)
         # Une marque par RÉPONSE : un lien de ligne réutilisable écrit la même ligne
         # plusieurs fois, et `enfiler` écarte une marque déjà acceptée.
         externe = f"form:{lien['id']}:{row_id}:{fm.nouvelle_soumission()}"

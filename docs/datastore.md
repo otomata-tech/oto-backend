@@ -4193,6 +4193,11 @@ Une personne **sans compte** remplit une ligne d'un tableau par un lien : questi
 client, formulaire d'entrée, liste de pièces. Avant : un Tally/Typeform branché sur un agent
 webhook. Signature et prise de rendez-vous restent hors du sujet (outils tiers).
 
+**Fermé par défaut** : `OTO_PUBLIC_FORMS` (`datastore/formulaires_ouverts.py` ; illisible =
+fermé, avec une erreur au journal). Fermé, l'outil `data_form` et sa route ne sont pas montés
+(`Capability.gate`) et `/f/{jeton}` répond le 404 d'un lien inconnu, liens déjà remis compris ;
+rien n'est effacé.
+
 **Aucun gabarit.** La page est le HTML LIBRE que l'auteur (un agent) écrit — mise en page,
 étapes, conditions, validation à lui, CSS/JS, CDN publics — comme une page d'app. Un
 formulaire sans page n'existe pas (`invalid_form`). Le serveur n'en rend rien lui-même : il
@@ -4208,7 +4213,7 @@ réception, jamais la page.
 - **Sur quoi** : un tableau possédé par l'**org** de l'appel (`not_an_org_table` sinon).
   La réception écrit sous l'autorité de l'org (`make_org_store`, portée dure sur ce seul
   tableau), jamais sous le compte du créateur : il peut partir, le formulaire reste.
-- **La page** (≤ 1 000 000 caractères comme une app ; `op=get` seul la rend, jamais une
+- **La page** (≤ 1 000 000 caractères, une borne à elle, sous celle d'une page d'app ; `op=get` seul la rend, jamais une
   liste) passe par un **brouillon**, comme une app (`docs/apps.md` §Brouillon et
   publication) : `create` et `update page=` écrivent `draft_page` et avancent `draft_rev`
   (un entier qui ne recule JAMAIS, ni à la publication ni au rejet : un vieux numéro ne
@@ -4250,8 +4255,11 @@ réception, jamais la page.
 
 **La page servie** — `GET /f/{token}` (`api/formulaire_page.hote`) : un document à nous,
 sans contenu, qui pose la page de l'auteur dans un cadre `srcdoc`
-`sandbox="allow-scripts allow-forms"` (origine opaque), le modèle des pages d'app du front
-(`tulina-page.ts`, page-guard) :
+`sandbox="allow-scripts allow-forms"` (origine opaque), le modèle des pages d'app du front :
+
+- au-dessus du cadre, hors de portée des scripts de l'auteur, une ligne dit quelle org
+  publie et de n'y saisir aucun mot de passe (la règle d'oto-core pour un HTML vu par un
+  lien public) ;
 
 - la CSP de l'hôte = celle d'une page d'app (scripts en ligne, CDN cdnjs/jsdelivr/unpkg,
   Google Fonts, images `https:`) + `connect-src` = **l'URL exacte du formulaire**, seule
@@ -4269,31 +4277,34 @@ sans contenu, qui pose la page de l'auteur dans un cadre `srcdoc`
 **Répondre** — `POST /f/{token}` (`api/formulaires.py`, route écrite à la main : sans
 jeton, le secret est dans le chemin), **JSON seul** (`415` sinon) — ce qu'envoie
 `oto.submit`. `GET` avec `Accept: application/json` = `oto.load()`. Tout est `no-store`,
-`no-referrer`, `noindex` ; les refus `GET` sont une page sans script (`CSP_DOC_PUBLIC`).
+`no-referrer`, `noindex, nofollow` ; les refus `GET` sont une page sans script (`CSP_DOC_PUBLIC`).
 La décision vit dans `datastore/reception_formulaire.py` :
 
 1. le lien par empreinte ; fermé / expiré (échéance jugée en SQL : les dates sortent du
    pool en texte nu) → `410 form_closed`, servi → `410 link_used`,
-   inconnu ou révoqué → `404 form_not_found` ;
+   inconnu ou révoqué → `404 form_not_found` ; org archivée, tableau supprimé ou cédé hors
+   de l'org → `410 form_closed` ;
 2. l'org n'est pas suspendue (`403 org_suspended`, `docs/orgs-suspendues.md`) ;
 3. le pot de miel (`website_url_confirm`) : accepté en silence, rien d'écrit ;
 4. le jugement : la ligne est CONSTRUITE depuis les champs du formulaire — une clé reçue
    hors formulaire (`_id`, une couche, une autre colonne) est `400 unknown_field`, jamais
    transmise ; fautes par champ `400 invalid_fields` ; un champ laissé vide n'est pas
-   écrit (il ne vide pas la valeur portée) ;
+   écrit (il ne vide pas la valeur portée) ; une `url` est `http`, `https` ou un domaine nu,
+   aucun autre schéma ; un caractère que la base ne sait pas écrire est une faute de champ ;
 5. le débit par adresse, APRÈS le jugement (il borne les écritures ; corriger une faute ne
    coûte rien) : seaux en mémoire, 20/h tous formulaires (rafale 5), 10/h par formulaire
    (rafale 3), `429 rate_limited` ; l'adresse est celle de `client_trace.pick_ip` (en-têtes
    lus des seuls proxys déclarés), en plus de la classe `sensible` de `limite_debit` (`/f/`) ;
 6. la place du jour (`429 form_daily_cap`, un `UPDATE … RETURNING`, multi-processus), puis
    l'usage unique — **les deux rendus si l'écriture échoue** : une réponse à corriger ne
-   brûle pas un lien ;
+   brûle pas un lien. Exception : une réponse en double garde sa place du jour, sinon le
+   plafond ne bornerait pas qui essaie des valeurs ;
 7. l'écriture : `append_row` (lien public) ou `update_row` (lien de ligne), sans `upsert`
    ni `key`. Le journal des révisions signe `service:form:<id>`, source `system`. Une clé
    métier déjà portée → `409 duplicate_answer`, **neutre** (ni ligne ni clé : le lien est
    public). Un refus du format déclaré → `400 invalid_fields` générique (le message du
    store, écrit pour un agent, n'est pas servi).
 
-- Révision `20261217_1200_formulaires` (le démarrage pose le même DDL,
+- Révision `20270102_1410_formulaires` (le démarrage pose le même DDL,
   `db/schema/datastore.py::FORMULAIRES`). Pas de dépôt de fichier dans un formulaire à ce
   jour (TODO : brancher les fichiers durables de ligne quand ils existeront).

@@ -41,7 +41,9 @@ def banc(live):
     org = org_store.create_org(f"Formulaires {uuid.uuid4().hex[:6]}", created_by=ADMIN)
     org_store.add_org_member(org, ADMIN, "org_admin")
     org_store.add_org_member(org, MEMBRE)
-    app = Starlette(routes=api_routes.make_routes(_Verifier(), mcp_instance=None))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("OTO_PUBLIC_FORMS", "1")   # la route ne se monte qu'ouverte
+        app = Starlette(routes=api_routes.make_routes(_Verifier(), mcp_instance=None))
     return TestClient(api_routes.RestCallLogger(app)), org
 
 
@@ -50,6 +52,7 @@ def _cle(cle_maitre, monkeypatch):
     # Tous les appels du banc viennent de la même adresse : des seaux neufs par
     # test, sinon le débit par adresse d'un test refuse le suivant.
     from oto_mcp.datastore import formulaires as fm
+    monkeypatch.setenv("OTO_PUBLIC_FORMS", "1")   # fermé par défaut
     monkeypatch.setattr(fm, "_PAR_ADRESSE", fm._Seau(20, 50))
     monkeypatch.setattr(fm, "_PAR_ADRESSE_FORM", fm._Seau(10, 50))
     return cle_maitre
@@ -270,6 +273,74 @@ def test_cle_metier_refus_neutre_et_tableau_ferme_sans_lien_public(banc):
     assert "_id" not in r.text and "details" not in r.json()
     assert [l["data"]["nom"] for l in _lignes(ns_id)] == ["a"]
 
+
+def test_une_reponse_en_double_garde_sa_place_du_jour(banc):
+    """Rendue, le plafond ne bornerait pas qui essaie des valeurs une à une."""
+    client, org = banc
+    ns_id = _tableau(org, {"key": "email", "fields": [
+        {"key": "nom", "type": "text"}, {"key": "email", "type": "email"},
+        {"key": "source", "type": "text"}]})
+    jeton = _jeton(_creer(client, org, ns_id, daily_cap=2)["public_url"])
+    corps = {"nom": "a", "email": "a@x.invalid"}
+    assert [client.post(f"/f/{jeton}", json=corps).status_code for _ in range(3)] == [
+        200, 409, 429]
+
+
+def test_instance_fermee_ni_outil_ni_route_et_les_liens_remis_se_taisent(banc, monkeypatch):
+    from oto_mcp.api import routes as api_routes
+    from oto_mcp.capabilities import registry
+    client, org = banc
+    ns_id = _tableau(org)
+    jeton = _jeton(_creer(client, org, ns_id)["public_url"])
+    cap = next(c for c in registry.CAPABILITIES if c.key == "me.datastore.form")
+    assert cap.is_exposed()
+    for valeur in (None, "0", "peut-etre"):
+        if valeur is None:
+            monkeypatch.delenv("OTO_PUBLIC_FORMS")
+        else:
+            monkeypatch.setenv("OTO_PUBLIC_FORMS", valeur)
+        for r in (client.get(f"/f/{jeton}", headers={"Accept": "application/json"}),
+                  client.post(f"/f/{jeton}", json={"nom": "x"})):
+            assert (r.status_code, r.json()["error"]) == (404, "form_not_found")
+        assert client.get(f"/f/{jeton}").status_code == 404
+        assert not cap.is_exposed()
+        assert "/api/me/forms" not in {
+            getattr(r, "path", None) for r in api_routes.make_routes(_Verifier(), mcp_instance=None)}
+    assert _lignes(ns_id) == []
+
+
+def test_un_tableau_cede_ou_une_org_archivee_ferment_le_formulaire(banc, monkeypatch):
+    from oto_mcp import org_store
+    from oto_mcp.db._conn import _connect
+    client, org = banc
+    ns_id = _tableau(org)
+    jeton = _jeton(_creer(client, org, ns_id)["public_url"])
+    json_ = {"Accept": "application/json"}
+    with monkeypatch.context() as m:
+        m.setattr(org_store, "is_archived_org", lambda o: int(o) == org)
+        assert client.get(f"/f/{jeton}", headers=json_).status_code == 410
+    assert client.get(f"/f/{jeton}", headers=json_).status_code == 200
+    with _connect() as conn:
+        conn.execute("UPDATE user_datastores SET owner_type = 'user', owner_id = %s "
+                     "WHERE id = %s", (ADMIN, ns_id))
+    assert client.get(f"/f/{jeton}", headers=json_).status_code == 410
+    r = client.post(f"/f/{jeton}", json={"nom": "x"})
+    assert (r.status_code, r.json()["error"]) == (410, "form_closed")
+
+
+def test_un_texte_que_la_base_ne_sait_pas_ecrire_est_une_faute_pas_une_panne(banc):
+    client, org = banc
+    ns_id = _tableau(org)
+    jeton = _jeton(_creer(client, org, ns_id)["public_url"])
+    json_ = {"Content-Type": "application/json"}
+    for brut, code in ((b'{"nom": "a\\u0000b"}', "invalid_fields"),
+                       (b'{"nom": "\\ud800"}', "invalid_fields"),
+                       (b'{"\\ud800": "x"}', "unknown_field"),
+                       (b"[" * 30_000, "invalid_body")):
+        r = client.post(f"/f/{jeton}", content=brut, headers=json_)
+        assert (r.status_code, r.json()["error"]) == (400, code), brut[:20]
+    assert _lignes(ns_id) == []
+
     ferme = _tableau(org, {"key": "email", "new_rows": "reject", "fields": [
         {"key": "nom", "type": "text"}, {"key": "email", "type": "email"},
         {"key": "source", "type": "text"}]})
@@ -345,6 +416,7 @@ def test_l_agent_webhook_est_enfile_avec_une_reference_seulement(banc):
     charge = str(jobs[-1]["payload"])
     assert f"{f['id']}" in charge and str(ns_id) in charge
     assert "Secret Ada" not in charge   # une référence, jamais les réponses
+    assert "WITHOUT proof of origin" in charge   # la ligne vient d'un inconnu
 
 
 def test_un_formulaire_expire_est_ferme(banc):

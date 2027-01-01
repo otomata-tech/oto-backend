@@ -989,8 +989,9 @@ def make_routes(verifier: JWTVerifier, mcp_instance=None) -> Iterable:
         # route, jeton (`typ`) et table distincts.
         Route("/o/r/{token}", public.readers_digest_unsubscribe, methods=["GET", "POST"]),
         Route("/o/a/{token}", public.agent_alerts_unsubscribe, methods=["GET", "POST"]),
-        # Formulaire PUBLIC d'un tableau : le jeton est le secret, la page n'a pas de
-        # script, la réception n'écrit que les champs du formulaire (api/formulaires.py).
+        # Formulaire PUBLIC d'un tableau, fermé par défaut (`OTO_PUBLIC_FORMS`) : le jeton
+        # est le secret ; la page porte les scripts de son AUTEUR, dans un cadre isolé sans
+        # réseau ; la réception n'écrit que les champs du formulaire (api/formulaires.py).
         Route("/f/{token}", api_formulaires.form_view, methods=["GET"]),
         Route("/f/{token}", api_formulaires.form_submit, methods=["POST"]),
         Route("/api/orgs/{id}/logo", bind(media.org_logo_save, verifier=verifier), methods=["POST"]),

@@ -147,6 +147,23 @@ def test_les_options_sont_relues_au_schema_du_moment():
     assert fm.vue_publique(f, {"fields": []}) == []
 
 
+@pytest.mark.parametrize("v,ok", [
+    ("https://exemple.invalid/a?b=c", True), ("exemple.invalid", True),
+    ("HTTP://exemple.invalid", True), ("exemple.invalid:8080/x", True),
+    ("javascript:alert(1)//a.b", False), ("data:text/html,a.b", False),
+    ("\x01javascript:a.b", False), ("ftp://exemple.invalid", False),
+    ("pas une adresse", False), ("sans-point", False), ("//exemple.invalid", False)])
+def test_une_url_est_http_https_ou_un_domaine_nu(v, ok):
+    f = {"fields": [{"key": "site"}]}
+    schema = {"fields": [{"key": "site", "type": "url"}]}
+    if ok:
+        assert fm.juger(f, schema, {"site": v}) == {"site": v}
+    else:
+        with pytest.raises(fm.FormRefus) as e:
+            fm.juger(f, schema, {"site": v})
+        assert e.value.code == "invalid_fields"
+
+
 # ── 3. la page ─────────────────────────────────────────────────────────────────
 
 def test_l_hote_enveloppe_la_page_de_l_auteur_sans_lui_donner_le_jeton():
@@ -158,6 +175,10 @@ def test_l_hote_enveloppe_la_page_de_l_auteur_sans_lui_donner_le_jeton():
     # La page de l'auteur n'est jamais du HTML de l'hôte : une chaîne JS sans `<` brut.
     assert "</script>')" not in out and "&lt;b&gt;T" in out
     assert out.count("<script>") == 1
+    # Qui publie, dit HORS du cadre : l'auteur n'y touche pas.
+    nomme = page.hote({"title": "T", "page": "x", "org_name": "<i>Org</i>"}, url, "fr", 1)
+    assert "publié par &lt;i&gt;Org&lt;/i&gt;" in nomme and "mot de passe" in nomme
+    assert nomme.index("publié par") < nomme.index("<iframe")
     doc = page.srcdoc("<p>libre</p>")
     assert doc.index("Content-Security-Policy") < doc.index("window.oto") < doc.index("libre")
     assert "SECRET-TOKEN" not in doc

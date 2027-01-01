@@ -6,6 +6,9 @@ lien. La réception (`api/formulaires.py` → `datastore/reception_formulaire.py
 que les colonnes que le formulaire nomme ; ici se décide QUI peut ouvrir cette porte, et
 sur quoi.
 
+**Instance.** Rien de ceci n'est monté sans `OTO_PUBLIC_FORMS`
+(`datastore/formulaires_ouverts.py`) : ni l'outil, ni la route ; `/f/{token}` répond 404.
+
 **Qui.** Ouvrir un tableau à des écritures anonymes est un geste de GOUVERNANCE, pas
 d'écriture : `ownership.can_govern` sur le tableau (propriétaire, gérant, escalade).
 Chaque op sur un formulaire existant le rejuge — pas de formulaire « à soi » qui
@@ -45,6 +48,7 @@ from pydantic import BaseModel, Field
 from ... import config, db, ownership, roles
 from ...datastore import declaration as decl
 from ...datastore import formulaires as fm
+from ...datastore import formulaires_ouverts
 from ...datastore.core import DatastoreNotFound, make_store
 from ...db import formulaires as dbf
 from ...db import jetons_de_lien
@@ -402,6 +406,8 @@ CAPABILITIES += [
     Capability(
         key="me.datastore.form", handler=_dispatch, Input=FormInput, Output=FormOut,
         authz=ORG_MEMBER_OPT("org"),
+        # Fermé par défaut : ni l'outil ni la route n'existent sans `OTO_PUBLIC_FORMS`.
+        gate=formulaires_ouverts.ouverts,
         description=(
             "PUBLIC FORMS: collect answers from people WITHOUT an account into an org "
             "table, through a link (client questionnaire, onboarding form, document "

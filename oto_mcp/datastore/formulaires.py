@@ -60,7 +60,8 @@ MAX_CHAMPS = 40
 MAX_CACHES = 20
 MAX_VALEUR = 5000           # caractères par champ reçu
 MAX_LIBELLE = 200
-#: La page d'un formulaire : la borne d'une page d'app (`capabilities/apps.MAX_HTML`).
+#: La page d'un formulaire : sa borne À ELLE, sous celle d'une page d'app. La page entière
+#: est relue et servie à chaque visite d'un lien sans compte.
 MAX_PAGE = 1_000_000
 PLAFOND_DEFAUT = 200        # réceptions par jour et par formulaire
 PLAFOND_MAX = 2000
@@ -68,6 +69,25 @@ PLAFOND_MAX = 2000
 HONEYPOT = "website_url_confirm"
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_SCHEMA_D_URL = re.compile(r"^[a-z][a-z0-9+-]*:", re.I)
+
+
+def _stockable(s: str) -> bool:
+    """La base sait-elle écrire ce texte ? Ni NUL, ni demi-caractère UTF-16 seul : tous
+    deux passent en JSON, et feraient une panne au lieu d'un refus."""
+    return not any(c == "\x00" or "\ud800" <= c <= "\udfff" for c in s)
+
+
+def _est_une_adresse_web(s: str) -> bool:
+    """`https://…`, `http://…` ou un domaine nu. Tout autre schéma est refusé : la valeur
+    devient un lien dans l'écran de qui lit le tableau."""
+    if not s.isprintable() or " " in s:
+        return False
+    reste = re.sub(r"^https?://", "", s, count=1, flags=re.I)
+    if reste == s and _SCHEMA_D_URL.match(s):
+        return False
+    hote = re.split(r"[/?#]", reste, maxsplit=1)[0]
+    return "." in hote.strip(".") and not hote.startswith((".", "$"))
 
 
 class FormRefus(Exception):
@@ -198,6 +218,8 @@ def definir(schema: Optional[dict], fields: Any, hidden: Any = None) -> tuple[li
                 raise ValueError(f"Hidden value `{key}` must be a scalar.")
             if isinstance(v, str) and len(v) > MAX_VALEUR:
                 raise ValueError(f"Hidden value `{key}` is too long.")
+            if isinstance(v, str) and not _stockable(v):
+                raise ValueError(f"Hidden value `{key}` has an unsupported character.")
             caches[key] = v
     return champs, caches
 
@@ -257,6 +279,8 @@ def _valeur(v: Any, champ: dict) -> tuple[Any, Optional[str]]:
         return None, None
     if len(s) > MAX_VALEUR:
         return None, f"longer than {MAX_VALEUR} characters"
+    if not _stockable(s):
+        return None, "contains an unsupported character"
     if t == "number":
         try:
             n = float(s.replace(",", ".").replace(" ", ""))
@@ -275,9 +299,14 @@ def _valeur(v: Any, champ: dict) -> tuple[Any, Optional[str]]:
         return None, "not an email address"
     if champ.get("options") and s not in champ["options"]:
         return None, "not one of the proposed choices"
-    if t == "url" and not re.match(r"^(https?://)?[^\s/$.?#][^\s]*\.[^\s]+$", s, re.I):
+    if t == "url" and not _est_une_adresse_web(s):
         return None, "not a web address"
     return s, None
+
+
+def _nommable(cle: str) -> str:
+    """Une clé reçue, citée dans un refus : bornée, et toujours encodable."""
+    return cle[:MAX_LIBELLE].encode("utf-8", "replace").decode("utf-8")
 
 
 def juger(form: dict, schema: Optional[dict], data: Any) -> dict:
@@ -289,7 +318,7 @@ def juger(form: dict, schema: Optional[dict], data: Any) -> dict:
     inconnus = sorted(k for k in data if k not in champs and k != HONEYPOT)
     if inconnus:
         raise FormRefus(400, "unknown_field", "This form does not have these fields.",
-                        {k: "unknown field" for k in inconnus[:20]})
+                        {_nommable(k): "unknown field" for k in inconnus[:20]})
     ligne, fautes = {}, {}
     for key, champ in champs.items():
         v, faute = _valeur(data.get(key), champ)

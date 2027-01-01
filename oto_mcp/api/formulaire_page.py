@@ -8,8 +8,8 @@ publics.
   isolé (`srcdoc`, `sandbox="allow-scripts allow-forms"`, sans `allow-same-origin` :
   origine opaque) et relaie les deux seuls appels du pont, `oto.submit(values)` et
   `oto.load()`, vers l'adresse du formulaire — la seule que sa CSP laisse appeler
-  (`connect-src` = cette URL exacte). Le modèle est celui des pages d'app (front,
-  `tulina-page.ts`) : un cadre isolé sous un document dont la CSP borne tout ce que la
+  (`connect-src` = cette URL exacte). Le modèle est celui des pages d'app du
+  front : un cadre isolé sous un document dont la CSP borne tout ce que la
   page peut charger ou atteindre ; `frame-src 'none'` refuse toute navigation du cadre
   (une page qui voudrait partir avec des données dans l'URL), le `srcdoc` charge quand
   même. Le cadre hérite de cette politique, ET reçoit en tête la sienne (`connect-src
@@ -25,7 +25,7 @@ import html
 import json
 from typing import Optional
 
-#: Les CDN et polices qu'une page d'app peut charger (front, `tulina-page.ts::CDNS`) :
+#: Les CDN et polices qu'une page d'app peut charger (le front les déclare) :
 #: même ouverture bornée — une requête vers eux peut porter des données, vers eux seuls.
 CDNS = "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com"
 FONTS_CSS = "https://fonts.googleapis.com"
@@ -128,9 +128,11 @@ _HOTE_JS = """(function () {
 
 _T = {
     "fr": {"closed": "Formulaire fermé", "gone": "Lien invalide", "busy": "Réessayez plus tard",
-           "left": "Cette page a tenté de quitter le formulaire."},
+           "left": "Cette page a tenté de quitter le formulaire.",
+           "banner": "Formulaire publié par {org}. N'y saisissez jamais de mot de passe."},
     "en": {"closed": "Form closed", "gone": "Invalid link", "busy": "Try again later",
-           "left": "This page tried to leave the form."},
+           "left": "This page tried to leave the form.",
+           "banner": "Form published by {org}. Never enter a password here."},
 }
 
 _STYLE_MESSAGE = (
@@ -163,9 +165,13 @@ def hote(servie: dict, url_envoi: str, lang: str, corps_max: int) -> str:
                      "parti": _js(_T[lang]["left"]), "max": corps_max}
     return (f"<!DOCTYPE html><html lang={lang}><head><meta charset=utf-8>"
             '<meta name=viewport content="width=device-width, initial-scale=1">'
-            f"<meta name=robots content=noindex><title>{e(servie.get('title') or '')}</title>"
-            "<style>html,body{margin:0;height:100%}iframe{border:0;display:block;"
-            "width:100%;height:100%}</style></head><body>"
+            f"<meta name=robots content=\"noindex,nofollow\"><title>{e(servie.get('title') or '')}</title>"
+            "<style>html,body{margin:0;height:100%}body{display:flex;flex-direction:column}"
+            "#b{margin:0;padding:6px 12px;background:#f6f6f4;color:#1c1c1a;"
+            "font:13px/1.4 system-ui,sans-serif}iframe{border:0;display:block;"
+            "width:100%;flex:1}</style></head><body>"
+            # Hors du cadre, donc hors de portée des scripts de l'auteur : qui publie.
+            f"<p id=b>{e(_T[lang]['banner'].format(org=servie.get('org_name') or '?'))}</p>"
             '<iframe id=p sandbox="allow-scripts allow-forms" referrerpolicy=no-referrer '
             f'title="{e(servie.get("title") or "Form")}"></iframe>'
             f"<script>{js}</script></body></html>")
@@ -176,6 +182,6 @@ def message(lang: str, titre_cle: str, texte: str) -> str:
     titre = _T[lang].get(titre_cle, titre_cle)
     return (f"<!DOCTYPE html><html lang={lang}><head><meta charset=utf-8>"
             '<meta name=viewport content="width=device-width, initial-scale=1">'
-            f"<meta name=robots content=noindex><title>{e(titre)}</title>"
+            f"<meta name=robots content=\"noindex,nofollow\"><title>{e(titre)}</title>"
             f"<style>{_STYLE_MESSAGE}</style></head><body><div class=w><h1>{e(titre)}</h1>"
             f"<p>{e(texte)}</p></div></body></html>")

@@ -735,6 +735,8 @@ data_write(datastore=…, id=…, via="apollo_match_person", row={"email": "…"
 
 ## 11. Collect answers from people WITHOUT an account: `data_form`
 
+Only where the instance opened public forms: otherwise `data_form` is not in the toolbox.
+
 To have clients, prospects or candidates fill a table themselves (questionnaire, onboarding
 form, document checklist), create a **public form** rather than wiring Tally or Typeform to
 a webhook agent. **There is no template: you write the page.**

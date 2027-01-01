@@ -483,6 +483,14 @@ _REGLAGES: tuple[Variable, ...] = (
              "et se lisent, mais ne se retirent pas (403 `file_delete_unavailable`, "
              "`can_delete: false`). Pour une instance dont la clé de stockage n'a pas le "
              "droit de supprimer.", ("oto_mcp/capabilities/apps_appel.py:1788",)),
+    Variable("OTO_PUBLIC_FORMS", Classe.REGLAGE, "",
+             "CETTE instance sert les formulaires publics d'un tableau (`data_form`, "
+             "`/f/{token}`, docs/datastore.md) : une page écrite par un membre d'org, "
+             "servie sur le domaine de l'instance, et des lignes écrites sans compte. "
+             "`1`, `true`, `yes`, `on` l'ouvrent ; absente, vide ou un non = "
+             "l'outil et sa route n'existent pas, et les liens déjà remis ne répondent "
+             "plus. Toute autre valeur ferme, avec une erreur au journal.",
+             ("oto_mcp/datastore/formulaires_ouverts.py:25",)),
     Variable("OTO_APPS_ACT_AS_DEFAULT", Classe.REGLAGE, "",
              "Le défaut de CETTE instance pour les orgs qui n'ont rien choisi : leurs apps "
              "peuvent-elles prêter l'accès d'une personne nommée à qui elles sont "

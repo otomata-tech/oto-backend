@@ -42,7 +42,7 @@ CORPS_MAX = 64 * 1024
 #: Le secret est dans le chemin : ni cache partagé, ni Referer, ni cadre.
 _BASE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
          "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
-         "X-Robots-Tag": "noindex"}
+         "X-Robots-Tag": "noindex, nofollow"}
 #: Les réponses sans page de l'auteur (JSON, refus) : aucun script.
 ENTETES = {**_BASE, "Content-Security-Policy": CSP_DOC_PUBLIC}
 
@@ -128,7 +128,7 @@ async def form_submit(request: Request) -> Response:
                                         "The answers are too large."))
     try:
         data = json.loads(brut or b"{}")
-    except ValueError:
+    except (ValueError, RecursionError):
         return _refus_json(fm.FormRefus(400, "invalid_body", "The body is not JSON."))
     ip = client_trace.ip_de_requete(request)
     try:

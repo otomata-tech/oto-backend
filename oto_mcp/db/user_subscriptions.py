@@ -62,7 +62,7 @@ class TropDeComptes(Exception):
 
 class UnSeulCompte(Exception):
     """La base n'accepte pas encore un second compte : la clé `(sub, famille)` y tient
-    toujours (la bascule de clé, lot B, n'y est pas jouée)."""
+    toujours (révision `20270101_2200_abo_comptes_pk` non jouée)."""
 
 
 class NomDejaPris(Exception):
@@ -211,7 +211,7 @@ def ouvrir_compte(sub: str, famille: str, label: Optional[str] = None) -> dict:
     attente (`compte_en_attente`) plutôt que d'en empiler un par tentative.
 
     Lève `TropDeComptes` au-delà de `COMPTES_MAX`, et `UnSeulCompte` tant que la base
-    garde la clé `(sub, famille)` (lot B non joué)."""
+    garde la clé `(sub, famille)` (révision `20270101_2200_abo_comptes_pk` non jouée)."""
     import psycopg
     attente = compte_en_attente(sub, famille)
     if attente:
@@ -249,8 +249,8 @@ def upsert_sandbox(sub: str, famille: str, sandbox_id: str,
     s'y connecter. C'est la sonde (`claude auth status`, rapportée par
     `marquer_statut`) qui l'établit — elle seule a vu une session valide.
 
-    ⚠️ Plus d'`ON CONFLICT (sub, famille)` : le lot B retire cette clé, et ce code doit
-    tourner sous les deux."""
+    ⚠️ Plus d'`ON CONFLICT (sub, famille)` : cette clé n'est plus unique (révision
+    `20270101_2200_abo_comptes_pk`)."""
     with _connect() as conn:
         row = conn.execute(
             f"""UPDATE user_model_subscriptions

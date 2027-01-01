@@ -32,7 +32,7 @@ from psycopg.rows import dict_row  # noqa: E402
 
 from oto_mcp import credentials_store, runner_hook, transcription_worker  # noqa: E402
 from oto_mcp.crypto import decrypt_with_key, encrypt_with_key  # noqa: E402
-from oto_mcp.db import jetons_de_lien  # noqa: E402
+from oto_mcp.db import cle_metier, jetons_de_lien  # noqa: E402
 from oto_mcp.export_perimetre import commande  # noqa: E402
 from oto_mcp.export_perimetre.classement import CLASSEMENT, EXPORTEES  # noqa: E402
 from oto_mcp.export_perimetre.comptes import ComptesHorsRegle  # noqa: E402
@@ -655,6 +655,34 @@ def test_des_colonnes_dans_un_autre_ordre_s_importent(pg_dsn, tmp_path):
             assert c.execute("SELECT label, url FROM tenant_legal_docs WHERE tenant_slug = %s",
                              (slug_de(A),)).fetchall() == \
                 [{"label": f"CGU {A}", "url": "https://exemple.test/cgu"}]
+    finally:
+        _detruire(pg_dsn, source)
+        _detruire(pg_dsn, cible)
+
+
+def test_la_cle_metier_se_recalcule_sur_le_contenu_reecrit(pg_dsn, tmp_path):
+    """La source est une base servie : elle porte encore l'ancienne colonne `bkey`, que la
+    cible, née neuve, n'a pas. La table des clés ne voyage pas ; la cible la recalcule, et
+    la clé qui est un compte y est le compte nu."""
+    source, cible = _naitre(pg_dsn, "oto", "oto"), _naitre(pg_dsn, slug_de(A))
+    lire = "SELECT row_id, bkey FROM datastore_business_keys ORDER BY row_id"
+    try:
+        with psycopg.connect(source, autocommit=True, row_factory=dict_row) as c:
+            c.execute("ALTER TABLE datastore_rows ADD COLUMN bkey TEXT")
+            a = semer(c, A, cle=CLE_SOURCE)
+            c.execute("UPDATE datastore_rows SET bkey = data->>'cle'")
+            en_source = c.execute(lire).fetchall()
+        chemin = tmp_path / "a.jsonl"
+        _exporter(source, a["org"], FauxS3(a["objets"]), chemin)
+        assert '"t": "datastore_business_keys"' not in chemin.read_text()
+        _importer(cible, chemin)
+        with psycopg.connect(cible, row_factory=dict_row) as c:
+            en_cible = c.execute(lire).fetchall()
+            assert en_cible == c.execute("SELECT row_id, data->>'cle' AS bkey FROM "
+                                         "datastore_rows ORDER BY row_id").fetchall()
+            assert cle_metier.verifier(c)["ok"]
+        assert [r["row_id"] for r in en_cible] == [r["row_id"] for r in en_source]
+        assert en_source[0]["bkey"].endswith(en_cible[0]["bkey"]) and en_source != en_cible
     finally:
         _detruire(pg_dsn, source)
         _detruire(pg_dsn, cible)

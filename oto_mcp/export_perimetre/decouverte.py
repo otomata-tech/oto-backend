@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ..db import cle_metier
 from .classement import (EXCLUE, EXPORTEES, FAITS_DE_RUN, INDIRECTE, INSTANCE, JOURNAL,
                          Table)
 from .regles import Via, vias
@@ -132,6 +133,11 @@ def lire_schema(conn, schema: str = "public") -> Schema:
             "LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum "
             "WHERE ns.nspname = %s AND c.relkind IN ('r', 'p') "
             "ORDER BY c.relname, a.attnum", (schema,)):
+        # L'ancienne colonne de la clé métier, qu'une base servie garde jusqu'au tag suivant
+        # et qu'une base neuve n'a pas : les deux doivent s'échanger un périmètre.
+        if (r["table_name"], r["column_name"]) == (cle_metier.LIGNES,
+                                                   cle_metier.ANCIENNE_COLONNE):
+            continue
         colonnes.setdefault(r["table_name"], []).append(r["column_name"])
         if r["generee"]:
             generees.setdefault(r["table_name"], set()).add(r["column_name"])

@@ -359,7 +359,7 @@ l'ADR 0065 (2026-08-28), le second reste ouvert.
 
 1. **`migrate_business_key_indexes()` ne tournait jamais** — *traité, oto-backend#421*,
    puis *retiré le 19/12/2026* avec tous les index `ds_bkey_<ns>` : la clé métier est
-   matérialisée (`datastore_rows.bkey`, `db/cle_metier.py`) sous un seul index posé par
+   matérialisée (`datastore_business_keys`, `db/cle_metier.py`) sous un seul index posé par
    révision. Le lot 0 avait retiré l'appel mort et en avait fait `oto-mcp maintenance
    key-index-rebuild`, hors du timer. Le constat d'origine : Elle est appelée à la
    dernière ligne d'`init_db`, *après* la boucle de retry — dont le corps `return`

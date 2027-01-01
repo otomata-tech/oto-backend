@@ -151,9 +151,8 @@ def datastore_find_row_id_by_key(ns_id: int, key_field: str, key_value) -> Optio
     """Trouve le `row_id` d'une row par une CLÉ MÉTIER, pour la dédup d'un batch
     write. Renvoie le plus ancien match (ordre stable) ou None.
 
-    Deux chemins, un seul aller-retour : la clé que DÉCLARE le tableau se lit dans la
-    colonne matérialisée `bkey`, servie par l'index unique `(ns_id, bkey)`
-    (`db/cle_metier.py`) ; une autre colonne (le `key=` d'un lot, une clé non déclarée)
+    Deux chemins, un seul aller-retour : la clé que DÉCLARE le tableau se lit dans
+    `datastore_business_keys`, par son index unique `(ns_id, bkey)` (`db/cle_metier.py`) ; une autre colonne (le `key=` d'un lot, une clé non déclarée)
     se compare sur l'expression de lecture (`bkey_index_expr`), sans index, comme avant.
     Le tableau ne se lit qu'une fois (CTE), et chaque branche ne s'exécute que si elle
     est la bonne (filtre évalué une fois) : le plan générique d'une requête préparée
@@ -162,12 +161,12 @@ def datastore_find_row_id_by_key(ns_id: int, key_field: str, key_value) -> Optio
     `key_value` = la valeur DÉBALLÉE (`unwrap`). Son texte est rendu par la BASE
     (`#>> '{}'` sur son JSON), comme `data->>k` rend celui de la case : `true` et non
     `True`, `5.0` et non une conversion Python (oto#223). Une chaîne rend son texte
-    nu, un nombre et `"5"` se retrouvent, comme dans `bkey`."""
+    nu, un nombre et `"5"` se retrouvent, comme dans la table."""
     from psycopg import sql as _sql
     q = _sql.SQL(
         "WITH d AS MATERIALIZED (SELECT COALESCE(schema->>'key' = %(k)s, false) AS declaree "
         "  FROM user_datastores WHERE id = %(ns)s) "
-        "(SELECT row_id, created_at FROM datastore_rows "
+        "(SELECT row_id, NULL::timestamptz AS created_at FROM datastore_business_keys "
         "  WHERE ns_id = %(ns)s AND bkey = (%(v)s::jsonb #>> '{{}}') "
         "    AND (SELECT declaree FROM d)) "
         "UNION ALL "
@@ -199,19 +198,20 @@ def datastore_textes_de_cle(valeurs: list) -> list[str]:
 
 
 # ── Clé métier = contrainte (#109 ch.3) ──────────────────────────────────────
-# Quand `schema.key` est déclarée, elle cesse d'être purement applicative : la colonne
-# `bkey` la porte, calculée par déclencheur, et UN index unique partiel `(ns_id, bkey)`
-# rend la dédup concurrent-safe (deux writes parallèles du même member_id ⇒ le perdant
-# prend une UniqueViolation, convertie en update par le store) et le lookup indexé.
-# Aucun DDL ici : colonne, déclencheurs et index naissent d'une révision
+# Quand `schema.key` est déclarée, elle cesse d'être purement applicative : la table
+# `datastore_business_keys` la porte, tenue par déclencheur, et son index unique
+# `(ns_id, bkey)` rend la dédup concurrent-safe (deux writes parallèles du même member_id ⇒
+# le perdant prend une UniqueViolation, convertie en update par le store) et le lookup
+# indexé. Aucun DDL ici : table, déclencheurs et index naissent d'une révision
 # (`db/cle_metier.py`). Les fonctions ci-dessous LISENT et fusionnent, en DML.
 
-def datastore_key_dup_groups(ns_id: int, key: str, limit: int = 10) -> list[dict]:
+def datastore_key_dup_groups(ns_id: int, key: str, limit: int = 10,
+                             delai_ms: Optional[int] = None) -> list[dict]:
     """Valeurs de clé métier en DOUBLON dans les rows existantes — `[{value, n}]`,
-    plus gros groupes d'abord. Sert le refus actionnable de `set_schema` quand la clé
-    CHANGE : le recalcul de `bkey` heurterait l'index unique, on le dit avant.
+    plus gros groupes d'abord. Sert le refus actionnable de `set_schema`, une fois que
+    l'index unique a refusé la clé. `delai_ms` : au-delà, `QueryCanceled`.
 
-    Comparées sur `bkey_index_expr`, la règle même de `bkey` (`cle_metier.FONCTION`,
+    Comparées sur `bkey_index_expr`, la règle même de la clé (`cle_metier.FONCTION`,
     oto#223) : un doublon vu ici est exactement ce qui ferait échouer le recalcul."""
     from psycopg import sql as _sql
     q = _sql.SQL(
@@ -219,7 +219,9 @@ def datastore_key_dup_groups(ns_id: int, key: str, limit: int = 10) -> list[dict
         "WHERE ns_id = %s AND {e} IS NOT NULL "
         "GROUP BY 1 HAVING COUNT(*) > 1 ORDER BY n DESC, 1 LIMIT %s"
     ).format(e=bkey_index_expr(key))
-    with _connect() as conn:
+    with _connect() as conn, conn.transaction():
+        if delai_ms:
+            conn.execute(f"SET LOCAL statement_timeout = {int(delai_ms)}")
         return [dict(r) for r in conn.execute(q, (ns_id, limit)).fetchall()]
 
 
@@ -447,7 +449,7 @@ def datastore_merge_key_duplicates(ns_id: int, key: str) -> int:
     write), puis supprime les plus récentes. Renvoie le nombre de rows supprimées.
     Une transaction par groupe (échec isolé, jamais de demi-merge).
 
-    Groupées sur `bkey_index_expr`, la règle de `bkey` (oto#223) : une case qui ne
+    Groupées sur `bkey_index_expr`, la règle de la clé (oto#223) : une case qui ne
     sert aucune valeur ne fusionne avec rien, et une clé nue fusionne avec la même clé
     enveloppée — ce que l'index unique refuserait sinon. Ne sert plus qu'à résorber un
     existant que l'index n'a pas encore couvert (`oto-mcp maintenance cles-en-doublon`) :

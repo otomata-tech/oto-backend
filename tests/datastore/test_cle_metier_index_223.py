@@ -6,7 +6,7 @@ texte brut `data->>'k'`, la lecture la règle d'oto#163 (`unwrap`, `field_value_
 Deux lignes qui servent la même valeur échappaient au contrôle ; deux lignes qui n'en
 servent aucune se heurtaient, ou fusionnaient.
 
-Depuis le 19/12/2026, la clé déclarée est STOCKÉE (`datastore_rows.bkey`, par la fonction
+Depuis le 19/12/2026, la clé déclarée est STOCKÉE (`datastore_business_keys`, par la fonction
 `datastore_cle_metier_v1`, `db/cle_metier.py`) sous UN index unique `(ns_id, bkey)`.
 Contre un vrai PostgreSQL et le schéma réel, parce que le sujet est ce que la BASE compare :
 - cellule par cellule, la valeur servie (`unwrap`) confrontée à `bkey`, à l'expression de
@@ -27,8 +27,8 @@ from psycopg import sql
 
 pytestmark = pytest.mark.usefixtures("live")
 
-INDEXDEF = ("CREATE UNIQUE INDEX uq_datastore_rows_bkey ON public.datastore_rows USING "
-            "btree (ns_id, bkey) WHERE (bkey IS NOT NULL)")
+INDEXDEF = ("CREATE UNIQUE INDEX uq_datastore_business_keys ON "
+            "public.datastore_business_keys USING btree (ns_id, bkey)")
 MODES = ("force_custom_plan", "force_generic_plan")
 
 
@@ -82,7 +82,8 @@ def test_bkey_est_la_valeur_servie(pg, cellule):
     from oto_mcp.db.paths import field_value_sql
     ns = _tableau()
     _ins(pg, ns, "r", cellule)
-    lu = pg.execute(sql.SQL("SELECT bkey, {l} FROM datastore_rows WHERE ns_id = %s").format(
+    lu = pg.execute(sql.SQL("SELECT bkey, {l} FROM datastore_rows LEFT JOIN "
+                            "datastore_business_keys USING (ns_id, row_id) WHERE ns_id = %s").format(
         l=field_value_sql("k")), (ns,)).fetchone()
     servi = _texte_servi(cellule)
     if isinstance(cellule, dict) and "raison" in cellule:
@@ -259,7 +260,7 @@ def _lookup_capture(monkeypatch, ns: int, cle) -> tuple[str, dict, object]:
 
 def test_la_definition_enregistree_par_postgres_est_l_index_unique(pg):
     indexdef = pg.execute(
-        "SELECT pg_get_indexdef('uq_datastore_rows_bkey'::regclass)").fetchone()[0]
+        "SELECT pg_get_indexdef('uq_datastore_business_keys'::regclass)").fetchone()[0]
     assert indexdef == INDEXDEF
 
 
@@ -278,7 +279,7 @@ def test_le_lookup_est_servi_par_l_index_dans_les_deux_plans(peuplee, monkeypatc
     requete, params, trouve = _lookup_capture(monkeypatch, ns, "999001735")
     assert trouve == "a"
     plan = _plan(conn, requete, params, mode)
-    assert "uq_datastore_rows_bkey" in plan, plan
+    assert "uq_datastore_business_keys" in plan, plan
 
 
 def test_temoin_une_cle_non_declaree_ne_prend_pas_l_index(peuplee, monkeypatch):

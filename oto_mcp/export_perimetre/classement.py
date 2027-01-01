@@ -189,6 +189,10 @@ CLASSEMENT: dict[str, Table] = {
         "inattribuables, elles ne partent pas"),
     "user_datastores": possedee(ParEntite()),
     "datastore_rows": indirecte(_TABLEAUX),
+    "datastore_business_keys": exclue(
+        Via("datastore_rows", ("ns_id", "row_id"), ("ns_id", "row_id"), fk=False),
+        "la clé métier de chaque ligne, dérivée de son contenu : l'import la recalcule "
+        "(`cle_metier.SQL_RECALCUL`)"),
     "datastore_row_revisions": indirecte(_TABLEAUX),
     "datastore_row_comments": indirecte(_TABLEAUX),
     "datastore_cell_sources": indirecte(_TABLEAUX),

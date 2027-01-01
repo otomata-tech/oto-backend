@@ -15,6 +15,7 @@ l'impossibilité de nettoyer (les deux servent à une heure d'intervalle).
 from __future__ import annotations
 
 import pytest
+from psycopg.errors import UniqueViolation
 
 from oto_mcp.datastore import core as dsm
 from oto_mcp.datastore import schema as dsv2
@@ -165,8 +166,12 @@ def test_patch_inherits_the_schema_guards(store, monkeypatch):
     CHANGE (`siren` → `contact1_fonction`) : garder la clé déclarée ne relit plus rien, l'index
     `(ns_id, bkey)` la tient déjà."""
     st, posed = store
+    def heurte(ns_id, schema):
+        raise UniqueViolation("duplicate key uq_datastore_business_keys")
+
+    monkeypatch.setattr(dsm.db, "set_datastore_schema", heurte)
     monkeypatch.setattr(dsm.db, "datastore_key_dup_groups",
-                        lambda ns_id, key: [{"value": "1", "n": 2}])
+                        lambda ns_id, key, delai_ms: [{"value": "1", "n": 2}])
     with pytest.raises(ValueError, match="DOUBLON"):
         st.patch_schema("v", key="contact1_fonction")
     assert posed == {}

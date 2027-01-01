@@ -94,9 +94,9 @@ def field_value_sql(key: str) -> str:
     objet fait de couches connues, et d'elles seules, vaut NULL — comme en Python.
 
     ⚠️ **La clé métier passe par ici** depuis oto#223 (`bkey_index_expr`, et la fonction
-    `datastore_cle_metier_v1` tirée du même gabarit, `db/cle_metier.py`) : la colonne
-    `bkey` STOCKE cette règle, et la changer oblige à une fonction `_v2` et à une
-    révision qui recalcule `bkey`.
+    `datastore_cle_metier_v1` tirée du même gabarit, `db/cle_metier.py`) : la table
+    `datastore_business_keys` STOCKE cette règle, et la changer oblige à une fonction `_v2` et à une
+    révision qui la recalcule.
     Le littéral échappé reste aussi la forme des contrôles de schéma, qui composent
     leur requête autour.
     """
@@ -384,13 +384,13 @@ def bkey_index_expr(key: str) -> str:
 
     **C'est la règle de lecture, `field_value_sql`, et rien d'autre.** La valeur qui
     fait foi pour la clé est celle que SERT la lecture : une case faite de couches
-    seules, ou `{"valeur": null, …}`, ne sert aucune valeur, donc n'a pas de `bkey` et
+    seules, ou `{"valeur": null, …}`, ne sert aucune valeur, donc n'a pas de clé et
     ne fait doublon avec rien ; `"123"` et `{"valeur": "123", "comment": "c"}` servent
     la même valeur, donc sont la même clé.
 
-    ⚠️ **La clé DÉCLARÉE est stockée** (`datastore_rows.bkey`, `db/cle_metier.py`), par
+    ⚠️ **La clé DÉCLARÉE est stockée** (`datastore_business_keys`, `db/cle_metier.py`), par
     la fonction SQL `datastore_cle_metier_v1`, rendue du MÊME gabarit avec la clé en
     paramètre. Le banc `test_cle_metier_colonne.py` vérifie, ligne à ligne, que les deux
     rendent la même valeur. Changer la règle ou le vocabulaire des couches change ce
-    texte : il faut alors une fonction `_v2` et une révision qui recalcule `bkey`."""
+    texte : il faut alors une fonction `_v2` et une révision qui recalcule la table."""
     return field_value_sql(key)

@@ -160,7 +160,7 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                             voir plus bas
     oto-mcp maintenance cles-en-doublon     fusionne les lignes d'un même tableau qui
                                             portent la même clé métier (la révision de
-                                            `bkey` les refuse) — À BLANC par défaut,
+                                            la clé métier les refuse) — À BLANC par défaut,
                                             `--apply` pour écrire, PAS dans `all`
     oto-mcp maintenance journal-tokens      purge rétroactive des jetons écrits en
                                             clair dans le journal (#558) — À BLANC
@@ -310,14 +310,14 @@ def key_indexes(*, dry_run: bool = False) -> dict:
 
     Ce travail posait l'index `ds_bkey_<ns>` des tableaux à clé qui en manquaient, et
     fusionnait leurs doublons au passage : du DDL et des suppressions, chaque jour, sous
-    le compte du service. La clé vit désormais dans `datastore_rows.bkey`, sous UN index
-    unique posé par révision : plus rien à poser. Il reste à VOIR, chaque jour :
+    le compte du service. La clé vit désormais dans `datastore_business_keys`, sous
+    UN index unique posé par révision : plus rien à poser. Il reste à VOIR, chaque jour :
 
-    - l'index `uq_datastore_rows_bkey` posé et valide ;
+    - l'index `uq_datastore_business_keys` posé et valide ;
     - aucun `ds_bkey_*` survivant (l'ancien code, servi pendant une bascule, en reposait
       un à chaque pose de clé ; il impose son unicité à une clé qui peut changer) — le
       retrait est `DROP INDEX CONCURRENTLY <nom>`, sous le propriétaire ;
-    - aucune ligne dont la `bkey` n'est pas celle que la règle rend.
+    - aucune entrée fausse, manquante, ou restée d'une ligne disparue.
 
     Un écart se JOURNALISE en erreur, nommé ; rien n'est corrigé ici. `dry_run` ne change
     rien : ce travail n'écrit jamais."""
@@ -334,7 +334,7 @@ def key_indexes(*, dry_run: bool = False) -> dict:
 def cles_en_doublon(*, dry_run: bool = True) -> dict:
     """Fusionne les lignes d'un même tableau qui portent la même clé métier DÉCLARÉE.
 
-    Le remède que nomme la révision de `bkey` quand elle refuse (`DoublonsDeCle`) : un
+    Le remède que nomme la révision de la clé métier quand elle refuse (`DoublonsDeCle`) : un
     tableau dont la clé n'avait pas son `ds_bkey_<ns>` a pu recevoir des doublons, et
     l'index unique ne se construit pas par-dessus. La fusion est celle que faisait la
     maintenance quotidienne avant elle (`datastore_merge_key_duplicates`) : les données

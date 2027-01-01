@@ -292,7 +292,7 @@ _CLE_EN_DOUBLON = ("schéma cible non provisionné : la clé `{key}` a des doubl
 def provision_tableau_schema(ns_id: int, target: dict, *, project_id: int) -> dict:
     """Applique le schéma CIBLE d'un slot au namespace bindé (ADR 0035 × 0046) :
     - namespace SANS schéma → **provisionné** (le tableau naît avec le contrat —
-      la clé métier déclarée devient unique (`bkey`, `db/cle_metier.py`), sauf
+      la clé métier déclarée devient unique (`db/cle_metier.py`), sauf
       données déjà en doublon : on ne strictifie jamais des données sales en silence) ;
     - schéma déjà IDENTIQUE → no-op (`conform`) ;
     - schéma DIFFÉRENT → on ne touche à rien, warning non bloquant (`mismatch`) —
@@ -318,11 +318,9 @@ def provision_tableau_schema(ns_id: int, target: dict, *, project_id: int) -> di
                             "si c'est voulu.")}
     key = target.get("key")
     key = key if isinstance(key, str) and key else None
-    if key and db.datastore_key_dup_groups(int(ns_id), key):
-        return {"status": "dirty_key", "warning": _CLE_EN_DOUBLON.format(key=key)}
     try:
-        # La clé posée recalcule `bkey` dans la même transaction (`db/cle_metier.py`) :
-        # un doublon écrit depuis le contrôle ci-dessus la fait échouer, rien n'est écrit.
+        # La clé posée repose celles du tableau dans la même transaction, sous l'index
+        # unique (`db/cle_metier.py`) : un doublon la fait échouer, rien n'est écrit.
         db.set_datastore_schema(int(ns_id), target)
     except psycopg.errors.UniqueViolation:
         return {"status": "dirty_key", "warning": _CLE_EN_DOUBLON.format(key=key)}

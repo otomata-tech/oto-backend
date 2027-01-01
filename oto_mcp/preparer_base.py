@@ -16,8 +16,9 @@ Rôle applicatif déclaré, la table des droits (`db/droits_du_role.py`) est rej
 MÊME transaction que le schéma (`role_applicatif.appliquer`) : retrait total, puis la table.
 
 Sortie : `0` schéma posé ; `1` refus nommé (régime incohérent, table des droits qui ne
-décrit pas le schéma, rôle qui n'est pas un rôle applicatif) ; une erreur de la base
-remonte telle quelle (code non nul), la transaction est annulée et rien n'est posé.
+décrit pas le schéma, rôle qui n'est pas un rôle applicatif, table des clés métier vide
+devant des lignes à clé) ; une erreur de la base remonte telle quelle (code non nul), la
+transaction est annulée et rien n'est posé.
 Conception : `docs/role-applicatif.md`.
 """
 from __future__ import annotations
@@ -33,10 +34,11 @@ USAGE = ("usage : oto-mcp base preparer — joue le schéma du démarrage sous l
 
 def preparer() -> int:
     from . import role_applicatif
+    from .db.cle_metier import TableIncomplete
     try:
         source = role_applicatif.prendre_l_url_des_migrations()
         return _jouer(source)
-    except role_applicatif.RegimeIncoherent as refus:
+    except (role_applicatif.RegimeIncoherent, TableIncomplete) as refus:
         print(f"base preparer : REFUS — {refus}", file=sys.stderr)
         return 1
 

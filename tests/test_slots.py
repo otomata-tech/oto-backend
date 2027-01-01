@@ -489,7 +489,6 @@ def test_provision_on_virgin_datastore(monkeypatch):
     calls = {"set": []}
     monkeypatch.setattr("oto_mcp.db.get_datastore_by_id",
                         lambda i: {"id": i, "datastore": "leads-pv", "schema": None})
-    monkeypatch.setattr("oto_mcp.db.datastore_key_dup_groups", lambda i, k: [])
     monkeypatch.setattr("oto_mcp.db.set_datastore_schema",
                         lambda i, sc: calls["set"].append((i, sc)))
     res = S.provision_tableau_schema(125, _TARGET, project_id=7)
@@ -497,19 +496,18 @@ def test_provision_on_virgin_datastore(monkeypatch):
     assert calls["set"] == [(125, _TARGET)]   # la clé devient unique en base, sans DDL
 
 
-def test_provision_a_duplicate_written_during_the_pose_is_dirty_key(monkeypatch):
-    """Course : le contrôle ne voit rien, l'écriture du schéma heurte l'index de `bkey`
-    (même transaction, rien d'écrit) : `dirty_key`, jamais un 500."""
+def test_provision_refuses_key_on_dirty_data(monkeypatch):
+    """L'écriture du schéma heurte l'index unique (même transaction, rien d'écrit) :
+    `dirty_key`, jamais un 500."""
     import psycopg
 
     import oto_mcp.slots as S
     monkeypatch.setattr("oto_mcp.db.refs_dans_la_portee", lambda pid, t, refs: {125})
     monkeypatch.setattr("oto_mcp.db.get_datastore_by_id",
                         lambda i: {"id": i, "datastore": "leads-pv", "schema": None})
-    monkeypatch.setattr("oto_mcp.db.datastore_key_dup_groups", lambda i, k: [])
 
     def heurte(i, sc):
-        raise psycopg.errors.UniqueViolation("duplicate key uq_datastore_rows_bkey")
+        raise psycopg.errors.UniqueViolation("duplicate key uq_datastore_business_keys")
 
     monkeypatch.setattr("oto_mcp.db.set_datastore_schema", heurte)
     res = S.provision_tableau_schema(125, _TARGET, project_id=7)
@@ -525,17 +523,3 @@ def test_provision_conform_and_mismatch(monkeypatch):
     other = {"fields": [{"key": "autre"}]}
     res = S.provision_tableau_schema(125, other, project_id=7)
     assert res["status"] == "mismatch" and "DIFFÉRENT" in res["warning"]
-
-
-def test_provision_refuses_key_on_dirty_data(monkeypatch):
-    import oto_mcp.slots as S
-    monkeypatch.setattr("oto_mcp.db.refs_dans_la_portee", lambda pid, t, refs: {125})
-    wrote = []
-    monkeypatch.setattr("oto_mcp.db.get_datastore_by_id",
-                        lambda i: {"id": i, "datastore": "leads-pv", "schema": None})
-    monkeypatch.setattr("oto_mcp.db.datastore_key_dup_groups",
-                        lambda i, k: [{"value": "f1", "n": 2}])
-    monkeypatch.setattr("oto_mcp.db.set_datastore_schema",
-                        lambda i, sc: wrote.append(sc))
-    res = S.provision_tableau_schema(125, _TARGET, project_id=7)
-    assert res["status"] == "dirty_key" and wrote == []

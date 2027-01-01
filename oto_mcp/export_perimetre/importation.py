@@ -158,8 +158,8 @@ def importer(conn: psycopg.Connection, chemin: Path | str, *,
         relu = relire(conn, ouvrir(conn, manifeste["perimetre"]["orgs_declarees"],
                                    classement_du(manifeste)), bases)
         comparer(attendu, relu)
-        # La clé métier des lignes versées, partie vide (`transformation.DERIVEES`) et
-        # recalculée sur leur contenu réécrit, les déclencheurs ayant été suspendus.
+        # La clé métier des lignes versées, calculée sur leur contenu réécrit, les
+        # déclencheurs ayant été suspendus : jamais une ligne à clé sans elle.
         conn.execute(cle_metier.SQL_RECALCUL)
         ranger_cles_du_primaire(conn, manifeste["tenant"]["slug"])
         verser_archive(archive, manifeste, stockage, cle)

@@ -51,6 +51,7 @@ fait que lire une organisation en obtient l'inventaire (`auth/lecture_d_org.LECT
 from __future__ import annotations
 
 import copy
+import logging
 import os
 from typing import Any, Literal, Optional
 
@@ -62,6 +63,7 @@ from ._types import AuthzDenied, Capability, ResolvedCtx, RestBinding
 from .apps_html import MAX_WARNINGS, avertissements
 from . import apps_arbre
 from . import apps_auteur_prevenu
+from . import apps_marque
 from . import apps_recettes_ouvertes
 from . import apps_source
 from . import apps_versions as V
@@ -69,6 +71,8 @@ from .apps_manifeste import auteur, forme, org_de_l_app, recettes_a_signaler, re
 from .orgs import partage_par_defaut
 from .remplacements import RemplacementRefuse, appliquer
 from .registry import CAPABILITIES
+
+logger = logging.getLogger(__name__)
 
 
 PROJECT_RTYPE = "project"
@@ -813,10 +817,28 @@ def _violations_servies(manifest: Optional[dict], scopes: Optional[list[dict]] =
     return {"security_violations": vs, **({"roles_example": roles} if roles else {})}
 
 
+def _ponts(org: Optional[int], html: Optional[str]) -> list[str]:
+    """Le nom sous lequel le produit de l'org sert la plateforme, en plus d'`oto` : le
+    préfixe d'outils que son tenant DÉCLARE (`tool_alias`), que son écran donne aussi au
+    pont (`window.<nom>`). Aucun déclaré : `oto` seul. Illisible : de même, une lecture
+    qui ne sert qu'à avertir n'empêche pas d'écrire."""
+    if org is None or not html:
+        return []
+    from .. import tool_alias
+    try:
+        nom = tool_alias.declared_prefix_of_tenant(db.org_tenant_slug(int(org)))
+    except Exception:
+        logger.warning("nom du pont illisible : seul `oto` est lu dans le HTML",
+                       exc_info=True)
+        return []
+    return [nom] if nom else []
+
+
 def _avertir(manifest: Optional[dict], html: Optional[str],
              row: Optional[dict] = None, expose: Optional[list[str]] = None,
              geste: str = "this write", org: Optional[int] = None) -> dict:
-    """`{"warnings": […]}` quand le HTML demande hors du manifeste, ou quand le
+    """`{"warnings": […]}` quand le HTML demande hors du manifeste ou sort de la marque
+    de l'org de l'app (celle de `row`, ou `org` pour une app à naître), ou quand le
     manifeste ouvre l'identité ou les droits à qui ne modifie pas l'app, sinon `{}`.
     REFUSE (`exiger_le_standard`) l'écriture d'une app exposée (`row` = l'app écrite,
     pour ses partages et son prêt ; `expose`, `org` = l'exposition et l'org d'une app à
@@ -840,13 +862,16 @@ def _avertir(manifest: Optional[dict], html: Optional[str],
                               "handler must be marked with a section, or with "
                               "data-oto-section=\"*\" when every role may read it (or set "
                               "`strict_sections: false`). " + " ".join(nc))
-    # Le standard et les garde-fous EN TÊTE : la borne ne coupe que ceux du HTML.
-    recettes = (recettes_a_signaler(org_de_l_app(row) if row is not None else org, m)
-                if m.get("recipes") else [])
+    org = org_de_l_app(row) if row is not None else org
+    # Le standard, la marque (une ligne) et les garde-fous EN TÊTE : la borne ne coupe que
+    # ceux du HTML.
+    recettes = recettes_a_signaler(org, m) if m.get("recipes") else []
     w = (apps_garde_fous.apercu(vs, expose, standard_exige())
+         + apps_marque.avertissements(org, html)
          + apps_garde_fous.a_surveiller(m)
          + recettes
-         + avertissements(m, html) + apps_sections.avertissements(m, html)
+         + avertissements(m, html, _ponts(org, html))
+         + apps_sections.avertissements(m, html)
          + apps_sections.noms_dans_le_commun(m, html))[:MAX_WARNINGS]
     return {"warnings": w} if w else {}
 
@@ -2026,8 +2051,10 @@ def description_app(liens: bool, standard: bool, recettes: bool) -> str:
             "create, update, patch, restore, publish and validate also return `warnings`: "
             "oto.rows / oto.aggregate calls that sort, filter, group or measure on a "
             "field the manifest doesn't declare (`_created_at` / `_updated_at` are "
-            "always sortable and filterable) — the open app would refuse them, so fix "
-            "them first.\n"
+            "always sortable and filterable), oto.set / update / add / upsert calls that "
+            "write a field its `set` / `add` doesn't declare or a value `set` doesn't "
+            "allow — the open app would refuse them, so fix them first — and a page off "
+            "its organization's brand (org guide `brand`).\n"
             + _standard_decrit(standard) + " Every declared "
             "table and agent must be within YOUR reach and in the app's organization: "
             "otherwise 400 invalid_manifest, each problem listed. An editor who can't "

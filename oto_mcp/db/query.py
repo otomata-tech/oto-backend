@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
     from ..datastore.recherche import Recherche
+    from .lecture_unique import Lecture
+from .lecture_unique import data_une_fois_sql, valeurs_une_fois_sql
 from .paths import (
     FIELD_VALUE_PARAM_SQL,
     LAYER_VALUE_PARAM_SQL,
@@ -272,7 +274,8 @@ def _ds_filter_joiner(f: dict) -> str:
     return " OR " if m == "any" else " AND "
 
 
-def _ds_filter_clauses(filters: Optional[list]) -> tuple[list[str], list]:
+def _ds_filter_clauses(filters: Optional[list], lecture: "Lecture" = field_read_sql
+                       ) -> tuple[list[str], list]:
     """Construit les fragments WHERE (combinés en AND) pour des filtres par colonne
     JSONB — **ou par colonne méta** (`_updated_at`/`_created_at`, dates système ;
     `_id`), routées vers la vraie colonne au lieu de `data ->>` (cf.
@@ -286,7 +289,10 @@ def _ds_filter_clauses(filters: Optional[list]) -> tuple[list[str], list]:
     Un filtre vise UNE colonne (`field`) ou PLUSIEURS déclarées (`fields` + `match`,
     oto#22) : le prédicat est alors évalué sur chaque membre et les résultats joints
     en OR (`any`) ou en AND (`all`). Le filtre reste UN filtre — il se croise en AND
-    avec les autres, comme n'importe lequel."""
+    avec les autres, comme n'importe lequel.
+
+    `lecture` : comment lire la valeur d'une colonne — sur `data` par défaut, ou sur une
+    valeur déjà évaluée (`lecture_unique.valeurs_une_fois_sql`)."""
     clauses: list[str] = []
     params: list = []
     if not filters:
@@ -301,7 +307,7 @@ def _ds_filter_clauses(filters: Optional[list]) -> tuple[list[str], list]:
             # ET, les branches en OU, le tout parenthésé — UNE clause pour le reste.
             ou: list[str] = []
             for b in f[_DS_GROUPE]:
-                bs, bp = _ds_filter_clauses(b)
+                bs, bp = _ds_filter_clauses(b, lecture)
                 if not bs:
                     # Une branche sans clause vaudrait pour TOUTES les lignes, et le
                     # groupe avec elle : jamais un `TRUE` de repli dans un OU.
@@ -327,7 +333,8 @@ def _ds_filter_clauses(filters: Optional[list]) -> tuple[list[str], list]:
             # #859 : une colonne DÉCLARÉE date porte ses bornes, posées par le store
             # (`datastore.dates.typer_les_clauses`) — elle se compare en instants.
             bornes = f.get("bornes") if field in (f.get("dates") or ()) else None
-            clause, cparams = _ds_one_field_clause(field, op, val, bornes=bornes)
+            clause, cparams = _ds_one_field_clause(field, op, val, bornes=bornes,
+                                                   lecture=lecture)
             if clause is None:      # filtre inerte (ex. `in` sur une liste vide)
                 continue
             subs.append(clause)
@@ -365,14 +372,16 @@ def _refus_in_vide(field: str, val) -> ValueError:
 
 
 def _ds_one_field_clause(field: str, op: str, val, *,
-                         bornes: Optional[list] = None) -> tuple[Optional[str], list]:
+                         bornes: Optional[list] = None,
+                         lecture: "Lecture" = field_read_sql
+                         ) -> tuple[Optional[str], list]:
     """Le prédicat sur UNE colonne — `(fragment, params)`. Depuis #353 il n'y a plus
     de forme « inerte » : un filtre qui ne peut pas restreindre LÈVE, il ne s'évapore
     inerte. Point unique : `fields` boucle dessus, il n'en existe pas de copie.
 
     `bornes` (#859) = la colonne est une date déclarée, et la valeur du filtre a été
     lue en périodes `[debut, fin]` (une par valeur) : le prédicat compare des instants
-    (`_ds_date_predicate`), plus du texte."""
+    (`_ds_date_predicate`), plus du texte. `lecture` : cf. `_ds_filter_clauses`."""
     if field in _DS_META_TS_COLS:
         if op not in _DS_META_TS_OPS:
             raise ValueError(
@@ -416,7 +425,7 @@ def _ds_one_field_clause(field: str, op: str, val, *,
         clause, cparams = _ds_leaf_predicate(V, fp, op, val, field)
         items, iparams = list_items_sql(colonne, "_i")
         return f"EXISTS (SELECT 1 FROM {items} WHERE {clause})", iparams + cparams
-    V, fp = field_read_sql(field)
+    V, fp = lecture(field)
     if bornes is not None:
         return _ds_date_predicate(V, fp, op, bornes, field, val)
     return _ds_leaf_predicate(V, fp, op, val, field)
@@ -642,6 +651,22 @@ def order_health_sql(value_sql: str, value_params: list, order_type: str,
     return sql, vide_p + conforme_p + vide_p
 
 
+def cles_de_tri_une_fois(value_col: str, order_type: str, options) -> tuple[str, list]:
+    """La valeur TYPÉE d'un tri (#336) en UNE colonne : NULL quand la case n'est pas
+    conforme. `value_col` = une valeur déjà évaluée (`lecture_unique`), sans paramètre.
+
+    Conforme et typé viennent de `_order_guards`, jamais recopiés. Le bloc s'en déduit :
+    vide → 2, typée non NULL → 0, sinon 1 — le même que `typed_order_keys_sql`, parce que
+    les trois valeurs typées sont non NULL dès que la case est conforme (un `numeric`, un
+    rang d'option, un instant)."""
+    _v, _vp, conforme, conforme_p, typed, typed_p = _order_guards(
+        value_col, [], order_type, options)
+    if order_type in ("number", "enum"):
+        # Le CASE garde le cast : une case non numérique ne l'atteint jamais.
+        return f"CASE WHEN {conforme} THEN {typed} END", conforme_p + typed_p
+    return typed, typed_p       # une date non lisible est déjà NULL (`date_debut_sql`)
+
+
 def thinnable_order_key(order_by: str) -> Optional[str]:
     """`order_by` désigne-t-il une colonne SIMPLE (ni couche — `champ.comment` —
     ni chemin de liste — `contacts[0].email`) ? Rend la clé JSONB à isoler dans
@@ -701,15 +726,25 @@ def thin_read_cte_sql(ns_id: int, q: Optional["Recherche"], filters: Optional[li
     N'extraire QUE les colonnes utiles, une fois, dans une CTE `MATERIALIZED`
     (sans ce mot-clé le planner DÉPLIE la sous-requête et le gain disparaît —
     mesuré en production) fait tomber toutes ces relectures à UNE SEULE lecture
-    de `data` PAR LIGNE, quel que soit le nombre de colonnes amincies —
-    `jsonb_each(data)` filtré par la liste des clés voulues (`ANY(%s)`), agrégé
-    par `jsonb_object_agg`. Une clé ABSENTE de `data` n'apparaît simplement pas
-    dans `jsonb_each`, donc pas dans l'agrégat : `s.data->k` rend un NULL SQL
-    naturellement (jamais un JSON `null`), sans `CASE WHEN data ? k` explicite —
-    la forme précédente (un `CASE WHEN … THEN jsonb_build_object(...)` PAR
-    colonne, combinés par `||`) relisait `data` DEUX fois par colonne, mesuré en
-    prod : `COUNT` filtré 670ms/238k blocs (sans amincissement) → 506ms/161k
-    (par-colonne) → 372ms/43k (lecture unique, cette forme).
+    de `data` PAR LIGNE, quel que soit le nombre de colonnes amincies. Trois formes
+    se sont succédé, et chaque mesure reste vraie de ce qu'elle comparait :
+
+    1. #1009 : un `CASE WHEN data ? k THEN jsonb_build_object(k, data->k)` PAR colonne,
+       combinés par `||`. Il relit `data` DEUX fois par colonne (`data ? k`, `data->k`).
+    2. `jsonb_each(data)` filtré par la liste des clés : UN détoastage. Mesuré en prod,
+       `COUNT` filtré : 670 ms/238k blocs (sans amincissement) → 506 ms/161k (forme 1)
+       → 372 ms/43k (forme 2). Elle gagnait par ses lectures de TOAST ; mais elle
+       déroule TOUTES les colonnes de la ligne pour en garder une ou deux, et ce calcul
+       domine dès que `data` est petite (non TOASTée) ou large.
+    3. Celle-ci : `data` détoastée une fois (`lecture_unique.data_une_fois_sql`), puis
+       chaque clé cherchée dans la valeur en mémoire. Un seul détoastage, comme 2, et
+       aucune colonne déroulée. Banc local du 22/12/2026, ~43 000 lignes, CPU de la seule
+       CTE pour une colonne : 180 → 72 ms (lignes légères, ~22 colonnes), 702 → 318 ms
+       (TOASTées, ~90 colonnes), à blocs égaux entre 2 et 3.
+
+    Une clé ABSENTE de `data` reste absente de `s.data` (`FILTER (WHERE r.d ? k)`), donc
+    `s.data->k` y est un NULL SQL ; un `null` JSON stocké reste un `null` JSON. Un simple
+    `jsonb_build_object(k, r.d->k)` confondrait les deux.
 
     ⚠️ **`q` (recherche plein texte) a besoin de `data` ENTIER** — dès qu'il est
     posé, aucune CTE mince n'est construite (`None`), comportement inchangé : la
@@ -730,30 +765,15 @@ def thin_read_cte_sql(ns_id: int, q: Optional["Recherche"], filters: Optional[li
     keys = thinnable_read_keys(order_by, filters) if not q else None
     if not keys:
         return None
-    # Lecture UNIQUE de `data`, quel que soit le nombre de colonnes amincies
-    # (oto-backend#980, suite mesurée en prod après #1009) : la forme précédente
-    # (un `CASE WHEN data ? k THEN jsonb_build_object(...)` PAR colonne, combinés
-    # par `||`) relit `data` DEUX fois par colonne référencée (`data ? k` puis
-    # `data->k`) — 4 détoastages/ligne pour 2 colonnes filtrées, contre 14 avant
-    # tout amincissement. `jsonb_each` ne détoaste QU'UNE FOIS par ligne, filtré
-    # ensuite en mémoire sur les clés voulues : mesuré en prod, COUNT filtré
-    # 670ms/238k blocs (avant tout correctif) → 506ms/161k (forme #1009) →
-    # 372ms/43k (cette forme). Le `CASE WHEN data ? k` n'est PLUS nécessaire ici :
-    # une clé absente de `data` n'apparaît simplement pas dans le résultat de
-    # `jsonb_each`, donc `jsonb_object_agg` ne la porte pas — `s.data->k` rend
-    # alors un NULL SQL naturellement, pas un JSON `null` (même garantie qu'avant,
-    # obtenue par construction plutôt que par un CASE explicite).
+    # `created_at`/`updated_at` portés ici aussi (colonnes physiques, pas JSONB, aucun
+    # détoastage) : un tri sur une colonne MÉTA doit pouvoir se faire SANS rejoindre
+    # `datastore_rows` dans cette même portée — `dr.data` (entier) et `s.data` (mince)
+    # rendraient `data` AMBIGU si les deux étaient dans le même FROM.
     cte = (
-        "s AS MATERIALIZED ("
-        # `created_at`/`updated_at` portés ici aussi (colonnes physiques, pas
-        # JSONB, aucun détoastage) : un tri sur une colonne MÉTA doit pouvoir se
-        # faire SANS rejoindre `datastore_rows` dans cette même portée — `dr.data`
-        # (entier) et `s.data` (mince) rendraient `data` AMBIGU si les deux
-        # étaient dans le même FROM.
-        "SELECT row_id, created_at, updated_at, "
-        "(SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) "
-        " FROM jsonb_each(data) e WHERE e.key = ANY(%s)) AS data "
-        "FROM datastore_rows WHERE ns_id = %s)"
+        "s AS MATERIALIZED (SELECT row_id, created_at, updated_at, "
+        "(SELECT COALESCE(jsonb_object_agg(_k.k, r.d->_k.k) FILTER (WHERE r.d ? _k.k), "
+        "'{}'::jsonb) FROM unnest(%s::text[]) AS _k(k)) AS data "
+        f"FROM {data_une_fois_sql('WHERE ns_id = %s')})"
     )
     params: list = [sorted(keys), ns_id]
     where_clauses, where_params = _ds_filter_clauses(filters)
@@ -869,12 +889,12 @@ def _build_count_by(ns_id: int, fields, q: Optional["Recherche"],
     chaque appel relisait tout le jeu filtré — en détoastant `data` à chaque référence
     (`field_read_sql` la lit 7 fois, cf. `thin_read_cte_sql`).
 
-    Ici `data` est lue UNE fois par ligne, amincie aux colonnes comptées (et à celles
-    des filtres) dans une CTE `MATERIALIZED` — le mécanisme de `thin_read_cte_sql` —,
-    puis chaque ligne est déroulée en (colonne, valeur) par un `LATERAL (VALUES …)`,
-    comme l'union de `group_by`, et le regroupement se fait sur la paire. `q` lit
-    `data` entière : il filtre DANS la CTE, avant l'amincissement ; un filtre qui
-    n'est pas amincissable (couche, chemin de liste) aussi.
+    Ici `data` est lue UNE fois par ligne, et la valeur de chaque colonne comptée (ou
+    filtrée) évaluée UNE fois (`lecture_unique.valeurs_une_fois_sql`), puis chaque ligne
+    est déroulée en (colonne, valeur) par un `LATERAL (VALUES …)`, comme l'union de
+    `group_by`, et le regroupement se fait sur la paire. `q` lit `data` entière : il
+    filtre à la source, avant cette lecture ; un filtre qui n'est pas amincissable
+    (couche, chemin de liste) aussi.
 
     Par colonne : les `values_limit` valeurs les plus fréquentes, le nombre de vides
     (absente, `null` ou `""` — un vide est un vide, quelle que soit sa forme stockée),
@@ -897,23 +917,15 @@ def _build_count_by(ns_id: int, fields, q: Optional["Recherche"],
                          f"une colonne se compte une fois")
     fkeys = thinnable_read_keys(None, filters) if filters else set()
     dedans, apres = (filters, None) if fkeys is None else (None, filters)
-    keys = set(champs) | (fkeys or set())
     where_in, wparams_in = _ds_where(ns_id, q, dedans)
-    cte = ("s AS MATERIALIZED (SELECT row_id, created_at, updated_at, "
-           "(SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) "
-           " FROM jsonb_each(data) e WHERE e.key = ANY(%s)) AS data "
-           f"FROM datastore_rows {where_in})")
-    fclauses, fparams = _ds_filter_clauses(apres)
+    source, sparams, lecture = valeurs_une_fois_sql(
+        sorted(set(champs) | (fkeys or set())), where_in, wparams_in)
+    fclauses, fparams = _ds_filter_clauses(apres, lecture)
     where_apres = ("WHERE " + " AND ".join(fclauses)) if fclauses else ""
-    vals, lparams = [], []
-    for i, k in enumerate(champs):
-        _v, _vp = field_read_sql(k)
-        vals.append(f"({i}, {_v})")
-        lparams.extend(_vp)
+    vals = ", ".join(f"({i}, {lecture(k)[0]})" for i, k in enumerate(champs))
     sql = (
-        f"WITH {cte}, "
-        "u AS (SELECT _u.i, NULLIF(_u.v, '') AS v FROM s, "
-        f"LATERAL (VALUES {', '.join(vals)}) AS _u(i, v) {where_apres}), "
+        f"WITH u AS (SELECT _u.i, NULLIF(_u.v, '') AS v FROM {source}, "
+        f"LATERAL (VALUES {vals}) AS _u(i, v) {where_apres}), "
         "g AS (SELECT i, v, COUNT(*) AS n FROM u GROUP BY i, v), "
         "r AS (SELECT i, v, n, "
         "row_number() OVER (PARTITION BY i, (v IS NULL) ORDER BY n DESC, v ASC) AS rk, "
@@ -921,7 +933,7 @@ def _build_count_by(ns_id: int, fields, q: Optional["Recherche"],
         "SUM(n) OVER (PARTITION BY i) AS total_n FROM g) "
         "SELECT i, v, n, distinct_n, total_n FROM r WHERE v IS NULL OR rk <= %s "
         "ORDER BY i, (v IS NULL), n DESC, v ASC")
-    params = [sorted(keys)] + wparams_in + lparams + fparams + [values_limit]
+    params = sparams + fparams + [values_limit]
     return sql, params, champs
 
 

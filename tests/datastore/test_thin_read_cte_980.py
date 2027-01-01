@@ -314,8 +314,8 @@ def test_lecture_unique_lit_moins_de_blocs_que_la_forme_par_colonne_de_1009(vivi
     """Le point précis mesuré par oto cd en prod après #1009 : la forme
     `CASE WHEN data ? k THEN jsonb_build_object(...)` PAR colonne relit `data`
     DEUX fois par colonne référencée (`data ? k` puis `data->k`) — pour 2
-    colonnes (le cas filtres réel), 4 détoastages/ligne au lieu de 2 avec
-    `jsonb_each` (UNE lecture de `data`, quel que soit le nombre de colonnes).
+    colonnes (le cas filtres réel), 4 détoastages/ligne au lieu d'UN, quel que
+    soit le nombre de colonnes (`jsonb_each` hier, `lecture_unique` depuis).
     Comparé DIRECTEMENT contre #1009 (pas contre l'absence totale
     d'amincissement) : ça isole le gain de cette forme précise du bruit de
     matérialisation qui, à l'échelle synthétique de ce banc, masquait le gain
@@ -338,7 +338,7 @@ def test_lecture_unique_lit_moins_de_blocs_que_la_forme_par_colonne_de_1009(vivi
     blocs_apres = _relations_buffers(nouveau_sql, tuple(cte_params + where_params))
 
     assert blocs_apres < blocs_avant, (
-        f"la lecture unique (jsonb_each) devait lire moins de blocs que la "
+        f"la lecture unique devait lire moins de blocs que la "
         f"forme par-colonne de #1009 : avant={blocs_avant}, après={blocs_apres}")
 
     # Mêmes VALEURS entre les deux CTE elles-mêmes (le comptage total de la

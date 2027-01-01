@@ -182,6 +182,12 @@ def cree_des_tableaux(corps: dict) -> bool:
     return ec.CREATION_DE_TABLEAUX in (corps.get("writes") or [])
 
 
+def supprime_des_lignes(corps: dict) -> bool:
+    """La version déclare la suppression de lignes (`data_delete_row`)."""
+    from ..recipes import pont
+    return pont.SUPPRIMER in (corps.get("writes") or [])
+
+
 def _nom_affichable(nom: Optional[str]) -> str:
     """Le nom sur une ligne, borné : ni contrôle, ni sens d'écriture, ni saut de ligne."""
     propre = "".join(" " if unicodedata.category(c) in _HORS_LIGNE else c for c in nom or "")

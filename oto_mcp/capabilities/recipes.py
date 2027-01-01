@@ -158,7 +158,8 @@ class RecipeInput(BaseModel):
         "`data_rows`, `data_write(rows, key, datastore?)` into the run's `datastore` or a "
         "table listed in the body's `tables` [numbers, ≤20, owned by the run's org or "
         "its teams], `data_delete_row(id|ids, "
-        "datastore?)` in those same tables when `writes` declares \"data_delete_row\", "
+        "datastore?)` in those same tables when `writes` declares \"data_delete_row\" "
+        "(no trash; at most 100 rows per run, not added up across runs), "
         "`data_create_datastore` when declared (owner and project_id in the run's org, one "
         "write per table), and the writes and sends it declares in `writes` as `tool:op`, e.g. "
         "\"hubspot_object:create\", \"slack_act:send\" — never in a test, never an op "
@@ -649,7 +650,8 @@ CAPABILITIES += [
             "of whoever RUNS it. A code recipe may also write or send through any "
             "connector tool, only the `tool:op` writes it declares (`writes`, never a "
             "delete, merge or bulk op), at most `limits.max_writes` per run (default 50, "
-            "at most 1000; row deletions at most 100) "
+            "at most 1000; row deletions have no trash, at most 100 per run, each run "
+            "counting its own) "
             "and `limits.max_sends` sends when set, in the run's org, with the caller's "
             "own connector account. PROVISIONAL surface."),
         mcp="oto_recipe",

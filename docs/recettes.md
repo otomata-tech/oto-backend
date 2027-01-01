@@ -127,6 +127,8 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   "max_deletes"`, réservée avant l'appel ; 100 par exécution au plus,
   `pont.PLAFOND_SUPPRESSIONS`). La suppression est définitive : pas de corbeille ; le
   journal des révisions, quand il est actif, garde les champs le temps de sa rétention.
+  La borne vaut pour chaque exécution : rien ne se cumule de l'une à l'autre, des
+  exécutions successives en suppriment davantage.
   Les droits restent ceux de l'outil, pour l'EXÉCUTANT : le pont ne juge que la liste.
   Ces appels sont des appels ORDINAIRES des outils `data_*` (`meta.executer_cible`,
   comme tout appel du pont) : leurs gardes (droits sur le tableau, org suspendue, org du

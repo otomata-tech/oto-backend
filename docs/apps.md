@@ -1351,6 +1351,9 @@ Le manifeste déclare la recette :
   tableau qu'elle nomme.
   De même pour une recette qui déclare `data_create_datastore` : un travail d'app ne peut
   pas lier un tableau à un projet, elle est refusée avant le départ (409 `recipe_unavailable`).
+  Une recette qui SUPPRIME des lignes (`data_delete_row`) exige `remove: true` sur son
+  `table` — à l'écriture de l'app, puis pour le rôle de qui lance, sans périmètre de lignes
+  (403 `recipe_not_open_to_role`) ; l'accord dit qu'elle en supprime, sans corbeille.
 - **Les rôles** la resserrent : `roles.<r>.recipes: [noms]` (absent = celles qui
   n'écrivent rien que le rôle n'écrive, `[]` = aucune) ; `recipes` compte dans ce qui OUVRE (`apps._CE_QUI_OUVRE`). Une recette dont
   le `table` n'est pas ouvert au rôle ne lui est jamais servie ; la nommer dans

@@ -491,6 +491,11 @@ def _recettes_de_l_auteur(sub: str, org: Optional[int], clean: dict) -> list[str
         if R.cree_des_tableaux(corps):
             problems.append(f"{where}: the recipe declares `data_create_datastore`; a run "
                             "started from an app can't link tables to a project.")
+        if R.supprime_des_lignes(corps) and \
+                ((clean.get("tables") or {}).get(r.get("table") or "") or {}).get("remove") \
+                is not True:
+            problems.append(f"{where}: the recipe deletes rows; its `table` must be one "
+                            "of the app's tables declared `remove: true`.")
         declares = corps.get("params") or {}
         inconnus = [p for p in r["params"] if p not in declares]
         if inconnus:

@@ -983,6 +983,16 @@ def _geste_recette(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
                      f"This recipe writes outside the app ({', '.join(ecrit)}): the app's "
                      "owner opens it to your role by naming it in the role's `recipes`.")
     DR._params_valides(corps, params)
+    supprime = DR.supprime_des_lignes(corps)
+    if supprime:
+        # Les lignes d'un tableau entier : il faut le droit d'en retirer dans l'app
+        # (`remove`, tel que le rôle le resserre), sans périmètre de lignes.
+        t = (app["manifest"].get("tables") or {}).get(r.get("table") or "") or {}
+        if t.get("remove") is not True or str(t.get("table")) in app["row_scope"]:
+            raise _refus(403, "recipe_not_open_to_role",
+                         f"The recipe “{inp.recipe}” deletes rows, and you may not remove "
+                         "rows of its table in this app: its owner declares `remove: true` "
+                         "on that table and keeps it in your role, without a row scope.")
     datastore = None
     if r.get("table"):
         t = (app["manifest"].get("tables") or {}).get(r["table"]) or {}
@@ -1037,6 +1047,9 @@ def _geste_recette(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
         texte += ", with " + ", ".join(f"{k} = {_valeur(x)}" for k, x in params.items())
     if r.get("table"):
         texte += f", writing into table “{r['table']}”"
+    if supprime:
+        texte += (f"; it deletes rows of table “{r['table']}” (no trash, at most "
+                  f"{code_recette.PLAFOND_SUPPRESSIONS} per run)")
     if parent is not None:
         texte += f" and marking the rows it goes through in table {parent}"
     appelle = [o for o in outils if o != "oto_recipe"]

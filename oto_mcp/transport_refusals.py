@@ -84,7 +84,7 @@ _FENETRE_CORPS = 512
 #: dans `autre` — ce qui se voit — au lieu de créer une étiquette neuve en silence.
 _MARQUEURS: tuple[tuple[str, str], ...] = (
     ("Parse error", "json_illisible"),
-    ("Validation error", "message_non_conforme"),
+    ("Body must be a single JSON-RPC message", "message_non_conforme"),
     ("Bad Request: Missing session ID", "session_absente"),
     ("Bad Request: Unsupported protocol version", "version_refusee"),
     # `mcp` 2.x : une version inconnue de l'en-tête part sur le chemin de l'ère 2026, qui

@@ -32,6 +32,7 @@ _BILLING_API = ("BadRequestError : HTTP 400 invalid_request_error — Your credi
     _BILLING_API,
     'HTTP 429 : {"error": {"type": "insufficient_quota", "code": "insufficient_quota"}}',
     "APIStatusError : HTTP 402 — Insufficient credits",
+    'RuntimeError : chat/completions → 402 : {"error": {"code": 402}}',
 ])
 def test_un_credit_epuise_se_reconnait(motif):
     assert credit_epuise(motif)
@@ -130,6 +131,10 @@ def _org_au_plafond(nom):
         conn.execute("INSERT INTO user_model_subscription_orgs (sub, famille, org_id) "
                      "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", (dem, _F, oid))
     CR.set_credential("org", str(oid), _API, "sk-test-secret")
+    # La clé est ancienne : les refus des tests lui sont postérieurs.
+    with _connect() as conn:
+        conn.execute("UPDATE connector_credentials SET set_at = NOW() - interval '1 day' "
+                     "WHERE entity_type = 'org' AND entity_id = %s", (str(oid),))
     return oid, dem
 
 
@@ -277,3 +282,30 @@ def test_programme_webhook_ou_charge_forgee_respectent_la_porte(live, charge):
     assert _repli(oid) is None
     assert _statut(jid) == "pending"
 
+
+def test_une_cle_reposee_depuis_le_refus_rouvre_le_repli(live):
+    """Remplacer la clé vide n'attend pas la fin de la fenêtre."""
+    from oto_mcp import credentials_store as CR
+    oid, dem = _org_au_plafond("cr9")
+    _fini(oid, "failed", _BILLING_CLI)
+    jid = _travail(oid, dem)
+    assert _repli(oid) is None
+    CR.set_credential("org", str(oid), _API, "sk-test-neuve")
+    row = _repli(oid)
+    assert row is not None and row["id"] == jid
+
+
+def test_les_travaux_d_une_org_sans_credit_ne_cachent_pas_ceux_des_autres(live):
+    """Plus de travaux bloqués que la limite des candidats : l'autre org se replie."""
+    from oto_mcp import db
+    from oto_mcp.capabilities import _abonnement
+    sans, dem_sans = _org_au_plafond("cr11")
+    _fini(sans, "failed", _BILLING_CLI)
+    bloques = [_travail(sans, dem_sans) for _ in range(30)]
+    autre, dem_autre = _org_au_plafond("cr12")
+    jid = _travail(autre, dem_autre)
+
+    row = db.repli_disponible(None, [sans, autre], "w-api", _API,
+                              _abonnement.DEFAUT_LIMITE_PCT, lease_seconds=60)
+    assert row is not None and row["id"] == jid
+    assert {_statut(j) for j in bloques} == {"pending"}

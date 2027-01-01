@@ -415,3 +415,41 @@ def test_la_lecture_d_appartenance_ne_selectionne_pas_le_schema(monkeypatch):
     selection = sql.split("FROM")[0]
     assert "owner_type" in selection and "owner_id" in selection
     assert "schema" not in selection and "*" not in selection
+
+
+def _kind_rangee(monkeypatch, *, org, accepte):
+    """Le kind `RT` range ses ressources perso dans `org` ; `accepte` = ses admins les
+    gouvernent (`org_admin_governs_personal`, les apps)."""
+    k = ownership.ResourceKind(owner_getter=lambda rid: None, reparent=lambda *a: None,
+                               context_org=lambda rid: org,
+                               org_admin_governs_personal=accepte)
+    monkeypatch.setitem(ownership.RESOURCE_KINDS, RT, k)
+
+
+def test_org_admin_governs_personal_app_filed_in_their_org(monkeypatch):
+    """Une app perso d'Emma rangée dans l'org 577 : un admin de 577 la GOUVERNE (lit
+    ses partages, re-partage) mais ne la TRANSFÈRE pas ; un simple membre, rien."""
+    _wire(monkeypatch, owner=("user", "emma"), org_admin_of=(577,))
+    _kind_rangee(monkeypatch, org=577, accepte=True)
+    assert ownership.can_govern("mathilde", RT, RID)
+    assert not ownership.can_transfer("mathilde", RT, RID)
+    monkeypatch.setattr(ownership.db, "manager_resource_grants", lambda rt, rids, pairs: set())
+    assert ownership.can_govern_many("mathilde", RT, {RID: ("user", "emma")}) == {RID: True}
+
+    _wire(monkeypatch, owner=("user", "emma"), org_member_of=(577,))
+    _kind_rangee(monkeypatch, org=577, accepte=True)
+    assert not ownership.can_govern("lea", RT, RID)
+
+
+def test_org_admin_of_another_org_never_governs_personal_app(monkeypatch):
+    _wire(monkeypatch, owner=("user", "emma"), org_admin_of=(42,))
+    _kind_rangee(monkeypatch, org=577, accepte=True)
+    assert not ownership.can_govern("mathilde", RT, RID)
+
+
+def test_org_admin_does_not_govern_personal_resource_of_other_kinds(monkeypatch):
+    """TRIPWIRE : hors des apps (projets, tableaux…), une ressource perso reste à son
+    seul propriétaire — l'admin de l'org de rangement n'y gagne rien."""
+    _wire(monkeypatch, owner=("user", "emma"), org_admin_of=(577,))
+    _kind_rangee(monkeypatch, org=577, accepte=False)
+    assert not ownership.can_govern("mathilde", RT, RID)

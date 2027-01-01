@@ -59,3 +59,13 @@ def test_l_horloge_n_est_pas_un_outil_cite():
         "    await oto.call('fr_search', {'q': t['date']})\n")}}
     assert outils_cites.outils_cites(corps) == ["fr_search"]
     assert outils_cites.outils_inconditionnels(corps) == ["fr_search"]
+
+
+@pytest.mark.parametrize("arguments", [
+    {"at": "0001-01-01T00:00:00+14:00"}, {"at": "9999-12-31T23:59:59Z"},
+    {"tz": "Pacific/Kiritimati", "at": "9999-12-31T20:00:00Z"}, {"at": 1e20},
+    {"tz": "Europe"}, {"tz": "a" * 5000},
+])
+def test_une_date_ou_un_fuseau_aux_bornes_est_un_refus_nomme(arguments):
+    r = pont.horloge(arguments)
+    assert r["ok"] is False and r["code"] == "invalid_call"

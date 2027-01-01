@@ -159,7 +159,7 @@ def horloge(arguments: dict, maintenant: Optional[Any] = None) -> dict:
     nom = (arguments or {}).get("tz") or FUSEAU_DEFAUT
     try:
         fuseau = ZoneInfo(str(nom))
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):
         return {"ok": False, "code": "invalid_call",
                 "message": f"`tz`: unknown time zone `{nom}` (an IANA name, e.g. "
                            "\"Europe/Paris\")"}
@@ -175,10 +175,13 @@ def horloge(arguments: dict, maintenant: Optional[Any] = None) -> dict:
                 instant = instant.replace(tzinfo=timezone.utc)
         else:
             raise ValueError
+        local = instant.astimezone(fuseau)
+        utc = instant.astimezone(timezone.utc)
     except (ValueError, OverflowError, OSError):
+        # Une date aux bornes du calendrier déborde aussi à la CONVERSION.
         return {"ok": False, "code": "invalid_call",
-                "message": "`at`: an ISO 8601 date-time or epoch seconds"}
-    local = instant.astimezone(fuseau)
+                "message": "`at`: an ISO 8601 date-time or epoch seconds, within the "
+                           "calendar range"}
     decalage = local.utcoffset()
     minutes = int(decalage.total_seconds() // 60) if decalage is not None else 0
     signe = "+" if minutes >= 0 else "-"
@@ -188,7 +191,7 @@ def horloge(arguments: dict, maintenant: Optional[Any] = None) -> dict:
         "weekday": local.isoweekday(), "weekday_name": _JOURS[local.weekday()],
         "iso_week": local.isocalendar()[1],
         "utc_offset": f"{signe}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}",
-        "dst": bool(local.dst()), "utc": instant.astimezone(timezone.utc).isoformat(),
+        "dst": bool(local.dst()), "utc": utc.isoformat(),
         "epoch": instant.timestamp()}}
 
 

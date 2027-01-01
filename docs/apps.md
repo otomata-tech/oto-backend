@@ -397,6 +397,16 @@ qui contient le champ du périmètre, ou aucune.
   une exécution. Les avertissements se calculent AVANT l'écriture (un défaut du lecteur
   refuse sans rien écrire, jamais après une création commitée), et la lecture est
   bornée (`MAX_APPELS` appels examinés, `MAX_ARGS` caractères d'arguments par appel).
+- **Le JavaScript se COMPILE à l'écriture, sans s'exécuter** (`capabilities/apps_js.py`) —
+  mêmes gestes, `publish` compris, mêmes `warnings` : un `<script>` en ligne (classique
+  ou `type=module`) qui ne se compile pas est jeté en entier par le navigateur et laisse
+  une page morte. Un avertissement par script, avec la ligne dans le HTML complet et la
+  raison. Le juge est V8, par le `node` que livre `patchright`, dans un processus à part
+  (3 s au plus, deux à la fois, sans environnement, sous `--permission`). Ne sont pas
+  jugés : `src`, blocs de données (JSON, import map, gabarit), `nomodule`, scripts d'un
+  commentaire, d'un `<template>` ou d'un SVG, et au-delà de 1 000 000 de caractères par
+  script (2 000 000 par page). Juge absent, lent ou en échec : aucun avertissement,
+  l'écriture passe, le journal le dit.
 - **Une page hors de la marque de l'org, dite à l'écriture** (`capabilities/apps_marque.py`)
   — sur les mêmes gestes, `publish` compris. Quand l'org de l'APP a un guide `brand`
   (portée org) qui pose une marque (`accent`, `hero`, `font` ou un logo), un HTML sans la

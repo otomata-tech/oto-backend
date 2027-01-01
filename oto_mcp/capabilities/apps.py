@@ -846,7 +846,7 @@ def _avertir(manifest: Optional[dict], html: Optional[str],
     manifeste laissé n'est pas au standard de sécurité.
     Appelé AVANT l'écriture : un défaut du lecteur de HTML refuse sans rien écrire,
     plutôt qu'un 500 après une création commitée qu'un agent rejouerait en doublon."""
-    from . import apps_garde_fous, apps_sections
+    from . import apps_garde_fous, apps_js, apps_sections
     m = manifest or {}
     expose = expose if expose is not None else exposition(row)
     vs = exiger_le_standard(m, expose, geste, portees(row))
@@ -863,11 +863,12 @@ def _avertir(manifest: Optional[dict], html: Optional[str],
                               "data-oto-section=\"*\" when every role may read it (or set "
                               "`strict_sections: false`). " + " ".join(nc))
     org = org_de_l_app(row) if row is not None else org
-    # Le standard, la marque (une ligne) et les garde-fous EN TÊTE : la borne ne coupe que
-    # ceux du HTML.
+    # Le standard, la marque (une ligne), les scripts qui ne se compilent pas et les
+    # garde-fous EN TÊTE : la borne ne coupe que ceux du HTML.
     recettes = recettes_a_signaler(org, m) if m.get("recipes") else []
     w = (apps_garde_fous.apercu(vs, expose, standard_exige())
          + apps_marque.avertissements(org, html)
+         + apps_js.avertissements(html)
          + apps_garde_fous.a_surveiller(m)
          + recettes
          + avertissements(m, html, _ponts(org, html))
@@ -2054,7 +2055,9 @@ def description_app(liens: bool, standard: bool, recettes: bool) -> str:
             "always sortable and filterable), oto.set / update / add / upsert calls that "
             "write a field its `set` / `add` doesn't declare or a value `set` doesn't "
             "allow — the open app would refuse them, so fix them first — and a page off "
-            "its organization's brand (org guide `brand`).\n"
+            "its organization's brand (org guide `brand`). They also name each inline "
+            "<script> with a JavaScript syntax error, by line: the browser would run none "
+            "of it.\n"
             + _standard_decrit(standard) + " Every declared "
             "table and agent must be within YOUR reach and in the app's organization: "
             "otherwise 400 invalid_manifest, each problem listed. An editor who can't "

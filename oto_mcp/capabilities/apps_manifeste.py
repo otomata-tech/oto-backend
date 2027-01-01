@@ -485,6 +485,9 @@ def _recettes_de_l_auteur(sub: str, org: Optional[int], clean: dict) -> list[str
             continue
         r["version"] = int(v["version"])
         corps = v.get("body") or {}
+        if R.tableaux_declares(corps):
+            problems.append(f"{where}: the recipe declares `tables`; from an app, a recipe "
+                            "writes the app's table only.")
         declares = corps.get("params") or {}
         inconnus = [p for p in r["params"] if p not in declares]
         if inconnus:

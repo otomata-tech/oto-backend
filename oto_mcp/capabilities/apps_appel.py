@@ -966,6 +966,11 @@ def _geste_recette(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
                      f"everyone by publishing it: `oto_recipe op=publish slug={r['slug']} "
                      f"version={v['version']}`.")
     corps = v.get("body") or {}
+    if DR.tableaux_declares(corps):
+        # Ni le rôle, ni l'auteur, ni le lecteur ne seraient jugés sur ces tableaux-là.
+        raise _refus(409, "recipe_unavailable",
+                     f"The recipe “{inp.recipe}” declares other tables it writes (`tables`): "
+                     "from an app, a recipe writes the app's table only.")
     ecrit = DR.ecritures_dehors(corps)
     if ecrit and app["app_role"] is not None and inp.recipe not in app["recettes_nommees"]:
         # Le manifeste ne porte pas les `writes` : jugé ici, sur la version épinglée.

@@ -760,3 +760,13 @@ def test_les_recettes_comptent_dans_ce_qui_ouvre():
     from oto_mcp.capabilities import apps
     assert "recipes" in apps._CE_QUI_OUVRE
 
+
+
+def test_une_recette_qui_declare_d_autres_tableaux_ne_part_pas_d_une_app(s):
+    s["versions"][("brouillons-factures", 3)] = {
+        "kind": "code", "sources": {}, "params": {"mois": {}}, "tables": [99]}
+    r = refus(consent, **LANCER)
+    assert (r.status, r.code) == (409, "recipe_unavailable") and "tables" in r.message
+    assert s["enfiles"] == []
+    clean = {**MANIFEST, "recipes": {"b": dict(MANIFEST["recipes"]["brouillons"])}}
+    assert any("`tables`" in p for p in M._recettes_de_l_auteur(AUTEUR, ORG, clean))

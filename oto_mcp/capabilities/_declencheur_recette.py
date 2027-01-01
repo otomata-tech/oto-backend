@@ -169,6 +169,12 @@ def ecritures_dehors(corps: dict) -> list[str]:
     return [w for w in (corps.get("writes") or []) if isinstance(w, str)]
 
 
+def tableaux_declares(corps: dict) -> list[int]:
+    """Les tableaux qu'une recette-code déclare écrire (`tables`), en plus de celui de son
+    exécution. Une app ne sait juger que le tableau qu'elle nomme : elle les refuse."""
+    return list(corps.get("tables") or [])
+
+
 def _nom_affichable(nom: Optional[str]) -> str:
     """Le nom sur une ligne, borné : ni contrôle, ni sens d'écriture, ni saut de ligne."""
     propre = "".join(" " if unicodedata.category(c) in _HORS_LIGNE else c for c in nom or "")

@@ -467,9 +467,13 @@ CAPABILITIES += [
         key="org.settings.console", handler=_org_settings, Input=OrgSettingsInput,
         authz=BY_OP({"get": ORG_MEMBER_OF("org_id"), "set": ORG_ADMIN_OF("org_id"),
                      "preview": ORG_MEMBER_OF("org_id")}),
-        # Le seul refus publié : la clé d'agent retirée du partage par défaut, pour qu'un
-        # client qui la pose encore sache qu'elle n'existe plus (01/12/2026).
+        # Refus publiés : la clé d'agent retirée du partage par défaut, pour qu'un client
+        # qui la pose encore sache qu'elle n'existe plus (01/12/2026), et deux réglages de
+        # modèles posés d'un coup.
         errors=(
+            DeclaredError(400, "one_setting_at_a_time",
+                          "domain=models : `claude_plans_only` se pose seul, sans `model` "
+                          "ni `enabled`"),
             DeclaredError(410, _acces_agent.PARTAGE_D_OFFICE_RETIRE,
                           _acces_agent.PARTAGE_D_OFFICE_RETIRE_DECLARE),
         ),

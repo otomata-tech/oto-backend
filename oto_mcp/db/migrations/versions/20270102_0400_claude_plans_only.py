@@ -17,8 +17,8 @@ a clean failure, replayed.
 Rollback: drops the column, AFTER going back to the old code (paid Claude is open again
 wherever it was closed by this setting).
 
-Révision : 20261222_2200_claude_plans_only
-Précédente : 20261222_1200_lect_purge_definer
+Révision : 20270102_0400_claude_plans_only
+Précédente : 20270102_0300_eteints_claude_56
 """
 from __future__ import annotations
 
@@ -26,8 +26,8 @@ from alembic import op
 
 from oto_mcp.db.modeles_eteints import COLONNE_COMPTES_SEULS, DDL_COMPTES_SEULS
 
-revision = "20261222_2200_claude_plans_only"
-down_revision = "20261222_1200_lect_purge_definer"
+revision = "20270102_0400_claude_plans_only"
+down_revision = "20270102_0300_eteints_claude_56"
 branch_labels = None
 depends_on = None
 

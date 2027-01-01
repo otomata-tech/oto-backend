@@ -335,3 +335,27 @@ def test_un_reglage_a_la_fois(org):
                                              model=CLAUDE[0], enabled=False,
                                              claude_plans_only=True))
     assert e.value.code == "one_setting_at_a_time"
+
+
+def test_eteint_l_interrupteur_ne_change_rien_et_ne_touche_aucun_pret(org, servies):
+    """Éteint par défaut : rien n'est fermé ; allumé puis éteint, les prêts restent."""
+    from oto_mcp import db
+    from oto_mcp.capabilities import _modele
+    from oto_mcp.db._conn import _connect
+
+    def prets():
+        with _connect() as c:
+            return [dict(r) for r in c.execute(
+                "SELECT * FROM user_model_subscription_loans WHERE org_id = %s "
+                "ORDER BY sub, famille", (org,)).fetchall()]
+
+    avant = prets()
+    assert avant, "le banc a un prêt"
+    assert db.modeles_eteints.lire(org) == {"disabled": [], "claude_plans_only": False}
+    assert db.modeles_eteints.ids_eteints(org) == set()
+    for model in CLAUDE:
+        _modele.exige_modele_permis(org, model)
+    _reserver_aux_comptes(org, True)
+    _reserver_aux_comptes(org, False)
+    assert prets() == avant
+    assert db.modeles_eteints.ids_eteints(org) == set()

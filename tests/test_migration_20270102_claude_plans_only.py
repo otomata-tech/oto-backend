@@ -1,4 +1,4 @@
-"""La révision `20261222_2200_claude_plans_only` pose `orgs.claude_plans_only`.
+"""La révision `20270102_0400_claude_plans_only` pose `orgs.claude_plans_only`.
 
 Sur une base d'AVANT (colonne absente, une org existante) : la colonne naît, l'org lit
 FALSE ; rejouée, elle ne fait rien ; le retour arrière la retire et garde l'org. Joué sur
@@ -9,8 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
-_PRECEDENTE = "20261222_1200_lect_purge_definer"
-_REVISION = "20261222_2200_claude_plans_only"
+_PRECEDENTE = "20270102_0300_eteints_claude_56"
+_REVISION = "20270102_0400_claude_plans_only"
 
 
 def _alembic():

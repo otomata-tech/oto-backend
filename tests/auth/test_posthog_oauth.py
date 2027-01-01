@@ -111,6 +111,7 @@ def env(monkeypatch):
             coffre.get_with_meta(et, eid, c, account=a)["secret"] == sent
             and not marques.append(msg))
     monkeypatch.setenv("OTO_BRAND_NAME", "Exemple")
+    monkeypatch.setenv("OTO_POSTHOG_OAUTH_ENABLED", "1")
     monkeypatch.setenv("OTO_BRAND_SITE", "exemple.test")
     monkeypatch.setattr(access, "current_org", lambda sub: ORG)
     monkeypatch.setenv("OTO_MCP_PUBLIC_URL", _PUBLIC)
@@ -380,8 +381,10 @@ def test_sonde_cle_collee_inchangee(env):
     assert not env.serveur.appels
 
 
-def test_le_catalogue_sert_le_geste_alternatif():
+def test_le_catalogue_sert_le_geste_alternatif(monkeypatch):
     from oto_mcp import providers
+
+    monkeypatch.setenv("OTO_POSTHOG_OAUTH_ENABLED", "1")
 
     carte = next(c for c in providers.public_catalog() if c["name"] == CONNECTEUR)
     assert carte["connect"]["alternative"] is True
@@ -468,3 +471,40 @@ def test_sonde_et_renouvellement_sur_une_ligne_org(env):
                       instance=ligne_org)
     assert cls.call_args.args == ("pha_2",)
     assert env.prises == [ligne_org] and LIGNE not in env.coffre.lignes
+
+
+# ── Interrupteur d'instance ─────────────────────────────────────────────────
+
+def _document(env):
+    from oto_mcp.api import oauth_returns
+    return asyncio.run(oauth_returns.posthog_client_document(None))
+
+
+def test_interrupteur_ferme_ni_bouton_ni_depart_ni_retour_ni_document(env, monkeypatch):
+    from oto_mcp.connectors import flow as connector_flow
+
+    _, q = _depart(env)  # un consentement parti tant que c'était ouvert
+    monkeypatch.delenv("OTO_POSTHOG_OAUTH_ENABLED")
+    assert connector_flow.describe(CONNECTEUR) is None
+    assert connector_flow.supports(CONNECTEUR) is False
+    assert env.auth.RETURN.read(q["state"]) is None
+    with pytest.raises(RuntimeError, match="not offered"):
+        env.auth.build_auth_url(SUB, "eu")
+    assert _document(env).status_code == 404
+    assert not env.coffre.lignes
+
+
+def test_interrupteur_ouvert(env):
+    from oto_mcp.connectors import flow as connector_flow
+
+    assert connector_flow.describe(CONNECTEUR)["alternative"] is True
+    _, q = _depart(env)
+    assert env.auth.RETURN.read(q["state"]) is not None
+    assert _document(env).status_code == 200
+
+
+def test_interrupteur_referme_le_compte_connecte_se_renouvelle(env, monkeypatch):
+    env.coffre.poser(_CHAMPS)
+    monkeypatch.delenv("OTO_POSTHOG_OAUTH_ENABLED")
+    assert env.auth.access_token_for(LIGNE, _CHAMPS) == "pha_2"
+

@@ -46,6 +46,8 @@ async def posthog_client_document(request: Request) -> Response:
     secret — its URL IS the client id; PostHog fetches it server-side."""
     from starlette.responses import JSONResponse
     from ..auth import posthog
+    if not posthog.ouvert():
+        return Response(status_code=404)
     return JSONResponse(posthog.client_document(),
                         headers={"Cache-Control": "public, max-age=300"})
 

@@ -37,12 +37,18 @@ PostHog does NOT rotate the refresh tokens of CIMD clients today
 (`rotate_refresh_token` in posthog/api/oauth/views.py); the code does not rely on it.
 A dead grant (`invalid_grant`) MARKS the row it was sent from (`health_ko`) — never
 purges it. Any other refusal marks nothing.
+
+**An instance switch, closed by default** (`OTO_POSTHOG_OAUTH_ENABLED`). Closed: no
+"Connect" on the card, no start, no return, no client document (404); the pasted key is
+unaffected. Rows signed in while it was open keep being served and renewed: only new
+connections stop.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
+import os
 import threading
 import time
 from contextlib import contextmanager
@@ -52,7 +58,7 @@ from urllib.parse import urlencode
 
 import requests
 
-from .. import credentials_store, egress, egress_transport
+from .. import credentials_store, egress, egress_transport, interrupteurs
 from ..connectors import flow as connector_flow
 from ..connectors import health as connector_health
 from . import flow as oauth_flow
@@ -98,6 +104,21 @@ class PostHogReauthRequired(RuntimeError):
 
 class PostHogRenewalRefused(RuntimeError):
     """PostHog refused a renewal for another reason than a dead grant: nothing marked."""
+
+
+# --- the instance switch ------------------------------------------------------
+
+def ouvert() -> bool:
+    """Does this instance offer "Connect with PostHog"? Read at each call."""
+    return interrupteurs.oui_non("OTO_POSTHOG_OAUTH_ENABLED",
+                                 os.environ.get("OTO_POSTHOG_OAUTH_ENABLED"))
+
+
+#: Said at removal of a signed-in connection: nothing revokes the grant at PostHog.
+AVIS_DE_RETRAIT = (
+    "The connection is removed here, but the authorization stays at PostHog: the person "
+    "who signed in can remove it in their PostHog account settings, among the authorized "
+    "applications.")
 
 
 # --- our client identity ------------------------------------------------------
@@ -214,6 +235,9 @@ def build_auth_url(sub: str, region: str, return_app: str = "",
     `PermissionError` (not admin of the level) or `RuntimeError` (no org / no team)."""
     from .. import access  # lazy
 
+    if not ouvert():
+        raise RuntimeError("Connecting PostHog by sign-in is not offered on this "
+                           "instance: paste a personal API key instead.")
     if region not in REGIONS:
         raise ValueError(f"Unknown PostHog region {region!r}: us or eu.")
     if scope not in SCOPE_LEVELS:
@@ -268,10 +292,11 @@ connector_flow.declare(
     callback_path=CALLBACK_PATH,
     # Public client with a metadata document: nothing for an operator to set. Offered
     # on every level, like Stripe: team/org need the admin right (`can_write`).
-    app_ready=lambda sub: True,
-    app_ready_scopes=lambda sub: list(SCOPE_LEVELS),
+    app_ready=lambda sub: ouvert(),
+    app_ready_scopes=lambda sub: list(SCOPE_LEVELS) if ouvert() else [],
     # The pasted personal key stays a complete credential on its own.
     alternative=True,
+    offered=ouvert,
 )
 
 
@@ -532,7 +557,7 @@ def access_token_for(ligne: tuple, fields: dict) -> str:
 # --- the return: the callback hands over, the front completes (`auth/flow.py`) --
 
 def _return_state(state: Optional[str]) -> Optional[oauth_flow.ReturnState]:
-    d = verify_state(state) if state else None
+    d = verify_state(state) if state and ouvert() else None
     if d is None:
         return None
     return oauth_flow.ReturnState(d["sub"], d["org"],

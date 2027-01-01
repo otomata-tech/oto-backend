@@ -129,9 +129,19 @@ class Flow:
     # pasted credential is already complete (PostHog: a personal key, or "Connect with
     # PostHog"). The card then closes after a save and keeps Connect one click away.
     alternative: bool = False
+    # Is the flow offered on this INSTANCE? `None` = always. `False` (a switch left
+    # closed) = as if the connector had no flow: nothing on the card, no start.
+    offered: Optional[Callable[[], bool]] = None
 
 
 _FLOWS: dict[str, Flow] = {}
+
+
+def _offert(connector: str) -> Optional[Flow]:
+    f = _FLOWS.get(connector)
+    if f is None or (f.offered is not None and not f.offered()):
+        return None
+    return f
 
 
 def declare(connector: str, *, start: Callable[..., FlowStart],
@@ -143,7 +153,8 @@ def declare(connector: str, *, start: Callable[..., FlowStart],
             warnings: Optional[Callable[[str], list]] = None,
             app_owner: Optional[Callable[[str], str]] = None,
             ready_options: Optional[Callable[[str], dict]] = None,
-            alternative: bool = False) -> None:
+            alternative: bool = False,
+            offered: Optional[Callable[[], bool]] = None) -> None:
     """Declare this connector's connection flow. Called at MODULE level (like
     `status_hints.register_state`): it is a pure declaration, it must be readable
     at import, without waiting for the FastMCP mount."""
@@ -158,11 +169,12 @@ def declare(connector: str, *, start: Callable[..., FlowStart],
                              callback_path=callback_path, app_ready=app_ready,
                              app_ready_scopes=app_ready_scopes,
                              fixed=fixed, warnings=warnings, app_owner=app_owner,
-                             ready_options=ready_options, alternative=alternative)
+                             ready_options=ready_options, alternative=alternative,
+                             offered=offered)
 
 
 def supports(connector: str) -> bool:
-    return connector in _FLOWS
+    return _offert(connector) is not None
 
 
 def entries() -> dict[str, Flow]:
@@ -174,7 +186,7 @@ def describe(connector: str) -> Optional[dict]:
 
     `None` for the ~56 connectors that have no flow — the front then reads its usual
     field form, as before."""
-    f = _FLOWS.get(connector)
+    f = _offert(connector)
     if f is None:
         return None
     from . import flow_status  # same package, no import-time side effect
@@ -241,7 +253,7 @@ def callback_url(connector: str, *, host: Optional[str] = None) -> Optional[str]
     doc, with the prod domain written by hand. A preprod user therefore
     read a URL their backend does not use — and consent failed with an
     incomprehensible `redirect_uri_mismatch`."""
-    f = _FLOWS.get(connector)
+    f = _offert(connector)
     if not f or not f.callback_path:
         return None
     from ..auth import flow as oauth_flow

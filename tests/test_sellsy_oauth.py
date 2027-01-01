@@ -130,6 +130,9 @@ def env(monkeypatch):
     monkeypatch.setattr("oto_mcp.access.current_org", lambda sub: ORG)
     monkeypatch.setattr("oto_mcp.access.current_group", lambda sub: None)
     monkeypatch.setattr("oto_mcp.roles.is_org_admin", lambda sub, org: False)
+    monkeypatch.setattr("oto_mcp.roles.is_org_member", lambda sub, org: True)
+    monkeypatch.setattr("oto_mcp.connectors.activation.cran_qui_coupe",
+                        lambda c, org=None, group=None: None)
     monkeypatch.setattr("oto_mcp.auth.flow.consume_state", lambda aud, data: True)
     monkeypatch.setenv("OTO_MCP_PUBLIC_URL", "https://mcp.exemple.test")
     monkeypatch.setenv("OTO_MCP_OAUTH_STATE_SECRET", "secret-de-signature-de-test")
@@ -242,6 +245,30 @@ def test_refused_exchange_is_an_exchange_refusal(env, monkeypatch):
     _, q = _start(env)
     with pytest.raises(OAuthExchangeRefused):
         env.sa.RETURN.finish(env.sa.read_state(q["state"]), "code")
+
+
+@pytest.mark.parametrize("perdu,valeur", [
+    ("oto_mcp.roles.is_org_member", lambda sub, org: False),
+    ("oto_mcp.connectors.activation.cran_qui_coupe",
+     lambda c, org=None, group=None: "org"),
+])
+def test_return_rechecks_membership_and_the_open_connector(env, monkeypatch, perdu, valeur):
+    from oto_mcp.auth.flow import CompletionRefused
+
+    _, q = _start(env)
+    monkeypatch.setattr(perdu, valeur)
+    with pytest.raises(CompletionRefused) as e:
+        env.sa.RETURN.finish(env.sa.read_state(q["state"]), "code")
+    assert e.value.status == 403 and not env.coffre.lignes and env.coeur.appels == []
+
+
+def test_the_verifier_travels_sealed_in_the_state(env):
+    from oto_mcp.auth import flow as oauth_flow
+
+    _, q = _start(env)
+    brut = oauth_flow.read_state(env.sa.AUD, q["state"])
+    assert "v" not in brut and brut["vs"]
+    assert env.sa.read_state(q["state"])["v"] not in json.dumps(brut)
 
 
 # ── Renouvellement ──────────────────────────────────────────────────────────

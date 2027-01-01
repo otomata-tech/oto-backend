@@ -8,6 +8,8 @@ create a **personal key** in PostHog (Settings → Personal API keys — see the
 - **project**: optional. left empty, oto discovers it from the key. fill it in to pin the key to a specific project when it sees several
 - byo-only: no shared oto key. this is your product data
 
+**connect with PostHog** (only where the card offers it): a sign-in instead of a key, read-only. A connection set for a team or the organization gives its members what the person who signs in sees in PostHog, session recordings included. Removing the connection here leaves the authorization at PostHog: the person who signed in removes it in their PostHog account settings, among the authorized applications.
+
 ## usage — queries, persons, accounts, insights, flags, recordings
 
 - "how many signups last week?" → `posthog_query(hogql="SELECT count() FROM events WHERE event = 'signup' AND timestamp > now() - INTERVAL 7 DAY")`

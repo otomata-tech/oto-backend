@@ -129,10 +129,10 @@ def app_ready(sub: str) -> bool:
 def make_state(sub: str, org_id: int, scope: str, verifier: str,
                group_id: Optional[int] = None, return_app: str = "") -> str:
     """Bound to the `sellsy` audience, single-use (`jti`), and carrying the PKCE
-    verifier (integrity, not secrecy: the code only reaches our HTTPS callback —
-    `auth/pkce.py`)."""
+    verifier SEALED (`vs`, bound to the `jti`): only this server reads it back."""
     payload = {"sub": sub, "org": org_id, "scope": scope, "app": return_app,
-               "v": verifier, "jti": oauth_flow.new_jti()}
+               "jti": oauth_flow.new_jti()}
+    payload["vs"] = oauth_flow.seal_code(AUD, payload["jti"], {"v": verifier})
     if group_id is not None:
         payload["group"] = group_id
     return oauth_flow.sign_state(AUD, payload)
@@ -145,11 +145,15 @@ def read_state(state: Optional[str]) -> Optional[dict]:
         return None
     if (not isinstance(data.get("sub"), str) or not isinstance(data.get("org"), int)
             or data.get("scope") not in _LEVELS
-            or not isinstance(data.get("v"), str) or not data["v"]
+            or not isinstance(data.get("vs"), str) or not data["vs"]
             or not isinstance(data.get("jti"), str) or not data["jti"]):
         return None
     if data["scope"] == "group" and not isinstance(data.get("group"), int):
         return None
+    scelle = oauth_flow.unseal_code(AUD, data["jti"], data.pop("vs"))
+    if not scelle or not isinstance(scelle.get("v"), str) or not scelle["v"]:
+        return None
+    data["v"] = scelle["v"]
     if not isinstance(data.get("app"), str):
         data["app"] = ""
     return data
@@ -164,6 +168,26 @@ def can_write(sub: str, org_id: int, scope: str, group_id: Optional[int]) -> boo
     if scope == "group":
         return group_id is not None and roles.can_admin_group(sub, group_id)
     return True
+
+
+def still_allowed(parsed: dict) -> bool:
+    """Re-read ON RETURN: still a member of the org, still allowed to write at the
+    level, connector still open there."""
+    from .. import roles
+    from ..connectors import activation
+
+    if not roles.is_org_member(parsed["sub"], parsed["org"]):
+        return False
+    if not can_write(parsed["sub"], parsed["org"], parsed["scope"], parsed.get("group")):
+        return False
+    return activation.cran_qui_coupe(CONNECTOR, parsed["org"], parsed.get("group")) is None
+
+
+#: Said at removal of a signed-in connection: nothing revokes the grant at Sellsy.
+AVIS_DE_RETRAIT = (
+    "The connection is removed here, but the authorization stays at Sellsy: an "
+    "administrator of the Sellsy account can remove the integration there, among the "
+    "account's connected applications.")
 
 
 # --- flow start --------------------------------------------------------------
@@ -428,11 +452,13 @@ def _return_state(state: Optional[str]) -> Optional[oauth_flow.ReturnState]:
 
 
 def _finish_return(d: dict, code: str) -> dict:
-    """RE-GUARD of the right to write at this level, then the exchange with the
+    """RE-GUARD of membership, right and connector, then the exchange with the
     instance's app and the storage. The `code` and the tokens never enter a log line."""
     sub, org_id, scope, group_id = d["sub"], d["org"], d["scope"], d.get("group")
-    if not can_write(sub, org_id, scope, group_id):
-        oauth_flow.not_allowed("You no longer have the right to connect Sellsy at this level.")
+    if not still_allowed(d):
+        oauth_flow.not_allowed(
+            "You are no longer a member of this organization, no longer have the right "
+            "to connect Sellsy at this level, or Sellsy is now turned off there.")
     try:
         coeur = _coeur()
         client_id, client_secret = app()

@@ -2022,3 +2022,14 @@ place de `migrer upgrade head`) :
 
 La sortie ne porte que la clé de l'objet, le compte et l'empreinte. Rejoué sur une table
 attestée inchangée, le script ne refait rien ; table absente ou vide : rien à exporter.
+
+## « Connect with PostHog » et « Connect Sellsy »
+
+« Connect with PostHog » est un réglage d'instance, fermé par défaut
+(`OTO_POSTHOG_OAUTH_ENABLED=1` l'ouvre). Fermé : ni bouton sur la carte, ni départ, ni
+retour, ni document client (`/api/posthog/oauth/client.json` rend 404) ; la clé collée
+continue. Refermé après coup, les comptes déjà connectés par cette voie restent servis et
+renouvelés ; seules les connexions neuves s'arrêtent.
+
+Débrancher une connexion faite par l'un de ces deux boutons ne retire pas l'autorisation
+chez le fournisseur : le retrait le dit (`warning`), avec l'endroit où la retirer.

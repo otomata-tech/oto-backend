@@ -44,7 +44,7 @@ LOGO_DOMAIN = "posthog.com"
 DESCRIPTION = (
     "Product usage reported by PostHog: HogQL queries, events, "
     "persons and accounts (groups), insights and feature flags, session "
-    "recordings. Connect with PostHog (US or EU Cloud, read-only), or paste a "
-    "personal key (`phx_…`) — the project key put forward by PostHog has no read "
-    "access to this data."
+    "recordings. Paste a personal key (`phx_…`) — the project key put forward by "
+    "PostHog has no read access to this data — or, where this instance offers it, "
+    "connect with PostHog (US or EU Cloud, read-only)."
 )

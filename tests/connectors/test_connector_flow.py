@@ -121,9 +121,10 @@ def test_le_descripteur_ne_porte_ni_url_ni_nom_de_capacite():
             assert interdit not in blob, f"{name} : « {interdit} » dans le descripteur"
 
 
-def test_un_choix_ferme_a_toujours_des_options():
+def test_un_choix_ferme_a_toujours_des_options(monkeypatch):
     """Un select vide est indémarrable. La déclaration le refuse déjà ; ce test fige
     la garantie pour les descripteurs réellement servis."""
+    monkeypatch.setenv("OTO_POSTHOG_OAUTH_ENABLED", "1")
     for name in connector_flow.entries():
         for p in connector_flow.describe(name)["params"]:
             if p["required"]:

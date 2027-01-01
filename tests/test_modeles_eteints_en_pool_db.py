@@ -359,3 +359,21 @@ def test_eteint_l_interrupteur_ne_change_rien_et_ne_touche_aucun_pret(org, servi
     _reserver_aux_comptes(org, False)
     assert prets() == avant
     assert db.modeles_eteints.ids_eteints(org) == set()
+
+
+@pytest.mark.parametrize("cle_de_l_org", [True, False])
+def test_l_agent_integre_suit_l_interrupteur(org, monkeypatch, cle_de_l_org):
+    """Allumé : refusé et dit, même sur la clé de l'org. Éteint : il reprend."""
+    from oto_mcp.capabilities.copilot import cle
+    monkeypatch.setattr(cle, "_cle_de_modele",
+                        lambda *a: ("sk-test" if cle_de_l_org else None, None))
+    if cle_de_l_org:
+        assert cle.resoudre(org, ADMIN).secret == "sk-test"
+    _reserver_aux_comptes(org, True)
+    with pytest.raises(cle.SansCle) as e:
+        cle.resoudre(org, ADMIN)
+    assert (e.value.code, e.value.statut) == ("claude_plans_only", 409)
+    assert "admin" in e.value.message
+    _reserver_aux_comptes(org, False)
+    if cle_de_l_org:
+        assert cle.resoudre(org, ADMIN).secret == "sk-test"

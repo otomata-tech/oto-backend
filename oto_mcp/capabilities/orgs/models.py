@@ -24,7 +24,8 @@ quitte ensuite, les modèles éteints le restent, et le défaut proposé devient
 modèle encore allumé — aucun s'il n'en reste pas. Jamais un modèle éteint.
 
 **Claude sur les comptes des membres seulement** (`claude_plans_only`, 22/12/2026) : un seul
-interrupteur ferme TOUT Claude payé à l'usage, les modèles ajoutés plus tard compris.
+interrupteur ferme TOUT Claude payé à l'usage, les modèles ajoutés plus tard compris, et
+l'agent intégré à l'application avec (`copilot/cle.resoudre` : il refuse et le dit).
 `disabled` n'est pas touché : éteindre l'interrupteur rend à chaque modèle sa position.
 Même effet que les éteindre un par un (`db.modeles_eteints.est_eteint`), même garde : il est
 refusé (`model_is_default`) tant que le défaut proposé à cet admin est un Claude payant,
@@ -212,7 +213,8 @@ CAPABILITIES += [
         ),
         description=("Run Claude on members' Claude accounts only (`enabled`). On: every "
                      "pay-per-use Claude model is off, those added later included, with "
-                     "the same effects as turning each one off (`org.models.set`). "
+                     "the same effects as turning each one off (`org.models.set`). The "
+                     "in-app agent, which needs pay-per-use Claude, refuses and says so. "
                      "`disabled` is kept as it was, so turning this off gives each model "
                      "its position back. Refused (`model_is_default`) while no member "
                      "lends a Claude account to the org's pool. Returns "

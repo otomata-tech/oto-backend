@@ -539,7 +539,7 @@ CAPABILITIES += [
             "org running on its pool of lent subscriptions defaults to one of them, so all "
             "its API models can be turned off; set with `claude_plans_only` true|false "
             "alone = Claude on members' accounts only, every pay-per-use Claude model off, "
-            "future ones included) | apps_act_as "
+            "future ones included, the in-app agent refuses and says so) | apps_act_as "
             "(may the org's apps lend a named person's access to the people they are "
             "shared with — `oto_apps op=act_as`: set takes `enabled` true|false; get "
             "returns `enabled` (what applies), `chosen` (null = no choice, the instance "

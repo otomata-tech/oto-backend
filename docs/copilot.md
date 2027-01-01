@@ -327,6 +327,10 @@ vaut un partage, et « ne plus demander » donné pour un tableau privé ne le c
 
 ## Payer le modèle (`cle.py`)
 
+**Une org qui réserve Claude aux comptes de ses membres** (`orgs.claude_plans_only`) n'a pas
+d'agent intégré : il ne tourne que sur du Claude payé à l'usage, quel que soit le payeur. Refus
+`claude_plans_only` dit dans le flux, avec ce qu'il faut faire ; aucun autre modèle n'est pris.
+
 L'ordre d'un travail hébergé : la clé DÉPOSÉE par l'org (jamais mesurée) ; sinon une clé
 PARTAGÉE accordée à l'org — refacturée (plateforme, tenant primaire), chaque appel est
 **réservé avant** (`max_tokens`) et **réglé après** aux quatre comptes de jetons

@@ -1361,7 +1361,8 @@ naît allumé, y compris dans une org qui avait tout éteint.
 22/12/2026 ; `PUT /api/orgs/{id}/models/claude-plans-only` avec `{enabled}`, ou
 `oto_org_settings domain=models` avec `claude_plans_only` seul, admin de l'org). Allumé, tout
 Claude payé à l'usage (famille `anthropic`) est éteint, **les modèles ajoutés plus tard
-compris**, avec les effets ci-dessus. `disabled_models` n'est pas touché : l'éteindre rend à
+compris**, avec les effets ci-dessus, et l'agent intégré à l'application refuse en le disant
+(`docs/copilot.md` §Payer le modèle). `disabled_models` n'est pas touché : l'éteindre rend à
 chaque modèle sa position. Refusé (`model_is_default`, 409) tant que le défaut proposé à
 l'admin est un Claude payant. Tout garde lit `db.modeles_eteints.est_eteint` ou `ids_eteints`
 (l'état final), jamais `eteints` (le réglage un par un). Un repli vers le même palier attend,

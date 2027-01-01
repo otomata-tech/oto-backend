@@ -175,6 +175,13 @@ def tableaux_declares(corps: dict) -> list[int]:
     return list(corps.get("tables") or [])
 
 
+def cree_des_tableaux(corps: dict) -> bool:
+    """La version déclare la création de tableaux, qui peut les lier à un projet : un
+    travail d'app ne porte pas la marque qui ouvre ce lien, elle s'y refuse donc."""
+    from ..recipes import ecritures as ec
+    return ec.CREATION_DE_TABLEAUX in (corps.get("writes") or [])
+
+
 def _nom_affichable(nom: Optional[str]) -> str:
     """Le nom sur une ligne, borné : ni contrôle, ni sens d'écriture, ni saut de ligne."""
     propre = "".join(" " if unicodedata.category(c) in _HORS_LIGNE else c for c in nom or "")

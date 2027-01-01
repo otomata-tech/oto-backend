@@ -971,6 +971,11 @@ def _geste_recette(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
         raise _refus(409, "recipe_unavailable",
                      f"The recipe “{inp.recipe}” declares other tables it writes (`tables`): "
                      "from an app, a recipe writes the app's table only.")
+    if DR.cree_des_tableaux(corps):
+        raise _refus(409, "recipe_unavailable",
+                     f"The recipe “{inp.recipe}” declares `data_create_datastore`: a run "
+                     "started from an app can't link tables to a project. Run it with "
+                     "`oto_recipe op=run` or from a recipe agent.")
     ecrit = DR.ecritures_dehors(corps)
     if ecrit and app["app_role"] is not None and inp.recipe not in app["recettes_nommees"]:
         # Le manifeste ne porte pas les `writes` : jugé ici, sur la version épinglée.

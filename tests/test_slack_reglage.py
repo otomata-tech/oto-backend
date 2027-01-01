@@ -152,3 +152,11 @@ def test_un_reglage_ILLISIBLE_refuse_le_demarrage(monkeypatch, nom, brut):
     monkeypatch.setenv(nom, brut)
     with pytest.raises(R.ReglageInvalide, match=nom):
         R.verifier_configuration()
+
+
+def test_la_colonne_posee_au_demarrage_a_le_defaut_du_schema():
+    from oto_mcp.db import slack_reglage
+    from oto_mcp.db.schema.orgs import ORGS
+    fin = slack_reglage.DDL_COLONNE.split(slack_reglage.COLONNE, 1)[1].strip()
+    assert fin.endswith("DEFAULT TRUE")
+    assert f"{slack_reglage.COLONNE} {fin}," in ORGS

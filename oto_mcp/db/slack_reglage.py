@@ -45,7 +45,7 @@ from ._conn import _connect
 
 COLONNE = "slack_mention_only"
 DDL_COLONNE = (f"ALTER TABLE orgs ADD COLUMN IF NOT EXISTS {COLONNE} "
-               "BOOLEAN NOT NULL DEFAULT FALSE")
+               "BOOLEAN NOT NULL DEFAULT TRUE")
 #: The org's choice, or nothing (NULL).
 COLONNE_CHOIX = "slack_mention_only_choice"
 DDL_COLONNE_CHOIX = f"ALTER TABLE orgs ADD COLUMN IF NOT EXISTS {COLONNE_CHOIX} BOOLEAN"

@@ -601,6 +601,27 @@ def _le_lecteur_peut(viewer: str, ns: str, want: str) -> bool:
     return make_store(viewer).peut_lire(ns)
 
 
+class Raison(str):
+    """Pourquoi un tableau n'est pas prêté : la phrase servie au lecteur, et son `code`,
+    servi aux éditeurs (`apps_pret.py`). Vide = prêté."""
+    code: Optional[str]
+
+    def __new__(cls, code: Optional[str], texte: str) -> "Raison":
+        self = super().__new__(cls, texte)
+        self.code = code
+        return self
+
+
+_SANS_CHAMPS = Raison("no_field_list", "the table is declared without a list of fields")
+_SANS_PARTAGE = Raison("cannot_share_table",
+                       "the person who lent their access can't share this table")
+
+
+def _sans_droit(want: str) -> Raison:
+    return Raison("cannot_read_table",
+                  f"the person who lent their access can't {want} this table")
+
+
 def prets_permis(org_id: Optional[int]) -> bool:
     """Les apps de l'org `org_id` peuvent-elles prêter l'accès d'une personne nommée :
     le choix d'un admin de l'org, sinon le défaut de l'instance (`orgs/apps_act_as.py`)."""
@@ -638,11 +659,11 @@ def _preteur(app: dict, ns: str, t: dict, want: str,
     if qui is None:
         return None, raison
     if not isinstance(t.get("fields"), list):
-        return None, "the table is declared without a list of fields"
+        return None, _SANS_CHAMPS
     if not ownership.can_govern(qui, ownership.TYPE_RESSOURCE_DATASTORE, ns):
-        return None, "the person who lent their access can't share this table"
+        return None, _SANS_PARTAGE
     if not ownership.can_access(qui, ownership.TYPE_RESSOURCE_DATASTORE, ns, want):
-        return None, f"the person who lent their access can't {want} this table"
+        return None, _sans_droit(want)
     return str(qui), ""
 
 
@@ -664,7 +685,7 @@ def _preteurs(app: dict, tables: dict[str, dict], want: str,
     bornes: dict[str, str] = {}
     for alias, t in tables.items():
         if not isinstance(t.get("fields"), list):
-            out[alias] = (None, "the table is declared without a list of fields")
+            out[alias] = (None, _SANS_CHAMPS)
         else:
             bornes[alias] = str(t["table"])
     lus = db.datastore_owners([int(ns) for ns in set(bornes.values())])
@@ -676,12 +697,30 @@ def _preteurs(app: dict, tables: dict[str, dict], want: str,
              if a_juger else {})
     for alias, ns in bornes.items():
         if not gouverne[ns]:
-            out[alias] = (None, "the person who lent their access can't share this table")
+            out[alias] = (None, _SANS_PARTAGE)
         elif not acces.get(ns, False):
-            out[alias] = (None, f"the person who lent their access can't {want} this table")
+            out[alias] = (None, _sans_droit(want))
         else:
             out[alias] = (str(qui), "")
     return {a: out[a] for a in tables}
+
+
+def preteur_perdu(app: dict) -> Optional[Raison]:
+    """La personne dont l'app prête l'accès (`acts_as`) ne peut PLUS le prêter : sortie de
+    l'org de l'app, ou ne gérant plus l'app. `None` = elle le peut toujours, que son prêt
+    soit suspendu ou non."""
+    qui, org = app["acts_as"], org_de_l_app(app)
+    if org is None or not roles.is_org_member(qui, int(org)):
+        return Raison("not_member", "the person who lent their access is no longer in the "
+                      "app's organization")
+    if not ownership.can_govern(qui, APP_RTYPE, str(app["id"])):
+        # Le prêt suit l'audience de l'app : tant qu'elle la gère, un autre gérant peut
+        # la repartager (une autre org comprise) sans suspendre le prêt — seule une
+        # écriture de l'état vivant le suspend. Elle le retire par `op=act_as
+        # enabled=false`. Qu'elle ne gère plus l'app, et le prêt tombe.
+        return Raison("not_manager", "the person who lent their access no longer manages "
+                      "this app")
+    return None
 
 
 def _pret_de_l_app(app: dict) -> tuple[Optional[str], str]:
@@ -689,23 +728,18 @@ def _pret_de_l_app(app: dict) -> tuple[Optional[str], str]:
     quand l'app prête encore l'accès de `qui`, sinon `(None, pourquoi)`."""
     qui = app.get("acts_as")
     if app.get("_brouillon"):
-        return None, "a draft preview never lends access"
+        return None, Raison("draft", "a draft preview never lends access")
     if not qui:
-        return None, "nobody lends their access to this app"
+        return None, Raison("not_lent", "nobody lends their access to this app")
     if not app.get("acts_as_current"):
-        return None, ("someone else changed the app since its access was lent: the "
-                      "person who lent it must approve this version and lend it again")
-    org = org_de_l_app(app)
-    if not prets_permis(org):
-        return None, "the app's organization doesn't let apps lend access"
-    if not roles.is_org_member(qui, int(org)):
-        return None, "the person who lent their access is no longer in the app's organization"
-    if not ownership.can_govern(qui, APP_RTYPE, str(app["id"])):
-        # Le prêt suit l'audience de l'app : tant qu'elle la gère, un autre gérant peut
-        # la repartager (une autre org comprise) sans suspendre le prêt — seule une
-        # écriture de l'état vivant le suspend. Elle le retire par `op=act_as
-        # enabled=false`. Qu'elle ne gère plus l'app, et le prêt tombe.
-        return None, "the person who lent their access no longer manages this app"
+        return None, Raison("not_approved", "someone else changed the app since its access "
+                            "was lent: the person who lent it must approve this version "
+                            "and lend it again")
+    if not prets_permis(org_de_l_app(app)):
+        return None, Raison("org_off", "the app's organization doesn't let apps lend access")
+    perdu = preteur_perdu(app)
+    if perdu is not None:
+        return None, perdu
     return str(qui), ""
 
 
@@ -2191,7 +2225,8 @@ def _noter_lu(app: dict, alias: Optional[str], action: str, out: dict, portee) -
     ns = str(t.get("table") or "")
     if not ns.isdigit():
         return
-    lues.append((int(ns), "app" if ns in portee.servis else "own",
+    acces = ("lent" if ns in portee.pretes else "app" if ns in portee.servis else "own")
+    lues.append((int(ns), acces,
                  action == "read_rows", len(out.get("rows") or ())))
 
 
@@ -2630,6 +2665,8 @@ def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dic
     from .datastore import rows as R
 
     ns, t, preteur = _table(app, alias, ctx.sub)
+    from ..datastore import par_l_app
+    par_l_app.prete(ns, preteur is not None)
     # Le périmètre de lignes du lecteur part dans `filters` — la forme riche, en ET avec
     # le `filter` de l'app (`_filter_clauses`) et avec la recherche `q` (`_ds_where`) :
     # aucun argument de l'app ne le remplace, ni ne l'élargit. Il se résout sur le

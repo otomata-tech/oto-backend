@@ -30,6 +30,9 @@ class Portee:
         self.sub = sub
         self._droit = droit
         self.servis: set[str] = set()
+        # Les tableaux lus par l'accès que l'app PRÊTE (`apps_appel._lire`) : pour le
+        # journal des lectures seulement, rien ne s'ouvre d'ici.
+        self.pretes: set[str] = set()
 
     def droit(self, ns_id: str) -> Optional[str]:
         return self._droit(str(ns_id))
@@ -87,6 +90,15 @@ def droit(sub: Optional[str], ns_id: str) -> Optional[str]:
     if p is not None:
         return p.droit(str(ns_id)) if sub == p.sub else None
     return _DU_RUN(sub, str(ns_id)) if _DU_RUN is not None else None
+
+
+def prete(ns_id: str, oui: bool) -> None:
+    """LA lecture qui commence passe-t-elle par l'accès que l'app prête : noté dans la
+    portée de l'appel (le journal des lectures en tire `access = 'lent'`). Dit à chaque
+    lecture : un lot peut lire le même tableau sous deux noms, par deux accès."""
+    p = _PORTEE.get()
+    if p is not None:
+        (p.pretes.add if oui else p.pretes.discard)(str(ns_id))
 
 
 def servi(sub: str, ns_id: str) -> None:

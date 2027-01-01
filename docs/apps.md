@@ -799,8 +799,10 @@ leur journal (`app_consents`) ; les lectures ont celui-ci.
   par **(app, jour UTC, tableau, lecteur, accès)** : `row_reads` (lectures de lignes),
   `aggregate_reads` (agrégats), `rows_served` (lignes rendues), `first_at` / `last_at`.
   `access` dit par où le lecteur atteignait le tableau : `own` (son propre partage),
-  `app` (l'accès par l'app seul, `Portee.servis`), `run` (un agent lancé depuis l'app,
-  par cet accès).
+  `app` (l'accès par l'app seul, `Portee.servis`), `lent` (l'accès que l'app PRÊTE,
+  `op=act_as`, `Portee.pretes`), `run` (un agent lancé depuis l'app, par l'accès par
+  l'app). Avant la révision `20261227_1200_app_share_lends`, une lecture prêtée se notait
+  `own` : ces lignes-là restent telles quelles, rien ne dit après coup lesquelles.
 - **Écrit APRÈS l'appel, hors de son emprunt.** Le chemin de lecture reste lecture seule
   et à UN emprunt au pool (`tests/test_apps_appel_une_connexion.py`) : chaque lecture
   SERVIE — seule, ou chacune d'un lot — est notée en mémoire pendant l'appel, puis le
@@ -854,8 +856,13 @@ en montre.
   `apps.acts_as` = l'appelant — on ne prête que ses propres droits, jamais « le dernier
   à avoir écrit l'app ». Il faut GOUVERNER l'app (propriétaire, gérant, admin), être
   membre de son org, et que l'org le permette (403 `act_as_off` sinon). `enabled=false`
-  retire le prêt (qui gouverne l'app, ou la personne nommée). Un agent hébergé agit
-  comme son propriétaire : l'autorisation se juge sur l'identité, pas sur le canal.
+  retire le prêt (qui gouverne l'app, ou la personne nommée) et le retient (ci-dessous).
+  Un agent hébergé agit comme son propriétaire : l'autorisation se juge sur l'identité,
+  pas sur le canal.
+- **Un prêt vivant ne se remplace pas** : `enabled=true` par une AUTRE personne est
+  refusé (409 `already_lent`) tant que la personne nommée peut prêter ET que son prêt vaut
+  pour la version en ligne (`apps_pret.pret_vivant`). Suspendu, ou d'une personne sortie
+  de l'org ou ne gérant plus l'app, il se remplace d'un geste explicite.
 - **Pour le code que la personne nommée a approuvé** : prêter se fait sur la version
   qu'elle a LUE (`expected_rev`, qui couvre titre, manifeste, HTML et vignette).
   `acts_as_manifest` = l'empreinte du manifeste vivant à cet instant,
@@ -918,7 +925,79 @@ retire par `op=act_as enabled=false` ; le prêt tombe aussi quand elle ne gère 
 l'app. L'écran le dit à qui prête. Gardé par
 `test_un_repartage_par_un_autre_gerant_ne_suspend_pas_le_pret`.
 
-**Déploiement** : colonnes nullables (`20261207_1505_app_act_as`, fragment `PRET`),
+#### Partager prête les données (`capabilities/apps_pret.py`)
+
+Un partage d'app réussi — `oto_resource` ou `oto_resource_v2` `op=share`, à une personne
+(adresse sans compte comprise), une équipe ou une org, et le partage par défaut de l'org à
+la création — prête l'accès de QUI PARTAGE, comme son `op=act_as enabled=true` l'aurait
+fait et jamais plus que lui : l'écran, un agent et l'API ont le même résultat.
+
+- **Quand** (`_juger`) : l'app déclare des tableaux ; personne ne prête, ou la personne
+  nommée ne peut plus prêter ; le prêt n'a pas été coupé exprès ; et les gardes d'`act_as`
+  (`empechement`) : lire et gouverner l'app, être membre de son org, une org qui le permet
+  et n'est pas suspendue, le standard de sécurité quand l'instance l'exige.
+- **Sur une version connue** : l'appelant passe `expected_rev` (la rev qu'il a lue), ou il
+  a ÉCRIT la version en ligne (`a_ecrit`) — il en est à la fois l'écrivain (`edited_by`)
+  et l'auteur (`updated_by`), et il en a envoyé le MANIFESTE (`manifest_by`). Les deux
+  premiers seuls peuvent désigner qui n'a changé que le titre, ou retouché le HTML, d'une
+  app dont un autre venait d'élargir le manifeste.
+- **Qui a écrit quoi** (`db/app_ecrivains.py`, posé par le seul point d'écriture de l'état
+  vivant) : `manifest_by` = qui a envoyé le manifeste en ligne (le renvoyer tel quel ne le
+  reprend pas) ; `html_by` = qui a envoyé le HTML entier (`op=update`) et l'a seul
+  retouché depuis — retoucher celui d'un autre (`patch`, ses fichiers) le laisse sans nom. Une publication reprend ceux du
+  brouillon, une restauration ceux de la version gardée. Un nom ne se lit que si
+  `writers_at` répond à `updated_at` : un code qui ignore ces colonnes le périme en
+  écrivant. Pas su = pas l'appelant, sauf une app que son créateur est À COUP SÛR seul à
+  avoir jamais écrite (`seul` : aucune révision d'un autre, aucune purgée, jamais publiée).
+- **Un prêt impossible n'annule ni ne fait échouer le partage** : la réponse dit pourquoi.
+- **Un prêt SUSPENDU n'est jamais renouvelé par un partage** tant que sa personne peut
+  prêter : partager n'approuve pas ce qu'un autre a changé (`not_approved`).
+- **La coupure se retient** : `op=act_as enabled=false` pose `apps.acts_as_off`, même si
+  personne ne prêtait ; les partages suivants ne rallument rien (`turned_off`), seul un
+  `enabled=true` explicite la lève. C'est aussi la façon de partager sans les données.
+- **Une seule transaction** : ce qui vit sur la ligne de l'app (version, écrivain,
+  prêteur, coupure, propriétaire) est relu sous `SELECT … FOR UPDATE` par l'écriture même
+  (`db.apps.set_acts_as`, `juge`) ; s'il a bougé depuis le jugement, on rejuge.
+  `apps_verrou` ne suffit pas : il ne tient rien quand le standard n'est pas exigé.
+- **Un transfert ne prête rien** ; il peut faire tomber le prêt (l'ancien propriétaire
+  devient éditeur) et sa réponse le dit. L'inscription d'une adresse en attente non plus :
+  le prêt date du partage.
+
+**`data`**, rendu par le partage, le transfert, la création partagée par défaut,
+`op=act_as` et `op=get` — aux ÉDITEURS de l'app, jamais dans une liste :
+`{status, reason, lender: {sub, email, at, current} | null, tables_lent: [alias],
+tables_hidden: [{table, reason}], can_fix}` (`apps_pret_contract.py`). Qui gouverne l'app
+sans la lire reçoit `status` et `reason`, sans tableaux ni prêteur.
+
+| `status` | |
+|---|---|
+| `shared` / `partial` / `hidden` | tous les tableaux déclarés sont prêtés / une partie / aucun |
+| `none` | l'app ne déclare aucun tableau : rien n'est prêté |
+
+| Raison | Portée | Quand |
+|---|---|---|
+| `org_off` | app | l'org ne permet pas le prêt (ou est suspendue) |
+| `not_manager`, `not_member` | app | l'appelant, ou la personne nommée, ne gère pas l'app (ou ne la lit pas) / n'est pas membre de son org |
+| `turned_off` | app | coupé exprès |
+| `version_not_seen` | app | l'appelant n'a ni lu ni écrit la version en ligne, ou elle a changé pendant le partage |
+| `security_standard` | app | le standard exigé refuse le prêt |
+| `not_approved` | app | prêt suspendu par l'écriture d'un autre, ou personne n'a encore prêté |
+| `no_field_list` | tableau | déclaré sans liste de champs, même si un rôle en donne une |
+| `cannot_share_table`, `cannot_read_table` | tableau | la personne nommée ne peut pas le partager / le lire |
+
+Une raison d'app vaut pour chaque tableau de `tables_hidden`. `can_fix` est vrai quand
+`op=act_as enabled=true` par l'appelant, sur la version en ligne, serait accepté ET
+montrerait au moins un tableau de plus. Gardé par `tests/test_apps_partage_prete_db.py` et
+`tests/test_apps_partage_pret_en_place_db.py`.
+
+**Déploiement** (`20261227_1200_app_share_lends`) : la révision d'abord — le CHECK
+d'`app_reads.access` admet `lent`, `acts_as_off` est nullable. Personne ne gagne d'accès au
+tag : une app déjà partagée sans prêt le reste jusqu'au prochain partage. Tant qu'un code
+d'avant sert encore, couper le prêt par lui ne retient pas la coupure.
+
+#### Déploiement du prêt lui-même
+
+Colonnes nullables (`20261207_1505_app_act_as`, fragment `PRET`),
 ordre indifférent avec le code. Personne ne gagne d'accès au tag : il faut une org qui
 le permet ET une personne qui prête. Gardé par `tests/test_apps_pret_db.py` (de bout en
 bout, lecteur d'une autre org, chaque garde retirée tour à tour) et

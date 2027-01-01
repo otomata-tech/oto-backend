@@ -101,6 +101,10 @@ def test_le_schema_servi_de_la_surface_heritee_est_inchange():
     ⚠️ **Regravé le 2026-12-22, un champ OPTIONNEL ajouté : `clear_expiry`** (retirer
     l'échéance d'un partage en place). Défaut `false` = inchangé.
 
+    ⚠️ **Regravé le 2026-12-27, un champ OPTIONNEL ajouté : `expected_rev`** (la version
+    d'une app que l'appelant a lue, pour que le partage en prête les données). Défaut
+    `None` : le partage se fait comme avant.
+
     Ce fichier `.json` EST la déclaration : le régénérer est un geste qui se voit en
     revue et qui se nomme, exactement comme `tests/api/api_routes_table.txt`. Toute
     évolution du contrat d'entrée de la gouvernance passe par `oto_resource_v2`, dont

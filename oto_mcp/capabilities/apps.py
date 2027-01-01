@@ -64,10 +64,12 @@ from .apps_html import MAX_WARNINGS, avertissements
 from . import apps_arbre
 from . import apps_auteur_prevenu
 from . import apps_marque
+from . import apps_pret
 from . import apps_recettes_ouvertes
 from . import apps_source
 from . import apps_versions as V
 from .apps_manifeste import auteur, forme, org_de_l_app, recettes_a_signaler, recettes_du_role
+from .apps_pret_contract import AppData
 from .orgs import partage_par_defaut
 from .remplacements import RemplacementRefuse, appliquer
 from .registry import CAPABILITIES
@@ -322,6 +324,9 @@ class AppOut(BaseModel):
     expired_grants: Optional[list[dict]] = None
     # grant_through_app : les tableaux de l'app qu'on n'a pas pu ouvrir (pas gérant).
     skipped: Optional[list[dict]] = None
+    # get, create et act_as, à ses éditeurs seuls : ce que l'app montre à qui n'a pas
+    # d'accès propre à ses tableaux, et pourquoi pas le reste (`apps_pret.rapport`).
+    data: Optional[AppData] = None
     # reads : le journal des lectures (`app_reads`), une ligne par app, tableau,
     # lecteur, accès et jour UTC — `_lectures`.
     reads: Optional[list[dict]] = None
@@ -579,6 +584,13 @@ def _pret_vu(row: dict) -> Optional[dict]:
             "tables": tables}
 
 
+def _donnees(sub: str, row: dict, vue: dict) -> dict:
+    """`{"data": …}` (`apps_pret.rapport`) aux éditeurs de l'app ; vide pour un lecteur."""
+    if not vue.get("can_edit"):
+        return {}
+    return {"data": apps_pret.rapport(sub, row, pret=vue.get("acts_as"))}
+
+
 def _avertir_pret(avant: dict, apres: Optional[dict]) -> list[str]:
     """Le prêt vaut pour le code que la personne nommée a approuvé : une écriture de l'app
     par quelqu'un d'autre le SUSPEND (`db.apps.ecrire_sous_verrou`), jusqu'à ce qu'elle
@@ -630,6 +642,11 @@ def _preter(ctx: ResolvedCtx, row: dict, enabled: Optional[bool],
     _require(apps_appel.prets_permis(org), "act_as_off",
              "This app's organization doesn't let apps lend access: an org admin turns it "
              "on (oto_org_settings domain=apps_act_as).", 403)
+    # Un prêt VIVANT ne se remplace pas sous les pieds de qui prête ; suspendu ou d'une
+    # personne partie, si. Relu sous le verrou de la ligne par l'écriture (`juge`).
+    _require(row.get("acts_as") == sub or not apps_pret.pret_vivant(row), "already_lent",
+             "Someone else already lends their access to this app, on its live version: "
+             "nothing to replace (op=get shows who, and each table).", 409)
     _require(expected_rev is not None, "missing_expected_rev",
              "`expected_rev` is required (from op=get): you lend your access to the "
              "version of the app you've read.")
@@ -637,14 +654,18 @@ def _preter(ctx: ResolvedCtx, row: dict, enabled: Optional[bool],
     exiger_le_standard_de_l_app(row, "op=act_as",
                                 None if row.get("acts_as") else "would lend access (act_as)")
     try:
-        prete = db.apps.set_acts_as(int(row["id"]), sub, expected_rev)
+        prete = db.apps.set_acts_as(int(row["id"]), sub, expected_rev, juge=row)
     except db.apps.AppConflict as e:
         raise AuthzDenied(409, "conflict",
                           f"This app changed since you read it (now at rev {e.current_rev}): "
                           "read it again before lending your access to it.") from None
+    except db.apps.PretChange:
+        raise AuthzDenied(409, "conflict",
+                          "This app's lending or ownership changed meanwhile: read it again "
+                          "before lending your access to it.") from None
     vue = _view(sub, prete)
     refuses = {a: r for a, r in ((vue.get("acts_as") or {}).get("tables") or {}).items() if r}
-    out: dict = {"app": vue}
+    out: dict = {"app": vue, **_donnees(sub, prete, vue)}
     if refuses:
         out["warnings"] = [f"Table “{a}” isn't lent: {r}." for a, r in sorted(refuses.items())]
     return out
@@ -944,7 +965,7 @@ _GOUVERNER = {
 }
 
 
-def _partage_par_defaut_a_la_naissance(row: dict, org_id: int, role: str,
+def _partage_par_defaut_a_la_naissance(sub: str, row: dict, org_id: int, role: str,
                                        extra: dict) -> dict:
     """Le partage par défaut de l'org sur une app qui vient de naître, posé sous le
     verrou de l'app et REJUGÉ sur l'app relue (`apps_verrou`) s'il l'expose. Refusé, il
@@ -952,7 +973,7 @@ def _partage_par_defaut_a_la_naissance(row: dict, org_id: int, role: str,
     après une création déjà écrite, qu'un agent rejouerait en doublon. L'app occupée
     (`conflict` du verrou) : même issue."""
     try:
-        return _poser_le_partage_par_defaut(row, org_id, role, extra)
+        return _poser_le_partage_par_defaut(sub, row, org_id, role, extra)
     except AuthzDenied as e:
         if e.code != "conflict":
             raise
@@ -962,7 +983,8 @@ def _partage_par_defaut_a_la_naissance(row: dict, org_id: int, role: str,
         return {**extra, "warnings": [avis, *(extra.get("warnings") or [])]}
 
 
-def _poser_le_partage_par_defaut(row: dict, org_id: int, role: str, extra: dict) -> dict:
+def _poser_le_partage_par_defaut(sub: str, row: dict, org_id: int, role: str,
+                                 extra: dict) -> dict:
     from . import apps_verrou
     with apps_verrou.tenir(row["id"]):
         if role in ROLES_QUI_ECRIVENT_PAR_L_APP:
@@ -980,7 +1002,9 @@ def _poser_le_partage_par_defaut(row: dict, org_id: int, role: str, extra: dict)
                 return {**extra, "warnings": [avis, *(extra.get("warnings") or [])]}
         ownership.grant(APP_RTYPE, str(row["id"]), "org", str(org_id), role=role,
                         granted_by=db.MARQUE_PARTAGE_PAR_DEFAUT)
-    return extra
+        # Partager prête : au nom de qui crée l'app, qui en a écrit la version.
+        pourquoi = apps_pret.au_partage(sub, row["id"])
+    return {**extra, **apps_pret.apres(sub, row["id"], pourquoi)}
 
 
 def _sous_verrou(inp: AppInput) -> bool:
@@ -1072,7 +1096,9 @@ def _app(ctx: ResolvedCtx, inp: AppInput) -> dict:
                              thumbnail=_thumbnail(inp.thumbnail), by=sub,
                              project_id=inp.project_id)
         if role:
-            extra = _partage_par_defaut_a_la_naissance(row, int(ctx.org_id), role, extra)
+            extra = _partage_par_defaut_a_la_naissance(sub, row, int(ctx.org_id), role,
+                                                       extra)
+            row = db.apps.get(int(row["id"])) or row      # le prêt que ce partage a posé
         return {"app": _view(sub, row), **extra}
 
     if inp.op == "act_as" and inp.enabled is False and inp.app_id is not None:
@@ -1133,13 +1159,14 @@ def _app_sur_la_ligne(ctx: ResolvedCtx, inp: AppInput, row: dict) -> dict:
         view = _view(sub, row, inp.as_role)
         if inp.draft:
             lu, courant = V.lire(row, view["can_edit"])
-            view = {**view, **{k: lu[k] for k in ("manifest", "html", "rev")}}
-            return {"app": V.sans_html_deja_tenu(view, inp.html_version),
-                    "draft": V.resume(courant), "target": "draft"}
+            vue = {**view, **{k: lu[k] for k in ("manifest", "html", "rev")}}
+            return {"app": V.sans_html_deja_tenu(vue, inp.html_version),
+                    "draft": V.resume(courant), "target": "draft",
+                    **_donnees(sub, row, view)}
         # Le brouillon n'est NOMMÉ qu'à qui peut modifier l'app : un lecteur n'en sait rien.
         draft = V.resume(db.app_versions.draft(row["id"])) if view["can_edit"] else None
         return {"app": V.sans_html_deja_tenu(view, inp.html_version),
-                **({"draft": draft} if draft else {})}
+                **({"draft": draft} if draft else {}), **_donnees(sub, row, view)}
 
     if inp.op == "source":
         # Le texte qu'un `patch` écrirait, par défaut : pour un éditeur d'une app à
@@ -1288,6 +1315,7 @@ def _app_sur_la_ligne(ctx: ResolvedCtx, inp: AppInput, row: dict) -> dict:
             # vignette, la carte, n'en font pas partie.
             V.ecrire(ctx, row, expected_rev=inp.expected_rev, manifest=manifest,
                      html=old["html"], auteur_ou_refus=_devenir_auteur_ou_refus, auteur=a,
+                     noms=db.app_ecrivains.d_une_revision(row, old),
                      **({"fichiers": old["files"]} if old.get("files") else {}))
             return {"app": _view(sub, row), "target": "draft",
                     "draft": V.resume(db.app_versions.draft(row["id"])), **extra}
@@ -1296,6 +1324,7 @@ def _app_sur_la_ligne(ctx: ResolvedCtx, inp: AppInput, row: dict) -> dict:
         changed = _update(sub, row, inp.expected_rev, auteur=a, title=old["title"],
                           manifest=manifest, html=old["html"], thumbnail=old["thumbnail"],
                           published=True, note=V._note(inp.note),
+                          noms=db.app_ecrivains.d_une_revision(row, old),
                           **({"fichiers": old["files"]} if old.get("files") else {}))
         return {"app": _view(sub, changed), "target": "live",
                 **_avec(extra, _avertir_pret(row, changed))}
@@ -1365,7 +1394,8 @@ def _app_sur_la_ligne(ctx: ResolvedCtx, inp: AppInput, row: dict) -> dict:
                      geste="op=update")
     changed = _update(sub, row, inp.expected_rev, auteur=a,
                       title=inp.title.strip() if inp.title else None,
-                      manifest=manifest, html=inp.html, thumbnail=thumb)
+                      manifest=manifest, html=inp.html, thumbnail=thumb,
+                      html_entier=inp.html is not None)
     return {"app": _view(sub, changed), "target": "live",
             **_avec(extra, _avertir_pret(row, changed))}
 
@@ -1827,7 +1857,8 @@ def _update_brouillon(ctx: ResolvedCtx, row: dict, inp: AppInput,
     carte = inp.title is not None or thumb is not ...
     a_carte = _devenir_auteur_ou_refus(ctx, row) if carte else None
     V.ecrire(ctx, row, expected_rev=inp.expected_rev, manifest=manifest, html=inp.html,
-             auteur_ou_refus=_devenir_auteur_ou_refus, auteur=auteur_du_manifeste)
+             auteur_ou_refus=_devenir_auteur_ou_refus, auteur=auteur_du_manifeste,
+             html_entier=inp.html is not None)
     if carte:
         avant = row
         row = _update(ctx.sub, row, None, auteur=a_carte,
@@ -2012,7 +2043,8 @@ def description_app(liens: bool, standard: bool, recettes: bool) -> str:
             "op=reads (`app_id`, "
             "optional `tables`, `days` ≤ 180, default 30): who read what through the app, "
             "per day — counts of row reads, aggregates and rows served, and whether "
-            "through their own access, the app's, or an agent run (managers; a table's "
+            "through their own access, the app's, the lent one, or an agent run "
+            "(managers; a table's "
             "manager sees that table only, also without `app_id` given `tables` by "
             "number).\n"
             "Drafts: an app with `drafts_enabled` (op=set_drafts `enabled`) keeps its "
@@ -2041,14 +2073,18 @@ def description_app(liens: bool, standard: bool, recettes: bool) -> str:
             "files, and the assembled HTML stays under the app's limit. op=update `html` "
             "is refused on such an app.\n"
             "Lending: an open app reads with its viewer's OWN access — someone it's shared "
-            "with who can't read its tables gets an error. op=act_as (`app_id`, `enabled`, "
+            "with who can't read its tables gets an error. Sharing it (oto_resource) lends "
+            "yours, unless someone already does or it was turned off. "
+            "op=act_as (`app_id`, `enabled`, "
             "and `expected_rev` from get to lend) "
             "makes it show what it declares with YOUR access to anyone it's shared with: "
             "tables declared with a `fields` list that you could share yourself, writes "
             "bounded by the manifest, never agents (a run stays the viewer's). It lends for "
             "the version you approved — anyone else changing the app suspends it until you "
             "lend again — and only where the org allows it (oto_org_settings "
-            "domain=apps_act_as). op=get shows editors `acts_as`, table by table.\n"
+            "domain=apps_act_as); 409 already_lent while someone else's lending stands; "
+            "enabled=false also stops later shares from lending. op=get shows editors "
+            "`acts_as` and `data`: tables lent, hidden and why, `can_fix`.\n"
             "create, update, patch, restore, publish and validate also return `warnings`: "
             "oto.rows / oto.aggregate calls that sort, filter, group or measure on a "
             "field the manifest doesn't declare (`_created_at` / `_updated_at` are "

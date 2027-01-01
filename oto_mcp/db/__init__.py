@@ -95,6 +95,8 @@ from . import (
     app_versions,
     # NON aplati : les arbres d'une app en plusieurs fichiers — `db.app_arbres.<fn>`.
     app_arbres,
+    # NON aplati : qui a écrit le manifeste et le HTML d'une app — `db.app_ecrivains.<fn>`.
+    app_ecrivains,
     # NON aplati : `lister`/`ajouter`/`retirer` sont trop communs —
     # `db.datastore_commentaires.<fn>`.
     datastore_commentaires,

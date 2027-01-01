@@ -1099,7 +1099,7 @@ sans défaut côté plateforme (`capabilities/_limites_du_run.py`) :
   L'agent s'arrête à la fin du tour qui l'atteint (`stopped=max_tokens`). Sur une flotte,
   c'est `max_tokens_per_row`, qui existait déjà et part sous le même nom de charge.
 - **`max_run_seconds`** — la durée murale d'un run, **60 à 3600 s**. Au-delà, l'exécuteur
-  l'arrête. La borne haute est celle de la ferme (un run à la fois par sandbox), pas un
+  l'arrête. La borne haute est celle de la ferme (`RuntimeMaxSec` de ses unités), pas un
   choix de produit : l'étendre est une question de capacité.
 
 NULL = rien ne part avec le travail et chaque moteur garde exactement ce qu'il avait
@@ -2970,6 +2970,12 @@ qu'on oublie).
    instantané, et trois prises simultanées donnaient deux travaux en vol (mesuré). Un
    verrou consultatif BLOQUANT est pris après la prise ; la prise en trop se défait par
    un **point de sauvegarde**, jamais un rollback (la connexion peut être partagée).
+   Une instance peut monter cette borne à 2, 3 ou 4 pour le titulaire
+   (`OTO_ABONNEMENT_RUNS_PAR_COMPTE`, 1 par défaut ; `runner_jobs.runs_par_compte`).
+   ⚠️ **La ferme d'abord** : elle refuse en 409 le run au-delà de
+   `FERME_SESSIONS_PAR_SANDBOX`, et ce refus coûte une tentative. ⚠️ Les runs d'un même
+   abonnement partagent sa session et son forfait : le renouvellement du jeton à deux se
+   prouve sur la ferme avant d'ouvrir, et le plafond s'atteint plus tôt.
 2. *Qui ne peut pas servir ATTEND, il n'échoue pas.* La personne est SAUTÉE tant
    que son forfait est épuisé (`limit_reset_at` futur) **ou qu'elle doit se
    reconnecter** (`needs_login`, `disconnected` — arbitré le 21/09/2026) : ses
@@ -2991,6 +2997,23 @@ lu comme tel, il mettait en pause pour sept jours un forfait à quelques %. Sur 
 l'échéance attendue est celle de la fenêtre que le fournisseur NOMME (`fenetre` /
 `echeance`, rapportées par oto-runner), plus toute fenêtre au-delà du seuil — la plus
 lointaine de toutes n'est plus que le repli d'un rapport sans fenêtre nommée.
+
+**Deux runs du même abonnement qui concluent l'un après l'autre.** Chacun rapporte ce
+qu'il a vu, et le dernier effaçait le premier. La prise écrit donc son instant dans la
+charge (`_plateforme.prise_le`, horloge de la base), et `user_subscriptions.marquer_statut`
+le compare à `updated_at` dans l'écriture même : ce qu'un run rapporte ne défait pas un
+état plus fort écrit **après sa prise**.
+
+- Un succès ne lève ni une pause en vigueur, ni un `needs_login`, écrits depuis.
+- Une pause ne remplace pas un `needs_login`, ni une pause plus forte : un refus du
+  fournisseur passe avant notre seuil, puis l'échéance la plus lointaine. L'ordre des
+  deux rapports ne change pas le résultat.
+- Un travail pris **après** l'état le remplace : la sonde et le run suivant lèvent une
+  pause comme avant. Les gestes de la personne ne sont jamais comparés.
+- `needs_login` s'écrit toujours : la ferme lit la session à la fin du run, pas à la prise.
+  Reste une course de quelques instants, si la personne se reconnecte entre cette lecture
+  et le rapport : elle devra recommencer.
+- Quand la garde mord, rien ne s'écrit, `last_ok_at` compris.
 
 **La sonde avant le run (21/10/2026, revue le 22/10/2026).** Une pause ne se corrigeait
 qu'au rapport d'un run conclu, et un forfait en pause ne reçoit aucun travail : une pause
@@ -3103,7 +3126,9 @@ exclusif, si.
   en personnel, le prêteur en pool — aucun `ALTER` sur `runner_jobs`), et la sérialisation
   comme le verrou consultatif portent sur lui. Un prêteur qui a un travail perso en vol
   n'est pas choisi, et inversement ; deux workers simultanés sur le même prêteur : le second
-  se défait par le point de sauvegarde.
+  se défait par le point de sauvegarde. `OTO_ABONNEMENT_RUNS_PAR_COMPTE` (ci-dessus) ne
+  change rien au prêt : un prêteur n'est choisi que sans AUCUN travail en vol. À 2, son
+  titulaire peut lancer un travail à lui pendant qu'il en sert un au pool, pas deux.
 - **À qui va le forfait** : `_avec_abonnement` remet le `sandbox_id` du PRÊTEUR ;
   `noter_rapport` écrit sur SA connexion (plafond, reconnexion), sous SON seuil — le min du
   plafond de l'org du travail et de son plafond perso. Un prêteur au plafond est sauté par

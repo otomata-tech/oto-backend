@@ -32,7 +32,7 @@ import threading
 import time
 from typing import Any, Callable, Optional
 
-from .. import runner_models
+from .. import interrupteurs, runner_models
 from . import user_subscriptions
 from ._conn import _connect
 from .index_concurrent import IndexConcurrent
@@ -162,7 +162,7 @@ _TRACE_RUN_CLOS = f"""
 #: La clé de `_plateforme` qui dit QUEL abonnement sert un travail pris : le `sub` du
 #: porteur du forfait, posé à CHAQUE réservation d'un travail d'abonnement. En mode
 #: personnel c'est le demandeur ; en mode pool, le membre qui a prêté le sien. Lue par
-#: la sérialisation (un travail à la fois PAR ABONNEMENT, quel que soit le mode qui l'y
+#: la borne des travaux en vol PAR ABONNEMENT (`_en_vol`, quel que soit le mode qui l'y
 #: a mis), par la remise du sandbox et par le rapport de forfait.
 #:
 #: ⚠️ Dans la charge (`_plateforme`, que seul le serveur écrit) et non dans une colonne :
@@ -174,6 +174,13 @@ _CLE_FORFAIT = "abonnement"
 #: lisent (`voie_prise`).
 _CLE_POOL = "pool"
 
+#: La clé de `_plateforme` qui dit QUAND la réservation a servi ce travail (horloge de la
+#: base), réécrite à chaque prise. Le rapport de forfait la relit : ce qu'un run rapporte
+#: ne défait pas un état plus fort écrit après sa prise (`user_subscriptions.
+#: marquer_statut`). ⚠️ `NOW()`, le début de la transaction, et non `clock_timestamp()` :
+#: la prise ne se date jamais APRÈS une pause que son instantané n'a pas vue.
+_CLE_PRISE_LE = "prise_le"
+
 #: Le porteur du forfait d'un travail, en SQL. Un travail pris avant que la clé
 #: n'existe tournait sur l'abonnement de son demandeur : c'est ce que dit le COALESCE,
 #: pas un repli.
@@ -181,14 +188,50 @@ _FORFAIT_SQL = (f"COALESCE({{a}}.payload->'{_CHAMP_PLATEFORME}'->>'{_CLE_FORFAIT
                 "{a}.sub)")
 
 
-def _en_vol(porteur: str, famille: str) -> str:
-    """« Un travail servi par l'abonnement `porteur` de `famille` est en vol » — la
-    seule écriture de la sérialisation, que la file, le pool et `_deja_en_vol` lisent."""
-    return f"""EXISTS (
+ENV_RUNS_PAR_COMPTE = "OTO_ABONNEMENT_RUNS_PAR_COMPTE"
+RUNS_PAR_COMPTE_MAX = 4
+
+
+def runs_par_compte() -> int:
+    """Combien de travaux un abonnement PERSONNEL sert à la fois pour son titulaire
+    (`ENV_RUNS_PAR_COMPTE`, de 1 à 4 ; 1 si l'instance ne déclare rien). Un abonnement
+    PRÊTÉ au pool d'une org reste à un, quel que soit ce réglage.
+
+    ⚠️ Ne pas dépasser ce que la FERME accepte par sandbox (`FERME_SESSIONS_PAR_SANDBOX`,
+    claude-sandbox-manager) : elle refuse le run en trop (409), et le travail y perd une
+    tentative. Lu à chaque appel ; une valeur illisible lève (`interrupteurs`)."""
+    return interrupteurs.entier_borne(
+        ENV_RUNS_PAR_COMPTE, os.environ.get("OTO_ABONNEMENT_RUNS_PAR_COMPTE"),
+        defaut=1, mini=1, maxi=RUNS_PAR_COMPTE_MAX)
+
+
+def _en_vol(porteur: str, famille: str, *, borne: int = 1, sauf: str = "") -> str:
+    """« L'abonnement `porteur` de `famille` sert déjà `borne` travaux ou plus » — la
+    seule écriture de la borne, que la file, le pool et `_deja_en_vol` lisent. Tous ses
+    travaux en vol comptent, les siens comme ceux qu'il sert au pool d'une org.
+
+    `borne` : un entier du code (`runs_par_compte`), écrit dans la requête et non passé en
+    paramètre — le fragment s'insère au milieu de paramètres positionnels. `sauf` : le
+    travail à ne pas compter (`_deja_en_vol`).
+
+    À 1, un `EXISTS` nu. ⚠️ Au-delà, un compte GROUPÉ, sans référence au travail examiné :
+    PostgreSQL le calcule une fois par réservation. Corrélé (`EXISTS … OFFSET`), il
+    relisait les travaux en vol pour chaque travail dû (mesuré : 108 ms contre 6, mille
+    travaux dus). Les NULL s'écartent des deux côtés : comme l'`EXISTS`, la clause vaut
+    vrai ou faux, jamais NULL (un `NOT IN` sur NULL écarterait le travail sans un mot)."""
+    forfait, exclu = _FORFAIT_SQL.format(a="vol"), f" AND vol.id <> {sauf}" if sauf else ""
+    if borne == 1:
+        return f"""EXISTS (
                 SELECT 1 FROM runner_jobs vol
                  WHERE vol.status = 'claimed' AND vol.lease_until > NOW()
                    AND vol.payload->>'model_family' = {famille}
-                   AND {_FORFAIT_SQL.format(a="vol")} = {porteur})"""
+                   AND {forfait} = {porteur}{exclu})"""
+    return f"""COALESCE(({famille}, {porteur}) IN (
+                SELECT vol.payload->>'model_family', {forfait} FROM runner_jobs vol
+                 WHERE vol.status = 'claimed' AND vol.lease_until > NOW()
+                   AND vol.payload->>'model_family' IS NOT NULL
+                   AND {forfait} IS NOT NULL{exclu}
+                 GROUP BY 1, 2 HAVING COUNT(*) >= {int(borne)}), FALSE)"""
 
 
 _CHARGE_PRISE = f"CASE WHEN clos.a IS NULL THEN j.payload ELSE {_TRACE_RUN_CLOS} END"
@@ -228,12 +271,14 @@ def _fragments_abonnement(abonnement: bool, sonde: bool = False) -> dict:
     **Voie personnelle** (mode `personnel` réglé, ou sans mode quand l'abonnement du
     demandeur sert ici) — le travail tourne sur l'abonnement de SON demandeur, `rj.sub` :
 
-    1. UN travail à la fois par ABONNEMENT. Le bac à sable est celui de la personne,
+    1. Un nombre BORNÉ de travaux à la fois par ABONNEMENT : UN, sauf réglage de
+       l'instance (`runs_par_compte`). Le bac à sable est celui de la personne,
        et deux exécutions concurrentes y partagent une même session : le
        rafraîchissement du jeton se joue entre elles. Tant que ce n'est pas mesuré
-       (question U4 du plan), la file sérialise — une attente est réparable, une
-       session cassée déconnecte la personne. « En vol sur cet abonnement » compte
-       aussi les travaux qu'il sert pour le POOL d'une org (`_en_vol`).
+       sur la ferme (question U4 du plan), le réglage reste à 1 et la file sérialise —
+       une attente est réparable, une session cassée déconnecte la personne. « En vol
+       sur cet abonnement » compte aussi les travaux qu'il sert pour le POOL d'une org
+       (`_en_vol`).
     2. La personne qui ne peut pas servir ATTEND, elle n'échoue pas. Forfait épuisé :
        jusqu'à son échéance (sans échéance connue, rien ne freine — on retente, le
        fournisseur tranche). Session perdue ou déconnexion voulue : jusqu'à ce
@@ -247,7 +292,8 @@ def _fragments_abonnement(abonnement: bool, sonde: bool = False) -> dict:
     ne sert pas ici et qu'un prêteur est servable, ou pour une flotte qu'un prêt
     pourra servir) — le travail tourne sur l'abonnement d'un membre de CETTE org qui l'a PRÊTÉ
     (`user_model_subscription_loans`), toujours membre, servable (même règle que la
-    clause 2 : `org_subscription_pool.PRETEUR_SERVABLE`) et sans travail en vol. Le
+    clause 2 : `org_subscription_pool.PRETEUR_SERVABLE`) et sans AUCUN travail en vol
+    (`runs_par_compte` ne vaut que pour le titulaire : prêter n'est pas doubler). Le
     prêteur servi le MOINS récemment d'abord (`servi_at`, NULL en tête). Aucun de
     libre : le travail ATTEND, `pending`, aucune tentative brûlée — jamais un échec.
     L'état du demandeur ne compte pas : il n'est pas celui qui paie.
@@ -281,7 +327,7 @@ def _fragments_abonnement(abonnement: bool, sonde: bool = False) -> dict:
                      LIMIT 1) pret ON TRUE""",
         "clause_abonnement": f"""AND CASE WHEN viap.actif
                         THEN pret.sub IS NOT NULL
-                        ELSE NOT {_en_vol("rj.sub", _FAMILLE_RJ)}
+                        ELSE NOT {_en_vol("rj.sub", _FAMILLE_RJ, borne=runs_par_compte())}
                              -- L'abonnement du demandeur sert CETTE org (08/10/2026) :
                              -- ouvert par org, une à une ; sinon le travail ATTEND.
                              AND {_ABONNEMENT_OUVERT_ICI}
@@ -296,7 +342,8 @@ def _fragments_abonnement(abonnement: bool, sonde: bool = False) -> dict:
                         c.charge, '{{{_CHAMP_PLATEFORME}}}',
                         COALESCE(c.charge->'{_CHAMP_PLATEFORME}', '{{}}'::jsonb)
                         || jsonb_build_object('{_CLE_FORFAIT}', pris.forfait,
-                                              '{_CLE_POOL}', pris.preteur IS NOT NULL))
+                                              '{_CLE_POOL}', pris.preteur IS NOT NULL,
+                                              '{_CLE_PRISE_LE}', NOW()))
                      FROM (SELECT COALESCE({_CHARGE_PRISE}, '{{}}'::jsonb) AS charge) c)""",
         # `fleet_id` : la remise refuse une flotte hors pool (`_avec_abonnement`) — un
         # passage armé en pool, dont l'org est repassée en personnel, ferait sinon
@@ -2039,10 +2086,11 @@ def agent_du_travail(job_id: int, org_id: int) -> Optional[int]:
 
 
 def porteur_et_famille(job_id: int) -> Optional[dict]:
-    """`{sub, org_id, model_family, abonnement, pool}` d'un travail — de quoi adresser le
+    """`{sub, org_id, model_family, abonnement, pool, prise_le}` d'un travail — de quoi adresser le
     rapport de forfait à la conclusion (OTO-130) à l'abonnement qui l'a SERVI
     (`abonnement` : le demandeur, ou le prêteur du pool), et lire le plafond que son
-    ORG a réglé (`_abonnement.seuil`).
+    ORG a réglé (`_abonnement.seuil`). `prise_le` : l'instant de la prise, en texte à la
+    microseconde avec son fuseau ; None pour un travail pris avant que la clé n'existe.
 
     Une lecture À PART, et non deux colonnes de plus au `RETURNING` de
     `complete_job` : ce retour est un contrat (`{status, run_id}`) que six bancs
@@ -2052,7 +2100,8 @@ def porteur_et_famille(job_id: int) -> Optional[dict]:
         row = conn.execute(
             "SELECT sub, org_id, payload->>'model_family' AS model_family, "
             f"{_FORFAIT_SQL.format(a='runner_jobs')} AS abonnement, "
-            f"(payload->'{_CHAMP_PLATEFORME}'->>'{_CLE_POOL}')::boolean AS pool "
+            f"(payload->'{_CHAMP_PLATEFORME}'->>'{_CLE_POOL}')::boolean AS pool, "
+            f"payload->'{_CHAMP_PLATEFORME}'->>'{_CLE_PRISE_LE}' AS prise_le "
             "FROM runner_jobs WHERE id = %s", (job_id,)).fetchone()
     return dict(row) if row else None
 
@@ -2083,10 +2132,11 @@ def porteur_du_forfait(job: dict) -> Optional[str]:
 
 
 def _deja_en_vol(conn, pris: dict) -> bool:
-    """Un AUTRE travail servi par le même ABONNEMENT (même porteur du forfait, même
-    famille) est-il en vol ? Le porteur est le demandeur en mode personnel, le
-    prêteur en mode pool : une seule sérialisation pour les deux, parce qu'un bac à
-    sable ne sait pas pour qui il travaille.
+    """L'ABONNEMENT qui sert ce travail (même porteur du forfait, même famille) était-il
+    déjà à sa borne, sans le compter ? Le porteur est le demandeur en mode personnel, le
+    prêteur en mode pool : un seul compte pour les deux, parce qu'un bac à sable ne sait
+    pas pour qui il travaille. La borne est celle de la voie PRISE : `runs_par_compte`
+    pour le titulaire, un pour un prêt.
 
     ⚠️ **Pourquoi la clause `NOT EXISTS` de la réservation ne suffit pas** (mesuré
     le 21/09/2026, trois prises simultanées → deux travaux en vol) : elle lit un
@@ -2099,25 +2149,24 @@ def _deja_en_vol(conn, pris: dict) -> bool:
     d'un même abonnement passent une à une. La première ne voit que la sienne et
     garde ; la suivante attend le commit de la première, puis relit — en READ
     COMMITTED, chaque ordre a son instantané, donc elle VOIT la prise committée —
-    et se défait. Le verrou tombe avec la transaction : aucun état à nettoyer.
+    et se défait si la borne est atteinte. Le verrou tombe avec la transaction : aucun
+    état à nettoyer.
 
     Pas d'interblocage possible : la seconde tient sa ligne et attend le verrou ;
     la première tient le verrou et n'a besoin d'aucune ligne de la seconde."""
     porteur = porteur_du_forfait(pris)
     if not porteur:
         return False
-    famille = (pris.get("payload") or {}).get("model_family")
+    charge = pris.get("payload") or {}
+    famille = charge.get("model_family")
+    par_le_pool = bool((charge.get(_CHAMP_PLATEFORME) or {}).get(_CLE_POOL))
+    borne = 1 if par_le_pool else runs_par_compte()
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
                  (f"abonnement:{famille}:{porteur}",))
     return conn.execute(
-        f"""
-        SELECT 1 FROM runner_jobs j
-         WHERE j.id <> %s AND j.status = 'claimed' AND j.lease_until > NOW()
-           AND j.payload->>'model_family' = %s AND {_FORFAIT_SQL.format(a="j")} = %s
-         LIMIT 1
-        """,
-        (pris["id"], famille, porteur),
-    ).fetchone() is not None
+        f"SELECT {_en_vol('%s::text', '%s::text', borne=borne, sauf='%s')} AS pleine",
+        (famille, porteur, pris["id"]),
+    ).fetchone()["pleine"]
 
 
 def refuser_pour_identite(job_id: int, worker_sub: str, raison: str) -> bool:

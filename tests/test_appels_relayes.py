@@ -254,6 +254,7 @@ def test_aucun_outil_servi_ne_relaie_sans_etre_couvert():
 #: Les modules qui font tourner un outil depuis le serveur, et ce qu'ils journalisent.
 MODULES = {
     "tools/meta.py": "la ligne de la cible (`_trace_target_call`)",
+    "middleware/error_envelope.py": "résout l'outil en échec pour juger son effet, sans le lancer",
     "recipes/moteur.py": "par `executer_cible`",
     "recipes/pont.py": "par `moteur._appeler`",
     "waterfall/appel.py": "par `executer_cible`",

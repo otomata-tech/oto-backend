@@ -188,6 +188,8 @@ class DatastoreResourceDetail(DatastoreResource, _Avertissement):
 
 class ProjectResourceDetail(ProjectResource, _Avertissement):
     grants: list[ResourceGrant]
+    # Ce qu'un transfert arrêterait, à dire avant l'accord. Absent d'un projet non publié.
+    transfer_notice: Optional[str] = None
 
 
 class GuideResourceDetail(GuideResource, _Avertissement):
@@ -242,6 +244,10 @@ class ResourceTransferred(_Avertissement):
     new_owner: Optional[str] = None
     cascade: Optional[list[CascadeEntry]] = None
     notified: Optional[bool] = None
+    # Un projet qui était publié ne l'est plus : `unpublished`, et quoi faire ensuite.
+    # Absents de tout autre transfert.
+    unpublished: Optional[Literal[True]] = None
+    publication_note: Optional[str] = None
 
 
 class ResourceShared(_Avertissement):

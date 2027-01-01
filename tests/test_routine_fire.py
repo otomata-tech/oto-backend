@@ -7,7 +7,7 @@ rendent ce chemin sûr, et qu'une réécriture distraite ferait sauter :
    message de `requests` porte l'URL, donc l'id ; il finirait dans le contexte de
    l'agent et dans Sentry ;
 2. **les échecs sont typés** — un jeton révoqué (401) n'est pas réessayable, un amont
-   en vrac (5xx, réseau) l'est ; confondre les deux fait boucler sur un mur ;
+   qui n'a pas répondu a pu lancer le run : on vérifie avant de recommencer ;
 3. **l'appel ne prétend pas rendre le résultat du run** — il rend la session où le
    lire.
 """
@@ -102,7 +102,26 @@ def test_a_quota_is_retryable(posted, monkeypatch):
     assert e.value.retryable is True
 
 
-def test_a_network_failure_is_retryable_and_leaks_nothing(monkeypatch):
+@pytest.mark.parametrize("statut", [408, 500, 503, 529])
+def test_sans_reponse_sure_le_run_a_pu_partir(posted, monkeypatch, statut):
+    monkeypatch.setattr(routine_fire.requests, "post", lambda url, **kw: _Resp(statut, {}))
+    with pytest.raises(routine_fire.RoutineFireError) as e:
+        routine_fire.fire("trig_01ABC", "t")
+    assert e.value.retryable is False and e.value.peut_etre_parti is True
+    assert "réessaie" not in str(e.value) and "avant de recommencer" in str(e.value)
+
+
+def test_une_connexion_jamais_ouverte_se_reessaie(monkeypatch):
+    def _boom(url, **kw):
+        raise requests.ConnectTimeout("trig_01SECRET")
+    monkeypatch.setattr(routine_fire.requests, "post", _boom)
+    with pytest.raises(routine_fire.RoutineFireError) as e:
+        routine_fire.fire("trig_01SECRET", "t")
+    assert e.value.retryable is True and e.value.peut_etre_parti is False
+    assert "trig_01SECRET" not in str(e.value)
+
+
+def test_a_network_failure_says_the_run_may_have_started_and_leaks_nothing(monkeypatch):
     """Le message de requests porte l'URL — donc l'id de routine. Il ne doit pas
     ressortir tel quel : il atterrirait dans le contexte de l'agent et dans Sentry."""
     def _boom(url, **kw):
@@ -112,7 +131,7 @@ def test_a_network_failure_is_retryable_and_leaks_nothing(monkeypatch):
     monkeypatch.setattr(routine_fire.requests, "post", _boom)
     with pytest.raises(routine_fire.RoutineFireError) as e:
         routine_fire.fire("trig_01SECRET", "sk-ant-oat01-TOPSECRET")
-    assert e.value.retryable is True
+    assert e.value.retryable is False and e.value.peut_etre_parti is True
     assert "trig_01SECRET" not in str(e.value)
     assert "TOPSECRET" not in str(e.value)
 

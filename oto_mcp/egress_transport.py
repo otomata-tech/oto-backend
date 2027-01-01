@@ -70,7 +70,7 @@ from urllib3.exceptions import (ConnectTimeoutError, NameResolutionError,
                                 NewConnectionError)
 from urllib3.util import connection as _connexion
 
-from . import egress
+from . import duree_totale, egress
 
 
 @dataclass(frozen=True)
@@ -129,6 +129,8 @@ class _Epinglee:
 
         derniere: Exception | None = None
         for adresse in _ordre(adresses):
+            if duree_totale.echue():
+                break
             try:
                 sock = _ouvrir(adresse, self.port, self.timeout,
                                self.source_address, self.socket_options)
@@ -143,8 +145,10 @@ class _Epinglee:
                 derniere.__cause__ = e
             else:
                 sys.audit("http.client.connect", self, hote, self.port)
+                duree_totale.tenir(sock)
                 return sock
-        raise derniere  # type: ignore[misc]
+        raise derniere or ConnectTimeoutError(
+            self, f"Connection to {hote} timed out.")
 
 
 @lru_cache(maxsize=4096)

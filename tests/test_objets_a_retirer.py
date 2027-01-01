@@ -15,6 +15,7 @@ from _seau_versionne import FauxS3Versionne
 from oto_mcp import (db, fichiers_echus, large_uploads, maintenance, media_store,
                      objets_a_retirer, org_store)
 from oto_mcp.capabilities import media_and_files as mf
+from oto_mcp.capabilities import project_files as pf
 from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
 from oto_mcp.db._conn import _connect
 
@@ -240,6 +241,75 @@ def test_deux_depots_du_meme_contenu_ont_chacun_leur_objet(s3, pid, monkeypatch)
     cles = {media_store.upload_fichier_projet(pid, b"meme", "text/plain", "f.txt", max_bytes=99)
             for _ in range(2)}
     assert len(cles) == 2
+
+
+def _par_l_outil(pid, f):
+    return pf._project_files(ResolvedCtx(sub=SUB, org_id=1),
+                             pf.ProjectFilesInput(op="delete", project_id=pid, file_id=f["id"]))
+
+
+def _a_l_echeance(pid, f):
+    with _connect() as conn:
+        conn.execute("UPDATE project_files SET expires_at = now() WHERE id = %s", (f["id"],))
+    assert fichiers_echus.purger() == 1
+
+
+@pytest.mark.parametrize("retirer", [_supprimer, _par_l_outil, _a_l_echeance])
+def test_chaque_voie_de_suppression_garde_l_objet_d_une_autre_ligne(s3, pid, monkeypatch,
+                                                                    retirer):
+    monkeypatch.setattr(pf._projects, "_require_active_org_visible", lambda *a, **k: None)
+    a = _fichier(s3, pid)
+    b = _fichier(s3, pid, cle=a["s3_key"])
+    retirer(pid, a)
+    assert db.get_project_file(a["id"]) is None and db.get_project_file(b["id"])
+    assert _servi(s3, a["s3_key"]) and _file() == []
+    retirer(pid, b)
+    assert not _servi(s3, a["s3_key"]) and _file() == []
+
+
+def test_la_seconde_suppression_passe_pendant_l_essai_de_la_premiere(s3, pid, monkeypatch):
+    """La première a lu « une autre ligne s'en sert » quand la seconde retire cette ligne."""
+    a = _fichier(s3, pid)
+    b = _fichier(s3, pid, cle=a["s3_key"])
+    lire, lus = db.objets_a_retirer.references, []
+
+    def lit_puis_l_autre_passe(cle):
+        vu = lire(cle)
+        lus.append(vu)
+        if len(lus) == 1:
+            assert _supprimer(pid, b) == {"ok": True}
+        return vu
+    monkeypatch.setattr(db.objets_a_retirer, "references", lit_puis_l_autre_passe)
+    assert _supprimer(pid, a) == {"ok": True}
+    assert lus == [[False], []]
+    assert not _servi(s3, a["s3_key"]) and _file() == []
+
+
+def test_redeposer_le_meme_fichier_pendant_un_effacement_en_attente(s3, pid, monkeypatch):
+    monkeypatch.setattr(s3, "put_object", lambda *, Bucket, Key, Body, **kw: s3.poser(Key, Body))
+
+    def deposer():
+        cle = media_store.upload_fichier_projet(pid, b"meme", "text/plain", "f.txt", max_bytes=99)
+        return db.add_project_file(pid, cle, "f.txt", created_by=SUB)
+    ancien = deposer()
+    s3.refus["DeleteObject"] = 1
+    with pytest.raises(AuthzDenied):
+        _supprimer(pid, ancien)
+    neuf = deposer()
+    _echeance()
+    objets_a_retirer.reprendre()
+    assert not _servi(s3, ancien["s3_key"]) and _servi(s3, neuf["s3_key"]) and _file() == []
+
+
+def test_une_ligne_arrivee_sur_une_cle_en_attente_garde_l_objet(s3, pid):
+    a = _fichier(s3, pid)
+    s3.refus["DeleteObject"] = 1
+    with pytest.raises(AuthzDenied):
+        _supprimer(pid, a)
+    b = _fichier(s3, pid, cle=a["s3_key"])
+    _echeance()
+    objets_a_retirer.reprendre()
+    assert _servi(s3, a["s3_key"]) and db.get_project_file(b["id"]) and _file() == []
 
 
 def test_partager_un_fichier_supprime_pendant_le_geste_le_referme(s3, pid, monkeypatch):

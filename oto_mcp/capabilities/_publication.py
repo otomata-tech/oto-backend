@@ -44,6 +44,20 @@ def en_pause(access_mode: Optional[str]) -> bool:
     return access_mode in db_projects.MCP_ACCESS_EN_PAUSE
 
 
+#: Un projet publié qui change de propriétaire n'est plus publié (`db.reparent_project`) :
+#: dit avant le geste (fiche `op=get`, demande de confirmation), puis après.
+AVIS_DE_TRANSFERT = ("Ce projet est publié : le transférer arrête sa publication, à refaire "
+                     "ensuite depuis le tableau de bord.")
+PUBLICATION_ARRETEE = ("La publication de ce projet est arrêtée. Pour le publier de nouveau, "
+                       "refais-le depuis le tableau de bord.")
+
+
+def avis_de_transfert(projet: Optional[dict]) -> Optional[str]:
+    """Ce qu'un transfert de ce projet arrêterait, ou None s'il n'est pas publié."""
+    publie = (projet or {}).get("mcp_access", "off") != "off"
+    return AVIS_DE_TRANSFERT if publie else None
+
+
 def refuser_mode_en_pause(access_mode: str) -> None:
     """Refuse de publier dans un mode en pause (`db.projects.MCP_ACCESS_EN_PAUSE`), pour
     tout appelant et sans se rabattre sur un autre mode. Dépublier n'est pas concerné."""

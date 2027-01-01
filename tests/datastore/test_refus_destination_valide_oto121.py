@@ -45,7 +45,7 @@ def table(live):
     ns = str(ns_id)
     st = make_store("sub-test")
     st.set_schema(ns, SCHEMA)
-    row = st.append_row(ns, {"siren": "377768379", "contacts": [
+    row = st.append_row(ns, {"siren": "000001255", "contacts": [
         {"nom": "Ada", "nom.comment": "registre", "email": "ada@exemple.fr"}]})
     return st, ns, ns_id, row["_id"]
 
@@ -73,10 +73,10 @@ def test_une_adresse_indexee_ecrit_l_attribut_a_son_rang(table):
     et la couche que l'élément portait sur un AUTRE attribut ne bouge pas."""
     st, ns, ns_id, rid = table
 
-    st.update_row(ns, rid, {"contacts[0].email": "ada@lovelace.fr"})
+    st.update_row(ns, rid, {"contacts[0].email": "ada@lovelace.example"})
 
     assert _donnees(ns_id, rid)["contacts"] == [
-        {"nom": {"valeur": "Ada", "comment": "registre"}, "email": "ada@lovelace.fr"}]
+        {"nom": {"valeur": "Ada", "comment": "registre"}, "email": "ada@lovelace.example"}]
 
 
 def test_une_adresse_indexee_hors_bornes_est_refusee_en_donnant_l_ajout(table):

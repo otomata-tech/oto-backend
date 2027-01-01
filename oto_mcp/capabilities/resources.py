@@ -848,6 +848,8 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
             raise AuthzDenied(404, "not_found", "ressource introuvable.")
         out = ops["enrich"](row)
         out["grants"] = _grants_view(inp.resource_type, rid)
+        if inp.resource_type == "project" and (avis := _publication.avis_de_transfert(row)):
+            out["transfer_notice"] = avis
         if inp.resource_type == "datastore_namespace":
             # Qui le tient À TRAVERS une app seulement : aucun partage ici, mais un
             # accès quand même — son gérant doit le voir, et pouvoir le retirer.
@@ -896,21 +898,27 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
         # pas confirmé consciemment. Le platform_admin n'est jamais gêné (il rattrape tout).
         if (not inp.confirm_transfer
                 and not ownership.would_retain_control(ctx.sub, new_owner_type, new_owner_id)):
+            avis = (_publication.avis_de_transfert(db.get_project_by_id(int(rid)))
+                    if inp.resource_type == "project" else None)
             raise AuthzDenied(
                 409, "confirm_loss_of_control",
                 f"Ce transfert vers « {new_owner_label} » te retirera tout contrôle : tu ne "
                 f"pourras plus récupérer cette ressource toi-même (seul un admin Otomata le "
-                f"pourra). Renvoie avec confirm_transfer=true pour confirmer.")
+                f"pourra). Renvoie avec confirm_transfer=true pour confirmer."
+                + (f" {avis}" if avis else ""))
         from . import apps_verrou
         with apps_verrou.tenir(rid if inp.resource_type == "app" else None):
             _standard_du_transfert(inp, rid)
             try:
-                ownership.transfer(kind, rid, new_owner_type, new_owner_id)
+                depublie = ownership.transfer(kind, rid, new_owner_type, new_owner_id)
             except ownership.GroupOutsideResourceOrg as e:
                 raise AuthzDenied(403, "group_outside_resource_org", str(e))
             except ValueError as e:
                 raise AuthzDenied(409, "transfer_failed", str(e))
         out = {"ok": True, "resource_id": rid, "new_owner": new_owner_label}
+        if depublie:
+            db.log_project_activity(int(rid), ctx.sub, "project.unpublish_mcp", None)
+            out |= {"unpublished": True, "publication_note": _publication.PUBLICATION_ARRETEE}
         if inp.cascade and inp.resource_type == "project":
             out["cascade"] = _cascade_project(ctx.sub, int(rid), "transfer",
                                               new_owner=(new_owner_type, new_owner_id))
@@ -1058,7 +1066,9 @@ PUBLICATION_DESCRIPTION = (
     "PUBLISHING (`public`) also takes being a member of the org that owns the "
     "project (the parent org of an owning team; the owner themself for a personal "
     "project): a manager from outside is refused 403 `publish_requires_membership` — "
-    "`private` (unpublish) stays open to whoever governs. Serving a project WITHOUT LOGIN is "
+    "`private` (unpublish) stays open to whoever governs. op=transfer of a published project "
+    "STOPS its publication, a team and its own org included: publish it again from the "
+    "dashboard. Serving a project WITHOUT LOGIN is "
     "done by a person signed in to the dashboard: refused to an agent and to an API token, "
     "403 `publication_reservee_a_l_humain`.")
 

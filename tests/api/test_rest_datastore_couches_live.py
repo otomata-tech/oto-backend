@@ -102,7 +102,7 @@ def table(live, request):
     st = make_store(SUB)
     st.set_schema(ns, SCHEMA_FLOTTE if request.param == "schema_flotte"
                   else SCHEMA_COLONNES)
-    row = st.append_row(ns, {"siren": "552032534", "suivi": "nouveau"})
+    row = st.append_row(ns, {"siren": "000001677", "suivi": "nouveau"})
     return ns, ns_id, row["_id"]
 
 

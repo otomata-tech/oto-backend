@@ -276,7 +276,7 @@ def test_export_ne_rend_aucune_cellule_texte_en_formule():
 
     lignes = [
         {"SourceDisplayName": '=HYPERLINK("http://exemple.invalid";"x")',
-         "SourceCallerId": "+33612345678", "DestinationDisplayName": "-2+3",
+         "SourceCallerId": "+33639985678", "DestinationDisplayName": "-2+3",
          "Reason": "@SUM(A1)", "DestinationCallerId": "\t=1", "Status": "\r=1",
          "Direction": "Inbound", "SourceDn": "1001", "CallCost": 0.5,
          "TalkingDuration": "PT1M16.46S", "RingingDuration": "-PT1S"},
@@ -285,7 +285,7 @@ def test_export_ne_rend_aucune_cellule_texte_en_formule():
         X._csv(lignes).decode("utf-8-sig")), delimiter=";"))
     cell = dict(zip(entete, ligne))
     assert cell["SourceDisplayName"] == '\'=HYPERLINK("http://exemple.invalid";"x")'
-    assert cell["SourceCallerId"] == "'+33612345678"
+    assert cell["SourceCallerId"] == "'+33639985678"
     assert cell["DestinationDisplayName"] == "'-2+3"
     assert cell["Reason"] == "'@SUM(A1)"
     assert cell["DestinationCallerId"] == "'\t=1" and cell["Status"] == "'\r=1"

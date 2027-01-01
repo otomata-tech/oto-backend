@@ -41,8 +41,8 @@ pytestmark = pytest.mark.exige_pin_oto_core
 KEY = "pc_test_fake"
 URL = "https://www.linkedin.com/in/jane-doe/"
 ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"
-FINI = {"enrichment_id": ID, "status": "finished", "phone": ["+33612345678"],
-        "phone_details": [{"number": "+33612345678", "type": "mobile"}]}
+FINI = {"enrichment_id": ID, "status": "finished", "phone": ["+33639985678"],
+        "phone_details": [{"number": "+33639985678", "type": "mobile"}]}
 RIEN = {"found_work_emails": 0, "found_personal_emails": 0, "found_phones": 0}
 
 
@@ -245,7 +245,7 @@ def test_fini_trace_ce_qui_a_ete_trouve_et_demande(key, trace, client, releve):
 
 def test_un_email_perso_rendu_sans_etre_demande_ne_sort_jamais(key, trace, client):
     client.return_value.get_enrichment.return_value = {
-        **FINI, "personal_email": "jane@gmail.com", "personal_email_status": "valid"}
+        **FINI, "personal_email": "jane-example@example.com", "personal_email_status": "valid"}
     out = _fn()(op="result", enrichment_id=ID, find=["phone"])
     assert not any(k.startswith("personal_email") for k in out)
     assert trace["found_personal_emails"] == 0
@@ -253,10 +253,10 @@ def test_un_email_perso_rendu_sans_etre_demande_ne_sort_jamais(key, trace, clien
 
 def test_un_mobile_sans_indicatif_est_compte_trouve(key, trace, client):
     client.return_value.get_enrichment.return_value = {
-        "status": "finished", "phone": ["0612345678"],
-        "phone_details": [{"number": "0612345678", "type": "mobile"}]}
+        "status": "finished", "phone": ["0639985678"],
+        "phone_details": [{"number": "0639985678", "type": "mobile"}]}
     out = _fn()(op="result", enrichment_id=ID, find=["phone"])
-    assert out["pipecorn_credits"] == 30 and out["phone"] == ["0612345678"]
+    assert out["pipecorn_credits"] == 30 and out["phone"] == ["0639985678"]
     assert trace["found_phones"] == 1 and trace["quantity"] == 1
 
 
@@ -474,7 +474,7 @@ def test_aucun_contact_ne_sort_d_une_recherche_synchrone(key, trace, client):
     client.return_value.enrich_person.return_value = {
         "full_name": "Jane Doe", "personal_email": "jane@example.test",
         "personal_emails": ["jane@example.test"], "email": "jane@acme.example",
-        "mobile_phone": "+33600000000",
+        "mobile_phone": "+33639980000",
         "positions": [{"title": "VP Sales", "current": True, "work_email": "j@acme.example"}]}
     out = _fn()(op="person", linkedin_url=URL)
     assert out == {"full_name": "Jane Doe", "positions": [{"title": "VP Sales",
@@ -486,7 +486,7 @@ def test_aucun_contact_ne_sort_d_une_recherche_synchrone(key, trace, client):
     out = _fn()(op="jobs", domain="acme.com")
     assert out["jobs"] == [{"job_title": "AE", "hiring_team": [{"name": "John Roe"}]}]
     client.return_value.enrich_account.return_value = {"company_name": "Acme",
-                                                       "phone": "+33100000000",
+                                                       "phone": "+33199000000",
                                                        "emails": ["contact@acme.example"]}
     assert _fn()(op="company", domain="acme.com") == {
         "company_name": "Acme", "found": True, "pipecorn_credits": 1}

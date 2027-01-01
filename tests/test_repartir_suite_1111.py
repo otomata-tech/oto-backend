@@ -228,9 +228,14 @@ def _workflow(nom: str) -> dict:
     return yaml.safe_load((RACINE / ".github" / "workflows" / nom).read_text())
 
 
+NOM_DU_TEST = ("${{ github.event_name == 'pull_request' && github.event.pull_request.draft && "
+               "'Contrôle court (brouillon)' || 'test' }}")
+
+
 def _job_test_aggrege(jobs: dict) -> None:
     test = jobs["test"]
-    assert test.get("name", "test") == "test"
+    # Seul un brouillon lui donne un autre nom (`tests/test_selection_tests.py`).
+    assert test.get("name", "test") in ("test", NOM_DU_TEST)
     besoins = test["needs"] if isinstance(test["needs"], list) else [test["needs"]]
     assert "suite" in besoins
     assert "always()" in str(test["if"])

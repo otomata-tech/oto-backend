@@ -46,7 +46,7 @@ class _Conn:
 def porte(monkeypatch):
     """Un agent webhook ; `trigger_par_secret` rejoue la garde SQL (haché ET mode)."""
     vu = {"livraisons": [], "acceptees": 0, "deja": None, "sans_preuve_appels": 0}
-    t = {"id": 5, "org_id": ORG, "sub": "alexis", "procedure": "lemlist-replies",
+    t = {"id": 5, "org_id": ORG, "sub": "jane-example", "procedure": "lemlist-replies",
          "tools": ["a"], "input": "go", "enabled": True, "kind": "webhook",
          "payload_mode": "inline", "payload_fields": None, "max_per_hour": None,
          "fraicheur_s": None, "model": "claude-sonnet-5", "project_id": None, "max_steps": None,
@@ -267,7 +267,7 @@ def test_un_agent_AUTHENTIFIE_ne_porte_pas_l_avertissement(porte):
 # ── 4. la POSE ────────────────────────────────────────────────────────────────
 
 def _ctx():
-    return ResolvedCtx(sub="alexis", org_id=ORG)
+    return ResolvedCtx(sub="jane-example", org_id=ORG)
 
 
 def _appel(**kw):
@@ -292,7 +292,7 @@ def base(monkeypatch):
     monkeypatch.setattr(RT.db, "comptage_perime",
                         lambda o, t: {"expired_count": 0, "expired_since": None,
                                       "expired_last": None})
-    ligne = {"id": 5, "org_id": ORG, "sub": "alexis", "kind": "webhook",
+    ligne = {"id": 5, "org_id": ORG, "sub": "jane-example", "kind": "webhook",
              "procedure": "veille", "tools": ["a"], "enabled": True,
              "payload_mode": "ignore", "payload_fields": None,
              "model": "claude-sonnet-5", "hook_auth": "bearer",

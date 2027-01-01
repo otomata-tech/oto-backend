@@ -134,7 +134,7 @@ def test_patch_par_id_remplit_une_readonly_declaree_apres_l_import(banc):
 def test_fusion_par_cle_remplit_une_readonly_null(banc):
     st, etat = banc
     etat["lignes"]["r1"]["adresse"] = None
-    st.append_row("viviers", {"siren": "552081317", "adresse": "1 rue A"},
+    st.append_row("viviers", {"siren": "000001735", "adresse": "1 rue A"},
                   key="siren")
     assert etat["lignes"]["r1"]["adresse"] == "1 rue A"
 
@@ -146,7 +146,7 @@ def test_le_lot_remplit_une_readonly_absente(banc, monkeypatch):
                         lambda valeurs: [str(v) for v in valeurs])
     st, etat = banc
     _sans_adresse(etat)
-    out = st._write_rows_to_ns(7, [{"siren": "552081317", "adresse": "1 rue A"}],
+    out = st._write_rows_to_ns(7, [{"siren": "000001735", "adresse": "1 rue A"}],
                                key="siren", cle_passee=True)
     assert out["updated"] == 1
     assert etat["lignes"]["r1"]["adresse"] == "1 rue A"

@@ -40,7 +40,7 @@ from mcp.types import TextContent
 from .. import access
 from ..fichier_borne import TEAMS_IMAGE_MAX, sous_plafond
 from ._microsoft_graph import (bad, client_for, markdown_html, need, raw,
-                               read_under_tier, refuse_ignored, run)
+                               read_under_tier, refuse_ignored, run, run_write)
 from .lecture import ACTE, LECTURE
 
 #: The Microsoft service these tools call: its scopes, its card (`auth/microsoft`).
@@ -112,6 +112,11 @@ def _message(m: dict) -> dict:
     return vue
 
 
+#: Checking a channel may be out of the agent's reach, when posting in it was not.
+_LIRE_UN_CANAL = ("If reading channels still needs an administrator's approval, ask the "
+                  "person to look in Teams.")
+
+
 def register(mcp: FastMCP) -> None:
     from oto.tools.microsoft import TeamsClient
 
@@ -121,6 +126,11 @@ def register(mcp: FastMCP) -> None:
 
     def _run(fn):
         return run(fn, _LABEL)
+
+    def _publier(fn, relire: str) -> dict:
+        """`fn()`, which posts a message: one whose answer was lost may be visible already
+        (`run_write`), and posting it again would show it twice. `relire`: where to look."""
+        return run_write(fn, _LABEL, doubt="The message MAY have been posted", check=relire)
 
     def _lecture_canal(lire):
         """`lire(c)` — a read of a channel's messages, under the administrator tier
@@ -314,12 +324,15 @@ def register(mcp: FastMCP) -> None:
             refuse_ignored(op, message_id=message_id)
             c = _client()
             if canal:
-                return vue(_run(lambda: c.post_channel_message(equipe, fil,
-                                                               html=contenu)))
-            return vue(_run(lambda: c.post_chat_message(chat_id, html=contenu)))
+                return vue(_publier(
+                    lambda: c.post_channel_message(equipe, fil, html=contenu),
+                    f"read the channel (teams op='list'). {_LIRE_UN_CANAL}"))
+            return vue(_publier(lambda: c.post_chat_message(chat_id, html=contenu),
+                                "read the chat (teams op='list')."))
         if not canal:
             raise bad("a chat has no threads: post in it with op='post'.")
         racine = need(message_id, "message_id", op)
         c = _client()
-        return vue(_run(lambda: c.reply_channel_message(equipe, fil, racine,
-                                                        html=contenu)))
+        return vue(_publier(
+            lambda: c.reply_channel_message(equipe, fil, racine, html=contenu),
+            f"read the thread (teams op='replies'). {_LIRE_UN_CANAL}"))

@@ -228,7 +228,7 @@ def test_unipile_hosted_scopes_accounts_to_current_org(monkeypatch):
     monkeypatch.setattr("oto_mcp.db.get_operated_account", lambda sub, prov: None)
     monkeypatch.setattr("oto_mcp.db.granted_accounts_for", lambda sub, prov: {})
     monkeypatch.setattr("oto_mcp.db.list_unipile_accounts",
-                        lambda sub: [{"account_id": "A2", "account_name": "Alexis",
+                        lambda sub: [{"account_id": "A2", "account_name": "Jane",
                                       "provider": "LINKEDIN", "org_id": 2}])
     assert asyncio.run(connector_identities.list_identities("u1", "unipile")) == []
 

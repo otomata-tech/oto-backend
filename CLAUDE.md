@@ -14,6 +14,12 @@ seule instance servie : `main` n'est que le tronc (CI seule), un tag `vX.Y.Z` es
 > votre place.**
 >
 > Les décisions de conception vivent dans `docs/`.
+>
+> **Le cœur TypeScript (`oto-now/oto-core`) mène, ce dépôt le rejoint.** Une notion nouvelle (droits, contenu, agents,
+> connecteurs) se conçoit d'abord là-bas ; ici, on reprend ses noms, ses règles et ses contrats. Avant de changer un
+> comportement, lire ce que fait le cœur (`docs/conception/` et le code) et s'y conformer ; un écart voulu se justifie
+> dans la PR. Un correctif urgent n'attend pas. ⚠️ Dans la suite de ce fichier, « oto-core » désigne un **autre**
+> paquet : la bibliothèque **Python** de connecteurs (`oto-now/connectors`, publiée sur PyPI sous ce nom).
 
 ## Stack & environnement
 

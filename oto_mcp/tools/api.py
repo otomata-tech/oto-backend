@@ -43,8 +43,9 @@ from mcp.types import ErrorData, INVALID_PARAMS
 from oto.tools.http import (HttpConnectorClient, SessionHopRefused, SessionRejected,
                             VisitorRefused)
 
-from .. import access, egress, egress_transport
+from .. import access, egress, egress_transport, error_taxonomy
 from ..connectors import api_appelant, api_operations, api_session
+from ..lost_answer import unknown_status
 from ..texte_tiers import cloture
 from .lecture import LECTURE
 from ..auth.hooks import current_user_sub_from_token
@@ -124,7 +125,7 @@ def register(mcp: FastMCP) -> None:
         except ValueError as e:
             raise _value_error(e)
         except requests.HTTPError as e:
-            raise _upstream_error(e)
+            raise _upstream_error(e, reads=False)
 
     @mcp.tool(
         name="api_doc",
@@ -430,7 +431,7 @@ def _cible_sure(location: str) -> str:
     return urlunsplit((p.scheme, host, p.path, "", ""))
 
 
-def _upstream_error(e: requests.HTTPError) -> McpError:
+def _upstream_error(e: requests.HTTPError, *, reads: bool = True) -> McpError:
     """Translate a target-API failure into a DIAGNOSTIC McpError: status, body
     excerpt, and structured `retryable`.
 
@@ -445,12 +446,17 @@ def _upstream_error(e: requests.HTTPError) -> McpError:
     payload (`routine_fire`). The risk "this body may carry an identifier or
     personal data" is ACCEPTED: this body is the org's data, which chose
     the API; an agent durably unable to tell "retry" from
-    "it's dead" costs more. The status is never lost in favour of the body."""
+    "it's dead" costs more. The status is never lost in favour of the body.
+
+    `reads=False`: a call that may write. Its 5xx does not say that nothing was done: it
+    says to check instead of inviting to retry; its 429 still does."""
     status = e.response.status_code if e.response is not None else 502
-    retryable = status in RETRYABLE_STATUSES
+    retryable = status in RETRYABLE_STATUSES and (reads or status == 429)
     message = f"Target API: HTTP {status}"
     if retryable:
         message += " — temporary status, retrying is legitimate"
+    elif not reads and unknown_status(status):
+        message += f". {error_taxonomy.MAY_BE_DONE}"
     body = _excerpt(e.response)
     if body:
         message += cloture("upstream-error-body", body,

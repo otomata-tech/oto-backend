@@ -60,8 +60,8 @@ def outils(monkeypatch):
 
 
 @pytest.mark.parametrize("outil,args", [
-    ("fr_events_batch", {"sirens": ["552032534"]}),
-    ("fr_events", {"siren": "552032534"}),
+    ("fr_events_batch", {"sirens": ["000001677"]}),
+    ("fr_events", {"siren": "000001677"}),
 ])
 @pytest.mark.parametrize("famille", ["Modifications diverses", "depot", "procedures"])
 def test_une_famille_inconnue_est_refusee_en_nommant_les_admises(outils, outil, args,
@@ -78,8 +78,8 @@ def test_une_famille_inconnue_est_refusee_en_nommant_les_admises(outils, outil, 
 
 @pytest.mark.parametrize("famille", [None, "collective", "modification", "dpc"])
 def test_une_famille_admise_ou_omise_passe_telle_quelle(outils, famille):
-    outils.tools["fr_events_batch"](sirens=["552032534"], famille=famille)
-    outils.tools["fr_events"](siren="552032534", famille=famille)
+    outils.tools["fr_events_batch"](sirens=["000001677"], famille=famille)
+    outils.tools["fr_events"](siren="000001677", famille=famille)
     assert outils.bodacc.appels == [("lot", famille), ("unitaire", famille)]
 
 
@@ -115,14 +115,14 @@ def test_la_description_du_lot_dit_le_rattachement_et_le_texte(outils):
 def test_la_fenetre_de_parution_part_jusqu_au_service(outils, monkeypatch):
     """Point 4 : `date_from`/`date_to` bornent le lot en amont (la lib les valide et
     les traduit), au lieu de rendre tout l'historique de chaque SIREN."""
-    outils.tools["fr_events_batch"](sirens=["552032534"], famille="modification",
+    outils.tools["fr_events_batch"](sirens=["000001677"], famille="modification",
                                     date_from="2026-01-01", date_to="2026-06-30")
     assert outils.bodacc.fenetre == ("2026-01-01", "2026-06-30")
     envoye = {}
     monkeypatch.setattr("oto_mcp.fod.fr._post",
                         lambda chemin, corps: envoye.update(chemin=chemin, **corps) or {})
     from oto_mcp.fod.fr import _Bodacc
-    _Bodacc().search_batch(["552032534"], famille="vente", date_from="2026-01-01",
+    _Bodacc().search_batch(["000001677"], famille="vente", date_from="2026-01-01",
                            date_to="2026-06-30")
     assert envoye["chemin"] == "/api/fr/bodacc/batch"
     assert (envoye["date_from"], envoye["date_to"]) == ("2026-01-01", "2026-06-30")

@@ -22,6 +22,8 @@ git -C /opt/oto-mcp-blue rev-parse HEAD
   (dans /opt/oto-mcp-blue)
 date -Is
 date +%H:%M:%S
+systemctl cat oto-mcp@blue.service
+systemctl show -p EnvironmentFiles --value oto-mcp@blue.service
 date +%H:%M:%S
 systemctl start oto-mcp@blue
 systemctl is-active --quiet oto-mcp@blue

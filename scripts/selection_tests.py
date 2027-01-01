@@ -25,10 +25,17 @@ ne tombe dans AUCUN volet — jamais de trou silencieux —, ou une sélection q
 `seuil_part` des fichiers de tests. Un diff illisible ou une table invalide n'est PAS un
 cas de repli : le script échoue, et le job avec lui.
 
+PR EN BROUILLON (`--brouillon`).
+
+Un fichier transverse, un fichier hors volet ou le seuil ne font plus jouer la suite complète :
+restent le socle, les volets touchés, les tests qui importent ou citent les fichiers modifiés. Le
+résumé dit ce que la PR prête jouera. Une base inconnue garde la suite complète : sans diff, il
+n'y a rien à borner.
+
 La table et l'ordre des règles : `tests/volets.toml`. Ses invariants :
 `tests/test_selection_tests.py`.
 
-Usage : selection_tests.py --base <sha> --tete <sha>
+Usage : selection_tests.py --base <sha> --tete <sha> [--brouillon]
         selection_tests.py --constat <junit.xml> --base <sha> --tete <sha>
 """
 
@@ -227,6 +234,10 @@ class Selection:
     def cible(self) -> str:
         return "" if self.complete else " ".join(self.tests)
 
+    def bornee(self) -> Selection:
+        """La même sélection, sans repli sur la suite complète : contrôle court d'un brouillon."""
+        return Selection(False, self.raisons, self.tests, self.volets)
+
 
 def selectionner(modifies: list[str], table: Table, racine: Path, index: Index | None = None) -> Selection:
     tous = fichiers_de_tests(racine)
@@ -308,6 +319,9 @@ def resume(sel: Selection, base: str, tete: str, total: int) -> str:
         lignes.append("- volet **{}** : {}".format(nom, ", ".join("`{}`".format(f) for f in fichiers)))
     if not sel.volets:
         lignes.append("- aucun volet de code touché (socle, tests modifiés et tests qui citent les fichiers)")
+    if sel.raisons:
+        lignes += ["", "PR en brouillon, contrôle court. Une fois prête, la suite sera **complète**, parce que :"]
+        lignes += ["- {}".format(r) for r in sel.raisons]
     return "\n".join(lignes) + "\n"
 
 
@@ -355,6 +369,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", required=True)
     ap.add_argument("--tete", required=True)
     ap.add_argument("--constat", type=Path, help="junit.xml d'une suite complète rouge")
+    ap.add_argument("--brouillon", action="store_true", help="contrôle court : jamais la suite complète si la base se lit")
     a = ap.parse_args(argv)
 
     table = charger_table(TABLE, RACINE)
@@ -364,6 +379,8 @@ def main(argv: list[str] | None = None) -> int:
         sel = Selection(True, [modifies], [], {})
     else:
         sel = selectionner(modifies, table, RACINE)
+        if a.brouillon:
+            sel = sel.bornee()
 
     if a.constat:
         texte = constat(a.constat, sel, RACINE)

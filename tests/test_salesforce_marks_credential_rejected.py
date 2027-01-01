@@ -14,6 +14,8 @@ import asyncio
 from unittest.mock import MagicMock
 
 import pytest
+
+import _coffre_memoire
 from oto.tools.salesforce import SalesforceAuthError
 from oto_mcp.tools import salesforce as S
 
@@ -55,6 +57,10 @@ def env(monkeypatch, dns_simule):
     monkeypatch.setattr(access, "resolve_credential", lambda *a, **k: _RC())
     dns_simule[_HOTE] = _PUBLIQUE   # le garde de sortie résout `login_url`
 
+    # The vault still carries the token that was refused.
+    monkeypatch.setattr(credentials_store, "get_credential_with_meta", lambda *a, **k: {
+        "secret": credentials_store.pack_secret("salesforce", _RC.fields), "meta": {}})
+    _coffre_memoire.brancher(monkeypatch, connexion=True)
     calls = []
 
     def _update_meta(entity_type, entity_id, connector, account, patch, conn=None):
@@ -97,6 +103,8 @@ def test_une_erreur_applicative_ordinaire_ne_marque_rien(monkeypatch, dns_simule
     monkeypatch.setattr(access, "resolve_credential", lambda *a, **k: _RC())
     dns_simule[_HOTE] = _PUBLIQUE   # le garde de sortie résout `login_url`
 
+    monkeypatch.setattr(credentials_store, "get_credential_with_meta", lambda *a, **k: {
+        "secret": credentials_store.pack_secret("salesforce", _RC.fields), "meta": {}})
     calls = []
     monkeypatch.setattr(credentials_store, "update_meta",
                         lambda *a, **k: calls.append(a) or True)

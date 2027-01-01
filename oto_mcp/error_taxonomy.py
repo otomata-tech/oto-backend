@@ -22,12 +22,13 @@ from difflib import get_close_matches
 from typing import Iterator, Optional
 
 from fastmcp.exceptions import NotFoundError
-from . import outils_retires, refused_identifier
+from . import lost_answer, outils_retires, refused_identifier
 from .bornes_processus import DelaiOutilDepasse
-from .mcp_errors import ErreurAmont, McpError
+from .mcp_errors import ErreurAmont, McpError, RefusDeCapacite
 from mcp.types import INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST
 from pydantic import ValidationError
 
+from oto.tools.common.partial_write import PartialWriteError
 from oto.tools.common.path_segment import PathSegmentRefused
 
 # JSON-RPC codes for user INPUT/CONFIG errors (native counterpart of an upstream 4xx):
@@ -171,7 +172,7 @@ def outil_de_signature(exc) -> Optional[str]:
 
 def _op_deplacee(exc) -> Optional["outils_retires.Retrait"]:
     """The WRITTEN refusal of an `op` a still-served tool gave to its `<ns>_act`
-    (`outils_retires.OPS_DEPLACEES`), or None. The signature refuses it as an unknown
+    (`outils_retires.OPS_DEPLACEES`) or lost (`OPS_RETIREES`), or None. The signature refuses it as an unknown
     literal (`literal_error` on `op`); FastMCP 3 titles the error `call[<tool>]`, the
     function's name — that is the tool's canonical name, whatever a tenant prefix."""
     err = validation_error_in_chain(exc)
@@ -312,6 +313,13 @@ def _refused_identifier(exc) -> Optional[BaseException]:
         if isinstance(e, PathSegmentRefused):
             return e
     return None
+
+
+def partial_write_in_chain(exc) -> Optional[PartialWriteError]:
+    """The library's word that a call which writes several times stopped after something
+    was written, wherever it is in the chain, else None. What stopped it is its
+    `__cause__`: the provider's own words, which are never served."""
+    return next((e for e in _chain(exc) if isinstance(e, PartialWriteError)), None)
 
 
 # CLIENT disconnect while we were replying. The MCP client closes the POST
@@ -612,6 +620,22 @@ def classify(exc, parametres: Optional[list] = None) -> ErrorInfo:
                 "narrow the request (fewer rows, pages or items) and call again; a "
                 "write may still have completed — check before repeating it")
 
+    # (00b) Something is written, the rest failed: the library says what is done and what to
+    # do instead of calling again. Its message alone is served (numbers and identifiers,
+    # never the provider's words nor a content of the call), or the tool's own when the tool
+    # says it over the library's. Before every other reading: the error that stopped the
+    # call (429, 402, 5xx) would say "retry later" or hide what is written.
+    partiel = partial_write_in_chain(exc)
+    if partiel is not None:
+        message = str(partiel)
+        for e in _chain(exc):
+            if e is partiel:
+                break
+            if isinstance(e, ErreurAmont):
+                message = (getattr(e.error, "message", None) or "").strip() or message
+                break
+        return ErrorInfo("partially_applied", False, message)
+
     # (0) Credits exhausted: an upstream 402, wherever it is in the chain — including
     # under the curated `McpError` that a tool raises in its `except` (theirstack, AI Ark
     # do this). Without this, the curation won and the agent received `invalid_input`:
@@ -775,6 +799,50 @@ def classify(exc, parametres: Optional[list] = None) -> ErrorInfo:
 
     # (5) The rest = bug/internal error: NO echo of str(exc) (anti-leak).
     return ErrorInfo("internal", False, "Internal server error.")
+
+
+#: What a write whose answer was lost adds to its message. In the MESSAGE, not only in the
+#: hint: a target of `oto_call` returns its message alone.
+MAY_BE_DONE = "The action MAY have been done: check before calling again."
+MAY_BE_DONE_HINT = ("read what this call changes (the object, the list, the sent messages); "
+                    "call again only if nothing was done")
+
+
+def answer_lost(exc) -> Optional[bool]:
+    """`lost_answer.outcome_unknown` of the first exception of the chain that says it. A
+    statement our own database refused is no request to a provider: it is rolled back."""
+    for e in _chain(exc):
+        if type(e).__module__.startswith("psycopg"):
+            return False
+        inconnu = lost_answer.outcome_unknown(e)
+        if inconnu is not None:
+            return inconnu
+    return None
+
+
+def for_a_write(info: ErrorInfo, exc) -> ErrorInfo:
+    """`info` (`classify(exc)`) as a call that WRITES must read it: "retry in a moment" on
+    a timeout, a cut connection or a 5xx made the agent do the thing twice. Same category,
+    not retryable, and the doubt said. `info` ITSELF when nothing changes: a refusal (4xx,
+    429), a request never sent, what a tool declared `lost_answer.retry_is_safe`, a refusal a tool
+    or a capability worded itself."""
+    if any(isinstance(e, RefusDeCapacite) or getattr(e, "retry_is_safe", None) is True
+           for e in _chain(exc)):
+        return info
+    perdue = answer_lost(exc)
+    message = info.message.rstrip()
+    if info.code in ("upstream_timeout", "upstream_5xx"):
+        if perdue is False:
+            return info
+    elif (info.code == "internal" and perdue
+          and not any(isinstance(e, ErreurAmont) for e in _chain(exc))):
+        message = "The connection to the upstream service was lost before its answer was read."
+    else:
+        return info
+    if message and message[-1] not in ".!?>…":
+        message += "."
+    return dataclasses.replace(info, retryable=False, message=f"{message} {MAY_BE_DONE}",
+                               hint=MAY_BE_DONE_HINT)
 
 
 #: The vault's own refusals to read a stored key back — recognized by NAME, like the

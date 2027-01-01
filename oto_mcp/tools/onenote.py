@@ -25,7 +25,8 @@ from fastmcp import FastMCP
 
 from .. import output_projection
 from ..path_ids import absent_if_blank
-from ._microsoft_graph import bad, markdown_html, need, raw, refuse_ignored, run, token
+from ._microsoft_graph import (bad, markdown_html, need, raw, refuse_ignored, run,
+                               run_replayable, run_write, token)
 from .lecture import ACTE, LECTURE
 
 #: The Microsoft service these tools call: its scopes, its card (`auth/microsoft`).
@@ -281,7 +282,11 @@ def register(mcp: FastMCP) -> None:
             sid, titre = need(section_id, "section_id", op), need(title, "title", op)
             contenu = _contenu(body, html, op)
             c = _client(group_id, site_id)
-            return _page(_run(lambda: c.create_page(sid, title=titre, body_html=contenu)))
+            return _page(run_write(
+                lambda: c.create_page(sid, title=titre, body_html=contenu), _LABEL,
+                doubt="The page MAY have been created",
+                check="list the section (onenote op='pages'). If it is there, do not "
+                      "create it again."))
 
         if op == "update_page":
             refuse_ignored(op, section_id=section_id, notebook_id=notebook_id,
@@ -294,7 +299,12 @@ def register(mcp: FastMCP) -> None:
             if action == "insert":
                 commande["position"] = position or "after"
             c = _client(group_id, site_id)
-            _run(lambda: c.update_page(pid, [commande]))
+            if action == "replace":  # made twice, it leaves the same page
+                run_replayable(lambda: c.update_page(pid, [commande]), _LABEL)
+            else:
+                run_write(lambda: c.update_page(pid, [commande]), _LABEL,
+                          doubt="The content MAY have been added to the page",
+                          check="read it (onenote op='page').")
             return {"id": pid, "updated": True}
 
         nom = need(name, "name", op)
@@ -303,8 +313,9 @@ def register(mcp: FastMCP) -> None:
                            body=body, html=html)
             nid = need(notebook_id, "notebook_id", op)
             c = _client(group_id, site_id)
-            return _section(_run(lambda: c.create_section(nid, nom)))
+            # OneNote wants unique names, here and for a notebook: a second one is refused.
+            return _section(run_replayable(lambda: c.create_section(nid, nom), _LABEL))
         refuse_ignored(op, section_id=section_id, page_id=page_id, notebook_id=notebook_id,
                        title=title, body=body, html=html)
         c = _client(group_id, site_id)
-        return _notebook(_run(lambda: c.create_notebook(nom)))
+        return _notebook(run_replayable(lambda: c.create_notebook(nom), _LABEL))

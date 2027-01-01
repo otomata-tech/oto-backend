@@ -107,6 +107,21 @@ def mark_rejected(entity_type: Optional[str], entity_id: Optional[str],
                   verdict, conn=conn)
 
 
+def mark_rejected_if_unchanged(conn, entity_type: str, entity_id: str, provider: str,
+                               account: str, error: "str | None", *, sent: str,
+                               verdict: "str | None" = None) -> bool:
+    """`mark_rejected` on the row, re-read and held on `conn`, only if it still carries
+    `sent`, the secret the provider refused. False, nothing marked: the row is gone, or was
+    replaced during the call. The caller raises AFTER the transaction commits, otherwise
+    the mark is rolled back with it."""
+    row = credentials_store.get_credential_for_update(conn, entity_type, entity_id,
+                                                      provider, account)
+    if row is None or row["secret"] != sent:
+        return False
+    mark_rejected(entity_type, entity_id, provider, account, error, verdict, conn=conn)
+    return True
+
+
 # --- Seen AT CALL TIME: credits exhausted (option (a), 2026-09-25), key refused -----
 #
 # The `oto_instance op=verify` probe already classified a 402 as `no_quota` — but

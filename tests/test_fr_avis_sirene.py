@@ -58,16 +58,16 @@ def _head(status, ctype="application/pdf"):
 def test_valid_siret_returns_url(avis, monkeypatch):
     h = _head(200)
     monkeypatch.setattr("requests.head", h)
-    out = avis("81760723700028")
-    assert out == {"siret": "81760723700028", "format": "pdf",
-                   "url": "https://api-avis-situation-sirene.insee.fr/identification/pdf/81760723700028"}
-    assert h.url.endswith("/81760723700028")
+    out = avis("00000218800028")
+    assert out == {"siret": "00000218800028", "format": "pdf",
+                   "url": "https://api-avis-situation-sirene.insee.fr/identification/pdf/00000218800028"}
+    assert h.url.endswith("/00000218800028")
 
 
 def test_spaces_and_dots_normalized(avis, monkeypatch):
     monkeypatch.setattr("requests.head", _head(200))
-    out = avis("817 607 237 00028")
-    assert out["siret"] == "81760723700028"
+    out = avis("000 002 188 00028")
+    assert out["siret"] == "00000218800028"
 
 
 def test_bad_length_raises(avis):
@@ -84,4 +84,4 @@ def test_404_raises_actionable(avis, monkeypatch):
 def test_200_non_pdf_raises(avis, monkeypatch):
     monkeypatch.setattr("requests.head", _head(200, "text/html"))
     with pytest.raises(McpError):
-        avis("81760723700028")
+        avis("00000218800028")

@@ -21,10 +21,10 @@ description: >-
 # crée un env éphémère SANS les deps projet (piège, ModuleNotFoundError). Recette :
 uv pip install --python .venv/bin/python "pytest>=8.0" "pytest-asyncio>=0.24"
 .venv/bin/python -m pytest -q
-# La CI lance la MÊME commande : au tag, sans chemin (`pytest -q -n 4`, suite complète) ;
+# La CI lance la MÊME commande : au tag, si elle n'est pas déjà verte sur ce commit, sans chemin (suite complète) ;
 # au push sur `main`, suivie des fichiers que retient `scripts/selection_tests.py` (volets
 # touchés + socle, `tests/volets.toml`, #1185) — le même script se lance à la main :
-# `python3 scripts/selection_tests.py --base origin/main --tete HEAD`. Globber (`tests/*.py tests/*/`)
+# `python3 scripts/selection_tests.py --base origin/main --tete HEAD` (`--brouillon` : ce que joue une PR en brouillon). Globber (`tests/*.py tests/*/`)
 # reste permis (#508) : `tests/conftest.py` passé en argument est remplacé par un nœud vide
 # (`pytest_collect_file`, tests/conftest.py) — sans lui, `import file mismatch` (trois
 # `conftest.py` partagent le basename) interrompait toute la collecte.
@@ -194,8 +194,9 @@ uv pip install --python .venv/bin/python "pytest>=8.0" "pytest-asyncio>=0.24"
 #   tag  `v*`    → PROD    (« Deploy prod », deploy.yml : suite complète en parts
 #                  parallèles (`suite-tests.yml`, agrégée par `test`), puis script
 #                  serveur oto-backend.sh <tag> : git reset --hard <tag> → prod. La
-#                  suite complète ne tourne QU'ICI depuis #1185 ; le push ne joue que
-#                  volets touchés + socle, répartis de la même façon)
+#                  suite complète ne se rejoue pas si elle est déjà verte sur ce commit
+#                  exact, `scripts/suite_verte.py` ; le push joue volets touchés + socle,
+#                  ou la suite complète si le diff est transverse)
 # Le deploy = SSH box dédiée via runner self-hosted : reset au ref +
 # **`uv sync --frozen`** (le jeu exact de `uv.lock` ; un ref sans verrou est refusé,
 # docs/verrou-dependances.md) + restart + **smoke HTTP**
@@ -211,12 +212,12 @@ git push origin main            # → CI (aucun déploiement)
 git tag v1.2.3 && git push origin v1.2.3   # → PROD (tags v* immuables, ruleset)
 # ⚠️ La prod EXIGE que le sha du tag soit sur main (pointe ou ancêtre) ET que le run
 # « CI » poussé sur main à ce sha exact soit vert, job `test` compris
-# (`scripts/garde_tronc_vert.py`) ; puis elle joue la suite complète au tag. Donc :
+# (`scripts/garde_tronc_vert.py`) ; puis la suite complète verte sur ce sha, jouée si elle manque. Donc :
 # taguer la pointe d'une poussée sur main dont le run « CI » est vert. Un refus nomme ce
 # qu'il a lu — l'identifiant du run et sa conclusion exacte —, il n'y a rien à deviner.
 # Porte de secours (run CI purgé, incident GitHub) : lancer « Deploy prod » en
 # workflow_dispatch avec `sans_garde_tronc: true` — délibéré, tracé, et hors d'atteinte
-# d'une simple poussée de tag. La suite complète du tag tourne quand même.
+# d'une simple poussée de tag. La suite complète du tag se rejoue toujours.
 
 # Logs
 ssh -i ~/.ssh/<clé> root@<box> "journalctl -u oto-mcp -f"
@@ -270,6 +271,8 @@ un rattrapage de données qui déchiffre en a besoin dès que la base porte des 
 sous Key Manager seul, c'est sa seule clé. Le rechiffrement de fond lui-même :
 `lanceur maintenance rechiffrer-coffre [--apply | --verifier] [--lot N]`, avec la même ligne
 `LoadCredential=scw-kms` (docs/connector-vault.md §Le rechiffrement de fond).
+`maintenance all` sort en `2`, sans jouer aucun travail, si le trousseau déclaré ne s'ouvre
+pas ; `systemctl status` de l'unité le montre en échec.
 
 ```bash
 # Sur la box (prod).

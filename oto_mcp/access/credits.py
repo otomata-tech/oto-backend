@@ -391,12 +391,12 @@ def reserver(sub: str, org: Optional[int], key_mode: str) -> None:
 # ── settle (the edges) ───────────────────────────────────────────────────────
 
 def refus_net(appel: dict, exc: BaseException) -> bool:
-    """A failure that consumed nothing: raised before the billed request was sent, or a
-    4xx from the provider other than 408 and 429."""
+    """A failure that consumed nothing: raised before the billed request was sent, or a 4xx
+    from the provider other than 408 and 429, nothing being written before it."""
     if appel.get("net") or not appel.get("envoye"):
         return True
-    statut = error_taxonomy.upstream_status_in_chain(exc)
-    return statut is not None and 400 <= statut < 500 and statut not in (408, 429)
+    statut = error_taxonomy.upstream_status_in_chain(exc) or 0
+    return 400 <= statut < 500 and statut not in (408, 429) and not error_taxonomy.partial_write_in_chain(exc)
 
 
 def solder_reussite(releve: Optional[dict]) -> None:

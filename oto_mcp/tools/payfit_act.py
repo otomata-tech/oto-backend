@@ -21,7 +21,8 @@ contract, none takes variable pay items (overtime, bonuses):
 created with read scopes answers 403, named by `payfit_garde.upstream_message`), the
 org's or team's access level (`providers/payfit.ACCESS_LEVELS`: `read` serves none of
 these ops, `full` — the default — all of them), and the MCP client's confirmation
-(`ENVOI`). The NIR and the absence type passed here are masked in the call log
+(`ENVOI`). What describes the person (NIR, name, contact details, address, birth,
+gender, children), the absence type and its comment are masked in the call log
 (`journal_secrets.SECRET_TOOL_ARGS`).
 
 Never exercised with a real write: PayFit's side effects (a notification to the

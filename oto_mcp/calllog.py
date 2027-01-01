@@ -307,8 +307,8 @@ def erreur_journalisable(tool: Optional[str], e: BaseException,
     une LECTURE SENSIBLE (#2029), un outil d'un connecteur qui tait ses erreurs, ou une
     écriture attribuée à un outil servi sans conservation, dont le
     journal ne garde que la NATURE de l'erreur (son code nommé, ou le type de
-    l'exception) : le message d'un amont peut recopier le contenu d'un dossier ou le nom
-    d'une personne.
+    l'exception et le statut HTTP du fournisseur) : le message d'un amont peut recopier
+    le contenu d'un dossier ou le nom d'une personne.
 
     Un refus d'ÉCRITURE dans un tableau garde sa trace (`datastore/trace.py` : la colonne,
     l'attendu, le type reçu), pas son message, qui cite la valeur refusée.
@@ -330,7 +330,7 @@ def erreur_journalisable(tool: Optional[str], e: BaseException,
             texte = f"{code}: {texte}"
         return texte[:MAX_ERROR_CHARS]
     nature = code or type(e).__name__
-    if _message_tu(tool, arguments, relaye=relaye):
+    if code is None or _message_tu(tool, arguments, relaye=relaye):
         statut = error_taxonomy.upstream_status_in_chain(e)
         nature += f" HTTP {statut}" if statut else ""
     return f"{_nature_tue(tool, arguments)}: {nature} (message withheld)"

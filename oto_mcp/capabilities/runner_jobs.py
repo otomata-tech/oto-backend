@@ -247,6 +247,11 @@ class Job(BaseModel):
             "trigger. Null on jobs enqueued before 2026-09-02: their requester is "
             "unknown, and no default was invented for them — a null that says 'we "
             "do not know' beats a name that would be read as a fact."))
+    launched_by: Optional[str] = Field(
+        None, description=(
+            "WHO started this run by hand (`run_now` or `rerun`): that person's account. "
+            "The run itself acts as `sub`, the agent's owner. Null: started by the "
+            "schedule, a webhook, another agent or an app, or queued before this field existed."))
     org_id: Optional[int] = None
     delegated_token: Optional[str] = Field(
         None, description=(
@@ -768,10 +773,12 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
         # déclarée. La pose le refuse désormais (`_modele.exige_un_modele`) ; ceci
         # arrête ce qui a été posé avant, ou enfilé à la main, raison écrite.
         return _refuser_sans_cle(job, appelant, _SANS_MODELE)
-    if famille in runner_models.ROUTEURS and (motif := runner_models.motif_sans_famille(
-            (job.get("payload") or {}).get("model"))):
-        # Un modèle ROUTÉ sorti du catalogue depuis la pose : plus d'hôtes épinglés ni de
-        # région à juger. Le servir laisserait le routeur choisir. Arrêté, raison écrite.
+    modele = (job.get("payload") or {}).get("model")
+    if (modele or famille in runner_models.ROUTEURS) and (
+            motif := runner_models.motif_sans_famille(modele)):
+        # Un modèle sorti du catalogue depuis la pose (ou depuis le départ du run qu'on
+        # continue) : la plateforme ne le sert plus. Arrêté, raison écrite, jamais remplacé.
+        # Un modèle ROUTÉ est exigé en plus : sans lui, ni hôtes épinglés ni région à juger.
         return _refuser_sans_cle(job, appelant, motif)
     if _modele.region_bloquee(job["org_id"], (job.get("payload") or {}).get("model")):
         # L'org a ÉCARTÉ la région où tourne ce modèle (`orgs.allow_cn_models`) depuis
@@ -1755,6 +1762,14 @@ def _produire_pour_une_campagne(org_id: Optional[int], bail_s: int) -> Optional[
         f = db.campagne_a_servir(org_id, _ordre_de_service.ordonner)
         if not f or not f.get("sub"):
             return None
+        if f.get("model") and (motif := runner_models.motif_sans_famille(f["model"])):
+            # Le modèle de la campagne est sorti du catalogue : elle s'ARRÊTE, le motif
+            # écrit là où son propriétaire lit ses autres arrêts. Aucun repli.
+            db.demander_arret(f["id"], f["org_id"],
+                              f"{runner_models.CODE_MODELE_INCONNU} : {motif}")
+            logger.warning("campagne %s arrêtée : modèle %s inconnu du catalogue (org %s)",
+                           f["id"], f["model"], f["org_id"])
+            return None
         if _modele.modele_eteint(f["org_id"], f.get("model")):
             # Un admin a ÉTEINT le modèle de la campagne (`orgs.disabled_models`) : elle
             # s'ARRÊTE, motif nommé dans `stop_reason`, là où son propriétaire lit ses
@@ -1792,8 +1807,8 @@ def _produire_pour_une_campagne(org_id: Optional[int], bail_s: int) -> Optional[
                      # c'est le comportement d'avant, et il reste possible.
                      "temperature": f.get("temperature"),
                      # Le modèle déclaré par le passage, et la famille qui route le
-                     # travail. Une flotte sans modèle — ou d'un modèle hors
-                     # catalogue — n'envoie rien : n'importe quel worker la sert.
+                     # travail. Une flotte sans modèle n'envoie rien : la réservation
+                     # arrête ses travaux (`_SANS_MODELE`).
                      **runner_models.charge(f.get("model"), f.get("effort")),
                      "input": message,
                      "label": f"flotte {f.get('namespace')} — {f['procedure']}"},
@@ -2063,6 +2078,13 @@ def _resume(ctx: ResolvedCtx, jours: int) -> dict:
 _COTE_SERVI = {"proprietaire": "client", "plateforme": "platform", "inconnu": "operator"}
 
 
+def _avec_son_lanceur(job: dict) -> dict:
+    """`launched_by` : la personne qui a lancé ce travail à la main, lue dans la charge
+    (`db.CHAMP_LANCE_PAR`). Au niveau du travail, comme `sub` : la charge d'un agent
+    qu'on ne peut pas modifier est réduite (`_acces_agent.masquer_charges`)."""
+    return {**job, "launched_by": (job.get("payload") or {}).get(db.CHAMP_LANCE_PAR)}
+
+
 def _avec_le_probleme(ctx: ResolvedCtx, jobs: list[dict]) -> list[dict]:
     """Pose `problem` sur le DERNIER travail mort de chaque agent dont l'épisode de panne
     est ouvert (`db/alertes_slack.problemes_vivants`) : le texte que l'agent médecin a
@@ -2285,6 +2307,7 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
         # autres surfaces paginées du dépôt, et la seule qui ne coûte pas une
         # requête de plus par page.
         suite = _curseur(jobs[-1]["id"]) if jobs and len(jobs) >= inp.limit else None
+        jobs = [_avec_son_lanceur(j) for j in jobs]
         if not ctx.platform_worker:
             jobs = _acces_agent.masquer_charges(ctx, jobs)
             jobs = _avec_le_probleme(ctx, jobs)
@@ -2375,6 +2398,7 @@ def _jobs(ctx: ResolvedCtx, inp: JobsInput) -> dict:
     job = db.get_job(inp.job_id, ctx.org_id)
     if not job:
         raise AuthzDenied(404, "job_not_found", "job inconnu")
+    job = _avec_son_lanceur(job)
     if not ctx.platform_worker:
         job = _acces_agent.masquer_charges(ctx, [job])[0]
     return {"job": job}

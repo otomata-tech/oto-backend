@@ -510,7 +510,8 @@ def owner_in_scope(sub: str, org_id: Optional[int],
 @dataclass(frozen=True)
 class ResourceKind:
     owner_getter: Callable[[str], Optional[tuple[str, str]]]  # rid -> (owner_type, owner_id) | None
-    reparent: Callable[[str, str, str], None]  # rid, new_type, new_id ; ValueError si refus
+    # rid, new_type, new_id ; ValueError si refus. True = une publication a été retirée.
+    reparent: Callable[[str, str, str], Optional[bool]]
     # rid -> (type, id) du parent qui la GOUVERNE seul (une page → son projet) : cf. `can_govern`.
     governed_by: Optional[Callable[[str], Optional[tuple[str, str]]]] = None
     # rid -> org de RANGEMENT d'une ressource perso (`projects.context_org_id`) ; None si
@@ -992,8 +993,9 @@ def _require_group_in_resource_org(resource_type: str, resource_id: str,
 
 def transfer(
     resource_type: str, resource_id: str, new_owner_type: str, new_owner_id: str,
-) -> None:
-    """Re-parente la ressource. Préserve l'UX non-destructive : l'ancien propriétaire
+) -> bool:
+    """Re-parente la ressource. Rend True si elle était publiée et ne l'est plus (un
+    projet, `db.reparent_project`). Préserve l'UX non-destructive : l'ancien propriétaire
     **user** garde un accès `write` (passe en partagé) ; le nouveau propriétaire
     perd son éventuel grant (il est désormais owner). Vers une équipe : elle doit être
     de l'org de la ressource (`GroupOutsideResourceOrg`) — gardé ICI, donc aussi pour
@@ -1001,13 +1003,14 @@ def transfer(
     if new_owner_type == "group":
         _require_group_in_resource_org(resource_type, resource_id, new_owner_id)
     prev = owner_of(resource_type, resource_id)
-    _kind(resource_type).reparent(resource_id, new_owner_type, new_owner_id)
+    depublie = _kind(resource_type).reparent(resource_id, new_owner_type, new_owner_id)
     # Le nouveau propriétaire ne reste pas bénéficiaire de sa propre ressource.
     db.revoke_resource_grant(resource_type, resource_id, new_owner_type, new_owner_id)
     # L'ancien propriétaire user conserve un accès write (« tu passes en partagé »).
     if prev is not None and prev[0] == "user" and prev != (new_owner_type, new_owner_id):
         maison_du_partage(resource_type, "user", prev[1])
         db.grant_resource(resource_type, resource_id, "user", prev[1], "write")
+    return bool(depublie)
 
 
 # --- Enregistrement du kind `datastore_namespace` (pilote ADR 0030) ----------
@@ -1074,12 +1077,12 @@ def _project_context_org(row: dict, new_owner_id: str) -> Optional[int]:
     return org_store.ensure_home_org(new_owner_id)
 
 
-def _project_reparent(rid: str, new_owner_type: str, new_owner_id: str) -> None:
+def _project_reparent(rid: str, new_owner_type: str, new_owner_id: str) -> bool:
     ctx: Optional[int] = None
     if new_owner_type == "user":
         row = db.get_project_by_id(int(rid))
         ctx = _project_context_org(row or {}, new_owner_id)
-    db.reparent_project(int(rid), new_owner_type, new_owner_id, context_org_id=ctx)
+    return db.reparent_project(int(rid), new_owner_type, new_owner_id, context_org_id=ctx)
 
 
 def _project_context_org_id(rid: str) -> Optional[int]:

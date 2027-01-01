@@ -13,6 +13,10 @@ l'instance DÉCLARE (`transport_plateforme`) — l'un ou l'autre, jamais les deu
 **Best-effort** : un échec d'envoi (réseau, refus du service) rend False et l'appelant
 expose l'`invite_url` pour un partage manuel. Une configuration absente, ambiguë ou
 incomplète LÈVE, elle (#968).
+
+⚠️ Ce False ne dit PAS que rien n'est parti : un délai, une coupure ou une 5xx laissent
+l'issue inconnue. Qui doit le savoir passe `lever=True` : l'échec lève `EnvoiEchoue`, qui
+dit sa cause et si le mail a pu partir (`email_send`).
 """
 from __future__ import annotations
 
@@ -28,8 +32,55 @@ from html.parser import HTMLParser
 from . import contenus_reduits
 from .config import require_env
 from .journal_erreurs import type_de
+from .lost_answer import never_sent, unknown_status
 
 log = logging.getLogger("oto_mcp.email")
+
+
+class EnvoiEchoue(Exception):
+    """Un envoi sans succès confirmé. `cause` (en anglais : elle est servie) ne porte que le
+    service, son statut et le code nommé de son refus, jamais son message : il recopie les
+    champs de l'envoi. `inconnu` : le mail a PU partir ; sinon rien n'est parti."""
+
+    def __init__(self, cause: str, *, inconnu: bool = False, statut: int | None = None):
+        super().__init__(cause)
+        self.cause, self.inconnu, self.statut = cause, inconnu, statut
+
+
+def _sans_cle(service: str, lever: bool) -> bool:
+    if lever:
+        raise EnvoiEchoue(f"no key, project or sender is set for {service}")
+    return False
+
+
+def _refuse(service: str, r, lever: bool) -> bool:
+    """La réponse `r` n'est pas un succès : un refus, ou une 5xx qui ne dit pas l'issue."""
+    if lever:
+        code = _nature_du_refus(r)
+        raise EnvoiEchoue(
+            f"{service} answered HTTP {r.status_code}"
+            + (f", {code}" if _CODE_DE_REFUS.fullmatch(code) else ""),
+            inconnu=unknown_status(r.status_code), statut=r.status_code)
+    return False
+
+
+def _coupe(service: str, e: Exception, lever: bool) -> bool:
+    """Aucune réponse lue : `e` dit si la requête a pu partir."""
+    if not lever:
+        return False
+    import httpx
+    inconnu = not never_sent(e)
+    if isinstance(e, (httpx.InvalidURL, httpx.LocalProtocolError, httpx.UnsupportedProtocol,
+                      UnicodeError)):
+        cause = f"the request to {service} could not be written (address, key or header)"
+    elif not inconnu:
+        cause = f"the connection to {service} could not be opened"
+    elif isinstance(e, httpx.TimeoutException):
+        cause = f"{service} did not answer in time"
+    else:
+        cause = f"the connection to {service} was lost before its answer was read"
+    raise EnvoiEchoue(cause, inconnu=inconnu) from e
+
 
 _TEM_INSTANCE = ("OTO_TEM_SECRET_KEY", "OTO_TEM_PROJECT_ID", "OTO_TEM_REGION")
 
@@ -204,13 +255,14 @@ def _relais_refuse(url: str, depuis: str, detail: str) -> None:
 
 def _send(to: str, subject: str, html: str, reply_to: str | None = None,
           from_email: str | None = None, cc: list[str] | None = None,
-          mailer_url: str | None = None, bearer: str | None = None) -> bool:
+          mailer_url: str | None = None, bearer: str | None = None,
+          lever: bool = False) -> bool:
     """Le choke-point des mails de plateforme : part sur le transport de l'instance
     (`transport_plateforme`, qui LÈVE sans transport déclaré, #968). `from_email` =
     adresse expéditrice, `Nom <adresse>` accepté (défaut `_mail_from()`) : le relais la
     refuse (403) hors de son allowlist `MAILER_FROM_DOMAINS`, Scaleway hors des domaines
     vérifiés du projet TEM. Best-effort : False si pas de bearer (relais) ou si l'envoi
-    échoue.
+    échoue ; sous `lever`, `EnvoiEchoue` au lieu de False.
 
     `cc` = copies VISIBLES. `mailer_url`/`bearer` = un relais déclaré par l'appelant
     (l'email d'activation d'un tenant part par SON instance du mailer, dont le domaine
@@ -219,25 +271,25 @@ def _send(to: str, subject: str, html: str, reply_to: str | None = None,
     transport (le corps `html` n'est pas un en-tête, et les gabarits l'échappent)."""
     if mailer_url:
         if not bearer:
-            return False
+            return _sans_cle(_RELAIS, lever)
         return _par_relais(mailer_url, bearer, to, subject, html,
-                           from_email or _mail_from(), reply_to, cc)
+                           from_email or _mail_from(), reply_to, cc, lever)
     # Résolu AVANT tout bloc best-effort : un transport manquant est une erreur de
     # CONFIGURATION, pas un aléa réseau — elle ne doit pas se perdre dans le même
     # `except` qu'un timeout httpx (#968).
     transport = transport_plateforme()
     if isinstance(transport, TemInstance):
         return _par_tem(transport, to, subject, html, from_email or _mail_from(),
-                        reply_to, cc)
+                        reply_to, cc, lever)
     bearer = bearer or os.environ.get("OTO_MAILER_SEND_BEARER")
     if not bearer:
-        return False
+        return _sans_cle(_RELAIS, lever)
     return _par_relais(transport, bearer, to, subject, html,
-                       from_email or _mail_from(), reply_to, cc)
+                       from_email or _mail_from(), reply_to, cc, lever)
 
 
 def _par_tem(tem: TemInstance, to: str, subject: str, html: str, depuis: str,
-             reply_to: str | None, cc: list[str] | None) -> bool:
+             reply_to: str | None, cc: list[str] | None, lever: bool = False) -> bool:
     """Envoi par l'API Scaleway TEM de l'instance — `send_via_scaleway_tem`, le transport
     d'une org qui apporte sa clé, avec les identifiants de l'instance. TEM prend le nom
     et l'adresse de l'expéditeur séparément : `Nom <adresse>` est décomposé ici, et une
@@ -250,9 +302,11 @@ def _par_tem(tem: TemInstance, to: str, subject: str, html: str, depuis: str,
         _no_crlf(to), _no_crlf(subject), html, secret_key=tem.secret_key,
         project_id=tem.project_id, region=tem.region, from_email=adresse,
         from_name=nom or None, reply_to=_no_crlf(reply_to),
-        cc=[_no_crlf(a) for a in cc] if cc else None, text=version_texte(html))
+        cc=[_no_crlf(a) for a in cc] if cc else None, text=version_texte(html),
+        lever=lever)
 
 
+_RELAIS, _RESEND, _TEM = "the mailer relay", "Resend", "Scaleway TEM"
 _CODE_DE_REFUS = re.compile(r"[a-z][a-z_]{1,48}")
 
 
@@ -273,7 +327,7 @@ def _nature_du_refus(r) -> str:
 
 
 def _par_relais(url: str, bearer: str, to: str, subject: str, html: str, depuis: str,
-                reply_to: str | None, cc: list[str] | None) -> bool:
+                reply_to: str | None, cc: list[str] | None, lever: bool = False) -> bool:
     """Envoi par un relais mailer (`/api/send`, Scaleway TEM derrière lui)."""
     try:
         import httpx
@@ -300,24 +354,26 @@ def _par_relais(url: str, bearer: str, to: str, subject: str, html: str, depuis:
             return True
         if r.status_code == 403:
             _relais_refuse(url, depuis, _nature_du_refus(r))
-            return False
-        log.warning("mailer %s → %s %s", url, r.status_code, _nature_du_refus(r))
-        return False
+        else:
+            log.warning("mailer %s → %s %s", url, r.status_code, _nature_du_refus(r))
+        return _refuse(_RELAIS, r, lever)
+    except EnvoiEchoue:
+        raise
     except Exception as e:  # réseau, import, etc. → best-effort
         log.warning("email%s not sent (%s)", contenus_reduits.en_clair(f" to {to}"),
                     type_de(e))
-        return False
+        return _coupe(_RELAIS, e, lever)
 
 
 def send_via_resend(to: str, subject: str, html: str, *, api_key: str,
                     from_email: str, reply_to: str | None = None,
-                    cc: list[str] | None = None) -> bool:
+                    cc: list[str] | None = None, lever: bool = False) -> bool:
     """Envoi direct via l'API Resend, avec la clé BYOK de l'org. `from_email` =
     adresse sur un domaine vérifié côté Resend par l'org. Best-effort (False si
     échec), même contrat que `_send`. PAS d'usage du client oto-core (interdiction
     de résolution de secret côté serveur)."""
     if not api_key or not from_email:
-        return False
+        return _sans_cle(_RESEND, lever)
     try:
         import httpx
         payload = {"from": from_email, "to": [to], "subject": subject, "html": html}
@@ -334,24 +390,27 @@ def send_via_resend(to: str, subject: str, html: str, *, api_key: str,
         if r.status_code in (200, 201):
             return True
         log.warning("resend → %s %s", r.status_code, _nature_du_refus(r))
-        return False
+        return _refuse(_RESEND, r, lever)
+    except EnvoiEchoue:
+        raise
     except Exception as e:  # réseau, import, etc. → best-effort
         log.warning("resend email%s not sent (%s)", contenus_reduits.en_clair(f" to {to}"),
                     type_de(e))
-        return False
+        return _coupe(_RESEND, e, lever)
 
 
 def send_via_scaleway_tem(to: str, subject: str, html: str, *, secret_key: str,
                           project_id: str, from_email: str, from_name: str | None = None,
                           region: str = "fr-par", reply_to: str | None = None,
-                          cc: list[str] | None = None, text: str | None = None) -> bool:
+                          cc: list[str] | None = None, text: str | None = None,
+                          lever: bool = False) -> bool:
     """Envoi direct via l'API Scaleway TEM, avec la clé BYO de l'org (secret_key +
     project_id). `from_email` = adresse sur un domaine VÉRIFIÉ dans le compte Scaleway
     de l'org — l'API TEM refuse les domaines non vérifiés (propriété du domaine garantie
     par Scaleway, zéro logique domaine côté oto). Best-effort (False si échec), même
     contrat que `send_via_resend`. PAS de résolution de secret côté serveur."""
     if not secret_key or not project_id or not from_email:
-        return False
+        return _sans_cle(_TEM, lever)
     region = region or "fr-par"
     try:
         import httpx
@@ -380,11 +439,13 @@ def send_via_scaleway_tem(to: str, subject: str, html: str, *, secret_key: str,
         if r.status_code in (200, 201):
             return True
         log.warning("scaleway tem → %s %s", r.status_code, _nature_du_refus(r))
-        return False
+        return _refuse(_TEM, r, lever)
+    except EnvoiEchoue:
+        raise
     except Exception as e:  # réseau, import, domaine non vérifié → best-effort
         log.warning("scaleway tem email%s not sent (%s)", contenus_reduits.en_clair(f" to {to}"),
                     type_de(e))
-        return False
+        return _coupe(_TEM, e, lever)
 
 
 # Le DESSIN (marques, palettes, gabarit de page, bouton) vit dans `email_brand.py`
@@ -624,6 +685,7 @@ def send_composed_email(
     unsubscribe_url: str | None = None,
     cc: list[str] | None = None,
     markdown: bool = False,
+    lever: bool = False,
 ) -> bool:
     """Envoie un email à contenu libre (fourni par l'agent), rendu à la charte de
     `brand`, via le mailer Otomata (Scaleway TEM).
@@ -631,7 +693,8 @@ def send_composed_email(
     `from_email`/`from_name` = adresse expéditrice (défaut = marque `_MAIL_FROM`) ;
     le domaine doit être dans l'allowlist du service. `reply_to` défaut = la boîte
     du studio (`OTO_CONTACT_TO`). `image_url`/`image_alt` = l'image de tête (cf.
-    `render_composed_email`). True si envoyé, False sinon (best-effort).
+    `render_composed_email`). True si envoyé, False sinon (best-effort) ; sous `lever`,
+    `EnvoiEchoue` au lieu de False.
 
     `cc` et `unsubscribe_url` s'excluent : le lien de désabonnement est celui du seul
     destinataire `to` (une relance nominative) — en copie, chacun recevrait le lien
@@ -647,4 +710,4 @@ def send_composed_email(
     # elle, le repli irait vers NOTRE boîte personnelle (#968).
     rt = reply_to or _contact_to()
     return _send(to, subject, html, reply_to=rt, from_email=format_from(from_email, from_name),
-                 cc=cc)
+                 cc=cc, lever=lever)

@@ -29,6 +29,10 @@ def _http_requests(statut):
     (_http_requests(422), "upstream_4xx", False),
     (_http(422), "upstream_4xx", False),
     (_http(504), "upstream_timeout", True),
+    (_http(503), "upstream_5xx", True),
+    (_http_requests(500), "upstream_5xx", True),
+    (_http_requests(408), "upstream_timeout", True),
+    (requests.ConnectTimeout("jamais ouverte"), "upstream_timeout", False),
     (refus(), "invalid_input", False),
     (KeyError("k"), "internal", True),
 ])

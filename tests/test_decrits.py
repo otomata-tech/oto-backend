@@ -836,9 +836,20 @@ _METRICOOL_AGIT = ["create_scheduled_post", "reschedule_post", "delete_scheduled
 
 
 @pytest.fixture
-def metricool(vendeur, monkeypatch):
-    """The real description mounted as the registry inscribes it, the caller's token by `resolve_api_key`."""
-    monkeypatch.setattr(decrits.access, "resolve_api_key", lambda nom, *a, **k: (f"key-of-{nom}", False))
+def ligne_metricool():
+    return {"secret": "key-of-metricool", "meta": {"user_id": "1234567", "verified_at": "2026-12-01"}}
+
+
+@pytest.fixture
+def metricool(vendeur, monkeypatch, ligne_metricool):
+    """The real description mounted as the registry inscribes it, on a real vault row: the raw token, as it was set
+    before 2.0.0, and the user id in `meta` (`ligne_metricool`)."""
+    from oto_mcp import credentials_store
+    from oto_mcp.access.resolved_credential import ResolvedCredential
+    monkeypatch.setattr(credentials_store, "get_credential_with_meta", lambda *a, **k: ligne_metricool)
+    monkeypatch.setattr(decrits.access, "resolve_credential", lambda nom, want, **k: ResolvedCredential(
+        nom, ligne_metricool["secret"], False, "user", "user", "u-1"))
+    _session_espionnee(vendeur, monkeypatch)
     yield {t.name: t for t in decrits.monter(FastMCP("metricool"), "metricool", descriptions.charger("metricool"))}
     connector_verify._REGISTRY.pop("metricool", None)
     connector_verify._COUVERTURE.pop("metricool", None)
@@ -847,8 +858,10 @@ def metricool(vendeur, monkeypatch):
 def test_metricool_is_inscribed_with_the_customers_token():
     c = providers.REGISTRY["metricool"]
     assert (c.namespaces, c.auth_modes, c.secret_kind, c.keyed, c.decrit) == (
-        ("metricool",), frozenset({"byo_user", "byo_org"}), "api_key", True, True)
-    assert [f.name for f in c.credential_fields] == ["key"]
+        ("metricool",), frozenset({"byo_user", "byo_org"}), "fields", False, True)
+    assert [(f.name, f.secret, f.required, f.in_meta) for f in c.credential_fields] == [
+        ("user_token", True, True, False), ("user_id", False, False, True)]
+    assert c.auth_multi_account
     assert descriptions.refus_de_montage(descriptions.charger("metricool")) == []
     assert "metricool" not in providers.DEFAULT_ACTIVE_CONNECTORS
 
@@ -867,7 +880,7 @@ def test_metricool_what_goes_out_to_the_public_is_on_the_act_side(metricool):
 def test_metricool_calls_with_the_token_header_and_strips_the_creator(metricool, vendeur):
     vendeur.answers.append((200, {"data": [{"id": 98765, "text": "Our guide", "creatorUserMail": "someone@example.com",
                                             "postApprovalData": {"approvalStatus": "PENDING"}}]}))
-    rendu = _appel(metricool["metricool"], op="list_scheduled_posts", user_id=1234567, blog_id=7654321,
+    rendu = _appel(metricool["metricool"], op="list_scheduled_posts", blog_id=7654321,
                    start="2026-12-01T00:00:00", end="2026-12-31T23:59:59", timezone="Europe/Paris")
     assert rendu == {"data": [{"id": 98765, "text": "Our guide"}]}
     envoi = essai.envoyee(vendeur.requests[0])
@@ -875,6 +888,99 @@ def test_metricool_calls_with_the_token_header_and_strips_the_creator(metricool,
     assert dict(envoi["query"]) == {"userId": "1234567", "blogId": "7654321", "start": "2026-12-01T00:00:00",
                                     "end": "2026-12-31T23:59:59", "timezone": "Europe/Paris"}
     assert envoi["headers"]["x-mc-auth"] == "key-of-metricool"
+
+
+@pytest.fixture
+def ranges(monkeypatch):
+    """What the reader keeps in `meta`; the write itself is played on a real base (`test_reglages_appris_live`)."""
+    gardes = []
+    monkeypatch.setattr(decrits.reglages_appris, "ranger", lambda nom, ligne, secrets, valeurs: gardes.append(
+        (ligne, secrets, valeurs)))
+    return gardes
+
+
+def test_a_metricool_token_set_before_the_user_id_reads_it_and_keeps_it(metricool, vendeur, ligne_metricool, ranges):
+    ligne_metricool["meta"] = {}
+    vendeur.answers += [(200, {"userId": 1234567}), (200, {"data": []})]
+    _appel(metricool["metricool"], op="list_brands")
+    sonde, appel = [essai.envoyee(r) for r in vendeur.requests]
+    assert (sonde["url"], dict(sonde["query"])) == ("https://app.metricool.com/api/admin/userstatus", {})
+    assert (appel["url"], dict(appel["query"])) == (
+        "https://app.metricool.com/api/v2/settings/brands", {"userId": "1234567"})
+    assert ranges == [(("user", "u-1", ""), {"user_token": "key-of-metricool"}, {"user_id": "1234567"})]
+
+
+def test_a_metricool_token_refused_while_its_user_id_is_read_is_refused_by_name(
+        metricool, vendeur, ligne_metricool, ranges):
+    ligne_metricool["meta"] = {}
+    vendeur.answers.append((401, {}))
+    with pytest.raises(decrits.RefusNomme, match="Metricool rejected the user token"):
+        _appel(metricool["metricool"], op="list_brands")
+    assert len(vendeur.requests) == 1 and ranges == []
+
+
+@pytest.mark.parametrize("reponse", [{}, {"userId": None}, {"userId": True}, {"userId": "a b"}])
+def test_an_answer_without_a_usable_user_id_asks_for_it(metricool, vendeur, ligne_metricool, ranges, reponse):
+    ligne_metricool["meta"] = {}
+    vendeur.answers.append((200, reponse))
+    with pytest.raises(McpError, match="account lacks user_id"):
+        _appel(metricool["metricool"], op="list_brands")
+    assert len(vendeur.requests) == 1 and not any(v for _, _, v in ranges)
+
+
+def test_a_recorded_call_may_still_name_its_own_user_id_never_another(metricool, vendeur):
+    vendeur.answers.append((200, {"data": []}))
+    _appel(metricool["metricool"], op="list_brands", user_id=1234567)
+    assert dict(essai.envoyee(vendeur.requests[0])["query"]) == {"userId": "1234567"}
+    with pytest.raises(McpError, match="is a setting of the Metricool account"):
+        _appel(metricool["metricool"], op="list_brands", user_id=7654321)
+    assert len(vendeur.requests) == 1
+
+
+def test_the_metricool_user_id_alone_completes_a_token_already_set(ligne_metricool, monkeypatch):
+    """The token never has to be typed again, and the vault still holds it raw: the code before 2.0.0 reads it."""
+    from oto_mcp import credentials_store
+    ligne_metricool["meta"] = {}
+    monkeypatch.setattr(credentials_store, "get_credential_with_meta", lambda *a, **k: ligne_metricool)
+    assert credentials_store.preparer_pose("org", "42", "metricool", "", fields={"user_id": " 1234567 "}) == (
+        "key-of-metricool", {"user_id": "1234567"})
+    with pytest.raises(credentials_store.CredentialFieldsInvalid) as refus:
+        credentials_store.preparer_pose("org", "42", "metricool", "", fields={"user_id": "a1"})
+    assert refus.value.code == "invalid_field_value"
+
+
+def test_a_new_token_set_alone_leaves_the_user_id_of_the_old_one(ligne_metricool, monkeypatch):
+    from oto_mcp import credentials_store
+    monkeypatch.setattr(credentials_store, "get_credential_with_meta", lambda *a, **k: ligne_metricool)
+    assert credentials_store.preparer_pose("org", "42", "metricool", "", api_key="key-2") == ("key-2", {})
+    assert credentials_store.preparer_pose("org", "42", "metricool", "", fields={
+        "user_token": "key-2", "user_id": "7654321"}) == ("key-2", {"user_id": "7654321"})
+
+
+def test_the_metricool_probe_refuses_the_user_id_of_another_token(metricool, vendeur, ranges):
+    vendeur.answers += [(200, {"userId": 7654321})] * 2
+    with pytest.raises(RuntimeError, match="user_id is not the one of this token"):
+        connector_verify._REGISTRY["metricool"]({"user_token": "key-1"}, {"user_id": "1234567"})
+    assert ranges == []
+    connector_verify._REGISTRY["metricool"]({"user_token": "key-1", "user_id": ""}, {}, ("org", "42", ""))
+    assert ranges == [(("org", "42", ""), {"user_token": "key-1"}, {"user_id": "7654321"})]
+
+
+#: The connectors whose settings live in `meta`, one by one: a new one is read by hand first (a setting there is in
+#: clear, beside a key kept raw).
+_REGLAGES_EN_META = {"metricool"}
+
+
+def test_the_settings_kept_in_meta_are_a_closed_list():
+    assert {c.name for c in descriptions.inscrits() if any(
+        f.in_meta for f in c.secret_fields)} == _REGLAGES_EN_META
+
+
+def test_the_metricool_probe_reads_the_user_id_beside_the_token(metricool, vendeur):
+    vendeur.answers += [(200, {"userId": 1234567})] * 2
+    connector_verify._REGISTRY["metricool"]({"user_token": "key-1"}, {"user_id": "1234567"})
+    connector_verify._REGISTRY["metricool"]({"user_token": "key-1", "user_id": "1234567"}, {})
+    assert [essai.envoyee(r)["headers"]["x-mc-auth"] for r in vendeur.requests] == ["key-1", "key-1"]
 
 
 # --- a login and a password, and the platform key (11/11/2026) ------------------------------------------------------
@@ -1363,6 +1469,17 @@ def test_decrit_keeps_a_setting_as_a_field_of_the_record(monkeypatch):
         _decrit("essai", help="h", href="https://example.test", key_help="k", settings_help={"x": "y"})
 
 
+def test_settings_in_meta_never_hold_an_address_nor_go_without_a_setting(monkeypatch):
+    from oto_mcp.providers._model import _decrit
+    monkeypatch.setattr(descriptions, "charger", lambda nom: _a_reglage())
+    with pytest.raises(ValueError, match="never an address"):
+        _decrit("essai", help="h", href="https://example.test", key_help="k", settings_in_meta=True,
+                settings_help={"instance_url": "the address you log in to"})
+    monkeypatch.setattr(descriptions, "charger", lambda nom: essai.description())
+    with pytest.raises(ValueError, match="no `settings_in_meta`"):
+        _decrit("essai", help="h", href="https://example.test", key_help="k", settings_in_meta=True)
+
+
 def test_a_call_goes_to_the_address_of_the_account_with_its_key(a_reglage, vendeur):
     outils, etat = a_reglage
     vendeur.answers.append((200, {"id": 7, "credits": 3}))
@@ -1462,7 +1579,8 @@ def test_a_setting_is_checked_when_it_is_written(monkeypatch):
 #: The described connectors whose accounts the vault keeps as a raw `key` (`keyed`, `secret_kind="api_key"`), on
 #: 09/12/2026. A setting added to one of them (a bump of the library) would move its key under the description's
 #: field name, in a `fields` record (`descriptions.champ_du_coffre`): every key already set would no longer be read,
-#: silently. One leaves this list only with the takeover of its rows written; a new one keyed enters it.
+#: silently. One leaves this list only with the takeover of its rows written; a new one keyed enters it. A setting
+#: kept in `meta` (`_decrit(settings_in_meta=True)`, metricool 2.0.0) leaves the key raw: no row to take over.
 _A_CLE_BRUTE = frozenset({"alma", "demodesk", "heyreach", "instantly", "metricool", "pharow", "seranking",
                           "skipcall"})
 
@@ -1470,7 +1588,9 @@ _A_CLE_BRUTE = frozenset({"alma", "demodesk", "heyreach", "instantly", "metricoo
 def _cles_brutes_qui_changent_de_forme() -> list[str]:
     inscrits = {c.name: c for c in descriptions.inscrits()}
     return sorted(n for n in _A_CLE_BRUTE if n in inscrits
-                  and (not inscrits[n].keyed or descriptions.reglages(descriptions.servie(inscrits[n]))))
+                  and (len(inscrits[n].vault_fields) != 1
+                       or {r["name"] for r in descriptions.reglages(descriptions.servie(inscrits[n]))}
+                       - {f.name for f in inscrits[n].secret_fields if f.in_meta}))
 
 
 def test_a_connector_kept_as_a_raw_key_gains_no_setting_before_its_rows_are_taken_over():
@@ -1529,12 +1649,12 @@ def test_pharow_reads_for_free_and_spends_credits_on_the_act_side(pharow):
 def test_pharow_lookup_company_posts_its_identifiers_with_the_bearer_key(pharow, vendeur):
     vendeur.answers.append((200, {"data": [{"company": {"pharow_company_id": "1835583", "company_name": "Example"}}],
                                   "meta": {"credits": {"consumed": 0.1, "remaining": 99.9}}}))
-    rendu = _appel(pharow["pharow_act"], op="lookup_company", company_siren="552100554", per_page=5)
+    rendu = _appel(pharow["pharow_act"], op="lookup_company", company_siren="000001768", per_page=5)
     assert "1835583" in json.dumps(rendu)
     envoi = essai.envoyee(vendeur.requests[0])
     assert (envoi["method"], envoi["url"]) == ("POST", "https://api.pharow.com/v1/company/lookup")
     assert envoi["headers"]["authorization"] == "Bearer key-of-pharow"
-    assert envoi["body"] == {"company_siren": "552100554", "per_page": 5}
+    assert envoi["body"] == {"company_siren": "000001768", "per_page": 5}
 
 
 def test_pharow_an_enrichment_still_running_answers_pending(pharow, vendeur):

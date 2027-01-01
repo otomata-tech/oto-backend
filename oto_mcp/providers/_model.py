@@ -294,6 +294,9 @@ class Connector:
     # (`connectors/descriptions.sous_ensemble`), when the others are served by a
     # hand-written tool. Empty = every function. Set by `_decrit` only.
     fonctions_servies: tuple[str, ...] = ()
+    # The account's settings the probe's answer gives, `(setting, key of the answer)`: nobody has to type them
+    # (`connectors/reglages_appris.py`). Set by `_decrit` only.
+    reglages_de_la_sonde: tuple[tuple[str, str], ...] = ()
     # No tool of the connector leaves its error MESSAGE in the call log nor in Sentry,
     # only its code (`lectures_sensibles.garde.erreur_tue`): an upstream answer quoted in
     # a message may name a person.
@@ -630,7 +633,8 @@ def _c(name, namespaces, *, availability="self_serve", auth_modes=(), keyed=Fals
        account_noun="",
        field_discriminator="", credential_of=None, hosted_channel=None,
        spends_keys_of=(), grant_quota_unit="", grant_quota_per="",
-       decrit=False, tool_note="", google_service="", fonctions_servies=(), erreurs_tues=False,
+       decrit=False, tool_note="", google_service="", fonctions_servies=(), reglages_de_la_sonde=(),
+       erreurs_tues=False,
        sans_conservation=False, conserves=(), args_empreintes=()) -> Connector:
     """Factory for a registry entry — called by `providers/<name>.py`.
 
@@ -656,13 +660,15 @@ def _c(name, namespaces, *, availability="self_serve", auth_modes=(), keyed=Fals
         spends_keys_of=tuple(spends_keys_of), grant_quota_unit=grant_quota_unit,
         grant_quota_per=grant_quota_per, decrit=decrit, tool_note=tool_note,
         google_service=google_service, fonctions_servies=tuple(fonctions_servies),
+        reglages_de_la_sonde=tuple(reglages_de_la_sonde),
         erreurs_tues=erreurs_tues, sans_conservation=sans_conservation,
         conserves=frozenset(conserves), args_empreintes=frozenset(args_empreintes),
     )
 
 
 def _decrit(name, *, help, href, key_help=None, platform_key_open=None, default_quota=None,
-            tool_note="", google_service="", fonctions=(), label="", settings_help=None) -> Connector:
+            tool_note="", google_service="", fonctions=(), label="", settings_help=None,
+            settings_in_meta=False, settings_from_probe=None) -> Connector:
     """Registry entry of a connector served by the GENERIC READER of its description
     (`tools/decrits.py`), which runs it by the library's engine: its label, namespace,
     modes and credential fields are READ in the description (`oto.connectors.descriptions`),
@@ -686,6 +692,12 @@ def _decrit(name, *, help, href, key_help=None, platform_key_open=None, default_
     `access.resolve_credential_fields`): the account is one record. A `choice` setting is a closed select, its
     default making it optional; a value is checked when it is written by the engine's own rule
     (`credentials_store`), and again by the engine at each call, which guards an address built from one.
+    `settings_in_meta=True`, for a connector whose keys were set BEFORE its description declared a setting: its
+    settings live in `meta` (`CredentialField.in_meta`), so a key already stored raw reads back identically, no row is
+    rewritten, and a call only asks for the missing setting. `choice` and `text` only: an address stays encrypted;
+    a key alone only: a record already in several fields has nothing to keep raw. `settings_from_probe={setting: key of
+    the probe's answer}`, with it: such a setting is optional, read once with the token already set, and a typed value
+    that is not the token's fails the connection test (`connectors/reglages_appris.py`).
 
     A person's consent (`oauth2_user`) has no field and no `key_help`: the entry is a
     Google service of the account (`providers/google.service`: `credential_of="google"`,
@@ -733,7 +745,12 @@ def _decrit(name, *, help, href, key_help=None, platform_key_open=None, default_
         raise ValueError(f"{name}: only a consent (oauth2_user) borrows a Google service card")
     if key_help is None:
         raise ValueError(f"{name}: `key_help` says how to get the credential")
-    champs_de_reglage = _champs_de_reglage(name, description, settings_help)
+    champs_de_reglage = _champs_de_reglage(name, description, settings_help, settings_in_meta,
+                                             settings_from_probe or {})
+    servies["reglages_de_la_sonde"] = tuple((settings_from_probe or {}).items())
+    if settings_in_meta and (descriptions.identifiant_et_mot_de_passe(description)
+                             or descriptions.compte_de_service(description)):
+        raise ValueError(f"{name}: `settings_in_meta` goes with a key alone")
     if descriptions.identifiant_et_mot_de_passe(description):
         champs = descriptions.champs_du_compte(description)
         if not isinstance(key_help, dict) or set(key_help) != {c["name"] for c in champs}:
@@ -758,9 +775,9 @@ def _decrit(name, *, help, href, key_help=None, platform_key_open=None, default_
     )
 
 
-def _champs_de_reglage(name, description, settings_help) -> tuple:
+def _champs_de_reglage(name, description, settings_help, in_meta=False, de_la_sonde=()) -> tuple:
     """The NOT secret fields of the account's settings (`connector.settings`), one per setting, `settings_help`
-    naming the help of each; `()` without settings, where `settings_help` is refused."""
+    naming the help of each, kept in `meta` with `in_meta`; `()` without settings, where both are refused."""
     from ..connectors import descriptions  # lazy: this module stays pure
 
     declares = descriptions.reglages(description)
@@ -768,10 +785,18 @@ def _champs_de_reglage(name, description, settings_help) -> tuple:
     if not declares:
         if settings_help is not None:
             raise ValueError(f"{name}: no setting in the description, no `settings_help`")
+        if in_meta or de_la_sonde:
+            raise ValueError(f"{name}: no setting in the description, no `settings_in_meta`")
         return ()
+    if in_meta and any(r["type"] == "url" for r in declares):
+        raise ValueError(f"{name}: `settings_in_meta` holds a `choice` or a `text`, never an address")
+    if de_la_sonde and not (in_meta and set(de_la_sonde) <= set(noms) and description["connector"].get("probe")):
+        raise ValueError(f"{name}: `settings_from_probe` names settings kept in `meta` of a connector with a probe")
     if not isinstance(settings_help, dict) or set(settings_help) != set(noms):
         raise ValueError(f"{name}: `settings_help` names the help of each setting ({', '.join(noms)})")
     return tuple(
         CredentialField(r["name"], r["label"], secret=False, help=settings_help[r["name"]],
-                        required="default" not in r, choices=tuple(r.get("choices") or ()))
+                        required="default" not in r and r["name"] not in de_la_sonde,
+                        choices=tuple(r.get("choices") or ()),
+                        in_meta=in_meta)
         for r in declares)

@@ -58,5 +58,5 @@ def test_un_travail_qui_nomme_son_porteur_passe_comme_avant(monkeypatch):
     monkeypatch.setattr(RJ.db, "create_api_token", lambda *a, **k: "oto_delegue")
     monkeypatch.setattr(RJ.db, "refuser_pour_identite",
                         lambda *a: pytest.fail("aucun refus attendu"))
-    job = RJ._delegue({"id": 10, "org_id": 42, "sub": "alexis"}, 600, "w")
+    job = RJ._delegue({"id": 10, "org_id": 42, "sub": "jane-example"}, 600, "w")
     assert job["delegated_token"] == "oto_delegue"

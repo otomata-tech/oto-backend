@@ -11,6 +11,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # Les trois premiers sont ceux par défaut ; `ready_for_review` juge la PR qui sort de brouillon.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch: {}
 
 permissions:
@@ -117,6 +119,10 @@ jobs:
   # n'en verrait qu'un), la base de la PR sur une PR. Base inconnue (nouvelle branche,
   # poussée forcée), fichier hors volet, relance manuelle : `cible` est VIDE, donc suite
   # complète. Jamais l'inverse : un script qui échoue fait échouer le job, et `test` avec.
+  #
+  # PR EN BROUILLON : `--brouillon` ne passe jamais à la suite complète pour un fichier transverse
+  # ou hors volet ; elle joue le socle et ce que le diff touche. La PR a son vrai verdict quand elle
+  # est marquée prête, puis à chaque poussée.
   selection:
     name: Ce que ce push joue
     runs-on: ubuntu-latest
@@ -136,7 +142,8 @@ jobs:
           # Passés par l'environnement, jamais interpolés dans le script.
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.event.before || '') }}
           TETE: ${{ github.sha }}
-        run: python3 scripts/selection_tests.py --base "$BASE" --tete "$TETE"
+          MODE: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '--brouillon' || '' }}
+        run: python3 scripts/selection_tests.py --base "$BASE" --tete "$TETE" $MODE
 
   # LA SÉLECTION DU PUSH, RÉPARTIE EN PARTS PARALLÈLES (#1111) : `suite-tests.yml`. La
   # répartition par durée mesurée, le `-n` dérivé de la mémoire de CHAQUE machine (leçon de
@@ -155,7 +162,13 @@ jobs:
   # conclu `success`. `always()` : il tourne aussi quand la suite a rougi ou a été sautée,
   # pour le DIRE en rouge au lieu d'apparaître `skipped` — un job sauté ne rend pas un run
   # rouge, c'est exactement le trou que la garde ferme.
+  #
+  # SUR UNE PR EN BROUILLON, IL PORTE UN AUTRE NOM. Un contrôle requis se lit par nom et par commit :
+  # un `test` vert obtenu en brouillon vaudrait encore à l'instant où la PR est marquée prête, avant
+  # que son vrai jugement ait commencé. Un brouillon ne se fusionne pas : `test` n'y manque à personne,
+  # et `ready_for_review` le fait paraître aussitôt.
   test:
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'Contrôle court (brouillon)' || 'test' }}
     needs: [suite]
     if: always()
     runs-on: ubuntu-latest

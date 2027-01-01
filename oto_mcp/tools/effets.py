@@ -44,8 +44,9 @@ capabilities declared but not mounted yet (feature flag off).
 DERIVED from their description (`connectors/descriptions.py`: class, `act`, `effect`, list
 arguments) and merged below, never written here; a tool declared both ways raises at import.
 
-**Nothing reads this table at call time yet**: `effet()` is what the next lots plug into
-the common path. No call is refused because of it today.
+**Who reads it at call time**: the error envelope
+(`middleware/error_envelope.selon_le_geste`) — a write whose answer was lost is never
+served as one to retry. No call is refused because of it.
 """
 from __future__ import annotations
 
@@ -1899,6 +1900,26 @@ def effet(name: str, args: Optional[dict] = None) -> tuple[str, Optional[Lot]]:
     if classe in ("ecrire", "envoyer"):
         return classe, lot(name, op)
     return classe, None
+
+
+def ecrit(outil, args: Optional[dict] = None) -> bool:
+    """Does this call of `outil` (the FastMCP object) do anything but read? No when the tool
+    is declared `LECTURE`; else its effect, an absent `op` being its schema's default.
+    An undeclared effect writes. May read the database (`lit_la_base`): off the event loop."""
+    from ..connectors import access_level_gate
+    from . import lecture
+
+    if lecture.en_lecture(outil):
+        return False
+    args = dict(args or {})
+    if args.get("op") is None:
+        defaut = access_level_gate.default_op(getattr(outil, "parameters", None))
+        if defaut is not None:
+            args["op"] = defaut
+    try:
+        return effet(outil.name, args)[0] != "lire"
+    except EffetNonDeclare:
+        return True
 
 
 # --- the described connectors -----------------------------------------------------------

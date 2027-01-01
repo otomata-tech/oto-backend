@@ -488,8 +488,9 @@ def _verrou_ligne(row: tuple) -> Iterator[object]:
     so it holds across processes and instances. Yields the connection: the rotation
     is written under the lock."""
     from ..db import _connect
+    from . import ligne_relue
 
-    with _connect() as conn:
+    with ligne_relue.un_a_la_fois("HubSpot", row), _connect() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
                      ("hubspot-refresh|" + "|".join(row),))
         yield conn
@@ -535,13 +536,24 @@ def refresh(refresh_token: str, kind: str = APP_ACCOUNT) -> dict:
         "This is usually the instance's HubSpot app configuration, not your account.")
 
 
-def _renew(row: tuple, refresh_token: str, *, retry: bool = False) -> str:
+def _renew(row: tuple, resolu: str, *, depart: Optional[dict] = None,
+           retry: bool = False) -> str:
     """Under the row's lock: re-read, reuse a token a concurrent caller just got,
-    otherwise renew with the row's app and write a rotation in the same transaction."""
+    otherwise renew with the row's app and write a rotation in the same transaction. The
+    answer is kept, or the row marked, only if the row still holds the token that was sent;
+    reconnected meanwhile to the same portal, the call is taken up once."""
     from ..connectors import health as connector_health
+    from . import ligne_relue
 
+    dead: Optional[HubSpotReauthRequired] = None
+    if depart is None:  # the call's account, read before any wait
+        depart = ligne_relue.meta_au_depart(_read_row(row), resolu)
     with _verrou_ligne(row) as conn:
         current = _read_row(row)
+        if (hit := _cached(row, resolu)):
+            return hit  # renewed by the call we waited for
+        if not ligne_relue.est_le_compte(depart, resolu, current, "hub_id"):
+            raise HubSpotOAuthError(ligne_relue.changee("HubSpot"))
         refresh_token = current["secret"]
         if (hit := _cached(row, refresh_token)):
             return hit  # renewed while we waited for the lock
@@ -550,21 +562,26 @@ def _renew(row: tuple, refresh_token: str, *, retry: bool = False) -> str:
             grant = refresh(refresh_token, app_of(meta))
         except HubSpotReauthRequired as e:
             dead = e
+            same = connector_health.mark_rejected_if_unchanged(
+                conn, row[0], row[1], CONNECTOR, row[2], str(dead), sent=refresh_token,
+                verdict=connector_health.UNAUTHORIZED)
         else:
             new_refresh = grant.get("refresh_token") or refresh_token
-            if new_refresh != refresh_token:
-                credentials_store.set_credential(
-                    row[0], row[1], CONNECTOR, new_refresh,
-                    set_by=current.get("set_by"), meta=meta, account=row[2], conn=conn)
-            _keep(row, new_refresh, grant["access_token"], int(grant["expires_in"]))
-            return grant["access_token"]
-    # A refusal is checked against the row before it marks anything: a secret that
-    # changed meanwhile is a reconnection, not a dead grant.
-    if not retry and _read_row(row)["secret"] != refresh_token:
-        return _renew(row, refresh_token, retry=True)
-    connector_health.mark_rejected(row[0], row[1], CONNECTOR, row[2], str(dead),
-                                   verdict=connector_health.UNAUTHORIZED)
-    raise dead
+            same = credentials_store.remplacer_secret(
+                conn, row[0], row[1], CONNECTOR, row[2], attendu=refresh_token,
+                nouveau=new_refresh)
+            if same:
+                _keep(row, new_refresh, grant["access_token"], int(grant["expires_in"]))
+                ligne_relue.suivre_la_rotation(_TOKENS, _LOCK, _key(row, resolu),
+                                               _key(row, new_refresh))
+                return grant["access_token"]
+    # Raised once the transaction is committed: the mark stays.
+    if same:
+        raise dead
+    now = _read_row(row)
+    if retry or not ligne_relue.meme_compte(meta, now.get("meta"), "hub_id", inconnu=True):
+        raise HubSpotOAuthError(ligne_relue.changee("HubSpot")) from dead
+    return _renew(row, resolu, depart=meta, retry=True)
 
 
 def access_token_for(rc) -> str:

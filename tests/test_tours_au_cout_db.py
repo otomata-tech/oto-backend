@@ -28,11 +28,11 @@ def travail(live, monkeypatch):
     run_id = f"r-{uuid.uuid4().hex[:8]}"
     with _connect() as c:
         c.execute("INSERT INTO runs (run_id, sub, org_id, label) VALUES (%s, %s, %s, %s)",
-                  (run_id, "alexis", org, "banc"))
+                  (run_id, "jane-example", org, "banc"))
         jid = c.execute(
             """INSERT INTO runner_jobs (org_id, kind, payload, status, claimed_by, attempts,
                                         sub, run_id)
-               VALUES (%s, 'start', %s::jsonb, 'claimed', %s, 1, 'alexis', %s)
+               VALUES (%s, 'start', %s::jsonb, 'claimed', %s, 1, 'jane-example', %s)
                RETURNING id""",
             (org, '{"model": "%s", "model_family": "openrouter"}' % FLASH, PORTEUR,
              run_id)).fetchone()["id"]
@@ -98,7 +98,7 @@ def _lignes(uid):
 def test_l_insertion_d_un_releve_est_idempotente_sous_concurrence(live):
     from oto_mcp.db import usage
     uid = f"runner:{uuid.uuid4().hex[:6]}:1:0"
-    ligne = {"kind": "settlement", "tool": "openrouter", "sub": "alexis", "org_id": 43,
+    ligne = {"kind": "settlement", "tool": "openrouter", "sub": "jane-example", "org_id": 43,
              "ok": True, "duration_ms": 0, "call_uid": uid, "quantity": 65,
              "key_mode": "platform", "args": {"turn": 0}}
     assert sorted(_en_meme_temps(8, lambda: usage.inserer_tour_au_cout(dict(ligne)))) == (
@@ -112,7 +112,7 @@ def test_l_insertion_d_un_releve_est_idempotente_sous_concurrence(live):
 def test_un_tour_debite_une_fois_meme_rejoue_en_meme_temps(travail):
     from oto_mcp import access, db
     jid, run_id, org = travail
-    sub = "alexis"
+    sub = "jane-example"
     avant = access.usage_today(sub, "openrouter")
     assert db.estampiller_cle_partagee(jid, PORTEUR, "openrouter", "platform")
     sorties = _en_meme_temps(6, lambda: _jobs("meter", jid, turn=0, result=TOUR))
@@ -124,10 +124,10 @@ def test_un_tour_debite_une_fois_meme_rejoue_en_meme_temps(travail):
 def test_la_cle_du_tenant_journalise_sans_debiter(travail):
     from oto_mcp import access, db
     jid, run_id, org = travail
-    avant = access.usage_today("alexis", "openrouter")
+    avant = access.usage_today("jane-example", "openrouter")
     assert db.estampiller_cle_partagee(jid, PORTEUR, "openrouter", "tenant")
     assert _jobs("meter", jid, turn=0, result=TOUR)["duplicate"] is False
-    assert access.usage_today("alexis", "openrouter") == avant
+    assert access.usage_today("jane-example", "openrouter") == avant
 
 
 @pytest.fixture

@@ -193,10 +193,10 @@ def test_account_is_forwarded_by_every_tool(client):
     client.list_spaces.return_value = []
     client.list_messages.return_value = []
     client.send.return_value = {"name": "spaces/A/messages/1"}
-    _tool("chat")(account="alexis@otomata.tech")
-    _tool("chat")(op="list", space="spaces/A", account="alexis@otomata.tech")
-    _tool("chat_act")(space="spaces/A", text="ok", account="alexis@otomata.tech")
-    assert client.accounts == ["alexis@otomata.tech"] * 3
+    _tool("chat")(account="jane-example@example.com")
+    _tool("chat")(op="list", space="spaces/A", account="jane-example@example.com")
+    _tool("chat_act")(space="spaces/A", text="ok", account="jane-example@example.com")
+    assert client.accounts == ["jane-example@example.com"] * 3
 
 
 # --- inventaire de surface ------------------------------------------------------

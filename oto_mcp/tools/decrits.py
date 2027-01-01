@@ -70,9 +70,9 @@ from starlette.concurrency import run_in_threadpool
 
 from oto.connectors import cost, engine, serve
 
-from .. import access, egress, egress_transport, session_org
+from .. import access, egress, egress_transport, providers, session_org
 from ..auth import google as google_oauth
-from ..connectors import access_level_gate, activation_gate, descriptions
+from ..connectors import access_level_gate, activation_gate, descriptions, reglages_appris
 from ..connectors import verify as connector_verify
 from ..mcp_errors import McpError
 from .lecture import ACTE, LECTURE, SIMULATION
@@ -170,6 +170,12 @@ def _refus_de_forme(outil: str, f: dict, erreur) -> str:
 
 # --- serving one connector ---------------------------------------------------------------------------------------
 
+def _reglages_en_meta(nom: str, reglages: tuple) -> tuple:
+    """The settings the registry keeps in `meta`, beside a key stored raw (`_decrit(settings_in_meta=True)`)."""
+    inscrit = providers.REGISTRY.get(nom)
+    return tuple(f.name for f in (inscrit.secret_fields if inscrit else ()) if f.in_meta and f.name in reglages)
+
+
 class Servi:
     """One served connector: its description, the vault field of its credential (or the Google service card whose
     consent it borrows), and the calls of its functions."""
@@ -185,10 +191,13 @@ class Servi:
                        else descriptions.champ_du_coffre(description))
         self.service = _carte_du_consentement(nom, description, service)
         self.reglages = tuple(r["name"] for r in descriptions.reglages(description))
+        self.en_meta = _reglages_en_meta(nom, self.reglages)
+        self.appris = dict(providers.REGISTRY[nom].reglages_de_la_sonde) if self.en_meta else {}
         self.reglages_requis = tuple(r["name"] for r in descriptions.reglages(description) if "default" not in r)
         self.plateforme = "platform" in description["connector"]["modes"]
         self.sonde = (description["connector"].get("probe") or {}).get("function")
         self.fonctions = {f["name"]: f for f in description["functions"]}
+        self.pour_la_sonde = reglages_appris.description_de_la_sonde(description, self.appris)
         self.a_niveaux = "access_levels" in description["connector"]["auth"]
         self.validateurs = {n: Draft202012Validator(f["input"]) for n, f in self.fonctions.items()}
 
@@ -224,7 +233,7 @@ class Servi:
 
     def _credential_d_un_compte(self) -> _Compte:
         if self.reglages:
-            champs = access.resolve_credential_fields(self.nom)
+            champs = self._fiche_du_compte() if self.en_meta else access.resolve_credential_fields(self.nom)
             manquent = [c for c in (*self.champs, *self.reglages_requis) if not champs.get(c)]
             if manquent:
                 raise _invalide(f"The {self.description['connector']['label']} account lacks "
@@ -243,6 +252,68 @@ class Servi:
             return _Compte({c: champs[c] for c in self.champs}, rc.is_platform)
         cle, sur_plateforme = access.resolve_api_key(self.nom)
         return _Compte({self.champ: cle}, sur_plateforme)
+
+    def _fiche_du_compte(self) -> dict:
+        """Every field of an account whose settings live in `meta`, those its probe gives read once and kept
+        (`reglages_appris`); refused by name when the probe does not give one that is missing."""
+        label = self.description["connector"]["label"]
+        try:
+            champs, ligne = reglages_appris.fiche(self.nom)
+        except reglages_appris.LigneChangee:
+            raise _invalide(f"The {label} account was removed or set again during this call. Nothing was done.") from None
+        manquent = [r for r in self.appris if not champs.get(r)]
+        if not manquent or not champs.get(self.champ):
+            return champs
+        secrets = {c: champs[c] for c in self.champs}
+        try:
+            with self._session_gardee(champs.titulaire) as session:
+                reponse = engine.execute(self.pour_la_sonde, self.sonde, {}, credential=secrets,
+                                         settings=self._reglages_de_la_sonde(champs), session=session).answers[0]
+        except engine.Refused as refus:
+            # The probe's own refusal, code and mark kept: a token refused here is refused as at any call.
+            raise RefusNomme(refus) from refus
+        except (engine.AccountSettingError, engine.AddressRefused, egress.EgressRefused):
+            raise self._reglage_refuse(f"{', '.join(manquent)} could not be read with the token") from None
+        lus = self._valides(reglages_appris.de_la_sonde(self.appris, reponse))
+        lus = {r: v for r, v in lus.items() if r in manquent}
+        reglages_appris.ranger(self.nom, ligne, secrets, lus)
+        champs.update(lus)
+        return champs
+
+    def _reglages_de_la_sonde(self, champs) -> Optional[dict]:
+        """The settings the probe receives: all but those it gives (`pour_la_sonde` does not declare them)."""
+        return {r: v for r, v in (self._reglages_du_compte(champs) or {}).items() if r not in self.appris} or None
+
+    def _valides(self, lus: dict) -> dict:
+        """The settings read in an answer that the engine's own rule admits."""
+        return {r: v for r, v in lus.items() if descriptions.refus_de_reglage(self.description, r, v) is None}
+
+    def _controler_les_reglages(self, fields: dict, reponse, instance: Optional[tuple]) -> None:
+        """At the connection test: a setting that is not the token's is refused, a missing one is kept."""
+        lus = self._valides(reglages_appris.de_la_sonde(self.appris, reponse))
+        autres = [r for r, v in lus.items() if fields.get(r) and str(fields[r]) != v]
+        if autres:
+            raise RuntimeError(f"{', '.join(autres)} is not the one of this token: correct it, or empty it to have "
+                               "it read with the token.")
+        reglages_appris.ranger(self.nom, instance, {c: fields.get(c) for c in self.champs},
+                               {r: v for r, v in lus.items() if not fields.get(r)})
+
+    def sans_les_reglages(self, args: dict, op: str) -> tuple[dict, dict]:
+        """`(the call's arguments, the account's settings it still names)`: an argument that became a setting of the
+        account (`en_meta`), which a recorded procedure may still pass, taken out unless the op declares it."""
+        poses = {r: args[r] for r in self.en_meta
+                 if r in args and r not in self.fonctions[op]["input"]["properties"]}
+        return {k: v for k, v in args.items() if k not in poses}, poses
+
+    def _memes_reglages(self, poses: dict, reglages: Optional[dict]) -> None:
+        autres = [r for r, v in poses.items() if str(v) != str((reglages or {}).get(r))]
+        if autres:
+            raise _invalide(f"{', '.join(autres)} is a setting of the {self.description['connector']['label']} account "
+                            "and is no longer an argument; the value passed is not this account's. Leave it out, or "
+                            "choose the account it belongs to. Nothing was done.")
+
+    def _pris_en_meta(self, config: Optional[dict]) -> dict:
+        return {r: config[r] for r in self.en_meta if (config or {}).get(r)}
 
     def _reglages_du_compte(self, champs) -> Optional[dict]:
         """The settings the engine receives (`settings=`), read in the fields of the one record, at the call as at the
@@ -294,12 +365,13 @@ class Servi:
             raise _invalide(_refus_de_forme(outil, self.fonctions[op], erreur))
         return self.fonctions[op], args
 
-    def appeler(self, f: dict, args: dict, account: Optional[str] = None) -> dict:
+    def appeler(self, f: dict, args: dict, account: Optional[str] = None, poses: Optional[dict] = None) -> dict:
         """Call the function by the engine with the caller's credential (for a consent, the token of `account`, or of
         the account the cascade chooses): every page read, the refusal named, the quantity noted, the answer shaped
         (`serve.result`)."""
         niveau = access_level_gate.level_of_the_call(self.nom) if self.a_niveaux else None
         compte = self._credential_de_l_appelant(account, niveau)
+        self._memes_reglages(poses or {}, compte.reglages)
         if compte.sur_plateforme and f["name"] == self.sonde:
             raise _invalide(f"op `{f['name']}` reads the {self.description['connector']['label']} account itself; "
                             "this call runs on the shared platform key, whose account is the platform's. "
@@ -336,19 +408,21 @@ class Servi:
                 f"scope='org', org_id=<the organization's id, from oto_context>, name='{self.nom}', "
                 f"level='{niveau or '<one of ' + niveaux + '>'}').")
 
-    def sonder(self, fields: dict, config: Optional[dict] = None,  # noqa: ARG002
+    def sonder(self, fields: dict, config: Optional[dict] = None,
                instance: Optional[tuple] = None) -> Optional[dict]:
         """"Test connection": the description's probe function, no argument, by the engine; a refusal that marks the
         key is `NonAutorise`, one that marks the credits `QuotaEpuise`; an unhealthy answer raises with its reason.
-        The settings are read in `fields`, the record tested (`_reglages_du_compte`), never in `config`; the session
+        The settings are read in `fields`, the record tested (`_reglages_du_compte`), never in `config` but for those
+        kept in `meta` (`en_meta`), which `fields` overrides when it carries them; the session
         goes out in the name of the row tested (`instance`, passed by `connectors/verify.executer`)."""
         sonde = self.description["connector"]["probe"]
+        fields = {**self._pris_en_meta(config), **{k: v for k, v in fields.items() if v or k not in self.en_meta}}
         credential = ({c: fields.get(c) for c in self.champs} if self.basique
                       else {self.champ: fields.get(self.coffre)})
         try:
             with self._session_gardee(egress.titulaire_d_instance(instance)) as session:
-                pages = engine.execute(self.description, sonde["function"], {}, credential=credential,
-                                       settings=self._reglages_du_compte(fields), session=session)
+                pages = engine.execute(self.pour_la_sonde, sonde["function"], {}, credential=credential,
+                                       settings=self._reglages_de_la_sonde(fields), session=session)
         except egress.EgressRefused:
             raise RuntimeError(f"The account's settings are refused: {ADRESSE_HORS_EGRESS}.") from None
         except (engine.AccountSettingError, engine.AddressRefused) as e:
@@ -361,6 +435,8 @@ class Servi:
             raise
         sante = serve.probe_health(self.description, pages.answers[0])
         solde = sante.get("balance")
+        if sante["healthy"] and self.appris:
+            self._controler_les_reglages(fields, pages.answers[0], instance)
         if not sante["healthy"]:
             if solde is not None and solde["value"] is not None and solde["value"] < solde["min"]:
                 raise connector_verify.QuotaEpuise(sante["reason"])
@@ -483,10 +559,13 @@ class OutilDecrit(Tool):
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         arguments, account = compte_de_l_appel(self._servi, arguments)
+        poses: dict = {}
+        if arguments.get("op") in self._ops:
+            arguments, poses = self._servi.sans_les_reglages(arguments, arguments["op"])
         f, args = self._servi.valider(self.name, self._ops, arguments)
         # `run_in_threadpool`, comme un outil synchrone : l'appel annulé attend la fin du
         # fil, dont le règlement lit le relevé (`fin_d_appel`) ; `to_thread` l'abandonnerait.
-        return self.convert_result(await run_in_threadpool(self._servi.appeler, f, args, account))
+        return self.convert_result(await run_in_threadpool(self._servi.appeler, f, args, account, poses))
 
 
 def monter(mcp: FastMCP, nom: str, description: dict, note: str = "", service: str = "") -> tuple[OutilDecrit, ...]:

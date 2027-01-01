@@ -64,7 +64,7 @@ def test_le_relais_recoit_le_texte(monkeypatch):
         monkeypatch.delenv(n, raising=False)
     monkeypatch.setenv("OTO_MAILER_URL", "https://relais.test/api/send")
     monkeypatch.setenv("OTO_MAILER_SEND_BEARER", "b")
-    monkeypatch.setenv("OTO_MAIL_FROM", "Oto <oto@otomata.tech>")
+    monkeypatch.setenv("OTO_MAIL_FROM", "Oto <oto@example.com>")
     envois = _fake_httpx(monkeypatch)
     assert E._send("a@x.fr", "s", _GABARIT) is True
     assert envois[0]["html"] == _GABARIT
@@ -76,7 +76,7 @@ def test_tem_recoit_le_texte(monkeypatch):
     monkeypatch.setenv("OTO_TEM_SECRET_KEY", "k")
     monkeypatch.setenv("OTO_TEM_PROJECT_ID", "p")
     monkeypatch.setenv("OTO_TEM_REGION", "fr-par")
-    monkeypatch.setenv("OTO_MAIL_FROM", "Oto <oto@otomata.tech>")
+    monkeypatch.setenv("OTO_MAIL_FROM", "Oto <oto@example.com>")
     envois = _fake_httpx(monkeypatch)
     assert E._send("a@x.fr", "s", _GABARIT) is True
     assert "Projet A" in envois[0]["text"] and envois[0]["html"] == _GABARIT

@@ -229,7 +229,7 @@ def test_send_email_sends_for_real(client):
     sans passer par une campagne. Reste SEUL (params de rédaction disjoints)."""
     _tool("brevo_send_email")(to=[{"email": "a@b.c"}], subject="Hi",
                               html_content="<p>Hi</p>",
-                              sender={"email": "me@otomata.tech"})
+                              sender={"email": "me@example.com"})
     client.send_email.assert_called_once()
     assert client.send_email.call_args.kwargs["to"] == [{"email": "a@b.c"}]
     _assert_silent(client, "send_email")
@@ -275,7 +275,7 @@ def test_template_create_writes_and_defaults_to_active(client):
     """ÉCRITURE : `is_active` valait `True` par défaut avant consolidation — le
     défaut est porté ici, `None` ne doit pas devenir « inactif »."""
     _tool("brevo_template")(op="create", template_name="Relance", subject="Hello",
-                            sender={"email": "me@otomata.tech"})
+                            sender={"email": "me@example.com"})
     client.create_template.assert_called_once()
     assert client.create_template.call_args.kwargs["is_active"] is True
     _assert_silent(client, "create_template")
@@ -328,7 +328,7 @@ def test_campaign_report_ops_route_to_the_right_client_method(client, op, method
 def test_campaign_create_writes_a_draft_and_sends_nothing(client):
     """ÉCRITURE : crée un BROUILLON. Aucun envoi ne doit partir (`sendNow` n'est pas
     exposé, et l'envoi de test est une op distincte)."""
-    _tool("brevo_campaign")(op="create", name="Août", sender={"email": "me@otomata.tech"},
+    _tool("brevo_campaign")(op="create", name="Août", sender={"email": "me@example.com"},
                             recipients={"listIds": [1]})
     client.create_campaign.assert_called_once()
     _assert_silent(client, "create_campaign")
@@ -343,8 +343,8 @@ def test_campaign_update_writes_and_only_that(client):
 def test_campaign_test_sends_for_real_and_touches_nothing_else(client):
     """ENVOI RÉEL : part vers les adresses données (qui doivent exister comme
     contacts). Aucune autre écriture — surtout pas `send_email`."""
-    _tool("brevo_campaign")(op="test", campaign_id=9, email_to=["me@otomata.tech"])
-    client.send_campaign_test.assert_called_once_with(9, ["me@otomata.tech"])
+    _tool("brevo_campaign")(op="test", campaign_id=9, email_to=["me@example.com"])
+    client.send_campaign_test.assert_called_once_with(9, ["me@example.com"])
     _assert_silent(client, "send_campaign_test")
 
 

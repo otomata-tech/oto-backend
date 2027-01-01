@@ -248,8 +248,9 @@ def _verrou_ligne(ligne: tuple) -> Iterator[object]:
     the shared base, so it holds across processes and across instances. Yields the
     connection, for the rotation to be written under the lock."""
     from ..db import _connect
+    from . import ligne_relue
 
-    with _connect() as conn:
+    with ligne_relue.un_a_la_fois("jefacture.com", ligne), _connect() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
                      ("jefacture-refresh|" + "|".join(ligne),))
         yield conn
@@ -293,12 +294,25 @@ def _lire(ligne: tuple) -> dict:
     return row
 
 
-def _renouveler(ligne: tuple, refresh_token: str, *, reprise: bool = False) -> str:
+def _renouveler(ligne: tuple, resolu: str, *, depart: Optional[dict] = None,
+                reprise: bool = False) -> str:
     """Under the row's lock: re-read, reuse a token a concurrent caller just got,
-    otherwise renew and write the rotation in the same transaction."""
+    otherwise renew and write the rotation in the same transaction. The answer is kept, or
+    the row marked, only if the row still holds the token that was sent; reconnected
+    meanwhile to the same account, the call is taken up once."""
+    from . import ligne_relue
+
     coeur = _coeur()
+    message = ("jefacture.com no longer accepts this sign-in (expired or revoked): "
+               f"{_RECONNECTER}.")
+    if depart is None:  # the call's account, read before any wait
+        depart = ligne_relue.meta_au_depart(_lire(ligne), resolu)
     with _verrou_ligne(ligne) as conn:
         row = _lire(ligne)
+        if (deja := _en_cache(ligne, resolu)):
+            return deja  # renewed by the call we waited for
+        if not ligne_relue.est_le_compte(depart, resolu, row, "email"):
+            raise JefactureRenewalRefused(ligne_relue.changee("jefacture.com"))
         refresh_token = row["secret"]
         if (deja := _en_cache(ligne, refresh_token)):
             return deja  # renewed while we waited for the lock
@@ -307,6 +321,8 @@ def _renouveler(ligne: tuple, refresh_token: str, *, reprise: bool = False) -> s
             grant = coeur.refresh(client_id, client_secret, refresh_token)
         except coeur.JefactureGrantExpired as e:
             refus = e
+            meme = connector_health.mark_rejected_if_unchanged(
+                conn, ligne[0], ligne[1], CONNECTOR, ligne[2], message, sent=refresh_token)
         except coeur.JefactureAuthError as e:
             # The application is refused, or the server failed: the person's grant
             # is not at fault — nothing is marked.
@@ -314,24 +330,24 @@ def _renouveler(ligne: tuple, refresh_token: str, *, reprise: bool = False) -> s
                 f"{e} — the access could not be renewed; if it persists, tell the "
                 "instance operator (application coordinates).") from e
         else:
-            if grant.refresh_token != refresh_token:
-                credentials_store.set_credential(
-                    ligne[0], ligne[1], CONNECTOR, grant.refresh_token,
-                    set_by=row.get("set_by"), meta=row.get("meta") or {},
-                    account=ligne[2], conn=conn)
-            _garder(ligne, grant)
+            meme = credentials_store.remplacer_secret(
+                conn, ligne[0], ligne[1], CONNECTOR, ligne[2], attendu=refresh_token,
+                nouveau=grant.refresh_token)
+            if meme:
+                _garder(ligne, grant)
+                ligne_relue.suivre_la_rotation(_JETONS, _VERROU, _cle(ligne, resolu),
+                                               _cle(ligne, grant.refresh_token))
             refus = None
-    if refus is None:
+    if meme and refus is None:
         connector_health.record_health(CONNECTOR, ligne, True, None)
         return grant.access_token
-    # A refusal is checked against the row before it marks anything: a secret that
-    # changed meanwhile is a reconnection, not a dead grant.
-    if not reprise and _lire(ligne)["secret"] != refresh_token:
-        return _renouveler(ligne, refresh_token, reprise=True)
-    message = ("jefacture.com no longer accepts this sign-in (expired or revoked): "
-               f"{_RECONNECTER}.")
-    connector_health.mark_rejected(ligne[0], ligne[1], CONNECTOR, ligne[2], message)
-    raise JefactureReauthRequired(message) from refus
+    if meme:  # raised once the transaction is committed: the mark stays
+        raise JefactureReauthRequired(message) from refus
+    relue = _lire(ligne)
+    if reprise or not ligne_relue.meme_compte(row.get("meta"), relue.get("meta"), "email",
+                                              inconnu=True):
+        raise JefactureRenewalRefused(ligne_relue.changee("jefacture.com")) from refus
+    return _renouveler(ligne, resolu, depart=row.get("meta") or {}, reprise=True)
 
 
 def _ligne_de(sub: str):
@@ -339,6 +355,30 @@ def _ligne_de(sub: str):
 
     rc = access.resolve_credential(CONNECTOR, want="byo", sub=sub)
     return (rc.entity_type, rc.entity_id, rc.account or ""), rc.key
+
+
+def compte(sub: str) -> dict:
+    """The `meta` of the row a call starts on (`exiger_le_compte`)."""
+    return _lire(_ligne_de(sub)[0]).get("meta") or {}
+
+
+def exiger_le_compte(sub: str, depart: dict) -> None:
+    """Refuses when the row is now of another account than `depart`, the call's. Read
+    AFTER the token it is about to use."""
+    from . import ligne_relue
+
+    if not ligne_relue.meme_compte(depart, compte(sub), "email", inconnu=True):
+        raise JefactureRenewalRefused(ligne_relue.changee("jefacture.com"))
+
+
+def jeton_du_compte(sub: str, depart: dict) -> str:
+    """The token of ONE attempt of a call, checked: it is the one to send. `depart` (empty
+    at first) keeps the account the call started on."""
+    if not depart:
+        depart.update(compte(sub))
+    jeton = access_token_for(sub)
+    exiger_le_compte(sub, depart)
+    return jeton
 
 
 def access_token_for(sub: str) -> str:

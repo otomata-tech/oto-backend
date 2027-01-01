@@ -204,14 +204,72 @@ def send_resource_shared_email(to: str, *, type_label: str, name: str | None,
         mention=_charte.mention_transactionnelle(m, locale), locale=locale))
 
 
+def _agent_a_allumer(retenus: int, secret: bool, locale: str | None, *,
+                     garde: bool, sharer: str | None) -> str:
+    """Les paragraphes propres à un agent reçu : il est éteint, il agira avec les comptes
+    de son nouveau propriétaire, et lui seul l'allume, sur sa page. `retenus` : ce qui
+    partira à l'allumage, et comment l'écarter avant. `secret` : l'agent se déclenche par
+    un webhook dont le secret se renouvelle. `garde` : l'ancien propriétaire (`sharer`)
+    en reste éditeur."""
+    if locale == "en":
+        textes = ["it is switched off: nothing runs until you switch it on, from its page. "
+                  "it will then act with your connected accounts."]
+        if garde:
+            textes.append(f"{sharer or 'its previous owner'} can still edit and run this "
+                          "agent, which acts with your accounts; remove their access if you "
+                          "do not want that.")
+        textes.append("review its instructions before switching it on.")
+        if retenus:
+            pluriel = retenus > 1
+            textes.append(
+                f"{retenus} received event{'s' if pluriel else ''} "
+                f"{'are' if pluriel else 'is'} on hold and will run when you switch it on, "
+                "with the settings the agent had when it received "
+                f"{'them' if pluriel else 'it'}. to discard "
+                f"{'them' if pluriel else 'it'}, clear its queue before switching it on "
+                "(clear_queue).")
+        if secret:
+            textes.append("it is started by a webhook: we suggest renewing its secret "
+                          "(rotate_secret), then giving the new one to the sender.")
+    else:
+        textes = ["il est éteint : rien ne tourne tant que vous ne l'avez pas allumé, depuis "
+                  "sa page. il agira alors avec vos comptes connectés."]
+        if garde:
+            textes.append(f"{sharer or 'son ancien propriétaire'} peut encore modifier et "
+                          "lancer cet agent, qui agit avec vos comptes ; retirez-lui l'accès "
+                          "si vous ne le voulez pas.")
+        textes.append("relisez sa consigne avant de l'allumer.")
+        if retenus:
+            pluriel = retenus > 1
+            textes.append(
+                f"{retenus} événement{'s' if pluriel else ''} reçu{'s' if pluriel else ''} "
+                f"{'sont' if pluriel else 'est'} en attente et "
+                f"{'partiront' if pluriel else 'partira'} à l'allumage, avec les réglages "
+                f"qu'avait l'agent {'à leur' if pluriel else 'à sa'} réception. pour "
+                f"{'les' if pluriel else 'le'} retirer, videz sa file "
+                "avant de l'allumer (clear_queue).")
+        if secret:
+            textes.append("il se déclenche par un webhook : nous vous conseillons de "
+                          "renouveler son secret (rotate_secret), puis de donner le nouveau "
+                          "à la source.")
+    return "".join(f'<p style="{_charte.PARA}">{_email._esc(t)}</p>' for t in textes)
+
+
 def send_resource_transferred_email(to: str, *, type_label: str, name: str | None,
                                     app_url: str, sharer: str | None = None,
                                     brand: str | None = None,
-                                    locale: str | None = None) -> bool:
+                                    locale: str | None = None,
+                                    a_allumer: bool = False, retenus: int = 0,
+                                    secret: bool = False, garde: bool = False) -> bool:
     """Email à un utilisateur à qui on vient de TRANSFÉRER la propriété d'une
     ressource (ADR 0030). Best-effort. `type_label` déjà dans la langue de
     `locale`, cf. `send_resource_shared_email`. Voix funnel dans les deux
-    langues : vouvoiement/« you » + minuscules."""
+    langues : vouvoiement/« you » + minuscules.
+
+    `a_allumer` = un agent, qui arrive ÉTEINT (`runner_don_prevenu`) : l'email dit que
+    rien ne tourne avant que son nouveau propriétaire l'allume, `retenus` combien
+    d'événements reçus partiront alors, `secret` qu'un webhook a un secret à renouveler, et
+    `garde` que l'ancien propriétaire peut encore le modifier et le lancer."""
     m = _charte.marque(brand)
     locale = locale or m.langue or None
     if locale == "en":
@@ -223,6 +281,8 @@ def send_resource_transferred_email(to: str, *, type_label: str, name: str | Non
         contenu = (f'<p style="{_charte.PARA}">{who} ownership of '
                    f'<strong>{_email._esc(titre)}</strong> on {_email._esc(m.nom)} to '
                    f'you — you are now the owner.</p>'
+                   + (_agent_a_allumer(retenus, secret, locale, garde=garde, sharer=sharer)
+                      if a_allumer else "")
                    + _email._bouton(app_url, f"open in {m.nom}", brand))
     else:
         titre = f"{type_label} « {name} »" if name else f"un {type_label}"
@@ -233,6 +293,8 @@ def send_resource_transferred_email(to: str, *, type_label: str, name: str | Non
         contenu = (f'<p style="{_charte.PARA}">{who} la propriété de '
                    f'<strong>{_email._esc(titre)}</strong> sur {_email._esc(m.nom)} — '
                    f'vous en êtes désormais propriétaire.</p>'
+                   + (_agent_a_allumer(retenus, secret, locale, garde=garde, sharer=sharer)
+                      if a_allumer else "")
                    + _email._bouton(app_url, f"ouvrir dans {m.nom}", brand))
     return _envoyer(m, to, subject, _charte.page(
         m, contenu, preheader=apercu,

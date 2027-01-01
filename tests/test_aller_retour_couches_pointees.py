@@ -79,7 +79,7 @@ def _tel_quel(row: dict) -> dict:
 def test_aller_retour_relire_puis_reemettre_rend_la_ligne_IDENTIQUE(table):
     """⚠️ **LE témoin du lot.** Sans lui, tout le reste n'est que du détail de forme."""
     st, ns, ns_id = table
-    st.append_row(ns, {"siren": "552032534",
+    st.append_row(ns, {"siren": "000001677",
                        "site_web": {"valeur": "https://a.fr",
                                     "origine": "registre",
                                     "comment": "site vérifié le 12/07"}},
@@ -316,7 +316,7 @@ def test_un_CSV_a_en_tetes_ordinaires_est_traduit_ET_ANNONCE(table):
     res = ut.materialize("sub-points",
                          {"kind": "datastore", "ns_id": ns_id, "datastore": ns,
                           "format": "csv", "key": "siren"},
-                         b"siren,N.SIREN\n1,552032534\n", None)
+                         b"siren,N.SIREN\n1,000001677\n", None)
     assert res["entetes_traduits"] == {"N.SIREN": "N_SIREN"}
     assert "`N.SIREN` → `N_SIREN`" in res["entetes_traduits_hint"]
     assert "N_SIREN" in _colonnes(ns_id) and "N.SIREN" not in _colonnes(ns_id)

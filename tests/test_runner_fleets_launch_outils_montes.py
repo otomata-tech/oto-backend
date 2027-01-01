@@ -26,7 +26,7 @@ def test_un_outil_spine_nest_jamais_nomme(monkeypatch):
     monter, rien à refuser."""
     monkeypatch.setattr(_outils_manquants.providers, "connector_for_namespace",
                         lambda ns: None)
-    assert _outils_manquants.manquants(2, "alexis", ["data_write", "run_start"]) == []
+    assert _outils_manquants.manquants(2, "jane-example", ["data_write", "run_start"]) == []
 
 
 def test_un_connecteur_expose_et_selectionne_actif_nest_pas_manquant(monkeypatch):
@@ -36,7 +36,7 @@ def test_un_connecteur_expose_et_selectionne_actif_nest_pas_manquant(monkeypatch
                         lambda org: {"fr"})
     monkeypatch.setattr(_outils_manquants.connector_selection, "list_selection",
                         lambda sub, org: {"fr": "active"})
-    assert _outils_manquants.manquants(2, "alexis", ["fr_directors"]) == []
+    assert _outils_manquants.manquants(2, "jane-example", ["fr_directors"]) == []
 
 
 def test_un_connecteur_non_expose_est_nomme(monkeypatch):
@@ -46,7 +46,7 @@ def test_un_connecteur_non_expose_est_nomme(monkeypatch):
                         lambda org: set())
     monkeypatch.setattr(_outils_manquants.connector_selection, "list_selection",
                         lambda sub, org: {"fr": "active"})
-    assert _outils_manquants.manquants(226, "alexis", ["fr_directors"]) == ["fr_directors"]
+    assert _outils_manquants.manquants(226, "jane-example", ["fr_directors"]) == ["fr_directors"]
 
 
 def test_un_connecteur_non_selectionne_est_nomme(monkeypatch):
@@ -59,14 +59,14 @@ def test_un_connecteur_non_selectionne_est_nomme(monkeypatch):
     monkeypatch.setattr(_outils_manquants.connector_selection, "list_selection",
                         lambda sub, org: {})
     assert _outils_manquants.manquants(
-        226, "alexis", ["serper_search", "serper_scrape"]) == ["serper_search", "serper_scrape"]
+        226, "jane-example", ["serper_search", "serper_scrape"]) == ["serper_search", "serper_scrape"]
 
 
 def test_une_liste_vide_ou_absente_ne_leve_rien(monkeypatch):
     monkeypatch.setattr(_outils_manquants.providers, "connector_for_namespace",
                         lambda ns: (_ for _ in ()).throw(AssertionError("ne doit pas être appelé")))
-    assert _outils_manquants.manquants(2, "alexis", None) == []
-    assert _outils_manquants.manquants(2, "alexis", []) == []
+    assert _outils_manquants.manquants(2, "jane-example", None) == []
+    assert _outils_manquants.manquants(2, "jane-example", []) == []
 
 
 # ── câblé dans `op=launch` ────────────────────────────────────────────────────
@@ -86,7 +86,7 @@ def _un_worker_par_defaut(monkeypatch):
         "armed": True, "workers": 1, "last_seen": "2026-09-17 08:00:00", "families": ["anthropic"]})
 
 
-def _ctx(sub="alexis", org_id=226):
+def _ctx(sub="jane-example", org_id=226):
     return ResolvedCtx(sub=sub, org_id=org_id)
 
 
@@ -137,5 +137,5 @@ def test_le_controle_porte_sur_le_sub_PROPRIETAIRE_de_la_flotte_pas_lappelant(mo
     monkeypatch.setattr(RF.db, "armer", lambda *a, **k: {
         "id": 1, "status": "armed", "max_rows": None, "max_tokens_per_row": None})
 
-    _appel(_ctx(sub="alexis", org_id=226), op="launch", fleet_id=1)
+    _appel(_ctx(sub="jane-example", org_id=226), op="launch", fleet_id=1)
     assert vu == {"sub": "pilote-de-flotte", "org": 226}

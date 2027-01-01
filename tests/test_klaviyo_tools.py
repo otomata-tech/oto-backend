@@ -283,7 +283,7 @@ def test_subscribe_double_opt_in_annonce_le_message(banc):
 def test_subscribe_confirme_construit_le_job(banc):
     r = _appeler(banc, "klaviyo_consent", op="subscribe", list_id="Y6nRLr",
                  channels=["email", "sms"], custom_source="Salon",
-                 profiles=[{"email": "jane@example.com", "phone_number": "+33612345678"}],
+                 profiles=[{"email": "jane@example.com", "phone_number": "+33639985678"}],
                  confirm=True)
     assert r["accepted"] is True
     nom, args, _ = banc.construits[0].appels[0]

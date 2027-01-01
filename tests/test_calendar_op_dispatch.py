@@ -102,9 +102,9 @@ def test_event_ops_route_to_the_right_client_method(client, op, kwargs, method):
 
 def test_calendars_lists_the_calendars(client):
     client.list_calendars.return_value = [
-        {"id": "primary", "summary": "Alexis", "primary": True, "accessRole": "owner"}]
+        {"id": "primary", "summary": "Jane", "primary": True, "accessRole": "owner"}]
     assert _call("calendar_calendars") == {
-        "calendars": [{"id": "primary", "summary": "Alexis", "primary": True,
+        "calendars": [{"id": "primary", "summary": "Jane", "primary": True,
                        "accessRole": "owner"}],
         "count": 1}
 
@@ -267,8 +267,8 @@ def test_account_selects_the_google_account(client, name, kwargs):
     """`account` (email) reste un argument MÉTIER de chaque op : il choisit le
     compte Google dont on lit/écrit l'agenda. Le perdre ferait écrire dans le
     mauvais agenda sans la moindre erreur."""
-    _call(name, account="alexis@otomata.tech", **kwargs)
-    assert client.resolved_accounts == ["alexis@otomata.tech"]
+    _call(name, account="jane-example@example.com", **kwargs)
+    assert client.resolved_accounts == ["jane-example@example.com"]
 
 
 def test_account_defaults_to_none(client):

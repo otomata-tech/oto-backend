@@ -503,6 +503,7 @@ _SORTIES_ADMISES = {
     ("oto_mcp/org_created_hook.py", "requests"): "crochet déclaré par l'opérateur",
     ("oto_mcp/email.py", "httpx"):
         "relais d'envoi déclaré par l'opérateur, ou hôtes fixes des fournisseurs d'envoi",
+    ("oto_mcp/lost_answer.py", "httpx"): "ses classes d'erreurs seulement, aucun appel",
     ("oto_mcp/fod/ccn.py", "httpx"): "service de données déclaré par l'opérateur",
     ("oto_mcp/fod/http.py", "httpx"): "service de données déclaré par l'opérateur",
     ("oto_mcp/fod/juris.py", "httpx"): "service de données déclaré par l'opérateur",

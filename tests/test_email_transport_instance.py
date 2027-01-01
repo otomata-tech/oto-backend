@@ -115,7 +115,7 @@ def test_l_envoi_tem_part_par_l_api_avec_les_identifiants_de_l_instance(tem):
 def test_l_envoi_tem_ne_demande_pas_de_bearer(tem):
     envois = _fake_httpx(tem)
     assert E._send("a@x.fr", "s", "<p>x</p>") is True
-    assert envois[0]["json"]["from"] == {"email": "oto@otomata.tech", "name": "Oto"}
+    assert envois[0]["json"]["from"] == {"email": "oto@example.com", "name": "Oto"}
 
 
 def test_l_envoi_tem_neutralise_crlf_sur_chaque_en_tete(tem):

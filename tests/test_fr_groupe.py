@@ -12,12 +12,12 @@ La matière existe déjà côté amont, elle n'était pas assemblée :
 - l'arête PARENT → ENFANTS passe par l'index plein texte amont, qui indexe les
   DIRIGEANTS (relevé du 2026-08-28 sur l'OpenAPI de recherche-entreprises :
   « q : termes pour une recherche textuelle (dénomination et/ou adresse, dirigeants,
-  élus) »). Vérifié par différentiel : `q=LEFEBVRE SARRUT` rend FLS IMMOBILIER,
+  élus) »). Vérifié par différentiel : `q=TREMBLAINE MORANDIN` rend FLS IMMOBILIER,
   EDITIONS LEGISTATIVES et SOCIETE CIVILE ARVIL — aucun de ces noms ne partage un
   token avec la requête, seul le mandataire les relie.
 
-Les charges utiles ci-dessous sont RÉELLES (relevées le 2026-08-28 sur
-recherche-entreprises), y compris leur bruit : commissaires aux comptes mêlés aux
+Les charges utiles ci-dessous sont FICTIVES, calquées sur la forme des réponses de
+recherche-entreprises (relevé du 2026-08-28), y compris leur bruit : commissaires aux comptes mêlés aux
 actionnaires, trois parents au même niveau, SAS muette sur son actionnaire.
 """
 from __future__ import annotations
@@ -50,76 +50,76 @@ def _pp(nom, qualite):
             "type_dirigeant": "personne physique"}
 
 
-# --- Répertoire amont RÉEL (relevé 2026-08-28) --------------------------------
-_KPMG = _pm("KPMG SA", "775726417", "Commissaire aux comptes titulaire")
+# --- Répertoire amont fictif (forme relevée le 2026-08-28) --------------------------------
+_CAC = _pm("AUDIT EXEMPLE SA", "000002063", "Commissaire aux comptes titulaire")
 
 _REPERTOIRE = {
-    # Chaîne à 3 étages : LEFEBVRE DALLOZ → LEFEBVRE SARRUT → FROJAL → SPIL.
-    "572195550": {
-        "siren": "572195550", "nom_complet": "LEFEBVRE DALLOZ",
+    # Chaîne à 3 étages : TREMBLAINE VAUCLAIRE → TREMBLAINE MORANDIN → BELVOR → SPTX.
+    "000001883": {
+        "siren": "000001883", "nom_complet": "TREMBLAINE VAUCLAIRE",
         "nature_juridique": "5710", "categorie_entreprise": "ETI",
         "etat_administratif": "A", "activite_principale": "58.11Z",
-        "dirigeants": [_pm("LEFEBVRE SARRUT", "542052451", "Président de SAS"), _KPMG],
+        "dirigeants": [_pm("TREMBLAINE MORANDIN", "000001644", "Président de SAS"), _CAC],
     },
-    "542052451": {
-        "siren": "542052451", "nom_complet": "LEFEBVRE SARRUT",
+    "000001644": {
+        "siren": "000001644", "nom_complet": "TREMBLAINE MORANDIN",
         "nature_juridique": "5599", "categorie_entreprise": "ETI",
         "etat_administratif": "A",
         "dirigeants": [
-            _pp("SILLARD", "Président du conseil d’administration"),
-            _pm("FROJAL", "316263003", "Administrateur"),
-            _pm("SALUSTRO REYDEL", "652044371", "Commissaire aux comptes suppléant"),
-            _KPMG,
+            _pp("UNTEL", "Président du conseil d’administration"),
+            _pm("BELVOR", "000001131", "Administrateur"),
+            _pm("AUDITEUR EXEMPLE", "000002006", "Commissaire aux comptes suppléant"),
+            _CAC,
         ],
     },
-    "316263003": {
-        "siren": "316263003", "nom_complet": "FROJAL", "nature_juridique": "5699",
+    "000001131": {
+        "siren": "000001131", "nom_complet": "BELVOR", "nature_juridique": "5699",
         "categorie_entreprise": "ETI", "etat_administratif": "A",
         "dirigeants": [
             _pp("DURAND", "Président du directoire"),
-            _pm("SOCIETE DEPARTICIPATION INVESTISSEMENTS LEFEBVRE \"S.P.I.L\"",
-                "378332258", "Membre du conseil de surveillance"),
-            _KPMG,
+            _pm("SOCIETE DEPARTICIPATION INVESTISSEMENTS TREMBLAINE \"S.P.T.X\"",
+                "000001289", "Membre du conseil de surveillance"),
+            _CAC,
         ],
     },
     # Tête : plus aucun mandataire personne morale hors CAC.
-    "378332258": {
-        "siren": "378332258", "nom_complet": "S.P.I.L", "nature_juridique": "5499",
-        "etat_administratif": "A", "dirigeants": [_pp("LEFEBVRE", "Gérant")],
+    "000001289": {
+        "siren": "000001289", "nom_complet": "S.P.T.X", "nature_juridique": "5499",
+        "etat_administratif": "A", "dirigeants": [_pp("TREMBLAINE", "Gérant")],
     },
     # Trois parents AU MÊME NIVEAU : c'est un graphe, pas une chaîne.
-    "572082279": {
-        "siren": "572082279", "nom_complet": "CALMANN LEVY SA",
+    "000001859": {
+        "siren": "000001859", "nom_complet": "ORVAL BRUNE SA",
         "nature_juridique": "5599", "categorie_entreprise": "PME",
         "etat_administratif": "A",
         "dirigeants": [
-            _pp("ROBINET", "Directeur Général"),
-            _pm("SARL FRANCE TELEDISTRIBUTIQUE", "351416235", "Administrateur"),
-            _pm("HL 93 (SARL)", "390674133", "Administrateur"),
-            _pm("DELOITTE & ASSOCIES", "572028041", "Commissaire aux comptes titulaire"),
-            _pm("SA HACHETTE LIVRE", "602060147", "Administrateur"),
+            _pp("MARTIN", "Directeur Général"),
+            _pm("SARL EXEMPLE TELEDIFFUSION", "000001164", "Administrateur"),
+            _pm("QL 00 (SARL)", "000001347", "Administrateur"),
+            _pm("REVISEURS ASSOCIES", "000001826", "Commissaire aux comptes titulaire"),
+            _pm("SA QUILLANDRE LIVRE", "000001941", "Administrateur"),
         ],
     },
-    "351416235": {"siren": "351416235", "nom_complet": "FRANCE TELEDISTRIBUTIQUE",
+    "000001164": {"siren": "000001164", "nom_complet": "EXEMPLE TELEDIFFUSION",
                   "nature_juridique": "5499", "dirigeants": []},
-    "390674133": {"siren": "390674133", "nom_complet": "HL 93",
+    "000001347": {"siren": "000001347", "nom_complet": "QL 00",
                   "nature_juridique": "5499", "dirigeants": []},
     # `nom_complet` accole le sigle, `nom_raison_sociale` ne l'a pas : c'est la
-    # seconde qui part en requête (relevé en réel sur LEFEBVRE SARRUT).
-    "602060147": {"siren": "602060147",
-                  "nom_complet": "HACHETTE LIVRE (HACHETTE)",
-                  "nom_raison_sociale": "HACHETTE LIVRE",
+    # seconde qui part en requête (relevé en réel sur TREMBLAINE MORANDIN).
+    "000001941": {"siren": "000001941",
+                  "nom_complet": "QUILLANDRE LIVRE (QUILLANDRE)",
+                  "nom_raison_sociale": "QUILLANDRE LIVRE",
                   "nature_juridique": "5599", "categorie_entreprise": "GE",
                   "etat_administratif": "A", "dirigeants": []},
-    # SAS dont l'actionnaire n'est PAS publié : Actes Sud la détient à 100 %, le RNE
+    # SAS dont l'actionnaire n'est PAS publié : son éditeur parent la détient à 100 %, le RNE
     # n'en dit rien. Le piège que le signal met en garde de ne jamais lire comme
     # « indépendante ».
-    "315785188": {
-        "siren": "315785188", "nom_complet": "EDITIONS PAYOT ET RIVAGES",
+    "000001107": {
+        "siren": "000001107", "nom_complet": "EDITIONS EXEMPLE ET FILS",
         "nature_juridique": "5710", "categorie_entreprise": "PME",
         "etat_administratif": "A",
         "dirigeants": [
-            _pp("BAMEULE", "Président de SAS"),
+            _pp("PETIT", "Président de SAS"),
             _pm("CAP SUD EXPERTISE ET AUDIT", "444444444",
                 "Commissaire aux comptes titulaire"),
         ],
@@ -134,13 +134,13 @@ _REPERTOIRE = {
     # Deux auditeurs, deux libellés : « commissaire » et « contrôleur » des comptes.
     "444444440": {"siren": "444444440", "nom_complet": "ASSOCIATION AUDITEE",
                   "nature_juridique": "9220",
-                  "dirigeants": [_KPMG,
+                  "dirigeants": [_CAC,
                                  _pm("CABINET X", "555555555",
                                      "Contrôleur des comptes")]},
     # Un seul mandataire personne morale, et c'est un GIE dont on est MEMBRE.
     "333333333": {"siren": "333333333", "nom_complet": "EDITEUR ADHERENT",
                   "nature_juridique": "5710",
-                  "dirigeants": [_pm("GIE PROLIVRE", "788242501", "Membre")]},
+                  "dirigeants": [_pm("GIE PROEXEMPLE", "000002097", "Membre")]},
     # Filiale d'un groupe étranger : son président est une société HORS RNE, que la
     # source rend sans SIREN (ni pays, ni forme juridique : `denomination` et `qualite`
     # seulement). Cas mesuré par oto#209 : 449 `indeterminee` sur 500 sociétés criblées.
@@ -148,7 +148,7 @@ _REPERTOIRE = {
                   "nature_juridique": "5710",
                   "dirigeants": [_pp("MARTIN", "Directeur général"),
                                  _pm("ACME HOLDING GMBH", None, "Président de SAS"),
-                                 _KPMG]},
+                                 _CAC]},
     # Une société qui se désigne elle-même comme gérante (erreur de saisie au
     # registre) : le lien est rendu, il ne mène nulle part.
     "777777777": {"siren": "777777777", "nom_complet": "AUTO GEREE",
@@ -159,33 +159,33 @@ _REPERTOIRE = {
     "999999999": {"siren": "999999999", "nom_complet": None, "dirigeants": []},
 }
 
-# --- Candidats de l'index plein texte pour `q=HACHETTE LIVRE` (29 amont) -------
-# 4 d'entre eux n'ont AUCUN lien avec Hachette Livre : ils ne sont là que par le
-# token « HACHETTE » ou « LIVRE » de leur nom. C'est le bruit que la vérification
+# --- Candidats de l'index plein texte pour `q=QUILLANDRE LIVRE` (29 amont) -------
+# 4 d'entre eux n'ont AUCUN lien avec Quillandre Livre : ils ne sont là que par le
+# token « QUILLANDRE » ou « LIVRE » de leur nom. C'est le bruit que la vérification
 # par SIREN doit écarter — et la raison pour laquelle l'index seul ne suffit pas.
-_HL = "602060147"
+_HL = "000001941"
 _CANDIDATS_HL = [
-    {"siren": "602060147", "nom_complet": "HACHETTE LIVRE", "dirigeants": []},
-    {"siren": "402678007", "nom_complet": "CSE HACHETTE LIVRE", "dirigeants": []},
-    {"siren": "441926243", "nom_complet": "L'ESPRIT LIVRE", "dirigeants": []},
-    {"siren": "552052425", "nom_complet": "MATRA HACHETTE", "dirigeants": []},
-    {"siren": "823331939", "nom_complet": "LEA CHAPEY", "dirigeants": []},
-    {"siren": "612035659", "nom_complet": "EDITIONS STOCK", "categorie_entreprise": "PME",
+    {"siren": "000001941", "nom_complet": "QUILLANDRE LIVRE", "dirigeants": []},
+    {"siren": "000001370", "nom_complet": "CSE QUILLANDRE LIVRE", "dirigeants": []},
+    {"siren": "000001461", "nom_complet": "L'ATELIER LIVRE", "dirigeants": []},
+    {"siren": "000001701", "nom_complet": "ATELIER QUILLANDRE", "dirigeants": []},
+    {"siren": "000002212", "nom_complet": "LEA EXEMPLE", "dirigeants": []},
+    {"siren": "000001974", "nom_complet": "EDITIONS DU PONT", "categorie_entreprise": "PME",
      "etat_administratif": "A",
-     "dirigeants": [_pm("HACHETTE LIVRE", _HL, "Associé commandité")]},
-    {"siren": "562023705", "nom_complet": "SOCIETE DES EDITIONS GRASSET ET FASQUELLE",
+     "dirigeants": [_pm("QUILLANDRE LIVRE", _HL, "Associé commandité")]},
+    {"siren": "000001792", "nom_complet": "SOCIETE DES EDITIONS DUPONT ET DURAND",
      "categorie_entreprise": "PME", "etat_administratif": "A",
-     "dirigeants": [_pm("DELOITTE & ASSOCIES", "572028041",
+     "dirigeants": [_pm("REVISEURS ASSOCIES", "000001826",
                         "Commissaire aux comptes titulaire"),
-                    _pm("HACHETTE LIVRE", _HL, "Administrateur")]},
-    {"siren": "352585624", "nom_complet": "LES EDITIONS HATIER",
+                    _pm("QUILLANDRE LIVRE", _HL, "Administrateur")]},
+    {"siren": "000001198", "nom_complet": "LES EDITIONS EXEMPLE",
      "categorie_entreprise": "PME", "etat_administratif": "A",
-     "dirigeants": [_pm("HACHETTE LIVRE", _HL,
+     "dirigeants": [_pm("QUILLANDRE LIVRE", _HL,
                         "Associé indéfiniment et solidairement responsable")]},
-    # GIE professionnel : Hachette y est MEMBRE, ce n'est ni une détention ni un
+    # GIE professionnel : Quillandre y est MEMBRE, ce n'est ni une détention ni un
     # contrôle. Le rendre au même rang qu'une filiale fausserait le tri.
-    {"siren": "788242501", "nom_complet": "GIE PROLIVRE", "etat_administratif": "A",
-     "dirigeants": [_pm("HACHETTE LIVRE", _HL, "Membre")]},
+    {"siren": "000002097", "nom_complet": "GIE PROEXEMPLE", "etat_administratif": "A",
+     "dirigeants": [_pm("QUILLANDRE LIVRE", _HL, "Membre")]},
 ]
 
 
@@ -223,22 +223,22 @@ def fr_groupe(monkeypatch):
 # --- Ascendant ----------------------------------------------------------------
 
 def test_l_ascendant_remonte_toute_la_chaine_jusqu_a_la_tete(fr_groupe):
-    out = fr_groupe(siren="572195550", op="ascendant")
+    out = fr_groupe(siren="000001883", op="ascendant")
     chemin = [(l["de"], l["vers"]) for l in out["liens"]]
-    assert chemin == [("572195550", "542052451"),
-                      ("542052451", "316263003"),
-                      ("316263003", "378332258")]
-    assert [t["siren"] for t in out["tetes"]] == ["378332258"]
+    assert chemin == [("000001883", "000001644"),
+                      ("000001644", "000001131"),
+                      ("000001131", "000001289")]
+    assert [t["siren"] for t in out["tetes"]] == ["000001289"]
     assert out["tetes"][0]["profondeur"] == 3
 
 
 def test_le_commissaire_aux_comptes_n_est_jamais_un_parent(fr_groupe):
-    """Un auditeur n'est pas un actionnaire. Sans cette exclusion, KPMG devient la
+    """Un auditeur n'est pas un actionnaire. Sans cette exclusion, l'auditeur devient la
     tête de groupe de la moitié du CAC 40 et contamine toute la chaîne."""
-    out = fr_groupe(siren="572195550", op="ascendant")
+    out = fr_groupe(siren="000001883", op="ascendant")
     remontes = {l["vers"] for l in out["liens"]}
-    assert "775726417" not in remontes   # KPMG
-    assert "652044371" not in remontes   # Salustro Reydel
+    assert "000002063" not in remontes   # l'auditeur
+    assert "000002006" not in remontes   # Auditeur Exemple
     # La réponse NOMME ce qu'elle a écarté, plutôt que de le faire en silence.
     assert out["exclus"]["controle_des_comptes"] >= 3
 
@@ -254,19 +254,19 @@ def test_le_CONTROLEUR_des_comptes_est_ecarte_comme_le_commissaire(fr_groupe):
     assert out["exclus"]["controle_des_comptes"] == 2
 
 
-def test_calmann_levy_est_un_GRAPHE_pas_une_chaine(fr_groupe):
+def test_orval_brune_est_un_GRAPHE_pas_une_chaine(fr_groupe):
     """Trois personnes morales au MÊME niveau : un parcours en profondeur en
     manquerait deux. D'où le parcours en largeur."""
-    out = fr_groupe(siren="572082279", op="ascendant", max_depth=1)
+    out = fr_groupe(siren="000001859", op="ascendant", max_depth=1)
     niveau1 = sorted(l["vers"] for l in out["liens"] if l["profondeur"] == 1)
-    assert niveau1 == ["351416235", "390674133", "602060147"]
+    assert niveau1 == ["000001164", "000001347", "000001941"]
 
 
 def test_une_SAS_muette_est_INDETERMINEE_jamais_independante(fr_groupe):
     """62 % de la cible sont des SAS, dont le registre ne publie pas l'actionnaire
-    (le RBE est fermé au public depuis le 31/07/2024). Payot & Rivages ne remonte
-    aucune personne morale alors qu'Actes Sud la détient à 100 %."""
-    out = fr_groupe(siren="315785188", op="ascendant")
+    (le RBE est fermé au public depuis le 31/07/2024). Exemple & Fils ne remonte
+    aucune personne morale alors qu'son éditeur parent la détient à 100 %."""
+    out = fr_groupe(siren="000001107", op="ascendant")
     assert out["tetes"] == []
     assert out["confiance"] == "indeterminee"
     assert "independent" in out["caveat"].lower()
@@ -275,10 +275,10 @@ def test_une_SAS_muette_est_INDETERMINEE_jamais_independante(fr_groupe):
 def test_l_absence_de_parent_est_une_REPONSE_pas_une_erreur(fr_groupe):
     """Leçon du signal voisin #420 : un agent qui lit `error` arrête sa ligne et la
     campagne repaie le lot. Une absence est une réponse valide."""
-    out = fr_groupe(siren="315785188", op="ascendant")
+    out = fr_groupe(siren="000001107", op="ascendant")
     assert "error" not in out
-    assert out["siren"] == "315785188"
-    assert out["denomination"] == "EDITIONS PAYOT ET RIVAGES"
+    assert out["siren"] == "000001107"
+    assert out["denomination"] == "EDITIONS EXEMPLE ET FILS"
 
 
 def test_un_cycle_de_holdings_ne_boucle_pas(fr_groupe):
@@ -293,19 +293,19 @@ def test_un_cycle_de_holdings_ne_boucle_pas(fr_groupe):
 
 
 def test_max_depth_borne_le_parcours_et_le_DIT(fr_groupe):
-    out = fr_groupe(siren="572195550", op="ascendant", max_depth=1)
+    out = fr_groupe(siren="000001883", op="ascendant", max_depth=1)
     assert len(out["liens"]) == 1
     assert out["tronque"] is True      # il restait des nœuds à explorer
 
 
 def test_un_parcours_TRONQUE_n_est_pas_INDETERMINE(fr_groupe):
-    """Défaut trouvé en exerçant le tool contre l'API RÉELLE : Calmann-Lévy à
+    """Défaut trouvé en exerçant le tool contre l'API RÉELLE : Orval-Brune à
     max_depth=1 sortait `confiance="indeterminee"` avec TROIS parents dans `liens`,
     parce que la confiance globale ne se lisait que sur les têtes — et il n'y en a pas
     quand on s'arrête en chemin. Or `indeterminee` porte une consigne précise (« ne
     jamais lire comme indépendante ») : la rendre pour « on s'est arrêté avant »
     la vide de son sens là où elle compte."""
-    out = fr_groupe(siren="572082279", op="ascendant", max_depth=1)
+    out = fr_groupe(siren="000001859", op="ascendant", max_depth=1)
     assert out["tetes"] == []
     assert out["tronque"] is True
     assert out["confiance"] == "moyenne"
@@ -328,8 +328,8 @@ def test_un_mandataire_sans_SIREN_est_RENDU_pas_reduit_a_un_compteur(fr_groupe):
 
 
 @pytest.mark.parametrize("siren,motifs", [
-    ("378332258", ["aucun_mandataire_personne_morale"]),   # S.P.I.L : gérant personne physique
-    ("315785188", ["controle_des_comptes"]),               # Payot : un CAC, rien d'autre
+    ("000001289", ["aucun_mandataire_personne_morale"]),   # S.P.T.X : gérant personne physique
+    ("000001107", ["controle_des_comptes"]),               # Exemple & Fils : un CAC, rien d'autre
     ("333333333", ["liens_non_traverses"]),                # membre d'un GIE
     ("666666666", ["controle_des_comptes", "sans_siren"]),
     ("777777777", ["lien_vers_elle_meme"]),
@@ -343,7 +343,7 @@ def test_l_indetermination_se_distingue_MECANIQUEMENT(fr_groupe, siren, motifs):
 
 
 def test_un_parent_atteint_ne_porte_pas_de_motif_d_indetermination(fr_groupe):
-    out = fr_groupe(siren="572195550", op="ascendant")
+    out = fr_groupe(siren="000001883", op="ascendant")
     assert out["confiance"] != "indeterminee"
     assert "motifs_indetermination" not in out
     assert out["exclus"]["sans_siren"] == []
@@ -380,7 +380,7 @@ def test_un_lien_faible_est_rendu_mais_pas_TRAVERSE(fr_groupe):
     autres membres. Le lien est rendu — l'appelant en juge — mais pas suivi."""
     out = fr_groupe(siren="333333333", op="ascendant")
     assert [(l["vers"], l["confiance"], l["traverse"]) for l in out["liens"]] == [
-        ("788242501", "faible", False)]
+        ("000002097", "faible", False)]
     assert out["tetes"] == []
     assert len([a for a in fr_groupe.amont.appels if a[0] == "get"]) == 1
 
@@ -390,50 +390,50 @@ def test_un_lien_faible_est_rendu_mais_pas_TRAVERSE(fr_groupe):
 def test_le_descendant_ne_garde_que_les_liens_VERIFIES_par_siren(fr_groupe):
     """L'index amont rend des candidats sur le NOM ; seul le SIREN du mandataire
     prouve le lien. 4 candidats sur 9 ne sont là que par un token de leur nom, et le
-    9ᵉ est Hachette Livre elle-même."""
-    out = fr_groupe(siren="602060147", op="descendant")
+    9ᵉ est Quillandre Livre elle-même."""
+    out = fr_groupe(siren="000001941", op="descendant")
     retenus = sorted(f["siren"] for f in out["filiales"])
-    assert retenus == ["352585624", "562023705", "612035659", "788242501"]
-    assert "441926243" not in retenus     # L'ESPRIT LIVRE : token « LIVRE » seul
-    assert "552052425" not in retenus     # MATRA HACHETTE : token « HACHETTE » seul
+    assert retenus == ["000001198", "000001792", "000001974", "000002097"]
+    assert "000001461" not in retenus     # L'ATELIER LIVRE : token « LIVRE » seul
+    assert "000001701" not in retenus     # ATELIER QUILLANDRE : token « QUILLANDRE » seul
     assert out["candidats_examines"] == 9
 
 
 def test_le_descendant_ecarte_aussi_le_commissaire_aux_comptes(fr_groupe):
-    """Grasset porte Deloitte ET Hachette : c'est le lien Hachette qui le retient,
+    """Dupont-Durand porte Réviseurs Associés ET Quillandre : c'est le lien Quillandre qui le retient,
     et il doit être qualifié par LA BONNE qualité."""
-    out = fr_groupe(siren="602060147", op="descendant")
-    grasset = [f for f in out["filiales"] if f["siren"] == "562023705"][0]
-    assert grasset["qualite"] == "Administrateur"
-    assert grasset["confiance"] == "moyenne"
+    out = fr_groupe(siren="000001941", op="descendant")
+    filiale = [f for f in out["filiales"] if f["siren"] == "000001792"][0]
+    assert filiale["qualite"] == "Administrateur"
+    assert filiale["confiance"] == "moyenne"
 
 
 def test_le_descendant_ne_se_compte_pas_lui_meme_en_filiale(fr_groupe):
-    out = fr_groupe(siren="602060147", op="descendant")
-    assert "602060147" not in {f["siren"] for f in out["filiales"]}
+    out = fr_groupe(siren="000001941", op="descendant")
+    assert "000001941" not in {f["siren"] for f in out["filiales"]}
 
 
 def test_le_descendant_cherche_sur_la_RAISON_SOCIALE_et_le_dit(fr_groupe):
     """`nom_complet` accole le sigle entre parenthèses (relevé en réel :
-    « LEFEBVRE SARRUT (LEFEBVRE SARRUT) ») — du bruit pour un index plein texte.
+    « TREMBLAINE MORANDIN (TREMBLAINE MORANDIN) ») — du bruit pour un index plein texte.
     La requête réellement envoyée est rendue, sinon l'appelant ne peut pas juger d'un
     inventaire maigre."""
-    out = fr_groupe(siren="602060147", op="descendant")
-    assert out["requete"] == "HACHETTE LIVRE"
-    assert ("search", "HACHETTE LIVRE", 1) in fr_groupe.amont.appels
+    out = fr_groupe(siren="000001941", op="descendant")
+    assert out["requete"] == "QUILLANDRE LIVRE"
+    assert ("search", "QUILLANDRE LIVRE", 1) in fr_groupe.amont.appels
 
 
 def test_les_liens_les_plus_FORTS_arrivent_en_tete(fr_groupe):
     """L'ordre amont est un rang de pertinence TEXTUELLE : il ne dit rien de la force
     du lien, et laisserait une adhésion à un GIE devant une détention."""
-    out = fr_groupe(siren="602060147", op="descendant")
+    out = fr_groupe(siren="000001941", op="descendant")
     assert [f["confiance"] for f in out["filiales"]] == [
         "forte", "forte", "moyenne", "faible"]
 
 
 def test_le_descendant_DIT_qu_il_a_tronque(monkeypatch):
     """L'index amont plafonne à 25 par page et 10 000 résultats au total : sur un
-    grand groupe (BOUYGUES = 1 476 candidats), l'exhaustivité est hors d'atteinte.
+    grand groupe (un grand groupe = 1 476 candidats), l'exhaustivité est hors d'atteinte.
     Le taire ferait passer un échantillon pour un inventaire."""
     bruit = [{"siren": f"9000000{i:02d}", "nom_complet": f"LIVRE {i}",
               "dirigeants": []} for i in range(30)]
@@ -442,7 +442,7 @@ def test_le_descendant_DIT_qu_il_a_tronque(monkeypatch):
     from oto_mcp.tools import fr_groupe as mod
     reg = _Reg()
     mod.register(reg)
-    out = reg.tools["fr_groupe"](siren="602060147", op="descendant", max_pages=1)
+    out = reg.tools["fr_groupe"](siren="000001941", op="descendant", max_pages=1)
     assert out["candidats_examines"] == 25
     assert out["candidats_total_amont"] == 39
     assert out["candidats_tronques"] is True
@@ -450,12 +450,12 @@ def test_le_descendant_DIT_qu_il_a_tronque(monkeypatch):
 
 def test_aucune_filiale_est_une_REPONSE_pas_une_erreur(monkeypatch):
     amont = _Entreprises(candidats=[
-        {"siren": "441926243", "nom_complet": "L'ESPRIT LIVRE", "dirigeants": []}])
+        {"siren": "000001461", "nom_complet": "L'ATELIER LIVRE", "dirigeants": []}])
     monkeypatch.setattr("oto_mcp.fod.fr.entreprises", amont)
     from oto_mcp.tools import fr_groupe as mod
     reg = _Reg()
     mod.register(reg)
-    out = reg.tools["fr_groupe"](siren="602060147", op="descendant")
+    out = reg.tools["fr_groupe"](siren="000001941", op="descendant")
     assert out["filiales"] == []
     assert out["total"] == 0
     assert "error" not in out
@@ -490,7 +490,7 @@ def test_un_siren_absent_du_repertoire_est_refuse(fr_groupe):
 def test_un_op_inconnu_est_refuse(fr_groupe):
     from oto_mcp.mcp_errors import McpError
     with pytest.raises(McpError):
-        fr_groupe(siren="602060147", op="lateral")
+        fr_groupe(siren="000001941", op="lateral")
 
 
 # --- Budget du handshake ------------------------------------------------------

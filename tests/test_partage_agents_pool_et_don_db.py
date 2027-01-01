@@ -167,8 +167,9 @@ def test_en_pool_le_partage_de_la_revision_0035_ouvre_l_ecriture(org_reelle):
 def test_en_pool_sous_le_partage_0035_un_membre_ou_un_admin_agit_encore(org_reelle, qui):
     """Le chemin d'autorisation, de bout en bout (03/12/2026 : l'existant ne bouge pour
     personne) : sous le partage d'org de la révision 0035, en pool, un membre comme un
-    admin d'org modifie l'agent (consigne, horaire), l'éteint ET le rallume, le lance et
-    vide sa file — rien n'y répond `subscription_personal_only`."""
+    admin d'org modifie l'agent (consigne, horaire), l'éteint ET le rallume, et vide sa
+    file — rien n'y répond `subscription_personal_only`. Le LANCER demande un partage posé
+    par le propriétaire lui-même (22/12/2026, `test_lancer_sous_le_proprietaire_db.py`)."""
     from oto_mcp import db
     org, _ = org_reelle
     org_subscription_pool.poser_mode(org, FAMILLE, "pool", ADMIN)
@@ -184,7 +185,7 @@ def test_en_pool_sous_le_partage_0035_un_membre_ou_un_admin_agit_encore(org_reel
                   enabled=True)["trigger"]["enabled"] is True, "le rallumage reste ouvert"
     assert _appel(org, sub=qui, op="update", trigger_id=tid,
                   enabled=False)["trigger"]["enabled"] is False
-    assert _appel(org, sub=qui, op="run_now", trigger_id=tid)
+    assert _appel(org, op="run_now", trigger_id=tid)
     assert _appel(org, sub=qui, op="clear_queue", trigger_id=tid)["cleared"] == 1
 
 

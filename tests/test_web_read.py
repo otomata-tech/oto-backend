@@ -68,7 +68,7 @@ def _web_read(monkeypatch, *, fetch=None, serper="absent", browserbase_page=None
 
 
 _HTML_OK = ("<html><head><title>ACME</title><style>x{}</style></head><body>"
-            + "<p>Contact : contact@acme.fr — 01 02 03 04 05.</p>" * 20
+            + "<p>Contact : contact@acme.fr — 01 99 00 04 05.</p>" * 20
             + "<script>alert(1)</script></body></html>")
 
 

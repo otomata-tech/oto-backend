@@ -50,6 +50,14 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > chemins passent par `db.archive_project`. `op=unarchive` rend un projet **non publié**,
 > toujours : republier est un geste à part. Un projet archivé ne se publie pas : `409
 > project_archived`, dans tous les modes et par toutes les portes (`publish_project_mcp`).
+>
+> **Changer de propriétaire retire aussi la publication**, par la même écriture et dans la
+> transaction du transfert (`db.reparent_project`) : publier est la décision du propriétaire,
+> elle ne suit pas le projet chez un autre. Toujours, une équipe et sa propre org comprises (une
+> adresse publiée se sert au nom de l'org ou de l'équipe qui détient le projet). Un transfert au
+> propriétaire en place ne retire rien. Dit avant (`transfer_notice` sur la fiche
+> `oto_resource op=get`, message du 409 `confirm_loss_of_control`) et après (`unpublished`,
+> `publication_note`, activité `project.unpublish_mcp`).
 
 > **Une liste rend son INDEX, jamais les corps (14/08).** ⚠️ **Ce doc a laissé croire le
 > contraire jusqu'au 14/08** : `op=list` a longtemps rendu la fiche entière de chaque

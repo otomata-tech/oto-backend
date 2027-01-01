@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import requests
 
@@ -256,7 +256,8 @@ class _Client:
             logger.info("api mcp: session close not acknowledged")
 
 
-def _ouvrir(fields: dict, row) -> _Client:
+def _ouvrir(fields: dict, row, avant: Callable[[], None] = lambda: None) -> _Client:
+    """`avant` runs once the token is obtained and before anything is sent with it."""
     if not (fields.get("base_url") or "").strip():
         raise McpRefused("mcp_no_url", "The Custom API card has no base URL.")
     url, auth = api_session.without_identifiers(fields, "base_url")
@@ -264,6 +265,7 @@ def _ouvrir(fields: dict, row) -> _Client:
                      titulaire=egress.titulaire_de(*(row or (None, None))[:2]))
     s = _session(fields, row)
     s.auth = s.auth or auth      # `basic` mode: the card's own login goes first
+    avant()
     c = _Client(url, s)
     c.request("initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
                              "clientInfo": {"name": "oto-custom-api", "version": "1"}})
@@ -271,13 +273,36 @@ def _ouvrir(fields: dict, row) -> _Client:
     return c
 
 
+def _connexion(fields: dict, row) -> Optional[dict]:
+    """The per-member sign-in the call starts on, or None (another mode, or none yet)."""
+    if (fields.get("auth_mode") or "").strip().lower() != "oauth2_user" or row is None:
+        return None
+    from ..auth import api_oauth
+    try:
+        return api_oauth._lire(row)
+    except api_oauth.ApiOAuthRefused:
+        return None     # said by the session, which needs the same row
+
+
+def _meme_connexion(depart: Optional[dict], row) -> None:
+    """Refuses the replay when the row is now another sign-in than the call's."""
+    if depart is None:
+        return
+    from ..auth import api_oauth
+    try:
+        api_oauth._meme_connexion(depart, api_oauth._lire(row))
+    except api_oauth.ApiOAuthRefused as e:
+        raise McpRefused(e.code, e.message) from None
+
+
 def _une_fois(fields: dict, row, fn):
     """`fn(client)` in one session; a refused per-member token is dropped and the call
     replayed ONCE with a fresh one."""
+    depart = _connexion(fields, row)
     for tentative in (0, 1):
         c = None
         try:
-            c = _ouvrir(fields, row)
+            c = _ouvrir(fields, row, lambda: _meme_connexion(depart, row))
             return fn(c)
         except McpRefused as e:
             mode = (fields.get("auth_mode") or "").strip().lower()

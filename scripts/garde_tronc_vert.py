@@ -12,8 +12,8 @@ La garde exige donc désormais deux choses, et refuse sinon :
 
 (b) LE JOB `test` DE `ci.yml` A CONCLU `success` SUR CE SHA EXACT, dans un run poussé sur
     `main`. Ce job joue les volets touchés et le socle de gardes transverses
-    (`scripts/selection_tests.py`) ; la suite COMPLÈTE se joue au tag, une seule fois, dans
-    le job `test` de `deploy.yml`, que `deploy` attend (#1185). Cette garde ne prétend pas,
+    (`scripts/selection_tests.py`) ; la suite COMPLÈTE est l'affaire du job `test` de
+    `deploy.yml`, que `deploy` attend (#1185, `scripts/suite_verte.py`). Cette garde ne prétend pas,
     à elle seule, que la suite entière est passée.
 
 CE QU'ELLE EXIGE DU RUN, ET POURQUOI CHAQUE FILTRE EST LÀ.
@@ -56,7 +56,7 @@ import urllib.request
 # Le workflow du tronc, par son CHEMIN (cf. §2 du préambule).
 WORKFLOW_TRONC = ".github/workflows/ci.yml"
 # Le job dont la conclusion fait foi. Il joue la SÉLECTION du push (volets touchés +
-# socle), pas la suite complète, qui tourne au tag (#1185).
+# socle), pas toujours la suite complète, exigée à part (#1185, `suite_verte.py`).
 JOB_EXIGE = "test"
 # Ce que rend l'API `compare/<sha>...main` quand le sha est sur le tronc : la pointe de
 # `main` est en avance sur lui (il en est un ancêtre), ou c'est le même commit.
@@ -232,7 +232,7 @@ def juger(tag: str, sha: str, position: str, runs: list, jobs_de) -> Verdict:
         return Verdict(
             True,
             "Verdict réutilisé : l'arbre {} est sur `main`, et le run {} du {} l'a jugé "
-            "(job « {} » : success). La suite complète se joue au tag, avant le "
+            "(job « {} » : success). La suite complète s'exige à part, avant le "
             "déploiement.".format(sha, rid, cree, JOB_EXIGE),
         )
 

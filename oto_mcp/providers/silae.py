@@ -25,6 +25,9 @@ CONNECTOR = _c(
         CredentialField("client_secret", "Client Secret", secret=True),
         CredentialField("subscription_key", "Subscription Key", secret=True),
     ),
+    # The call log keeps the HTTP status of a refusal, not its message; the caller reads
+    # it whole.
+    erreurs_tues=True,
 )
 
 CATEGORY = "HR & recruiting"

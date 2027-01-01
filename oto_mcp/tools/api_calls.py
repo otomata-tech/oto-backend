@@ -90,7 +90,8 @@ def _send(rc, headers: dict, plan: dict, action: Optional[dict] = None):
     except ValueError as e:
         raise api_tool._value_error(e)
     except requests.HTTPError as e:
-        raise api_tool._upstream_error(e)
+        raise api_tool._upstream_error(e, reads=plan["method"] in ("GET", "HEAD") or (
+            action is not None and custom_ops.reads(action)))
     if action is None:
         return answer
     try:

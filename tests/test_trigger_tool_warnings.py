@@ -44,7 +44,7 @@ def _l_appelant_possede_l_agent(monkeypatch):
     monkeypatch.setattr(_acces_agent, "niveaux",
                         lambda sub, org_id, agents: {int(t["id"]): "owner" for t in agents})
 
-def _ctx(sub="alexis", org_id=77):
+def _ctx(sub="jane-example", org_id=77):
     return ResolvedCtx(sub=sub, org_id=org_id)
 
 

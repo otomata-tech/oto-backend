@@ -47,6 +47,25 @@ async def _parametres_de(context, exc) -> list:
     return []
 
 
+async def selon_le_geste(info: error_taxonomy.ErrorInfo, exc, outil,
+                         args: Optional[dict]) -> error_taxonomy.ErrorInfo:
+    """`info` tel quel pour une LECTURE ; pour une écriture dont la réponse est perdue, « a
+    pu aboutir » au lieu de « réessayez » (`error_taxonomy.for_a_write`). `outil` rend
+    l'objet FastMCP (None : introuvable). Le geste n'est jugé que si la réponse en dépend ;
+    un geste qu'on ne sait pas juger est une écriture."""
+    revue = error_taxonomy.for_a_write(info, exc)
+    if revue is info:
+        return info
+    from ..tools import effets
+    try:
+        objet = await outil()
+        ecrit = objet is None or await run_in_threadpool(effets.ecrit, objet, args)
+    except Exception:  # noqa: BLE001 — dans le doute le geste écrit, le refus reste servi
+        logger.warning("effect of a failed call not judged", exc_info=True)
+        ecrit = True
+    return revue if ecrit else info
+
+
 def _detail(exc) -> dict:
     """Le premier `oto_detail` (dict) porté par la chaîne d'exceptions, sinon {}.
 
@@ -140,7 +159,17 @@ class ErrorEnvelopeMiddleware(Middleware):
                 # noqa: SILENT — un indice de plus : échouer à lire le catalogue ne doit jamais masquer le refus d'origine
                 except Exception:  # noqa: BLE001
                     parametres = []
-            info = error_taxonomy.classify(e, parametres)
+
+            async def _outil():
+                ctx = getattr(context, "fastmcp_context", None)
+                if ctx is None:
+                    return None
+                from ..tools import meta
+                return await meta.resoudre_outil(ctx.fastmcp, context.message.name)
+
+            info = await selon_le_geste(
+                error_taxonomy.classify(e, parametres), e, _outil,
+                getattr(getattr(context, "message", None), "arguments", None))
             data = {"code": info.code, "retryable": info.retryable}
             hint = info.hint
             # Outil non monté = le PREMIER mur. Sans ça l'agent installe le

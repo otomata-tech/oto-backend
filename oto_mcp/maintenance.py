@@ -28,8 +28,9 @@ Ils sont ici, chacun nommé, chacun jouable seul :
                                           clé plateforme qu'aucune ligne ne rattache,
                                           créés depuis plus d'1 h et après la borne
                                           OTO_UNIPILE_ORPHELINS_DEPUIS (#2211) — À
-                                          BLANC tant que OTO_UNIPILE_ORPHELINS n'est
-                                          pas posé
+                                          BLANC tant que OTO_UNIPILE_ORPHELINS et
+                                          OTO_UNIPILE_CLE_EXCLUSIVE ne sont pas
+                                          posés tous les deux
     oto-mcp maintenance check-boot    rejoue l'ordre du boot en transaction ANNULÉE
     oto-mcp maintenance apollo-phones facture les reveals de téléphone de la clé
                                           plateforme que personne n'a relus, puis
@@ -816,6 +817,10 @@ def unipile_fin_de_droit(*, dry_run: bool = False) -> dict:
 _ENV_UNIPILE_ORPHELINS = "OTO_UNIPILE_ORPHELINS"
 #: Borne de mise en service : un compte créé chez unipile AVANT elle n'est jamais touché.
 _ENV_UNIPILE_ORPHELINS_DEPUIS = "OTO_UNIPILE_ORPHELINS_DEPUIS"
+#: Déclare que la clé plateforme ne sert QUE cette instance. Une clé partagée avec un
+#: autre produit liste aussi SES comptes, sans ligne chez nous : « aucune ligne » n'y
+#: prouve pas « à personne ». Absente, le travail reste à blanc.
+_ENV_UNIPILE_CLE_EXCLUSIVE = "OTO_UNIPILE_CLE_EXCLUSIVE"
 #: Vie d'une demande de liaison : `db/unipile.create_unipile_pending` purge à 1 h, et
 #: `resolve_unipile_pending` ne rend plus une demande plus vieille.
 _VIE_DEMANDE_UNIPILE = timedelta(hours=1)
@@ -823,6 +828,11 @@ _VIE_DEMANDE_UNIPILE = timedelta(hours=1)
 
 def _unipile_orphelins_actif() -> bool:
     return os.environ.get(_ENV_UNIPILE_ORPHELINS, "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
+def _unipile_cle_exclusive() -> bool:
+    return os.environ.get(_ENV_UNIPILE_CLE_EXCLUSIVE, "").strip().lower() in (
         "1", "true", "yes", "on")
 
 
@@ -864,7 +874,11 @@ def unipile_orphelins(*, dry_run: bool = False) -> dict:
 
     Dans `_ALL` ET fermé par `OTO_UNIPILE_ORPHELINS` : même dispositif que
     `unipile-fin-de-droit` — le passage quotidien journalise ce qu'il supprimerait,
-    l'effet attend une décision prise après lecture du mode à blanc."""
+    l'effet attend une décision prise après lecture du mode à blanc.
+
+    ⚠️ Il ne supprime rien non plus sans `OTO_UNIPILE_CLE_EXCLUSIVE` : si un autre
+    produit branche des comptes sur la même clé, l'instance les liste et aucune ligne ne
+    les nomme ici. Ils sont en service ailleurs, et la suppression est irréversible."""
     from . import db
     from .capabilities import unipile_seats
     from .unipile_binding import MARGE_HORLOGE
@@ -875,7 +889,10 @@ def unipile_orphelins(*, dry_run: bool = False) -> dict:
         return {"configured": False,
                 "note": "aucune clé plateforme unipile : aucun siège à payer"}
     ouvert = _unipile_orphelins_actif()
-    ecrit = ouvert and not dry_run
+    exclusive = _unipile_cle_exclusive()
+    ecrit = ouvert and exclusive and not dry_run
+    manquants = [nom for nom, pose in ((_ENV_UNIPILE_ORPHELINS, ouvert),
+                                       (_ENV_UNIPILE_CLE_EXCLUSIVE, exclusive)) if not pose]
     borne = unipile_orphelins_depuis()
     age_minimal = _VIE_DEMANDE_UNIPILE + MARGE_HORLOGE
     maintenant = datetime.now(timezone.utc)
@@ -923,6 +940,7 @@ def unipile_orphelins(*, dry_run: bool = False) -> dict:
     return {
         "configured": True,
         "actif": ouvert,
+        "cle_exclusive": exclusive,
         "a_blanc": not ecrit,
         "borne": borne.isoformat(),
         "orphelins": orphelins,
@@ -934,7 +952,7 @@ def unipile_orphelins(*, dry_run: bool = False) -> dict:
         "note": (None if ecrit else
                  "à blanc : rien n'a été supprimé — `supprimes` dit ce qu'un passage "
                  "ouvert supprimerait"
-                 + ("" if ouvert else f" ({_ENV_UNIPILE_ORPHELINS} n'est pas posé)")),
+                 + (f" (non posé : {', '.join(manquants)})" if manquants else "")),
     }
 
 
@@ -1392,7 +1410,8 @@ _ACTES = ("journal-tokens", "residu-projete", "cles-plateforme-au-format",
 # ⚠️ `unipile-fin-de-droit` aussi : tiré chaque jour, fermé par
 # `OTO_UNIPILE_FIN_DE_DROIT` — c'est ce tir quotidien qui compte le délai, pas un
 # événement de fin de droit.
-# ⚠️ `unipile-orphelins` aussi : fermé par `OTO_UNIPILE_ORPHELINS`, et il lève tant que
+# ⚠️ `unipile-orphelins` aussi : fermé par `OTO_UNIPILE_ORPHELINS` et
+# `OTO_UNIPILE_CLE_EXCLUSIVE` (les deux sont exigés), et il lève tant que
 # la borne `OTO_UNIPILE_ORPHELINS_DEPUIS` n'est pas posée (une clé plateforme existe).
 # ⚠️ `activation` aussi : fermé par `OTO_ACTIVATION_ENVOI`, et sans réglage
 # (`OTO_ACTIVATION` vide) il ne lit rien.
@@ -2050,6 +2069,25 @@ def assistant_logto(argv: list[str]) -> int:
     return ASSISTANT_FAIT
 
 
+COFFRE_FERME = 2   # `all` : le trousseau est déclaré et ne s'ouvre pas, aucun travail joué
+
+
+def _coffre_ferme() -> bool:
+    """L'instance déclare un trousseau (`OTO_MCP_TROUSSEAU`) que ce processus n'ouvre pas :
+    clé d'API de Key Manager non fournie par l'unité, refusée, ou service injoignable. La
+    passe quotidienne ne commence pas : ses travaux échoueraient un à un, et le code
+    resterait 0. Sans trousseau déclaré, rien n'est regardé."""
+    if not os.environ.get("OTO_MCP_TROUSSEAU", "").strip():
+        return False
+    from . import crypto
+    try:
+        crypto.trousseau()
+    except crypto.TrousseauRefuse as refus:
+        print(f"REFUS : {refus} — aucun travail de maintenance joué", file=sys.stderr)
+        return True
+    return False
+
+
 #: Les commandes qui posent ou rejouent du DDL : sous le propriétaire, lancées par un
 #: opérateur avec le fichier des migrations, jamais par le service ni par `all` (que le
 #: timer joue sous le rôle applicatif). Régime déclaré sans l'URL du propriétaire :
@@ -2121,6 +2159,8 @@ def main(argv: list[str] | None = None) -> int:
     a_blanc = (not args.apply) if args.travail in _ACTES else args.dry_run
     if args.apply and args.travail not in _ACTES:
         p.error("--apply ne vaut que pour : " + ", ".join(_ACTES))
+    if args.travail == "all" and _coffre_ferme():
+        return COFFRE_FERME
     return run(noms, dry_run=a_blanc, strict=args.strict)
 
 

@@ -92,7 +92,9 @@ def test_la_fiche_est_la_liste_plus_les_beneficiaires(detail, base):
     ajouts = set(detail.model_fields) - set(base.model_fields)
     # Un TABLEAU dit aussi qui le tient à travers une app seulement (`through_app`,
     # `docs/apps.md` § Accès par l'app) : des bénéficiaires, que `grants` ne voit pas.
-    attendus = {"grants", "through_app"} if detail is C.DatastoreResourceDetail else {"grants"}
+    # Un PROJET publié dit ce qu'un transfert arrêterait (`transfer_notice`).
+    attendus = {"grants"} | {C.DatastoreResourceDetail: {"through_app"},
+                             C.ProjectResourceDetail: {"transfer_notice"}}.get(detail, set())
     assert ajouts - set(C._Avertissement.model_fields) == attendus
 
 

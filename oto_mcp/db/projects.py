@@ -254,8 +254,8 @@ def update_project(project_id: int, *, name: Optional[str] = None,
 
 def _depublier(conn, project_id: int) -> bool:
     """Retire la publication d'un projet, quel que soit son mode : accès, outils et opt-ins.
-    LE chemin de la dépublication, de l'archivage et du désarchivage. Rend True s'il y
-    avait une publication à retirer.
+    LE chemin de la dépublication, de l'archivage, du désarchivage et du changement de
+    propriétaire. Rend True s'il y avait une publication à retirer.
 
     Le NOM reste sur la ligne, donc réservé à ce projet (`slug_taken` pour un autre) ;
     celui d'un lien `secret` s'efface."""
@@ -300,22 +300,32 @@ def unarchive_project(project_id: int):
 
 
 def reparent_project(project_id: int, new_owner_type: str, new_owner_id: str,
-                     context_org_id: Optional[int] = None) -> None:
+                     context_org_id: Optional[int] = None) -> bool:
     """Change le DÉTENTEUR d'un projet, et repose son « rangé chez » (`context_org_id`).
+    Rend True si le geste a retiré une publication.
 
     Les deux vont ensemble : un projet perso (`owner_type='user'`) TRAVAILLE sous son
     org de contexte (clés résolues par l'axe `project=`, org d'origine affichée) ; il se
     LISTE dans l'org perso de son propriétaire (décision du 28/09/2026), quel que soit
     ce contexte. `context_org_id` est NULL pour un projet non-perso (org/group/
     platform), dont le contexte se dérive de l'owner. L'appelant (`ownership`) calcule
-    l'org de contexte ; ici on l'écrit."""
+    l'org de contexte ; ici on l'écrit.
+
+    Publier est la décision du détenteur : elle ne le suit pas chez un autre. Un projet
+    publié qui change de détenteur, entre une équipe et son org compris, n'est plus publié,
+    quel que soit le mode, dans la même transaction."""
     if new_owner_type == "user":
         upsert_user(new_owner_id)
     ctx = int(context_org_id) if (new_owner_type == "user" and context_org_id) else None
-    with _connect() as conn:
+    with _connect() as conn, conn.transaction():
+        change = conn.execute(
+            "SELECT (owner_type, owner_id) IS DISTINCT FROM (%s::text, %s::text) AS change "
+            "FROM projects WHERE id = %s FOR UPDATE",
+            (new_owner_type, new_owner_id, project_id)).fetchone()
         conn.execute("UPDATE projects SET owner_type = %s, owner_id = %s, "
                      "context_org_id = %s, updated_at = NOW() WHERE id = %s",
                      (new_owner_type, new_owner_id, ctx, project_id))
+        return bool(change and change["change"]) and _depublier(conn, project_id)
 
 
 def get_project_by_mcp_slug(slug: str) -> Optional[dict]:

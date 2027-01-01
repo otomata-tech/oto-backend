@@ -99,7 +99,7 @@ def test_le_declencheur_et_ses_travaux_EN_ATTENTE_changent_de_proprietaire(live)
     en_attente = _travail(oid, ancien, t["id"])
     retenu = _travail(oid, ancien, t["id"], "held")
 
-    nouveau, precedent, deplaces = db.reprendre_trigger(t["id"], oid, admin)
+    nouveau, precedent, deplaces = db.reprendre_trigger(t["id"], oid, admin, eteindre=False)
 
     assert nouveau["sub"] == admin
     assert db.get_trigger(t["id"], oid)["sub"] == admin
@@ -118,12 +118,34 @@ def test_un_travail_PRIS_et_ceux_d_un_AUTRE_agent_ne_bougent_pas(live):
     pris = _travail(oid, ancien, t["id"], "claimed")
     d_un_autre = _travail(oid, ancien, autre["id"])
 
-    _, _, deplaces = db.reprendre_trigger(t["id"], oid, admin)
+    _, _, deplaces = db.reprendre_trigger(t["id"], oid, admin, eteindre=False)
 
     assert deplaces == 0
     assert _sub_du_travail(pris) == ancien
     assert _sub_du_travail(d_un_autre) == ancien
     assert db.get_trigger(autre["id"], oid)["sub"] == ancien
+
+
+@pytest.mark.parametrize("geste", ["reprise", "don", "transfert"])
+def test_un_travail_en_attente_porte_par_un_AUTRE_garde_son_porteur(live, geste):
+    """Seuls les travaux de l'ancien propriétaire passent au nouveau, quel que soit le
+    geste qui change l'agent de main."""
+    from oto_mcp import db
+    from oto_mcp.capabilities import _acces_agent
+    oid, admin = _org(f"d-{geste}")
+    ancien, membre = _personne(f"d-{geste}-ancien"), _personne(f"d-{geste}-membre")
+    t = db.create_trigger(oid, ancien, procedure="p", tz="UTC", tools=["t"],
+                          kind="webhook", model="sub:sonnet")
+    siens = [_travail(oid, ancien, t["id"], s) for s in ("pending", "held")]
+    d_un_autre = [_travail(oid, membre, t["id"], s) for s in ("pending", "held")]
+
+    if geste == "transfert":
+        _acces_agent._reparenter(str(t["id"]), "user", admin)
+    else:
+        assert db.reprendre_trigger(t["id"], oid, admin, eteindre=geste == "don")[2] == 2
+
+    assert [_sub_du_travail(j) for j in siens] == [admin] * 2
+    assert [_sub_du_travail(j) for j in d_un_autre] == [membre] * 2
 
 
 def test_un_declencheur_d_une_AUTRE_org_est_inconnu_et_rien_ne_s_ecrit(live):
@@ -133,5 +155,5 @@ def test_un_declencheur_d_une_AUTRE_org_est_inconnu_et_rien_ne_s_ecrit(live):
     ancien = _personne("c-ancien")
     t = _agent(oid, ancien)
 
-    assert db.reprendre_trigger(t["id"], autre_org, admin_ailleurs) is None
+    assert db.reprendre_trigger(t["id"], autre_org, admin_ailleurs, eteindre=False) is None
     assert db.get_trigger(t["id"], oid)["sub"] == ancien

@@ -55,7 +55,7 @@ def _cle_de_modele_non_exigee(monkeypatch):
                         lambda *a, **k: None)
 
 
-def _ctx(sub="alexis", org_id=2):
+def _ctx(sub="jane-example", org_id=2):
     return ResolvedCtx(sub=sub, org_id=org_id)
 
 
@@ -80,11 +80,12 @@ def test_la_famille_se_deduit_du_modele_et_l_inconnu_n_en_a_pas():
 
 
 def test_un_modele_inconnu_ne_part_PAS_avec_le_travail():
-    """Sans famille, rien ne sait le router : l'envoyer le ferait appeler par un
-    worker quelconque chez un fournisseur qui ne le sert peut-être pas."""
+    """Il lève, et nomme le modèle : rendre une charge vide le ferait passer pour un
+    agent sans modèle, ou tourner sur celui du worker."""
     assert runner_models.charge("claude-opus-5") == {
         "model": "claude-opus-5", "model_family": "anthropic"}
-    assert runner_models.charge("un-modele-libre") == {}
+    with pytest.raises(runner_models.ModeleInconnu, match="`un-modele-libre`"):
+        runner_models.charge("un-modele-libre")
     assert runner_models.charge(None) == {}
 
 
@@ -417,7 +418,7 @@ def file(monkeypatch):
                         lambda org_id, kind, payload=None, **_: vu.update(payload=payload)
                         or {"id": 7, "status": "pending", "due_at": "2026-09-12"})
     monkeypatch.setattr(RJ.db, "get_run_head",
-                        lambda run_id: {"sub": "alexis", "org_id": 2})
+                        lambda run_id: {"sub": "jane-example", "org_id": 2})
     monkeypatch.setattr(RJ.db, "modele_du_run", lambda run_id, org_id: {})
     return vu
 

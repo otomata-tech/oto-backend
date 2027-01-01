@@ -36,7 +36,7 @@ FIELDS = [{"key": "siren", "type": "text"},
           {"key": "adresse", "type": "text", "readonly": True},
           {"key": "libre", "type": "text"}]
 SCHEMA = {"key": "siren", "fields": FIELDS}
-LIGNE = {"siren": "552081317", "adresse": "1 rue A"}
+LIGNE = {"siren": "000001735", "adresse": "1 rue A"}
 
 NS_ID = 7
 ORG_PROPRIETAIRE = 42
@@ -239,11 +239,11 @@ def test_le_forcage_passe_aussi_par_la_FUSION_et_par_le_LOT(banc):
     """Les deux autres chemins d'écriture qui rencontrent une ligne en place : la
     fusion sur clé métier (`data_write(row=…)` sans `id`) et le lot."""
     store, etat = banc
-    store("membre").append_row("viviers", {"siren": "552081317", "adresse": "2 rue B"},
+    store("membre").append_row("viviers", {"siren": "000001735", "adresse": "2 rue B"},
                                readonly_override=True, upsert=True)
     assert etat["lignes"]["r1"]["adresse"] == "2 rue B"
     store("membre")._write_rows_to_ns(
-        NS_ID, [{"siren": "552081317", "adresse": "4 rue D"}], key="siren",
+        NS_ID, [{"siren": "000001735", "adresse": "4 rue D"}], key="siren",
         cle_passee=True, readonly_override=True)
     assert etat["lignes"]["r1"]["adresse"] == "4 rue D"
 
@@ -253,11 +253,11 @@ def test_un_TIERS_est_refuse_sur_la_fusion_et_sur_le_lot_aussi(banc):
     store, etat = banc
     with pytest.raises(RowValidationError, match="`adresse`"):
         store("partenaire").append_row(
-            "viviers", {"siren": "552081317", "adresse": "2 rue B"},
+            "viviers", {"siren": "000001735", "adresse": "2 rue B"},
             readonly_override=True, upsert=True)
     with pytest.raises(RowValidationError, match="`adresse`"):
         store("partenaire")._write_rows_to_ns(
-            NS_ID, [{"siren": "552081317", "adresse": "2 rue B"}], key="siren",
+            NS_ID, [{"siren": "000001735", "adresse": "2 rue B"}], key="siren",
             cle_passee=True, readonly_override=True)
     assert etat["lignes"]["r1"]["adresse"] == "1 rue A"
 
@@ -441,7 +441,7 @@ def test_le_lot_releve_CHAQUE_ligne_forcee(banc):
     token = session_org.set_call_trace(holder)
     try:
         store("membre")._write_rows_to_ns(
-            NS_ID, [{"siren": "552081317", "adresse": "2 rue B"},
+            NS_ID, [{"siren": "000001735", "adresse": "2 rue B"},
                     {"siren": "389256712", "adresse": "8 rue Y"}],
             key="siren", cle_passee=True, readonly_override=True)
     finally:

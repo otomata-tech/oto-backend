@@ -81,7 +81,8 @@ python -m venv .venv
 Single trunk, one ring. Pushing to `main` (or opening a PR against it) runs
 `.github/workflows/ci.yml` and deploys nothing; pushing a `vX.Y.Z` tag triggers
 `.github/workflows/deploy.yml`, which checks that the tagged commit is on `main` with a green
-CI run, runs the full suite and deploys **production**. The deploy SSHes the dedicated box, reset to the ref, reinstall
+CI run, requires a green full suite on that exact commit (running it if there is none) and deploys
+**production**. The deploy SSHes the dedicated box, reset to the ref, reinstall
 exactly what `uv.lock` pins (`uv sync --frozen`; a ref without a lock is refused), restart the
 `oto-mcp` systemd service, run an HTTP smoke check and roll back on failure. Machine-level
 details are kept in a private infrastructure repository, not here.

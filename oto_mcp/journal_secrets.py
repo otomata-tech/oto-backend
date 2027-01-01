@@ -99,6 +99,11 @@ def parametres_secrets(*noms: str):
 # partaient EN CLAIR dans `tool_calls`, table lue par les surfaces de supervision.
 # `lemlist_webhook` : `secret` signe les callbacks — qui l'a peut les forger.
 # `typeform_webhooks` : idem, `secret` signe (HMAC) les réponses envoyées au webhook.
+_PAYFIT_PERSON = frozenset({
+    "first_name", "last_name", "other_name", "personal_email", "personal_phone_number",
+    "gender", "number_of_children", "social_security_number", "personal_address",
+    "birth_information"})
+
 SECRET_TOOL_ARGS: dict[str, frozenset] = {
     "lemlist_mailbox": frozenset({"smtp_password", "imap_password"}),
     "lemlist_webhook": frozenset({"secret"}),
@@ -118,18 +123,22 @@ SECRET_TOOL_ARGS: dict[str, frozenset] = {
     # A file committed by URL (an image tool's output) is often a presigned link,
     # its access in the path or the query.
     "github_files": frozenset({"source_url"}),
-    # Masked by default in PayFit's OUTPUT (NIR, health data): the same values passed
-    # as a write's arguments must not reach the log in clear either. `payfit_act`
-    # carries the writes; the readers still take the arguments of their old write ops
-    # (refused `op_moved`, but logged all the same).
-    "payfit_act": frozenset({"social_security_number", "absence_type"}),
-    "payfit_collaborator": frozenset({"social_security_number"}),
-    "payfit_absence": frozenset({"absence_type"}),
+    # Masked by default in PayFit's OUTPUT (NIR, health data), or as personal (name,
+    # contact details, address, birth, gender, children, an absence's comment): the same values passed as a write's arguments must
+    # not reach the log in clear either. `payfit_act` carries the writes; the readers
+    # still take the arguments of their old write ops (refused `op_moved`, but logged all
+    # the same).
+    "payfit_act": _PAYFIT_PERSON | {"absence_type", "comment"},
+    "payfit_collaborator": _PAYFIT_PERSON | {"email"},
+    "payfit_absence": frozenset({"absence_type", "comment"}),
     # Payroll entries: who (the matricule) gets how much, for what. The amount, the
-    # value, the hours and a bonus's labels must not reach the log in clear; the
-    # matricule's fingerprint still correlates the calls of one employee.
-    "silae_act": frozenset({"matricule_salarie", "montant", "valeur_chaine", "nombre",
-                            "intitule_bulletin", "intitule_court"}),
+    # value, the hours, the entry's code and a bonus's labels must not reach the log in
+    # clear; the matricule's fingerprint, the same in the reads, still correlates the
+    # calls of one employee.
+    "silae_act": frozenset({"matricule_salarie", "code", "montant", "valeur_chaine",
+                            "nombre", "intitule_bulletin", "intitule_court"}),
+    "silae_employee": frozenset({"matricule_salarie", "matricule_interne"}),
+    "silae_payslip": frozenset({"matricule_salarie"}),
     # Rows written into a customer's own database: the values never reach the log in
     # clear (nor do the filter's conditions, which carry values).
     "supabase_act": frozenset({"rows", "values", "where"}),

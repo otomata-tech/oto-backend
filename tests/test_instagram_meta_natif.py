@@ -27,6 +27,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import _coffre_memoire
+
 from _app_instance_simule import coffre_depuis_les_reglages
 from _modules_recharges import oublier_module
 
@@ -140,7 +142,12 @@ class _Coffre:
             "secret": secret, "meta": dict(meta or {}),
             "set_at": "2026-09-09T00:00:00Z", "set_by": set_by}
 
-    def marquer(self, entity_type, entity_id, provider, account, error):
+    def update_meta(self, entity_type, entity_id, connector, account, patch, conn=None):
+        self.lignes[(entity_type, entity_id, account)]["meta"].update(patch)
+        return True
+
+    def marquer(self, entity_type, entity_id, provider, account, error, verdict=None,
+                conn=None):
         self.rejets.append((entity_id, account, error))
 
 
@@ -163,6 +170,8 @@ def env(monkeypatch):
     coffre = _Coffre()
     monkeypatch.setattr(credentials_store, "get_credential_with_meta", coffre.get)
     monkeypatch.setattr(credentials_store, "set_credential", coffre.set)
+    monkeypatch.setattr(credentials_store, "update_meta", coffre.update_meta)
+    _coffre_memoire.brancher(monkeypatch, connexion=True)
     monkeypatch.setattr(connector_health, "mark_rejected", coffre.marquer)
     monkeypatch.setattr("oto_mcp.access.current_org", lambda sub: ORG)
     monkeypatch.setattr("oto_mcp.access.current_user_sub_or_raise",
@@ -327,7 +336,7 @@ def test_un_renouvellement_efface_le_marquage_de_la_fois_d_avant(env):
                       "health_reason": "un vieux refus"})
     _session().resolve_token(SUB)
     meta = env.coffre.lignes[("member", MEMBRE, "")]["meta"]
-    assert "health_ko" not in meta and "health_reason" not in meta
+    assert not meta.get("health_ko") and not meta.get("health_reason")
 
 
 def test_une_autorisation_expiree_refuse_avec_la_date_et_le_geste(env):
@@ -363,11 +372,12 @@ def test_une_panne_de_renouvellement_ne_se_dit_pas_autorisation_morte(env):
     env.coffre.poser("jeton-vieux",
                      {"user_id": "1784100", "expires_at": _dans(3),
                       "connected_at": _dans(-57)})
-    env.coeur.refresh_long_lived.side_effect = TimeoutError("réseau")
+    env.coeur.refresh_long_lived.side_effect = TimeoutError("réseau, détail de l'appel")
     with pytest.raises(RuntimeError) as e:
         _session().resolve_token(SUB)
     assert not isinstance(e.value, _session().InstagramReauthRequired)
-    assert "retry" in str(e.value)
+    assert "retry" in str(e.value) and "TimeoutError" in str(e.value)
+    assert "détail" not in str(e.value) and e.value.__suppress_context__
     assert env.coffre.rejets == []
     # et on ne sert pas non plus le vieux jeton : la panne se dirait un appel
     # plus loin, où plus rien ne l'expliquerait

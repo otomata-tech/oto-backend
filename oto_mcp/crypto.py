@@ -52,9 +52,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
 import logging
 import os
+import re
 import string
 import threading
 import time
@@ -91,13 +93,49 @@ KEY_REF_ECRITURE = CLE_PLATE
 # `pages/key-manager/api-cli/encrypt-decrypt-data-with-km-dek.mdx` : `… | base64 -d`).
 KMS_API = ("https://api.scaleway.com/key-manager/v1alpha1/regions/{region}"
            "/keys/{cle}/decrypt")
-#: Délai d'un essai, comme `DELAI_S` du lanceur ; puis `KMS_ESSAIS` essais au plus.
+#: Délai d'un essai, comme `DELAI_S` du lanceur ; puis `KMS_ESSAIS` essais au plus. Il
+#: borne chaque attente du réseau, et aussi la lecture ENTIÈRE du corps (`_lire_reponse`).
 KMS_DELAI_S = 15
 KMS_ESSAIS = 3
 KMS_PAUSE_S = 2.0
 #: Le nom du credential systemd qui porte la clé d'API de `Decrypt`
-#: (`LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key`, posée à la main).
+#: (`LoadCredential=scw-kms:<fichier>`, posée à la main, un fichier par rôle).
 CREDENTIAL_KMS = "scw-kms"
+#: Le fichier de cette clé d'API : un UUID (la forme qu'exige le SDK officiel,
+#: `scaleway_core.validations.is_secret_key`), seul sur son unique ligne.
+_FICHIER_CLE_API = re.compile(rb"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\n?")
+#: Pourquoi une clé enveloppée ne s'ouvre pas, et quoi faire. Des textes FIXES : le journal
+#: les écrit tels quels, là où il ne recopie jamais le message d'une exception.
+REFUS_KEY_MANAGER = {
+    "acces_non_fourni": (
+        "accès non fourni à ce processus",
+        f"l'unité ou la commande qui le lance doit passer LoadCredential={CREDENTIAL_KMS}:"
+        "<fichier de la clé d'API>, puis être relancée"),
+    "acces_illisible": (
+        "fichier de la clé d'API invalide",
+        f"reposer le fichier que nomme LoadCredential={CREDENTIAL_KMS}:"
+        "<fichier de la clé d'API> : la clé secrète seule, "
+        "sur une seule ligne, sans espace, puis relancer"),
+    "droit_refuse": (
+        "droit refusé",
+        "vérifier que la clé d'API est active et non expirée, et que son application a la "
+        "permission KeyManagerKeyDecrypt sur le projet de la clé"),
+    "cle_indisponible": (
+        "clé désactivée ou introuvable",
+        "vérifier OTO_MCP_KMS_CLE et OTO_MCP_KMS_REGION, puis l'état de la clé dans Key "
+        "Manager : la réactiver, ou la restaurer si sa suppression est programmée"),
+    "demande_refusee": (
+        "demande refusée",
+        "vérifier que la valeur d'OTO_MCP_TROUSSEAU a été créée par cette clé, et que la "
+        "clé est active dans Key Manager"),
+    "injoignable": (
+        "injoignable",
+        "vérifier la sortie réseau de la machine et l'état du service, puis relancer"),
+    "reponse_inattendue": (
+        "réponse inattendue",
+        "vérifier que la valeur d'OTO_MCP_TROUSSEAU est une clé de données de 32 octets "
+        "créée par cette clé"),
+}
 
 
 class EnveloppeIndechiffrable(RuntimeError):
@@ -118,7 +156,13 @@ class CleInconnue(RuntimeError):
 class TrousseauRefuse(RuntimeError):
     """La déclaration des clés de cette instance est incohérente, ou une clé déclarée
     ne s'ouvre pas : le serveur refuse de démarrer, le message nomme pourquoi. Il ne
-    porte jamais une clé, ni le jeton de Key Manager."""
+    porte jamais une clé, ni le jeton de Key Manager. Quand c'est une clé enveloppée qui ne
+    s'ouvre pas, `raison` est un mot de `REFUS_KEY_MANAGER`, et `code` le statut HTTP."""
+
+    def __init__(self, message: str, *, raison: str = "", code: Optional[int] = None):
+        super().__init__(message)
+        self.raison = raison
+        self.code = code
 
 
 class KeyManagerInjoignable(TrousseauRefuse):
@@ -271,28 +315,87 @@ def _jeton_key_manager() -> str:
     `LoadCredential=scw-kms`) — jamais de l'environnement."""
     dossier = os.environ.get("CREDENTIALS_DIRECTORY", "")
     if not dossier:
-        raise TrousseauRefuse(
-            "Key Manager : aucune clé d'API — l'unité doit passer "
-            f"LoadCredential={CREDENTIAL_KMS}:/etc/oto-mcp/{CREDENTIAL_KMS}.key — "
-            "démarrage refusé")
+        raise _acces_non_fourni("aucune clé d'API")
     try:
-        jeton = (Path(dossier) / CREDENTIAL_KMS).read_text(encoding="utf-8").strip()
+        contenu = (Path(dossier) / CREDENTIAL_KMS).read_bytes()
     except OSError as erreur:
-        raise TrousseauRefuse(
-            f"Key Manager : clé d'API illisible ({type(erreur).__name__}) — l'unité doit "
-            f"passer LoadCredential={CREDENTIAL_KMS}:/etc/oto-mcp/{CREDENTIAL_KMS}.key "
-            "— démarrage refusé") from None
-    if not jeton:
-        raise TrousseauRefuse("Key Manager : clé d'API vide — démarrage refusé")
-    return jeton
+        raise _acces_non_fourni(f"clé d'API illisible, {type(erreur).__name__}") from None
+    forme = _FICHIER_CLE_API.fullmatch(contenu)
+    if forme is None:
+        raise TrousseauRefuse(_texte_du_refus("acces_illisible", _defaut_du_fichier(contenu)),
+                              raison="acces_illisible")
+    return forme[1].decode("ascii")
+
+
+def _defaut_du_fichier(contenu: bytes) -> str:
+    """Ce qui ne va pas dans le fichier de la clé d'API, sans rien en citer."""
+    if not contenu.strip():
+        return "vide"
+    if b"\n" in contenu.removesuffix(b"\n"):
+        return "plusieurs lignes"
+    if re.search(rb"\s", contenu.removesuffix(b"\n")):
+        return "un espace ou un retour chariot"
+    return "pas la forme d'une clé secrète Scaleway"
+
+
+def _acces_non_fourni(constat: str) -> TrousseauRefuse:
+    return TrousseauRefuse(_texte_du_refus("acces_non_fourni", constat),
+                           raison="acces_non_fourni")
+
+
+def _constat_et_geste(raison: str) -> tuple[str, str]:
+    """Le texte fixe d'un refus, où le fichier attendu porte son chemin quand le rôle le
+    donne (`OTO_MCP_KMS_FICHIER`, dérivé de la déclaration d'une instance cible)."""
+    constat, geste = REFUS_KEY_MANAGER[raison]
+    fichier = os.environ.get("OTO_MCP_KMS_FICHIER", "").strip()
+    return constat, geste.replace("<fichier de la clé d'API>", fichier) if fichier else geste
+
+
+def _texte_du_refus(raison: str, precision: str) -> str:
+    constat, geste = _constat_et_geste(raison)
+    return f"Key Manager : {constat} ({precision}) — {geste} — démarrage refusé"
+
+
+def _cle_abregee(cle: str) -> str:
+    """De quoi reconnaître une clé Key Manager au journal, jamais son identifiant entier."""
+    return cle[:8] + "…"
+
+
+def _refus_de_key_manager(code: int, cle: str, region: str) -> TrousseauRefuse:
+    """Le refus d'un 4xx, classé par son code. Le corps de la réponse n'est ni lu ni cité.
+    Observés sur le service : 403, droit absent ; 412, clé désactivée ou en attente de
+    suppression."""
+    raison = ("droit_refuse" if code in (401, 403) else
+              "cle_indisponible" if code in (404, 409, 410, 412) else "demande_refusee")
+    precision = f"HTTP {code}, clé {_cle_abregee(cle)}, région {region}"
+    return TrousseauRefuse(_texte_du_refus(raison, precision), raison=raison, code=code)
+
+
+class ReponseCoupee(http.client.HTTPException):
+    """Un corps qui n'est pas du JSON entier : la connexion s'est fermée avant la fin."""
+
+
+def _lire_reponse(reponse):
+    """L'objet JSON de la réponse. Le délai du socket repart à chaque morceau reçu : la
+    lecture est bornée à `KMS_DELAI_S` s dans son ensemble."""
+    limite = time.monotonic() + KMS_DELAI_S
+    morceaux = []
+    while morceau := reponse.read1(65536):
+        morceaux.append(morceau)
+        if time.monotonic() > limite:
+            raise TimeoutError
+    try:
+        return json.loads(b"".join(morceaux).decode("utf-8"))
+    except ValueError:
+        raise ReponseCoupee from None
 
 
 def dechiffrer_par_key_manager(chiffre: str, cle: str, region: str, jeton: str) -> bytes:
     """`Decrypt` de Scaleway Key Manager : la clé de données en clair, en octets.
 
-    `KMS_ESSAIS` essais de `KMS_DELAI_S` s sur une panne de réseau, un 429 ou un 5xx,
-    puis `KeyManagerInjoignable`. Un autre refus (4xx : droits, clé inconnue, chiffré
-    refusé) ne se rejoue pas. Aucun message ne porte le jeton."""
+    `KMS_ESSAIS` essais de `KMS_DELAI_S` s sur une panne de réseau, une réponse coupée,
+    un 429 ou un 5xx, puis `KeyManagerInjoignable`. Un autre refus (4xx : droits, clé
+    inconnue, chiffré refusé) ne se rejoue pas. Aucun message ne porte le jeton."""
     url = KMS_API.format(region=urllib.parse.quote(region, safe=""),
                          cle=urllib.parse.quote(cle, safe=""))
     corps = json.dumps({"ciphertext": chiffre}).encode("utf-8")
@@ -303,55 +406,70 @@ def dechiffrer_par_key_manager(chiffre: str, cle: str, region: str, jeton: str) 
             headers={"X-Auth-Token": jeton, "Content-Type": "application/json"})
         try:
             with _ouvrir(requete, timeout=KMS_DELAI_S) as reponse:
-                brut = reponse.read()
+                objet = _lire_reponse(reponse)
         except urllib.error.HTTPError as erreur:
             if erreur.code != 429 and erreur.code < 500:
-                raise TrousseauRefuse(
-                    f"Key Manager refuse le déchiffrement : clé {cle}, région {region}, "
-                    f"HTTP {erreur.code} — démarrage refusé") from None
+                raise _refus_de_key_manager(erreur.code, cle, region) from None
             dernier = f"HTTP {erreur.code}"
-        except OSError as erreur:   # URLError, délai dépassé, connexion refusée
+        # URLError, délai dépassé, connexion refusée ou fermée ; réponse coupée
+        except (OSError, http.client.HTTPException) as erreur:
             dernier = type(erreur).__name__
         else:
-            return _clair_de_la_reponse(brut, cle, region)
+            return _clair_de_la_reponse(objet, cle, region)
         logger.warning("Key Manager : essai %d/%d en échec (clé %s, région %s : %s)",
-                       essai, KMS_ESSAIS, cle, region, dernier)
+                       essai, KMS_ESSAIS, _cle_abregee(cle), region, dernier)
         if essai < KMS_ESSAIS:
             time.sleep(KMS_PAUSE_S)
     raise KeyManagerInjoignable(
-        f"Key Manager injoignable : clé {cle}, région {region} — démarrage refusé "
-        f"({KMS_ESSAIS} essais de {KMS_DELAI_S} s, dernier : {dernier})")
+        f"Key Manager injoignable : clé {_cle_abregee(cle)}, région {region} — démarrage refusé "
+        f"({KMS_ESSAIS} essais de {KMS_DELAI_S} s, dernier : {dernier})",
+        raison="injoignable")
 
 
-def _clair_de_la_reponse(brut: bytes, cle: str, region: str) -> bytes:
+def _clair_de_la_reponse(objet, cle: str, region: str) -> bytes:
     try:
-        clair = base64.b64decode(json.loads(brut.decode("utf-8"))["plaintext"],
-                                 validate=True)
+        clair = base64.b64decode(objet["plaintext"], validate=True)
     except (ValueError, KeyError, TypeError):
-        raise TrousseauRefuse(f"Key Manager : réponse illisible pour la clé {cle}, "
-                              f"région {region} — démarrage refusé") from None
+        raise TrousseauRefuse(f"Key Manager : réponse illisible pour la clé {_cle_abregee(cle)}, "
+                              f"région {region} — démarrage refusé",
+                              raison="reponse_inattendue") from None
     return clair
 
 
 def _cles_enveloppees(d: Declaration) -> dict[int, bytes]:
     """Les clés enveloppées de `d`, ouvertes par Key Manager UNE fois par processus (et
-    de nouveau seulement si la déclaration change). Elles ne quittent pas la RAM."""
+    de nouveau seulement si la déclaration change). Elles ne quittent pas la RAM.
+
+    Un refus se dit ICI au journal : la trace d'un processus qui s'arrête s'écrit sans
+    message (`journal_erreurs`)."""
     global _OUVERTES
     signature = (d.kms_cle, d.kms_region, d.enveloppees)
     with _VERROU:
         if _OUVERTES is not None and _OUVERTES[0] == signature:
             return _OUVERTES[1]
-        jeton = _jeton_key_manager()
-        cles = {}
-        for key_ref, chiffre in d.enveloppees:
-            cle = dechiffrer_par_key_manager(chiffre, d.kms_cle, d.kms_region, jeton)
-            if len(cle) != 32:
-                raise TrousseauRefuse(
-                    f"OTO_MCP_TROUSSEAU : la clé {_nom_ref(key_ref)} ouverte par Key "
-                    f"Manager ne fait pas 32 octets (AES-256) — démarrage refusé")
-            cles[key_ref] = cle
+        try:
+            cles = _ouvrir_les_enveloppees(d)
+        except TrousseauRefuse as refus:
+            constat, geste = _constat_et_geste(refus.raison)
+            logger.error("coffre : REFUS — Key Manager : %s%s — %s — démarrage refusé",
+                         constat, f" (HTTP {refus.code})" if refus.code else "", geste)
+            raise
         _OUVERTES = (signature, cles)
         return cles
+
+
+def _ouvrir_les_enveloppees(d: Declaration) -> dict[int, bytes]:
+    jeton = _jeton_key_manager()
+    cles = {}
+    for key_ref, chiffre in d.enveloppees:
+        cle = dechiffrer_par_key_manager(chiffre, d.kms_cle, d.kms_region, jeton)
+        if len(cle) != 32:
+            raise TrousseauRefuse(
+                f"OTO_MCP_TROUSSEAU : la clé {_nom_ref(key_ref)} ouverte par Key "
+                f"Manager ne fait pas 32 octets (AES-256) — démarrage refusé",
+                raison="reponse_inattendue")
+        cles[key_ref] = cle
+    return cles
 
 
 def trousseau() -> dict[int, bytes]:
@@ -411,7 +529,7 @@ def charger_trousseau() -> None:
             "OTO_MCP_TROUSSEAU (mode Key Manager) — démarrage refusé")
     for key_ref, cle in sorted(cles.items()):
         origine = ("plate, OTO_MCP_MASTER_KEY" if key_ref == CLE_PLATE else
-                   f"Key Manager, clé {d.kms_cle}, région {d.kms_region}")
+                   f"Key Manager, clé {_cle_abregee(d.kms_cle)}, région {d.kms_region}")
         logger.info("coffre : clé key_ref=%s chargée (%s), empreinte %s",
                     _nom_ref(key_ref), origine, empreinte_cle(cle)[:12])
     logger.info("coffre : mode %s, écriture sous key_ref=%s", mode(d), _nom_ref(d.ecriture))

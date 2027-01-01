@@ -452,6 +452,24 @@ fournisseur qui le déclarerait (aucun à ce jour). Limite connue : AI Ark refus
 point d'accès, une clé peut donc être marquée « à sec » alors qu'un autre point d'accès
 répond encore.
 
+#### Écriture dont la réponse est perdue
+
+Un délai, une coupure ou un 5xx ne dit pas que rien n'a été fait. La règle est unique
+(`lost_answer.py`) ; la taxonomie en tire deux textes selon le geste
+(`error_taxonomy.for_a_write`, posé par `error_envelope.selon_le_geste`, appel direct et
+cible d'`oto_call`) :
+
+- **lecture** : « retry in a moment », réessayable ;
+- **écriture** : même `code`, `retryable: false`, « The action MAY have been done: check
+  before calling again. ». Le geste vient de `tools/effets.py` (`ecrit`) ; un outil ou une
+  `op` sans effet déclaré est une écriture ;
+- **refus sûrs** (4xx sauf 408, 429, connexion jamais ouverte) : inchangés ;
+- un outil qui sait que recommencer est sans dommage (une valeur posée, un fichier
+  remplacé, une lecture faite avant d'écrire) le déclare par
+  `with lost_answer.retry_is_safe():` et garde « retry » ;
+- un message que l'outil rédige lui-même (`McpError`) est servi tel quel : c'est à lui de
+  dire le doute (`email_send`, `_microsoft_graph.run_write`).
+
 #### Clé refusée, vue à l'APPEL (07/10/2026)
 
 Même chemin pour une clé que l'amont **refuse** : sans lui, seule la sonde la peignait

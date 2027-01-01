@@ -76,10 +76,20 @@ BG_PYTHON=/opt/oto-mcp-python/cpython-3.12.14-linux-x86_64-gnu/bin/python3.12
 # Un régime à moitié posé refuse : la couleur ne démarre pas, rien ne bascule.
 SERVICE_ENV=/opt/oto-mcp/.env
 MIGRATION_ENV=/etc/oto-mcp/migration.env
+LANCEUR_ENV=/etc/oto-mcp/lanceur-prod.env
+# Notre box n'a qu'un rôle : un seul accès (une instance cible en a un par rôle).
+CLE_KMS=/etc/oto-mcp/scw-kms.key
 # La valeur d'une variable dans un fichier d'environnement (la dernière ligne fait foi).
 valeur_de() { sed -n "s/^$1=//p" "$2" 2>/dev/null | tail -n 1; }
 bg_garde_avant_demarrage() {
-  local arbre=$1 role_service role_migration droits
+  local arbre=$1 role_service role_migration droits optionnels
+  # Un trousseau déclaré : l'unité à démarrer doit recevoir la clé d'API de Key Manager,
+  # sinon refus ici, avant de toucher à la base (bg_acces_key_manager, bibliothèque).
+  bg_trousseau_declare_ailleurs "${BG_UNIT}@${arbre##*-}.service" "$LANCEUR_ENV" && return 1
+  optionnels=$(valeur_de OTO_SECRETS_OPTIONNELS "$LANCEUR_ENV")
+  case " ${optionnels//[\"\']/} " in
+    *" OTO_MCP_TROUSSEAU "*) bg_acces_key_manager "${BG_UNIT}@${arbre##*-}.service" "$CLE_KMS" || return 1 ;;
+  esac
   role_service=$(valeur_de OTO_MCP_APP_ROLE "$SERVICE_ENV")
   if [ -f "$SERVICE_ENV" ] && grep -q '^OTO_MCP_MIGRATION_DATABASE_URL=' "$SERVICE_ENV"; then
     echo "migrations : REFUS — OTO_MCP_MIGRATION_DATABASE_URL est dans $SERVICE_ENV, l'environnement du service" >&2

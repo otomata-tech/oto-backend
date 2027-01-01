@@ -48,7 +48,7 @@ LIGNE_SQL = {
     "ok": True,
     "error": None,
     "sub": "u-1",
-    "email": "alexis@otomata.tech",
+    "email": "jane-example@example.com",
     "run_id": 7,
     "run_label": "Enrichissement",
     "doctrine": "enrichissement-lead",

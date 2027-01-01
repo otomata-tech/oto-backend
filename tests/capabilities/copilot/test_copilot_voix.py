@@ -79,11 +79,11 @@ def _dire(fil, contenu):
 def test_une_synthese_par_le_chemin_normal(appels, monkeypatch):
     vus, _ = appels
     monkeypatch.delenv("OTO_COPILOT_VOICE_ID", raising=False)
-    e = _dire(_fil(), [{"type": "text", "text": "Bonjour **Julien**."}])
+    e = _dire(_fil(), [{"type": "text", "text": "Bonjour **Camille**."}])
     assert e == {"type": "audio", "url": "https://media.test/speech.mp3?sig=x",
-                 "content_type": "audio/mpeg", "chars": len("Bonjour Julien.")}
+                 "content_type": "audio/mpeg", "chars": len("Bonjour Camille.")}
     assert vus == [(["elevenlabs_act"], "u-a", "elevenlabs_act", {
-        "op": "create_speech", "text": "Bonjour Julien.", "voice_id": voix.VOIX_PAR_DEFAUT,
+        "op": "create_speech", "text": "Bonjour Camille.", "voice_id": voix.VOIX_PAR_DEFAUT,
         "model_id": "eleven_flash_v2_5", "output_format": "mp3_44100_128"},
         {"org": 7, "projet": 3, "run_id": "run-1"})]
 

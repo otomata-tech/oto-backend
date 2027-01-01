@@ -474,9 +474,9 @@ _PATCHABLE = {
     "title": "CTO", "account_id": "a1", "email": "ada@acme.com",
     "website_url": "https://acme.com", "label_names": ["Q3"],
     "contact_stage_id": "s1", "present_raw_address": "Paris, France",
-    "direct_phone": "+33100000001", "corporate_phone": "+33100000002",
-    "mobile_phone": "+33600000000", "home_phone": "+33100000003",
-    "other_phone": "+33100000004",
+    "direct_phone": "+33199000001", "corporate_phone": "+33199000002",
+    "mobile_phone": "+33639980000", "home_phone": "+33199000003",
+    "other_phone": "+33199000004",
     "typed_custom_fields": {"60c39ed82bd02f01154c470a": "2026-08-07"},
 }
 

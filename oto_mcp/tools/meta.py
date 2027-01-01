@@ -207,6 +207,11 @@ async def _resolve_tool(ctx: Context, name: str):
     return await resoudre_outil(ctx.fastmcp, name)
 
 
+async def _tel_quel(tool):
+    """The already-resolved object, for a guard that awaits it."""
+    return tool
+
+
 async def _parameters_of(tool) -> Optional[dict]:
     return getattr(tool, "parameters", None)
 
@@ -429,7 +434,9 @@ async def executer_cible(tool, sub: Optional[str], name: str, demande: str,
         # The envelope's row reads the served message back: it keeps the target's trace,
         # carried up below with the rest of the record.
         calllog.noter_refus_de_la_cible(target_trace, name, e, args)
-        info = error_taxonomy.classify(e)
+        from ..middleware.error_envelope import selon_le_geste  # lazy: import cycle
+        info = await selon_le_geste(error_taxonomy.classify(e), e, lambda: _tel_quel(tool),
+                                    args)
         code_compte, message = _compte_a_nommer(e, info.message)
         # Same health tracking as the envelope (`ErrorEnvelopeMiddleware`), which this
         # out-of-chain path does not cross: the key served to the TARGET is marked.

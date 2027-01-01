@@ -346,7 +346,8 @@ def _rotation_writer_for(jeton_lu: str, instance: tuple | None = None):
 
 
 def _rotation_writer(rc, jeton_lu: str):
-    """Persists the RENEWED refresh token, where the old one was read.
+    """For the PROBE (a call's own renewal: `tools/salesforce_session.py`). Persists the
+    RENEWED refresh token, where the old one was read.
 
     Salesforce enforces rotation (RTR) on External Client Apps: each
     refresh invalidates the token used and returns a new one. Not writing
@@ -362,6 +363,7 @@ def _rotation_writer(rc, jeton_lu: str):
     exactly the gesture Salesforce interprets as an attack.
     """
     from .. import credentials_store
+    from ..db import _connect
 
     def _write(token_data: dict) -> None:
         # `on_refresh` is only invoked AFTER a SUCCESSFUL access-token refresh (never
@@ -375,25 +377,18 @@ def _rotation_writer(rc, jeton_lu: str):
         # No rotation, or platform grant (no vault row to rewrite).
         if not nouveau or nouveau == jeton_lu or rc.entity_type is None:
             return
-        row = credentials_store.get_credential_with_meta(
-            rc.entity_type, rc.entity_id, "salesforce", account=rc.account)
-        if not row or not row.get("secret"):
-            return
-        champs = credentials_store.unpack_secret("salesforce", row["secret"])
-        if champs.get("refresh_token") != jeton_lu:
-            return  # someone else already rotated: their value is more recent
-        # ⚠️ `meta` MUST be passed again. The upsert does `meta = EXCLUDED.meta` with
-        # `json.dumps(meta or {})`: omitting the argument is not "leave the
-        # meta alone", it OVERWRITES it with {}. Since rotation rewrites on every tool
-        # call, the previous version wiped `instance_url`/`identity_url`/
-        # `connected_at` on first use — we then no longer knew which Salesforce
-        # org the key pointed to. Spotted on 03/08, on a key that had rotated
-        # since the day before while a fresh key still had its meta intact.
-        credentials_store.set_credential(
-            rc.entity_type, rc.entity_id, "salesforce",
-            credentials_store.pack_secret("salesforce",
-                                          {**champs, "refresh_token": nouveau}),
-            account=rc.account, meta=row.get("meta") or {})
+        # `meta` and `set_by` stay as they are, and a row that is gone is never recreated.
+        with _connect() as conn:
+            row = credentials_store.get_credential_for_update(
+                conn, rc.entity_type, rc.entity_id, "salesforce", rc.account)
+            champs = (credentials_store.unpack_secret("salesforce", row["secret"])
+                      if row else {})
+            if champs.get("refresh_token") != jeton_lu:
+                return  # gone, or rotated by someone else: their value is more recent
+            credentials_store.remplacer_secret(
+                conn, rc.entity_type, rc.entity_id, "salesforce", rc.account,
+                attendu=row["secret"], nouveau=credentials_store.pack_secret(
+                    "salesforce", {**champs, "refresh_token": nouveau}))
 
     return _write
 
@@ -456,40 +451,44 @@ def register(mcp: FastMCP) -> None:
     from oto.tools.salesforce import SalesforceAuthError
     from oto.tools.salesforce.client import SalesforceClient
 
-    def _client() -> tuple[SalesforceClient, "access.ResolvedCredential"]:
+    from .salesforce_session import SalesforceConnectionChanged, Session
+
+    def _client() -> tuple[SalesforceClient, Session]:
         # We go through `resolve_credential` (not `resolve_credential_fields`) because
         # we need the cascade's winning ENTITY: under rotation, the renewed token must be
         # rewritten exactly where it was read — member key, team key
         # or org key — otherwise we file it at the wrong level. The same entity
-        # also serves to mark a rejected row (oto#25 lot b2, `rc` returned to the caller).
+        # also serves to mark a rejected row (oto#25 lot b2, the session returned to the caller).
         rc = access.resolve_credential("salesforce")
         creds = rc.fields
         titulaire = egress.titulaire_de(rc.entity_type, rc.entity_id)
         login_url = _login_url(creds.get("login_url"), titulaire=titulaire)
+        session = Session(rc)
         client = SalesforceClient(
             client_id=creds.get("client_id"),
             client_secret=creds.get("client_secret"),
             refresh_token=creds.get("refresh_token"),
             login_url=login_url,
-            on_refresh=_rotation_writer(rc, creds.get("refresh_token") or ""),
+            on_refresh=session.recu,
             session=_session(login_url, titulaire=titulaire),
         )
-        return client, rc
+        return session.brancher(client), session
 
     @contextmanager
-    def _marks_rejection(rc):
+    def _marks_rejection(session):
         """On `SalesforceAuthError` (REFRESH refusal — dead grant; never a bare 401
         from an application gesture on a specific record, with an otherwise
         healthy key — see `oto.tools.salesforce.client`, the only place that raises it), marks the
-        VAULT row actually served as rejected (`connectors.health.mark_rejected`,
-        same scope guard as `verify`), THEN RE-RAISES — marking is never a
+        VAULT row actually served as rejected (`Session.marquer`, same scope guard as
+        `verify`), unless it was replaced meanwhile, THEN RE-RAISES — marking is never a
         fallback that swallows the real error (oto#25 lot b2)."""
         try:
             yield
         except SalesforceAuthError as e:
-            connector_health.mark_rejected(
-                rc.entity_type, rc.entity_id, "salesforce", rc.account, str(e))
+            session.marquer(str(e))
             raise
+        except SalesforceConnectionChanged as e:
+            raise _bad(str(e)) from e
 
     @mcp.tool()
     def salesforce_describe(sobject: str, verbose: bool = False) -> dict:
@@ -507,8 +506,8 @@ def register(mcp: FastMCP) -> None:
                 need something the projection drops (child relationships, layouts);
                 expect it to be truncated by the client.
         """
-        client, rc = _client()
-        with _marks_rejection(rc):
+        client, session = _client()
+        with _marks_rejection(session):
             raw = client.describe(sobject)
         return raw if verbose else _project_describe(raw)
 
@@ -598,9 +597,9 @@ def register(mcp: FastMCP) -> None:
         # the client — hence never, via a derived path, a write.
         if op not in _RECORD_OPS:
             raise _bad(_RECORD_OPS_ERROR)
-        client, rc = _client()
+        client, session = _client()
 
-        with _marks_rejection(rc):
+        with _marks_rejection(session):
             # ---- reads ---------------------------------------------------------
             if op == "list":
                 return client.list_records(sobject, fields=fields, where=where,
@@ -661,8 +660,8 @@ def register(mcp: FastMCP) -> None:
         """
         if op not in _QUERY_OPS:
             raise _bad(_QUERY_OPS_ERROR)
-        client, rc = _client()
-        with _marks_rejection(rc):
+        client, session = _client()
+        with _marks_rejection(session):
             if op == "soql":
                 return client.query(_need(query, "query", op))
             if op == "sosl":
@@ -693,8 +692,8 @@ def register(mcp: FastMCP) -> None:
         """
         if op not in _NOTE_OPS:
             raise _bad(_NOTE_OPS_ERROR)
-        client, rc = _client()
-        with _marks_rejection(rc):
+        client, session = _client()
+        with _marks_rejection(session):
             if op == "list":
                 return {"notes": client.list_notes(record_id)}
             if op == "create":

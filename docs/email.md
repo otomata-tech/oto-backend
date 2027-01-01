@@ -142,6 +142,12 @@ démarrage par `identite_instance.verifier`) — l'un ou l'autre, jamais les deu
   en-tête additionnel). Le refus d'expéditeur signalé en erreur (`_relais_refuse`) est
   propre au relais (son allowlist `MAILER_FROM_DOMAINS`) ; un refus TEM se journalise
   comme celui d'une org (`send_via_scaleway_tem`), best-effort.
+- **Trois issues, pas deux** : envoyé, refusé à coup sûr (4xx, clé absente, connexion
+  jamais ouverte), **inconnu** (délai, coupure, 5xx, 408 : le mail a pu partir ;
+  `lost_answer.py`). `email_send` passe `lever=True` et dit laquelle, avec la vraie cause ;
+  les emails de plateforme gardent le contrat best-effort, où `False` confond les deux
+  dernières. ⚠️ La file des envois programmés retente un `False` (3 essais), issue
+  inconnue comprise.
 - Un relais déclaré **par l'appelant** (`mailer_url` + `bearer`, l'activation d'un
   tenant) passe toujours par ce relais : le transport de l'instance n'intervient pas.
 - **Une partie `text/plain` part avec chaque mail de plateforme** (06/11/2026) :

@@ -81,6 +81,7 @@ def test_transfer_loss_of_control_requires_confirmation(monkeypatch):
     _wire(monkeypatch)
     monkeypatch.setattr(R.db, "get_users_by_email", lambda e: [{"sub": "u2", "email": e}])
     called = {"n": 0}
+    monkeypatch.setattr(R.db, "get_project_by_id", lambda i: PROW)
     monkeypatch.setattr(R.ownership, "transfer", lambda *a: called.update(n=called["n"] + 1))
     with pytest.raises(AuthzDenied) as e:
         R._resources(CTX, R.ResourceInput(op="transfer", resource_type="project",
@@ -95,6 +96,7 @@ def test_transfer_to_unadmined_org_requires_confirmation(monkeypatch):
     _wire(monkeypatch)
     monkeypatch.setattr(R.roles, "is_org_member", lambda sub, oid: oid == 35)  # membre, pas admin
     monkeypatch.setattr(R.org_store, "get_org", lambda oid: {"name": "acme"})
+    monkeypatch.setattr(R.db, "get_project_by_id", lambda i: PROW)
     monkeypatch.setattr(R.ownership, "transfer", lambda *a: None)
     with pytest.raises(AuthzDenied) as e:
         R._resources(CTX, R.ResourceInput(op="transfer", resource_type="project",

@@ -1282,6 +1282,12 @@ def main():
     # doit pas empêcher le serveur de répondre — mais il le dit dans le journal.
     _prepare_database()
 
+    # Les pièces jointes temporaires qu'un arrêt brutal a laissées sur le disque. Au
+    # démarrage et pas dans la maintenance quotidienne : son unité a un dossier temporaire
+    # à elle (`PrivateTmp`), elle ne verrait pas celui du service. Ne lève jamais.
+    from .tools import gmail
+    gmail.purge_orphan_attachments()
+
     global mcp
     if transport in ("http", "streamable_http"):
         host = os.environ.get("HOST", "127.0.0.1")

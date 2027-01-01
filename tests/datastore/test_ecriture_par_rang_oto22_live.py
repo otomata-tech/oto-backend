@@ -121,12 +121,12 @@ def _table(schema: dict, contacts: list) -> tuple:
     ns = str(ns_id)
     st = make_store(SUB)
     st.set_schema(ns, schema)
-    rid = st.append_row(ns, {"siren": "552032534"})["_id"]
-    _poser_a_la_main(ns_id, rid, {"siren": "552032534", "contacts": contacts})
+    rid = st.append_row(ns, {"siren": "000001677"})["_id"]
+    _poser_a_la_main(ns_id, rid, {"siren": "000001677", "contacts": contacts})
     return st, ns, ns_id, rid
 
 
-ADA = {"nom": "Ada", "email": {"valeur": "ada@exemple.fr", "origine": "ada@import.fr",
+ADA = {"nom": "Ada", "email": {"valeur": "ada@exemple.fr", "origine": "ada@import.example",
                                "comment": "fichier client"}}
 BOB = {"nom": "Bob", "email": "bob@exemple.fr"}
 
@@ -146,20 +146,20 @@ def _refus(geste) -> RowValidationError:
 
 def test_un_attribut_s_ecrit_a_son_rang_et_rien_d_autre_ne_bouge(table):
     st, ns, ns_id, rid = table
-    st.update_row(ns, rid, {"contacts[1].email": "bob@neuf.fr"})
+    st.update_row(ns, rid, {"contacts[1].email": "bob@neuf.example"})
     assert _stockee(ns_id, rid)["contacts"] == [
-        ADA, {"nom": "Bob", "email": "bob@neuf.fr"}]
+        ADA, {"nom": "Bob", "email": "bob@neuf.example"}]
 
 
 def test_l_attribut_suit_la_regle_des_colonnes_l_origine_survit_le_comment_tombe(table):
     st, ns, ns_id, rid = table
-    st.update_row(ns, rid, {"contacts[0].email": "ada@neuf.fr"})
+    st.update_row(ns, rid, {"contacts[0].email": "ada@neuf.example"})
     assert _stockee(ns_id, rid)["contacts"][0]["email"] == {
-        "valeur": "ada@neuf.fr", "origine": "ada@import.fr"}
-    st.update_row(ns, rid, {"contacts[0].email": {"valeur": "ada@neuf.fr",
+        "valeur": "ada@neuf.example", "origine": "ada@import.example"}
+    st.update_row(ns, rid, {"contacts[0].email": {"valeur": "ada@neuf.example",
                                                   "comment": "site officiel"}})
     assert _stockee(ns_id, rid)["contacts"][0]["email"] == {
-        "valeur": "ada@neuf.fr", "origine": "ada@import.fr", "comment": "site officiel"}
+        "valeur": "ada@neuf.example", "origine": "ada@import.example", "comment": "site officiel"}
 
 
 def test_une_couche_seule_annote_l_attribut_en_place_sans_le_reecrire(table):
@@ -191,8 +191,8 @@ def test_les_rangs_d_un_geste_designent_la_liste_en_place(table):
     """`contacts[0]: null` et `contacts[1].email` dans le même geste : le rang 1 est
     BOB tel qu'il est en place, pas l'élément qui deviendrait le premier."""
     st, ns, ns_id, rid = table
-    st.update_row(ns, rid, {"contacts[0]": None, "contacts[1].email": "bob@neuf.fr"})
-    assert _stockee(ns_id, rid)["contacts"] == [{"nom": "Bob", "email": "bob@neuf.fr"}]
+    st.update_row(ns, rid, {"contacts[0]": None, "contacts[1].email": "bob@neuf.example"})
+    assert _stockee(ns_id, rid)["contacts"] == [{"nom": "Bob", "email": "bob@neuf.example"}]
 
 
 def test_supprimer_le_dernier_element_efface_la_colonne_et_le_dit(base):
@@ -205,10 +205,10 @@ def test_supprimer_le_dernier_element_efface_la_colonne_et_le_dit(base):
 def test_le_journal_porte_l_avant_et_l_apres_de_la_colonne(table):
     from oto_mcp.db import historique
     st, ns, ns_id, rid = table
-    st.update_row(ns, rid, {"contacts[1].email": "bob@neuf.fr"})
+    st.update_row(ns, rid, {"contacts[1].email": "bob@neuf.example"})
     diff = historique.revisions_de_ligne(ns_id, rid, champ="contacts")[0]["diff"]
     assert diff["contacts"]["avant"] == [ADA, BOB]
-    assert diff["contacts"]["apres"] == [ADA, {"nom": "Bob", "email": "bob@neuf.fr"}]
+    assert diff["contacts"]["apres"] == [ADA, {"nom": "Bob", "email": "bob@neuf.example"}]
 
 
 # ══ les refus nomment la forme qui aboutit ═════════════════════════════════════
@@ -256,8 +256,8 @@ def test_un_voisin_incomplet_ne_bloque_pas_l_element_ecrit(base):
     """L'élément de rang 0 n'a pas son `nom` requis (posé à la main) : écrire le rang 1
     passe, et le défaut du voisin ne bloque rien (J4, oto#140)."""
     st, ns, ns_id, rid = _table(SCHEMA, [{"email": "sans-nom@exemple.fr"}, BOB])
-    st.update_row(ns, rid, {"contacts[1].email": "bob@neuf.fr"})
-    assert _stockee(ns_id, rid)["contacts"][1]["email"] == "bob@neuf.fr"
+    st.update_row(ns, rid, {"contacts[1].email": "bob@neuf.example"})
+    assert _stockee(ns_id, rid)["contacts"][1]["email"] == "bob@neuf.example"
 
 
 def test_l_element_fautif_est_refuse_et_la_charge_ne_porte_que_lui(table):
@@ -288,10 +288,10 @@ def test_une_couche_exigee_ne_juge_que_l_element_ecrit(base):
 
 def test_la_fusion_par_cle_et_le_lot_ecrivent_par_rang(table):
     st, ns, ns_id, rid = table
-    st.append_row(ns, {"siren": "552032534", "contacts[1].email": "bob@cle.fr"},
+    st.append_row(ns, {"siren": "000001677", "contacts[1].email": "bob@cle.example"},
                   key="siren")
-    assert _stockee(ns_id, rid)["contacts"][1]["email"] == "bob@cle.fr"
-    recap = st.write_rows(ns, [{"siren": "552032534", "contacts[0].nom": "Ada L."}],
+    assert _stockee(ns_id, rid)["contacts"][1]["email"] == "bob@cle.example"
+    recap = st.write_rows(ns, [{"siren": "000001677", "contacts[0].nom": "Ada L."}],
                           key="siren")
     assert recap["updated"] == 1
     assert _stockee(ns_id, rid)["contacts"][0]["nom"] == "Ada L."
@@ -302,10 +302,10 @@ def test_une_ligne_creee_accepte_l_ajout_et_refuse_un_rang(table):
     st, ns, ns_id, _rid = table
     cree = st.append_row(ns, {"siren": "130025265", "contacts[+]": {"nom": "Cy"}})
     assert _stockee(ns_id, cree["_id"])["contacts"] == [{"nom": "Cy"}]
-    e = _refus(lambda: st.write_rows(ns, [{"siren": "356000000", "contacts[0].nom": "x"}],
+    e = _refus(lambda: st.write_rows(ns, [{"siren": "000001222", "contacts[0].nom": "x"}],
                                      key="siren"))
     assert "CREATES the row" in " ".join(e.errors)
-    assert db.datastore_find_row_id_by_key(ns_id, "siren", "356000000") is None
+    assert db.datastore_find_row_id_by_key(ns_id, "siren", "000001222") is None
 
 
 # ══ les faces : REST et MCP ════════════════════════════════════════════════════
@@ -313,9 +313,9 @@ def test_une_ligne_creee_accepte_l_ajout_et_refuse_un_rang(table):
 def test_la_face_REST_ecrit_par_rang_et_refuse_hors_bornes(client, table):
     _st, ns, ns_id, rid = table
     r = client.patch(f"/api/datastores/{ns}/rows/{rid}", headers=_h(),
-                     json={"contacts[1].email": "bob@rest.fr"})
+                     json={"contacts[1].email": "bob@rest.example"})
     assert r.status_code == 200, r.text
-    assert _stockee(ns_id, rid)["contacts"][1]["email"] == "bob@rest.fr"
+    assert _stockee(ns_id, rid)["contacts"][1]["email"] == "bob@rest.example"
     r = client.patch(f"/api/datastores/{ns}/rows/{rid}", headers=_h(),
                      json={"contacts[9].email": "x@y.fr"})
     assert r.status_code == 400 and "index 9 does not exist" in r.text, r.text

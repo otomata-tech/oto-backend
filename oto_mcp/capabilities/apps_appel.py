@@ -1056,7 +1056,8 @@ def _geste_recette(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
     if appelle:
         texte += f"; with your own accounts and access, it may call {', '.join(appelle)}"
     if "data_rows" in appelle:
-        texte += " (data_rows: any table you can read)"
+        texte += (" (data_rows: this organization's tables and its teams', and the one it "
+                  "writes into)")
     if ecrit:
         texte += f"; outside the app, it may write with {', '.join(ecrit)}"
     envois = ec.envoient(ecrit) if corps.get("allow_sending") else []

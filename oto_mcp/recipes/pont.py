@@ -333,6 +333,14 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
             return horloge(arguments)
         if outil == ec.CREATION_DE_TABLEAUX:
             return await _creer_des_tableaux(arguments)
+        if (outil == "data_rows" or not ec.hors_connecteur(outil)) \
+                and arguments.get("datastore") is not None:
+            # `data_rows` et les outils de connecteur qui prennent un tableau.
+            numero, refus = await run_in_threadpool(
+                tableau_designe_par_une_recette, arguments["datastore"], datastore, org_id)
+            if refus:
+                return refus
+            arguments = {**arguments, "datastore": numero}
         if outil == "data_rows":
             refus = _refus_lire(arguments)
             if refus:
@@ -679,6 +687,32 @@ def tableaux_hors_de_l_org(tableaux: list, org_id: Optional[int]) -> list:
         org, connue = ownership.org_ou_vit(ownership.TYPE_RESSOURCE_DATASTORE, ns)
         return connue and org is not None and int(org) == int(org_id)
     return [t for t in tableaux if not dedans(str(t))]
+
+
+def tableau_designe_par_une_recette(valeur: Any, cible: Any,
+                                    org_id: Optional[int]) -> tuple[Optional[str], Optional[dict]]:
+    """Sync (base) : `(numéro, None)` du tableau qu'un appel de recette désigne, ou
+    `(None, refus)`. Le tableau du lanceur (`cible`) passe ; un autre suit la règle de
+    `tables`. Un numéro inconnu est laissé à l'outil, qui le refuse lui-même."""
+    from .. import access, ownership
+    from ..datastore import jetons
+    def lu(adresse: Any) -> Optional[int]:
+        try:
+            return _entier(jetons.resoudre(
+                str(adresse), None, resoudre_slot=access.resolve_datastore_ref)[0])
+        except Exception:  # noqa: BLE001 — une adresse qu'on ne sait pas lire est refusée
+            return None
+    numero = lu(valeur)
+    if numero is None:
+        return None, {"ok": False, "code": CODE_TABLEAU_HORS_ORG,
+                      "message": "A recipe names a table by its number (or a bound "
+                                 "`slot:`). Nothing was called."}
+    if (cible is None or numero != lu(cible)) \
+            and ownership.owner_of(ownership.TYPE_RESSOURCE_DATASTORE, str(numero)) \
+            and tableaux_hors_de_l_org([numero], org_id):
+        return None, {"ok": False, "code": CODE_TABLEAU_HORS_ORG,
+                      "message": message_tableaux_hors_de_l_org([numero], org_id)}
+    return str(numero), None
 
 
 def message_tableaux_hors_de_l_org(tableaux: list, org_id: Optional[int]) -> str:

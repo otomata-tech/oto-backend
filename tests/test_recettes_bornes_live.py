@@ -219,3 +219,31 @@ def test_une_version_rangee_au_dessus_du_plafond_s_arrete_a_la_borne(orgs, m):
     r = _appeler(m, "data_delete_row", {"id": "x"}, org_id=ici,
                  datastore=_table("org", ici), compteur=compteur, max_ecritures=10**6)
     assert r["code"] == "budget_exhausted" and compteur["stopped"] == "max_writes"
+
+
+def _lire(m, ns, *, org_id, datastore=None):
+    return _appeler(m, "data_rows", {"datastore": ns}, org_id=org_id, datastore=datastore)
+
+
+def test_data_rows_refuse_deja_le_tableau_d_une_autre_org(orgs, m):
+    ici, ailleurs, _ = orgs
+    assert _lire(m, _table("org", ailleurs), org_id=ici)["ok"] is False
+
+
+def test_data_rows_et_les_connecteurs_suivent_la_regle_de_tables(orgs, m):
+    ici, _, equipe = orgs
+    recus: list = []
+
+    @m.tool()
+    def waterfall_email_act(datastore: str = "") -> dict:
+        recus.append(datastore)
+        return {}
+    perso, org = _table("user", SUB), _table("group", equipe)
+    ecrire = dict(ecritures=frozenset({"waterfall_email_act"}), org_id=ici)
+    assert _lire(m, org, org_id=ici)["ok"]
+    assert _lire(m, perso, org_id=ici)["code"] == "table_outside_run_org"
+    assert _lire(m, perso, org_id=ici, datastore=perso)["ok"]
+    r = _appeler(m, "waterfall_email_act", {"datastore": perso}, **ecrire)
+    assert r["code"] == "table_outside_run_org" and recus == []
+    _appeler(m, "waterfall_email_act", {"datastore": org}, **ecrire)
+    assert recus == [org]

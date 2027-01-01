@@ -113,7 +113,10 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   TOUT outil de connecteur (ni outil de plateforme — hors `data_create_datastore` et les
   lectures d'organisation, ci-dessous —, ni connecteur à modèle : mêmes refus que ci-dessous) — ses lectures librement, ses écritures et ses envois s'il les DÉCLARE
   (« Écrire chez un tiers » ci-dessous) —, `data_rows`
-  (une page d'un tableau que l'appelant lit, `MAX_LIGNES_LUES`) et `data_write(rows, key)`
+  (une page d'un tableau que l'appelant lit, `MAX_LIGNES_LUES`) — `data_rows`, et tout outil
+  de connecteur appelé avec `datastore`, ne prend qu'un tableau de l'org du run ou d'une de
+  ses équipes, ou celui qu'`op=run` désigne, nommé par son numéro ou un `slot:` lié
+  (`table_outside_run_org` sinon) — et `data_write(rows, key)`
   — dans le tableau qu'`op=run` désigne (`datastore`) ou l'un de ceux que le CORPS
   déclare dans `tables` (liste fermée de numéros, ≤ 20, 19/12/2026 : le code nomme
   `datastore`) — un tableau de `tables` appartient à l'ORG DU RUN ou à l'une de ses

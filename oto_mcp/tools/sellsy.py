@@ -30,7 +30,7 @@ via `access.resolve_credential("sellsy", want="byo")`:
 byo-only: each org connects ITS OWN Sellsy account, there is no platform key to share.
 
 Quotas are per Sellsy account, shared by all its integrations: the client retries a
-429 (and a 502/503/504 on a read) within ~30 s per call, never past an exhausted day
+429 (and a 502/503/504 on a read) within 65 s per request, never past an exhausted day
 or month quota.
 
 Two guards are worth knowing before writing:
@@ -54,21 +54,11 @@ from mcp.types import ErrorData, INVALID_PARAMS
 from .. import access
 from ..connectors import verify as connector_verify
 
-# Seconds ONE Sellsy request may spend waiting on 429/5xx retries (lib >= 1.1.0,
-# `max_retry_wait=`; its default is 75 s). A tool call is cut at 120 s
+# Seconds ONE Sellsy request may spend waiting on 429/5xx retries (lib's default: 75 s). A tool call is cut at 120 s
 # (`OTO_BORNE_OUTIL_S`, bornes_processus) and a request has its own 30 s HTTP timeout:
 # 65 s still lets one wait to the next minute through (minute quota = 150 GET/min)
 # and leaves the call room to answer before the tool timeout.
 _MAX_RETRY_WAIT_S = 65.0
-
-
-def _new_client(cls, **kwargs):
-    """`cls(**kwargs)` with the retry budget above — without it on a lib older than
-    1.1.0, whose `SellsyClient` does not know `max_retry_wait` (TypeError)."""
-    try:
-        return cls(max_retry_wait=_MAX_RETRY_WAIT_S, **kwargs)
-    except TypeError:
-        return cls(**kwargs)
 
 
 # The two faces of the third party: agent name → API resource.
@@ -181,11 +171,12 @@ def register(mcp: FastMCP) -> None:
                 token = sellsy_auth.access_token_for(rc)
             except sellsy_auth.SellsyOAuthError as e:
                 raise _bad(str(e))
-            return _new_client(SellsyClient, access_token=token,
-                               renew_token=lambda old: sellsy_auth.renew_after_401(rc, old))
+            return SellsyClient(access_token=token, max_retry_wait=_MAX_RETRY_WAIT_S,
+                                renew_token=lambda old: sellsy_auth.renew_after_401(rc, old))
         creds = rc.fields
-        return _new_client(SellsyClient, client_id=creds.get("client_id"),
-                           client_secret=creds.get("client_secret"))
+        return SellsyClient(client_id=creds.get("client_id"),
+                            client_secret=creds.get("client_secret"),
+                            max_retry_wait=_MAX_RETRY_WAIT_S)
 
     @contextmanager
     def _upstream(c: Optional[SellsyClient] = None):

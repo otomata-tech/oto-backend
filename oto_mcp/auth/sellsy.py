@@ -14,8 +14,7 @@ authorization URL: Sellsy grants the scopes ticked on the app itself.
 
 **The app** is the instance operator's, set once (the `hubspot` / `meta_ads` pattern,
 `auth/app_instance`): `client_id` at the PLATFORM scope of `connector_settings`,
-`client_secret` in the vault —
-`oto_admin_connector_setting(op="set", connector="sellsy", key="client_id"|"client_secret")`.
+`client_secret` in the vault, both set over REST (`auth/app_instance.commande`).
 Its redirect URI is `<public base>/api/sellsy/oauth/callback`, registered byte for byte
 on the Sellsy app (one per instance: prod and preprod each).
 
@@ -27,10 +26,10 @@ on the Sellsy app (one per instance: prod and preprod each).
   over it rewrites `meta`, so the row goes back to the pasted shape.
 
 **Renewal is safe under concurrency** (the `hubspot` / `ubersuggest` pattern): under a PG
-advisory lock on the ROW (across processes and instances), the row is re-read, a token a
-concurrent caller just got is reused, and the rotated refresh token is written in the
-same transaction. A dead grant is re-checked against the row before the row is marked
-"to reconnect" — never purged. Never refreshed in the callback.
+advisory lock on the ROW (across processes and instances), the row is re-read and a token
+a concurrent caller just got is reused. Sellsy's answer is written, cached or marked only
+on the row that was read (`auth/ligne_relue.py`); a dead grant marks it "to reconnect" —
+never purged. Never refreshed in the callback.
 """
 from __future__ import annotations
 
@@ -47,6 +46,7 @@ from .. import credentials_store
 from ..connectors import flow as connector_flow
 from . import flow as oauth_flow
 from . import pkce
+from .app_instance import commande
 
 logger = logging.getLogger(__name__)
 
@@ -84,10 +84,6 @@ def _coeur():
 # --- the app (client_id / client_secret) -------------------------------------
 
 _SETTINGS = ("client_id", "client_secret")
-_COMMAND = ('oto_admin_connector_setting(op="set", connector="sellsy", '
-            'key="<client_id|client_secret>", value="<value>")')
-
-
 def _settings() -> dict:
     """COLD read: start of a flow, return of a consent, a renewal (once a day per row)."""
     from . import app_instance
@@ -104,7 +100,8 @@ def app() -> tuple[str, str]:
         raise SellsyOAuthError(
             f"The Sellsy app is not configured on this instance: missing "
             f"{', '.join(missing)}. Nothing to do on your account — the instance operator "
-            f"sets them with {_COMMAND}. Meanwhile, a Sellsy personal API access pasted on "
+            f"sets them with {commande(CONNECTOR, '<client_id|client_secret>')}. Meanwhile, a "
+            "Sellsy personal API access pasted on "
             "the connector card works.")
     return poses["client_id"], poses["client_secret"]
 
@@ -298,8 +295,9 @@ def forget(access_token: str) -> None:
 def _verrou_ligne(row: tuple) -> Iterator[object]:
     """A transaction holding the renewal lock of ONE vault row (PG advisory lock)."""
     from ..db import _connect
+    from . import ligne_relue
 
-    with _connect() as conn:
+    with ligne_relue.un_a_la_fois("Sellsy", row), _connect() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
                      ("sellsy-refresh|" + "|".join(row),))
         yield conn
@@ -330,18 +328,30 @@ def _read_row(row: tuple) -> dict:
     return current
 
 
-def _renew(row: tuple, *, retry: bool = False) -> str:
+def _renew(row: tuple, resolu: str, *, depart: Optional[dict] = None,
+           retry: bool = False) -> str:
     """Under the row's lock: re-read, reuse a token a concurrent caller just got,
-    otherwise renew with the instance's app and write the rotation in the same
-    transaction."""
+    otherwise renew with the instance's app. Sellsy's answer is written or marked only if
+    the row still holds the secret that was sent. The connection is identified by
+    `connected_at`: a rotation keeps it, a reconnection changes it, and the call is then
+    refused rather than served on another connection."""
     from ..connectors import health as connector_health
+    from . import ligne_relue
 
     coeur = _coeur()
+    dead: Optional[SellsyReauthRequired] = None
+    if depart is None:  # the call's connection, read before any wait
+        depart = ligne_relue.meta_au_depart(_read_row(row), pack(resolu))
     with _verrou_ligne(row) as conn:
         current = _read_row(row)
-        refresh_token = refresh_token_of(current["secret"])
+        if (hit := _cached(row, resolu)):
+            return hit  # renewed by the call we waited for
+        if not ligne_relue.est_le_compte(depart, pack(resolu), current, "connected_at"):
+            raise SellsyOAuthError(ligne_relue.changee("Sellsy"))
+        sent = current["secret"]
+        refresh_token = refresh_token_of(sent)
         if (hit := _cached(row, refresh_token)):
-            return hit
+            return hit  # renewed while we waited for the lock
         meta = current.get("meta") or {}
         client_id, client_secret = app()
         if meta.get("client_id") and meta["client_id"] != client_id:
@@ -363,27 +373,35 @@ def _renew(row: tuple, *, retry: bool = False) -> str:
                     "Sellsy refused to renew the connection's token "
                     f"(HTTP {e.status_code}). This is usually the instance's Sellsy app "
                     "configuration, not your account.") from None
-            else:
-                new_refresh = grant.refresh_token or refresh_token
-                if new_refresh != refresh_token:
-                    credentials_store.set_credential(
-                        row[0], row[1], CONNECTOR, pack(new_refresh),
-                        set_by=current.get("set_by"), meta=meta, account=row[2], conn=conn)
+        if dead is None:
+            new_refresh = grant.refresh_token or refresh_token
+            same = credentials_store.remplacer_secret(
+                conn, row[0], row[1], CONNECTOR, row[2], attendu=sent,
+                nouveau=pack(new_refresh))
+            if same:
                 _keep(row, new_refresh, grant.access_token, int(grant.expires_in))
+                ligne_relue.suivre_la_rotation(_TOKENS, _LOCK, _key(row, resolu),
+                                               _key(row, new_refresh))
                 return grant.access_token
-    # A refusal is checked against the row before it marks anything: a secret that
-    # changed meanwhile is a reconnection, not a dead grant.
-    if not retry and refresh_token_of(_read_row(row)["secret"]) != refresh_token:
-        return _renew(row, retry=True)
-    connector_health.mark_rejected(row[0], row[1], CONNECTOR, row[2], str(dead),
-                                   verdict=connector_health.UNAUTHORIZED)
-    raise dead
+        else:
+            same = connector_health.mark_rejected_if_unchanged(
+                conn, row[0], row[1], CONNECTOR, row[2], str(dead), sent=sent,
+                verdict=connector_health.UNAUTHORIZED)
+    # Raised once the transaction is committed: the mark stays.
+    if dead is not None and same:
+        raise dead
+    now = _read_row(row)
+    if retry or not ligne_relue.meme_compte(meta, now.get("meta"), "connected_at",
+                                            inconnu=False):
+        raise SellsyOAuthError(ligne_relue.changee("Sellsy")) from dead
+    return _renew(row, resolu, depart=meta, retry=True)
 
 
 def access_token_for_row(row: tuple, secret: str) -> str:
     """A valid access token for the OAuth row `(entity_type, entity_id, account)`,
     renewed under the row's lock when it expires within a minute."""
-    return _cached(row, refresh_token_of(secret)) or _renew(row)
+    refresh_token = refresh_token_of(secret)
+    return _cached(row, refresh_token) or _renew(row, refresh_token)
 
 
 def access_token_for(rc) -> str:

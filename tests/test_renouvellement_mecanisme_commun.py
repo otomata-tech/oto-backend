@@ -32,6 +32,7 @@ SANS_RENOUVELER: dict[str, str] = {
     "connectors/api_apps.py": "refuse un jeton personnel sur une app partagée ; api_oauth renouvelle",
     "connectors/destination_de_carte.py": "nomme le champ d'un secret posé, sans le renouveler",
     "tools/hubspot.py": "la sonde lit l'état du jeton sans le renouveler",
+    "tools/sellsy.py": "le client prend son jeton d'auth/sellsy, qui renouvelle",
     "tools/stripe.py": "le client prend son jeton d'auth/stripe, qui renouvelle",
 }
 
@@ -51,7 +52,7 @@ BIBLIOTHEQUE: dict[str, str] = {
     "microsoft": "auth/microsoft.py",
     "planity": "ouvre une session par identifiants : aucun jeton au coffre",
     "salesforce": "tools/salesforce_session.py",
-    "sellsy": "clé d'application (client_credentials) : aucun jeton au coffre",
+    "sellsy": "auth/sellsy.py",
     "ubersuggest": "auth/ubersuggest.py",
     "zoho": "tools/zoho_session.py",
     "zohoanalytics": "tools/zohoanalytics.py",

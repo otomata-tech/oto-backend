@@ -86,7 +86,21 @@ class _Coffre:
             "secret": secret, "meta": dict(meta or {}), "set_by": set_by}
         self.ecritures.append(conn)
 
-    def marquer(self, entity_type, entity_id, provider, account, error, verdict=None):
+    def relire(self, conn, entity_type, entity_id, connector, account=""):
+        return self.get(entity_type, entity_id, connector, account)
+
+    def remplacer(self, conn, entity_type, entity_id, connector, account="", *,
+                  attendu, nouveau):
+        ligne = self.lignes.get((entity_type, entity_id, account))
+        if ligne is None or ligne["secret"] != attendu:
+            return False
+        if nouveau != attendu:
+            ligne["secret"] = nouveau
+            self.ecritures.append(conn)
+        return True
+
+    def marquer(self, entity_type, entity_id, provider, account, error, verdict=None,
+                conn=None):
         self.rejets.append((entity_type, entity_id, account, verdict))
 
 
@@ -111,6 +125,8 @@ def env(monkeypatch):
     monkeypatch.setattr(credentials_store, "get_credential_with_meta", coffre.get)
     monkeypatch.setattr(credentials_store, "set_credential", coffre.set)
     monkeypatch.setattr(connector_health, "mark_rejected", coffre.marquer)
+    monkeypatch.setattr(credentials_store, "remplacer_secret", coffre.remplacer)
+    monkeypatch.setattr(credentials_store, "get_credential_for_update", coffre.relire)
     monkeypatch.setattr("oto_mcp.access.current_org", lambda sub: ORG)
     monkeypatch.setattr("oto_mcp.access.current_group", lambda sub: None)
     monkeypatch.setattr("oto_mcp.roles.is_org_admin", lambda sub, org: False)
@@ -164,7 +180,7 @@ def test_missing_app_is_named_with_the_command(env, monkeypatch):
     _reglages(monkeypatch, {"client_id": "cid"})
     with pytest.raises(env.sa.SellsyOAuthError) as e:
         env.sa.build_auth_url(SUB)
-    assert "client_secret" in str(e.value) and "oto_admin_connector_setting" in str(e.value)
+    assert "client_secret" in str(e.value) and "POST /api/admin/connectors/settings" in str(e.value)
 
 
 def test_state_of_another_flow_is_refused(env):
@@ -284,6 +300,23 @@ def test_renew_after_401_drops_the_refused_token(env):
     assert env.sa.renew_after_401(rc, "at-old") == "at-new"
 
 
+def test_a_row_reconnected_during_the_call_is_neither_written_nor_marked(env, monkeypatch):
+    row = _oauth_row(env)
+    env.coffre.lignes[row]["meta"]["connected_at"] = "2026-12-01T00:00:00Z"
+
+    def reconnect_meanwhile(client_id, client_secret, refresh_token):
+        env.coffre.lignes[row] = {
+            "secret": env.sa.pack("rt-other"), "set_by": SUB,
+            "meta": {"auth": "oauth", "client_id": "cid",
+                     "connected_at": "2026-12-02T00:00:00Z"}}
+        raise _GrantExpired("invalid_grant", 400)
+
+    monkeypatch.setattr(env.coeur, "refresh", reconnect_meanwhile)
+    with pytest.raises(env.sa.SellsyOAuthError, match="changed during the call"):
+        env.sa.access_token_for_row(row, env.sa.pack("rt-1"))
+    assert env.coffre.rejets == [] and env.coffre.ecritures == []
+
+
 # ── Outils ──────────────────────────────────────────────────────────────────
 
 def _tool(monkeypatch, rc):
@@ -324,21 +357,10 @@ def test_tools_still_serve_a_pasted_personal_access(env, monkeypatch):
 
 
 def test_tool_client_caps_retry_waits_below_the_tool_timeout():
-    """lib >= 1.1.0: the per-request retry budget is passed, below the 120 s tool cut;
-    an older lib (no `max_retry_wait`) still gets a client, without it."""
-    from oto_mcp.tools.sellsy import _MAX_RETRY_WAIT_S, _new_client
-
-    class New:
-        def __init__(self, client_id=None, client_secret=None, *, max_retry_wait=None):
-            self.max_retry_wait = max_retry_wait
-
-    class Old:
-        def __init__(self, client_id=None, client_secret=None):
-            self.client_id = client_id
+    """The per-request retry budget stays below the 120 s tool cut."""
+    from oto_mcp.tools.sellsy import _MAX_RETRY_WAIT_S
 
     assert 60 < _MAX_RETRY_WAIT_S < 120 - 30
-    assert _new_client(New, client_id="id").max_retry_wait == _MAX_RETRY_WAIT_S
-    assert _new_client(Old, client_id="id").client_id == "id"
 
 
 def test_quota_refusal_names_the_exhausted_window():
@@ -469,7 +491,7 @@ def test_pasted_access_works_the_same_with_or_without_the_app(env, monkeypatch, 
 
 
 def test_oauth_row_after_the_app_was_removed_is_a_clean_error(env, monkeypatch):
-    from mcp.shared.exceptions import McpError
+    from oto_mcp.mcp_errors import McpError
     from unittest.mock import MagicMock
     from oto_mcp.tools.sellsy import _verify
 

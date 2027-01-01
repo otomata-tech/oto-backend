@@ -65,6 +65,7 @@ _KNOWN: dict[str, str] = {
     "/api/slack/oauth/callback": NATURE,
     # Installation de la Stripe App de l'instance (Stripe Apps OAuth).
     "/api/stripe/oauth/callback": NATURE,
+    "/api/sellsy/oauth/callback": NATURE,
     # --- Webhooks : un tiers appelle, non authentifié côté Logto.
     # (`/api/unipile/webhook` a quitté cette liste le 2026-08-29, #581 : dormant depuis
     #  la v2 du fournisseur — plus aucun appelant légitime, donc plus de route.)

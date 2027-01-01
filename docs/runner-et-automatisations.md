@@ -1246,7 +1246,7 @@ qu'aucun agent en place ait changé.
 - ⚠️ **les lignes de barème de Sonnet 5.6 et d'Opus 5.6 sont posées**, comme celles de la 5.5
   (ci-dessus, `docs/credits-au-moment-de-l-appel.md`) : sans elles, un tour sur clé refacturée
   est `credits_unpriced`. Celles des ids d'avant restent ;
-- ⚠️ **la révision `20261230_2210_eteints_claude_56` est jouée** : une org qui a éteint une 5.5
+- ⚠️ **la révision `20270102_0300_eteints_claude_56` est jouée** : une org qui a éteint une 5.5
   (`orgs.disabled_models`) a aussi la 5.6 éteinte. La 5.5 reste dans la liste. Elle pose aussi
   `modele_avant` sur `runner_triggers` et `runner_fleets`, que le code neuf écrit.
 

@@ -1,4 +1,4 @@
-"""La révision `20261230_2210_eteints_claude_56`, jouée sur une vraie base : une 5.5 éteinte
+"""La révision `20270102_0300_eteints_claude_56`, jouée sur une vraie base : une 5.5 éteinte
 éteint aussi la 5.6, sans rien rallumer ; les agents en place ne bougent pas ; la colonne
 `modele_avant` naît et part, et un modèle choisi par une personne l'efface.
 """
@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 RACINE = Path(__file__).resolve().parent.parent
-_PRECEDENTE = "20261230_2200_repli_modeles"
-_ETEINTS = "20261230_2210_eteints_claude_56"
+_PRECEDENTE = "20270102_0200_repli_modeles"
+_ETEINTS = "20270102_0300_eteints_claude_56"
 O5, O55, O56 = "claude-opus-5", "claude-opus-5-5", "claude-opus-5-6"
 S55, S56, H45 = "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-haiku-4-5"
 

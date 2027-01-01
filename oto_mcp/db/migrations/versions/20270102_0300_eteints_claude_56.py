@@ -18,7 +18,7 @@ efface la valeur dès qu'une personne choisit un modèle (`runner_triggers.updat
 et sans la colonne cette retouche échouerait. L'ancien code les ignore.
 
 ⚠️ **Ordre avec le code : AVANT LE TAG** qui porte ce catalogue (`oto-mcp migrer upgrade
-20261230_2210_eteints_claude_56`). Seul un tag déploie la prod : dès qu'elle sert la 5.6, un
+20270102_0300_eteints_claude_56`). Seul un tag déploie la prod : dès qu'elle sert la 5.6, un
 modèle éteint serait proposé, et servirait d'arrivée au repli d'un abonnement. Le code
 d'avant ne connaît pas ces ids : sans effet sur lui. Une org qui éteint une 5.5 entre ce
 geste et le tag n'est pas couverte : rejouer l'ordre d'`upgrade()`, idempotent, juste avant
@@ -33,8 +33,8 @@ neuf écrit `runner_triggers.modele_avant` à chaque choix de modèle). `orgs.di
 ne bouge pas : pour le code d'avant, l'id 5.6 est inconnu et sans effet ; le retirer
 effacerait aussi le choix d'un admin fait depuis.
 
-Révision : 20261230_2210_eteints_claude_56
-Précédente : 20261230_2200_repli_modeles
+Révision : 20270102_0300_eteints_claude_56
+Précédente : 20270102_0200_repli_modeles
 """
 from __future__ import annotations
 
@@ -42,8 +42,8 @@ from alembic import op
 
 from oto_mcp.db import runner_fleets, runner_triggers
 
-revision = "20261230_2210_eteints_claude_56"
-down_revision = "20261230_2200_repli_modeles"
+revision = "20270102_0300_eteints_claude_56"
+down_revision = "20270102_0200_repli_modeles"
 branch_labels = None
 depends_on = None
 

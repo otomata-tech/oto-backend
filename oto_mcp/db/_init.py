@@ -705,7 +705,7 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
     if _colonne_absente(conn, "runner_fleets", runner_fleets.COLONNE_EFFORT):
         conn.execute(runner_fleets.DDL_COLONNE_EFFORT)
     # Le modèle d'avant une réécriture par révision — les mêmes que pose la révision
-    # `20261230_2210_eteints_claude_56` : ordre indifférent entre elles.
+    # `20270102_0300_eteints_claude_56` : ordre indifférent entre elles.
     if _colonne_absente(conn, "runner_triggers", runner_triggers.COLONNE_MODELE_AVANT):
         conn.execute(runner_triggers.DDL_COLONNE_MODELE_AVANT)
     if _colonne_absente(conn, "runner_fleets", runner_fleets.COLONNE_MODELE_AVANT):

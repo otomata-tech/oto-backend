@@ -246,24 +246,45 @@ def _de_recette_k(m, ns, outil, arguments, **kw):
         outil, arguments))
 
 
-def test_data_write_ecrit_dans_un_tableau_que_le_corps_declare(tableaux):
-    ns, declare, autre = _table(), _table(), _table()
+@pytest.fixture
+def org_du_run(compte):
+    """L'org du run, son membre, et le contexte d'appel posé sur elle."""
+    from oto_mcp import org_store, session_org
+    org = org_store.create_org(f"Pont {uuid.uuid4().hex[:6]}", created_by=SUB)
+    org_store.add_org_member(org, SUB, "org_admin")
+    jeton = session_org.set_call_org(org)
+    yield org
+    session_org.reset_call_org(jeton)
+
+
+def _table_d_org(org: int) -> str:
+    from oto_mcp import db
+    from oto_mcp.datastore.core import make_store
+    ns = str(db.create_datastore("org", str(org), f"recettes-pont-{uuid.uuid4().hex[:6]}"))
+    make_store(SUB).set_schema(ns, SCHEMA)
+    return ns
+
+
+def test_data_write_ecrit_dans_un_tableau_que_le_corps_declare(tableaux, org_du_run):
+    # Un tableau de `tables` est de l'org du run ; celui du lanceur peut être personnel.
+    ns, declare = _table(), _table_d_org(org_du_run)
+    autre = _table_d_org(org_du_run)
     ok = _de_recette_k(tableaux, ns, "data_write",
                        {"datastore": declare, "rows": [{"slug": "d"}], "key": "slug"},
-                       tableaux=frozenset({declare}))
+                       tableaux=frozenset({declare}), org_id=org_du_run)
     assert ok["ok"] and [r["slug"] for r in _lignes(declare)] == ["d"]
     refus = _de_recette_k(tableaux, ns, "data_write",
                           {"datastore": autre, "rows": [{"slug": "x"}], "key": "slug"},
-                          tableaux=frozenset({declare}))
+                          tableaux=frozenset({declare}), org_id=org_du_run)
     assert refus["code"] == "write_outside_target" and _lignes(autre) == []
     # Sans tableau d'exécution, un tableau déclaré se nomme ; rien de nommé, refus.
     sans = _de_recette_k(tableaux, None, "data_write",
                          {"datastore": declare, "rows": [{"slug": "e"}], "key": "slug"},
-                         tableaux=frozenset({declare}))
+                         tableaux=frozenset({declare}), org_id=org_du_run)
     assert sans["ok"]
     rien = _de_recette_k(tableaux, None, "data_write",
                          {"rows": [{"slug": "f"}], "key": "slug"},
-                         tableaux=frozenset({declare}))
+                         tableaux=frozenset({declare}), org_id=org_du_run)
     assert rien["code"] == "no_target_table"
 
 

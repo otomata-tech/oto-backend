@@ -327,7 +327,7 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
             refus = _refus_ecrire(arguments)
             if refus:
                 return refus
-            cible, refus = _tableau_de_l_execution(arguments, datastore, tableaux, outil)
+            cible, refus = await _cible_jugee(arguments, outil)
             if refus:
                 return refus
             return await _outil_de_tableau(fastmcp, sub, outil,
@@ -343,6 +343,17 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
                 and not ds_via._PLATEFORME.search(outil):
             trouveurs.add(outil)
         return out
+
+    async def _cible_jugee(arguments: dict, outil: str):
+        """`_tableau_de_l_execution`, puis l'org : un tableau de `tables` n'est touché
+        que s'il est de l'org du run (rejugé ici : il a pu changer depuis le départ)."""
+        cible, refus = _tableau_de_l_execution(arguments, datastore, tableaux, outil)
+        if refus or cible == str(datastore):
+            return cible, refus
+        if await run_in_threadpool(tableaux_hors_de_l_org, [cible], org_id):
+            return None, {"ok": False, "code": CODE_TABLEAU_HORS_ORG,
+                          "message": message_tableaux_hors_de_l_org([cible], org_id)}
+        return cible, None
 
     async def _supprimer(arguments: dict) -> dict:
         if SUPPRIMER not in ecritures:
@@ -363,7 +374,7 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
                     "message": f"`{SUPPRIMER}` takes datastore?, and `id` (one row) or "
                                f"`ids` (1 to {MAX_FICHES_PAR_APPEL}), expected_revision?"
                                + (f" (unknown: {inconnus})" if inconnus else "")}
-        cible, refus = _tableau_de_l_execution(arguments, datastore, tableaux, SUPPRIMER)
+        cible, refus = await _cible_jugee(arguments, SUPPRIMER)
         if refus:
             return refus
         fiches = len(lot) if lot is not None else 1
@@ -588,6 +599,33 @@ def _tableau_de_l_execution(arguments: dict, cible: Any, tableaux: frozenset,
                                  f"and those the recipe declares in `tables` "
                                  f"({sorted(permis)})."}
     return str(nomme), None
+
+
+CODE_TABLEAU_HORS_ORG = "table_outside_run_org"
+
+
+def tableaux_hors_de_l_org(tableaux: list, org_id: Optional[int]) -> list:
+    """Sync (base) : ceux des `tableaux` qui n'appartiennent ni à l'org `org_id` ni à une
+    de ses équipes. Un tableau personnel, inconnu, ou un run sans org : hors."""
+    from .. import ownership
+
+    def dedans(ns: str) -> bool:
+        if org_id is None:
+            return False
+        proprietaire = ownership.owner_of(ownership.TYPE_RESSOURCE_DATASTORE, ns)
+        if proprietaire is None or proprietaire[0] not in ("org", "group"):
+            return False
+        org, connue = ownership.org_ou_vit(ownership.TYPE_RESSOURCE_DATASTORE, ns)
+        return connue and org is not None and int(org) == int(org_id)
+    return [t for t in tableaux if not dedans(str(t))]
+
+
+def message_tableaux_hors_de_l_org(tableaux: list, org_id: Optional[int]) -> str:
+    noms = ", ".join(str(t) for t in tableaux)
+    ici = f"organization {org_id}" if org_id is not None else "no organization"
+    return (f"Table(s) {noms} in `tables` are not owned by the run's org ({ici}) or one of "
+            "its teams. Move them there, publish a version without them, or name the "
+            "table yourself as `datastore`. Nothing was written.")
 
 
 # ── `data_create_datastore` : le seul outil de plateforme qui écrit ────────────

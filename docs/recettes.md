@@ -116,7 +116,10 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   (une page d'un tableau que l'appelant lit, `MAX_LIGNES_LUES`) et `data_write(rows, key)`
   — dans le tableau qu'`op=run` désigne (`datastore`) ou l'un de ceux que le CORPS
   déclare dans `tables` (liste fermée de numéros, ≤ 20, 19/12/2026 : le code nomme
-  `datastore`), jamais en épreuve, `key` exigée (`write_outside_target`, `write_in_test`,
+  `datastore`) — un tableau de `tables` appartient à l'ORG DU RUN ou à l'une de ses
+  équipes, jamais à une personne ni à une autre org (`table_outside_run_org`, jugé avant
+  le départ et rejugé à chaque appel ; un run sans org n'a que le tableau qu'`op=run`
+  désigne) —, jamais en épreuve, `key` exigée (`write_outside_target`, `write_in_test`,
   `no_target_table`). **Supprimer des lignes** (19/12/2026) : `data_delete_row(id | ids
   ≤ 50, datastore?, expected_revision?)` dans ces MÊMES tableaux, si `writes` déclare
   `data_delete_row` (`write_not_declared` sinon), jamais en épreuve, chaque ligne comptée

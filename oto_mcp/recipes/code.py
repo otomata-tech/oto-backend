@@ -42,7 +42,7 @@ from starlette.concurrency import run_in_threadpool
 from .. import outils_du_travail
 from ..functions import contract as contrat_fonctions
 from ..functions import pont as pont_bac
-from . import contrat, outils_cites, pont
+from . import contrat, moteur, outils_cites, pont
 from . import ecritures as ec
 
 KIND = "code"
@@ -308,6 +308,14 @@ async def executer(corps: dict, params: dict, *, fastmcp, sub: Optional[str],
                                      outils_cites.outils_cites(corps))
     if manque and _part_a_coup_sur(corps, manque["missing"]):
         return refus_hors_liste(manque)
+    # Un tableau de `tables` hors de l'org du run arrête tout AVANT le départ (le pont le
+    # rejuge à chaque appel). Celui que le lanceur nomme (`datastore`) n'est pas concerné.
+    declares = [t for t in corps.get("tables") or () if str(t) != str(datastore)]
+    dehors = await run_in_threadpool(pont.tableaux_hors_de_l_org, declares, org_id) \
+        if declares else []
+    if dehors:
+        raise moteur.RecetteRefusee(pont.CODE_TABLEAU_HORS_ORG,
+                                    pont.message_tableaux_hors_de_l_org(dehors, org_id))
     ecritures = pont.compteur_neuf()
     sortie = await pont_bac.executer_avec_pont(
         sources=corps["sources"], entrypoint=corps["entrypoint"], entree=params, sub=sub, org_id=org_id,

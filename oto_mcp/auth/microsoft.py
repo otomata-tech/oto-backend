@@ -1262,7 +1262,10 @@ def _admin_return(query) -> Optional[str]:
         return None
 
     def _url(e: str) -> str:
-        return oauth_flow.connector_return_url(etat.app, etat.connector, e, org=etat.org)
+        # The browser that comes back is the administrator's, not necessarily a member
+        # of the org: never send it to an org page it would be refused.
+        return oauth_flow.connector_return_url(etat.app, etat.connector, e, org=etat.org,
+                                               org_in_path=False)
 
     if not oauth_flow.consume_state(_AUD_ADMIN, {"jti": etat.jti}):
         logger.warning("microsoft: approval link already used (sub=%s)", etat.sub)

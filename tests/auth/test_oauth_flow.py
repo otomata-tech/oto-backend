@@ -165,14 +165,12 @@ def test_return_url_preprod_app(front_tiers):
 
 
 def test_return_url_unknown_app_falls_back_to_oto_dashboard():
-    """`app` vide/inconnu ⇒ `OTO_APP_URL` (défaut dashboard.oto.ninja) + `/connectors`.
-    Le chemin ne porte pas l'org : elle va en tête de query (`orgId=`, 14/12/2026),
-    sans quoi le front retombe sur l'org par défaut de la personne ; sans org, l'URL
-    historique, octet pour octet."""
+    """`app` vide/inconnu ⇒ dashboard de l'instance ; l'org va dans le chemin
+    (`/o/{org}`), et sans org l'URL reste `/connectors`, octet pour octet."""
     url = of.return_url("", "?connector=salesforce&salesforce=connected", org=178)
     from oto_mcp import config as _cfg
-    assert url == (f"{_cfg.dashboard_url()}/connectors"
-                   "?orgId=178&connector=salesforce&salesforce=connected")
+    assert url == (f"{_cfg.dashboard_url()}/o/178/connectors"
+                   "?connector=salesforce&salesforce=connected")
     assert of.return_url("", "?connector=salesforce&salesforce=connected") == (
         f"{_cfg.dashboard_url()}/connectors?connector=salesforce&salesforce=connected")
 

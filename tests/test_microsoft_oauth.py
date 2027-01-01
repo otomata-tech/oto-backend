@@ -481,7 +481,7 @@ def test_retour_refuse_sans_state_ou_sur_refus(env):
     assert _callback({"code": "c", "state": "faux"})[0] == "error"
     etat = env.auth.make_state(SUB, ORG, "", SERVICE)
     issue, out = _callback({"error": "access_denied", "state": etat})
-    assert out["location"].endswith(f"?orgId={ORG}&connector=sharepoint&connect=denied"), (
+    assert out["location"].endswith(f"/o/{ORG}/connectors?connector=sharepoint&connect=denied"), (
         "un refus chez Microsoft n'est pas un refus d'oto (`forbidden`) — oto-app#11")
     env.coeur.auth.exchange_code.assert_not_called()
     assert not env.coffre.lignes
@@ -496,7 +496,7 @@ def test_retour_quand_l_organisation_exige_un_administrateur(env):
     issue, out = _callback({"error": "access_denied", "state": etat,
                             "error_description": "AADSTS90094: The grant requires admin "
                                                  "permission. Trace ID: x"})
-    assert out["location"].endswith(f"?orgId={ORG}&connector=sharepoint&connect=admin_required")
+    assert out["location"].endswith(f"/o/{ORG}/connectors?connector=sharepoint&connect=admin_required")
     assert not env.coffre.lignes
     assert _callback({"error": "access_denied", "state": etat,
                       "error_description": "AADSTS65001: The user or administrator has "
@@ -516,7 +516,7 @@ def test_retour_quand_entra_refuse_l_annuaire(env):
     etat = env.auth.make_state(SUB, ORG, "", SERVICE, "contoso.onmicrosoft.com")
     issue, out = _callback({"error": "invalid_request", "state": etat,
                             "error_description": "AADSTS90002: Tenant not found."})
-    assert out["location"].endswith(f"?orgId={ORG}&connector=sharepoint&connect=error")
+    assert out["location"].endswith(f"/o/{ORG}/connectors?connector=sharepoint&connect=error")
 
 
 # ── Plusieurs comptes, plusieurs services : se connecter AJOUTE ─────────────
@@ -1606,11 +1606,11 @@ def test_un_compte_graph_seul_se_renouvelle_comme_avant(env):
         "Files.ReadWrite.All Sites.ReadWrite.All"
 
 
-# --- retours d'expérience du 14/12/2026 (org 646, première connexion Outlook) -----
+# --- retours d'expérience du 14/12/2026 (première connexion Outlook) -----
 
 def test_retour_d_approbation_garde_l_org_qui_a_demande(env):
-    """Sans `orgId`, le front retombait sur l'org PAR DÉFAUT de la personne : un
-    administrateur approuvant depuis une autre org atterrissait chez la mauvaise."""
+    """L'administrateur qui approuve peut ne pas être membre de l'org : l'org voyage
+    en query, jamais dans le chemin, où elle lui serait refusée."""
     etat = _etat_approbation(env)
     org = env.auth.verify_admin_state(etat).org
     _, out = _callback({"admin_consent": "True", "tenant": "un-guid", "state": etat})

@@ -39,7 +39,7 @@ from typing import Any, Callable, Iterable, Mapping, NoReturn, Optional
 from urllib.parse import urlencode
 
 import requests
-from .. import config, quota_dns
+from .. import config, links, quota_dns
 from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
@@ -199,13 +199,22 @@ def resolve_return_app(app: Optional[str]) -> str:
     return app if app in RETURN_APPS else ""
 
 
-def return_url(app: Optional[str], suffix: str, *, org: Optional[int] = None) -> str:
+def return_url(app: Optional[str], suffix: str, *, org: Optional[int] = None,
+               org_in_path: bool = True) -> str:
     """URL de retour après consentement : base + chemin de l'app portée par le state
-    (vide/inconnue → `OTO_APP_URL`/oto-dashboard, comportement historique), suivi de
-    `suffix` — la query string propre au connecteur (ex.
-    `?connector=salesforce&salesforce=connected`), inchangée d'un front à l'autre."""
+    (vide/inconnue → `OTO_APP_URL`/dashboard de l'instance), suivi de `suffix` — la
+    query string propre au connecteur (ex. `?connector=salesforce&salesforce=connected`),
+    inchangée d'un front à l'autre.
+
+    L'org du state accompagne le retour, sans quoi le front retombe sur l'org par
+    défaut de la personne : dans le chemin quand le motif sait la porter, sinon en tête
+    de query (`orgId=`). `org_in_path=False` quand le navigateur qui revient n'est pas
+    connu (réponse d'un administrateur, qui peut ne pas être membre de l'org) : on ne
+    l'envoie pas sur une page d'org qui lui serait refusée."""
     if app in RETURN_APPS:
         base, path_tmpl = RETURN_APPS[app]
+        path = path_tmpl.format(org=org if org is not None else "")
+        porte_l_org = "{org}" in path_tmpl
     else:
         # Une redirection doit TOUJOURS aboutir : sans patron chez le tenant, on
         # sert la nôtre (cf. `links.redirect_for`) — `dashboard_url()` porte déjà la
@@ -214,15 +223,29 @@ def return_url(app: Optional[str], suffix: str, *, org: Optional[int] = None) ->
         # nommé plutôt que de deviner).
         base = os.environ.get(_DEFAULT_RETURN_BASE_ENV) or config.dashboard_url()
         base = base.rstrip("/")
-        path_tmpl = _DEFAULT_RETURN_PATH
-    path = path_tmpl.format(org=org if org is not None else "")
-    if org is not None and "{org}" not in path_tmpl and suffix.startswith("?"):
-        # A path without the org (the default `/connectors`): the org rides in the
-        # query, FIRST so the connector's own suffix keeps ending the URL. Without it
-        # the front falls back on the person's HOME org — an administrator approving
-        # from org B landed on the connectors of org A.
+        path, porte_l_org = _chemin_de_l_instance(org if org_in_path else None)
+    if org is not None and not porte_l_org and suffix.startswith("?"):
         suffix = f"?orgId={org}&{suffix[1:]}"
+    if "?" in path and suffix.startswith("?"):
+        suffix = f"&{suffix[1:]}"
     return f"{base}{path}{suffix}"
+
+
+def _chemin_de_l_instance(org: Optional[int]) -> tuple[str, bool]:
+    """La page des connecteurs du dashboard de l'instance, et si elle porte l'org.
+
+    Rien de déclaré (`OTO_DASHBOARD_LINK_PATHS`) : notre dashboard, qui lit l'org dans
+    le préfixe `/o/{org}`. Un motif déclaré fait foi : `{org}` y est substitué ; sans
+    lui, on ne préfixe rien, faute de connaître les routes de ce front."""
+    chemins = links.instance_paths()
+    motif = chemins["connectors"]
+    if org is not None and chemins is links.DEFAULT_PATHS:
+        return f"/o/{org}{motif}", True
+    if "{org}" in motif:
+        if org is None:
+            return _DEFAULT_RETURN_PATH, False
+        return motif.format(org=org), True
+    return motif, False
 
 
 # --- LA convention unique de retour OAuth (oto-backend#670) --------------------
@@ -281,13 +304,14 @@ def connector_return_suffix(connector: str, etat: str) -> str:
 
 
 def connector_return_url(app: Optional[str], connector: str, etat: str, *,
-                         org: Optional[int] = None) -> str:
+                         org: Optional[int] = None, org_in_path: bool = True) -> str:
     """URL de retour complète : base+chemin de `return_url` (app tierce connue,
     sinon défaut oto-dashboard) + `connector_return_suffix`. Le point d'entrée pour
     un connecteur dont le retour suit déjà le gabarit `return_url`/`RETURN_APPS`
     (salesforce, zoho, google) ; atlassian/folk résolvaient leur base autrement
     (`links.link_for`, patron par tenant) et utilisent `avec_connect` à la place."""
-    return return_url(app, connector_return_suffix(connector, etat), org=org)
+    return return_url(app, connector_return_suffix(connector, etat), org=org,
+                      org_in_path=org_in_path)
 
 
 def avec_connect(url: str, etat: str) -> str:

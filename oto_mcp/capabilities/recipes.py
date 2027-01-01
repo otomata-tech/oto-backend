@@ -170,7 +170,7 @@ class RecipeInput(BaseModel):
         "in a zone, default Europe/Paris — the sandbox has no tz database; platform READS "
         "only: oto_org_monitoring summary|connectors|adoption|runs|gaps|tool_quality|"
         "agents_en_echec, oto_trigger list|get|deliveries|links|graph|shares (no `with_input`, agents come without their "
-        "instruction), on the run's "
+        "instruction or webhook address), on the run's "
         "org only, each under its own role check; no oto_admin_*) and returns a receipt of counts; it runs "
         "with the rights of whoever RUNS it; test/publish are done by a person in scope "
         "(never from a hosted agent)."))

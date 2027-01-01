@@ -105,7 +105,8 @@ def test_ni_corps_de_livraison_ni_instruction_d_agent(live, serveur):
     from fastmcp import FastMCP
     m = FastMCP("t-recettes-suivi")
     appels: list = []
-    agent = {"id": 1, "label": "veille", "input": "la consigne"}
+    agent = {"id": 1, "label": "veille", "input": "la consigne",
+             "hook_url": "https://mcp.example.test/api/hooks/h_abc"}
 
     @m.tool()
     def oto_trigger(op: str, with_input: bool | None = None) -> dict:

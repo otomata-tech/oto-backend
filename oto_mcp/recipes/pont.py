@@ -224,9 +224,9 @@ def horloge(arguments: dict, maintenant: Optional[Any] = None) -> dict:
 #: nommée ici). Les comptes et les états : ni le journal ligne à ligne (`calls`, `call`,
 #: `export`, ni `run`, qui détaille un run appel par appel) ni le corps des signalements
 #: (`signals`) ; d'`oto_trigger`, ni le corps des livraisons (`with_input`) ni
-#: l'instruction de l'agent (`input`, retirée de la réponse). Les libellés, les params
-#: et les messages d'erreur restent. Appels
-#: ORDINAIRES (`meta.executer_cible`) sous l'identité de l'exécutant : la garde de
+#: l'instruction de l'agent ni l'adresse de son webhook (retirées de la réponse). Les
+#: libellés, les params et les messages d'erreur restent. Appels ORDINAIRES
+#: (`meta.executer_cible`) sous l'identité de l'exécutant : la garde de
 #: chaque outil (rôle d'org, liste du travail) décide, le pont n'élève rien. Aucune
 #: écriture de plateforme : c'est le travail d'une personne ou d'un agent. ⚠️ AUCUN
 #: `oto_admin_*` : tout membre publie une recette-code, et l'opérateur qui la lancerait
@@ -252,14 +252,19 @@ def _refus_hors_de_l_org_lue(arguments: dict, org_id: Optional[int]) -> Optional
                        f"{sorted(_AXES_HORS_RUN)} out. Nothing was called."}
 
 
-def _sans_instructions(reponse: dict) -> dict:
-    """La réponse d'`oto_trigger` sans l'instruction des agents qu'elle rend."""
+#: Ce qu'un agent rendu à une recette ne porte pas : son instruction, et l'adresse de son
+#: webhook (la connaître suffit à le déclencher quand la porte n'exige pas de preuve).
+_CHAMPS_D_AGENT_RETENUS = ("input", "hook_url")
+
+
+def _agents_pour_une_recette(reponse: dict) -> dict:
+    """La réponse d'`oto_trigger` telle qu'une recette la reçoit."""
     resultat = reponse.get("result")
     if not isinstance(resultat, dict):
         return reponse
 
     def nu(agent):
-        return {k: v for k, v in agent.items() if k != "input"} \
+        return {k: v for k, v in agent.items() if k not in _CHAMPS_D_AGENT_RETENUS} \
             if isinstance(agent, dict) else agent
     resultat = dict(resultat)
     if "trigger" in resultat:
@@ -472,7 +477,7 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
         if "org_id" in ((getattr(tool, "parameters", None) or {}).get("properties") or {}):
             arguments["org_id"] = int(org_id)
         reponse = await _executer(tool, sub, outil, arguments)
-        return _sans_instructions(reponse) if outil == "oto_trigger" else reponse
+        return _agents_pour_une_recette(reponse) if outil == "oto_trigger" else reponse
 
     async def _chez_un_tiers(outil: str, arguments: dict) -> dict:
         from ..tools import meta

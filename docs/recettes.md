@@ -160,7 +160,8 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   absent la vaut, un autre est refusé (`org_outside_run_org`, comme `_org`, `_group`,
   `_project` et un run sans org). Des comptes et des états : pas de détail d'un run
   appel par appel (`run`), pas de corps de livraison (`with_input` refusé), et
-  l'instruction d'un agent est retirée de la réponse ; les libellés, les paramètres et les
+  l'instruction d'un agent et l'adresse de son webhook (`hook_url`) sont retirées de la
+  réponse (l'écran et l'outil appelé par une personne les rendent comme avant) ; les libellés, les paramètres et les
   messages d'erreur restent. ⚠️ Aucun `oto_admin_*` : tout membre publie
   une recette-code, et un opérateur qui la lancerait de sa session lui prêterait le rôle
   plateforme sans l'avoir nommé ; sous un jeton de délégation, ce rôle est de toute

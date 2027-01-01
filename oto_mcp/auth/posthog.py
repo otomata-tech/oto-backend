@@ -30,12 +30,13 @@ the READ scopes the `posthog_*` tools use — PostHog caps every grant to that l
 
 **Renewal** (`access_token_for`): the cached access token (1 h at PostHog) is renewed
 with the refresh token when it expires within a minute, under an advisory lock on the
-ROW (across processes and instances); the row is re-read once the lock is held, and a
-rotated refresh token is written in the same transaction, re-packing every field.
+ROW (across processes and instances); the row is re-read once the lock is held, and
+PostHog's answer is written, cached or marked only on the row that was read
+(`auth/ligne_relue.py`), re-packing every field.
 PostHog does NOT rotate the refresh tokens of CIMD clients today
 (`rotate_refresh_token` in posthog/api/oauth/views.py); the code does not rely on it.
-A dead grant (`invalid_grant`) is re-checked against the row, then MARKS it
-(`health_ko`) — never purges it. Any other refusal marks nothing.
+A dead grant (`invalid_grant`) MARKS the row it was sent from (`health_ko`) — never
+purges it. Any other refusal marks nothing.
 """
 from __future__ import annotations
 
@@ -51,7 +52,7 @@ from urllib.parse import urlencode
 
 import requests
 
-from .. import credentials_store
+from .. import credentials_store, egress, egress_transport
 from ..connectors import flow as connector_flow
 from ..connectors import health as connector_health
 from . import flow as oauth_flow
@@ -63,12 +64,6 @@ CONNECTOR = "posthog"
 _AUD = "posthog"
 CALLBACK_PATH = "/api/posthog/oauth/callback"
 CLIENT_DOCUMENT_PATH = "/api/posthog/oauth/client.json"
-#: How PostHog names us on its consent page. "PostHog" is refused in a CIMD name.
-CLIENT_NAME = "Tulina"
-CLIENT_URI = "https://tulina.ai"
-#: Public 512 px PNG served by tulina.ai (its apple-touch-icon).
-LOGO_URI = "https://tulina.ai/apple-icon.png"
-
 #: The two PostHog Cloud regions — a US account is unknown to EU and back. The host
 #: comes from HERE, never from a callback or a form.
 REGIONS = {"us": "https://us.posthog.com", "eu": "https://eu.posthog.com"}
@@ -117,9 +112,16 @@ def client_id() -> str:
 
 
 def client_document() -> dict:
-    """OUR Client ID Metadata Document for PostHog (served by `api/oauth_returns`)."""
-    return {"client_id": client_id(), "client_name": CLIENT_NAME,
-            "client_uri": CLIENT_URI, "logo_uri": LOGO_URI,
+    """OUR Client ID Metadata Document for PostHog (served by `api/oauth_returns`).
+    The name, site and logo shown on PostHog's consent page are the INSTANCE's declared
+    brand (`OTO_BRAND_NAME`, `OTO_BRAND_SITE`, the `logo` of `OTO_BRAND_CHARTE`).
+    "PostHog" is refused in a CIMD name."""
+    from .. import email_brand
+
+    marque = email_brand.marque_instance()
+    logo = {"logo_uri": marque.logo[0]} if marque.logo else {}
+    return {"client_id": client_id(), "client_name": marque.nom,
+            "client_uri": f"https://{marque.site}", **logo,
             "redirect_uris": [redirect()],
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"], "token_endpoint_auth_method": "none",
@@ -275,14 +277,21 @@ connector_flow.declare(
 
 # --- token requests -----------------------------------------------------------
 
-def _token_request(region: str, data: dict) -> dict:
+def _session(titulaire: tuple) -> requests.Session:
+    """The guarded session a token request goes out through (`egress_transport`)."""
+    return egress_transport.session(connector=CONNECTOR, field="token_url",
+                                    titulaire=titulaire)
+
+
+def _token_request(region: str, data: dict, *, titulaire: tuple) -> dict:
     """POST form to the region's token endpoint, public client (no secret). Refusals
     built by us — never `raise_for_status`, whose message carries the URL."""
     url = f"{REGIONS[region]}/oauth/token/"
     host = url.split("//")[1].split("/")[0]
     try:
-        r = requests.post(url, data=data, timeout=_TIMEOUT, allow_redirects=False,
-                          headers={"Accept": "application/json"})
+        with _session(titulaire) as s:
+            r = s.post(url, data=data, timeout=_TIMEOUT, allow_redirects=False,
+                       headers={"Accept": "application/json"})
     except requests.RequestException as e:
         raise oauth_flow.OAuthExchangeRefused(
             f"PostHog ({host}) could not be reached ({type(e).__name__}).")
@@ -303,16 +312,18 @@ def _token_request(region: str, data: dict) -> dict:
     return body
 
 
-def _projets_consentis(region: str, access_token: str) -> tuple[list[int], Optional[int]]:
+def _projets_consentis(region: str, access_token: str, *,
+                       titulaire: tuple) -> tuple[list[int], Optional[int]]:
     """The projects the person consented to — self-introspection of the access token
     (`scoped_teams`; empty = not narrowed) — and their current project
     (`current_team_id`). Best effort: `([], None)` on any failure."""
     try:
-        r = requests.post(f"{REGIONS[region]}/oauth/introspect/",
-                          data={"token": access_token}, timeout=_TIMEOUT,
-                          allow_redirects=False,
-                          headers={"Authorization": f"Bearer {access_token}",
-                                   "Accept": "application/json"})
+        with _session(titulaire) as s:
+            r = s.post(f"{REGIONS[region]}/oauth/introspect/",
+                       data={"token": access_token}, timeout=_TIMEOUT,
+                       allow_redirects=False,
+                       headers={"Authorization": f"Bearer {access_token}",
+                                "Accept": "application/json"})
         body = r.json() if r.status_code == 200 else {}
     except (requests.RequestException, ValueError):
         return [], None
@@ -375,8 +386,9 @@ def _verrou_ligne(ligne: tuple) -> Iterator[object]:
     """A transaction holding the renewal lock of ONE vault row (advisory lock in the
     shared base: across processes and instances). Yields the connection."""
     from ..db import _connect
+    from . import ligne_relue
 
-    with _connect() as conn:
+    with ligne_relue.un_a_la_fois("PostHog", ligne), _connect() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
                      ("posthog-refresh|" + "|".join(ligne),))
         yield conn
@@ -393,19 +405,21 @@ def exchange_and_persist(d: dict, code: str) -> dict:
     """The code brought back by the browser → a grant → the vault row of the level."""
     sub, org_id, region = d["sub"], d["org"], d["region"]
     scope = d.get("scope") or "member"
+    ligne = (*credentials_store.entity_for_scope(scope, org_id, sub, d.get("group")), "")
+    titulaire = egress.titulaire_de(ligne[0], ligne[1])
     grant = _token_request(region, {
         "grant_type": "authorization_code", "code": code, "redirect_uri": redirect(),
-        "client_id": d["cid"], "code_verifier": d["v"]})
+        "client_id": d["cid"], "code_verifier": d["v"]}, titulaire=titulaire)
     if not grant.get("refresh_token"):
         raise RuntimeError("PostHog did not issue a refresh token: nothing was saved.")
-    projets, courant = _projets_consentis(region, grant["access_token"])
+    projets, courant = _projets_consentis(region, grant["access_token"],
+                                          titulaire=titulaire)
     fields = {"refresh_token": grant["refresh_token"], "host": REGIONS[region],
               "client_id": d["cid"]}
     if (projet := projet_par_defaut(projets, courant)) is not None:
         fields["project_id"] = str(projet)
     meta = {"auth": "oauth", "region": region, "scopes": grant.get("scope") or "",
             "scoped_teams": projets, "connected_at": _iso(datetime.now(timezone.utc))}
-    ligne = (*credentials_store.entity_for_scope(scope, org_id, sub, d.get("group")), "")
     with _verrou_ligne(ligne) as conn:
         credentials_store.set_credential(ligne[0], ligne[1], CONNECTOR, _pack(fields),
                                          set_by=sub, meta=meta, conn=conn)
@@ -429,52 +443,75 @@ def _champs(row: dict) -> dict:
     return credentials_store.unpack_secret(CONNECTOR, row["secret"])
 
 
-def _renouveler(ligne: tuple, refresh_token: str, *, reprise: bool = False) -> str:
+def _renouveler(ligne: tuple, resolu: str, *, depart: Optional[dict] = None,
+                reprise: bool = False) -> str:
     """Under the row's lock: re-read, reuse a token a concurrent caller just got,
-    otherwise renew and write a rotation in the same transaction."""
+    otherwise renew. PostHog's answer is written or marked only if the row still holds
+    the secret that was sent. The connection is identified by `connected_at`: a rotation
+    keeps it, a reconnection changes it, and the call is then refused."""
+    from . import ligne_relue
+
+    changee = ligne_relue.changee("PostHog")
+    if depart is None:  # the call's connection, read before any wait
+        lue = _lire(ligne)
+        if _champs(lue).get("refresh_token") == resolu:
+            depart = lue.get("meta") or {}
+    refus = None
     with _verrou_ligne(ligne) as conn:
         row = _lire(ligne)
+        if (deja := _en_cache(ligne, resolu)):
+            return deja  # renewed by the call we waited for
         fields = _champs(row)
         refresh_token = fields.get("refresh_token") or ""
         if not refresh_token:
             raise PostHogReauthRequired(
                 "This PostHog credential is a pasted key now, not a sign-in: retry.")
+        meta = row.get("meta") or {}
+        if refresh_token != resolu and not (depart is not None and ligne_relue.meme_compte(
+                depart, meta, "connected_at", inconnu=False)):
+            raise PostHogRenewalRefused(changee)
         if (deja := _en_cache(ligne, refresh_token)):
             return deja
         region = _region_de(fields.get("host") or "")
         if region is None:
             raise PostHogRenewalRefused("This PostHog sign-in names no known region: "
                                         f"{_RECONNECTER}.")
+        message = ("PostHog no longer accepts this sign-in (expired or revoked): "
+                   f"{_RECONNECTER}.")
         try:
             grant = _token_request(region, {
                 "grant_type": "refresh_token", "refresh_token": refresh_token,
-                "client_id": fields.get("client_id") or client_id()})
+                "client_id": fields.get("client_id") or client_id()},
+                titulaire=egress.titulaire_de(ligne[0], ligne[1]))
         except oauth_flow.OAuthExchangeRefused as e:
             if not oauth_flow.grant_is_dead(getattr(e, "status_code", 0),
                                             getattr(e, "body_text", "")):
                 raise PostHogRenewalRefused(
                     f"{e} — the access could not be renewed; retry later.") from e
             refus = e
+            same = connector_health.mark_rejected_if_unchanged(
+                conn, ligne[0], ligne[1], CONNECTOR, ligne[2], message, sent=row["secret"])
         else:
             nouveau = grant.get("refresh_token") or refresh_token
-            if nouveau != refresh_token:
-                credentials_store.set_credential(
-                    ligne[0], ligne[1], CONNECTOR,
-                    _pack({**fields, "refresh_token": nouveau}),
-                    set_by=row.get("set_by"), meta=row.get("meta") or {},
-                    account=ligne[2], conn=conn)
-            _garder(ligne, nouveau, grant["access_token"], grant.get("expires_in"))
-            refus = None
-    if refus is None:
+            same = credentials_store.remplacer_secret(
+                conn, ligne[0], ligne[1], CONNECTOR, ligne[2], attendu=row["secret"],
+                nouveau=(row["secret"] if nouveau == refresh_token
+                         else _pack({**fields, "refresh_token": nouveau})))
+            if same:
+                _garder(ligne, nouveau, grant["access_token"], grant.get("expires_in"))
+                ligne_relue.suivre_la_rotation(_JETONS, _VERROU, _cle(ligne, resolu),
+                                               _cle(ligne, nouveau))
+    # Out of the transaction: the write, or the mark, is committed.
+    if same:
+        if refus is not None:
+            raise PostHogReauthRequired(message) from refus
         connector_health.record_health(CONNECTOR, ligne, True, None)
         return grant["access_token"]
-    # A refusal is checked against the row before it marks anything: a refresh token
-    # that changed meanwhile is a reconnection, not a dead grant.
-    if not reprise and (_champs(_lire(ligne)).get("refresh_token") or "") != refresh_token:
-        return _renouveler(ligne, refresh_token, reprise=True)
-    message = f"PostHog no longer accepts this sign-in (expired or revoked): {_RECONNECTER}."
-    connector_health.mark_rejected(ligne[0], ligne[1], CONNECTOR, ligne[2], message)
-    raise PostHogReauthRequired(message) from refus
+    maintenant = _lire(ligne).get("meta") or {}
+    if reprise or not ligne_relue.meme_compte(meta, maintenant, "connected_at",
+                                              inconnu=False):
+        raise PostHogRenewalRefused(changee) from refus
+    return _renouveler(ligne, resolu, depart=meta, reprise=True)
 
 
 def ligne_courante(account: Optional[str] = None) -> tuple:

@@ -2,7 +2,7 @@
 région US/EU, rangement dans la ligne `fields` du connecteur, renouvellement sous le
 verrou de la ligne ; et côté outils, la clé collée qui continue de marcher.
 
-Le serveur PostHog est MOQUÉ à sa frontière (`requests.post` du module), le coffre est
+Le serveur PostHog est MOQUÉ à sa frontière (session gardée du module), le coffre est
 un faux en mémoire : aucun appel réel."""
 from __future__ import annotations
 
@@ -74,6 +74,15 @@ class _Coffre:
         self.lignes[(entity_type, entity_id, account)] = {
             "secret": secret, "meta": dict(meta or {}), "set_by": set_by, "conn": conn}
 
+    def remplacer(self, conn, entity_type, entity_id, connector, account="", *,
+                  attendu, nouveau):
+        ligne = self.lignes.get((entity_type, entity_id, account))
+        if ligne is None or ligne["secret"] != attendu:
+            return False
+        if nouveau != attendu:
+            ligne.update(secret=nouveau, conn=conn)
+        return True
+
     def champs(self):
         return json.loads(self.lignes[LIGNE]["secret"])
 
@@ -93,7 +102,16 @@ def env(monkeypatch):
                         lambda et, eid, c, a, msg, verdict=None: marques.append(msg))
     monkeypatch.setattr(connector_health, "record_health", lambda *a, **k: None)
     serveur = _PostHog()
-    monkeypatch.setattr(ph.requests, "post", serveur.post)
+    monkeypatch.setattr(ph, "_session", lambda titulaire: contextlib.nullcontext(
+        types.SimpleNamespace(post=serveur.post)))
+    monkeypatch.setattr(credentials_store, "remplacer_secret", coffre.remplacer)
+    monkeypatch.setattr(
+        connector_health, "mark_rejected_if_unchanged",
+        lambda conn, et, eid, c, a, msg, *, sent, verdict=None:
+            coffre.get_with_meta(et, eid, c, account=a)["secret"] == sent
+            and not marques.append(msg))
+    monkeypatch.setenv("OTO_BRAND_NAME", "Exemple")
+    monkeypatch.setenv("OTO_BRAND_SITE", "exemple.test")
     monkeypatch.setattr(access, "current_org", lambda sub: ORG)
     monkeypatch.setenv("OTO_MCP_PUBLIC_URL", _PUBLIC)
     monkeypatch.setenv("OTO_MCP_OAUTH_STATE_SECRET", "secret-de-signature-de-test")
@@ -142,9 +160,8 @@ def test_document_client_propre_a_posthog(env):
     assert doc["redirect_uris"] == [_RETOUR]
     assert doc["token_endpoint_auth_method"] == "none"
     assert "posthog" not in doc["client_name"].lower()
-    assert doc["client_name"] == "Tulina"
-    assert doc["client_uri"] == "https://tulina.ai"
-    assert doc["logo_uri"].startswith("https://tulina.ai/")
+    assert doc["client_name"] == "Exemple"
+    assert doc["client_uri"] == "https://exemple.test"
     assert all(s.endswith(":read") for s in doc["com.posthog"]["scopes"])
     from oto_mcp.auth import mcp_discovery
     assert mcp_discovery.client_document()["client_id"] != doc["client_id"]
@@ -304,8 +321,13 @@ def test_refus_apres_reconnexion_n_est_pas_mort(env):
             return _Reponse(400, {"error": "invalid_grant"})
         return _Reponse(200, {"access_token": "pha_new", "expires_in": 3600})
     env.serveur.renouv = renouv
-    assert env.auth.access_token_for(LIGNE, _CHAMPS) == "pha_new"
+    # Un consentement neuf ne dit pas de quel compte il est : l'appel en cours est
+    # refusé, rien n'est marqué, et le suivant se sert de la connexion neuve.
+    with pytest.raises(env.auth.PostHogRenewalRefused, match="changed during the call"):
+        env.auth.access_token_for(LIGNE, _CHAMPS)
     assert not env.marques
+    assert env.auth.access_token_for(
+        LIGNE, {**_CHAMPS, "refresh_token": "phr_new"}) == "pha_new"
 
 
 # ── Outils : jeton OAuth OU clé collée ──────────────────────────────────────

@@ -153,7 +153,7 @@ class RecipeInput(BaseModel):
         "|url |digits. "
         "A CODE recipe instead: {kind: \"code\", sources: {\"recipe.py\": \"async def "
         "run(oto, params): ...\"}, entrypoint: \"recipe:run\", params, writes?, "
-        "allow_sending?, limits {max_units, max_calls?, max_seconds?, max_writes? (≤1000), max_deletes? (≤100)}} — the "
+        "allow_sending?, limits {max_units, max_calls?, max_seconds?, max_writes? (≤1000; `data_write` is not counted in it), max_deletes? (≤100)}} — the "
         "code calls `await oto.call(tool, arguments)` (any connector tool: reads freely, "
         "`data_rows`, `data_write(rows, key, datastore?)` into the run's `datastore` or a "
         "table listed in the body's `tables` [numbers, ≤20, owned by the run's org or "

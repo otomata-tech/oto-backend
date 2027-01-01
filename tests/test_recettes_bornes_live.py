@@ -209,3 +209,13 @@ def test_les_suppressions_d_un_run_sont_plafonnees(orgs, m):
     # Sans borne posée, celle de la plateforme.
     compteur.update(writes={"data_delete_row": code.PLAFOND_SUPPRESSIONS}, stopped=None)
     assert supprimer(1)["code"] == "budget_exhausted"
+
+
+def test_une_version_rangee_au_dessus_du_plafond_s_arrete_a_la_borne(orgs, m):
+    from oto_mcp.recipes import code
+    ici, _, _ = orgs
+    compteur = {"writes": {}, "total": code.PLAFOND_ECRITURES, "envois": 0,
+                "stopped": None}
+    r = _appeler(m, "data_delete_row", {"id": "x"}, org_id=ici,
+                 datastore=_table("org", ici), compteur=compteur, max_ecritures=10**6)
+    assert r["code"] == "budget_exhausted" and compteur["stopped"] == "max_writes"

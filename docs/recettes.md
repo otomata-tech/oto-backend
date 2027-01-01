@@ -271,7 +271,8 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   refusés : `write_outside_run_org` ; `_account` choisit le compte), avec le compte de
   connecteur de qui exécute, et compte dans `limits.max_writes` (50 par défaut dès qu'une
   écriture est déclarée, 1000 au plus, `pont.PLAFOND_ECRITURES` : une version au-dessus
-  ne s'écrit ni ne se publie), compté à la TENTATIVE et PAR FICHE (un lot de 50 = 50 écritures) ; un lot qui
+  ne s'écrit ni ne se publie, et une version déjà publiée au-dessus s'arrête à 1000 à
+  l'exécution ; `data_write` n'y est PAS compté), compté à la TENTATIVE et PAR FICHE (un lot de 50 = 50 écritures) ; un lot qui
   ne tient pas dans ce qui reste n'est pas joué du tout (`budget_exhausted`, le message
   dit combien il reste) — atteint, `stopped: "max_writes"`. Un ENVOI exige
   `allow_sending: true` et compte en plus dans `limits.max_sends` s'il est posé (absent :

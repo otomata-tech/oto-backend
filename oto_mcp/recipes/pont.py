@@ -319,6 +319,8 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
     `owner` absent (qui exécute), l'org du run, ou une équipe de cette org ; `project_id`
     un projet de cette org. Un appel ordinaire de l'outil ensuite : ses propres gardes
     (appartenance, écriture sur le projet, portée) jouent encore, sous `sub`."""
+    # Une version rangée avant le plafond de plateforme est bornée ici aussi.
+    max_ecritures = min(max_ecritures, PLAFOND_ECRITURES)
     # Le bord (traduction du nom, trace des refus) est posé une fois, autour de tout
     # `appeler` : la lecture qu'il appelle n'en reprend pas un second.
     lecture = _lecture(fastmcp, sub)

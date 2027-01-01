@@ -231,6 +231,19 @@ PLATEFORME_EN_LECTURE: dict[str, frozenset] = {
 }
 
 
+def _refus_hors_de_l_org_lue(arguments: dict, org_id: Optional[int]) -> Optional[dict]:
+    """Une lecture d'organisation vise l'org du run, et elle seule : ni autre `org_id`,
+    ni axe qui en sorte, ni run sans org. Le rôle, lui, reste jugé par l'outil."""
+    nomme = arguments.get("org_id")
+    if org_id is not None and not _AXES_HORS_RUN & set(arguments) \
+            and (nomme is None or _entier(nomme) == int(org_id)):
+        return None
+    ici = f"organization {org_id}" if org_id is not None else "no organization"
+    return {"ok": False, "code": "org_outside_run_org",
+            "message": f"A recipe reads its run's org only ({ici}): leave `org_id` and "
+                       f"{sorted(_AXES_HORS_RUN)} out. Nothing was called."}
+
+
 def compteur_neuf() -> dict:
     """L'état des écritures chez un tiers d'UNE exécution, lu par le reçu. `envois` :
     celles d'entre elles qui envoient."""
@@ -398,11 +411,17 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
                     "message": f"A recipe reads `{outil}` only with op in {sorted(ops)}: "
                                "a platform write is a person's or an agent's gesture. "
                                "Nothing was called."}
+        refus = _refus_hors_de_l_org_lue(arguments, org_id)
+        if refus:
+            return refus
         from ..tools import meta
         tool = await meta.resoudre_outil(fastmcp, outil)
         if tool is None:
             return {"ok": False, "code": "unknown_tool",
                     "message": f"`{outil}` is not served by this instance."}
+        arguments = {k: v for k, v in arguments.items() if k != "org_id"}
+        if "org_id" in ((getattr(tool, "parameters", None) or {}).get("properties") or {}):
+            arguments["org_id"] = int(org_id)
         return await _executer(tool, sub, outil, arguments)
 
     async def _chez_un_tiers(outil: str, arguments: dict) -> dict:

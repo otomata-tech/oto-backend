@@ -38,8 +38,8 @@ def serveur(live, monkeypatch):
 
 def _appeler(m, outil, arguments):
     from oto_mcp.recipes import pont
-    return asyncio.run(pont.appeleur_de_recette(m, SUB, datastore=None, ecrire=True)(
-        outil, arguments))
+    return asyncio.run(pont.appeleur_de_recette(
+        m, SUB, datastore=None, ecrire=True, org_id=1)(outil, arguments))
 
 
 def test_une_op_qui_lit_passe_par_l_appel_ordinaire(serveur):

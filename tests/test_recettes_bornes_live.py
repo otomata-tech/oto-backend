@@ -125,3 +125,36 @@ def test_la_recette_ne_part_pas_si_un_tableau_declare_sort_de_l_org(orgs, m, mon
     assert partis == []
     lancer(org_id=ici, datastore=dehors)          # nommé par le lanceur
     assert partis == [1]
+
+
+@pytest.fixture
+def lentilles(m):
+    appels: list = []
+
+    @m.tool()
+    def oto_org_monitoring(op: str, org_id: int) -> dict:
+        appels.append(org_id)
+        return {}
+
+    @m.tool()
+    def oto_trigger(op: str) -> dict:
+        appels.append("trigger")
+        return {}
+    return appels
+
+
+def test_une_lecture_d_organisation_vise_l_org_du_run(orgs, m, lentilles):
+    ici, ailleurs, _ = orgs
+    for args in ({"op": "summary"}, {"op": "summary", "org_id": ici}):
+        assert _appeler(m, "oto_org_monitoring", args, org_id=ici)["ok"]
+    assert _appeler(m, "oto_trigger", {"op": "list"}, org_id=ici)["ok"]
+    assert lentilles == [ici, ici, "trigger"]
+    for outil, args, org_id in (
+            ("oto_org_monitoring", {"op": "summary", "org_id": ailleurs}, ici),
+            ("oto_trigger", {"op": "list", "org_id": ailleurs}, ici),
+            ("oto_trigger", {"op": "list", "_org": ailleurs}, ici),
+            ("oto_org_monitoring", {"op": "summary", "org_id": ici}, None),
+            ("oto_trigger", {"op": "list"}, None)):
+        r = _appeler(m, outil, args, org_id=org_id)
+        assert r["ok"] is False and r["code"] == "org_outside_run_org", (outil, args, r)
+    assert len(lentilles) == 3

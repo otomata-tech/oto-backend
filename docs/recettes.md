@@ -143,7 +143,9 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   list|get|deliveries|links|graph|shares) — tout autre outil de plateforme reste refusé,
   une op qui écrit aussi (`write_op_not_allowed`, rien d'appelé). Appels ordinaires
   (`meta.executer_cible`) sous l'identité de l'EXÉCUTANT : la garde de chaque outil
-  décide (rôle d'org), le pont n'élève rien. ⚠️ Aucun `oto_admin_*` : tout membre publie
+  décide (rôle d'org), le pont n'élève rien. Ils ne lisent que l'org du run : `org_id`
+  absent la vaut, un autre est refusé (`org_outside_run_org`, comme `_org`, `_group`,
+  `_project` et un run sans org). ⚠️ Aucun `oto_admin_*` : tout membre publie
   une recette-code, et un opérateur qui la lancerait de sa session lui prêterait le rôle
   plateforme sans l'avoir nommé ; sous un jeton de délégation, ce rôle est de toute
   façon ramené à `member` (`verrou_org`), et un agent-recette ne tient pas de

@@ -16,8 +16,8 @@ l'ancien code l'ignore.
 
 Retour arrière : retire la colonne (la mesure qu'elle portait est perdue).
 
-Révision : 20261222_1800_jobs_claimed_at
-Précédente : 20261222_1200_lect_purge_definer
+Révision : 20270101_1200_jobs_claimed_at
+Précédente : 20261231_1200_travaux_lances
 """
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ from alembic import op
 
 from oto_mcp.db.schema.runs import CLAIMED_AT
 
-revision = "20261222_1800_jobs_claimed_at"
-down_revision = "20261222_1200_lect_purge_definer"
+revision = "20270101_1200_jobs_claimed_at"
+down_revision = "20261231_1200_travaux_lances"
 branch_labels = None
 depends_on = None
 

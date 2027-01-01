@@ -2,7 +2,7 @@
 
 Sans lui, l'attente d'un travail ne se mesurait que jusqu'à `runs.started_at`, et
 `due_at` bouge à chaque relance. La colonne naît au démarrage et par la révision
-`20261222_1800_jobs_claimed_at` ; les deux réservations l'écrivent (la réservation
+`20270101_1200_jobs_claimed_at` ; les deux réservations l'écrivent (la réservation
 ordinaire et la prise d'un repli, `test_repli_plafond_api.py` couvre son chemin). Joué
 sur une vraie base.
 """
@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 
 RACINE = Path(__file__).resolve().parent.parent
-_PRECEDENTE = "20261222_1200_lect_purge_definer"
-_REVISION = "20261222_1800_jobs_claimed_at"
+_PRECEDENTE = "20261231_1200_travaux_lances"
+_REVISION = "20270101_1200_jobs_claimed_at"
 
 
 def _alembic():

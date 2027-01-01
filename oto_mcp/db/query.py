@@ -781,7 +781,7 @@ def thin_read_cte_sql(ns_id: int, q: Optional["Recherche"], filters: Optional[li
     return cte, params, where_sql, where_params
 
 
-def _metric_filter_sql(m: dict) -> tuple[str, list]:
+def _metric_filter_sql(m: dict, lecture: "Lecture" = field_read_sql) -> tuple[str, list]:
     """Le `FILTER (WHERE …)` d'une métrique conditionnelle (oto#22 barreau 1).
 
     Une métrique porte sa propre condition, dans la MÊME grammaire que `filters`
@@ -795,7 +795,7 @@ def _metric_filter_sql(m: dict) -> tuple[str, list]:
         raise ValueError(
             "agrégat : `where` d'une métrique = une LISTE de filtres, même "
             "grammaire que `filters`")
-    fc, fp = _ds_filter_clauses(list(spec))
+    fc, fp = _ds_filter_clauses(list(spec), lecture)
     if not fc:
         return "", []
     return " FILTER (WHERE " + " AND ".join(fc) + ")", fp
@@ -939,7 +939,9 @@ def _build_count_by(ns_id: int, fields, q: Optional["Recherche"],
 
 def _build_aggregate(ns_id: int, group_by, metrics: Optional[list],
                      q: Optional["Recherche"], filters: Optional[list],
-                     limit: int) -> tuple[str, list, list]:
+                     limit: int, lecture: "Lecture" = field_read_sql,
+                     source: Optional[tuple[str, str, list]] = None
+                     ) -> tuple[str, list, list]:
     """Construit `(sql, params, names)` de l'agrégat — PUR (aucun I/O), testable sans PG.
     `names` = `[(alias_sql, nom_lisible)]`. Ordre des `%s` : colonnes SELECT (group +
     métriques, filtres de métrique inclus) puis LATERAL puis WHERE puis LIMIT —
@@ -958,7 +960,12 @@ def _build_aggregate(ns_id: int, group_by, metrics: Optional[list],
     placé au même endroit. Même vocabulaire que l'union : `count` compte les
     occurrences (les contacts), `count_rows` les lignes (les fiches). Une métrique sur
     un attribut de la MÊME liste se lit sur l'item courant ; sur une autre liste, le
-    grain serait ambigu, et c'est refusé en le nommant."""
+    grain serait ambigu, et c'est refusé en le nommant.
+
+    `source` + `lecture` : une source qui porte déjà la valeur de chaque colonne lue,
+    `(FROM, WHERE, paramètres des deux)`, et la façon de l'y lire
+    (`agregats.source_unique`, colonnes simples seulement). Par défaut, `data` se lit sur
+    la table, à chaque emploi."""
     metrics = metrics or [{"op": "count"}]
     pooled = _group_fields(group_by)
     select, sparams, names = [], [], []  # noms lisibles alignés sur les alias mN
@@ -980,7 +987,7 @@ def _build_aggregate(ns_id: int, group_by, metrics: Optional[list],
             lateral = f" , LATERAL {items}"
             _v, _vp = leaf_read_sql("_el.v", [], chemin[1])
         else:
-            _v, _vp = field_read_sql(group_by)
+            _v, _vp = lecture(group_by)
         select.append(f"{_v} AS grp")
         sparams.extend(_vp)
     pris: set = set()
@@ -988,7 +995,7 @@ def _build_aggregate(ns_id: int, group_by, metrics: Optional[list],
         op = str(m.get("op", "")).lower()
         field = m.get("field")
         alias = f"m{i}"
-        fsql, fparams = _metric_filter_sql(m)
+        fsql, fparams = _metric_filter_sql(m, lecture)
         if op == "count" and not field:
             select.append(f"COUNT(*){fsql} AS {alias}")
             sparams.extend(fparams)
@@ -996,9 +1003,11 @@ def _build_aggregate(ns_id: int, group_by, metrics: Optional[list],
         elif op == "count_rows":
             # Sous une union, `count` compte les OCCURRENCES (deux contacts sur la
             # même fiche font deux) : le nombre de FICHES est une autre question, et
-            # les confondre donne un chiffre plausible et faux. Hors union, les deux
-            # coïncident — `row_id` est unique par ligne.
-            select.append(f"COUNT(DISTINCT row_id){fsql} AS {alias}")
+            # les confondre donne un chiffre plausible et faux. Hors union et hors liste
+            # déroulée, une ligne SQL est une ligne du tableau (`PRIMARY KEY (ns_id,
+            # row_id)`) : les deux coïncident, et `COUNT(*)` n'a rien à trier.
+            compte = "COUNT(DISTINCT row_id)" if lateral else "COUNT(*)"
+            select.append(f"{compte}{fsql} AS {alias}")
             sparams.extend(fparams)
             names.append((alias, _metric_label(m, "count_rows", pris)))
         elif op in ("count", "sum", "avg", "min", "max"):
@@ -1020,7 +1029,7 @@ def _build_aggregate(ns_id: int, group_by, metrics: Optional[list],
             else:
                 # Sur la liste déroulée, l'attribut se lit sur l'item COURANT.
                 _v, _vp = (leaf_read_sql("_el.v", [], chemin[1]) if chemin
-                           else field_read_sql(field))
+                           else lecture(field))
                 if op == "count":
                     select.append(f"COUNT({_v}){fsql} AS {alias}")
                     sparams.extend(_vp + fparams)
@@ -1033,11 +1042,15 @@ def _build_aggregate(ns_id: int, group_by, metrics: Optional[list],
         else:
             raise ValueError(
                 f"agrégat: op inconnu {op!r} (count|count_rows|sum|avg|min|max)")
-    where, wparams = _ds_where(ns_id, q, filters)
+    if source is None:
+        table = "datastore_rows"
+        where, wparams = _ds_where(ns_id, q, filters)
+    else:
+        table, where, wparams = source
     if pooled:
         # Un rang vide ou absent n'est pas un contact : il ne fabrique pas un groupe.
         where += " AND _u.v IS NOT NULL AND _u.v <> ''"
-    sql = f"SELECT {', '.join(select)} FROM datastore_rows{lateral} {where}"
+    sql = f"SELECT {', '.join(select)} FROM {table}{lateral} {where}"
     params = sparams + lparams + wparams
     if group_by:
         sql += " GROUP BY grp ORDER BY m0 DESC NULLS LAST, grp ASC"

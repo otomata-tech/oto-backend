@@ -730,6 +730,21 @@ d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
   connexion le temps de toutes ses lectures, l'une après l'autre : dix lectures lentes
   la tiennent dix fois plus longtemps qu'une. Gardé par
   `tests/test_apps_appel_lot.py`.
+- **Des comptes réunis dans un lot** (`capabilities/apps_fusion.py`) : un écran qui compte
+  six colonnes d'un tableau (« par état », « par pays »…) relisait le tableau six fois. Les
+  `read_aggregate` d'un lot qui lisent les MÊMES lignes partagent une requête : même
+  tableau (son numéro, quel que soit l'alias), même identité de lecture (lecteur ou
+  prêteur, org, accès par l'app), mêmes filtres tels que PostgreSQL les reçoit — le
+  périmètre de lignes en est —, regroupement par une colonne simple, et seulement `count`
+  ou `count_rows` sans champ. Tout le reste (une somme, une liste, une couche, un compte
+  sans `group_by`, un filtre écrit autrement) se lit seul. Chaque lecture est jugée AVANT,
+  par `_lire`, comme un appel seul : rien n'est partagé que la lecture des lignes, et la
+  réponse, l'ordre, la limite de 1 000 groupes, le débit et le journal sont les mêmes.
+  ⚠️ Coupée par `statement_timeout`, la requête réunie rend `read_timeout` à TOUTES ses
+  lectures, sans rien relancer ; une panne du serveur remonte ; un défaut de la requête
+  réunie est journalisé en erreur et chaque lecture est refaite seule. Interrupteur :
+  `OTO_APPS_LOT_SANS_FUSION` (`1`, `true`, `yes`, `on` = chaque compte relit son tableau, comme avant ;
+  absente = réunis ; illisible = refus au démarrage). Gardé par `tests/test_apps_fusion.py`.
 - **Journal** : l'appel est tracé comme toute requête REST (`tool_calls`, `kind=rest`),
   mais la route y est réduite (`/api/me/apps/:id/call`) : le numéro de l'app et le
   tableau lu n'y sont pas. Qui a lu quel tableau par quelle app se lit dans le **journal

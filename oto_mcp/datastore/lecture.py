@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Optional
 
 from .. import db
-from ..db import valeurs_servies
+from ..db import agregats, valeurs_servies
 from . import acces_agent as aga
 from . import layers as dsl
 from . import versions as dsver
@@ -213,6 +213,24 @@ class LectureMixin:
 
         `group_by` accepte une LISTE de colonnes (oto#22) : leurs valeurs sont mises en
         commun, une ligne comptant une occurrence par colonne renseignée."""
+        ns_id, entree = self._entree_d_agregat(datastore, group_by, metrics, filter, q,
+                                               q_scope, filters)
+        return db.datastore_aggregate(ns_id, **entree)
+
+    def preparer_aggregate(self, datastore: str, *, group_by=None,
+                           metrics: Optional[list] = None, filter: Optional[dict] = None,
+                           q: Optional[str] = None, q_scope: Optional[str] = None,
+                           filters: Optional[list] = None) -> agregats.AgregatPret:
+        """`aggregate` jugé et construit, pas exécuté : la même résolution du tableau, les
+        mêmes gardes, les mêmes refus. Pour un lot qui réunit ensuite ceux qui lisent les
+        mêmes lignes (`db/agregats.executer_ensemble`)."""
+        ns_id, entree = self._entree_d_agregat(datastore, group_by, metrics, filter, q,
+                                               q_scope, filters)
+        return agregats.preparer(ns_id, **entree)
+
+    def _entree_d_agregat(self, datastore, group_by, metrics, filter, q, q_scope, filters
+                          ) -> tuple[int, dict]:
+        """Ce qu'un agrégat vérifie avant de lire, et ce que la base en reçoit."""
         cherche = valeurs_servies.resoudre(recherche(q, q_scope))
         ns_id = self._resolve(datastore)
         clauses = self._clauses(
@@ -220,8 +238,8 @@ class LectureMixin:
             *[m["where"] for m in metrics or []
               if isinstance(m, dict) and isinstance(m.get("where"), list)])
         _refuse_group_by_compose(group_by)
-        return db.datastore_aggregate(
-            ns_id, group_by=group_by, metrics=metrics, q=cherche, filters=clauses)
+        return ns_id, {"group_by": group_by, "metrics": metrics, "q": cherche,
+                       "filters": clauses}
 
     def count_by(self, datastore: str, fields: list, *, filter: Optional[dict] = None,
                  filters: Optional[list] = None, q: Optional[str] = None,

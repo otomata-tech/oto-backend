@@ -1148,21 +1148,9 @@ def datastore_aggregate(ns_id: int, *, group_by: Optional[str] = None,
     cast). Filtré par `q`/`filters` (même clause que list/count). Trié par la 1re métrique
     décroissante (« top … ») quand `group_by`. Renvoie `[{<group_by>: val, <metric>: n}]`
     (clés lisibles : `count`, `sum_<field>`, `avg_<field>`…)."""
-    from decimal import Decimal
-    sql, params, names = _build_aggregate(ns_id, group_by, metrics, q, filters, limit)
-    with _connect() as conn:
-        rows = conn.execute(sql, tuple(params)).fetchall()
-    out = []
-    cle = group_key(group_by)
-    for r in rows:
-        d: dict = {}
-        if group_by:
-            d[cle] = r["grp"]
-        for alias, name in names:
-            v = r[alias]
-            d[name] = float(v) if isinstance(v, Decimal) else v
-        out.append(d)
-    return out
+    from . import agregats
+    return agregats.executer(agregats.preparer(
+        ns_id, group_by=group_by, metrics=metrics, q=q, filters=filters, limit=limit))
 
 
 def datastore_count_by(ns_id: int, fields: list, *, q: Optional["Recherche"] = None,

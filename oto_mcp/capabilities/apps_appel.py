@@ -18,7 +18,8 @@ lectures, qui prenaient chacune une place des routes lourdes (8 en cours pour to
 processus) et rejouaient chacune l'authentification, l'app, son partage et ses tableaux.
 Le lot juge l'app UNE fois (sa cible, la même pour chaque lecture), puis chaque lecture
 EXACTEMENT comme un appel seul (`_lire`, le même code : son tableau, l'auteur, le
-lecteur) ; le refus de l'une est SA réponse, les autres sont servies. Une lecture d'un lot coûte au débit par jeton ce que coûte un
+lecteur) ; le refus de l'une est SA réponse, les autres sont servies. Des comptes permis qui
+lisent les mêmes lignes partagent une requête (`apps_fusion.py`). Une lecture d'un lot coûte au débit par jeton ce que coûte un
 appel (`routes_lourdes.debiter_en_plus`) ; le lot ne prend qu'une place de concurrence.
 
 **Un geste qui écrit, ajoute, lance ou dépose exige un jeton, demandé par l'ÉCRAN HÔTE**
@@ -113,13 +114,14 @@ import math
 import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Iterator, Literal, Optional
+from typing import Any, Iterator, Literal, Optional, Union
 
 import psycopg
 from pydantic import BaseModel, Field
 
 from .. import client_trace, config, db, geste, images_connues, ownership, roles, session_org
-from . import _acces_agent, apps_recettes_ouvertes
+from ..datastore.par_l_app import Portee
+from . import _acces_agent, apps_fusion, apps_recettes_ouvertes
 from ._authz import ORG_MEMBER
 from ._types import AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding
 from .apps_manifeste import (DATES, MAX_TEXTE_LIBRE, TEXTE_LIBRE, TYPES_LIBRES, lisible,
@@ -2268,7 +2270,8 @@ def _lot(ctx: ResolvedCtx, inp: AppCallInput) -> dict:
     """Un lot de lectures (`action: "batch"`) : la forme du lot, puis le débit (une
     lecture = un appel), puis l'app UNE fois — un refus là (app inconnue, auteur
     inconnu, brouillon) refuse tout le lot, comme il refuserait chaque appel —, puis
-    chaque lecture, jugée par `_lire` comme un appel seul, dans UN emprunt au pool."""
+    chaque lecture, jugée par `_lire` comme un appel seul, dans UN emprunt au pool. Les
+    comptes qui peuvent partager une lecture s'exécutent à la fin (`apps_fusion`)."""
     reads = inp.reads
     autres = [k for k in ("table", "agent", "recipe", "params", "row_id", "field", "value",
                           "expected_revision", "values", "input", "job_id", "files", "file_id",
@@ -2293,27 +2296,42 @@ def _lot(ctx: ResolvedCtx, inp: AppCallInput) -> dict:
     _debiter(len(reads) - 1)
     with db.reuse_connection():
         app = _app_pour(ctx, inp.app_id, inp.draft, as_role=inp.as_role)
-        results = []
+        a_differer = apps_fusion.candidates(app, reads)
+        issues: list = [None] * len(reads)
+        differees: dict[int, apps_fusion.Differee] = {}
         with _par_l_app(ctx.sub, app) as portee:
-            for r in reads:
+            for i, r in enumerate(reads):
                 try:
                     lu = _lecture_du_lot(inp, r)
-                    out = _lire(ctx, app, lu.action, lu.table, lu.options or {})
-                    _noter_lu(app, lu.table, lu.action, out, portee)
-                    results.append({"id": r["id"], "ok": True, **out})
-                except AuthzDenied as d:
-                    results.append({"id": r["id"], "ok": False, "status": d.status,
-                                    "code": d.code, "detail": d.message or None,
-                                    **({"details": d.details} if d.details else {})})
-                except psycopg.errors.QueryCanceled:
-                    # La borne `statement_timeout` du pool a coupé CETTE lecture : l'emprunt
-                    # est en autocommit (`reuse_connection`), donc seule elle échoue, et
-                    # les suivantes restent servies sur la même connexion.
-                    results.append({"id": r["id"], "ok": False, "status": 503,
-                                    "code": READ_TIMEOUT,
-                                    "detail": "This read took too long and was stopped: "
-                                              "narrow it (filter, limit) or retry it alone."})
-    return {"results": results}
+                    if i in a_differer:
+                        differees[i] = _lire(ctx, app, lu.action, lu.table, lu.options or {},
+                                             differer=portee)
+                    else:
+                        issues[i] = _lire(ctx, app, lu.action, lu.table, lu.options or {})
+                except (AuthzDenied, psycopg.errors.QueryCanceled) as e:
+                    issues[i] = e
+            for i, lue in apps_fusion.executer(differees).items():
+                issues[i] = lue if isinstance(lue, Exception) else {"groups": lue}
+            for r, issue in zip(reads, issues):
+                if not isinstance(issue, Exception):
+                    _noter_lu(app, r["table"], r["action"], issue, portee)
+    return {"results": [_reponse_du_lot(r["id"], issue) for r, issue in zip(reads, issues)]}
+
+
+def _reponse_du_lot(id_: str, issue) -> dict:
+    """La réponse d'UNE lecture d'un lot : ce qu'elle a lu, ou ce qui l'a arrêtée."""
+    if isinstance(issue, AuthzDenied):
+        return {"id": id_, "ok": False, "status": issue.status, "code": issue.code,
+                "detail": issue.message or None,
+                **({"details": issue.details} if issue.details else {})}
+    if isinstance(issue, psycopg.errors.QueryCanceled):
+        # La borne `statement_timeout` du pool a coupé CETTE lecture, ou la requête qu'elle
+        # partageait : l'emprunt est en autocommit (`reuse_connection`), donc elle seule
+        # échoue, et les autres restent servies sur la même connexion.
+        return {"id": id_, "ok": False, "status": 503, "code": READ_TIMEOUT,
+                "detail": "This read took too long and was stopped: "
+                          "narrow it (filter, limit) or retry it alone."}
+    return {"id": id_, "ok": True, **issue}
 
 
 def _lecture_du_lot(inp: AppCallInput, r: dict) -> AppCallInput:
@@ -2601,11 +2619,14 @@ def _fichiers_de_la_ligne(ctx: ResolvedCtx, app: dict, inp: AppCallInput, o: dic
             "expires_in": FILE_URL_TTL}
 
 
-def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dict) -> dict:
+def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dict,
+          differer: Optional[Portee] = None) -> Union[dict, apps_fusion.Differee]:
     """UNE lecture de tableau d'une app (`read_rows`, `read_aggregate`), l'app déjà
     jugée : le même code, donc les mêmes contrôles (le tableau, son org, l'auteur, puis
     le lecteur par le store), pour un appel seul et pour CHAQUE lecture d'un lot —
-    aucun jugement de tableau n'est partagé entre les lectures d'un lot."""
+    aucun jugement de tableau n'est partagé entre les lectures d'un lot. `differer`
+    (la portée du lot) : un agrégat est jugé et construit pareil, mais rendu sans être
+    exécuté (`_lot`)."""
     from .datastore import rows as R
 
     ns, t, preteur = _table(app, alias, ctx.sub)
@@ -2666,6 +2687,10 @@ def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dic
     entree = R.AggregateInput(datastore=ns, group_by=group_by, metrics=json.dumps(propres),
                               filters=_filtres(t, o.get("filter"), portee))
     with _sous(ctx, app, preteur) as qui:
+        if differer is not None:
+            pret = R._preparer_aggregate(qui, entree)
+            return apps_fusion.Differee(
+                pret, (qui.sub, qui.org_id, preteur, ns in differer.servis))
         out = R._aggregate(qui, entree)
     return {"groups": out.get("groups") or []}
 

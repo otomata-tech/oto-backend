@@ -1219,6 +1219,10 @@ def main():
     # (`OTO_MCP_APOLLO_PHONE_REVEALS_PER_ORG_DAILY`) : même garde.
     from .tools import apollo as apollo_outils
     apollo_outils.verifier_reglages()
+    # Travaux à la fois par abonnement (`OTO_ABONNEMENT_RUNS_PAR_COMPTE`) : même garde.
+    # Sans elle, une valeur illisible ferait échouer chaque réservation d'abonnement.
+    from .db import runner_jobs as file_des_travaux
+    file_des_travaux.runs_par_compte()
     # Chemins des liens de l'instance (`OTO_DASHBOARD_LINK_PATHS`) : une déclaration
     # illisible ou un type de lien inconnu refuse le démarrage ici, jamais nos chemins
     # par défaut en silence. Cf. `links.verifier_reglages`.

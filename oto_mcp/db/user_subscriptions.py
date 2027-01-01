@@ -154,7 +154,8 @@ def marquer_statut(sub: str, famille: str, statut: str, *,
                    utilisation: Optional[float] = None,
                    fenetre: Optional[str] = None,
                    ok: bool = False,
-                   observe: bool = False) -> Optional[dict]:
+                   observe: bool = False,
+                   prise_le: Optional[str] = None) -> Optional[dict]:
     """Écrit l'état observé. Ne crée RIEN : sans sandbox, il n'y a rien à
     décrire, et une ligne née d'un rapport de worker serait une connexion qui
     n'a jamais eu lieu.
@@ -167,6 +168,28 @@ def marquer_statut(sub: str, famille: str, statut: str, *,
     un travail parti avant lui. La garde vit ICI, dans l'écriture, pour qu'aucun
     appelant ne puisse l'oublier ; seuls les gestes de la personne (connexion,
     déconnexion) écrivent sans elle. Rend `None` quand elle a mordu.
+
+    `prise_le` (avec `observe`) = quand le travail qui rapporte a été PRIS. Plusieurs runs
+    d'un même abonnement finissent dans n'importe quel ordre (`runner_jobs.
+    runs_par_compte`), et le dernier à conclure effaçait ce qu'un autre venait de voir.
+    Un état écrit APRÈS cette prise (`updated_at`) tient donc :
+
+    - contre un SUCCÈS : `needs_login`, et une pause à l'échéance future ;
+    - contre une PAUSE : `needs_login`, et une pause en vigueur plus FORTE — un refus du
+      fournisseur avant un seuil de chez nous, puis l'échéance la plus lointaine, puis la
+      part la plus chargée. L'ordre d'arrivée ne change pas le résultat ;
+    - contre `needs_login` : rien. La ferme le lit à la FIN du run (`claude auth
+      status`), pas à la prise : c'est toujours l'observation la plus fraîche.
+
+    Un travail pris après l'état le remplace comme avant : la sonde (`op=forfait`) lève
+    une pause ancienne, un run lève une pause échue. Sans `prise_le` (travail pris avant
+    ce champ), rien n'est comparé. ⚠️ Quand la garde mord, RIEN ne s'écrit, `last_ok_at`
+    et `updated_at` compris : rajeunir l'un rouvrirait une alerte de déconnexion
+    (`alertes_agents`), l'autre retarderait la revérification de la pause.
+
+    ⚠️ `updated_at` bouge aussi sans changement d'état (`poser_limite`, `upsert_sandbox`).
+    Un succès pris juste avant est alors ignoré à tort, sans suite durable : le prochain
+    travail servi, donc pris après, lève la pause. Le sens sûr, comme `pause_en_vigueur`.
 
     `plan` / `method` : ce que la sonde a lu (`Max`, `claude.ai`). `None` laisse la
     valeur d'avant — un worker qui rapporte un plafond ne sait rien du palier.
@@ -184,6 +207,9 @@ def marquer_statut(sub: str, famille: str, statut: str, *,
 
     `fenetre` : la fenêtre dont la pause attend l'échéance (`COLONNE_FENETRE`), `None`
     quand on ne la connaît pas — et c'est alors seulement que la sonde la revérifie."""
+    en_vigueur = f"statut = '{PLAFOND}' AND limit_reset_at > NOW()"
+    # Dans le WHERE de l'écriture, jamais une lecture avant : deux conclusions simultanées
+    # se suivent sur le verrou de la ligne, et la seconde relit ce que la première a écrit.
     with _connect() as conn:
         row = conn.execute(
             f"""UPDATE user_model_subscriptions
@@ -200,10 +226,24 @@ def marquer_statut(sub: str, famille: str, statut: str, *,
                        updated_at = NOW()
                  WHERE sub = %s AND famille = %s
                    AND (NOT %s::boolean OR statut <> '{DECONNECTE}')
+                   AND (NOT %s::boolean OR %s::timestamptz IS NULL
+                        OR updated_at <= %s::timestamptz
+                        OR NOT COALESCE(CASE %s::text
+                            WHEN '{CONNECTE}' THEN
+                                 statut = '{A_RECONNECTER}' OR ({en_vigueur})
+                            WHEN '{PLAFOND}' THEN
+                                 statut = '{A_RECONNECTER}' OR ({en_vigueur}
+                                 AND (limit_epuise, limit_reset_at,
+                                      COALESCE(limit_utilisation, 0))
+                                   > (%s::boolean,
+                                      COALESCE(%s::timestamptz, '-infinity'),
+                                      COALESCE(%s::double precision, 0)))
+                            ELSE FALSE END, FALSE))
              RETURNING {_CHAMPS}""",
             (statut, plan, method, statut, limit_reset_at, statut, bool(epuise),
              statut, utilisation, statut, fenetre, bool(ok), sub, famille,
-             bool(observe)),
+             bool(observe), bool(observe), prise_le, prise_le, statut,
+             bool(epuise), limit_reset_at, utilisation),
         ).fetchone()
     return dict(row) if row else None
 

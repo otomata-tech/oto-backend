@@ -513,13 +513,23 @@ def raison_de_peremption(sub: Optional[str], org_id: int,
         return (f"{base} L'abonnement `{famille}` de son propriétaire est connecté, "
                 "mais pas ouvert dans cette organisation : ouvre-le dans Réglages › "
                 "Fournisseurs de modèles — il repartira tout seul.")
-    return _sert_un_travail_a_la_fois(base, famille)
+    return _sert_un_travail_a_la_fois(base, famille, sub)
 
 
-def _sert_un_travail_a_la_fois(base: str, famille: str) -> str:
+def _sert_un_travail_a_la_fois(base: str, famille: str, sub: str) -> str:
     """Tout est en place — worker vivant, abonnement connecté et ouvert ici : la
-    réservation sérialise (un travail à la fois par abonnement), et celui-ci n'est pas
-    parti avant la suivante. Le dire renvoie à la cadence, pas à un agent absent."""
+    réservation borne les travaux à la fois par abonnement (un, sauf réglage de
+    l'instance : `runner_jobs.runs_par_compte` ; toujours un s'il est prêté), et celui-ci
+    n'est pas parti avant la suivante. Le dire renvoie à la cadence, pas à un agent absent."""
+    try:
+        borne = db_runner_jobs.runs_par_compte()
+    except interrupteurs.InterrupteurIllisible:
+        borne = 1       # la réservation le dit déjà ; un diagnostic n'arrête pas le tick
+    if borne > 1 and not org_subscription_pool.orgs_pretees(sub, famille):
+        return (f"{base} Un agent `{famille}` est en ligne et l'abonnement de son "
+                f"propriétaire peut servir, mais il ne sert que {borne} travaux à la fois : "
+                "celui-ci attendait encore son tour (des travaux plus longs que la "
+                "cadence, ou plusieurs agents sur le même abonnement).")
     return (f"{base} Un agent `{famille}` est en ligne et l'abonnement de son "
             "propriétaire peut servir, mais un abonnement ne sert qu'un travail à la "
             "fois : celui-ci attendait encore derrière un autre (un travail plus long "
@@ -611,6 +621,10 @@ def noter_rapport(conclu: dict, ok: bool, resultat: Optional[dict]) -> None:
     fenêtres. Le travail qui rapporte est déjà FINI : un plafond ne coupe jamais un
     run, il fait attendre les suivants.
 
+    ⚠️ Plusieurs runs du même abonnement concluent dans n'importe quel ordre : chaque
+    écriture porte l'instant de la prise (`prise_le`), et un état plus fort écrit depuis
+    n'est pas défait (`user_subscriptions.marquer_statut`).
+
     ⚠️ Jamais une levée : ce rapport est un à-côté de la conclusion. Un rapport mal
     formé se journalise et s'ignore — faire échouer `complete` pour lui laisserait
     un travail TERMINÉ re-servi à l'expiration de son bail.
@@ -619,6 +633,7 @@ def noter_rapport(conclu: dict, ok: bool, resultat: Optional[dict]) -> None:
     # membre qui a prêté son abonnement — sa connexion, son plafond perso.
     famille = conclu.get("model_family")
     porteur = conclu.get("abonnement") or conclu.get("sub")
+    prise_le = conclu.get("prise_le")
     if not est_abonnement(famille) or not porteur:
         return
     try:
@@ -628,11 +643,12 @@ def noter_rapport(conclu: dict, ok: bool, resultat: Optional[dict]) -> None:
             if ok:
                 user_subscriptions.marquer_statut(
                     porteur, famille, user_subscriptions.CONNECTE, ok=True,
-                    observe=True)
+                    observe=True, prise_le=prise_le)
             return
         if rapport.get("deconnecte") is True:
             user_subscriptions.marquer_statut(
-                porteur, famille, user_subscriptions.A_RECONNECTER, observe=True)
+                porteur, famille, user_subscriptions.A_RECONNECTER, observe=True,
+                prise_le=prise_le)
             return
         fenetres = rapport.get("fenetres") or {}
         plafond = seuil(porteur, conclu.get("org_id"), famille) if fenetres else None
@@ -685,11 +701,11 @@ def noter_rapport(conclu: dict, ok: bool, resultat: Optional[dict]) -> None:
             user_subscriptions.marquer_statut(
                 porteur, famille, user_subscriptions.PLAFOND, limit_reset_at=quand,
                 epuise=refuse, utilisation=max(charges) if charges else None,
-                fenetre=fenetre, observe=True)
+                fenetre=fenetre, observe=True, prise_le=prise_le)
             return
         user_subscriptions.marquer_statut(
             porteur, famille, user_subscriptions.CONNECTE, ok=bool(ok),
-            observe=True)
+            observe=True, prise_le=prise_le)
     except Exception:
         logger.warning("rapport d'abonnement illisible pour le travail conclu "
                        "(famille %s) — ignoré, la conclusion tient", famille,

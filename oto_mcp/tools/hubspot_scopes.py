@@ -74,6 +74,10 @@ OPTIONAL_SCOPES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
                ("crm.objects.custom.write",)),
     "properties_write": ((), ("crm.schemas.contacts.write", "crm.schemas.companies.write",
                               "crm.schemas.deals.write")),
+    # Sales sequences (`hubspot_sequence`, `hubspot_sequence_enroll`): HubSpot serves
+    # them only to a USER-LEVEL token, with a Sales/Service Hub Pro+ seat — never
+    # measured, and not asked by the "Connect HubSpot" apps yet.
+    "sequences": (("automation.sequences.read",), ("automation.sequences.enrollments.write",)),
 }
 
 #: Reading the PROPERTIES of an object type: its schema scope, or its object scope

@@ -15,13 +15,15 @@ from ._model import _c
 CONNECTOR = _c(
     "hubspot", ["hubspot"], auth_modes={"byo_user", "byo_org"}, keyed=True,
     secret_kind="api_key", label="HubSpot",
-    help="CRM (contacts, companies, deals, tickets, notes, lists/segments, properties, pipelines, website visits)",
+    help="CRM (contacts, companies, deals, tickets, notes, lists/segments, properties, pipelines, website visits, sales sequences)",
     href="https://app.hubspot.com",
     # `hubspot_lignes` only carries `hubspot_push_rows`: the rows of a table
     # pushed BY REFERENCE; `hubspot_pipelines` carries `hubspot_pipeline` and
-    # `hubspot_visits` carries `hubspot_visits` (both read-only).
+    # `hubspot_visits` carries `hubspot_visits` (both read-only); `hubspot_sequences`
+    # carries `hubspot_sequence` (read) and `hubspot_sequence_enroll` (sends).
     # Same namespace, hence same activation.
-    modules=("hubspot", "hubspot_lignes", "hubspot_pipelines", "hubspot_visits"),
+    modules=("hubspot", "hubspot_lignes", "hubspot_pipelines", "hubspot_visits",
+             "hubspot_sequences"),
 )
 
 CATEGORY = "CRM"

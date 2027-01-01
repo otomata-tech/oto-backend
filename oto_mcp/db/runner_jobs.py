@@ -80,16 +80,27 @@ _REFUS_DEFINITIF = re.compile(
 # ⚠️ Un CRÉDIT ÉPUISÉ chez le fournisseur (22/12/2026) ne se rejoue PAS : un refus
 # `billing_error` (« Credit balance is too low ») sur la clé de l'org revient à l'identique,
 # et chaque rejeu reprenait une place de la ferme pour rien. Le travail conclut `failed` À LA
-# PREMIÈRE tentative, la raison écrite en tête du motif. Motif lu tel que le runner
-# l'écrit : `fin_anormale (billing_error, HTTP 400 : …)` (voie abonnement / CLI),
-# `BadRequestError : HTTP 400 invalid_request_error — Your credit balance is too low…`
-# (API directe), `insufficient_quota` (OpenAI), `HTTP 402` et `chat/completions → 402 : …`
-# (OpenRouter).
-# ⚠️ Le même motif sert en SQL (`~*`, `cle_sans_credit`) : aucune syntaxe propre à
+# PREMIÈRE tentative, la raison écrite en tête du motif.
+# ⚠️ Reconnu SEULEMENT dans un refus du fournisseur DU MODÈLE, à la forme que le runner lui
+# donne, lue depuis la TÊTE du motif : un « HTTP 402 » rendu par un autre service (un outil,
+# un connecteur, le serveur) ne dit rien de la clé du modèle.
+_SANS_CREDIT = (r"billing_error|credit balance is too low|insufficient_quota"
+                r"|insufficient credits")
+# ⚠️ Le même motif sert en SQL (`~*`, `_refus_de_credit`) : aucune syntaxe propre à
 # Python (pas de `\b`, qui vaut retour arrière en PostgreSQL).
-_CREDIT_EPUISE_MOTIF = (r"billing_error|credit balance is too low|insufficient_quota"
-                        r"|insufficient credits|HTTP 402|completions → 402")
-_CREDIT_EPUISE = re.compile(_CREDIT_EPUISE_MOTIF, re.IGNORECASE)
+_402 = r"402(?:[^0-9]|$)"
+_CREDIT_EPUISE_MOTIF = (
+    r"^(?:"
+    # Voie abonnement / CLI : `fin_anormale (billing_error, HTTP 400 : …)`.
+    rf"fin_anormale \(.*?(?:{_SANS_CREDIT}|HTTP {_402})"
+    # Exception du SDK du fournisseur : `BadRequestError : HTTP 400 … — …`.
+    r"|(?:APIStatusError|BadRequestError|PermissionDeniedError|RateLimitError) : "
+    rf"(?:(?:HTTP |Error code: ){_402}|.*?(?:{_SANS_CREDIT}))"
+    # API compatible (`chat/completions → 402 : …`) et `conversations → …`.
+    r"|(?:RuntimeError : )?(?:chat/completions|conversations) → "
+    rf"(?:{_402}|[0-9]{{3}} : .*?(?:{_SANS_CREDIT}))"
+    r")")
+_CREDIT_EPUISE = re.compile(_CREDIT_EPUISE_MOTIF, re.IGNORECASE | re.DOTALL)
 RAISON_CREDIT_EPUISE = ("la clé n'a plus de crédit chez le fournisseur — non rejoué, "
                         "une nouvelle tentative échouerait pareil tant que le crédit "
                         "n'est pas rechargé : ")
@@ -98,7 +109,7 @@ RAISON_CREDIT_EPUISE = ("la clé n'a plus de crédit chez le fournisseur — non
 def credit_epuise(motif: Optional[str]) -> bool:
     """Le motif d'échec dit-il que la clé n'a PLUS DE CRÉDIT chez le fournisseur ?
     Rejouer ne le répare pas : seul un rechargement le fait."""
-    return bool(motif) and bool(_CREDIT_EPUISE.search(motif))
+    return bool(motif) and bool(_CREDIT_EPUISE.match(motif))
 
 
 def refus_passager(motif: Optional[str]) -> bool:
@@ -1811,7 +1822,7 @@ CLE_SANS_CREDIT_S = 6 * 3600
 
 def _refus_de_credit(org: str) -> str:
     """SQL : la clé de l'org `org` (colonne ou paramètre) est connue SANS CRÉDIT sur une
-    famille. Paramètres, dans l'ordre : fenêtre en secondes, famille, motif, famille
+    famille. Paramètres, dans l'ordre : fenêtre en secondes, famille, raison écrite par `complete_job`, famille
     (la clé du coffre), famille."""
     return f"""EXISTS (
               SELECT 1 FROM runner_jobs f
@@ -1819,7 +1830,7 @@ def _refus_de_credit(org: str) -> str:
                  AND f.finished_at > NOW() - make_interval(secs => %s)
                  AND f.status = 'failed'
                  AND f.payload->>'model_family' = %s
-                 AND f.last_error ~* %s
+                 AND (starts_with(f.last_error, %s) OR f.last_error ~* %s)
                  AND f.payload->'_plateforme'->'cle_partagee' IS NULL
                  AND COALESCE(f.payload->'_plateforme'->'repli'->>'payeur',
                               '{PAYEUR_CLE_ORG}') = '{PAYEUR_CLE_ORG}'
@@ -1837,7 +1848,8 @@ def _refus_de_credit(org: str) -> str:
 
 
 def _params_refus_de_credit(famille: str) -> tuple:
-    return (int(CLE_SANS_CREDIT_S), famille, _CREDIT_EPUISE_MOTIF, famille, famille)
+    return (int(CLE_SANS_CREDIT_S), famille, RAISON_CREDIT_EPUISE, _CREDIT_EPUISE_MOTIF,
+            famille, famille)
 
 
 def cle_sans_credit(org_id: int, famille: str) -> bool:

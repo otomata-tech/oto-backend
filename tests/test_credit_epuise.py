@@ -27,27 +27,53 @@ _BILLING_API = ("BadRequestError : HTTP 400 invalid_request_error — Your credi
 
 # ── Le motif ────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("motif", [
+_EPUISES = [
     _BILLING_CLI,
     _BILLING_API,
-    'HTTP 429 : {"error": {"type": "insufficient_quota", "code": "insufficient_quota"}}',
+    "RateLimitError : HTTP 429 insufficient_quota — You exceeded your current quota",
+    'RuntimeError : chat/completions → 429 : {"error": {"type": "insufficient_quota"}}',
+    'RuntimeError : conversations → 402 : {"message": "payment required"}',
+    "PermissionDeniedError : HTTP 403 billing_error — Your account cannot be billed",
     "APIStatusError : HTTP 402 — Insufficient credits",
     'RuntimeError : chat/completions → 402 : {"error": {"code": 402}}',
-])
+]
+
+
+@pytest.mark.parametrize("motif", _EPUISES)
 def test_un_credit_epuise_se_reconnait(motif):
     assert credit_epuise(motif)
     assert not refus_passager(motif), "jamais passager non plus"
 
 
-@pytest.mark.parametrize("motif", [
+_AUTRES = [
     None, "", "boom",
     "fin_anormale (rate_limit, HTTP 429 : Rate limit reached)",
     "fin_anormale (authentication_failed, HTTP 401 : invalid x-api-key)",
     "InternalServerError : HTTP 529 overloaded_error — Overloaded",
     "fin_anormale (max_tokens)",
-])
+    # Un « 402 » ou un « crédit » d'un AUTRE service que le fournisseur du modèle.
+    "McpError : HTTP 402 — insufficient credits",
+    'BackendError : /api/outils → 402 : {"detail": "insufficient credits"}',
+    "RuntimeError : l'outil de recherche répond HTTP 402",
+    "le CRM a refusé la ligne (HTTP 402, insufficient_quota)",
+]
+
+
+@pytest.mark.parametrize("motif", _AUTRES)
 def test_un_autre_echec_n_en_est_pas_un(motif):
     assert not credit_epuise(motif)
+
+
+def test_le_sql_reconnait_les_memes_motifs_que_python(live):
+    """La porte du repli lit le motif en SQL, sur des travaux d'avant la raison en tête."""
+    from oto_mcp.db.runner_jobs import _CREDIT_EPUISE_MOTIF
+    from oto_mcp.db._conn import _connect
+    with _connect() as conn:
+        for motif in [*_EPUISES, *_AUTRES]:
+            if motif is None:
+                continue
+            lu = conn.execute("SELECT %s::text ~* %s AS oui", (motif, _CREDIT_EPUISE_MOTIF))
+            assert lu.fetchone()["oui"] is credit_epuise(motif), motif
 
 
 # ── 1. Conclu sans rejeu ───────────────────────────────────────────────────

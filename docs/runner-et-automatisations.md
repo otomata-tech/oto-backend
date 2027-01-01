@@ -105,8 +105,10 @@ jusqu'au 01/09/2026 : c'est faux et constaté sur la machine), gaté par le cran
   authentification, permission, argument invalide (`insufficient_quota` arrive en
   HTTP 429) — et garde le linéaire : attendre ne répare pas une clé refusée).
   ⚠️ Un CRÉDIT ÉPUISÉ (`db.runner_jobs.credit_epuise` : `billing_error`, « credit
-  balance is too low », `insufficient_quota`, HTTP 402,
-  `chat/completions → 402`) n'est **pas rejoué du tout** :
+  balance is too low », `insufficient_quota`, HTTP 402)
+  n'est **pas rejoué du tout** — reconnu seulement dans un refus du fournisseur du modèle,
+  à la forme que le runner lui donne (un « 402 » d'un outil ou d'un autre service ne
+  compte pas) :
   `failed` à la première tentative, la raison écrite en tête du motif (22/12/2026 :
   le rejeu reprenait une place à chaque tentative pour le même refus). Et une clé d'org connue
   sans crédit (`cle_sans_credit` : un tel refus depuis moins de 6 h, aucun succès de la

@@ -25,6 +25,7 @@ HTML d'hier peut porter ce qu'on en a retiré), et se restaure vers le brouillon
 """
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Optional
 
 from .. import db
@@ -111,6 +112,22 @@ def lire(row: dict, can_edit: bool) -> tuple[dict, dict]:
     _require(courant is not None, "no_draft", "This app has no draft.", 404)
     return {**row, "manifest": courant["manifest"], "html": courant["html"],
             "rev": courant["rev"]}, courant
+
+
+def sans_html_deja_tenu(view: dict, tenu: Optional[str]) -> dict:
+    """`op=get`, en DERNIER, sur la vue prête à partir (accès jugé, rôle et sections
+    appliqués, brouillon substitué) : elle porte `html_version`, l'empreinte du HTML
+    servi, et perd son `html` si l'appelant dit tenir celui-là (`html_unchanged`).
+
+    L'empreinte se calcule sur les octets SERVIS et sur rien d'autre — ni `rev`, ni rôle,
+    ni HTML stocké : un lecteur borné par un rôle ne doit pas la voir bouger quand
+    change une section qu'il ne voit pas. Elle ne lui dit que ce qu'il pourrait calculer
+    lui-même sur ce qu'il a reçu."""
+    version = hashlib.sha256(view["html"].encode("utf-8")).hexdigest()
+    if tenu != version:
+        return {**view, "html_version": version}
+    return {**{k: v for k, v in view.items() if k != "html"},
+            "html_version": version, "html_unchanged": True}
 
 
 def publier(ctx: ResolvedCtx, row: dict, expected_rev: Optional[str], note: Optional[str],

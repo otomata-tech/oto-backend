@@ -46,9 +46,10 @@ def _agent(org_id, model, enabled=True) -> int:
 
 
 def test_tous_allumes_par_defaut_puis_un_eteint_et_rallume(org):
-    assert _reglage("get", org) == {"org_id": org, "disabled": []}
+    assert _reglage("get", org) == {
+        "org_id": org, "disabled": [], "claude_plans_only": False}
     assert _reglage("set", org, model=OPUS, enabled=False) == {
-        "org_id": org, "disabled": [OPUS], "model": OPUS,
+        "org_id": org, "disabled": [OPUS], "claude_plans_only": False, "model": OPUS,
         "agents_on_model": {"count": 0, "ids": []}}
     # Idempotent : l'éteindre deux fois ne le liste qu'une.
     assert _reglage("set", org, model=OPUS, enabled=False)["disabled"] == [OPUS]

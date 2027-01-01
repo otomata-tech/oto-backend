@@ -176,14 +176,15 @@ def _en_attente(tid, il_y_a_min, *, status="pending", sub="jane", famille="claud
 def _forfait(statut, *, depuis_min=120, sub="jane", last_ok_il_y_a_min=None):
     from oto_mcp.db._conn import _connect
     with _connect() as conn:
+        # Un compte par personne dans ces bancs : celui qui existe est réécrit.
+        conn.execute("DELETE FROM user_model_subscriptions WHERE sub = %s "
+                     "AND famille = 'claude_subscription'", (sub,))
         conn.execute(
             "INSERT INTO user_model_subscriptions (sub, famille, statut, updated_at, "
             "last_ok_at) VALUES (%s, 'claude_subscription', %s, "
             "NOW() - make_interval(mins => %s), "
             "CASE WHEN %s::int IS NULL THEN NULL "
-            "     ELSE NOW() - make_interval(mins => %s::int) END) "
-            "ON CONFLICT (sub, famille) DO UPDATE SET statut = EXCLUDED.statut, "
-            "updated_at = EXCLUDED.updated_at, last_ok_at = EXCLUDED.last_ok_at",
+            "     ELSE NOW() - make_interval(mins => %s::int) END)",
             (sub, statut, depuis_min, last_ok_il_y_a_min, last_ok_il_y_a_min))
 
 

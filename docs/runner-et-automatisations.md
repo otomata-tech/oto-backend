@@ -3063,6 +3063,37 @@ passe pas par ici : un prêt est son propre consentement. Reprise de l'existant 
 `0046_abonnement_par_org`, à jouer AVANT le tag) : chaque abonnement est ouvert là où il
 servait déjà — un agent posé dessus, un travail en file, un prêt.
 
+**Plusieurs COMPTES par personne (18/12/2026).** Une personne peut connecter jusqu'à
+dix comptes d'une même famille (`user_subscriptions.COMPTES_MAX`). Chaque compte est une
+ligne de `user_model_subscriptions` à clé `id` (`(sub, famille)` n'est plus unique) : son
+bac à sable (`ferme.sandbox_de(sub, id)` ; les comptes d'avant gardent le leur), son
+état, son plafond, son nom (`label`, posé par la personne, jamais lu chez le
+fournisseur), son `servi_at`. Prêts et orgs ouvertes sont PAR COMPTE
+(`user_model_subscription_loans|orgs.subscription_id`).
+
+- **REST** : la liste rend un élément par compte (`id`, `label`). `POST …/{family}/login`
+  sans `subscription_id` ouvre un compte NEUF (une connexion en attente est reprise, pas
+  empilée) et rend son `subscription_id` ; avec, reconnecte ce compte dans son bac.
+  `PUT …/login/code` prend `subscription_id` (sans : le compte en attente, sinon le plus
+  ancien). `PATCH|DELETE …/{family}/{subscription_id}` visent un compte ; les routes sans
+  identifiant restent l'ALIAS du plus ancien.
+- **Réservation** : la voie personnelle prend un compte du demandeur ouvert dans l'org,
+  servable et sans travail en vol (un travail à la fois PAR COMPTE), le moins récemment
+  servi d'abord ; en pool, chaque compte prêté est un prêteur. La charge porte
+  `_plateforme.abonnement` (la personne, inchangé) et `_plateforme.abonnement_id` (le
+  compte) ; remise, sonde du forfait, rapport, alertes et causes visent ce compte, et le
+  plus ancien pour un travail pris avant (`runner_jobs._compte_sql`).
+- **Repli** : la clé de l'org ne paie que si AUCUN compte ne peut servir — au moins un
+  au plafond, les autres au plafond ou hors service ; un compte libre ou occupé fait
+  attendre.
+- **Bascule**, en deux lots. Lot A (révision `20261230_0935_abo_comptes`, AVANT le tag) :
+  colonnes additives, et un déclencheur qui pose `subscription_id` pour l'ancien code. Lot
+  B (révision `20261230_0940_abo_comptes_pk`), une fois ce tag servi et avant le tag qui porte ce
+  lot : la clé passe à `id`, prêts et orgs à `(subscription_id, org_id)`. Entre les deux,
+  un second compte est refusé par l'ancienne clé : la connexion sans identifiant reconnecte
+  alors le compte existant. Une fusion de comptes garde tous les comptes d'abonnement des
+  deux (`migrate_sub`).
+
 **Le POOL d'org (25/09/2026).** Deux modes, réglés PAR ORG et par famille :
 `personnel` (tout ce qui précède, à l'octet près) et `pool` — les travaux de l'org
 tournent sur l'abonnement d'un membre qui l'a **prêté à cette org**. **Sans mode
@@ -3088,7 +3119,7 @@ exclusif, si.
   orgs choisit laquelle son forfait sert. `PATCH /api/me/model-subscriptions/{family}`
   `{"lent_to": [org_id, …]}` (l'ensemble, qui remplace ; `[]` = rien ; membre de chaque org
   nommée, sinon `403 not_org_member` ; porter l'option pour prêter), rendu par la liste
-  (`lent_to`). Table `user_model_subscription_loans` (`sub, famille, org_id`). Un prêt ne
+  (`lent_to`). Table `user_model_subscription_loans` (`subscription_id, org_id`). Un prêt ne
   sert que si l'org est en `pool`, que la personne en est TOUJOURS membre et que son
   abonnement est servable — la réservation joint les trois, rien à nettoyer au départ d'un
   membre. Retirer un prêt vaut pour le travail SUIVANT ; effacer le sandbox efface ses prêts.

@@ -281,16 +281,30 @@ def test_la_main_ne_passe_pas_devant_une_org_moins_chargee(live):
     _clore_en_vol(a, b)
 
 
-def test_a_egalite_de_part_les_orgs_alternent_et_la_main_passe_d_abord(live):
+def test_a_egalite_de_part_les_orgs_alternent_et_la_main_ne_joue_que_chez_elle(live):
     a, b = 9323, 9324
     arriere_a = [_enfiler(a) for _ in range(3)]
     arriere_b = [_enfiler(b) for _ in range(3)]
     main_b = _a_la_main(b)
     pris = [_prendre(a, b)["id"] for _ in range(7)]
-    # Rien en vol : la main de B passe d'abord ; puis A (0 en vol) devant B (1) ; à
-    # égalité de charge, le plus ancien dû — la main n'a rien changé au reste.
-    assert pris == [main_b, arriere_a[0], arriere_a[1], arriere_b[0], arriere_a[2],
+    # Rien en vol : A, dont l'arriéré est le plus ancien ; puis B (0 en vol) devant A (1),
+    # et c'est dans B que la main passe d'abord ; ensuite le plus ancien dû.
+    assert pris == [arriere_a[0], main_b, arriere_a[1], arriere_b[0], arriere_a[2],
                     arriere_b[1], arriere_b[2]]
+    assert _prendre(a, b) is None
+
+
+def test_la_main_ne_passe_pas_devant_le_programme_d_une_AUTRE_org(live):
+    """A charge égale, l'ordre ENTRE organisations est celui du plus ancien dû : le
+    lancement à la main de A ne double pas le programmé de B, plus ancien que l'arriéré
+    de A — il ne passe que devant celui-ci."""
+    a, b = 9328, 9329
+    de_b = _enfiler(b)
+    de_a = _enfiler(a)
+    main_a = _a_la_main(a)
+    assert _prendre(a, b)["id"] == de_b
+    assert _prendre(a, b)["id"] == main_a
+    assert _prendre(a, b)["id"] == de_a
     assert _prendre(a, b) is None
 
 

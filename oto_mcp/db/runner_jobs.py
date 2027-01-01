@@ -1146,26 +1146,9 @@ def claim_next_job(org_id: Optional[int], worker_sub: str,
             conn.execute("SAVEPOINT prise_abonnement")
         frag = _fragments_abonnement(abonnement, sonde)
         de_la_famille_ferme = f"rj.payload->>'model_family' IS NOT DISTINCT FROM '{FAMILLE_FERME}'"
-        row = conn.execute(
-            f"""
-            -- ⚠️ PART ÉQUITABLE (27/10/2026, docstring) : la charge en vol de chaque
-            -- (org, famille), calculée UNE fois — MATERIALIZED, jamais recalculée par
-            -- ligne candidate. Ses prédicats impliquent celui de `idx_runner_jobs_live`
-            -- (même forme `status IN (...)` que la prise) : elle ne lit que les lignes
-            -- vivantes, jamais l'historique.
-            WITH charge AS MATERIALIZED (
-                SELECT org_id, payload->>'model_family' AS famille, COUNT(*) AS n
-                  FROM runner_jobs
-                 WHERE status IN ('pending', 'claimed')
-                   AND status = 'claimed' AND lease_until >= NOW()
-                 GROUP BY 1, 2
-            ), pris AS (
-                SELECT rj.id, rj.kind, rj.run_id{frag['colonnes_forfait']} FROM runner_jobs rj
-                {frag['jointure_pret']}
-                LEFT JOIN charge c
-                       ON c.org_id = rj.org_id
-                      AND c.famille IS NOT DISTINCT FROM rj.payload->>'model_family'
-                 WHERE (%s::bigint IS NULL OR rj.org_id = %s) AND rj.due_at <= NOW()
+        # Ce qu'un travail doit tenir pour être pris par CE worker : le même filtre pour
+        # choisir l'organisation (`tete`) et le travail (`pris`), avec les mêmes paramètres.
+        prenable = f"""(%s::bigint IS NULL OR rj.org_id = %s) AND rj.due_at <= NOW()
                    AND (%s::bigint[] IS NULL OR rj.org_id = ANY(%s::bigint[]))
                    -- Un membre ne réserve que SES travaux (voir `porteur`).
                    AND (%s::text IS NULL OR rj.sub = %s)
@@ -1198,22 +1181,53 @@ def claim_next_job(org_id: Optional[int], worker_sub: str,
                    -- de ferme, qui ne prend que ce qu'il peut servir
                    -- (`_servi_par_ce_worker`).
                    AND {_servi_par_ce_worker("rj", de_la_famille_ferme)}
-                   {frag['clause_abonnement']}
-                 -- ⚠️ PART ÉQUITABLE : d'abord l'org la moins chargée DANS CETTE
-                 -- famille (aucune ligne dans `charge` = rien en vol), puis un travail
-                 -- LANCÉ À LA MAIN par une personne (22/12/2026, marqueur posé par le
-                 -- serveur seul), puis le plus ancien dû. La main passe devant
-                 -- l'arriéré programmé de SON rang de part, jamais devant une org moins
-                 -- chargée : la part équitable reste la première clé.
-                 -- Borne : un travail programmé que la main a doublé
-                 -- MANUELS_DEVANT_MAX fois (`CHAMP_DEPASSE`) passe avant elle.
-                 -- ⚠️ `OF rj`, dans les DEUX modes : seul le travail se verrouille.
-                 -- Sans lui, en abonnement, `FOR UPDATE` viserait aussi le prêteur,
-                 -- côté nullable d'une jointure externe : refusé par PostgreSQL
-                 -- (le prêteur se tranche à `_deja_en_vol`). La CTE `charge` n'est
-                 -- jamais verrouillée.
-                 ORDER BY COALESCE(c.n, 0),
-                          CASE WHEN COALESCE((rj.payload->>'{CHAMP_DEPASSE}')::int, 0)
+                   {frag['clause_abonnement']}"""
+        params_prenable = (org_id, org_id, orgs, orgs, porteur, porteur, depot or "",
+                           bool(famille_seule), bool(ferme))
+        row = conn.execute(
+            f"""
+            -- ⚠️ PART ÉQUITABLE (27/10/2026, docstring) : la charge en vol de chaque
+            -- (org, famille), calculée UNE fois — MATERIALIZED, jamais recalculée par
+            -- ligne candidate. Ses prédicats impliquent celui de `idx_runner_jobs_live`
+            -- (même forme `status IN (...)` que la prise) : elle ne lit que les lignes
+            -- vivantes, jamais l'historique.
+            WITH charge AS MATERIALIZED (
+                SELECT org_id, payload->>'model_family' AS famille, COUNT(*) AS n
+                  FROM runner_jobs
+                 WHERE status IN ('pending', 'claimed')
+                   AND status = 'claimed' AND lease_until >= NOW()
+                 GROUP BY 1, 2
+            ), tete AS MATERIALIZED (
+                -- ⚠️ PART ÉQUITABLE : QUELLE org (et quelle famille) est servie. D'abord
+                -- la moins chargée dans cette famille (aucune ligne dans `charge` = rien
+                -- en vol), puis celle dont le travail prenable est le plus ancien dû.
+                -- Aucune priorité à la main ici : elle ne joue pas entre organisations.
+                SELECT rj.org_id, rj.payload->>'model_family' AS famille FROM runner_jobs rj
+                {frag['jointure_pret']}
+                LEFT JOIN charge c
+                       ON c.org_id = rj.org_id
+                      AND c.famille IS NOT DISTINCT FROM rj.payload->>'model_family'
+                 WHERE {prenable}
+                 ORDER BY COALESCE(c.n, 0), rj.due_at
+                   FOR UPDATE OF rj SKIP LOCKED
+                 LIMIT 1
+            ), pris AS (
+                -- QUEL travail de cette org : un travail LANCÉ À LA MAIN par une personne
+                -- (22/12/2026, marqueur posé par le serveur seul) avant son arriéré, puis
+                -- le plus ancien dû. Borne : un travail programmé que la main a doublé
+                -- MANUELS_DEVANT_MAX fois (`CHAMP_DEPASSE`) passe avant elle.
+                -- ⚠️ `OF rj` : seul le travail se verrouille. Sans lui, en abonnement,
+                -- `FOR UPDATE` viserait aussi le prêteur, côté nullable d'une jointure
+                -- externe : refusé par PostgreSQL (le prêteur se tranche à
+                -- `_deja_en_vol`). Les CTE ne sont pas re-verrouillées.
+                SELECT rj.id, rj.kind, rj.run_id{frag['colonnes_forfait']}
+                  FROM tete
+                  JOIN runner_jobs rj
+                    ON rj.org_id = tete.org_id
+                   AND rj.payload->>'model_family' IS NOT DISTINCT FROM tete.famille
+                {frag['jointure_pret']}
+                 WHERE {prenable}
+                 ORDER BY CASE WHEN COALESCE((rj.payload->>'{CHAMP_DEPASSE}')::int, 0)
                                     >= {MANUELS_DEVANT_MAX} THEN 0
                                WHEN rj.payload ? '{CHAMP_LANCE_PAR}' THEN 1
                                ELSE 2 END,
@@ -1242,9 +1256,7 @@ def claim_next_job(org_id: Optional[int], worker_sub: str,
             RETURNING j.id, j.kind, j.run_id, j.payload, j.attempts, j.max_attempts,
                       j.lease_until, j.sub, j.org_id{frag['retour_preteur']}
             """,
-            (org_id, org_id, orgs, orgs, porteur, porteur, depot or "",
-             bool(famille_seule),
-             bool(ferme), worker_sub, int(lease_seconds)),
+            (*params_prenable, *params_prenable, worker_sub, int(lease_seconds)),
         ).fetchone()
         row = dict(row) if row else None
         if abonnement:

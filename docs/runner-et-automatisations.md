@@ -2675,18 +2675,18 @@ ne compte pas comme en vol.
   sous-requête corrélée dans l'`ORDER BY` la recompterait pour chaque ligne éligible —
   quadratique en rafale. Garde : `tests/test_runner_jobs_index_vivant.py`, qui mesure le
   plan de la requête **émise** par `claim_next_job` (espion), pas une copie.
-- **La main d'abord, dans son rang de part (22/12/2026)** : à charge égale, un travail
-  **lancé à la main** par une personne (`run_now` hors chaîne, `rerun` — marqueur
-  `_lance_par`, posé par le serveur seul et retiré de toute charge reçue) passe
-  devant l'arriéré programmé, puis le plus ancien dû. Ordre :
-  `COALESCE(charge, 0), rang, due_at`, où `rang` met la main avant le programmé. **Borne** :
+- **La main d'abord, chez elle (22/12/2026)** : entre organisations, rien ne change
+  (moins de travaux en vol, puis le plus ancien dû). Dans l'organisation ainsi servie, un
+  travail **lancé à la main** par une personne (`run_now` hors chaîne, `rerun` — marqueur
+  `_lance_par`, posé par le serveur seul et retiré de toute charge reçue) passe devant son
+  arriéré programmé de même famille. La réservation choisit donc l'organisation (`tete`),
+  puis le travail (`pris`). **Borne** :
   chaque prise à la main marque le plus ancien travail programmé de l'org (même famille) dû
   avant elle ; à 5 marques (`MANUELS_DEVANT_MAX`, champ `_depasse`), il passe avant la
-  main. Un flot de lancements à la main laisse donc passer un programmé sur six. La part reste la **première** clé : une
-  personne d'une org chargée ne double pas une org qui n'a rien en vol. Rien ne change
-  pour un abonnement déjà occupé (exclu par la clause d'abonnement avant le tri) ni pour
-  le verrou d'un travail par abonnement (`_deja_en_vol`). Coût mesuré : même coût de plan,
-  ~0,3 ms de plus sur 5 600 lignes vivantes, aucun index.
+  main. Un flot de lancements à la main laisse donc passer un programmé sur six. Rien ne
+  change pour un abonnement déjà occupé (exclu par la clause d'abonnement avant le tri) ni
+  pour le verrou d'un travail par abonnement (`_deja_en_vol`). Coût : deux lectures des
+  travaux prenables au lieu d'une, aucun index.
 
 ### Attendre du travail sans sonder : `op=wait` (30/12/2026)
 

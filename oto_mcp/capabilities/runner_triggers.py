@@ -1726,6 +1726,9 @@ def _porteur_du_run(ctx: ResolvedCtx, t: Optional[dict], *,
     enchaine = verrou_org.travail_de_la_requete() is not None
     niveau = _acces_agent.exiger(ctx, t, _acces_agent.ECRIRE + (
         () if au_nom_de_l_appelant or enchaine else ("viewer",)))
+    if t.get("awaiting_owner") and (enchaine or au_nom_de_l_appelant):
+        # Ni un maillon ni une app ne tiennent lieu de l'accord attendu.
+        raise _refus_d_attente()
     if au_nom_de_l_appelant:
         return ctx, None
     if not _acces_agent.lancable(t, niveau, enchaine=enchaine):
@@ -2812,11 +2815,16 @@ def _exiger_le_premier_allumage(ctx: ResolvedCtx, agent: Optional[dict]) -> None
     même règle (`_porteur_du_run`). Allumé une fois, les droits ordinaires reprennent.
     L'écriture le juge aussi (`db.update_trigger`)."""
     if agent and agent.get("awaiting_owner") and agent.get("sub") != ctx.sub:
-        raise AuthzDenied(
-            403, "trigger_awaiting_owner",
-            "cet agent vient d'être donné et son nouveau propriétaire ne l'a pas encore "
-            "allumé : d'ici là, lui seul peut l'allumer ou le lancer. Ensuite, ceux qui "
-            "peuvent le modifier le peuvent aussi.")
+        raise _refus_d_attente()
+
+
+def _refus_d_attente() -> AuthzDenied:
+    return AuthzDenied(
+        403, "trigger_awaiting_owner",
+        "cet agent attend l'accord de son propriétaire (il vient de lui être donné, ou "
+        "un autre a changé ce qu'il joue) : demande-lui de l'allumer (`op=update "
+        "enabled=true`). D'ici là, lui seul peut l'allumer ou le lancer à la main, et "
+        "ni une chaîne ni une app ne le lancent.")
 
 
 def _a_ajouter(outils: list[str]) -> dict:
@@ -3557,7 +3565,9 @@ CAPABILITIES += [
                           "`update enabled=true`, `run_now` ou `rerun` par un autre que le "
                           "propriétaire, sur un agent donné que celui-ci n'a pas encore "
                           "allumé (`can_enable` et `can_run` le disent) ; `update` qui "
-                          "change la recette d'un autre et l'allume dans le même geste"),
+                          "change la recette d'un autre et l'allume dans le même geste ; "
+                          "maillon de chaîne ou lancement par une app d'un agent qui "
+                          "attend son propriétaire"),
             DeclaredError(403, "give_human_only",
                           "`op=give` depuis un agent hébergé (jeton de délégation)"),
             DeclaredError(400, "link_cycle",

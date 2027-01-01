@@ -9,7 +9,7 @@ d'envoi, joué par le vrai chemin de chacun :
    retenues, passent au destinataire et ne repartent que quand IL allume ;
 3. un ÉVÉNEMENT au nom d'un membre (Slack) : son travail retenu garde son identité ;
 4. la RELANCE d'un run passé, et 5. l'ENCHAÎNEMENT par un autre agent : aucun ne part
-   de lui-même, et lancés, ils ne tournent pas sous le destinataire ;
+   de lui-même, la relance ne tourne pas sous le destinataire, la chaîne est refusée ;
 6. la REPRISE d'un admin (`take_over`) garde l'agent allumé et sa file.
 
 Et le PREMIER allumage est au nouveau propriétaire seul (`trigger_awaiting_owner`).
@@ -208,21 +208,41 @@ def test_une_RELANCE_ne_tourne_pas_sous_le_destinataire(org):
 
 
 # ── 5. l'enchaînement ──────────────────────────────────────────────────────────
-def test_un_ENCHAINEMENT_ne_tourne_pas_sous_le_destinataire(org):
-    """Un autre agent du donneur le lance (`run_now` depuis un travail hébergé) : le
-    maillon part sous le porteur du travail appelant, jamais sous le destinataire."""
-    tid = _agent_a_l_heure(org)
-    _donner(org, tid)
-    parent = db.enqueue_job(org, "start", sub=DONNEUR,
+@contextlib.contextmanager
+def _depuis_un_travail(org, sub):
+    """Les appels faits depuis un travail hébergé de `sub` ; rend son numéro."""
+    parent = db.enqueue_job(org, "start", sub=sub,
                             payload={"procedure": "p", "input": "x", "tools": ["oto_trigger"]})
-    jeton = runner_jobs._delegue({"id": parent["id"], "sub": DONNEUR, "org_id": org},
+    jeton = runner_jobs._delegue({"id": parent["id"], "sub": sub, "org_id": org},
                                  bail_s=60, claimant="test")["delegated_token"]
     verrou = verrou_org.poser(verrou_org.depuis_ligne(db.verify_api_token(jeton)))
     try:
-        rep = _appel(org, DONNEUR, op="run_now", trigger_id=tid)
+        yield parent["id"]
     finally:
         verrou_org.lever(verrou)
-    assert rep["job"]["chain"]["parent_job"] == parent["id"]
+
+
+@pytest.mark.parametrize("porteur", [DONNEUR, NOUVEAU])
+def test_un_agent_qui_attend_ne_part_pas_en_maillon(org, porteur):
+    """Ni d'une chaîne d'un autre, ni d'une chaîne du propriétaire, ni d'une app."""
+    tid = _agent_a_l_heure(org)
+    _donner(org, tid)
+    with _depuis_un_travail(org, porteur) as parent:
+        with pytest.raises(AuthzDenied) as e:
+            _appel(org, porteur, op="run_now", trigger_id=tid)
+    assert e.value.code == "trigger_awaiting_owner" and "enabled=true" in e.value.message
+    with pytest.raises(AuthzDenied) as e:
+        RT.lancer_pour_une_app(ResolvedCtx(sub=porteur, org_id=org), tid, None)
+    assert e.value.code == "trigger_awaiting_owner"
+    assert [t for t in _travaux(tid) if t[0] == "pending"] == []
+
+
+def test_un_agent_en_pause_se_chaine_comme_avant(org):
+    tid = _agent_a_l_heure(org)
+    _appel(org, DONNEUR, op="update", trigger_id=tid, enabled=False)
+    with _depuis_un_travail(org, DONNEUR) as parent:
+        rep = _appel(org, DONNEUR, op="run_now", trigger_id=tid)
+    assert rep["job"]["chain"]["parent_job"] == parent
     assert _travaux(tid) == [("pending", DONNEUR)]
 
 

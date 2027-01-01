@@ -440,6 +440,29 @@ def test_unipile_mal_formee_est_refusee_avant_toute_resolution(unipile, source, 
     assert unipile["canaux"] == []
 
 
+CV = f"https://{DSN}/v2/{COMPTE}/linkedin/recruiter/projects/p1/talent-pool/applicants/AEM1/resume"
+
+
+@pytest.mark.parametrize("url", [CV, CV.replace("/recruiter/", "/%72ecruiter/")])
+def test_unipile_cv_recruiter_refuse_sans_l_option(unipile, monkeypatch, url):
+    from oto_mcp.tools import unipile as U
+    demandes = []
+    monkeypatch.setattr(U, "_actor_key", lambda: "sub-1")
+    monkeypatch.setattr("oto_mcp.access.has_option",
+                        lambda sub, option, **k: demandes.append(option) or False)
+    with pytest.raises(fs.FileSourceError, match="Recruiter is not open"):
+        fs.resolve(_src(channel="linkedin", url=url))
+    assert demandes == ["linkedin_recruiter"]
+    assert unipile["client"].session.appels == []
+
+
+def test_unipile_cv_recruiter_telecharge_avec_l_option(unipile, monkeypatch):
+    from oto_mcp.tools import unipile as U
+    monkeypatch.setattr(U, "_actor_key", lambda: "sub-1")
+    monkeypatch.setattr("oto_mcp.access.has_option", lambda sub, option, **k: True)
+    assert fs.resolve(_src(channel="linkedin", url=CV)).data == b"OggS-audio"
+
+
 def test_unipile_sans_compte_connecte_dit_le_refus_de_la_lecture(monkeypatch):
     from mcp.types import ErrorData, INVALID_PARAMS
     from oto_mcp.mcp_errors import McpError

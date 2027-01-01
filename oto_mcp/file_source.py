@@ -17,6 +17,7 @@ import base64
 import binascii
 import mimetypes
 import os
+import posixpath
 import time
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -386,7 +387,7 @@ def _from_unipile(src: dict, max_bytes: int) -> ResolvedFile:
     instance : `https://<dsn>/v2/<account_id>/…` (le chemin v2 porte le compte). Sans
     cette garde, une clé partagée lirait la pièce d'un autre compte. La clé ne part
     que vers l'instance qui la porte : redirection refusée (elle l'emporterait)."""
-    from urllib.parse import quote, urlsplit
+    from urllib.parse import quote, unquote, urlsplit
 
     from .mcp_errors import ErreurAmont
     from .tools import unipile as messagerie
@@ -412,6 +413,12 @@ def _from_unipile(src: dict, max_bytes: int) -> ResolvedFile:
             f"source unipile : cette URL ne désigne pas une pièce du compte {canal} "
             "opéré par cet appel — relire le message avec ce compte et passer la "
             "`source` rendue.")
+    # A `source` kept from an earlier read must not outlive the option that opened it.
+    if "/linkedin/recruiter/" in posixpath.normpath(unquote(p.path)).lower():
+        from . import access
+        from .tools import unipile_recruiter
+        if not access.has_option(messagerie._actor_key(), unipile_recruiter.OPTION):
+            raise FileSourceError(f"source unipile : {unipile_recruiter.REFUS_FERME}")
     import requests
     deadline = time.monotonic() + _UNIPILE_BUDGET_S
     lent = FileSourceError(

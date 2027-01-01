@@ -52,5 +52,6 @@ DESCRIPTION = (
 # The arguments that carry a message or its recipients: the call log keeps their
 # fingerprint and size, never the value (`journal_messages.py`).
 MESSAGES = {
-    "linkedin_unipile_act": "text message recipient_id provider_id identifier mentions image",
+    "linkedin_unipile_act": ("text message recipient_id provider_id identifier mentions image "
+                             "recruiter fields email"),
 }

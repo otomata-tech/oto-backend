@@ -199,14 +199,14 @@ def store(monkeypatch):
              "data": {f"c{i}": f"v{i}" for i in range(20)}} for i in range(1, 4)]
 
     def _fake_page(ns_id, *, offset=0, limit=50, order_by=None, order_dir="desc",
-                   q=None, filters=None, order_type=None, order_options=None):
+                   q=None, filters=None, order_type=None, order_options=None, cles_data=None):
         return rows[offset:offset + limit]
 
     def _fake_count(ns_id, *, q=None, filters=None, jusqua=None):
         return len(rows)
 
     def _fake_page_mince(ns_id, *, offset=0, limit, order_by=None, order_dir="desc",
-                         filters=None):
+                         filters=None, cles_data=None):
         return rows[offset:offset + limit]
 
     monkeypatch.setattr(D.db, "datastore_list_rows", _fake_page)

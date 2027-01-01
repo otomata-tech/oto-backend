@@ -181,6 +181,8 @@ MINARI = "minari"
 #: Slack — `/api/hooks/{id}` ne l'ouvre jamais : aucune preuve de `_sans_signature`
 #: ne trouve un agent de ce préréglage (garde SQL sur `hook_auth`).
 SLACK = "slack"
+#: Le refus du plafond propre à une source (`enfiler(plafond_source=)`).
+SOURCE_PLAFONNEE = "hook_source_daily_cap"
 #: Le schéma « HMAC décrit par des paramètres » (15/12/2026, `signature_hmac`) :
 #: l'en-tête, l'algorithme, l'encodage, le préfixe, le message signé, l'horodatage et
 #: l'identifiant de livraison sont des DONNÉES — celles d'un fournisseur connu
@@ -1161,17 +1163,20 @@ def _sans_projet_dit(projet: "_projet_de_l_agent.ProjetDuRun", t: dict,
 
 def enfiler(t: dict, externe: Optional[str], source: Optional[str], *,
             corps: Any = None, entree: Optional[str] = None,
-            sub: Optional[str] = None, outils_en_plus: tuple[str, ...] = ()) -> dict:
+            sub: Optional[str] = None, outils_en_plus: tuple[str, ...] = (),
+            plafond_source: Optional[int] = None) -> dict:
     """Lisser, plafonner, dédupliquer, enfiler — pour un déclencheur DÉJÀ authentifié.
 
     `declencher` l'appelle après `_authentifier` ; la route des événements Slack
     (`slack_events.py`) après avoir vérifié la signature de l'app et résolu qui
-    parle. Les trois arguments qu'elle seule pose :
+    parle. Les arguments qu'elle seule pose :
       - `entree` : l'instruction COMPLÈTE du run (sinon celle de l'agent, augmentée
         du corps reçu selon son `payload_mode`) ;
       - `sub` : l'identité du run (sinon le propriétaire de l'agent) — le membre
         Slack reconnu, qui tourne avec SES connexions ;
-      - `outils_en_plus` : ajoutés aux outils de l'agent (répondre dans le fil).
+      - `outils_en_plus` : ajoutés aux outils de l'agent (répondre dans le fil) ;
+      - `plafond_source` : au plus tant de livraisons acceptées de CETTE `source` sur
+        24 h glissantes, que l'agent déclare un `max_per_day` ou non.
     """
     trigger_id = t["id"]
     # Posé seulement quand il existe : le chemin du porteur écrit exactement ce
@@ -1308,6 +1313,17 @@ def enfiler(t: dict, externe: Optional[str], source: Optional[str], *,
                         f"This agent accepts at most {plafond} events per 24 hours "
                         "(its owner set this limit) and has reached it. Retry "
                         "later, or ask its owner to raise `max_per_day`.",
+                        issue="daily_cap", retry_after=max(60, sortie_s))
+            if refus is None and plafond_source is not None:
+                acceptees, sortie_s = db.acceptees_sur_24h(conn, trigger_id, source)
+                if acceptees >= plafond_source:
+                    db.enregistrer(conn, trigger_id, t["org_id"],
+                                   db.REFUSE_DAILY_CAP, source=source, **marque,
+                                   reason=f"{source}: at most {plafond_source} per 24 hours")
+                    refus = HookRefus(
+                        429, SOURCE_PLAFONNEE,
+                        f"This agent accepts at most {plafond_source} events of this kind "
+                        "per 24 hours and has reached it. Retry later.",
                         issue="daily_cap", retry_after=max(60, sortie_s))
             if refus is None:
                 debit = int(t.get("max_per_hour") or DEBIT_PAR_HEURE_DEFAUT)

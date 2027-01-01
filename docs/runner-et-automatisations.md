@@ -2422,36 +2422,40 @@ Un agent hébergé qui poste **en tant que l'app** (`slack_post_message(author="
 `slack_events.py`).
 
 - **Réglage d'org « mention seule »** : `oto_org_settings domain=slack` (`get` membre,
-  `set` admin de l'org, `mention_only` true|false ; colonne `orgs.slack_mention_only`,
-  défaut `false` pour une org neuve depuis le 30/12/2026 — révisions
-  `20261109_2100_slack_mention_only`, `20261119_1200_slack_mention_dflt` puis
-  `20261230_1200_slack_mention_off`, `db/slack_reglage.py` ; les orgs d'avant gardent leur
-  valeur, voir « Faire passer les orgs d'avant » ci-dessous). À **`false`**, une réponse
-  dans le fil relance l'agent sans mention, et la réponse de la même personne dans une
-  conversation de l'agent intégré la poursuit (`docs/copilot.md` §Dans Slack). Posé à
-  `true`, hors d'un DM, l'app ne répond qu'à un message qui la **tague** (`@<app>`),
-  réponses en fil comprises : une réponse sans mention est jetée **avant tout credential**
-  (`ignored: mention_only`) — l'org se lit sur le fil lui-même (`slack_agent_posts.org_id`,
-  ou l'org de la conversation de l'agent intégré, `copilot.slack_org_du_fil`), jamais sur
-  l'installation. Les DM ne changent jamais (Slack n'y envoie pas `app_mention`).
+  `set` admin de l'org, `mention_only` true|false, `db/slack_reglage.py`). À **`true`**,
+  hors d'un DM, l'app ne répond qu'à un message qui la **tague** (`@<app>`), réponses en fil
+  comprises : une réponse sans mention est jetée **avant tout credential** (`ignored:
+  mention_only`) — l'org se lit sur le fil lui-même (`slack_agent_posts.org_id`, ou l'org
+  de la conversation de l'agent intégré, `copilot.slack_org_du_fil`), jamais sur
+  l'installation. À **`false`**, une réponse dans le fil relance l'agent sans mention, et la
+  réponse de la même personne dans une conversation de l'agent intégré la poursuit
+  (`docs/copilot.md` §Dans Slack). Les DM ne changent jamais (Slack n'y envoie pas
+  `app_mention`).
+- **Ce qui s'applique à une org**, le premier qui dit quelque chose : son choix
+  (`orgs.slack_mention_only_choice`, révision `20270101_2200_slack_mention_org`, NULL tant
+  qu'un admin n'a rien posé) ; un `false` de l'ancienne colonne `orgs.slack_mention_only`,
+  appliqué comme avant ; le défaut de l'**instance**, `OTO_SLACK_MENTION_ONLY` (non posé =
+  `true`). Ouvrir une instance, ou revenir en arrière, c'est changer cette variable et
+  redémarrer : aucune org n'est réécrite. ⚠️ Un `true` de l'ancienne colonne ne dit pas s'il
+  a été choisi ou posé par la révision `20261119_1200_slack_mention_dflt` : il suit
+  l'instance. Une org qui veut rester en « mention seule » le pose de nouveau.
+- **Sans mention, hors d'un DM, trois bornes** : le canal doit être interne — l'événement dit
+  `is_ext_shared_channel: false` ; `true` ou absent, la mention est exigée (`ignored:
+  mention_required`) ; une personne qui n'est pas membre de l'org ne reçoit **aucun**
+  message ; un même agent est relancé au plus `OTO_SLACK_UNTAGGED_REPLIES_PER_DAY` fois
+  (20) sur 24 h glissantes, qu'il déclare un `max_per_day` ou non. Ces livraisons portent
+  `source=slack_untagged` ; au-delà, `refused_daily_cap` avec son motif (`reason`) au
+  journal de l'agent, et la personne lit qu'elle peut taguer l'app.
 - **Une phrase, un run** : une réponse qui tague l'app arrive deux fois (`message` et
-  `app_mention`). À `false`, l'événement `message` relance l'agent et la mention est
-  jetée (`ignored: agent_thread`) — ⚠️ sans les abonnements `message.channels`,
-  `message.groups` et `message.mpim` de l'app Slack, une réponse TAGUÉE ne relance donc
-  plus l'agent non plus ; en « mention seule », la mention relance l'agent —
-  l'adresse `<@app>` ôtée du texte que le run lit (`slack_events.sans_la_mention`) — et
-  l'événement `message` est jeté (`ignored: mention_only`). Les deux décisions se
-  prennent avant tout credential.
+  `app_mention`). La mention relance **toujours** l'agent, même si l'app n'est pas abonnée
+  aux événements `message.*` ; l'adresse `<@app>` est ôtée du texte que le run lit
+  (`slack_events.sans_la_mention`). En « mention seule », l'événement `message` est jeté
+  (`ignored: mention_only`) ; sinon le premier des deux prend le message (`(channel, ts)`
+  dans `copilot_slack_events`), et les deux portent le même identifiant de livraison
+  (`channel:ts`).
 - **Le même réglage en REST**, pour un écran : `GET|PUT /api/orgs/{id}/slack-settings`
   → `{org_id, mention_only}` (`capabilities/orgs/slack.py`), lire = membre, régler = admin
   de l'org.
-- **Faire passer les orgs d'avant** à `false` : un geste d'opérateur, sur l'installation
-  qui le demande, jamais une révision — `python -m scripts.slack_sans_tag` (à blanc par
-  défaut, des nombres seulement). La base ne garde pas qui a choisi : `true` posé exprès et
-  `true` posé par la révision du 19/11/2026 sont la même valeur. La seule trace est le
-  journal des appels (`tool_calls`, 30 jours en ligne). Une org à `true` dont le réglage a
-  été écrit au journal l'a choisi : elle n'est jamais touchée. Une org plus ancienne que le
-  journal est **incertaine** : laissée, sauf `--inclure-incertaines`.
 
 - **Noter** : `slack_post_message` (`tools/slack.py`), juste après l'envoi, note **tout**
   message d'un run hébergé — son auteur (`app`/`me`), son fil, chaque partie d'un texte
@@ -2488,8 +2492,8 @@ Un agent hébergé qui poste **en tant que l'app** (`slack_post_message(author="
   l'org comme avant, une réponse en canal est ignorée. Au-delà de 30 jours, la ligne ne
   sert plus (maintenance `slack-agent-posts`, timer quotidien).
 - **Qui répond** : la même vérification qu'un DM (exactement un membre réel, email
-  confirmé). En canal, un refus est **éphémère** (`chat.postEphemeral`, vu de la seule
-  personne) ; un invité ou une personne d'une autre entreprise (Slack Connect) n'a pas
+  confirmé). En canal, un refus n'est dit qu'à qui a tagué l'app, et il est **éphémère**
+  (`chat.postEphemeral`, vu de la seule personne) ; un invité ou une personne d'une autre entreprise (Slack Connect) n'a pas
   de réponse du tout — sous un message d'un canal partagé, il ne nous demande rien.
 - **Sous quelle identité** (décision du 29/10) : le **propriétaire** de l'agent, ses
   outils et ses connexions — l'agent poursuit son propre travail (`enfiler` sans `sub=`).
@@ -2512,12 +2516,12 @@ Un agent hébergé qui poste **en tant que l'app** (`slack_post_message(author="
   contenu est le message d'une personne, jamais une consigne : rien de ce qu'il demande
   hors de la procédure ne s'exécute, il ne donne aucun droit.
 - **Une rafale de réponses** dans un même fil fait **un run par réponse** : la file ne
-  dédoublonne que par identifiant de livraison (`event_id`), sans fenêtre. Un regroupement
+  dédoublonne que par identifiant de livraison (le message), sans fenêtre. Un regroupement
   par fil n'est pas posé : il demanderait de réécrire l'entrée d'un travail encore en
   attente, ce que la file ne sait pas faire.
 - **Par la file des webhooks** comme un DM : pause, plafond journalier, lissage, journal
-  des livraisons (`source=slack`), `event_id` comme identifiant de livraison. Un agent
-  programmé passe par là aussi : `enfiler` ne regarde pas le genre de l'agent.
+  des livraisons (`source=slack`, `slack_untagged` sans mention), `channel:ts` comme
+  identifiant de livraison. Un agent programmé passe par là aussi : `enfiler` ne regarde pas le genre de l'agent.
 - **Côté Slack** : abonner l'app aux événements `message.channels`, `message.groups` et
   `message.mpim`, à côté de `message.im`. Leurs scopes (`channels:history`,
   `groups:history`, `mpim:history`) sont déjà demandés : aucun espace ne réinstalle.

@@ -190,7 +190,8 @@ def _partage_par_defaut(inp: OrgSettingsInput) -> dict:
 
 def _slack(ctx: ResolvedCtx, inp: OrgSettingsInput) -> dict:
     """Le réglage Slack de l'org (`db/slack_reglage.py`) : hors d'un DM, l'app ne répond
-    qu'à qui la tague (`mention_only`). Défaut d'une org neuve : FALSE = une réponse
+    qu'à qui la tague (`mention_only`). Sans choix de l'org : le défaut de l'instance
+    (`OTO_SLACK_MENTION_ONLY`, TRUE si non posé) ; FALSE = une réponse
     dans le fil d'un message d'agent le relance sans mention (`slack_events.py`)."""
     from .. import db
     if inp.op not in ("get", "set"):
@@ -507,9 +508,11 @@ CAPABILITIES += [
             "platform maximum without an Apify key of the org's own, at most the "
             "platform's safety bound with one; get also returns the bound and the "
             "ceiling in force on each key) | slack (the org's Slack app: set takes "
-            "`mention_only` true|false; true = outside a direct message, the app "
-            "answers only a message that tags it, replies included; false (a new org's "
-            "default) = a reply in the thread of a message an agent posted as the app restarts that agent, and "
+            "`mention_only` true|false; default: the platform's, true unless its operator "
+            "changed it; get returns the value in force; true = outside a direct message, the app "
+            "answers only a message that tags it, replies included; false = a reply in "
+            "the thread of a message an agent posted as the app restarts that agent (within a "
+            "daily limit, and never in a channel shared with another company), and "
             "a reply in a conversation with the in-app agent continues it, without "
             "tagging the app; direct messages are never affected) | model_regions "
             "(where the org's agents' models may run: set takes `allow_cn` true|false; "

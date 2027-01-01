@@ -159,6 +159,12 @@ def slack(monkeypatch):
     monkeypatch.setattr(slack_events.db.slack_reglage, "mention_seule",
                         lambda org: (org in vu["mention_seule"])
                         if org in vu["orgs_vivantes"] else None)
+    monkeypatch.delenv("OTO_SLACK_UNTAGGED_REPLIES_PER_DAY", raising=False)
+    # The messages taken by the first of their two events (`copilot_slack_events`).
+    vu["pris"] = set()
+    monkeypatch.setattr(slack_events.copilot_store, "slack_reclamer",
+                        lambda canal, ts: (canal, ts) not in vu["pris"]
+                        and (vu["pris"].add((canal, ts)) or True))
     monkeypatch.setattr(slack_copilot, "traiter",
                         lambda client, inst, d: vu["copilot"].append((inst.org_id, d))
                         or {"ok": True, "copilot": True})
@@ -519,14 +525,15 @@ def test_une_mention_ne_prend_ni_un_bot_ni_une_edition(slack):
     assert slack["copilot"] == []
 
 
-def test_une_mention_dans_le_fil_d_un_AGENT_est_la_reponse_a_cet_agent_pas_un_second_run(slack):
-    """Une phrase ne lance pas deux runs : l'événement `message` de la réponse relance
-    l'agent, la mention (même message) est laissée à celui-là."""
+def test_une_mention_dans_le_fil_d_un_AGENT_est_la_reponse_a_cet_agent(slack):
+    """Jamais une demande à l'agent intégré."""
+    slack["agents"][12] = {"id": 12, "org_id": ORG, "sub": "bob", "procedure": "p",
+                           "tools": [], "input": "", "hook_auth": "bearer", "enabled": True}
     slack["posts"][("C0CHAN", "1690.00")] = {"org_id": ORG, "trigger_id": 12,
                                             "job_id": 5, "text": "hello"}
     out = _recevoir(_app_mention(thread_ts="1690.00"))
-    assert out["ignored"] == "agent_thread" and slack["copilot"] == []
-    assert slack["enfile"] is None
+    assert out["job_id"] == 900 and slack["copilot"] == []
+    assert slack["enfile"]["t"]["id"] == 12
 
 
 def test_une_reponse_dans_un_fil_de_l_agent_integre_lui_est_passee(slack):
@@ -534,7 +541,7 @@ def test_une_reponse_dans_un_fil_de_l_agent_integre_lui_est_passee(slack):
     la route lit d'abord, sans coffre, qu'un fil nous appartient — puis lui passe."""
     slack["copilot_fils"].add((TEAM, "C0CHAN", "1600.00"))
     corps = {"type": "event_callback", "event_id": "Ev2", "team_id": TEAM,
-             "api_app_id": APP,
+             "api_app_id": APP, "is_ext_shared_channel": False,
              "event": {"type": "message", "channel_type": "channel", "user": "U0ASKER",
                        "channel": "C0CHAN", "ts": "1601.00", "thread_ts": "1600.00",
                        "text": "and the other table?"}}
@@ -548,6 +555,8 @@ def test_une_reponse_dans_un_fil_de_l_agent_integre_lui_est_passee(slack):
 def _sans_mention(channel="C0CHAN", channel_type="channel", thread_ts="1600.00", **ev):
     """A reply in a thread that does not tag the app — the `message` event."""
     return {"type": "event_callback", "event_id": "Ev2", "team_id": TEAM, "api_app_id": APP,
+            "is_ext_shared_channel": False,
+            "authorizations": [{"user_id": "U0BOT", "is_bot": True}],
             "event": {"type": "message", "channel_type": channel_type, "user": "U0ASKER",
                       "channel": channel, "ts": "1601.00", "thread_ts": thread_ts,
                       "text": "and the other table?", **ev}}
@@ -761,6 +770,8 @@ def _reponse(text="ok, send it", channel="C0GTM", channel_type="channel",
     corps = _mention(text=text)
     corps["event"].update(channel=channel, channel_type=channel_type,
                           thread_ts=thread_ts, ts="1700.05", **ev)
+    corps.update(is_ext_shared_channel=False,
+                 authorizations=[{"user_id": "U0BOT", "is_bot": True}])
     return corps
 
 
@@ -782,7 +793,8 @@ def test_une_reponse_dans_le_fil_d_un_agent_RELANCE_cet_agent_sous_son_PROPRIETA
     e = poste["enfile"]
     assert e["t"]["id"] == 12, "l'agent qui a posté, pas l'agent Slack de l'org"
     assert e.get("sub") is None, "le run porte le propriétaire de l'agent (bob)"
-    assert e["externe"] == "Ev1" and e["source"] == "slack"
+    assert e["externe"] == "C0GTM:1700.05", "le message, pas l'un de ses deux événements"
+    assert e["source"] == "slack_untagged" and e["plafond_source"] == 20
     assert set(slack_events.OUTILS_DE_REPONSE) <= set(e["outils_en_plus"])
     entree = e["entree"]
     assert entree.startswith("Handle the replies.")
@@ -826,15 +838,67 @@ def _reponse_taguee(text="ok, send it", channel="C0GTM", thread_ts="1690.00"):
                         ts="1700.05")
 
 
-def test_SANS_reglage_une_reponse_taguee_dans_le_fil_d_un_agent_fait_UN_run(poste):
-    """Par défaut, l'événement `message` relance l'agent ; son jumeau `app_mention` est
-    jeté avant le coffre — une phrase, un run."""
-    assert _recevoir(_reponse(text="<@U0BOT> ok, send it"))["job_id"] == 900
+@pytest.mark.parametrize("message_d_abord", [True, False])
+def test_une_reponse_TAGUEE_dans_le_fil_d_un_agent_fait_UN_run(poste, message_d_abord):
+    """Sans « mention seule », ses deux événements arrivent, dans un ordre ou dans
+    l'autre : le premier relance l'agent, le second ne fait rien."""
+    evts = [_reponse(text="<@U0BOT> ok, send it"), _reponse_taguee()]
+    if not message_d_abord:
+        evts.reverse()
+    assert _recevoir(evts[0])["job_id"] == 900
     premier, poste["enfile"] = poste["enfile"], None
-    lus = poste["installs_lus"]
-    assert _recevoir(_reponse_taguee())["ignored"] == "agent_thread"
-    assert poste["enfile"] is None and poste["installs_lus"] == lus
-    assert premier["externe"] == "Ev1" and poste["copilot"] == []
+    assert _recevoir(evts[1]) == {"ok": True, "duplicate": True}
+    assert poste["enfile"] is None and poste["copilot"] == []
+    assert premier["externe"] == "C0GTM:1700.05"
+    assert premier["source"] == "slack" and premier["plafond_source"] is None
+    assert "ok, send it" in premier["entree"] and "<@U0BOT>" not in premier["entree"]
+
+
+@pytest.mark.parametrize("seule", [True, False])
+def test_SANS_evenement_message_une_reponse_TAGUEE_relance_l_agent(poste, seule):
+    """Une app qui n'est pas abonnée à `message.*` ne reçoit que `app_mention`."""
+    if seule:
+        poste["mention_seule"].add(ORG)
+    assert _recevoir(_reponse_taguee())["job_id"] == 900
+    assert poste["enfile"]["t"]["id"] == 12 and poste["enfile"]["plafond_source"] is None
+
+
+def test_le_jumeau_dont_l_app_n_est_pas_nommee_porte_le_MEME_identifiant(poste):
+    """L'événement `message` ne dit pas qui est l'app : il n'est pas reconnu comme tagué,
+    mais la file reçoit le même identifiant de livraison, qu'elle n'accepte qu'une fois."""
+    corps = _reponse(text="<@U0BOT> ok, send it")
+    del corps["authorizations"]
+    _recevoir(corps)
+    premier = poste["enfile"]
+    _recevoir(_reponse_taguee())
+    assert premier["externe"] == poste["enfile"]["externe"] == "C0GTM:1700.05"
+
+
+@pytest.mark.parametrize("partage", [True, None, "false"])
+def test_canal_PARTAGE_ou_dont_on_ne_sait_rien_la_mention_est_exigee(poste, partage):
+    """Ni l'agent hébergé, ni une conversation de l'agent intégré ; avant le coffre."""
+    poste["copilot_fils"].add((TEAM, "C0CHAN", "1600.00"))
+    for corps in (_reponse(), _sans_mention()):
+        corps.pop("is_ext_shared_channel")
+        if partage is not None:
+            corps["is_ext_shared_channel"] = partage
+        assert _recevoir(corps)["ignored"] == "mention_required"
+    assert poste["enfile"] is None and poste["copilot"] == [] and poste["installs_lus"] == 0
+    assert _recevoir({**_reponse_taguee(), "is_ext_shared_channel": True})["job_id"] == 900
+
+
+def test_un_DM_sous_un_message_d_agent_n_a_ni_canal_partage_ni_plafond(poste):
+    corps = _reponse(channel="D0DM", channel_type="im")
+    del corps["is_ext_shared_channel"]
+    assert _recevoir(corps)["job_id"] == 900
+    assert poste["enfile"]["source"] == "slack" and poste["enfile"]["plafond_source"] is None
+
+
+def test_le_PLAFOND_atteint_dit_de_taguer_l_app(poste):
+    poste["refus"] = runner_hook.HookRefus(429, runner_hook.SOURCE_PLAFONNEE, "interne")
+    assert _recevoir(_reponse())["refused"] == runner_hook.SOURCE_PLAFONNEE
+    (genre, _, qui, texte), = poste["client"]["c"].dit
+    assert genre == "ephemeral" and qui == "U0ASKER" and "Tag me" in texte
 
 
 def test_en_MENTION_SEULE_une_reponse_SANS_mention_dans_le_fil_d_un_agent_est_ignoree(poste):
@@ -851,7 +915,7 @@ def test_en_MENTION_SEULE_la_mention_dans_le_fil_d_un_agent_le_relance_UNE_fois(
     assert poste["enfile"] is None
     assert _recevoir(_reponse_taguee())["job_id"] == 900
     e = poste["enfile"]
-    assert e["t"]["id"] == 12 and e["externe"] == "Ev9" and poste["copilot"] == []
+    assert e["t"]["id"] == 12 and e["externe"] == "C0GTM:1700.05" and poste["copilot"] == []
     assert "ok, send it" in e["entree"]
     assert "<@U0BOT>" not in e["entree"], "l'adresse, pas la réponse"
 
@@ -895,10 +959,19 @@ def test_un_INVITE_ou_un_partenaire_qui_repond_dans_un_canal_n_a_AUCUNE_reponse(
     assert poste["enfile"] is None and poste["client"]["c"].dit == []
 
 
-def test_un_collegue_SANS_compte_l_apprend_en_EPHEMERE_dans_le_canal(poste):
+def test_un_collegue_SANS_compte_qui_ne_tague_pas_l_app_n_a_AUCUN_message(poste):
     poste["membres"] = set()
     assert _recevoir(_reponse())["ignored"] == "unknown_member"
+    assert poste["client"]["c"].dit == [] and poste["client"]["c"].reactions == []
+    assert poste["enfile"] is None
+
+
+def test_un_collegue_SANS_compte_qui_TAGUE_l_app_l_apprend_UNE_fois_en_EPHEMERE(poste):
+    poste["membres"] = set()
+    assert _recevoir(_reponse_taguee())["ignored"] == "unknown_member"
     (genre, canal, qui, texte), = poste["client"]["c"].dit
+    assert _recevoir(_reponse(text="<@U0BOT> ok, send it")) == {"ok": True, "duplicate": True}
+    assert poste["client"]["c"].dit == []
     assert (genre, canal, qui) == ("ephemeral", "C0GTM", "U0ASKER")
     assert "invite you" in texte
 

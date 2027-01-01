@@ -63,7 +63,7 @@ from ..functions import executor as bac
 from ..functions import distant as distant_bac
 from ..functions import places as places_bac
 from ..functions import pont as pont_bac
-from ..recipes import affichage, code, contrat, moteur
+from ..recipes import affichage, code, contrat, moteur, pont
 from . import _bac_occupe, _code_humain
 from ._authz import (BY_OP, CODE_PLATEFORME_SEULE, ORG_MEMBER_OF, ORG_MEMBER_OPT,
                      PLATFORM_OPERATOR_OPT, SUB_ONLY)
@@ -402,8 +402,27 @@ async def _personne_pour_le_code(corps: dict, op: str) -> None:
         _code_humain.exiger_une_personne(op)
 
 
+def _juger_les_tableaux_de_l_auteur(ctx: ResolvedCtx, inp: RecipeInput, corps: dict,
+                                    a_lui: bool) -> None:
+    """Sync (base) : les tableaux qu'une recette déclarative lit parce que son AUTEUR les
+    nomme : de l'org du run, ou personnels de qui lance une recette à lui (`a_lui`)."""
+    fe = corps.get("for_each")
+    cites = [fe["datastore"]] if fe else []
+    for numero in cites:
+        _, refus = pont.tableau_designe_par_une_recette(
+            numero, inp.datastore, ctx.org_id, ctx.sub if a_lui else None)
+        if refus:
+            raise AuthzDenied(
+                400, refus["code"],
+                f"This recipe reads table {numero}, which is neither of the run's org (or "
+                "one of its teams) nor a table of yours in a recipe of your own. Move the "
+                "table to the org, or, if it is yours, save the recipe as your own "
+                "(`scope='user'`) and run that one. Nothing was called.")
+
+
 async def _executer(ctx: ResolvedCtx, inp: RecipeInput, corps: dict, *, ecrire: bool,
-                    pages_max: Optional[int] = None, temoin: Optional[dict] = None) -> dict:
+                    pages_max: Optional[int] = None, temoin: Optional[dict] = None,
+                    a_lui: bool = False) -> dict:
     fastmcp = _instance()
     if code.est_code(corps) and inp.resume:
         raise AuthzDenied(400, "resume_not_supported",
@@ -441,6 +460,7 @@ async def _executer(ctx: ResolvedCtx, inp: RecipeInput, corps: dict, *, ecrire: 
                     "(`limits.max_seconds` plus grace): the server stopped waiting. Calls "
                     "already made may have completed — check before running it again.")
             return tache.result()
+        await run_in_threadpool(_juger_les_tableaux_de_l_auteur, ctx, inp, corps, a_lui)
         return await moteur.executer(corps, _params(corps, inp.params), fastmcp=fastmcp,
                                      sub=ctx.sub, datastore=inp.datastore,
                                      reprise=inp.resume, ecrire=ecrire, pages_max=pages_max,
@@ -546,10 +566,11 @@ async def _recipe(ctx: ResolvedCtx, inp: RecipeInput) -> dict:
         corps = _corps(ctx, _besoin(inp.recipe, "missing_recipe",
                                     "Pass `slug` (a stored recipe) or `recipe` (inline)."))
         await _personne_pour_le_code(corps, "test")
-        recu = await _executer(ctx, inp, corps, ecrire=False, pages_max=1)
+        recu = await _executer(ctx, inp, corps, ecrire=False, pages_max=1, a_lui=True)
         return {"receipt": recu}
     fiche = await run_in_threadpool(_fiche, ctx, inp)
     version = await run_in_threadpool(_version, fiche, inp.version)
+    a_lui = (fiche.get("owner_type"), fiche.get("owner_id")) == ("user", ctx.sub)
     if inp.op == "run" and version["status"] != "publiee":
         raise AuthzDenied(409, "not_published",
                           f"Version {version['version']} of `{fiche['slug']}` is "
@@ -558,7 +579,7 @@ async def _recipe(ctx: ResolvedCtx, inp: RecipeInput) -> dict:
     if inp.op == "run":
         return {"recipe": fiche, "version": {"version": version["version"]},
                 "receipt": await _executer(ctx, inp, version["body"], ecrire=True,
-                                           temoin=version.get("test_report"))}
+                                           temoin=version.get("test_report"), a_lui=a_lui)}
     if inp.op == "publish" and code.est_code(version["body"]):
         # Une version rangée avant un plafond ne se publie pas au-dessus.
         trop = code.probs_plafonds(version["body"])
@@ -566,7 +587,8 @@ async def _recipe(ctx: ResolvedCtx, inp: RecipeInput) -> dict:
             raise AuthzDenied(400, "invalid_recipe", "; ".join(trop),
                               details={"problems": trop})
     await _personne_pour_le_code(version["body"], inp.op)
-    recu = await _executer(ctx, inp, version["body"], ecrire=False, pages_max=1)
+    recu = await _executer(ctx, inp, version["body"], ecrire=False, pages_max=1,
+                           a_lui=a_lui)
     if inp.op == "test":
         return {"recipe": fiche, "version": {"version": version["version"]}, "receipt": recu}
     if code.est_code(version["body"]):

@@ -247,3 +247,45 @@ def test_data_rows_et_les_connecteurs_suivent_la_regle_de_tables(orgs, m):
     assert r["code"] == "table_outside_run_org" and recus == []
     _appeler(m, "waterfall_email_act", {"datastore": org}, **ecrire)
     assert recus == [org]
+
+
+@pytest.fixture
+def declaratif(m, monkeypatch):
+    """`op=test` d'une recette déclarative, jusqu'au départ du moteur : `jouer(corps,
+    owner_type)` dit le code du refus, ou None quand le moteur part."""
+    from oto_mcp.capabilities import recipes as REC
+    from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
+    from oto_mcp.recipes import moteur
+
+    async def partir(*a, **kw):
+        return {}
+    monkeypatch.setattr(moteur, "executer", partir)
+    monkeypatch.setattr(REC, "_instance", lambda: m)
+
+    def jouer(corps, owner_type, *, org_id, datastore=None):
+        proprietaire = SUB if owner_type == "user" else str(org_id)
+        monkeypatch.setattr(REC, "_fiche", lambda ctx, inp: {
+            "id": 1, "slug": "x", "owner_type": owner_type, "owner_id": proprietaire})
+        monkeypatch.setattr(REC, "_version", lambda fiche, n: {
+            "version": 1, "body": corps, "status": "publiee"})
+        try:
+            asyncio.run(REC._recipe(ResolvedCtx(sub=SUB, org_id=org_id), REC.RecipeInput(
+                op="test", slug="x", datastore=datastore)))
+        except AuthzDenied as e:
+            return e.code
+    return jouer
+
+
+def test_le_tableau_parcouru_est_de_l_org_ou_de_qui_lance_sa_recette(orgs, declaratif):
+    ici, ailleurs, equipe = orgs
+    perso = _table("user", SUB)
+
+    def parcours(ns):
+        return {"for_each": {"datastore": int(ns), "status_column": "st"}}
+    for ns in (_table("org", ici), _table("group", equipe)):
+        assert declaratif(parcours(ns), "org", org_id=ici) is None
+    assert declaratif(parcours(perso), "user", org_id=ici) is None
+    assert declaratif(parcours(perso), "org", org_id=ici) == "table_outside_run_org"
+    dehors = _table("org", ailleurs)
+    for sorte in ("org", "user"):
+        assert declaratif(parcours(dehors), sorte, org_id=ici) == "table_outside_run_org"

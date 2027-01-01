@@ -689,11 +689,13 @@ def tableaux_hors_de_l_org(tableaux: list, org_id: Optional[int]) -> list:
     return [t for t in tableaux if not dedans(str(t))]
 
 
-def tableau_designe_par_une_recette(valeur: Any, cible: Any,
-                                    org_id: Optional[int]) -> tuple[Optional[str], Optional[dict]]:
+def tableau_designe_par_une_recette(valeur: Any, cible: Any, org_id: Optional[int],
+                                    lanceur: Optional[str] = None
+                                    ) -> tuple[Optional[str], Optional[dict]]:
     """Sync (base) : `(numéro, None)` du tableau qu'un appel de recette désigne, ou
     `(None, refus)`. Le tableau du lanceur (`cible`) passe ; un autre suit la règle de
-    `tables`. Un numéro inconnu est laissé à l'outil, qui le refuse lui-même."""
+    `tables`. `lanceur` : qui lance une recette qui lui appartient ; ses tableaux
+    personnels passent aussi. Un numéro inconnu est laissé à l'outil, qui le refuse."""
     from .. import access, ownership
     from ..datastore import jetons
     def lu(adresse: Any) -> Optional[int]:
@@ -707,8 +709,9 @@ def tableau_designe_par_une_recette(valeur: Any, cible: Any,
         return None, {"ok": False, "code": CODE_TABLEAU_HORS_ORG,
                       "message": "A recipe names a table by its number (or a bound "
                                  "`slot:`). Nothing was called."}
-    if (cible is None or numero != lu(cible)) \
-            and ownership.owner_of(ownership.TYPE_RESSOURCE_DATASTORE, str(numero)) \
+    proprietaire = ownership.owner_of(ownership.TYPE_RESSOURCE_DATASTORE, str(numero))
+    if (cible is None or numero != lu(cible)) and proprietaire \
+            and (lanceur is None or tuple(proprietaire) != ("user", lanceur)) \
             and tableaux_hors_de_l_org([numero], org_id):
         return None, {"ok": False, "code": CODE_TABLEAU_HORS_ORG,
                       "message": message_tableaux_hors_de_l_org([numero], org_id)}

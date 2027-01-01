@@ -380,3 +380,27 @@ def test_au_pont_le_lot_d_une_liste_hubspot_mord_sur_max_writes(monkeypatch):
                                                 "record_ids": ["1", "2"]}))
     assert deux == {"ok": True, "result": {}}
     assert compteur["writes"] == {"hubspot_list:add_members": 2}
+
+
+@pytest.mark.parametrize("tables, ok", [
+    ([], True), ([12, 13], True), ([12, 12], False), (["12"], False), ([0], False),
+    (list(range(1, 22)), False), ("12", False),
+])
+def test_tables_est_une_liste_fermee_de_numeros(tables, ok):
+    from oto_mcp.recipes import code, contrat
+    corps = {"kind": "code", "sources": {"r.py": "async def run(oto, params):\n    return {}\n"},
+             "entrypoint": "r:run", "tables": tables, "limits": {"max_units": 1}}
+    if ok:
+        assert code.valider(corps)["tables"] == tables
+    else:
+        with pytest.raises(contrat.RecetteInvalide) as e:
+            code.valider(corps)
+        assert "tables" in str(e.value.problemes)
+
+
+def test_data_delete_row_se_declare_dans_writes():
+    from oto_mcp.recipes import code
+    corps = {"kind": "code", "sources": {"r.py": "async def run(oto, params):\n    return {}\n"},
+             "entrypoint": "r:run", "writes": ["data_delete_row"],
+             "limits": {"max_units": 1}}
+    assert code.valider(corps)["limits"]["max_writes"] == 50

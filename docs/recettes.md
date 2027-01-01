@@ -134,6 +134,16 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   (`outils_cites.SERVIS_PAR_LE_PONT`, donc jamais un outil à donner à un agent). Le bac
   à sable n'a pas `tzdata` (`zoneinfo.ZoneInfo("Europe/Paris")` y lève), et l'y ajouter
   changerait l'empreinte de la ferme de recettes.
+- **Lectures de plateforme** (19/12/2026) : une liste FERMÉE de lentilles d'ORG, op par
+  op (`pont.PLATEFORME_EN_LECTURE` : `oto_org_monitoring`, `oto_trigger`
+  list|get|deliveries|links|graph|shares) — tout autre outil de plateforme reste refusé,
+  une op qui écrit aussi (`write_op_not_allowed`, rien d'appelé). Appels ordinaires
+  (`meta.executer_cible`) sous l'identité de l'EXÉCUTANT : la garde de chaque outil
+  décide (rôle d'org), le pont n'élève rien. ⚠️ Aucun `oto_admin_*` : tout membre publie
+  une recette-code, et un opérateur qui la lancerait de sa session lui prêterait le rôle
+  plateforme sans l'avoir nommé ; sous un jeton de délégation, ce rôle est de toute
+  façon ramené à `member` (`verrou_org`), et un agent-recette ne tient pas de
+  `platform_tools` (`_liste_plateforme_tenue` exige un modèle personnel).
 - **Le budget** est `limits` : unités facturées (`max_units`, obligatoire), appels,
   secondes. Les `units` du reçu additionnent la `quantity` de chaque appel, **dans l'unité
   de chaque outil** (crédits Serper, profils AI Ark… ; **micro-dollars** pour Apify,

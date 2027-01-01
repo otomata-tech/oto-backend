@@ -67,9 +67,9 @@ def _fire(ctx: ResolvedCtx, inp: FireInput) -> dict:
                                  creds.get("token") or "",
                                  text=inp.text)
     except routine_fire.RoutineFireError as e:
-        # 502 sur un amont en vrac (l'appelant peut réessayer), 400 sur un credential
-        # ou une routine en faute (réessayer ne changera rien).
-        raise AuthzDenied(502 if e.retryable else 400, "routine_fire_failed", str(e))
+        # 502 sur un amont en vrac (le message dit s'il faut vérifier avant de recommencer),
+        # 400 sur un credential ou une routine en faute (réessayer ne changera rien).
+        raise AuthzDenied(502 if e.retryable or e.peut_etre_parti else 400, "routine_fire_failed", str(e))
 
 
 CAPABILITIES += [

@@ -56,7 +56,7 @@ def table(live):
 
     st = _store()
     st.set_schema(ns, SCHEMA)
-    row = st.append_row(ns, {"siren": "552032534", "raison_sociale": "TEMOIN"})
+    row = st.append_row(ns, {"siren": "000001677", "raison_sociale": "TEMOIN"})
     return st, ns, ns_id, row["_id"]
 
 
@@ -117,7 +117,7 @@ def test_le_patch_par_id_sans_la_cle_metier_ecrit(table):
     assert _donnees(ns_id, rid).get("contacts") == CONTACTS, \
         "annoncé écrit, rien en base : le succès inerte est exclu (#349)"
     assert echo.get("contacts") == CONTACTS, "l'écho doit décrire ce qui est en base"
-    assert _donnees(ns_id, rid).get("siren") == "552032534", \
+    assert _donnees(ns_id, rid).get("siren") == "000001677", \
         "un patch ne touche que ce qu'il nomme — la clé métier demeure"
 
 
@@ -127,10 +127,10 @@ def test_le_patch_par_id_avec_la_cle_metier_ecrit_pareil(table):
     l'autre."""
     st, ns, ns_id, rid = table
 
-    st.update_row(ns, rid, {"siren": "552032534", "contacts": CONTACTS})
+    st.update_row(ns, rid, {"siren": "000001677", "contacts": CONTACTS})
 
     assert _donnees(ns_id, rid).get("contacts") == CONTACTS
-    assert _donnees(ns_id, rid).get("siren") == "552032534"
+    assert _donnees(ns_id, rid).get("siren") == "000001677"
 
 
 def test_le_patch_par_id_horodate_la_ligne(table):
@@ -162,7 +162,7 @@ def test_le_patch_qui_duplique_la_cle_metier_refuse_en_nommant(table):
     autre = st.append_row(ns, {"siren": "999999999", "raison_sociale": "AUTRE"})
 
     with pytest.raises(ValueError) as exc:
-        st.update_row(ns, autre["_id"], {"siren": "552032534"})
+        st.update_row(ns, autre["_id"], {"siren": "000001677"})
     assert "siren" in str(exc.value)
     assert _donnees(ns_id, autre["_id"]).get("siren") == "999999999", \
         "refusée ⟹ rien d'écrit, pas même partiellement"
@@ -185,7 +185,7 @@ def test_lajout_sur_une_cle_metier_connue_fusionne_sans_dupliquer(table):
     fusionne que sur demande (`upsert`, oto#141)."""
     st, ns, ns_id, rid = table
 
-    st.append_row(ns, {"siren": "552032534", "contacts": CONTACTS}, upsert=True)
+    st.append_row(ns, {"siren": "000001677", "contacts": CONTACTS}, upsert=True)
 
     assert _cardinal(ns_id) == 1, "même clé ⟹ pas de doublon"
     assert _donnees(ns_id, rid).get("contacts") == CONTACTS, "et la fusion écrit"
@@ -198,7 +198,7 @@ def test_le_lot_ecrit_ses_deux_regimes(table):
     st, ns, ns_id, rid = table
 
     recap = st.write_rows(ns, [
-        {"siren": "552032534", "contacts": CONTACTS},        # fusion
+        {"siren": "000001677", "contacts": CONTACTS},        # fusion
         {"siren": "444555666", "raison_sociale": "DU LOT"},  # ajout
     ], upsert=True)
 

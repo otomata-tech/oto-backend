@@ -935,9 +935,9 @@ def test_activity_carries_actor_identity(seams, monkeypatch):
                         lambda pid, limit=50: [{"sub": "u1", "action": "project.update",
                                                 "detail": None, "created_at": "2026-06-30",
                                                 "actor_name": "Jane",
-                                                "actor_email": "jane@oto.ninja"}])
+                                                "actor_email": "jane@example.com"}])
     out = P._project(CTX, P.ProjectInput(op="activity", project_id=7))
-    assert out["activity"][0]["actor"] == {"name": "Jane", "email": "jane@oto.ninja"}
+    assert out["activity"][0]["actor"] == {"name": "Jane", "email": "jane@example.com"}
 
 
 def test_runs_resolves_procedure_to_slug(seams, monkeypatch):

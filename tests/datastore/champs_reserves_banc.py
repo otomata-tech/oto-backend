@@ -16,7 +16,7 @@ FIELDS = [{"key": "siren", "type": "text"},
            {"key": "naf", "type": "text", "readonly": True},
            {"key": "libre", "type": "text"}]
 SCHEMA = {"key": "siren", "fields": FIELDS}
-LIGNE = {"siren": "552081317", "raison_sociale": "ACME",
+LIGNE = {"siren": "000001735", "raison_sociale": "ACME",
           "adresse": "1 rue A", "naf": "62.01Z"}
 
 

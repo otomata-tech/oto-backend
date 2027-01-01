@@ -123,7 +123,7 @@ def test_hors_run_la_garde_ne_mord_pas(_flotte_lancable, monkeypatch):
     def _lit_la_flotte(*a, **k):
         raise _AuDelaDeLaGarde
     monkeypatch.setattr(RF.db, "get_fleet", _lit_la_flotte)
-    ctx = ResolvedCtx(sub="alexis", org_id=2)
+    ctx = ResolvedCtx(sub="jane-example", org_id=2)
 
     def _handler(args):
         return RF._fleets(ctx, RF.FleetInput(**args))

@@ -181,10 +181,10 @@ def test_result_finished_counts_CONTACTS_per_kind_not_values():
     """Deux e-mails pro sur un contact comptent UNE fois ; un contact sans rien ne
     compte nulle part ; chaque sorte se compte à part."""
     profiles = [
-        _profile(work_emails=["a@x.fr", "a.b@x.fr"], phones=["+33600000001"]),
-        _profile(work_emails=["c@y.fr"], personal_emails=["c@gmail.com", "c2@gmail.com"]),
+        _profile(work_emails=["a@x.fr", "a.b@x.fr"], phones=["+33639980001"]),
+        _profile(work_emails=["c@y.fr"], personal_emails=["fictif@example.org", "fictif2@example.org"]),
         _profile(),
-        _profile(phones=["+33600000002", "+33600000003"]),
+        _profile(phones=["+33639980002", "+33639980003"]),
     ]
     _, trace = _result({"status": "FINISHED", "profiles": profiles, "cost_credits": 25})
     trace.assert_called_once_with(quantity=25, found_work_emails=2,

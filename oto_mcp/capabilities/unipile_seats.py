@@ -53,6 +53,10 @@ class SeatReleaseInput(BaseModel):
     # who uses it without their having asked must be an EXPLICIT action, never the
     # default behaviour of a malformed call.
     force: bool = False
+    # Release a seat NO binding names (`orphan`). Its own switch, not `force`: the platform
+    # key may be shared with another product, whose accounts are listed here without a row.
+    # "Nobody here claims it" is not "nobody uses it"; the caller says they checked.
+    confirm_unclaimed: bool = False
 
 
 class SeatEntitlementRow(BaseModel):
@@ -165,7 +169,8 @@ def _seat_state(rows: list[dict]) -> str:
 
     `bound` = at least one live binding (in service) · `disconnected` = only dead
     bindings (its owner disconnected it on the oto side, the seat still runs
-    at unipile) · `orphan` = no row, nobody claims it."""
+    at unipile) · `orphan` = no row here (another
+    product sharing the platform key may still use it)."""
     if not rows:
         return "orphan"
     return "bound" if any(r["disconnected_at"] is None for r in rows) else "disconnected"
@@ -324,6 +329,11 @@ async def _release_seat(ctx: ResolvedCtx, inp: SeatReleaseInput) -> dict:
                           "This seat is in service and its holder has the right to "
                           "hosted messaging — they must disconnect it "
                           "first, or pass force=true to take it back anyway.")
+    if state == "orphan" and not inp.confirm_unclaimed:
+        raise AuthzDenied(409, "seat_unclaimed",
+                          "No binding here names this seat. It may be in service in "
+                          "another product that shares the platform key: check there "
+                          "first, then pass confirm_unclaimed=true to delete it.")
     client = await asyncio.to_thread(_platform_client)
     if client is None:
         raise AuthzDenied(400, "no_platform_key", "No unipile platform key.")
@@ -344,7 +354,8 @@ CAPABILITIES += [
         description=(
             "[super admin] Seats living on the shared unipile platform key, reconciled "
             "with their oto bindings. `state`: bound (in service) | disconnected (owner "
-            "unhooked it on oto, the seat still bills) | orphan (nobody claims it). "
+            "unhooked it on oto, the seat still bills) | orphan (no binding here names it — "
+            "it may be in service in another product sharing the key). "
             "`entitled` = an org holding the seat still has the `unipile` right; "
             "`entitled_by` = what opens it (holder, org, the declared rows with scope, "
             "source and deadline, or the instance default); "
@@ -363,7 +374,9 @@ CAPABILITIES += [
             "a NEW account_id). Refuses a seat in service whose org still has the "
             "`unipile` right (409 seat_in_use) — that disconnection belongs to its owner "
             "— UNLESS `force: true`. A seat in service whose org LOST the right is freed "
-            "without `force`. Either way every LIVE binding is soft-disconnected first "
+            "without `force`. Refuses an `orphan` (409 seat_unclaimed) unless "
+            "`confirm_unclaimed: true`: another product sharing the key may be using it. "
+            "Either way every LIVE binding is soft-disconnected first "
             "(the ownership row survives, so a reconnection still rebinds "
             "deterministically), and only then is the seat freed. "
             "`unbound` = how many people's messaging was cut. Deciding WHEN a seat in "

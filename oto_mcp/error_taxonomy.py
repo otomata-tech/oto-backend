@@ -172,7 +172,7 @@ def outil_de_signature(exc) -> Optional[str]:
 
 def _op_deplacee(exc) -> Optional["outils_retires.Retrait"]:
     """The WRITTEN refusal of an `op` a still-served tool gave to its `<ns>_act`
-    (`outils_retires.OPS_DEPLACEES`), or None. The signature refuses it as an unknown
+    (`outils_retires.OPS_DEPLACEES`) or lost (`OPS_RETIREES`), or None. The signature refuses it as an unknown
     literal (`literal_error` on `op`); FastMCP 3 titles the error `call[<tool>]`, the
     function's name — that is the tool's canonical name, whatever a tenant prefix."""
     err = validation_error_in_chain(exc)
@@ -808,7 +808,7 @@ MAY_BE_DONE_HINT = ("read what this call changes (the object, the list, the sent
                     "call again only if nothing was done")
 
 
-def _answer_lost(exc) -> Optional[bool]:
+def answer_lost(exc) -> Optional[bool]:
     """`lost_answer.outcome_unknown` of the first exception of the chain that says it. A
     statement our own database refused is no request to a provider: it is rolled back."""
     for e in _chain(exc):
@@ -829,7 +829,7 @@ def for_a_write(info: ErrorInfo, exc) -> ErrorInfo:
     if any(isinstance(e, RefusDeCapacite) or getattr(e, "retry_is_safe", None) is True
            for e in _chain(exc)):
         return info
-    perdue = _answer_lost(exc)
+    perdue = answer_lost(exc)
     message = info.message.rstrip()
     if info.code in ("upstream_timeout", "upstream_5xx"):
         if perdue is False:

@@ -37,7 +37,7 @@ pytestmark = pytest.mark.usefixtures("agents_sans_partages")
 
 
 def _ctx():
-    return ResolvedCtx(sub="alexis", org_id=ORG)
+    return ResolvedCtx(sub="jane-example", org_id=ORG)
 
 
 def _appel(**kw):
@@ -164,7 +164,7 @@ def test_un_second_agent_programme_est_accepte_dans_un_projet_comme_dans_l_autre
 
 @pytest.fixture
 def retouche(banc, monkeypatch):
-    actuel = {"id": 3, "sub": "alexis", "kind": "schedule", "procedure": "autre",
+    actuel = {"id": 3, "sub": "jane-example", "kind": "schedule", "procedure": "autre",
               "project_id": 20, "cron": "5 6 * * *", "tz": "Europe/Paris", "enabled": True,
               "model": "claude-sonnet-5"}
     monkeypatch.setattr(RT.db, "get_trigger", lambda i, o: dict(actuel))
@@ -260,27 +260,27 @@ _QUAND = datetime.datetime(2026, 10, 24, 6, 5, tzinfo=datetime.timezone.utc)
 
 
 def test_le_run_d_un_agent_sans_projet_travaille_dans_le_premier_de_sa_procedure(lus):
-    assert runner_tick.charge_du_declencheur(_declencheur(sub="alexis"), _QUAND)[
+    assert runner_tick.charge_du_declencheur(_declencheur(sub="jane-example"), _QUAND)[
         "project_id"] == 10
     assert runner_tick.charge_du_declencheur(_declencheur(project_id=20), _QUAND)[
         "project_id"] == 20
 
 
 def test_le_run_prend_le_premier_projet_que_lit_son_identite(lus):
-    lus["alexis"] = {20}
-    assert runner_tick.charge_du_declencheur(_declencheur(sub="alexis"), _QUAND)[
+    lus["jane-example"] = {20}
+    assert runner_tick.charge_du_declencheur(_declencheur(sub="jane-example"), _QUAND)[
         "project_id"] == 20
     # Un maillon de chaîne, une app : l'identité n'est pas le propriétaire.
     lus["autre"] = {10}
-    assert runner_tick.charge_du_declencheur(_declencheur(sub="alexis"), _QUAND,
+    assert runner_tick.charge_du_declencheur(_declencheur(sub="jane-example"), _QUAND,
                                              sub="autre")["project_id"] == 10
 
 
 def test_projet_de_la_procedure_illisible_au_run_non_attribue_et_dit(lus):
     """Le run ne reçoit pas un projet que son identité ne lit pas, et ne part pas en
     silence : son instruction dit pourquoi il n'a pas de projet, sans nommer ceux-ci."""
-    lus["alexis"] = set()
-    charge = runner_tick.charge_du_declencheur(_declencheur(sub="alexis"), _QUAND)
+    lus["jane-example"] = set()
+    charge = runner_tick.charge_du_declencheur(_declencheur(sub="jane-example"), _QUAND)
     assert charge["project_id"] is None
     assert "This run has NO project" in charge["input"]
     assert "`veille`" in charge["input"]
@@ -294,15 +294,15 @@ def test_une_lecture_qui_echoue_leve_au_lieu_de_partir_sans_projet(monkeypatch):
         raise RuntimeError("base indisponible")
     monkeypatch.setattr(PA.db, "projets_des_procedures", panne)
     with pytest.raises(RuntimeError, match="base indisponible"):
-        PA.de_l_agent(_declencheur(sub="alexis"))
+        PA.de_l_agent(_declencheur(sub="jane-example"))
     with pytest.raises(RuntimeError, match="base indisponible"):
-        runner_tick.charge_du_declencheur(_declencheur(sub="alexis"), _QUAND)
+        runner_tick.charge_du_declencheur(_declencheur(sub="jane-example"), _QUAND)
 
 
 def test_la_lecture_sert_le_premier_projet_de_la_procedure_aux_seuls_agents_sans_projet(lus):
     lus["bob"] = {20}
     lus["eve"] = set()
-    servis = PA.servis(ORG, [_declencheur(id=1, sub="alexis"),
+    servis = PA.servis(ORG, [_declencheur(id=1, sub="jane-example"),
                              _declencheur(id=2, project_id=20),
                              _declencheur(id=3, procedure="ailleurs"),
                              _declencheur(id=4, sub="bob"),

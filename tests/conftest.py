@@ -463,8 +463,8 @@ def _tenant_primaire_declare() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _email_transactionnel(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OTO_MAILER_URL", "https://mailer.oto.zone/api/send")
-    monkeypatch.setenv("OTO_MAIL_FROM", "Oto <oto@otomata.tech>")
-    monkeypatch.setenv("OTO_CONTACT_TO", "alexis@otomata.tech")
+    monkeypatch.setenv("OTO_MAIL_FROM", "Oto <oto@example.com>")
+    monkeypatch.setenv("OTO_CONTACT_TO", "jane-example@example.com")
 
 
 # ── Le reste de l'identité de l'instance (décision du 28/09/2026, #968 : refus partout,

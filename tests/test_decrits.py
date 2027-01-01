@@ -1649,12 +1649,12 @@ def test_pharow_reads_for_free_and_spends_credits_on_the_act_side(pharow):
 def test_pharow_lookup_company_posts_its_identifiers_with_the_bearer_key(pharow, vendeur):
     vendeur.answers.append((200, {"data": [{"company": {"pharow_company_id": "1835583", "company_name": "Example"}}],
                                   "meta": {"credits": {"consumed": 0.1, "remaining": 99.9}}}))
-    rendu = _appel(pharow["pharow_act"], op="lookup_company", company_siren="552100554", per_page=5)
+    rendu = _appel(pharow["pharow_act"], op="lookup_company", company_siren="000001768", per_page=5)
     assert "1835583" in json.dumps(rendu)
     envoi = essai.envoyee(vendeur.requests[0])
     assert (envoi["method"], envoi["url"]) == ("POST", "https://api.pharow.com/v1/company/lookup")
     assert envoi["headers"]["authorization"] == "Bearer key-of-pharow"
-    assert envoi["body"] == {"company_siren": "552100554", "per_page": 5}
+    assert envoi["body"] == {"company_siren": "000001768", "per_page": 5}
 
 
 def test_pharow_an_enrichment_still_running_answers_pending(pharow, vendeur):

@@ -627,6 +627,7 @@ nom = "transcription"
 sources = [
   "oto_mcp/transcript.py",
   "oto_mcp/transcription_worker.py",
+  "oto_mcp/transcription_modele.py",
   "oto_mcp/capabilities/transcription.py",
   "oto_mcp/db/transcription.py",
   "oto_mcp/db/conservation_transcriptions.py",

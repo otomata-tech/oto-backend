@@ -26,12 +26,12 @@ def _own(ids):
 
 
 def test_pin_granted_account_wins(monkeypatch):
-    monkeypatch.setattr(db, "granted_accounts_for", _grants({"acc_alexis": {"owner_sub": "alexis"}}))
+    monkeypatch.setattr(db, "granted_accounts_for", _grants({"acc_jane": {"owner_sub": "jane-example"}}))
     monkeypatch.setattr(db, "list_unipile_accounts", _own(["acc_own"]))
     monkeypatch.setattr(db, "get_operated_account", lambda s, p: None)
-    tok = session_org.set_call_account("acc_alexis")
+    tok = session_org.set_call_account("acc_jane")
     try:
-        assert ci.resolve_operated_account_id("jane", "LINKEDIN") == "acc_alexis"
+        assert ci.resolve_operated_account_id("jane", "LINKEDIN") == "acc_jane"
     finally:
         session_org.reset_call_account(tok)
 
@@ -61,13 +61,13 @@ def test_pin_not_operable_raises(monkeypatch):
 
 
 def test_pin_overrides_home_pointer(monkeypatch):
-    # pointeur maison = acc_home, mais pin = acc_alexis (accordé) → le pin gagne
-    monkeypatch.setattr(db, "granted_accounts_for", _grants({"acc_alexis": {}}))
+    # pointeur maison = acc_home, mais pin = acc_jane (accordé) → le pin gagne
+    monkeypatch.setattr(db, "granted_accounts_for", _grants({"acc_jane": {}}))
     monkeypatch.setattr(db, "list_unipile_accounts", _own([]))
     monkeypatch.setattr(db, "get_operated_account", lambda s, p: {"account_id": "acc_home"})
-    tok = session_org.set_call_account("acc_alexis")
+    tok = session_org.set_call_account("acc_jane")
     try:
-        assert ci.resolve_operated_account_id("x", "LINKEDIN") == "acc_alexis"
+        assert ci.resolve_operated_account_id("x", "LINKEDIN") == "acc_jane"
     finally:
         session_org.reset_call_account(tok)
 

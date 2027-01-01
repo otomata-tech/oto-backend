@@ -12,7 +12,12 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import pathlib
+import re
+import subprocess
+import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -23,8 +28,8 @@ CLE_PLATE = bytes.fromhex("00112233445566778899aabbccddeeff00112233445566778899a
 DEK = bytes(range(32))
 #: Ce que `GenerateDataKey` rendrait (opaque pour le serveur oto).
 DEK_ENVELOPPEE = base64.b64encode(b"enveloppe-opaque-de-la-dek").decode()
-JETON = "jeton-scw-kms-de-banc-0123456789"
-CLE_KMS = "cle-kms-de-banc"
+JETON = "00000000-1111-4222-8333-444444444444"
+CLE_KMS = "cle-kms-de-banc-0123456789"
 REGION = "fr-par"
 
 
@@ -204,7 +209,8 @@ def test_le_boot_journalise_chaque_cle_et_son_empreinte_jamais_la_cle(kms, monke
     texte = caplog.text
     assert "key_ref=0x01 chargée (plate, OTO_MCP_MASTER_KEY), empreinte " \
            + crypto.empreinte_cle(CLE_PLATE)[:12] in texte
-    assert (f"key_ref=0x02 chargée (Key Manager, clé {CLE_KMS}, région {REGION}), "
+    assert CLE_KMS not in texte   # l'identifiant est abrégé, comme dans les refus
+    assert (f"key_ref=0x02 chargée (Key Manager, clé {CLE_KMS[:8]}…, région {REGION}), "
             f"empreinte {crypto.empreinte_cle(DEK)[:12]}") in texte
     assert "mode Key Manager en transition, écriture sous key_ref=0x02" in texte
     for secret in (JETON, DEK.hex(), base64.b64encode(DEK).decode(), CLE_PLATE.hex(),
@@ -268,7 +274,7 @@ def test_aucune_cle_refuse_de_demarrer(kms, monkeypatch):
 def test_sans_credential_scw_kms_refus_nomme(kms, monkeypatch, tmp_path):
     _mode_kms(monkeypatch)
     (tmp_path / "scw-kms").unlink()
-    with pytest.raises(crypto.TrousseauRefuse, match=r"LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key"):
+    with pytest.raises(crypto.TrousseauRefuse, match=r"accès non fourni.*LoadCredential=scw-kms:"):
         crypto.charger_trousseau()
     monkeypatch.delenv("CREDENTIALS_DIRECTORY")
     with pytest.raises(crypto.TrousseauRefuse, match=r"aucune clé d'API"):
@@ -276,16 +282,96 @@ def test_sans_credential_scw_kms_refus_nomme(kms, monkeypatch, tmp_path):
     assert kms.appels == []
 
 
+@pytest.mark.parametrize("contenu, defaut", [
+    (b"", "vide"),
+    (b" \n", "vide"),
+    (f"{JETON}\n{JETON}\n".encode(), "plusieurs lignes"),
+    (f"{JETON}\n\n".encode(), "plusieurs lignes"),
+    (f"\n{JETON}\n".encode(), "plusieurs lignes"),
+    (f" {JETON}\n".encode(), "un espace ou un retour chariot"),
+    (f"{JETON} \n".encode(), "un espace ou un retour chariot"),
+    (f"{JETON}\r\n".encode(), "un espace ou un retour chariot"),
+    (f"SCW_SECRET_KEY={JETON}\n".encode(), "pas la forme"),
+    (f'"{JETON}"'.encode(), "pas la forme"),
+    (JETON[:-1].encode(), "pas la forme"),
+    (b"\xff\xfe" + JETON.encode(), "pas la forme"),
+])
+def test_le_fichier_de_la_cle_d_api_tient_en_une_ligne_valide(kms, monkeypatch, tmp_path,
+                                                              caplog, contenu, defaut):
+    """Refusé avant tout appel, sans jamais citer le contenu, même en partie."""
+    _mode_kms(monkeypatch)
+    (tmp_path / "scw-kms").write_bytes(contenu)
+    with caplog.at_level(logging.DEBUG), pytest.raises(crypto.TrousseauRefuse) as e:
+        crypto.trousseau()
+    assert e.value.raison == "acces_illisible" and defaut in str(e.value)
+    assert not kms.appels and "coffre : REFUS" in caplog.text
+    assert e.value.__context__ is None
+    for texte in (str(e.value), caplog.text):
+        assert not any(bout in texte for bout in JETON.split("-"))
+
+
+def test_le_retour_a_la_ligne_final_est_facultatif(kms, monkeypatch, tmp_path):
+    _mode_kms(monkeypatch)
+    (tmp_path / "scw-kms").write_bytes(JETON.encode())
+    assert crypto.trousseau()[0x02] == DEK
+    assert kms.appels[0]["jeton"] == JETON
+
+
 def test_un_refus_de_key_manager_ne_se_rejoue_pas(kms, monkeypatch):
     _mode_kms(monkeypatch)
     kms.codes = [403]
     with pytest.raises(crypto.TrousseauRefuse,
-                       match=rf"Key Manager refuse le déchiffrement : clé {CLE_KMS}, "
-                             rf"région {REGION}, HTTP 403 — démarrage refusé") as e:
+                       match=rf"^Key Manager : droit refusé \(HTTP 403, clé {CLE_KMS[:8]}…, "
+                             rf"région {REGION}\) — .* — démarrage refusé$") as e:
         crypto.charger_trousseau()
     assert not isinstance(e.value, crypto.KeyManagerInjoignable)
     assert len(kms.appels) == 1
     assert JETON not in str(e.value) and e.value.__cause__ is None
+
+
+@pytest.mark.parametrize("cas, constat, geste", [
+    ("sans dossier", "accès non fourni", "LoadCredential=scw-kms:"),
+    ("sans fichier", "accès non fourni", "LoadCredential=scw-kms:"),
+    ("vide", "fichier de la clé d'API invalide", "sur une seule ligne"),
+    (401, "droit refusé", "KeyManagerKeyDecrypt"),
+    (403, "droit refusé", "KeyManagerKeyDecrypt"),
+    (404, "clé désactivée ou introuvable", "la réactiver"),
+    (412, "clé désactivée ou introuvable", "la réactiver"),
+    (400, "demande refusée", "OTO_MCP_TROUSSEAU"),
+    ("injoignable", "injoignable", "sortie réseau"),
+    ("clé courte", "réponse inattendue", "32 octets"),
+])
+def test_un_demarrage_refuse_dit_au_journal_lequel_et_quoi_faire(kms, monkeypatch, tmp_path,
+                                                                 cas, constat, geste):
+    """Le journal d'un vrai processus : la trace y reste sans message (`journal_erreurs`),
+    la raison y est quand même, sans jeton, ni clé, ni identifiant entier."""
+    _mode_kms(monkeypatch)
+    if cas == "sans dossier":
+        monkeypatch.delenv("CREDENTIALS_DIRECTORY")
+    elif cas == "sans fichier":
+        (tmp_path / "scw-kms").unlink()
+    elif cas == "vide":
+        (tmp_path / "scw-kms").write_text("\n")
+    elif cas == "injoignable":
+        kms.codes = [503] * 3
+    elif cas == "clé courte":
+        kms.clair = b"\x01" * 16
+    else:
+        kms.codes = [cas]
+    fini = subprocess.run(
+        [sys.executable, "-c",
+         "from oto_mcp import crypto, journal_erreurs\n"
+         "journal_erreurs.configurer()\n"
+         f"crypto.KMS_API = {crypto.KMS_API!r}\n"
+         "crypto.charger_trousseau()"],
+        cwd=pathlib.Path(__file__).resolve().parents[1], capture_output=True, text=True)
+    journal = fini.stdout + fini.stderr
+    assert fini.returncode == 1
+    assert re.search(r"(TrousseauRefuse|KeyManagerInjoignable) \(message withheld\)", journal)
+    [ligne] = [l for l in journal.splitlines() if "coffre : REFUS" in l]
+    assert constat in ligne and geste in ligne and "démarrage refusé" in ligne
+    for interdit in (JETON, CLE_KMS, DEK_ENVELOPPEE, CLE_PLATE.hex()):
+        assert interdit not in journal
 
 
 def test_une_dek_qui_n_a_pas_32_octets_refuse(kms, monkeypatch):
@@ -309,7 +395,7 @@ def test_injoignable_trois_essais_puis_refus(kms, monkeypatch, caplog):
     kms.codes = [503, 502, 500]
     with caplog.at_level(logging.DEBUG):
         with pytest.raises(crypto.KeyManagerInjoignable,
-                           match=rf"^Key Manager injoignable : clé {CLE_KMS}, région "
+                           match=rf"^Key Manager injoignable : clé {CLE_KMS[:8]}…, région "
                                  rf"{REGION} — démarrage refusé") as e:
             crypto.charger_trousseau()
     assert len(kms.appels) == 3 == crypto.KMS_ESSAIS
@@ -340,6 +426,112 @@ def test_injoignable_par_le_reseau_et_le_delai(kms, monkeypatch):
             crypto.trousseau()
     finally:
         muet.close()
+
+
+# --- réponse coupée ------------------------------------------------------------------
+
+def _reponse(corps: bytes, longueur: int | None = None) -> bytes:
+    entete = b"HTTP/1.1 200 OK\r\nConnection: close\r\n"
+    if longueur is not None:
+        entete += b"Content-Length: %d\r\n" % longueur
+    return entete + b"\r\n" + corps
+
+
+ENTIERE = json.dumps({"plaintext": base64.b64encode(DEK).decode()}).encode()
+COUPEES = {
+    "corps plus court qu'annoncé": _reponse(ENTIERE[:20], len(ENTIERE)),
+    "corps sans longueur, coupé": _reponse(ENTIERE[:20]),
+    "corps en morceaux, coupé": (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                                 b"40\r\n" + ENTIERE[:20]),
+    "ligne d'état coupée": b"HTT",
+    "connexion fermée sans réponse": b"",
+}
+
+
+@pytest.fixture
+def brute(monkeypatch):
+    """Un serveur qui rend des octets dictés, une réponse par connexion, puis ferme."""
+    import socket
+    prise = socket.create_server(("127.0.0.1", 0))
+    reponses: list[bytes] = []
+    servies: list[bytes] = []
+
+    def servir():
+        while True:
+            try:
+                connexion, _ = prise.accept()
+            except OSError:
+                return
+            with connexion:
+                recu = b""
+                while DEK_ENVELOPPEE.encode() not in recu:
+                    recu += connexion.recv(65536)
+                servies.append(reponses.pop(0))
+                connexion.sendall(servies[-1])
+
+    threading.Thread(target=servir, daemon=True).start()
+    monkeypatch.setattr(crypto, "KMS_API", f"http://127.0.0.1:{prise.getsockname()[1]}"
+                                           "/regions/{region}/keys/{cle}/decrypt")
+    yield reponses, servies
+    prise.close()
+
+
+@pytest.mark.parametrize("coupee", COUPEES.values(), ids=COUPEES.keys())
+def test_une_reponse_coupee_est_rejouee(kms, brute, monkeypatch, coupee):
+    _mode_kms(monkeypatch)
+    reponses, servies = brute
+    reponses += [coupee, _reponse(ENTIERE, len(ENTIERE))]
+    assert crypto.trousseau()[0x02] == DEK
+    assert len(servies) == 2
+
+
+@pytest.mark.parametrize("coupee", COUPEES.values(), ids=COUPEES.keys())
+def test_des_reponses_toujours_coupees_refusent_apres_trois_essais(kms, brute, monkeypatch,
+                                                                    coupee):
+    _mode_kms(monkeypatch)
+    reponses, servies = brute
+    reponses += [coupee] * 5
+    with pytest.raises(crypto.KeyManagerInjoignable, match=r"3 essais"):
+        crypto.trousseau()
+    assert len(servies) == 3 == crypto.KMS_ESSAIS
+
+
+def test_un_corps_qui_n_en_finit_pas_est_borne(kms, monkeypatch):
+    """Un morceau avant chaque délai du socket : c'est la lecture entière qui est bornée."""
+    _mode_kms(monkeypatch)
+    monkeypatch.setattr(crypto, "KMS_DELAI_S", 0.2)
+    lus = []
+
+    class Lente:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read1(self, _n):
+            time.sleep(0.05)
+            lus.append(1)
+            return b" " if len(lus) < 1000 else b""
+
+        def read(self):
+            return b"".join(iter(lambda: self.read1(1), b""))
+
+    monkeypatch.setattr(crypto, "_ouvrir", lambda requete, timeout: Lente())
+    debut = time.monotonic()
+    with pytest.raises(crypto.KeyManagerInjoignable, match=r"dernier : TimeoutError"):
+        crypto.trousseau()
+    assert time.monotonic() - debut < 20 and len(lus) < 100
+
+
+@pytest.mark.parametrize("code", [401, 403])
+def test_un_droit_refuse_ne_se_rejoue_jamais(kms, monkeypatch, code):
+    """Même après une panne passagère : le refus de droit arrête les essais."""
+    _mode_kms(monkeypatch)
+    kms.codes = [503, code]
+    with pytest.raises(crypto.TrousseauRefuse, match=r"droit refusé"):
+        crypto.trousseau()
+    assert len(kms.appels) == 2
 
 
 def test_une_cle_enveloppee_illisible_ne_tombe_pas_en_mode_plate(kms, monkeypatch):

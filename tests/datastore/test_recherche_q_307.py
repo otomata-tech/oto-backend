@@ -126,7 +126,7 @@ def test_la_fonction_ne_se_recompile_pas_a_chaque_appel(live):
 LIGNES = {
     "frag":   {"code": "XCAHIERSY"},                         # « cahiers » en fragment seul
     "cahier": {"titre": "Le Cahier des charges"},
-    "acme":   {"societe": "ACME Corp", "siren": "552100554"},
+    "acme":   {"societe": "ACME Corp", "siren": "000001768"},
     "url":    {"site": "https://www.exemple-acme.fr/contact?id=42"},
     "evry":   {"ville": "Évry-Courcouronnes", "enseigne": "Cafe du Port"},
     "couche": {"email": {"valeur": "jean@exemple.fr", "comment": "trouvé via hunter",
@@ -177,8 +177,8 @@ def test_par_le_sens(tableau, portee, q, attendu):
 
 @pytest.mark.parametrize("portee", R.PORTEES)
 @pytest.mark.parametrize("q, attendu", [
-    ("2100", {"acme"}),                      # bout de SIREN : aucun lexème ne le porte
-    ("552100554", {"acme"}),                 # le SIREN entier
+    ("0176", {"acme"}),                      # bout de SIREN : aucun lexème ne le porte
+    ("000001768", {"acme"}),                 # le SIREN entier
     ("acme.fr/cont", {"url"}),               # bout d'URL collé tel quel
     ("id=42", {"url"}),
 ])
@@ -190,11 +190,11 @@ def test_le_fragment_continue_de_marcher(tableau, portee, q, attendu):
 
 @pytest.mark.parametrize("portee", R.PORTEES)
 def test_l_union_mot_par_mot(tableau, portee):
-    """« corp » par le sens, « 2100 » par fragment : la même ligne, aucun des deux
+    """« corp » par le sens, « 0176 » par fragment : la même ligne, aucun des deux
     moteurs ne la trouverait seul sur la saisie entière."""
     store, ns = tableau
-    assert _ids(store, ns, "corp 2100", portee) == ["acme"]
-    assert _ids(store, ns, "cahiers 2100", portee) == []     # chaque mot doit matcher
+    assert _ids(store, ns, "corp 0176", portee) == ["acme"]
+    assert _ids(store, ns, "cahiers 0176", portee) == []     # chaque mot doit matcher
 
 
 def test_le_classement_sens_d_abord_puis_fragment(tableau):

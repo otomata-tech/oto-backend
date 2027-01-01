@@ -14,7 +14,7 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
-from . import error_taxonomy, session_org
+from . import error_taxonomy, lost_answer, session_org
 from .connectors import health as connector_health
 
 logger = logging.getLogger(__name__)
@@ -37,6 +37,19 @@ class Interruption:
                 **({"unconfirmed": True} if self.unconfirmed else {})}
 
 
+def _unconfirmed(e: Exception, code: str, expected: bool) -> bool:
+    """Whether the request `e` interrupted may have been carried out: what the library says
+    of a write in several steps, else the rule of every write (`lost_answer`), and the doubt
+    for a fault that says nothing of a request."""
+    partial = error_taxonomy.partial_write_in_chain(e)
+    if partial is not None:
+        return partial.unconfirmed
+    lost = error_taxonomy.answer_lost(e)
+    if lost is not None:
+        return lost
+    return code == "upstream_timeout" or not expected
+
+
 def read(e: Exception, *, said: Optional[str] = None) -> Interruption:
     """What `e` says of a call it interrupts. `said`: the connector's own words for it,
     when it has some, in place of the envelope's.
@@ -48,20 +61,19 @@ def read(e: Exception, *, said: Optional[str] = None) -> Interruption:
     import requests
 
     if isinstance(e, requests.Timeout):
-        lu = Interruption("upstream_timeout", "The provider did not answer in time.", True)
+        lu = Interruption("upstream_timeout", "The provider did not answer in time.",
+                          lost_answer.outcome_unknown(e) is not False)
     elif (isinstance(e, requests.RequestException)
           and error_taxonomy.upstream_status_in_chain(e) is None):
         lu = Interruption("upstream_unreachable",
-                          "The connection failed before the provider's answer was read.", True)
+                          "The connection failed before the provider's answer was read.",
+                          lost_answer.outcome_unknown(e) is not False)
         logger.warning("a call that writes several times lost its provider (%s)",
                        type(e).__name__)
     else:
         info = error_taxonomy.classify(e)
         attendu = error_taxonomy._is_expected_error(e)
-        partiel = error_taxonomy.partial_write_in_chain(e)
-        lu = Interruption(info.code, said or info.message, (
-            partiel.unconfirmed if partiel is not None else info.code == "upstream_timeout" or (
-                not attendu and error_taxonomy.upstream_status_in_chain(e) is None)))
+        lu = Interruption(info.code, said or info.message, _unconfirmed(e, info.code, attendu))
         if not attendu:
             logger.error("a call that writes several times was interrupted (%s)", info.code,
                          exc_info=e)

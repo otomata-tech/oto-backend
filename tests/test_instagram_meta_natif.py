@@ -372,11 +372,12 @@ def test_une_panne_de_renouvellement_ne_se_dit_pas_autorisation_morte(env):
     env.coffre.poser("jeton-vieux",
                      {"user_id": "1784100", "expires_at": _dans(3),
                       "connected_at": _dans(-57)})
-    env.coeur.refresh_long_lived.side_effect = TimeoutError("réseau")
+    env.coeur.refresh_long_lived.side_effect = TimeoutError("réseau, détail de l'appel")
     with pytest.raises(RuntimeError) as e:
         _session().resolve_token(SUB)
     assert not isinstance(e.value, _session().InstagramReauthRequired)
-    assert "retry" in str(e.value)
+    assert "retry" in str(e.value) and "TimeoutError" in str(e.value)
+    assert "détail" not in str(e.value) and e.value.__suppress_context__
     assert env.coffre.rejets == []
     # et on ne sert pas non plus le vieux jeton : la panne se dirait un appel
     # plus loin, où plus rien ne l'expliquerait

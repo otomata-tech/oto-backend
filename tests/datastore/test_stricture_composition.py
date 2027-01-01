@@ -45,7 +45,7 @@ SCHEMA = {
         {"key": "note", "type": "text"},
     ],
 }
-LIGNE = {"siren": "552081317", "adresse": "1 rue A", "naf": "62.01Z"}
+LIGNE = {"siren": "000001735", "adresse": "1 rue A", "naf": "62.01Z"}
 
 
 def test_le_tableau_aux_trois_crans_est_un_schema_VALIDE():
@@ -136,7 +136,7 @@ def test_LE_GESTE_DOMINANT_traverse_les_trois(banc):
     refuser arrêterait la flotte : #623 l'a fait une fois."""
     store, etat = banc
     store.update_row("viviers", "r1", {
-        "siren": "552081317", "adresse": "1 rue A", "naf": "62.01Z",
+        "siren": "000001735", "adresse": "1 rue A", "naf": "62.01Z",
         "note": "vu"})
     assert etat["lignes"]["r1"]["note"] == "vu"
 

@@ -481,7 +481,8 @@ def reconcile_pending(sub: str, account_id: "str | None" = None) -> dict:
                      "No resolvable Unipile credential for this account: the linking "
                      "cannot be verified with the provider. The flow may have "
                      "completed on its side without us being able to see it.")
-    from oto.tools.unipile import make_unipile_client
+    from oto.tools.http.client import RedirectRefused
+    from oto.tools.unipile import UnipileError, make_unipile_client
     dsn = None if rc.is_platform else rc.config.get("dsn")
     client = make_unipile_client(api_key=rc.key, dsn=dsn)
     try:
@@ -565,8 +566,28 @@ def reconcile_pending(sub: str, account_id: "str | None" = None) -> dict:
         # healthy account stayed ignored (incident 2026-07-17). All probed, and no longer
         # only up to the first alive one: it is the NUMBER of alive ones that says whether
         # there is a choice to make (oto#247).
-        vivants = [(created, a, p) for created, a, p in cand
-                   if client.account_alive(a["id"])]
+        # A probe that could not tell (rate limit, provider down) is neither alive nor
+        # dead: the number of alive ones is then unknown, so this channel binds nothing
+        # and says to try again. Only the errors by which the client says so: any other
+        # exception is a defect, and comes out.
+        vivants, sans_reponse = [], False
+        for created, a, p in cand:
+            try:
+                if client.account_alive(a["id"]):
+                    vivants.append((created, a, p))
+            except (UnipileError, RedirectRefused) as e:
+                sans_reponse = True
+                logger.warning("reconcile unipile: probe unavailable (%s) sub=%s "
+                               "account_id=%s", type(e).__name__, sub, a["id"])
+        if sans_reponse:
+            motifs.append({
+                "nonce": pend.get("nonce"), "provider": provider,
+                "reason": "provider_unreachable",
+                "detail": ("The provider could not say whether the account's session is "
+                           "alive (rate limit or outage): nothing was linked. Try again "
+                           "later — this is not a refusal, no need to redo the flow."),
+            })
+            continue
         chosen, prov = (vivants[0][1], vivants[0][2]) if len(vivants) == 1 else (None, None)
         # PROOF REQUIRED: an account is bound only on the `account_id` of the return page
         # (it lands in the browser that went through the wizard, and nowhere else) or on

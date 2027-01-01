@@ -63,6 +63,8 @@ REGION = re.compile(r"^[a-z]{2}-[a-z]{3}$")
 PROJET = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 # Posées par l'unité elle-même : les redéclarer dans le `.env` les écraserait.
 PORTEES_PAR_L_UNITE = frozenset({"HOST", "PORT", "MCP_TRANSPORT"})
+# Écrite par `fichiers` depuis le rôle (`CLE_KMS`) : ce que les refus du coffre citent.
+FICHIER_KMS = "OTO_MCP_KMS_FICHIER"
 CLES = {"instance", "secrets", "roles"}
 CLES_FACULTATIVES = {"python"}
 PYTHON = re.compile(r"^[0-9]+\.[0-9]+(?:\.[0-9]+)?$")
@@ -159,6 +161,8 @@ def _role(ecarts: list[str], nom: str, r) -> None:
         elif env_secrets.est_secret(n):
             ecarts.append(f"{ou}.env.{n} : c'est un secret — il va dans le Secret Manager "
                           "de la cible, jamais dans le .env")
+        elif n == FICHIER_KMS:
+            ecarts.append(f"{ou}.env.{n} : dérivée du rôle, ne pas la déclarer")
         elif n in PORTEES_PAR_L_UNITE:
             ecarts.append(f"{ou}.env.{n} : posée par l'unité, ne pas la déclarer")
         elif not inv.est_couverte(n):
@@ -232,6 +236,12 @@ def variables(doc: dict, role: str) -> dict[str, str]:
         "ETC_INSTANCE": f"/etc/{i}",
         "ETC_ROLE": etc,
         "CLE_SCW": f"/etc/{i}/scw.key",
+        # La clé d'API de Key Manager, seulement si ce rôle déclare son trousseau
+        # (docs/instance-cible.md § 3 bis) : vide sinon, et rien ne la demande. Dans le
+        # dossier du RÔLE, à la différence de `scw.key` : un rôle ne reçoit
+        # pas l'accès de l'autre.
+        "CLE_KMS": (f"{etc}/scw-kms.key"
+                    if env_secrets.TROUSSEAU in r["secrets_optionnels"] else ""),
         "PYTHONS": f"/opt/{i}/python",
         "PYTHON_CHOISI": doc.get("python", ""),
         "BG_ENV": role,
@@ -285,6 +295,8 @@ def fichiers(doc: dict, role: str) -> dict[str, str]:
                         f"OTO_SECRETS_PROJET={s['projet']}\n"
                         f"OTO_SECRETS_CHEMIN=/{role}\n"
                         f"OTO_SECRETS_OPTIONNELS={' '.join(r['secrets_optionnels'])}\n")
+    if v["CLE_KMS"]:
+        lanceur += f"{FICHIER_KMS}={v['CLE_KMS']}\n"
     sortie = {f"{v['ETC_ROLE']}/app.env": app, f"{v['ETC_ROLE']}/lanceur.env": lanceur}
     for c in COULEURS:
         sortie[f"{v['ETC_ROLE']}/port-{c}.env"] = entete + f"PORT={r['ports'][c]}\n"

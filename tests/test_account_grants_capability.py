@@ -69,13 +69,13 @@ def test_grant_rejects_self(monkeypatch):
 def test_grant_allows_cross_org_grantee(monkeypatch):
     # Cross-org assumé : un grantee sans AUCUNE org commune est accepté (on partage
     # son propre compte à qui on veut — freelance externe).
-    _wire(monkeypatch, users={"ext": {"sub": "ext", "email": "freelance@ext.io"}})
+    _wire(monkeypatch, users={"ext": {"sub": "ext", "email": "freelance@ext.example"}})
     saved = {}
     monkeypatch.setattr(cap.db, "set_account_grant",
                         lambda owner, prov, aid, grantee, granted_by, slot='':
                         saved.update(grantee=grantee))
     res = cap._grant(_OWNER, cap.AccountGrantInput(channel="linkedin",
-                                                   grantee="freelance@ext.io"))
+                                                   grantee="freelance@ext.example"))
     assert res["ok"] and saved["grantee"] == "ext"
 
 

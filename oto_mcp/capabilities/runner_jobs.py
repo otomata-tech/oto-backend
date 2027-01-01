@@ -773,10 +773,12 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
         # déclarée. La pose le refuse désormais (`_modele.exige_un_modele`) ; ceci
         # arrête ce qui a été posé avant, ou enfilé à la main, raison écrite.
         return _refuser_sans_cle(job, appelant, _SANS_MODELE)
-    if famille in runner_models.ROUTEURS and (motif := runner_models.motif_sans_famille(
-            (job.get("payload") or {}).get("model"))):
-        # Un modèle ROUTÉ sorti du catalogue depuis la pose : plus d'hôtes épinglés ni de
-        # région à juger. Le servir laisserait le routeur choisir. Arrêté, raison écrite.
+    modele = (job.get("payload") or {}).get("model")
+    if (modele or famille in runner_models.ROUTEURS) and (
+            motif := runner_models.motif_sans_famille(modele)):
+        # Un modèle sorti du catalogue depuis la pose (ou depuis le départ du run qu'on
+        # continue) : la plateforme ne le sert plus. Arrêté, raison écrite, jamais remplacé.
+        # Un modèle ROUTÉ est exigé en plus : sans lui, ni hôtes épinglés ni région à juger.
         return _refuser_sans_cle(job, appelant, motif)
     if _modele.region_bloquee(job["org_id"], (job.get("payload") or {}).get("model")):
         # L'org a ÉCARTÉ la région où tourne ce modèle (`orgs.allow_cn_models`) depuis
@@ -1760,6 +1762,14 @@ def _produire_pour_une_campagne(org_id: Optional[int], bail_s: int) -> Optional[
         f = db.campagne_a_servir(org_id, _ordre_de_service.ordonner)
         if not f or not f.get("sub"):
             return None
+        if f.get("model") and (motif := runner_models.motif_sans_famille(f["model"])):
+            # Le modèle de la campagne est sorti du catalogue : elle s'ARRÊTE, le motif
+            # écrit là où son propriétaire lit ses autres arrêts. Aucun repli.
+            db.demander_arret(f["id"], f["org_id"],
+                              f"{runner_models.CODE_MODELE_INCONNU} : {motif}")
+            logger.warning("campagne %s arrêtée : modèle %s inconnu du catalogue (org %s)",
+                           f["id"], f["model"], f["org_id"])
+            return None
         if _modele.modele_eteint(f["org_id"], f.get("model")):
             # Un admin a ÉTEINT le modèle de la campagne (`orgs.disabled_models`) : elle
             # s'ARRÊTE, motif nommé dans `stop_reason`, là où son propriétaire lit ses
@@ -1797,8 +1807,8 @@ def _produire_pour_une_campagne(org_id: Optional[int], bail_s: int) -> Optional[
                      # c'est le comportement d'avant, et il reste possible.
                      "temperature": f.get("temperature"),
                      # Le modèle déclaré par le passage, et la famille qui route le
-                     # travail. Une flotte sans modèle — ou d'un modèle hors
-                     # catalogue — n'envoie rien : n'importe quel worker la sert.
+                     # travail. Une flotte sans modèle n'envoie rien : la réservation
+                     # arrête ses travaux (`_SANS_MODELE`).
                      **runner_models.charge(f.get("model"), f.get("effort")),
                      "input": message,
                      "label": f"flotte {f.get('namespace')} — {f['procedure']}"},

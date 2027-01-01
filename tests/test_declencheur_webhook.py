@@ -43,7 +43,7 @@ def _l_appelant_possede_l_agent(monkeypatch):
     monkeypatch.setattr(_acces_agent, "niveaux",
                         lambda sub, org_id, agents: {int(t["id"]): "owner" for t in agents})
 
-def _ctx(sub="alexis", org_id=ORG):
+def _ctx(sub="jane-example", org_id=ORG):
     return ResolvedCtx(sub=sub, org_id=org_id)
 
 
@@ -171,7 +171,7 @@ def test_le_hache_est_COMPARE_dans_le_WHERE_pas_seulement_passe():
 def test_renouveler_le_secret_casse_l_ancien(monkeypatch, pose):
     monkeypatch.setattr(RT.db, "get_trigger",
                         lambda i, o: {"id": i, "kind": "webhook", "org_id": o,
-                                      "sub": "alexis"})   # son propriétaire (#1083)
+                                      "sub": "jane-example"})   # son propriétaire (#1083)
     out = _appel(op="rotate_secret", trigger_id=5)
     assert out["hook_secret"].startswith(runner_hook.HOOK_SECRET_PREFIX)
     assert pose["hash_pose"] == runner_hook.hacher(out["hook_secret"])
@@ -194,7 +194,7 @@ def depuis_un_travail(monkeypatch):
     from oto_mcp import outils_du_travail, verrou_org
     monkeypatch.setattr(outils_du_travail, "permis_du_travail",
                         lambda job: frozenset({"a"}))
-    t = verrou_org.poser(verrou_org.Verrou(sub="alexis", org_id=ORG, job_id=1))
+    t = verrou_org.poser(verrou_org.Verrou(sub="jane-example", org_id=ORG, job_id=1))
     yield
     verrou_org.lever(t)
 
@@ -206,7 +206,7 @@ def test_un_agent_heberge_ne_touche_pas_a_la_porte(monkeypatch, pose, depuis_un_
     de toute chaîne. Même s'il agit pour le PROPRIÉTAIRE, c'est une personne qui la tient."""
     monkeypatch.setattr(RT.db, "get_trigger",
                         lambda i, o: {"id": i, "kind": "webhook", "org_id": o,
-                                      "sub": "alexis"})
+                                      "sub": "jane-example"})
     with pytest.raises(AuthzDenied) as e:
         _appel(op=op, trigger_id=5)
     assert (e.value.status, e.value.code) == (403, "hook_door_human_only")
@@ -224,7 +224,7 @@ def test_un_agent_heberge_ne_cree_pas_de_webhook(pose, depuis_un_travail):
 def test_un_agent_heberge_ne_pose_pas_l_authentification(monkeypatch, depuis_un_travail):
     monkeypatch.setattr(RT.db, "get_trigger",
                         lambda i, o: {"id": i, "kind": "webhook", "org_id": o,
-                                      "sub": "alexis", "hook_auth": "bearer"})
+                                      "sub": "jane-example", "hook_auth": "bearer"})
     with pytest.raises(AuthzDenied) as e:
         asyncio.run(RT._hook_auth(_ctx(), RT.HookAuthInput(trigger_id=5,
                                                            hook_auth="bearer")))
@@ -260,7 +260,7 @@ class _Conn:
 @pytest.fixture
 def file(monkeypatch):
     vu = {"livraisons": [], "retard": 0}
-    t = {"id": 5, "org_id": ORG, "sub": "alexis", "procedure": "veille",
+    t = {"id": 5, "org_id": ORG, "sub": "jane-example", "procedure": "veille",
          "tools": ["a"], "input": "fais la veille", "enabled": True,
          "kind": "webhook", "payload_mode": "ignore", "payload_fields": None,
          "max_per_hour": None, "fraicheur_s": None, "model": "claude-sonnet-5",
@@ -377,7 +377,7 @@ def test_le_travail_porte_l_identite_du_CREATEUR(file):
     """Comme un travail programmé : l'agent agit au nom de qui a posé l'agent,
     jamais de la source qui a sonné."""
     _tirer(file)
-    assert file["enfile"]["sub"] == "alexis"
+    assert file["enfile"]["sub"] == "jane-example"
     assert file["enfile"]["payload"]["trigger_id"] == 5
     assert file["enfile"]["payload"]["hook"] is True
 
@@ -396,7 +396,7 @@ def test_projet_de_la_procedure_illisible_au_run_non_attribue_et_dit(
     charge = file["enfile"]["payload"]
     assert charge.get("project_id") == attendu
     assert ("This run has NO project" in charge["input"]) is (not lisible)
-    assert vus == ["alexis"], "jugé pour l'identité du run"
+    assert vus == ["jane-example"], "jugé pour l'identité du run"
 
 
 # ── 3. la DONNÉE TIERCE ───────────────────────────────────────────────────────
@@ -725,7 +725,7 @@ def test_une_retouche_ordinaire_lit_le_declencheur_UNE_fois(monkeypatch):
     lus = []
     monkeypatch.setattr(RT.db, "get_trigger",
                         lambda i, o: lus.append(i) or {"id": i, "org_id": o,
-                                                       "sub": "alexis"})
+                                                       "sub": "jane-example"})
     monkeypatch.setattr(RT.db, "update_trigger", lambda i, o, c, **k: {"id": i, **c})
     _appel(op="update", trigger_id=5, label="renommé")
     assert lus == [5]
@@ -902,7 +902,7 @@ def _appel_agent(**kw):
     """Le même appel, sur la face MCP (`channel="mcp"`) : un agent parle."""
     if kw.get("op") == "create":
         kw.setdefault("model", "claude-sonnet-5")
-    ctx = ResolvedCtx(sub="alexis", org_id=ORG, channel="mcp")
+    ctx = ResolvedCtx(sub="jane-example", org_id=ORG, channel="mcp")
     return asyncio.run(RT._triggers(ctx, RT.TriggerInput(**kw)))
 
 
@@ -933,7 +933,7 @@ def test_a_un_agent_la_creation_rend_un_lien_pas_le_porteur(pose, ecran):
 def test_a_un_agent_la_rotation_rend_un_lien_pas_le_porteur(monkeypatch, pose, ecran):
     monkeypatch.setattr(RT.db, "get_trigger",
                         lambda i, o: {"id": i, "kind": "webhook", "org_id": o,
-                                      "sub": "alexis"})
+                                      "sub": "jane-example"})
     out = _appel_agent(op="rotate_secret", trigger_id=5)
     assert out["hook_secret"] is None and out["hook_secret_url"].endswith("/webhook/5")
     assert runner_hook.HOOK_SECRET_PREFIX not in json.dumps(out, default=str)
@@ -952,7 +952,7 @@ def test_sans_ecran_declare_l_agent_recoit_le_porteur_a_la_rotation(monkeypatch,
                                                                     sans_ecran):
     monkeypatch.setattr(RT.db, "get_trigger",
                         lambda i, o: {"id": i, "kind": "webhook", "org_id": o,
-                                      "sub": "alexis"})
+                                      "sub": "jane-example"})
     out = _appel_agent(op="rotate_secret", trigger_id=5)
     assert out["hook_secret"].startswith(runner_hook.HOOK_SECRET_PREFIX)
     assert pose["hash_pose"] == runner_hook.hacher(out["hook_secret"])
@@ -975,7 +975,7 @@ def test_ecran_declare_mais_irrealisable_ni_porteur_ni_lien_et_la_raison(monkeyp
 
 
 def test_la_face_REST_rend_toujours_le_porteur_a_la_personne(pose):
-    ctx = ResolvedCtx(sub="alexis", org_id=ORG, channel="rest")
+    ctx = ResolvedCtx(sub="jane-example", org_id=ORG, channel="rest")
     out = asyncio.run(RT._triggers(ctx, RT.TriggerInput(
         op="create", kind="webhook", procedure="veille", tools=["a"],
         model="claude-sonnet-5")))
@@ -996,7 +996,7 @@ def test_a_un_agent_le_lien_dit_le_TYPE_de_porteur(monkeypatch, pose, ecran, mod
     pour qu'il annonce à la personne ce qu'elle va coller (en-tête ou champ `secret`)."""
     monkeypatch.setattr(RT.db, "get_trigger",
                         lambda i, o: {"id": i, "kind": "webhook", "org_id": o,
-                                      "sub": "alexis", "hook_auth": mode})
+                                      "sub": "jane-example", "hook_auth": mode})
     out = _appel_agent(op="rotate_secret", trigger_id=5)
     assert out["hook_secret_kind"] == genre
     assert out["hook_secret"] is None and out["hook_secret_url"].endswith("/webhook/5")
@@ -1007,7 +1007,7 @@ def test_un_agent_signe_ne_frappe_aucun_porteur(monkeypatch, pose, ecran):
     n'est frappé, aucun lien n'est promis."""
     monkeypatch.setattr(RT.db, "get_trigger",
                         lambda i, o: {"id": i, "kind": "webhook", "org_id": o,
-                                      "sub": "alexis", "hook_auth": "standard_webhooks"})
+                                      "sub": "jane-example", "hook_auth": "standard_webhooks"})
     with pytest.raises(AuthzDenied) as e:
         _appel_agent(op="rotate_secret", trigger_id=5)
     assert e.value.code == "signature_mode"

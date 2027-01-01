@@ -1,7 +1,8 @@
 """Nextmotion — the invoice period filter, applied TOOL-SIDE.
 
-`GET /v4/clinics/{clinic_id}/invoices` only accepts `limit` and `offset`: no date
-filter, and the order of the list is not documented. The tool therefore reads the upstream in pages
+`GET /v4/clinics/{clinic_id}/invoices` has no filter on `invoiced_time` (its public schema only
+declares `issued_time` and `modified_time` filters, not tried against the live API), and the
+order of the list is not documented. The tool therefore reads the upstream in pages
 of 100 and keeps the invoices whose `invoiced_time` falls within the period.
 
 ⚠️ **It never stops early**: stopping at the first out-of-period invoice

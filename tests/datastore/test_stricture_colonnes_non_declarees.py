@@ -53,7 +53,7 @@ def banc(monkeypatch):
     `etat["maj"]` distinguent « rien n'a été écrit » d'une erreur rendue après coup."""
     st = DatastorePg("u", acting_org=35)
     etat = {"schema": SCHEMA,
-            "lignes": {"r1": {"siren": "552081317", "adresse": "1 rue A"}},
+            "lignes": {"r1": {"siren": "000001735", "adresse": "1 rue A"}},
             "creees": [], "maj": []}
     monkeypatch.setattr(st, "_resolve", lambda ns, write=False: 7)
     monkeypatch.setattr(dsm.db, "get_datastore_by_id",
@@ -118,7 +118,7 @@ def test_fusion_sur_cle_metier_refusee(banc):
     que les colonnes inventées entraient."""
     store, etat = banc
     with pytest.raises(RowValidationError):
-        store.append_row("viviers", {"siren": "552081317", "_liberation": "x"},
+        store.append_row("viviers", {"siren": "000001735", "_liberation": "x"},
                          upsert=True)
     assert "_liberation" not in etat["lignes"]["r1"]
 
@@ -136,7 +136,7 @@ def test_lot_refuse(banc):
 
 def test_une_ecriture_dans_le_format_passe(banc):
     store, etat = banc
-    store.append_row("viviers", {"siren": "552081317", "adresse": "2 rue B"},
+    store.append_row("viviers", {"siren": "000001735", "adresse": "2 rue B"},
                      upsert=True)
     assert etat["lignes"]["r1"]["adresse"] == "2 rue B"
 

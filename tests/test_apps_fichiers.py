@@ -372,7 +372,7 @@ def test_le_plafond_tient_a_l_insertion_et_ne_laisse_pas_d_objet(s, monkeypatch)
 
 def test_un_csv_rendu_par_un_agent_est_neutralise(s):
     csv_ = ('client,total,note,tel\n'
-            'Acme,-12.5,"=HYPERLINK(""http://x.test"",""clic"")",+33 6 12 34 56 78\n'
+            'Acme,-12.5,"=HYPERLINK(""http://x.test"",""clic"")",+33 6 39 98 56 78\n'
             '@SUM(A1),+5,-2+3+cmd|calc,=1+1\n')
     f = A._app(CTX, A.AppInput(op="put_file", app_id=5, name="totaux.csv", content=csv_,
                                media_type="text/csv"))["file"]
@@ -381,7 +381,7 @@ def test_un_csv_rendu_par_un_agent_est_neutralise(s):
     assert lignes == ["client", "Acme", "'@SUM(A1)"]
     assert "'=HYPERLINK" in rendu and "'-2+3+cmd|calc" in rendu and "'=1+1" in rendu
     # Un nombre signé reste un nombre.
-    assert "Acme,-12.5," in rendu and ",+33 6 12 34 56 78" in rendu and ",+5," in rendu
+    assert "Acme,-12.5," in rendu and ",+33 6 39 98 56 78" in rendu and ",+5," in rendu
 
 
 def test_un_depot_du_lecteur_n_est_pas_reecrit(s):

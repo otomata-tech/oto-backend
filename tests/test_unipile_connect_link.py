@@ -161,12 +161,12 @@ def test_refuses_when_same_channel_connected_in_another_org(monkeypatch):
     # Le sub a déjà LinkedIn connecté dans l'org 2 → connecter dans l'org 39
     # créerait un 2e account_id pour le même login (rotation du cookie). Refus 409.
     _wire(monkeypatch, org=39, connected=[
-        {"provider": "LINKEDIN", "account_id": "OLD", "account_name": "laportealexis",
+        {"provider": "LINKEDIN", "account_id": "OLD", "account_name": "jane-example",
          "org_id": 2}])
     with pytest.raises(ConnectRefused) as e:
         _run(hosted_auth_url("u1", "linkedin"))
     assert e.value.code == "unipile_already_connected_elsewhere"
-    assert e.value.status == 409 and "laportealexis" in e.value.message
+    assert e.value.status == 409 and "jane-example" in e.value.message
 
 
 def test_force_bypasses_cross_org_guard(monkeypatch):

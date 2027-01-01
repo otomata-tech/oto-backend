@@ -193,10 +193,12 @@ def _renouveler(coeur, entity_type: str, entity_id: str, account: str,
                 # "authorization dead" about a living authorization, and would send
                 # the user to redo a consent they do not need. We also do not
                 # serve the token we just failed to extend: the outage would then surface
-                # one call later, where nothing would explain it.
+                # one call later, where nothing would explain it. Only the TYPE is said:
+                # the text of a network error is not ours to repeat.
                 raise RuntimeError(
-                    f"Renewing the Instagram authorization did not succeed: {e} "
-                    "Your authorization is not at fault — retry.") from e
+                    "Renewing the Instagram authorization did not succeed "
+                    f"({type(e).__name__}). Your authorization is not at fault — retry."
+                ) from None
             else:
                 meme = credentials_store.remplacer_secret(
                     conn, *ligne, attendu=jeton, nouveau=frais["access_token"])
@@ -281,10 +283,10 @@ def renouveler_les_jetons(*, dry_run: bool = False) -> dict:
         except InstagramConnexionChangee:
             logger.info("instagram_meta: %s changed during its renewal — left as it is",
                         entity_id)
-        except Exception:  # noqa: BLE001 — a dead row does not stop the pass
+        except Exception as e:  # noqa: BLE001 — a dead row does not stop the pass
             sortie["echecs"] += 1
-            logger.warning("instagram_meta: renewal failed for %s",
-                           entity_id, exc_info=True)
+            logger.warning("instagram_meta: renewal failed for %s (%s)",
+                           entity_id, type(e).__name__)
     return sortie
 
 

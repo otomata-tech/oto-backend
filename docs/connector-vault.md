@@ -482,13 +482,16 @@ plate.
   `POST https://api.scaleway.com/key-manager/v1alpha1/regions/{region}/keys/{id}/decrypt`,
   corps `{"ciphertext": …}`, réponse `{"plaintext": <base64>}`, en-tête `X-Auth-Token`
   (`urllib`, comme `deploy/lanceur_secrets.py`). Délai de 15 s par essai, 3 essais sur une
-  panne réseau, un 429 ou un 5xx ; un autre refus (403, 404, 400) ne se rejoue pas. La clé
+  panne réseau, une réponse coupée, un 429 ou un 5xx ; un autre refus (403, 404, 400) ne se
+  rejoue pas. La clé
   de données ne vit qu'en RAM : ni disque, ni environnement, ni journal. Le lanceur ne
   déchiffre rien : la clé en clair ne passe jamais par `/proc/<pid>/environ`.
 - **La clé d'API** de `Decrypt` (une application IAM dont la seule permission est
   `KeyManagerKeyDecrypt`, dans le projet Scaleway dédié à la clé) arrive par
   `LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key` : un fichier 0600, root, lu dans
-  `$CREDENTIALS_DIRECTORY/scw-kms`. **Aucune unité du dépôt ne porte cette ligne** : elle se
+  `$CREDENTIALS_DIRECTORY/scw-kms`. Le fichier porte la clé secrète (un UUID) seule, sur
+  **une seule ligne** : vide, plusieurs lignes, un espace, un retour chariot ou une autre
+  forme refusent le démarrage, sans que le contenu soit cité. **Aucune unité du dépôt ne porte cette ligne** : elle se
   pose À LA MAIN, au passage à Key Manager, et seulement une fois le fichier en place, car
   un chemin absent fait échouer l'unité. On garde la forme avec chemin, portable : la forme
   sans chemin (recherche dans `/etc/credstore/`) n'existe qu'à partir de systemd 250. La
@@ -501,13 +504,27 @@ plate.
   [Service]
   LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key
   ```
+  Sur une instance cible, chaque rôle a son propre fichier, `/etc/<i>/<r>/scw-kms.key`
+  (docs/instance-cible.md § 3 bis) : un rôle ne reçoit pas l'accès de l'autre.
+  `/etc/oto-mcp/scw-kms.key` est celui de notre box, qui n'a qu'un rôle.
   Unités concernées : le service bleu/vert de chaque rôle (`oto-mcp@.service`,
-  `oto-mcp-canari@.service`), `oto-mcp-maintenance.service`, `oto-journal-archive.service`.
+  `oto-mcp-canari@.service`) et `oto-mcp-maintenance.service`. L'archive du journal n'ouvre
+  pas le coffre.
+  **Une ligne oubliée se dit avant la base** : dès que `OTO_MCP_TROUSSEAU` est déclaré parmi
+  les secrets facultatifs, une montée (`deploy/oto-backend.sh`, `deploy/cible/deployer.sh`,
+  par `bg_acces_key_manager`) lit l'unité qu'elle va démarrer, compléments compris, et
+  refuse AVANT l'étape des migrations si la ligne ou un fichier valide manque, en donnant
+  le geste (sur une instance cible, l'unité de la maintenance aussi). Le trousseau déclaré
+  ailleurs que dans `OTO_SECRETS_OPTIONNELS` (unité, complément, autre fichier
+  d'environnement) est refusé au même moment (`bg_trousseau_declare_ailleurs`). Sur notre box, `oto-backend.sh` et `oto-mcp-bluegreen.sh` se recopient ENSEMBLE
+  dans `/opt/deploy`. La maintenance quotidienne (`oto-mcp maintenance all`) ouvre le
+  trousseau d'abord : s'il ne s'ouvre pas, elle ne joue aucun travail et sort en `2`.
   Un `systemd-run` qui lance le lanceur à la main ajoute
   `-p LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key` (docs/commands.md §mode Key Manager).
 - **Au démarrage**, le journal dit, pour chaque clé, son `key_ref`, son origine et une
   empreinte courte (`crypto.empreinte_cle`, 12 caractères), puis le mode et le `key_ref`
-  d'écriture. Jamais la clé, jamais le jeton.
+  d'écriture. L'identifiant de la clé Key Manager est abrégé à ses 8 premiers caractères.
+  Jamais la clé, jamais le jeton.
 - **Les autres processus** (maintenance, scripts par `lanceur_secrets.py --script`,
   `oto-mcp perimetre`) passent par le même `crypto.trousseau()`, qui ouvre les clés
   enveloppées à leur premier usage.
@@ -524,11 +541,35 @@ plate.
 - `OTO_MCP_TROUSSEAU` illisible ou vide, qui porte `01`, un `key_ref` mal écrit ou une
   valeur vide ; trousseau sans `OTO_MCP_KMS_CLE` ou sans `OTO_MCP_KMS_REGION` ;
   `OTO_MCP_KMS_CLE` ou `OTO_MCP_KMS_REGION` sans trousseau ;
-- clé d'API absente (`LoadCredential=scw-kms`), Key Manager qui refuse (HTTP 4xx), clé
-  ouverte qui ne fait pas 32 octets ;
-- « Key Manager injoignable : clé <id>, région <r> — démarrage refusé » après 3 essais.
+- « accès non fourni » : la clé d'API n'est pas arrivée au processus
+  (`LoadCredential=scw-kms`) ;
+- « fichier de la clé d'API invalide » : vide, plusieurs lignes, un espace, ou pas la forme
+  d'une clé secrète ;
+- « droit refusé » (HTTP 401, 403) : clé d'API inactive, ou sans `KeyManagerKeyDecrypt` sur
+  le projet de la clé ;
+- « clé désactivée ou introuvable » (HTTP 404, 409, 410, 412) : l'identifiant ou la région
+  déclarés, ou l'état de la clé (une clé désactivée ou en attente de suppression rend `412`) ;
+- « demande refusée » (autre 4xx) ; clé ouverte qui ne fait pas 32 octets ;
+- « Key Manager injoignable : clé <début de l'id>…, région <r> — démarrage refusé » après
+  3 essais.
   En bleu/vert, la couleur qui sert garde son trousseau en RAM : la bascule échoue
   proprement, rien ne s'arrête.
+
+Quand une clé enveloppée ne s'ouvre pas, la raison et le geste à faire sont au journal, sur
+la ligne « coffre : REFUS — … », pour le serveur comme pour une commande (la trace qui la
+suit, elle, s'écrit sans message).
+
+**La clé chez Key Manager**, constaté sur le service :
+
+- Deux clés d'un même projet ne portent pas le même nom : la création est refusée (`409`).
+  Une clé **de remplacement** prend donc un AUTRE nom que la première (`coffre-2`).
+- La clé est créée **protégée** contre la suppression, et le reste : supprimer une clé
+  protégée est refusé (`412`). Une clé dont la protection a été retirée, ne serait-ce qu'un
+  moment, **ne se réemploie jamais** pour un coffre : sa suppression passerait du premier
+  coup. En créer une neuve, sous un autre nom.
+- L'identité du serveur ne sait que déchiffrer : tout autre geste (lire, lister, créer,
+  chiffrer, désactiver, supprimer) est refusé en `403`. Déchiffrer avec une clé désactivée
+  ou en attente de suppression est refusé en `412`.
 
 **L'ordre de bascule** (chaque étape est réversible jusqu'au retrait de la clé plate) :
 
@@ -544,7 +585,9 @@ plate.
 2. Redémarrage (un déploiement) **en restant en écriture `01`** : le journal doit montrer
    `key_ref=0x01` et `key_ref=0x02` chargées, avec leurs empreintes. Rien n'est encore écrit
    sous `0x02`.
-3. Vérifier : `oto_admin_vault_health` sain, aucune erreur au journal.
+3. Vérifier : `rechiffrer-coffre` à blanc (ci-dessous) sort en `0`, aucune erreur au journal.
+   `oto_admin_vault_health` donne aussi le compte, mais demande une session interactive avec
+   second facteur.
 4. Passer `OTO_MCP_CLE_ECRITURE=02` dans le `.env`, redéployer : toute écriture neuve est
    sous `0x02` (`by_key_ref` de `oto_admin_vault_health` le montre). Avant ce pas, les
    conditions du §Le rechiffrement de fond (« Avant l'écriture en 02 ») sont remplies.

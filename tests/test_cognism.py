@@ -132,14 +132,14 @@ def _call(tool_name, **kwargs):
 def test_search_contacts_sends_bearer_and_query_params():
     with patch("oto.tools.cognism.client.requests.request") as req:
         req.return_value = _resp(200, {"results": [], "totalResults": 0})
-        _call("cognism_search", op="contact", filters={"firstName": "Stjepan"},
+        _call("cognism_search", op="contact", filters={"firstName": "Jane"},
               index_size=25, last_returned_key=None)
     args, kwargs = req.call_args
     assert args[0] == "POST"
     assert args[1] == "https://app.cognism.com/api/search/contact/search"
     assert kwargs["headers"]["Authorization"] == "Bearer k"
     assert kwargs["params"] == {"indexSize": 25, "lastReturnedKey": ""}
-    assert kwargs["json"] == {"firstName": "Stjepan"}
+    assert kwargs["json"] == {"firstName": "Jane"}
 
 
 def test_search_contacts_invalid_enum_never_hits_network():

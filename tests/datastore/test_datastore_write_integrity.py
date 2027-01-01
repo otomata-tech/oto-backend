@@ -70,7 +70,7 @@ def table(live):
     ns = str(ns_id)
     st = _store()
     st.set_schema(ns, SCHEMA)
-    row = st.append_row(ns, {"siren": "377768379", "raison_sociale": "TEMOIN",
+    row = st.append_row(ns, {"siren": "000001255", "raison_sociale": "TEMOIN",
                              "moteur": "sonnet", "origine_ligne": "fichier-client"})
     return st, ns, ns_id, row["_id"]
 
@@ -116,7 +116,7 @@ def test_le_champ_omis_survit_au_lot_par_cle_metier(table):
     la vérification des deux."""
     st, ns, ns_id, rid = table
 
-    recap = st.write_rows(ns, [{"siren": "377768379",
+    recap = st.write_rows(ns, [{"siren": "000001255",
                                 "raison_sociale": "PAR LE LOT"}], key="siren")
 
     assert (recap["updated"], recap["inserted"]) == (1, 0), "fusion, pas doublon"
@@ -135,7 +135,7 @@ def test_le_null_nomme_efface_et_le_dit(table):
     valeur PERDUE, seule information qui permette de rétablir."""
     st, ns, ns_id, rid = table
 
-    st.update_row(ns, rid, {"moteur": None, "siren": "377768379"})
+    st.update_row(ns, rid, {"moteur": None, "siren": "000001255"})
     releve = st.off_schema_report()
 
     assert _donnees(ns_id, rid).get("moteur") is None, \
@@ -159,7 +159,7 @@ def test_le_null_du_lot_efface_et_le_dit_aussi(table):
     la divergence au lieu de la révéler."""
     st, ns, ns_id, rid = table
 
-    st.write_rows(ns, [{"siren": "377768379", "origine_ligne": None}], key="siren")
+    st.write_rows(ns, [{"siren": "000001255", "origine_ligne": None}], key="siren")
     releve = st.off_schema_report()
 
     assert _donnees(ns_id, rid).get("origine_ligne") is None
@@ -200,13 +200,13 @@ def test_le_lot_nomme_la_ligne_quil_refuse(table):
     with pytest.raises(RowValidationError) as exc:
         st.write_rows(ns, [
             {"siren": "111111111", "raison_sociale": "SAINE"},
-            {"siren": "552081317", "entreprise_email": "editeur-temoin.example"},
+            {"siren": "000001735", "entreprise_email": "editeur-temoin.example"},
             {"siren": "333333333", "raison_sociale": "JAMAIS ATTEINTE"},
         ], key="siren")
 
     msg = str(exc.value)
     assert "row 2/3" in msg, "l'index dans le lot — la ligne se retrouve"
-    assert "552081317" in msg, "et sa clé métier, qui la nomme dans le fichier"
+    assert "000001735" in msg, "et sa clé métier, qui la nomme dans le fichier"
     assert "entreprise_email" in msg and "editeur-temoin.example" in msg, \
         "sans rien perdre de ce que le refus disait déjà"
 
@@ -222,7 +222,7 @@ def test_le_lot_refuse_dit_ce_quil_a_deja_ecrit(table):
     with pytest.raises(RowValidationError) as exc:
         st.write_rows(ns, [
             {"siren": "111111111", "raison_sociale": "SAINE"},
-            {"siren": "552081317", "entreprise_email": "editeur-temoin.example"},
+            {"siren": "000001735", "entreprise_email": "editeur-temoin.example"},
         ], key="siren")
 
     assert _cardinal(ns_id) == 2, "le témoin + la première du lot : rien n'est annulé"
@@ -253,7 +253,7 @@ def test_l_objet_vide_du_lot_nefface_pas(table):
     reste explicite (`null`)."""
     st, ns, ns_id, rid = table
 
-    st.write_rows(ns, [{"siren": "377768379", "origine_ligne": {}}], key="siren")
+    st.write_rows(ns, [{"siren": "000001255", "origine_ligne": {}}], key="siren")
 
     assert _donnees(ns_id, rid).get("origine_ligne") == "fichier-client", \
         "un lot d'enrichissement dont une source est muette ne détruit rien"
@@ -265,7 +265,7 @@ def test_l_objet_vide_ignore_le_dit(table):
     remplacer. On n'empêche pas sans le dire — même patron que `valeurs_effacees`."""
     st, ns, ns_id, rid = table
 
-    st.write_rows(ns, [{"siren": "377768379", "origine_ligne": {}}], key="siren")
+    st.write_rows(ns, [{"siren": "000001255", "origine_ligne": {}}], key="siren")
     releve = st.off_schema_report()
 
     ignores = releve.get("valeurs_ignorees")
@@ -283,7 +283,7 @@ def test_la_chaine_vide_sur_un_champ_deja_vide_ne_dit_rien(table):
     Rien n'a été préservé, il n'y a rien à arbitrer."""
     st, ns, ns_id, rid = table
 
-    st.write_rows(ns, [{"siren": "377768379", "entreprise_email": ""}], key="siren")
+    st.write_rows(ns, [{"siren": "000001255", "entreprise_email": ""}], key="siren")
 
     assert "valeurs_ignorees" not in st.off_schema_report()
 

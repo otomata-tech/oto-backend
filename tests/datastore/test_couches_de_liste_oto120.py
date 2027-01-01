@@ -69,7 +69,7 @@ def table(live):
     ns = str(ns_id)
     st = _store()
     st.set_schema(ns, SCHEMA)
-    row = st.append_row(ns, {"siren": "377768379",
+    row = st.append_row(ns, {"siren": "000001255",
                              "contacts": [dict(c) for c in CONTACTS_SERVIS]})
     return st, ns, ns_id, row["_id"]
 
@@ -140,7 +140,7 @@ def test_la_meme_destruction_se_dit_par_la_fusion_de_lot(table):
     population qu'il existe pour trouver."""
     st, ns, ns_id, _rid = table
 
-    st.write_rows(ns, [{"siren": "377768379",
+    st.write_rows(ns, [{"siren": "000001255",
                         "contacts": [dict(c) for c in CONTACTS_SANS_COUCHES]}],
                   key="siren")
 
@@ -187,7 +187,7 @@ def test_une_ecriture_ailleurs_ne_touche_pas_la_liste_et_ne_releve_rien(table):
     doit pas se déclencher sur une colonne que le geste ignore."""
     st, ns, ns_id, rid = table
 
-    st.update_row(ns, rid, {"siren": "377768379"})
+    st.update_row(ns, rid, {"siren": "000001255"})
 
     assert _releve(st) == []
     assert _donnees(ns_id, rid)["contacts"][0]["nom"]["comment"] == "registre"
@@ -199,7 +199,7 @@ def test_effacer_la_liste_avec_null_reste_un_effacement_de_VALEUR(table):
     deux dégâts là où il n'y en a qu'un, et prescrirait deux gestes contradictoires."""
     st, ns, _ns_id, rid = table
 
-    st.update_row(ns, rid, {"contacts": None, "siren": "377768379"})
+    st.update_row(ns, rid, {"contacts": None, "siren": "000001255"})
     releve = st.off_schema_report()
 
     assert "couches_effacees" not in releve

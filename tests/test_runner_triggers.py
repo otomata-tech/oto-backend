@@ -58,7 +58,7 @@ def _agents_relies(monkeypatch):
     monkeypatch.setattr(db.runner_links, "vers_l_agent", lambda *a: [])
 
 
-def _ctx(sub="alexis", org_id=2):
+def _ctx(sub="jane-example", org_id=2):
     return ResolvedCtx(sub=sub, org_id=org_id)
 
 
@@ -240,7 +240,7 @@ def test_un_cron_devenu_invalide_ne_bloque_pas_les_autres(monkeypatch):
 @pytest.mark.parametrize("sent, stored", [("  Clients A  ", "Clients A"), ("", None)])
 def test_update_du_dossier(monkeypatch, sent, stored):
     """Le dossier d'affichage se pose rogné ; `""` le retire (NULL)."""
-    monkeypatch.setattr(RT.db, "get_trigger", lambda i, o: {"id": i, "sub": "alexis"})
+    monkeypatch.setattr(RT.db, "get_trigger", lambda i, o: {"id": i, "sub": "jane-example"})
     vu = {}
     monkeypatch.setattr(RT.db, "update_trigger",
                         lambda i, o, champs, **k: vu.update(champs) or {"id": i, **champs})
@@ -252,7 +252,7 @@ def test_update_du_dossier(monkeypatch, sent, stored):
 
 def _retouche_d_effort(monkeypatch, modele_stocke, effort_stocke=None):
     monkeypatch.setattr(RT.db, "get_trigger", lambda i, o: {
-        "id": i, "sub": "alexis", "model": modele_stocke, "effort": effort_stocke,
+        "id": i, "sub": "jane-example", "model": modele_stocke, "effort": effort_stocke,
         "enabled": False})
     vu = {}
     monkeypatch.setattr(RT.db, "update_trigger",
@@ -340,7 +340,7 @@ def test_changer_de_modele_sans_effort_porte_passe(monkeypatch):
 
 
 def test_dossier_absent_nest_pas_touche(monkeypatch):
-    monkeypatch.setattr(RT.db, "get_trigger", lambda i, o: {"id": i, "sub": "alexis"})
+    monkeypatch.setattr(RT.db, "get_trigger", lambda i, o: {"id": i, "sub": "jane-example"})
     vu = {}
     monkeypatch.setattr(RT.db, "update_trigger",
                         lambda i, o, champs, **k: vu.update(champs) or {"id": i, **champs})
@@ -350,7 +350,7 @@ def test_dossier_absent_nest_pas_touche(monkeypatch):
 
 def test_dossier_trop_long(monkeypatch):
     """Un libellé, pas une phrase : refus nommé, et rien n'est écrit."""
-    monkeypatch.setattr(RT.db, "get_trigger", lambda i, o: {"id": i, "sub": "alexis"})
+    monkeypatch.setattr(RT.db, "get_trigger", lambda i, o: {"id": i, "sub": "jane-example"})
     ecrit = []
     monkeypatch.setattr(RT.db, "update_trigger",
                         lambda *a, **k: ecrit.append(a) or {"id": 3})
@@ -367,7 +367,7 @@ def test_ranger_en_lot_chaque_agent_comme_seul(monkeypatch):
     """N agents, un appel : chacun passe par le geste unitaire ; un refus ne coupe pas
     le lot, il revient avec son code."""
     monkeypatch.setattr(RT.db, "get_trigger",
-                        lambda i, o: None if i == 8 else {"id": i, "sub": "alexis"})
+                        lambda i, o: None if i == 8 else {"id": i, "sub": "jane-example"})
     ecrits = []
     monkeypatch.setattr(RT.db, "update_trigger",
                         lambda i, o, champs, **k: ecrits.append((i, champs)) or {"id": i, **champs})
@@ -404,7 +404,7 @@ def test_ranger_en_lot_refus_avant_toute_ecriture(monkeypatch, kw, code):
 def test_ranger_en_lot_une_panne_ne_coupe_pas_le_lot(monkeypatch):
     """Une panne sur UN agent (base, valeur inattendue) n'arrête pas le lot à moitié
     rangé : elle revient dans `failed` avec un code nommé, et les suivants passent."""
-    monkeypatch.setattr(RT.db, "get_trigger", lambda i, o: {"id": i, "sub": "alexis"})
+    monkeypatch.setattr(RT.db, "get_trigger", lambda i, o: {"id": i, "sub": "jane-example"})
     ecrits = []
 
     def _ecrire(i, o, champs, **k):
@@ -434,9 +434,9 @@ def agent_d_operateur(monkeypatch):
     """L'agent 3 d'`alexis`, opérateur plateforme, qui a deux `oto_admin_*` dans ses
     outils. Rend ce que `update_trigger` a reçu."""
     monkeypatch.setattr(RT.db, "get_trigger", lambda i, o: {
-        "id": i, "sub": "alexis", "tools": ["fr_siret", "oto_admin_org", "oto_admin_signal"]})
+        "id": i, "sub": "jane-example", "tools": ["fr_siret", "oto_admin_org", "oto_admin_signal"]})
     monkeypatch.setattr(RT.tool_alias, "canonical_names", lambda noms, sub: list(noms))
-    monkeypatch.setattr(OP.access, "is_platform_operator", lambda sub: sub == "alexis")
+    monkeypatch.setattr(OP.access, "is_platform_operator", lambda sub: sub == "jane-example")
     vu: dict = {}
     monkeypatch.setattr(RT.db, "update_trigger",
                         lambda i, o, champs, **k: vu.update(champs) or {"id": i, **champs})
@@ -497,7 +497,7 @@ def test_platform_tools_refuse_sous_un_jeton_de_delegation(agent_d_operateur):
     """Un agent qui a `oto_trigger` dans sa liste n'élargit pas la sienne : une
     injection de prompt suffirait."""
     from oto_mcp import verrou_org
-    t = verrou_org.poser(verrou_org.Verrou(sub="alexis", org_id=2, job_id=9))
+    t = verrou_org.poser(verrou_org.Verrou(sub="jane-example", org_id=2, job_id=9))
     try:
         with pytest.raises(AuthzDenied) as e:
             _appel(_ctx(), op="update", trigger_id=3, platform_tools=["oto_admin_org"])
@@ -564,7 +564,7 @@ def creation(monkeypatch):
                                      "families": ["anthropic"]})
     monkeypatch.setattr(RT.db, "triggers_for_procedure", lambda o, p: [])
     monkeypatch.setattr(RT.tool_alias, "canonical_names", lambda noms, sub: list(noms))
-    monkeypatch.setattr(OP.access, "is_platform_operator", lambda sub: sub == "alexis")
+    monkeypatch.setattr(OP.access, "is_platform_operator", lambda sub: sub == "jane-example")
     monkeypatch.setattr(outils_du_travail.db, "charge_du_travail", lambda job: {
         "tools": ["fr_siret", "data_write", "oto_trigger"], "trigger_id": 5})
     vu: dict = {}
@@ -573,7 +573,7 @@ def creation(monkeypatch):
 
     @contextmanager
     def deleguer():
-        t = verrou_org.poser(verrou_org.Verrou(sub="alexis", org_id=2, job_id=9))
+        t = verrou_org.poser(verrou_org.Verrou(sub="jane-example", org_id=2, job_id=9))
         try:
             yield
         finally:
@@ -660,8 +660,8 @@ def test_un_outil_d_admin_ouvert_a_un_role_d_org_s_ajoute(agent_d_operateur):
 
 
 def test_un_operateur_ajoute_un_outil_d_operateur(monkeypatch):
-    monkeypatch.setattr(OP.access, "is_platform_operator", lambda sub: sub == "alexis")
-    OP.exiger_outils_d_admin_a_sa_portee("alexis", ["oto_admin_user"])
+    monkeypatch.setattr(OP.access, "is_platform_operator", lambda sub: sub == "jane-example")
+    OP.exiger_outils_d_admin_a_sa_portee("jane-example", ["oto_admin_user"])
     with pytest.raises(AuthzDenied) as e:
         OP.exiger_outils_d_admin_a_sa_portee("membre", ["fr_siret", "oto_admin_user"],
                                              ["fr_siret"])
@@ -707,11 +707,11 @@ def agent_lancable(monkeypatch):
 
 
 def test_run_now_enfile_la_charge_de_l_horloge_sous_le_proprietaire(agent_lancable):
-    out = _appel(_ctx(sub="alexis"), op="run_now", trigger_id=5)
+    out = _appel(_ctx(sub="jane-example"), op="run_now", trigger_id=5)
     assert out["job"]["id"] == 41 and out["ok"] is True
     assert agent_lancable["kind"] == "start" and agent_lancable["org"] == 2
     assert agent_lancable["sub"] == "membre", "comme à l'heure prévue : le propriétaire"
-    assert agent_lancable["lance_par"] == "alexis", "la trace garde qui a cliqué"
+    assert agent_lancable["lance_par"] == "jane-example", "la trace garde qui a cliqué"
     charge = agent_lancable["payload"]
     assert charge["trigger_id"] == 5, "le run se range sous l'agent"
     assert charge["procedure"] == "veille-linkedin" and charge["tools"] == ["data_write"]
@@ -822,11 +822,11 @@ def run_relancable(agent_lancable, monkeypatch):
 
 def test_rerun_rejoue_la_charge_d_origine_sous_l_agent_et_son_proprietaire(run_relancable,
                                                                           agent_lancable):
-    out = _appel(_ctx(sub="alexis"), op="rerun", trigger_id=5, job_id=30)
+    out = _appel(_ctx(sub="jane-example"), op="rerun", trigger_id=5, job_id=30)
     assert out["ok"] is True and out["job"]["id"] == 41 and out["rerun_of"] == 30
     assert out["trigger"]["id"] == 5
     assert agent_lancable["sub"] == "membre", "le propriétaire de l'agent, pas l'appelant"
-    assert agent_lancable["lance_par"] == "alexis"
+    assert agent_lancable["lance_par"] == "jane-example"
     charge = agent_lancable["payload"]
     assert charge["trigger_id"] == 5, "la relance se range sous l'agent"
     assert charge["rerun_of"] == 30
@@ -839,12 +839,12 @@ def test_rerun_rejoue_la_charge_d_origine_sous_l_agent_et_son_proprietaire(run_r
         "l'archivage se juge sur la procédure qui va tourner"
 
 
-@pytest.mark.parametrize("porteur", ["un-autre", "alexis", None])
+@pytest.mark.parametrize("porteur", ["un-autre", "jane-example", None])
 def test_rerun_refuse_un_run_qui_n_a_pas_tourne_sous_le_proprietaire(
         run_relancable, agent_lancable, porteur):
     """Pour tout appelant, propriétaire compris ; un porteur inconnu n'est pas lui."""
     run_relancable[30]["sub"] = porteur
-    for qui in ("alexis", "membre"):
+    for qui in ("jane-example", "membre"):
         with pytest.raises(AuthzDenied) as e:
             _appel(_ctx(sub=qui), op="rerun", trigger_id=5, job_id=30)
         assert (e.value.status, e.value.code) == (409, "rerun_other_identity")
@@ -871,7 +871,7 @@ def test_rerun_ne_porte_aucun_champ_du_serveur_d_origine(run_relancable, agent_l
                 fetchone=lambda: {"id": 41, "status": "pending", "due_at": "x"})
     monkeypatch.setattr(RJ, "_connect", lambda: _Conn())
     monkeypatch.setattr(RT.db, "enqueue_job", RJ.enqueue_job)
-    _appel(_ctx(sub="alexis"), op="rerun", trigger_id=5, job_id=30)
+    _appel(_ctx(sub="jane-example"), op="rerun", trigger_id=5, job_id=30)
     texte = " ".join(str(p) for p in vu["payload"])
     assert "rerun_of" in texte and "veille-linkedin-v1" in texte
     for champ in ("_plateforme", "_perime_apres_s", "_chaine"):

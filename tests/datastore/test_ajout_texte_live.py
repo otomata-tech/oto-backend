@@ -83,7 +83,7 @@ def _table(**data) -> tuple:
     ns = str(ns_id)
     st = make_store(SUB)
     st.set_schema(ns, SCHEMA)
-    rid = st.append_row(ns, {"siren": "552032534", **data})["_id"]
+    rid = st.append_row(ns, {"siren": "000001677", **data})["_id"]
     return st, ns, ns_id, rid
 
 
@@ -215,7 +215,7 @@ def test_la_face_MCP_ajoute_par_id_et_par_lot(outils, acteur, table):
     _st, ns, ns_id, rid = table
     outils["data_write"](datastore=ns, id=rid, row={"journal[+]": "ligne 2"})
     outils["data_write"](datastore=ns, key="siren",
-                         rows=[{"siren": "552032534", "journal[+]": "ligne 3"}])
+                         rows=[{"siren": "000001677", "journal[+]": "ligne 3"}])
     assert _valeur(_stockee(ns_id, rid)["journal"]) == "ligne 1\nligne 2\nligne 3"
 
 

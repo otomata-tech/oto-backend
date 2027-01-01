@@ -30,6 +30,8 @@ python3.12 -c import sys; print("%d.%d.%d" % sys.version_info[:3])
 python -c import sys; print("%d.%d.%d" % sys.version_info[:3])
   (dans /opt/oto-mcp-green)
 date +%H:%M:%S
+systemctl cat oto-mcp@green.service
+systemctl show -p EnvironmentFiles --value oto-mcp@green.service
 date +%H:%M:%S
 systemctl start oto-mcp@green
 systemctl is-active --quiet oto-mcp@green

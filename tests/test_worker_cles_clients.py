@@ -56,7 +56,7 @@ def arret(monkeypatch):
 
 
 def _travail(**kw):
-    return {"id": 9, "org_id": ORG, "sub": "alexis", "delegated_token": "otd_x",
+    return {"id": 9, "org_id": ORG, "sub": "jane-example", "delegated_token": "otd_x",
             "payload": {"model": "claude-sonnet-5", "model_family": "anthropic"}, **kw}
 
 
@@ -167,7 +167,7 @@ def test_la_capacite_REMET_le_mode_a_la_remise_de_cle(monkeypatch):
     RÉSERVÉ, sans clé déposée, par un worker de plateforme en mode clés clients :
     il doit sortir arrêté, pas remis sans clé."""
     arrete = {}
-    job = {"id": 11, "org_id": ORG, "sub": "alexis",
+    job = {"id": 11, "org_id": ORG, "sub": "jane-example",
            "payload": {"model": "claude-sonnet-5", "model_family": "anthropic"}}
     monkeypatch.setattr(RJ.db, "claim_next_job", lambda *a, **k: dict(job))
     monkeypatch.setattr(RJ, "_charge_servie", lambda j: j)

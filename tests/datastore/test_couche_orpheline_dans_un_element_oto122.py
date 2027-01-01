@@ -48,7 +48,7 @@ def table(live):
     ns = str(ns_id)
     st = make_store("sub-test")
     st.set_schema(ns, SCHEMA)
-    row = st.append_row(ns, {"siren": "377768379",
+    row = st.append_row(ns, {"siren": "000001255",
                              "contacts": [{"nom": "Ada"}]})
     return st, ns, ns_id, row["_id"]
 

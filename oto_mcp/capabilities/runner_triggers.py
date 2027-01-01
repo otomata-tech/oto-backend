@@ -399,7 +399,8 @@ class TriggerInput(BaseModel):
         "(`recipe_immutable`). The run is always the owner's: "
         "their rights on the table, their connectors. update is partial (an "
         "omitted key is kept, `datastore: null` clears it) and reserved to the owner or "
-        "an org admin (`recipe_owner_only`)."))
+        "an org admin (`recipe_owner_only`). A change by anyone but the owner switches "
+        "the agent off until the owner switches it back on (`awaiting_owner`)."))
 
 
 class ToolWarning(BaseModel):
@@ -2715,11 +2716,23 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
             "cet agent joue une procédure avec un modèle : `recipe` se pose à la "
             "création d'un agent-recette et ne se change pas en cours de route. Crée un "
             "agent-recette (`op=create recipe=…`), puis supprime celui-ci.")
+    attendre_le_proprietaire = False
     if _declencheur_recette.est_recette(_actuel()):
         _refuser_les_champs_d_agent(inp)
         if inp.recipe is not None:
             champs["recipe"] = _repointer_un_agent_recette(
                 ctx, _actuel(), _declencheur_recette.spec(inp.recipe))
+            # Le run agit avec les comptes du propriétaire : ce qu'il joue, changé par
+            # un autre, attend son accord — la règle d'un agent donné (`give`).
+            attendre_le_proprietaire = (ctx.sub != _actuel().get("sub")
+                                        and champs["recipe"] != _actuel().get("recipe"))
+        if attendre_le_proprietaire:
+            if champs.get("enabled") is True:
+                raise AuthzDenied(
+                    403, "trigger_awaiting_owner",
+                    "changing what a recipe agent runs for someone else switches it off: "
+                    "only its owner switches it back on. Nothing was changed.")
+            champs["enabled"] = False
     if "procedure" in champs:
         # Repointer l'agent : la même règle qu'à sa pose, pour son PROPRIÉTAIRE — c'est
         # sous lui qu'il tourne et lit, quel que soit l'éditeur (#1499).
@@ -2768,7 +2781,8 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     eteindre = set(champs) <= {"enabled"} and champs.get("enabled") is False
     t = db.update_trigger(inp.trigger_id, ctx.org_id, champs,
                           hors_abonnement_d_autrui=None if eteindre else ctx.sub,
-                          par=ctx.sub)
+                          par=ctx.sub,
+                          attendre_le_proprietaire=attendre_le_proprietaire)
     if not t:
         lu.pop("t", None)   # relu APRÈS l'écriture refusée : l'état qui l'a refusée
         lu.pop("juge", None)
@@ -3542,7 +3556,8 @@ CAPABILITIES += [
             DeclaredError(403, "trigger_awaiting_owner",
                           "`update enabled=true`, `run_now` ou `rerun` par un autre que le "
                           "propriétaire, sur un agent donné que celui-ci n'a pas encore "
-                          "allumé (`can_enable` et `can_run` le disent)"),
+                          "allumé (`can_enable` et `can_run` le disent) ; `update` qui "
+                          "change la recette d'un autre et l'allume dans le même geste"),
             DeclaredError(403, "give_human_only",
                           "`op=give` depuis un agent hébergé (jeton de délégation)"),
             DeclaredError(400, "link_cycle",

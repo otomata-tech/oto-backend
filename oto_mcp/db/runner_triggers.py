@@ -706,7 +706,8 @@ def poser_pret_du_forfait(trigger_id: int, org_id: int, proprietaire: str,
 
 def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
                    hors_abonnement_d_autrui: Optional[str] = None,
-                   par: Optional[str] = None) -> Optional[dict]:
+                   par: Optional[str] = None,
+                   attendre_le_proprietaire: bool = False) -> Optional[dict]:
     """Mise à jour partielle, org-scopée. `champs` ne contient QUE des colonnes
     déjà validées par la capacité (jamais de SQL construit sur l'entrée brute).
 
@@ -766,7 +767,12 @@ def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
             sets.append(f"{k} = %s")
             vals.append(v)
     allumer = champs.get("enabled") is True
-    if "enabled" in champs:
+    if attendre_le_proprietaire:
+        # Éteint avec la même marque qu'un agent donné : son propriétaire seul l'allume.
+        if champs.get("enabled") is not False:
+            raise ValueError("attendre_le_proprietaire exige enabled=False")
+        sets.append(f"{COLONNE_DON_A_ALLUMER} = NOW()")
+    elif "enabled" in champs:
         # Un agent qui a tourné n'attend plus son propriétaire, même éteint ensuite.
         sets.append(f"{COLONNE_DON_A_ALLUMER} = "
                     + ("NULL" if allumer else

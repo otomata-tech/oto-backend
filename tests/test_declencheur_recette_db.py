@@ -677,3 +677,37 @@ def test_le_tableau_se_juge_dans_l_org_de_l_agent_pas_dans_l_accueil(live):
     with pytest.raises(AuthzDenied) as e:
         DR._tableau_ecrivable(t_accueil, proprio, agent_org)
     assert e.value.code == "datastore_not_found"
+
+
+def test_repointee_par_un_admin_la_recette_attend_son_proprietaire(live, monkeypatch):
+    """Le run agit avec les comptes du propriétaire : une autre personne qui change ce
+    qu'il joue l'éteint, et lui seul le rallume."""
+    from oto_mcp.capabilities import _acces_agent, _declencheur_recette as DR
+    monkeypatch.setattr(_acces_agent.roles, "is_org_admin",
+                        lambda sub, org_id: sub == "sub-admin")
+    monkeypatch.setattr(DR, "_tableau_ecrivable", lambda ds, sub, org_id: None)
+    t = _creer()
+    admin = ResolvedCtx(sub="sub-admin", org_id=ORG)
+
+    def retoucher(ctx, **kw):
+        _worker_recette_vivant()
+        return RT._triggers_sync(ctx, RT.TriggerInput(
+            op="update", trigger_id=t["id"], **kw))["trigger"]
+
+    # La même recette repassée à l'identique, ou le seul libellé : rien ne s'éteint.
+    assert retoucher(admin, recipe={"params": {"q": "x"}})["enabled"] is True
+    assert retoucher(admin, label="renommé")["enabled"] is True
+    # Le propriétaire qui change sa recette garde son agent allumé.
+    assert retoucher(_ctx(), recipe={"params": {"q": "z"}})["enabled"] is True
+    # Allumer dans le même geste est refusé, rien n'est écrit.
+    with pytest.raises(AuthzDenied) as e:
+        retoucher(admin, recipe={"params": {"q": "y"}}, enabled=True)
+    assert e.value.code == "trigger_awaiting_owner"
+    maj = retoucher(admin, recipe={"params": {"q": "y"}})
+    assert maj["enabled"] is False and maj["awaiting_owner"] is True
+    for geste in (dict(op="update", enabled=True), dict(op="run_now")):
+        with pytest.raises(AuthzDenied) as e:
+            RT._triggers_sync(admin, RT.TriggerInput(trigger_id=t["id"], **geste))
+        assert e.value.code in ("trigger_awaiting_owner", "trigger_owner_required",
+                                "trigger_owner_or_admin_required"), e.value.code
+    assert retoucher(_ctx(), enabled=True)["enabled"] is True

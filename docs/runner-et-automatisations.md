@@ -4242,7 +4242,10 @@ Module : `capabilities/_declencheur_recette.py`.
   recette, sa version, ses params ou son tableau est un geste de PROPRIÉTAIRE ou d'admin
   d'org (`recipe_owner_only` ; l'admin qui retouche l'agent d'un autre est journalisé, et
   `updated_by` le porte) — la règle de #1499 : le run part sous l'identité du
-  propriétaire. Un éditeur garde la pause, l'horaire, le libellé. Les contrôles de la
+  propriétaire. **Ce qu'un admin change attend le propriétaire** : la recette, sa
+  version, ses params ou son tableau modifiés par un autre que lui éteignent l'agent avec
+  la marque d'un agent donné (`don_a_allumer_at`, `awaiting_owner`) ; lui seul le
+  rallume (`trigger_awaiting_owner`, y compris `enabled: true` dans le même geste). Un éditeur garde la pause, l'horaire, le libellé. Les contrôles de la
   création sont rejoués : `hook_door_human_only` (webhook, jeton de délégation),
   `tools_human_only` (outils de la nouvelle recette hors du travail appelant ou de la liste
   déjà posée), tableau jugé écrivable pour le PROPRIÉTAIRE.

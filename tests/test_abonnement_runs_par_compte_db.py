@@ -3,15 +3,17 @@
 La borne vit en SQL (`runner_jobs._en_vol`) et sa course se tranche au verrou consultatif :
 rien de cela ne se juge sur une doublure. Le défaut (un) a ses bancs, inchangés
 (`test_abonnement_personnel_db.py`, `test_pool_abonnements_db.py`) ; ici, l'instance l'a
-monté — pour le titulaire seulement, jamais pour un abonnement prêté au pool d'une org.
+monté — pour le titulaire d'un abonnement qu'il ne prête pas. Prêté au pool d'une org,
+l'abonnement sert un travail à la fois, celui du titulaire ou celui du pool.
 """
 from __future__ import annotations
 
 import threading
+import time
 
 import pytest
 
-from test_pool_abonnements_db import (_abonne, _claim, _etat, _forfait, _org, _travail,
+from test_pool_abonnements_db import (_F, _abonne, _claim, _etat, _forfait, _org, _travail,
                                       live)  # noqa: F401 — `live` est une fixture
 
 _VAR = "OTO_ABONNEMENT_RUNS_PAR_COMPTE"
@@ -99,15 +101,126 @@ def test_un_travail_perso_du_preteur_ferme_le_pool(live, deux):
     assert _claim(pool) is None, "un prêteur n'est choisi que sans aucun travail en vol"
 
 
-def test_un_travail_du_pool_compte_dans_les_deux_du_titulaire(live, deux):
-    perso = _org("rpc-perso2", "rpc-n", mode=None)
-    pool = _org("rpc-pool-n", "rpc-dem4", "rpc-n")
-    _abonne("rpc-n", pret_a=[pool])
-    au_pool = _travail(pool, "rpc-dem4")
-    a_moi, _ = _travail(perso, "rpc-n"), _travail(perso, "rpc-n")
+# ── un abonnement PRÊTÉ sert UN travail, pour son titulaire aussi ───────────────
+def _preteur(cle, nom):
+    """`(perso, pool)` : deux orgs, et `nom` qui prête son abonnement à la seconde."""
+    perso = _org(f"{cle}-perso", nom, mode=None)
+    pool = _org(f"{cle}-pool", f"{nom}-dem", nom)
+    _abonne(nom, pret_a=[pool])
+    return perso, pool
+
+
+def test_un_travail_du_pool_ferme_l_abonnement_a_son_titulaire(live, deux):
+    from oto_mcp import db
+    perso, pool = _preteur("rpc-n", "rpc-n")
+    au_pool, a_moi = _travail(pool, "rpc-n-dem"), _travail(perso, "rpc-n")
     assert _claim(pool)["id"] == au_pool
+    assert _claim(perso) is None, "un abonnement prêté ne sert qu'un travail"
+    assert _etat(a_moi) == {"status": "pending", "attempts": 0}
+    db.complete_job(au_pool, "w-pool", ok=True)
     assert _claim(perso)["id"] == a_moi
-    assert _claim(perso) is None, "un du pool et un à lui : la borne est atteinte"
+
+
+def test_le_titulaire_d_un_abonnement_prete_reste_a_UN(live, deux):
+    """Le prêt suffit, même sans travail du pool, et même servi dans une autre org."""
+    from oto_mcp.db import org_subscription_pool as P
+    perso, _pool = _preteur("rpc-q", "rpc-q")
+    un, second = _travail(perso, "rpc-q"), _travail(perso, "rpc-q")
+    assert _claim(perso)["id"] == un
+    assert _claim(perso) is None
+    P.poser_prets("rpc-q", _F, [])
+    assert _claim(perso)["id"] == second, "le prêt retiré, le réglage de l'instance vaut"
+
+
+def test_un_pret_RETIRE_pendant_qu_il_sert_reste_a_UN_jusqu_a_la_fin(live, deux):
+    from oto_mcp import db
+    from oto_mcp.db import org_subscription_pool as P
+    perso, pool = _preteur("rpc-r", "rpc-r")
+    au_pool = _travail(pool, "rpc-r-dem")
+    miens = [_travail(perso, "rpc-r") for _ in range(2)]
+    assert _claim(pool)["id"] == au_pool
+    P.poser_prets("rpc-r", _F, [])
+    assert _claim(perso) is None
+    db.complete_job(au_pool, "w-pool", ok=True)
+    assert [_claim(perso)["id"] for _ in range(2)] == miens
+
+
+def test_un_pret_CREE_pendant_que_deux_travaux_tournent(live, deux):
+    """Ils finissent ; rien d'autre ne part sur cet abonnement tant qu'il en reste un."""
+    from oto_mcp import db
+    from oto_mcp.db import org_subscription_pool as P
+    perso, pool = _preteur("rpc-s", "rpc-s")
+    P.poser_prets("rpc-s", _F, [])
+    un, deux_, trois = (_travail(perso, "rpc-s") for _ in range(3))
+    au_pool = _travail(pool, "rpc-s-dem")
+    assert [_claim(perso)["id"] for _ in range(2)] == [un, deux_]
+    P.poser_prets("rpc-s", _F, [pool])
+    assert [_etat(j)["status"] for j in (un, deux_)] == ["claimed"] * 2
+    for fini in (un, deux_):
+        assert _claim(pool) is None and _claim(perso) is None
+        db.complete_job(fini, "w-pool", ok=True)
+    assert _claim(pool)["id"] == au_pool
+    assert _claim(perso) is None
+    assert _etat(trois) == {"status": "pending", "attempts": 0}
+
+
+@pytest.mark.parametrize("premier", ["pool", "perso"])
+def test_une_prise_a_soi_et_une_du_pool_SIMULTANEES_n_en_gardent_qu_UNE(
+        live, deux, monkeypatch, premier):
+    """Deux connexions. La première tient sa transaction ouverte (et le verrou) ; la
+    seconde prend sans la voir, puis l'attend : seule la relecture sous verrou tranche."""
+    from oto_mcp.db import runner_jobs
+    from oto_mcp.db._conn import _connect
+    nom = f"rpc-t-{premier}"
+    perso, pool = _preteur(nom, nom)
+    travaux = {"pool": _travail(pool, f"{nom}-dem"), "perso": _travail(perso, nom)}
+    orgs = {"pool": pool, "perso": perso}
+    second = "perso" if premier == "pool" else "pool"
+    tenue, finir, rendu = threading.Event(), threading.Event(), {}
+    relire = runner_jobs._deja_en_vol
+
+    def _relire(conn, pris):
+        pleine = relire(conn, pris)
+        if pris["id"] == travaux[premier]:
+            tenue.set()
+            assert finir.wait(20)
+        return pleine
+    monkeypatch.setattr(runner_jobs, "_deja_en_vol", _relire)
+
+    def _prendre(voie):
+        rendu[voie] = _claim(orgs[voie], worker=f"w-{voie}")
+    fils = {v: threading.Thread(target=_prendre, args=(v,)) for v in (premier, second)}
+    try:
+        fils[premier].start()
+        assert tenue.wait(20)
+        fils[second].start()
+        limite, attend = time.monotonic() + 20, 0
+        while not attend and time.monotonic() < limite:
+            with _connect() as conn:
+                attend = conn.execute(
+                    "SELECT COUNT(*) AS n FROM pg_locks WHERE locktype = 'advisory' "
+                    "AND NOT granted AND database = (SELECT oid FROM pg_database "
+                    "WHERE datname = current_database())").fetchone()["n"]
+            time.sleep(0.02)
+        assert attend == 1, "la seconde prise doit attendre le verrou de la première"
+    finally:
+        finir.set()
+        [f.join(20) for f in fils.values() if f.ident]
+    assert rendu[premier]["id"] == travaux[premier]
+    assert rendu[second] is None, "deux travaux en vol sur un abonnement prêté"
+    assert _etat(travaux[second]) == {"status": "pending", "attempts": 0}
+
+
+def test_le_pool_choisit_le_preteur_LIBRE_reglage_a_deux(live, deux):
+    """Le premier au tourniquet a un travail à lui : le pool prend l'autre."""
+    perso = _org("rpc-u-perso", "rpc-u1", mode=None)
+    pool = _org("rpc-u-pool", "rpc-u-dem", "rpc-u1", "rpc-u2")
+    _abonne("rpc-u1", pret_a=[pool])
+    _abonne("rpc-u2", pret_a=[pool])
+    a_lui, au_pool = _travail(perso, "rpc-u1"), _travail(pool, "rpc-u-dem")
+    assert _claim(perso)["id"] == a_lui
+    pris = _claim(pool)
+    assert pris and (pris["id"], _forfait(pris)) == (au_pool, "rpc-u2")
 
 
 def test_une_autre_famille_reste_sans_borne(live, deux):
@@ -137,6 +250,21 @@ def test_une_valeur_illisible_LEVE(monkeypatch, brut):
         runner_jobs.runs_par_compte()
 
 
+def test_une_valeur_illisible_refuse_le_DEMARRAGE(monkeypatch):
+    """Par le vrai `server.main`, avant la base et les étapes suivantes."""
+    from oto_mcp import links, sentry_setup, server
+    from oto_mcp.interrupteurs import InterrupteurIllisible
+
+    def _trop_loin():
+        raise AssertionError("le démarrage a continué")
+    monkeypatch.setenv(_VAR, "deux")
+    monkeypatch.setattr(sentry_setup, "init_sentry", lambda: None)
+    monkeypatch.setattr(server.sys, "setswitchinterval", lambda s: None)
+    monkeypatch.setattr(links, "verifier_reglages", _trop_loin)
+    with pytest.raises(InterrupteurIllisible, match=_VAR):
+        server.main()
+
+
 def test_a_un_la_requete_reste_un_EXISTS_nu():
     from oto_mcp.db import runner_jobs
     assert runner_jobs._en_vol("a", "b").startswith("EXISTS (")
@@ -162,7 +290,8 @@ def test_sans_porteur_la_borne_vaut_FAUX_jamais_NULL(live, deux):
 
 def test_a_deux_la_charge_se_lit_UNE_fois_par_reservation(live, deux):
     """Corrélé, le compte se relisait pour chaque travail dû : quadratique en rafale. Le
-    plan ne doit lire `runner_jobs` qu'un nombre fixe de fois, quelle que soit la file."""
+    plan ne doit lire `runner_jobs` qu'un nombre fixe de fois, quelle que soit la file ;
+    les prêts, une fois par abonnement en vol, jamais par travail dû."""
     from oto_mcp.db import runner_jobs
     from oto_mcp.db._conn import _connect
     borne = runner_jobs._en_vol("rj.sub", "rj.payload->>'model_family'", borne=2)
@@ -178,14 +307,27 @@ def test_a_deux_la_charge_se_lit_UNE_fois_par_reservation(live, deux):
             yield from noeuds(e)
     lus = [n["Actual Loops"] for n in noeuds(plan) if n.get("Relation Name") == "runner_jobs"]
     assert len(lus) == 2 and max(lus) == 1, plan
+    prets = [n for n in noeuds(plan) if "loans" in n.get("Relation Name", "")
+             or "loans" in n.get("Index Name", "")]
+    with _connect() as conn:
+        en_vol = conn.execute("SELECT COUNT(*) AS n FROM runner_jobs "
+                              "WHERE status = 'claimed'").fetchone()["n"]
+    assert prets and max(n["Actual Loops"] for n in prets) <= en_vol, plan
 
 
 def test_la_raison_de_peremption_dit_la_borne(monkeypatch):
     from oto_mcp.capabilities import _abonnement
-    dire = lambda: _abonnement._sert_un_travail_a_la_fois("x", "claude_subscription")
+    dire = lambda: _abonnement._sert_un_travail_a_la_fois(
+        "x", "claude_subscription", "rpc-dit")
+    prets = []
+    monkeypatch.setattr(_abonnement.org_subscription_pool, "orgs_pretees",
+                        lambda sub, famille: prets)
     monkeypatch.delenv(_VAR, raising=False)
     assert "un travail à la fois" in dire()
     monkeypatch.setenv(_VAR, "2")
     assert "2 travaux à la fois" in dire()
+    prets.append(1)
+    assert "un travail à la fois" in dire(), "un abonnement prêté reste à un"
+    prets.clear()
     monkeypatch.setenv(_VAR, "illisible")
     assert "un travail à la fois" in dire(), "un diagnostic n'arrête pas le tick"

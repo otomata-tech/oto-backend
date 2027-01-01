@@ -2971,7 +2971,9 @@ qu'on oublie).
    verrou consultatif BLOQUANT est pris après la prise ; la prise en trop se défait par
    un **point de sauvegarde**, jamais un rollback (la connexion peut être partagée).
    Une instance peut monter cette borne à 2, 3 ou 4 pour le titulaire
-   (`OTO_ABONNEMENT_RUNS_PAR_COMPTE`, 1 par défaut ; `runner_jobs.runs_par_compte`).
+   (`OTO_ABONNEMENT_RUNS_PAR_COMPTE`, 1 par défaut ; `runner_jobs.runs_par_compte` ; une
+   valeur illisible refuse le démarrage). **Un abonnement prêté reste à un travail**, quel
+   que soit ce réglage (ci-dessous, « Un travail à la fois PAR ABONNEMENT »).
    ⚠️ **La ferme d'abord** : elle refuse en 409 le run au-delà de
    `FERME_SESSIONS_PAR_SANDBOX`, et ce refus coûte une tentative. ⚠️ Les runs d'un même
    abonnement partagent sa session et son forfait : le renouvellement du jeton à deux se
@@ -3013,7 +3015,12 @@ le compare à `updated_at` dans l'écriture même : ce qu'un run rapporte ne dé
 - `needs_login` s'écrit toujours : la ferme lit la session à la fin du run, pas à la prise.
   Reste une course de quelques instants, si la personne se reconnecte entre cette lecture
   et le rapport : elle devra recommencer.
-- Quand la garde mord, rien ne s'écrit, `last_ok_at` compris.
+- Quand la garde mord, rien ne s'écrit, `last_ok_at` compris. Le rapport, lui, est reçu
+  et le travail conclu comme d'habitude.
+- ⚠️ La règle vaut aussi à UN travail à la fois : la conclusion et le rapport sont deux
+  écritures, et le travail suivant peut être pris entre les deux. Le rapport du premier
+  (une pause) est alors écrit après la prise du second, et le succès du second ne la lève
+  plus ; l'échéance, la sonde ou un travail pris ensuite la lèvent.
 
 **La sonde avant le run (21/10/2026, revue le 22/10/2026).** Une pause ne se corrigeait
 qu'au rapport d'un run conclu, et un forfait en pause ne reçoit aucun travail : une pause
@@ -3127,8 +3134,13 @@ exclusif, si.
   comme le verrou consultatif portent sur lui. Un prêteur qui a un travail perso en vol
   n'est pas choisi, et inversement ; deux workers simultanés sur le même prêteur : le second
   se défait par le point de sauvegarde. `OTO_ABONNEMENT_RUNS_PAR_COMPTE` (ci-dessus) ne
-  change rien au prêt : un prêteur n'est choisi que sans AUCUN travail en vol. À 2, son
-  titulaire peut lancer un travail à lui pendant qu'il en sert un au pool, pas deux.
+  change rien à un abonnement prêté : **un seul travail en vol, de son titulaire ou du
+  pool**. La borne retombe à un dès qu'un prêt existe pour ce compte et cette famille, à
+  n'importe quelle org et quel que soit son mode, ou qu'un de ses travaux en vol vient du
+  pool (un prêt retiré pendant qu'il sert). La règle se lit dans la prise et se relit sous
+  le verrou (`_en_vol`) : une prise du titulaire et une du pool au même instant n'en
+  gardent qu'une. Un prêt créé pendant que deux travaux du titulaire tournent ne les coupe
+  pas : ils finissent, et rien d'autre ne part sur l'abonnement tant qu'il en reste un.
 - **À qui va le forfait** : `_avec_abonnement` remet le `sandbox_id` du PRÊTEUR ;
   `noter_rapport` écrit sur SA connexion (plafond, reconnexion), sous SON seuil — le min du
   plafond de l'org du travail et de son plafond perso. Un prêteur au plafond est sauté par

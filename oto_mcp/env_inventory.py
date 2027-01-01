@@ -446,11 +446,12 @@ _REGLAGES: tuple[Variable, ...] = (
     Variable("OTO_ABONNEMENT_RUNS_PAR_COMPTE", Classe.REGLAGE, "1",
              "Agents sur l'abonnement Claude de la personne : combien de ses travaux "
              "tournent à la fois sur SON abonnement (de 1 à 4). Un abonnement prêté au "
-             "pool d'une org en sert toujours un seul. À ne monter qu'après la ferme "
-             "(`FERME_SESSIONS_PAR_SANDBOX`, claude-sandbox-manager), jamais au-dessus "
-             "d'elle : le run en trop y est refusé et coûte une tentative. Absente ou "
-             "vide = 1 ; toute autre valeur lève.",
-             ("oto_mcp/db/runner_jobs.py:198",)),
+             "pool d'une org en sert toujours un seul, pour son titulaire aussi. À ne "
+             "monter qu'après la ferme (`FERME_SESSIONS_PAR_SANDBOX`, "
+             "claude-sandbox-manager), jamais au-dessus d'elle : le run en trop y est "
+             "refusé et coûte une tentative. Absente ou vide = 1 ; "
+             "toute autre valeur refuse le démarrage.",
+             ("oto_mcp/db/runner_jobs.py:206",)),
     Variable("OTO_APPS_LIENS_EXTERIEURS", Classe.REGLAGE, "",
              "L'hôte des apps de CETTE instance ouvre un lien vers l'extérieur, après "
              "l'accord du lecteur (message `open-link`, `oto.open(url)`, `docs/apps.md` "

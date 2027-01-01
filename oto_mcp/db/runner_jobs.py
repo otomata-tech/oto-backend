@@ -195,11 +195,13 @@ RUNS_PAR_COMPTE_MAX = 4
 def runs_par_compte() -> int:
     """Combien de travaux un abonnement PERSONNEL sert à la fois pour son titulaire
     (`ENV_RUNS_PAR_COMPTE`, de 1 à 4 ; 1 si l'instance ne déclare rien). Un abonnement
-    PRÊTÉ au pool d'une org reste à un, quel que soit ce réglage.
+    PRÊTÉ au pool d'une org reste à un, pour son titulaire aussi, quel que soit ce
+    réglage (`_en_vol`).
 
     ⚠️ Ne pas dépasser ce que la FERME accepte par sandbox (`FERME_SESSIONS_PAR_SANDBOX`,
     claude-sandbox-manager) : elle refuse le run en trop (409), et le travail y perd une
-    tentative. Lu à chaque appel ; une valeur illisible lève (`interrupteurs`)."""
+    tentative. Lu à chaque appel ; une valeur illisible lève (`interrupteurs`), et refuse
+    le démarrage (`server.main`)."""
     return interrupteurs.entier_borne(
         ENV_RUNS_PAR_COMPTE, os.environ.get("OTO_ABONNEMENT_RUNS_PAR_COMPTE"),
         defaut=1, mini=1, maxi=RUNS_PAR_COMPTE_MAX)
@@ -210,6 +212,11 @@ def _en_vol(porteur: str, famille: str, *, borne: int = 1, sauf: str = "") -> st
     seule écriture de la borne, que la file, le pool et `_deja_en_vol` lisent. Tous ses
     travaux en vol comptent, les siens comme ceux qu'il sert au pool d'une org.
 
+    ⚠️ **Un abonnement PRÊTÉ sert UN travail**, quelle que soit `borne` : dès qu'un prêt
+    existe pour ce compte et cette famille (à n'importe quelle org), ou qu'un de ses
+    travaux en vol vient du pool (un prêt retiré pendant qu'il sert), un seul travail en
+    vol suffit à le remplir. À 1, la règle est déjà celle-là.
+
     `borne` : un entier du code (`runs_par_compte`), écrit dans la requête et non passé en
     paramètre — le fragment s'insère au milieu de paramètres positionnels. `sauf` : le
     travail à ne pas compter (`_deja_en_vol`).
@@ -217,7 +224,8 @@ def _en_vol(porteur: str, famille: str, *, borne: int = 1, sauf: str = "") -> st
     À 1, un `EXISTS` nu. ⚠️ Au-delà, un compte GROUPÉ, sans référence au travail examiné :
     PostgreSQL le calcule une fois par réservation. Corrélé (`EXISTS … OFFSET`), il
     relisait les travaux en vol pour chaque travail dû (mesuré : 108 ms contre 6, mille
-    travaux dus). Les NULL s'écartent des deux côtés : comme l'`EXISTS`, la clause vaut
+    travaux dus). Le prêt se lit par GROUPE, sur la clé primaire de sa table : jamais par
+    travail dû. Les NULL s'écartent des deux côtés : comme l'`EXISTS`, la clause vaut
     vrai ou faux, jamais NULL (un `NOT IN` sur NULL écarterait le travail sans un mot)."""
     forfait, exclu = _FORFAIT_SQL.format(a="vol"), f" AND vol.id <> {sauf}" if sauf else ""
     if borne == 1:
@@ -227,11 +235,19 @@ def _en_vol(porteur: str, famille: str, *, borne: int = 1, sauf: str = "") -> st
                    AND vol.payload->>'model_family' = {famille}
                    AND {forfait} = {porteur}{exclu})"""
     return f"""COALESCE(({famille}, {porteur}) IN (
-                SELECT vol.payload->>'model_family', {forfait} FROM runner_jobs vol
-                 WHERE vol.status = 'claimed' AND vol.lease_until > NOW()
-                   AND vol.payload->>'model_family' IS NOT NULL
-                   AND {forfait} IS NOT NULL{exclu}
-                 GROUP BY 1, 2 HAVING COUNT(*) >= {int(borne)}), FALSE)"""
+                SELECT v.famille, v.porteur
+                  FROM (SELECT vol.payload->>'model_family' AS famille,
+                               {forfait} AS porteur,
+                               vol.payload->'{_CHAMP_PLATEFORME}'->>'{_CLE_POOL}' = 'true'
+                                   AS du_pool
+                          FROM runner_jobs vol
+                         WHERE vol.status = 'claimed' AND vol.lease_until > NOW(){exclu}) v
+                 WHERE v.famille IS NOT NULL AND v.porteur IS NOT NULL
+                 GROUP BY v.famille, v.porteur
+                HAVING COUNT(*) >= {int(borne)} OR BOOL_OR(v.du_pool)
+                    OR EXISTS (SELECT 1 FROM user_model_subscription_loans pr
+                                WHERE pr.sub = v.porteur AND pr.famille = v.famille)),
+                FALSE)"""
 
 
 _CHARGE_PRISE = f"CASE WHEN clos.a IS NULL THEN j.payload ELSE {_TRACE_RUN_CLOS} END"
@@ -277,8 +293,8 @@ def _fragments_abonnement(abonnement: bool, sonde: bool = False) -> dict:
        rafraîchissement du jeton se joue entre elles. Tant que ce n'est pas mesuré
        sur la ferme (question U4 du plan), le réglage reste à 1 et la file sérialise —
        une attente est réparable, une session cassée déconnecte la personne. « En vol
-       sur cet abonnement » compte aussi les travaux qu'il sert pour le POOL d'une org
-       (`_en_vol`).
+       sur cet abonnement » compte aussi les travaux qu'il sert pour le POOL d'une org,
+       et un abonnement PRÊTÉ reste à un, réglage monté ou non (`_en_vol`).
     2. La personne qui ne peut pas servir ATTEND, elle n'échoue pas. Forfait épuisé :
        jusqu'à son échéance (sans échéance connue, rien ne freine — on retente, le
        fournisseur tranche). Session perdue ou déconnexion voulue : jusqu'à ce
@@ -293,7 +309,7 @@ def _fragments_abonnement(abonnement: bool, sonde: bool = False) -> dict:
     pourra servir) — le travail tourne sur l'abonnement d'un membre de CETTE org qui l'a PRÊTÉ
     (`user_model_subscription_loans`), toujours membre, servable (même règle que la
     clause 2 : `org_subscription_pool.PRETEUR_SERVABLE`) et sans AUCUN travail en vol
-    (`runs_par_compte` ne vaut que pour le titulaire : prêter n'est pas doubler). Le
+    (`runs_par_compte` ne vaut que pour un abonnement qui n'est pas prêté). Le
     prêteur servi le MOINS récemment d'abord (`servi_at`, NULL en tête). Aucun de
     libre : le travail ATTEND, `pending`, aucune tentative brûlée — jamais un échec.
     L'état du demandeur ne compte pas : il n'est pas celui qui paie.
@@ -2135,8 +2151,13 @@ def _deja_en_vol(conn, pris: dict) -> bool:
     """L'ABONNEMENT qui sert ce travail (même porteur du forfait, même famille) était-il
     déjà à sa borne, sans le compter ? Le porteur est le demandeur en mode personnel, le
     prêteur en mode pool : un seul compte pour les deux, parce qu'un bac à sable ne sait
-    pas pour qui il travaille. La borne est celle de la voie PRISE : `runs_par_compte`
-    pour le titulaire, un pour un prêt.
+    pas pour qui il travaille. La borne est celle de la voie PRISE : un par le pool ;
+    `runs_par_compte` pour le titulaire, qu'`_en_vol` ramène à un si l'abonnement est
+    prêté ou sert déjà le pool. Deux prises simultanées, une à soi et une du pool, n'en
+    gardent donc qu'une, dans les deux ordres.
+
+    Un prêt créé pendant que deux travaux du titulaire tournent ne les coupe pas : ils
+    finissent, et rien d'autre ne part sur cet abonnement tant qu'il en reste un.
 
     ⚠️ **Pourquoi la clause `NOT EXISTS` de la réservation ne suffit pas** (mesuré
     le 21/09/2026, trois prises simultanées → deux travaux en vol) : elle lit un

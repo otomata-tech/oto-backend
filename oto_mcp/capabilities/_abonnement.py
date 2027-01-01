@@ -513,19 +513,19 @@ def raison_de_peremption(sub: Optional[str], org_id: int,
         return (f"{base} L'abonnement `{famille}` de son propriétaire est connecté, "
                 "mais pas ouvert dans cette organisation : ouvre-le dans Réglages › "
                 "Fournisseurs de modèles — il repartira tout seul.")
-    return _sert_un_travail_a_la_fois(base, famille)
+    return _sert_un_travail_a_la_fois(base, famille, sub)
 
 
-def _sert_un_travail_a_la_fois(base: str, famille: str) -> str:
+def _sert_un_travail_a_la_fois(base: str, famille: str, sub: str) -> str:
     """Tout est en place — worker vivant, abonnement connecté et ouvert ici : la
     réservation borne les travaux à la fois par abonnement (un, sauf réglage de
-    l'instance : `runner_jobs.runs_par_compte`), et celui-ci n'est pas parti avant la
-    suivante. Le dire renvoie à la cadence, pas à un agent absent."""
+    l'instance : `runner_jobs.runs_par_compte` ; toujours un s'il est prêté), et celui-ci
+    n'est pas parti avant la suivante. Le dire renvoie à la cadence, pas à un agent absent."""
     try:
         borne = db_runner_jobs.runs_par_compte()
     except interrupteurs.InterrupteurIllisible:
         borne = 1       # la réservation le dit déjà ; un diagnostic n'arrête pas le tick
-    if borne > 1:
+    if borne > 1 and not org_subscription_pool.orgs_pretees(sub, famille):
         return (f"{base} Un agent `{famille}` est en ligne et l'abonnement de son "
                 f"propriétaire peut servir, mais il ne sert que {borne} travaux à la fois : "
                 "celui-ci attendait encore son tour (des travaux plus longs que la "

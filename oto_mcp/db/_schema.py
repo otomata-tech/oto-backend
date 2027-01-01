@@ -134,6 +134,7 @@ ASSEMBLAGE: tuple[str, ...] = (
     schema.apps.ARBRES,              # apps en plusieurs fichiers : contenus dédupliqués et arbres
     schema.apps.FICHIERS_DE_LIGNE,   # fichiers joints à une ligne de tableau, servis par les apps
     schema.usage.TRAVAUX_LANCES,     # qui a lancé un travail différé sous une clé partagée
+    schema.runs.CLAIMED_AT,          # instant de la dernière réservation d'un travail
 )
 
 _SCHEMA = "".join(ASSEMBLAGE)

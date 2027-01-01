@@ -1247,7 +1247,9 @@ qu'aucun agent en place ait changé.
   (ci-dessus, `docs/credits-au-moment-de-l-appel.md`) : sans elles, un tour sur clé refacturée
   est `credits_unpriced`. Celles des ids d'avant restent ;
 - ⚠️ **la révision `20270102_0300_eteints_claude_56` est jouée** : une org qui a éteint une 5.5
-  (`orgs.disabled_models`) a aussi la 5.6 éteinte. La 5.5 reste dans la liste. Elle pose aussi
+  (`orgs.disabled_models`) a aussi la 5.6 éteinte. La 5.5 reste dans la liste. Ce qu'elle
+  ajoute est noté (`orgs.disabled_models_added`), pour que son retour arrière ne rallume que
+  cela. Elle pose aussi
   `modele_avant` sur `runner_triggers` et `runner_fleets`, que le code neuf écrit.
 
 **Les agents en place ne changent pas de modèle ici** : ils gardent la 5 ou la 5.5, servies.

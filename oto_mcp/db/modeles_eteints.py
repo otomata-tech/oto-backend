@@ -38,6 +38,13 @@ COLONNE = "disabled_models"
 DDL_COLONNE = (f"ALTER TABLE orgs ADD COLUMN IF NOT EXISTS {COLONNE} "
                "TEXT[] NOT NULL DEFAULT '{}'")
 
+# The ids a REVISION turned off by itself (never an admin): what its downgrade may turn
+# back on, and nothing else. Any admin toggle of a model takes it out (`poser`): the choice
+# is then theirs. Model ids only.
+COLONNE_AJOUTS = "disabled_models_added"
+DDL_AJOUTS = (f"ALTER TABLE orgs ADD COLUMN IF NOT EXISTS {COLONNE_AJOUTS} "
+              "TEXT[] NOT NULL DEFAULT '{}'")
+
 COLONNE_COMPTES_SEULS = "claude_plans_only"
 DDL_COMPTES_SEULS = (f"ALTER TABLE orgs ADD COLUMN IF NOT EXISTS {COLONNE_COMPTES_SEULS} "
                      "BOOLEAN NOT NULL DEFAULT FALSE")
@@ -81,12 +88,14 @@ def est_eteint(org_id: Optional[int], model: Optional[str]) -> bool:
 
 def poser(org_id: int, model: str, allume: bool) -> bool:
     """Turns one model on (removed from the list) or off (added, once). False if the org
-    does not exist. Idempotent both ways."""
-    sql = (f"UPDATE orgs SET {COLONNE} = array_remove({COLONNE}, %s) WHERE id = %s "
+    does not exist. Idempotent both ways. The admin's word also leaves `COLONNE_AJOUTS`."""
+    a_soi = f"{COLONNE_AJOUTS} = array_remove({COLONNE_AJOUTS}, %s)"
+    sql = (f"UPDATE orgs SET {COLONNE} = array_remove({COLONNE}, %s), {a_soi} WHERE id = %s "
            "RETURNING id" if allume else
            f"UPDATE orgs SET {COLONNE} = CASE WHEN %s = ANY({COLONNE}) THEN {COLONNE} "
-           f"ELSE array_append({COLONNE}, %s) END WHERE id = %s RETURNING id")
-    params = (model, int(org_id)) if allume else (model, model, int(org_id))
+           f"ELSE array_append({COLONNE}, %s) END, {a_soi} WHERE id = %s RETURNING id")
+    params = ((model, model, int(org_id)) if allume
+              else (model, model, model, int(org_id)))
     with _connect() as conn:
         row = conn.execute(sql, params).fetchone()
     return row is not None

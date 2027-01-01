@@ -67,6 +67,10 @@ CREATE TABLE IF NOT EXISTS orgs (
     -- Vide = toutes les orgs d'avant. Base existante : révision
     -- `20261115_2100_disabled_models`.
     disabled_models TEXT[] NOT NULL DEFAULT '{}',
+    -- Ceux qu'une révision a éteints d'elle-même, pour que son retour arrière ne défasse
+    -- qu'eux (`db/modeles_eteints.py`). Base existante : révision
+    -- `20270102_0300_eteints_claude_56`.
+    disabled_models_added TEXT[] NOT NULL DEFAULT '{}',
     -- Claude ne tourne que sur les comptes des membres : tout Claude payé à l'usage est
     -- éteint (`db/modeles_eteints.py`). FALSE = toutes les orgs d'avant. Base existante :
     -- révision `20270102_0400_claude_plans_only`.

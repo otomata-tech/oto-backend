@@ -103,3 +103,30 @@ def test_un_modele_choisi_efface_le_modele_d_avant_une_autre_retouche_non(base):
     db.update_trigger(renomme, org, {"label": "renommé"}, par="proprio")
     lus = dict(base.execute("SELECT id, modele_avant FROM runner_triggers").fetchall())
     assert lus == {choisi: None, renomme: {"model": S55}}
+
+
+def test_aller_retour_aller_sans_toucher_aux_choix_d_un_admin(base):
+    """Le retour ne rallume que ce que la révision a éteint : ni un modèle déjà éteint,
+    ni un modèle qu'un admin a éteint (ou re-éteint) depuis."""
+    from oto_mcp import db
+    ajoute, deja, depuis, repris = (_org(base, O55), _org(base, O55, O56), _org(base),
+                                    _org(base, O55))
+    _monter()
+    assert _eteints(base, ajoute) == [O55, O56]
+    db.modeles_eteints.poser(depuis, O56, False)
+    db.modeles_eteints.poser(repris, O56, False)     # déjà éteint : désormais son choix
+    _redescendre()
+    assert _eteints(base, ajoute) == [O55]
+    assert _eteints(base, deja) == [O55, O56]
+    assert _eteints(base, depuis) == [O56]
+    assert _eteints(base, repris) == [O55, O56]
+    _monter()
+    assert _eteints(base, ajoute) == [O55, O56]
+    assert _eteints(base, deja) == [O55, O56]
+    from alembic import command
+    command.stamp(_alembic(), _PRECEDENTE)
+    _monter()                                        # ses ordres rejoués : rien de plus
+    assert _eteints(base, ajoute) == [O55, O56]
+    _redescendre()
+    assert _eteints(base, ajoute) == [O55]
+    _monter()

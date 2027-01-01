@@ -54,7 +54,7 @@ DDL_COLONNE_HOOK_AUTH_CONFIG = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT 
                                 f"{COLONNE_HOOK_AUTH_CONFIG} JSONB")
 # Le FILTRE d'un webhook (`hook_filtre`) : les clauses qu'une livraison doit tenir pour
 # enfiler un run, jugées à la réception. Posée par la révision
-# `20261222_1500_hook_filter` ET par le démarrage, sous garde de catalogue — même DDL.
+# `20270102_0100_hook_filter` ET par le démarrage, sous garde de catalogue — même DDL.
 # NULL = aucun filtre (l'état de tout agent d'avant : tout ce qui est reçu part).
 COLONNE_HOOK_FILTER = "hook_filter"
 DDL_COLONNE_HOOK_FILTER = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS "

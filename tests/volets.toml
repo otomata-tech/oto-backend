@@ -545,6 +545,8 @@ tests = ["tests/**/test_service_commerce*.py", "tests/**/test_coupure_du_coeur.p
 nom = "runner et automatisations"
 sources = [
   "oto_mcp/runner_*.py",
+  # Le filtre des livraisons d'un webhook (`runner_hook.enfiler`).
+  "oto_mcp/hook_filtre.py",
   # La signature HMAC d'une source décrite par des paramètres (`runner_hook`, schéma `hmac`).
   "oto_mcp/signature_hmac.py",
   "oto_mcp/run_*.py",

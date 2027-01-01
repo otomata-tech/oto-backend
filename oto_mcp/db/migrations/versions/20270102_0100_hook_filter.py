@@ -17,8 +17,8 @@ rejoue.
 Retour arrière : retire la colonne. Les filtres posés se perdent : ces agents
 reçoivent alors tout, comme avant (des runs en plus, aucun événement perdu).
 
-Révision : 20261222_1500_hook_filter
-Précédente : 20261222_1200_lect_purge_definer
+Révision : 20270102_0100_hook_filter
+Précédente : 20270101_1200_jobs_claimed_at
 """
 from __future__ import annotations
 
@@ -26,8 +26,8 @@ from alembic import op
 
 from oto_mcp.db import runner_triggers
 
-revision = "20261222_1500_hook_filter"
-down_revision = "20261222_1200_lect_purge_definer"
+revision = "20270102_0100_hook_filter"
+down_revision = "20270101_1200_jobs_claimed_at"
 branch_labels = None
 depends_on = None
 

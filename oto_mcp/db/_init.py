@@ -725,7 +725,7 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
     if _colonne_absente(conn, "runner_triggers", runner_triggers.COLONNE_HOOK_AUTH_CONFIG):
         conn.execute(runner_triggers.DDL_COLONNE_HOOK_AUTH_CONFIG)
     # Le filtre des livraisons d'un webhook — le même que pose la révision
-    # `20261222_1500_hook_filter` : ordre indifférent entre elles.
+    # `20270102_0100_hook_filter` : ordre indifférent entre elles.
     if _colonne_absente(conn, "runner_triggers", runner_triggers.COLONNE_HOOK_FILTER):
         conn.execute(runner_triggers.DDL_COLONNE_HOOK_FILTER)
     # La date du dernier changement d'un agent — la même que pose la révision

@@ -50,10 +50,10 @@ dependencies = [
     # (`borne_session.plafonner`) : corps 32 MiB (au-dessus du proxy), inactivité
     # inchangée, plafond de sessions gardé. Plafond `<2.4`, comme fastmcp `<4.3` : une
     # mineure du SDK se monte par PR, avec `uv lock` et `borne_session` relu.
-    "mcp>=2.3.0,<2.4",
+    "mcp>=2.3.0,<2.5",
     # `mcp_types` : les versions de protocole (`MODERN_PROTOCOL_VERSIONS`), paquet à part
     # que `mcp` 2.x tire ; lu en direct par `middleware/protocole_moderne.py`.
-    "mcp-types>=2.3.0,<2.4",
+    "mcp-types>=2.3.0,<2.5",
     # lib connecteurs (oto.tools) — PLUS de dép à la CLI (otomata#13). PINNÉ sur un
     # tag git (≠ @main flottant) : une version déployée = une coordonnée reproductible
     # (SHA backend + ce pin). PyPI ne reçoit pas chaque merge (publish manuel, lag) →

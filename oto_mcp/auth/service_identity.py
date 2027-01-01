@@ -42,7 +42,15 @@ COMMERCE = "commerce"
 # `docs/lectures-sensibles.md`), depuis l'outil de cette org. Un client qui le porte
 # n'atteint que les orgs que l'instance lui LIE (`orgs_liees`) : le rôle seul n'ouvre rien.
 READ_AUDIT = "read_audit"
-ROLES: frozenset[str] = frozenset({COMMERCE, READ_AUDIT})
+# Le service des VISITES DE SITE : il identifie les entreprises qui visitent le site
+# d'une org et les écrit dans le tableau que l'org lui a ouvert — rien d'autre
+# (`capabilities/datastore/ecrivains_de_service.py`). Un rôle par service : la
+# fuite du secret de l'un ne donne pas les gestes de l'autre.
+VISITORS = "visitors"
+ROLES: frozenset[str] = frozenset({COMMERCE, READ_AUDIT, VISITORS})
+# Les rôles qu'une org peut inscrire comme ÉCRIVAINS d'un de ses tableaux. Le
+# commerce n'en est pas : il ne touche à aucune ligne.
+ROLES_ECRIVAINS: frozenset[str] = frozenset({VISITORS})
 
 #: La liste FERMÉE des orgs de chaque client `read_audit` : un objet JSON
 #: `{"<client_id>": [<org_id>, …]}`, déclaré par l'instance. Absente ou vide = aucun client

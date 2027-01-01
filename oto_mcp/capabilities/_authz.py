@@ -243,6 +243,7 @@ def SERVICE_ROLE(role: str):
 
 
 COMMERCE_SERVICE = SERVICE_ROLE("commerce")
+VISITORS_SERVICE = SERVICE_ROLE("visitors")
 
 
 def SERVICE_OU(role: str, regle):

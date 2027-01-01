@@ -194,6 +194,10 @@ CLASSEMENT: dict[str, Table] = {
     "datastore_forms": indirecte(_TABLEAUX, comptes=("created_by",)),
     "datastore_form_links": indirecte(Via("datastore_forms", ("form_id",)),
                                       comptes=("created_by",), secrets=("token_enc",)),
+    "datastore_service_writers": exclue(
+        _TABLEAUX, "l'ouverture d'un tableau à un service machine de CETTE instance : "
+        "l'instance qui reçoit le périmètre a ses propres services, que ses admins "
+        "ouvrent eux-mêmes"),
     "datastore_cell_sources": indirecte(_TABLEAUX),
     "profile_embeddings": indirecte(Via("user_account_profile", ("sub",), ("sub",))),
     "datastore_row_embeddings": indirecte(

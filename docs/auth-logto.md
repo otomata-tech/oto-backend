@@ -436,6 +436,14 @@ sinon → la règle de compte d'origine, inchangée (jeton `oto_` et session com
 service n'a pas de borne : il voit tous les tenants et toutes les orgs de l'instance, comme
 sur `/api/service/*`. Liste : `docs/rest-api.md` §Routes d'administration ouvertes au service.
 
+**Un rôle par service** (22/11/2026). Le catalogue `ROLES` porte `commerce` et `visitors` :
+le second est le service des visites de site, qui n'a qu'un geste — écrire les lignes d'un
+tableau d'org que l'org lui a ouvert (`docs/datastore.md` §Écrivains de service). Chaque
+service est SON client machine, avec SA permission sur la ressource `…/api/service` :
+la fuite du secret de l'un ne donne pas les gestes de l'autre (`COMMERCE_SERVICE` refuse
+un jeton `visitors`, et l'inverse). `ROLES_ECRIVAINS` dit lesquels une org peut inscrire
+comme écrivains d'un tableau — `commerce` n'en est pas.
+
 ## Coexistence multi-domaine (pré-cutover, 2026-07-02)
 
 Avant le cutover ADR 0040 (cf. ci-dessous), `mcp.oto.cx/mcp` servait le MCP en

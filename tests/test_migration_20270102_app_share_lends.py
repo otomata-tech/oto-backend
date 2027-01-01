@@ -1,4 +1,4 @@
-"""La révision `20261227_1200_app_share_lends`, jouée sur une vraie base : la colonne
+"""La révision `20270102_1400_app_share_lends`, jouée sur une vraie base : la colonne
 `apps.acts_as_off` et le CHECK d'`app_reads.access` élargi à `lent`, sous le nom et la
 forme qu'une base neuve reçoit ; le retour arrière verse les compteurs `lent` dans `own`
 sans en perdre — puis la révision se rejoue."""
@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 RACINE = Path(__file__).resolve().parent.parent
-_PRECEDENTE = "20261222_1200_lect_purge_definer"
-_REVISION = "20261227_1200_app_share_lends"
+_PRECEDENTE = "20270101_1200_jobs_claimed_at"
+_REVISION = "20270102_1400_app_share_lends"
 _NOM = "app_reads_access_check"
 _AVANT = "CHECK ((access = ANY (ARRAY['own'::text, 'app'::text, 'run'::text])))"
 _ELARGI = ("CHECK ((access = ANY (ARRAY['own'::text, 'app'::text, 'run'::text, "

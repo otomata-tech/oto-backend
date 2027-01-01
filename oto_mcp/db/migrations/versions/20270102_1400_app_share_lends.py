@@ -24,8 +24,8 @@ Retour arrière : les compteurs `lent` rejoignent la ligne `own` du même jour (
 code d'avant aurait écrit), le CHECK retrouve sa forme, la colonne part : une coupure
 retenue est oubliée, les noms aussi.
 
-Révision : 20261227_1200_app_share_lends
-Précédente : 20261222_1200_lect_purge_definer
+Révision : 20270102_1400_app_share_lends
+Précédente : 20270101_1200_jobs_claimed_at
 """
 from __future__ import annotations
 
@@ -33,8 +33,8 @@ from alembic import op
 
 from oto_mcp.db.schema.apps import ECRIVAINS, PRET
 
-revision = "20261227_1200_app_share_lends"
-down_revision = "20261222_1200_lect_purge_definer"
+revision = "20270102_1400_app_share_lends"
+down_revision = "20270101_1200_jobs_claimed_at"
 branch_labels = None
 depends_on = None
 

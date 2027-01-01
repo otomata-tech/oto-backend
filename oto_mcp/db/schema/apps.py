@@ -177,7 +177,7 @@ ALTER TABLE apps ADD COLUMN IF NOT EXISTS acts_as_at TIMESTAMPTZ;
 -- Le prêt a été COUPÉ exprès (`op=act_as enabled=false`, même si personne ne prêtait) :
 -- partager l'app prête ses données, mais jamais une app où ce drapeau est vrai. Seul un
 -- `enabled=true` le lève. NULL = jamais touché. Colonne AJOUTÉE (révision
--- `20261227_1200_app_share_lends`).
+-- `20270102_1400_app_share_lends`).
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS acts_as_off BOOLEAN;
 -- Le réglage de l'ORG de l'app : ses apps peuvent-elles prêter. NULL = le défaut de
 -- l'instance (`OTO_APPS_ACT_AS_DEFAULT`, éteint s'il n'est pas déclaré) ; TRUE / FALSE =
@@ -251,7 +251,7 @@ LECTURES = """
 -- `oto-mcp maintenance app-reads`.
 -- `access` : par où le lecteur atteignait le tableau — `own` (son propre partage),
 -- `app` (À TRAVERS l'app seulement, `app_table_access`), `lent` (par l'accès que l'app
--- PRÊTE, `apps.acts_as` ; noté `own` avant la révision `20261227_1200_app_share_lends`,
+-- PRÊTE, `apps.acts_as` ; noté `own` avant la révision `20270102_1400_app_share_lends`,
 -- qui élargit ce CHECK), `run` (un agent lancé depuis l'app, par l'accès de l'app :
 -- `row_reads` y compte les ouvertures du tableau, `rows_served` reste 0, le run lisant
 -- par les outils de tableau).

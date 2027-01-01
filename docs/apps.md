@@ -801,7 +801,7 @@ leur journal (`app_consents`) ; les lectures ont celui-ci.
   `access` dit par où le lecteur atteignait le tableau : `own` (son propre partage),
   `app` (l'accès par l'app seul, `Portee.servis`), `lent` (l'accès que l'app PRÊTE,
   `op=act_as`, `Portee.pretes`), `run` (un agent lancé depuis l'app, par l'accès par
-  l'app). Avant la révision `20261227_1200_app_share_lends`, une lecture prêtée se notait
+  l'app). Avant la révision `20270102_1400_app_share_lends`, une lecture prêtée se notait
   `own` : ces lignes-là restent telles quelles, rien ne dit après coup lesquelles.
 - **Écrit APRÈS l'appel, hors de son emprunt.** Le chemin de lecture reste lecture seule
   et à UN emprunt au pool (`tests/test_apps_appel_une_connexion.py`) : chaque lecture
@@ -990,7 +990,7 @@ Une raison d'app vaut pour chaque tableau de `tables_hidden`. `can_fix` est vrai
 montrerait au moins un tableau de plus. Gardé par `tests/test_apps_partage_prete_db.py` et
 `tests/test_apps_partage_pret_en_place_db.py`.
 
-**Déploiement** (`20261227_1200_app_share_lends`) : la révision d'abord — le CHECK
+**Déploiement** (`20270102_1400_app_share_lends`) : la révision d'abord — le CHECK
 d'`app_reads.access` admet `lent`, `acts_as_off` est nullable. Personne ne gagne d'accès au
 tag : une app déjà partagée sans prêt le reste jusqu'au prochain partage. Tant qu'un code
 d'avant sert encore, couper le prêt par lui ne retient pas la coupure.

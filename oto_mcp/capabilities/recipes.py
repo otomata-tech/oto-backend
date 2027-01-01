@@ -408,6 +408,8 @@ def _juger_les_tableaux_de_l_auteur(ctx: ResolvedCtx, inp: RecipeInput, corps: d
     nomme : de l'org du run, ou personnels de qui lance une recette à lui (`a_lui`)."""
     fe = corps.get("for_each")
     cites = [fe["datastore"]] if fe else []
+    # Les listes de correspondance (`where … in_table / not_in_table`).
+    cites += [w["table"] for w in corps.get("where") or [] if w.get("op") in contrat.OPS_TABLE]
     for numero in cites:
         _, refus = pont.tableau_designe_par_une_recette(
             numero, inp.datastore, ctx.org_id, ctx.sub if a_lui else None)

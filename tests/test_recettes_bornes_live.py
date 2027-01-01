@@ -289,3 +289,17 @@ def test_le_tableau_parcouru_est_de_l_org_ou_de_qui_lance_sa_recette(orgs, decla
     dehors = _table("org", ailleurs)
     for sorte in ("org", "user"):
         assert declaratif(parcours(dehors), sorte, org_id=ici) == "table_outside_run_org"
+
+
+def test_les_listes_de_correspondance_suivent_la_meme_regle(orgs, declaratif):
+    ici, ailleurs, _ = orgs
+    perso, dehors = _table("user", SUB), _table("org", ailleurs)
+
+    def liste(ns, op="not_in_table"):
+        return {"where": [{"path": "d", "op": op, "table": int(ns), "column": "slug"}]}
+    assert declaratif(liste(_table("org", ici)), "org", org_id=ici) is None
+    assert declaratif(liste(perso), "user", org_id=ici) is None
+    # Le tableau que le lanceur désigne sert de liste (ne pas réécrire ses lignes).
+    assert declaratif(liste(perso), "org", org_id=ici, datastore=perso) is None
+    for ns, sorte, op in ((perso, "org", "in_table"), (dehors, "user", "not_in_table")):
+        assert declaratif(liste(ns, op), sorte, org_id=ici) == "table_outside_run_org"

@@ -95,7 +95,9 @@ du dépôt : ajouter un connecteur, c'est écrire une recette — ni PR ni versi
   reçu partiel (reprise, plafond) ne le porte pas, un reçu sans `for_each` non plus.
   Le tableau parcouru est de l'org du run ou d'une de ses équipes ; un tableau personnel
   de qui lance ne passe que si la recette lui appartient (`scope='user'`, ou le corps
-  qu'il éprouve en `test`) — sinon `table_outside_run_org`, avant tout appel.
+  qu'il éprouve en `test`) — sinon `table_outside_run_org`, avant tout appel. Les listes
+  de correspondance (`in_table` / `not_in_table`) suivent la même règle ; le tableau
+  qu'`op=run` désigne y passe toujours.
 - Tout ce qui demande davantage (expression régulière, condition, calcul) ira dans une
   fonction (`oto_function`) — on ne fait pas grandir ce langage.
 

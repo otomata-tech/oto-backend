@@ -45,6 +45,9 @@ REFUSE_PAUSED, REFUSE_TOO_LARGE, REFUSE_RATE = (
 #: horloge dérivée chez la source. Journalisé parce que la source a prouvé qui
 #: elle est — contrairement à une signature fausse, qui ne s'écrit pas.
 REFUSE_STALE = "refused_stale"
+#: ÉCARTÉE par le filtre que le propriétaire a déclaré (`hook_filtre`) : rien n'est
+#: enfilé, la source reçoit 200. Ni acceptée ni refusée — son propre état.
+FILTERED = "filtered"
 #: L'org de l'agent est SUSPENDUE (`org_suspension`) : rien ne part tant qu'elle ne
 #: l'est plus. Journalisé, comme un agent en pause : le propriétaire voit pourquoi.
 REFUSE_SUSPENDED = "refused_suspended"

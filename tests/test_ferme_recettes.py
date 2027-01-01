@@ -681,7 +681,7 @@ def test_une_ouverture_sans_attente_n_ecrit_rien(bac, monkeypatch, caplog):
         async with serveur:
             return await pont.executer_avec_pont(
                 sources={"r.py": "x"}, entrypoint="r:run", appeler=_appeler, sub="u1",
-                entree={"fake": "call"}, org_id=554)
+                entree={"fake": "call"}, org_id=9001)
     assert asyncio.run(scenario())["ok"] is True
     assert _mesures_ferme(caplog) == []
 
@@ -702,7 +702,7 @@ def test_la_ferme_pleine_ecrit_un_refus_mesure(bac, monkeypatch, caplog):
             with pytest.raises(places.BacASableOccupe):
                 await pont.executer_avec_pont(
                     sources={"r.py": "x"}, entrypoint="r:run", appeler=_appeler,
-                    sub="u2", entree={"fake": "call"}, org_id=554)
+                    sub="u2", entree={"fake": "call"}, org_id=9001)
             premiere.proc.kill()
             await premiere.proc.wait()
             for _ in range(50):
@@ -711,4 +711,4 @@ def test_la_ferme_pleine_ecrit_un_refus_mesure(bac, monkeypatch, caplog):
                 await asyncio.sleep(0.1)
     asyncio.run(scenario())
     [ligne] = _mesures_ferme(caplog)
-    assert "scope=server outcome=busy org=554" in ligne and "u2" not in ligne
+    assert "scope=server outcome=busy org=9001" in ligne and "u2" not in ligne

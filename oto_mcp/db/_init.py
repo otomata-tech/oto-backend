@@ -1072,6 +1072,12 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
         conn.execute(user_subscriptions.DDL_COLONNE_LIMITE)
     # La fenêtre d'une pause de forfait — la même que pose la révision
     # `20261022_2112_forfait_fenetre` : ordre indifférent entre elles, même garde.
+    # Le nom d'un compte, unique sans casse par personne — la colonne et l'index que pose la
+    # révision `20270101_2100_abo_comptes` : ordre indifférent entre elles.
+    if _colonne_absente(conn, "user_model_subscriptions", user_subscriptions.COLONNE_LABEL):
+        conn.execute(user_subscriptions.DDL_COLONNE_LABEL)
+    if _index_absent(conn, user_subscriptions.INDEX_LABEL):
+        conn.execute(user_subscriptions.DDL_INDEX_LABEL)
     if _colonne_absente(conn, "user_model_subscriptions", user_subscriptions.COLONNE_FENETRE):
         conn.execute(user_subscriptions.DDL_COLONNE_FENETRE)
     # #317 : le rôle `title` devient une PRÉSENTATION (`display`). Conversion

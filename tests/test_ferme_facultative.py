@@ -58,11 +58,13 @@ def ligne(monkeypatch):
     """Ma ligne d'abonnement, connectée, avec son sandbox ; les écritures notées."""
     from oto_mcp.db import user_subscriptions as US
     ecrit: list = []
-    l = {"famille": _FAMILLE, "statut": US.CONNECTE, "sandbox_id": "sandbox-moi"}
-    monkeypatch.setattr(US, "get_subscription", lambda sub, fam: dict(l))
+    l = {"id": 1, "famille": _FAMILLE, "statut": US.CONNECTE, "sandbox_id": "sandbox-moi"}
+    monkeypatch.setattr(US, "get_subscription",
+                        lambda sub, fam, compte_id=None: dict(l))
     monkeypatch.setattr(US, "marquer_statut",
                         lambda sub, fam, statut, **kw: ecrit.append(("statut", statut)) or l)
-    monkeypatch.setattr(US, "oublier", lambda sub, fam: ecrit.append(("oublier",)))
+    monkeypatch.setattr(US, "oublier",
+                        lambda sub, fam, compte_id=None: ecrit.append(("oublier",)))
     return ecrit
 
 
@@ -142,7 +144,8 @@ def test_sans_ferme_effacer_son_sandbox_refuse_sans_rien_couper(sans_ferme, lign
 def test_sans_ferme_se_deconnecter_reste_possible(sans_ferme, ligne, reseau):
     """Ne touche que la base : aucune raison de le refuser."""
     r = me_abonnements._retirer(_CTX, me_abonnements.AbonnementInput(family=_FAMILLE))
-    assert r == {"ok": True, "family": _FAMILLE, "sandbox_destroyed": False}
+    assert r == {"ok": True, "family": _FAMILLE, "subscription_id": 1,
+                 "sandbox_destroyed": False}
     assert reseau["appels"] == []
 
 
@@ -164,17 +167,25 @@ class _Reponse:
         return self._corps
 
 
-def test_avec_ferme_se_connecter_passe_par_la_ferme(option_ouverte, reseau):
+@pytest.fixture
+def compte_neuf(monkeypatch):
+    """Se connecter sans identifiant ouvre un compte NEUF (18/12/2026), sans base ici."""
+    from oto_mcp.db import user_subscriptions as US
+    monkeypatch.setattr(US, "ouvrir_compte", lambda sub, fam, label=None: {
+        "id": 2, "famille": fam, "statut": US.DECONNECTE, "sandbox_id": None})
+
+
+def test_avec_ferme_se_connecter_passe_par_la_ferme(option_ouverte, reseau, compte_neuf):
     reseau["etat"]["reponse"] = _Reponse({"url": "https://fournisseur.exemple.test/login"})
     r = me_abonnements._connecter(_CTX, me_abonnements.ConnexionInput(family=_FAMILLE))
-    assert r == {"url": "https://fournisseur.exemple.test/login"}
-    sandbox = ferme.sandbox_de(_MOI)
+    assert r == {"url": "https://fournisseur.exemple.test/login", "subscription_id": 2}
+    sandbox = ferme.sandbox_de(_MOI, 2)
     assert reseau["appels"] == [
         ("PUT", f"http://ferme.exemple.test:8190/api/sandboxes/{sandbox}"),
         ("POST", f"http://ferme.exemple.test:8190/api/sandboxes/{sandbox}/login")]
 
 
-def test_avec_ferme_injoignable_c_est_toujours_le_502(option_ouverte, reseau):
+def test_avec_ferme_injoignable_c_est_toujours_le_502(option_ouverte, reseau, compte_neuf):
     reseau["etat"]["reponse"] = requests.ConnectionError("injoignable")
     e = _refus(lambda: me_abonnements._connecter(
         _CTX, me_abonnements.ConnexionInput(family=_FAMILLE)))

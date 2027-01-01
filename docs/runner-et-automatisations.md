@@ -1099,7 +1099,7 @@ sans défaut côté plateforme (`capabilities/_limites_du_run.py`) :
   L'agent s'arrête à la fin du tour qui l'atteint (`stopped=max_tokens`). Sur une flotte,
   c'est `max_tokens_per_row`, qui existait déjà et part sous le même nom de charge.
 - **`max_run_seconds`** — la durée murale d'un run, **60 à 3600 s**. Au-delà, l'exécuteur
-  l'arrête. La borne haute est celle de la ferme (un run à la fois par sandbox), pas un
+  l'arrête. La borne haute est celle de la ferme (`RuntimeMaxSec` de ses unités), pas un
   choix de produit : l'étendre est une question de capacité.
 
 NULL = rien ne part avec le travail et chaque moteur garde exactement ce qu'il avait
@@ -2970,6 +2970,14 @@ qu'on oublie).
    instantané, et trois prises simultanées donnaient deux travaux en vol (mesuré). Un
    verrou consultatif BLOQUANT est pris après la prise ; la prise en trop se défait par
    un **point de sauvegarde**, jamais un rollback (la connexion peut être partagée).
+   Une instance peut monter cette borne à 2, 3 ou 4 pour le titulaire
+   (`OTO_ABONNEMENT_RUNS_PAR_COMPTE`, 1 par défaut ; `runner_jobs.runs_par_compte` ; une
+   valeur illisible refuse le démarrage). **Un abonnement prêté reste à un travail**, quel
+   que soit ce réglage (ci-dessous, « Un travail à la fois PAR ABONNEMENT »).
+   ⚠️ **La ferme d'abord** : elle refuse en 409 le run au-delà de
+   `FERME_SESSIONS_PAR_SANDBOX`, et ce refus coûte une tentative. ⚠️ Les runs d'un même
+   abonnement partagent sa session et son forfait : le renouvellement du jeton à deux se
+   prouve sur la ferme avant d'ouvrir, et le plafond s'atteint plus tôt.
 2. *Qui ne peut pas servir ATTEND, il n'échoue pas.* La personne est SAUTÉE tant
    que son forfait est épuisé (`limit_reset_at` futur) **ou qu'elle doit se
    reconnecter** (`needs_login`, `disconnected` — arbitré le 21/09/2026) : ses
@@ -2991,6 +2999,28 @@ lu comme tel, il mettait en pause pour sept jours un forfait à quelques %. Sur 
 l'échéance attendue est celle de la fenêtre que le fournisseur NOMME (`fenetre` /
 `echeance`, rapportées par oto-runner), plus toute fenêtre au-delà du seuil — la plus
 lointaine de toutes n'est plus que le repli d'un rapport sans fenêtre nommée.
+
+**Deux runs du même abonnement qui concluent l'un après l'autre.** Chacun rapporte ce
+qu'il a vu, et le dernier effaçait le premier. La prise écrit donc son instant dans la
+charge (`_plateforme.prise_le`, horloge de la base), et `user_subscriptions.marquer_statut`
+le compare à `updated_at` dans l'écriture même : ce qu'un run rapporte ne défait pas un
+état plus fort écrit **après sa prise**.
+
+- Un succès ne lève ni une pause en vigueur, ni un `needs_login`, écrits depuis.
+- Une pause ne remplace pas un `needs_login`, ni une pause plus forte : un refus du
+  fournisseur passe avant notre seuil, puis l'échéance la plus lointaine. L'ordre des
+  deux rapports ne change pas le résultat.
+- Un travail pris **après** l'état le remplace : la sonde et le run suivant lèvent une
+  pause comme avant. Les gestes de la personne ne sont jamais comparés.
+- `needs_login` s'écrit toujours : la ferme lit la session à la fin du run, pas à la prise.
+  Reste une course de quelques instants, si la personne se reconnecte entre cette lecture
+  et le rapport : elle devra recommencer.
+- Quand la garde mord, rien ne s'écrit, `last_ok_at` compris. Le rapport, lui, est reçu
+  et le travail conclu comme d'habitude.
+- ⚠️ La règle vaut aussi à UN travail à la fois : la conclusion et le rapport sont deux
+  écritures, et le travail suivant peut être pris entre les deux. Le rapport du premier
+  (une pause) est alors écrit après la prise du second, et le succès du second ne la lève
+  plus ; l'échéance, la sonde ou un travail pris ensuite la lèvent.
 
 **La sonde avant le run (21/10/2026, revue le 22/10/2026).** Une pause ne se corrigeait
 qu'au rapport d'un run conclu, et un forfait en pause ne reçoit aucun travail : une pause
@@ -3063,6 +3093,49 @@ passe pas par ici : un prêt est son propre consentement. Reprise de l'existant 
 `0046_abonnement_par_org`, à jouer AVANT le tag) : chaque abonnement est ouvert là où il
 servait déjà — un agent posé dessus, un travail en file, un prêt.
 
+**Plusieurs COMPTES par personne (18/12/2026).** Le code sert jusqu'à dix comptes d'une
+même famille par personne (`user_subscriptions.COMPTES_MAX`) ; la base n'en admet encore
+qu'UN, tant que la clé `(sub, famille)` tient (« Bascule », plus bas). Chaque compte est
+une ligne de `user_model_subscriptions`, désignée par `id` : son
+bac à sable (`ferme.sandbox_de(sub, id)` ; les comptes d'avant gardent le leur), son
+état, son plafond, son nom (`label`, posé par la personne, jamais lu chez le
+fournisseur ; 80 caractères au plus, unique par personne sans tenir compte de la casse,
+sinon `409 label_taken`), son `servi_at`. Prêts et orgs ouvertes sont PAR COMPTE
+(`user_model_subscription_loans|orgs.subscription_id`).
+
+- **REST** : la liste rend un élément par compte (`id`, `label`). `POST …/{family}/login`
+  sans `subscription_id` ouvre un compte NEUF (une connexion en attente est reprise, pas
+  empilée) et rend son `subscription_id` ; avec, reconnecte ce compte dans son bac.
+  `PUT …/login/code` prend `subscription_id` (sans : le compte en attente, sinon le plus
+  ancien). `PATCH|DELETE …/{family}/{subscription_id}` visent un compte ; les routes sans
+  identifiant restent l'ALIAS du plus ancien. Une connexion ouverte et jamais finie laisse
+  une ligne sans bac à sable : elle n'est pas un abonnement (ni dans la liste, ni pour les
+  routes sans identifiant, ni pour une alerte), et la connexion suivante la reprend.
+- **Réservation** : la voie personnelle prend un compte du demandeur ouvert dans l'org,
+  servable et libre, le moins récemment servi d'abord ; en pool, chaque compte prêté est un
+  prêteur. Un travail à la fois PAR COMPTE, sauf `OTO_ABONNEMENT_RUNS_PAR_COMPTE` ; le prêt
+  d'un compte ne ramène que LUI à un, jamais les autres de la personne. La charge porte
+  `_plateforme.abonnement` (la personne, inchangé) et `_plateforme.abonnement_id` (le
+  compte) ; remise, sonde du forfait, rapport, alertes et causes visent ce compte, et le
+  plus ancien pour un travail pris avant (`runner_jobs._compte_sql`).
+- **Pourquoi un tourniquet, et pas un choix demandé** : ailleurs, deux comptes qui
+  conviennent font un refus, et la personne nomme celui qu'elle veut. Un travail en file
+  n'a personne devant l'écran : refuser le ferait échouer, attendre une réponse le
+  bloquerait. Le compte libre servi le moins récemment est pris, et la charge dit lequel.
+  Ce qui reste à la personne : où chaque compte sert, son plafond, ses prêts.
+- **Deux versions sur la même base** : la prise prend deux verrous, celui d'avant, par
+  personne, puis celui du compte. Le premier part dans la livraison suivante.
+- **Repli** : la clé de l'org ne paie que si AUCUN compte ne peut servir — au moins un
+  au plafond, les autres au plafond ou hors service ; un compte libre ou occupé fait
+  attendre.
+- **Bascule**, en deux lots. Lot A (révision `20270101_2100_abo_comptes`, AVANT le tag) :
+  colonnes additives, et un déclencheur qui pose `subscription_id` pour l'ancien code, et
+  le fait suivre quand il fusionne deux personnes. Lot
+  B, dans sa propre livraison, une fois ce tag servi : la clé passe à `id`, prêts et orgs à
+  `(subscription_id, org_id)`. Entre les deux, un second compte est refusé par l'ancienne
+  clé : la connexion sans identifiant reconnecte alors le compte existant, et une fusion
+  de comptes garde celui du survivant, sauf s'il n'a jamais été connecté (`migrate_sub`).
+
 **Le POOL d'org (25/09/2026).** Deux modes, réglés PAR ORG et par famille :
 `personnel` (tout ce qui précède, à l'octet près) et `pool` — les travaux de l'org
 tournent sur l'abonnement d'un membre qui l'a **prêté à cette org**. **Sans mode
@@ -3103,7 +3176,14 @@ exclusif, si.
   en personnel, le prêteur en pool — aucun `ALTER` sur `runner_jobs`), et la sérialisation
   comme le verrou consultatif portent sur lui. Un prêteur qui a un travail perso en vol
   n'est pas choisi, et inversement ; deux workers simultanés sur le même prêteur : le second
-  se défait par le point de sauvegarde.
+  se défait par le point de sauvegarde. `OTO_ABONNEMENT_RUNS_PAR_COMPTE` (ci-dessus) ne
+  change rien à un abonnement prêté : **un seul travail en vol, de son titulaire ou du
+  pool**. La borne retombe à un dès qu'un prêt existe pour ce compte et cette famille, à
+  n'importe quelle org et quel que soit son mode, ou qu'un de ses travaux en vol vient du
+  pool (un prêt retiré pendant qu'il sert). La règle se lit dans la prise et se relit sous
+  le verrou (`_en_vol`) : une prise du titulaire et une du pool au même instant n'en
+  gardent qu'une. Un prêt créé pendant que deux travaux du titulaire tournent ne les coupe
+  pas : ils finissent, et rien d'autre ne part sur l'abonnement tant qu'il en reste un.
 - **À qui va le forfait** : `_avec_abonnement` remet le `sandbox_id` du PRÊTEUR ;
   `noter_rapport` écrit sur SA connexion (plafond, reconnexion), sous SON seuil — le min du
   plafond de l'org du travail et de son plafond perso. Un prêteur au plafond est sauté par

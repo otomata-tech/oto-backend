@@ -1,8 +1,15 @@
 """L'ABONNEMENT d'une personne à un fournisseur de modèles (OTO-130).
 
-Une ligne par (personne, famille) dans `user_model_subscriptions`. Ce qu'elle
-porte : le sandbox où le programme officiel du fournisseur est installé, et
-l'état de la connexion que la personne y a ouverte ELLE-MÊME.
+Une ligne par COMPTE dans `user_model_subscriptions` — une personne peut en connecter
+plusieurs par famille (`COMPTES_MAX`, 18/12/2026). Ce qu'elle porte : le sandbox où le
+programme officiel du fournisseur est installé, et l'état de la connexion que la
+personne y a ouverte ELLE-MÊME.
+
+**Qui vise une écriture.** Chaque fonction prend `(sub, famille)` et, en option,
+`compte_id` : le compte VISÉ, toujours borné à la personne (`sub`) — un identifiant qui
+n'est pas le sien ne désigne rien. Sans `compte_id`, le PLUS ANCIEN compte de la
+personne (`_CIBLE`) : l'alias des chemins d'avant les comptes multiples (les routes sans
+identifiant, un travail pris avant `_plateforme.abonnement_id`).
 
 ⚠️ **Rien ici n'est un secret, et rien ne doit le devenir.** La session Claude
 vit dans le sandbox, écrite par le programme au terme de sa propre procédure
@@ -28,8 +35,52 @@ A_RECONNECTER = "needs_login"   # le programme ne trouve plus de session valide
 PLAFOND = "paused_limit"        # forfait épuisé jusqu'à `limit_reset_at`
 DECONNECTE = "disconnected"     # la personne a coupé, ou n'a jamais connecté
 
-_CHAMPS = ("sub, famille, sandbox_id, statut, plan, method, limit_reset_at, "
-           "last_ok_at, created_at, updated_at, limite_pct, limit_fenetre")
+_CHAMPS = ("id, sub, famille, sandbox_id, statut, plan, method, limit_reset_at, "
+           "last_ok_at, created_at, updated_at, limite_pct, limit_fenetre, label")
+
+#: Combien de comptes une personne peut connecter par famille.
+COMPTES_MAX = 10
+
+#: Le compte visé : `compte_id` s'il est donné (et à la personne), sinon son PLUS
+#: ANCIEN compte de la famille, un compte déjà connecté (un sandbox posé) avant une
+#: connexion ouverte et pas finie. Trois paramètres : `sub`, `famille`, `compte_id`.
+_CIBLE = ("(SELECT c.id FROM user_model_subscriptions c "
+          "WHERE c.sub = %s AND c.famille = %s "
+          "AND (%s::bigint IS NULL OR c.id = %s::bigint) "
+          "ORDER BY c.sandbox_id IS NULL, c.id LIMIT 1)")
+
+
+def _cible(sub: str, famille: str, compte_id: Optional[int]) -> tuple:
+    """Les paramètres de `_CIBLE`."""
+    cid = int(compte_id) if compte_id is not None else None
+    return (sub, famille, cid, cid)
+
+
+class TropDeComptes(Exception):
+    """La personne a déjà `COMPTES_MAX` comptes de cette famille."""
+
+
+class UnSeulCompte(Exception):
+    """La base n'accepte pas encore un second compte : la clé `(sub, famille)` y tient
+    toujours (la bascule de clé, lot B, n'y est pas jouée)."""
+
+
+class NomDejaPris(Exception):
+    """La personne a déjà un compte de ce nom, sans tenir compte de la casse."""
+
+
+#: Le NOM qu'une personne donne à un compte. La règle d'oto-core (`accounts.label`) : 80
+#: caractères au plus, unique sans casse par propriétaire. Un compte sans nom ne prend la
+#: place de personne. Mêmes formes dans le `CREATE TABLE` (`db/schema/runs.py`), dans la
+#: révision `20270101_2100_abo_comptes` et au démarrage.
+COLONNE_LABEL = "label"
+LABEL_MAX = 80
+DDL_COLONNE_LABEL = (f"ALTER TABLE user_model_subscriptions "
+                     f"ADD COLUMN IF NOT EXISTS {COLONNE_LABEL} TEXT")
+INDEX_LABEL = "uq_user_model_subscriptions_label"
+DDL_INDEX_LABEL = (f"CREATE UNIQUE INDEX IF NOT EXISTS {INDEX_LABEL} "
+                   f"ON user_model_subscriptions (sub, lower({COLONNE_LABEL})) "
+                   f"WHERE {COLONNE_LABEL} IS NOT NULL")
 
 # Le plafond PERSO de consommation (% de l'usage total du compte). Même forme dans le
 # `CREATE TABLE` (`db/schema/runs.py`), dans la révision `0019` et au démarrage : une
@@ -106,45 +157,137 @@ def pause_en_vigueur(ab: str, sonde: bool = False) -> str:
             f"{fraiche}, false)")
 
 
-def get_subscription(sub: str, famille: str) -> Optional[dict]:
-    """L'abonnement d'une personne pour une famille, ou None."""
+def get_subscription(sub: str, famille: str,
+                     compte_id: Optional[int] = None) -> Optional[dict]:
+    """Un compte d'une personne pour une famille (`compte_id`, sinon le plus ancien),
+    ou None."""
     with _connect() as conn:
         row = conn.execute(
-            f"SELECT {_CHAMPS} FROM user_model_subscriptions "
-            f"WHERE sub = %s AND famille = %s",
-            (sub, famille),
+            f"SELECT {_CHAMPS} FROM user_model_subscriptions WHERE id = {_CIBLE}",
+            _cible(sub, famille, compte_id),
         ).fetchone()
     return dict(row) if row else None
 
 
-def list_subscriptions(sub: str) -> list[dict]:
-    """Tous les abonnements d'une personne — ce que l'écran « Fournisseurs de
-    modèles » affiche."""
+def comptes(sub: str, famille: str) -> list[dict]:
+    """Tous les comptes d'une personne pour une famille, du plus ancien au plus récent."""
     with _connect() as conn:
         rows = conn.execute(
             f"SELECT {_CHAMPS} FROM user_model_subscriptions "
-            f"WHERE sub = %s ORDER BY famille",
+            f"WHERE sub = %s AND famille = %s ORDER BY id",
+            (sub, famille),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def list_subscriptions(sub: str) -> list[dict]:
+    """Tous les comptes d'une personne — ce que l'écran « Fournisseurs de modèles »
+    affiche. Plusieurs peuvent partager une famille."""
+    with _connect() as conn:
+        rows = conn.execute(
+            f"SELECT {_CHAMPS} FROM user_model_subscriptions "
+            f"WHERE sub = %s ORDER BY famille, id",
             (sub,),
         ).fetchall()
     return [dict(r) for r in rows]
 
 
-def upsert_sandbox(sub: str, famille: str, sandbox_id: str) -> dict:
-    """Pose (ou retrouve) le sandbox d'une personne, sans toucher à son état.
+def compte_en_attente(sub: str, famille: str) -> Optional[dict]:
+    """Le compte dont la connexion est EN COURS : ouvert par `POST …/login` (`ouvrir_compte`),
+    jamais connecté (aucun sandbox posé), le plus récent. None s'il n'y en a pas."""
+    with _connect() as conn:
+        row = conn.execute(
+            f"SELECT {_CHAMPS} FROM user_model_subscriptions "
+            f"WHERE sub = %s AND famille = %s AND sandbox_id IS NULL "
+            f"ORDER BY id DESC LIMIT 1",
+            (sub, famille),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def ouvrir_compte(sub: str, famille: str, label: Optional[str] = None) -> dict:
+    """Ouvre un compte NEUF, sans sandbox ni connexion (`disconnected`) : la connexion
+    le complète (`upsert_sandbox` avec son `compte_id`). Réutilise un compte déjà en
+    attente (`compte_en_attente`) plutôt que d'en empiler un par tentative.
+
+    Lève `TropDeComptes` au-delà de `COMPTES_MAX`, et `UnSeulCompte` tant que la base
+    garde la clé `(sub, famille)` (lot B non joué)."""
+    import psycopg
+    attente = compte_en_attente(sub, famille)
+    if attente:
+        if label and not attente.get("label"):
+            return poser_label(sub, famille, label, compte_id=attente["id"]) or attente
+        return attente
+    with _connect() as conn:
+        # Le compte des comptes et l'insertion sous un même verrou par personne : deux
+        # ouvertures simultanées ne dépassent pas le plafond.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                     (f"abonnement-comptes:{famille}:{sub}",))
+        n = conn.execute("SELECT COUNT(*) AS n FROM user_model_subscriptions "
+                         "WHERE sub = %s AND famille = %s", (sub, famille)).fetchone()["n"]
+        if n >= COMPTES_MAX:
+            raise TropDeComptes(f"{n} comptes `{famille}` déjà")
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    f"INSERT INTO user_model_subscriptions (sub, famille, label) "
+                    f"VALUES (%s, %s, %s) RETURNING {_CHAMPS}",
+                    (sub, famille, label or None)).fetchone()
+        except psycopg.errors.UniqueViolation as e:
+            if e.diag.constraint_name == INDEX_LABEL:
+                raise NomDejaPris(label) from e
+            raise UnSeulCompte(str(e)) from e
+    return dict(row)
+
+
+def upsert_sandbox(sub: str, famille: str, sandbox_id: str,
+                   compte_id: Optional[int] = None) -> dict:
+    """Pose le sandbox d'un compte (`compte_id`, sinon le plus ancien), sans toucher à
+    son état ; sans aucun compte, en crée un.
 
     ⚠️ Le statut n'est PAS remis à `connected` ici : poser un sandbox n'est pas
     s'y connecter. C'est la sonde (`claude auth status`, rapportée par
-    `marquer_statut`) qui l'établit — elle seule a vu une session valide."""
+    `marquer_statut`) qui l'établit — elle seule a vu une session valide.
+
+    ⚠️ Plus d'`ON CONFLICT (sub, famille)` : le lot B retire cette clé, et ce code doit
+    tourner sous les deux."""
     with _connect() as conn:
         row = conn.execute(
-            f"""INSERT INTO user_model_subscriptions (sub, famille, sandbox_id)
-                     VALUES (%s, %s, %s)
-                ON CONFLICT (sub, famille) DO UPDATE
-                        SET sandbox_id = EXCLUDED.sandbox_id, updated_at = NOW()
-                  RETURNING {_CHAMPS}""",
-            (sub, famille, sandbox_id),
+            f"""UPDATE user_model_subscriptions
+                   SET sandbox_id = %s, updated_at = NOW()
+                 WHERE id = {_CIBLE}
+             RETURNING {_CHAMPS}""",
+            (sandbox_id, *_cible(sub, famille, compte_id)),
         ).fetchone()
+        if row is None and compte_id is None:
+            row = conn.execute(
+                f"""INSERT INTO user_model_subscriptions (sub, famille, sandbox_id)
+                         VALUES (%s, %s, %s) RETURNING {_CHAMPS}""",
+                (sub, famille, sandbox_id),
+            ).fetchone()
+    if row is None:
+        raise LookupError(f"aucun compte {compte_id} `{famille}` pour cette personne")
     return dict(row)
+
+
+def poser_label(sub: str, famille: str, label: Optional[str],
+                compte_id: Optional[int] = None) -> Optional[dict]:
+    """Nomme un compte (`None` : retire le nom). Ne crée rien. Lève `NomDejaPris` si un
+    autre compte de la personne porte ce nom : l'index tranche, jamais une lecture avant.
+
+    ⚠️ `updated_at` ne bouge pas : il date l'ÉTAT (`marquer_statut`, `pause_en_vigueur`),
+    et renommer un compte ne dit rien de son forfait."""
+    import psycopg
+    try:
+        with _connect() as conn, conn.transaction():
+            row = conn.execute(
+                f"""UPDATE user_model_subscriptions SET label = %s
+                     WHERE id = {_CIBLE} RETURNING {_CHAMPS}""",
+                ((label or None), *_cible(sub, famille, compte_id)),
+            ).fetchone()
+    except psycopg.errors.UniqueViolation as e:
+        raise NomDejaPris(label) from e
+    return dict(row) if row else None
 
 
 def marquer_statut(sub: str, famille: str, statut: str, *,
@@ -154,8 +297,11 @@ def marquer_statut(sub: str, famille: str, statut: str, *,
                    utilisation: Optional[float] = None,
                    fenetre: Optional[str] = None,
                    ok: bool = False,
-                   observe: bool = False) -> Optional[dict]:
-    """Écrit l'état observé. Ne crée RIEN : sans sandbox, il n'y a rien à
+                   observe: bool = False,
+                   compte_id: Optional[int] = None,
+                   prise_le: Optional[str] = None) -> Optional[dict]:
+    """Écrit l'état observé du compte `compte_id` (sinon le plus ancien de la personne).
+    Ne crée RIEN : sans sandbox, il n'y a rien à
     décrire, et une ligne née d'un rapport de worker serait une connexion qui
     n'a jamais eu lieu.
 
@@ -167,6 +313,28 @@ def marquer_statut(sub: str, famille: str, statut: str, *,
     un travail parti avant lui. La garde vit ICI, dans l'écriture, pour qu'aucun
     appelant ne puisse l'oublier ; seuls les gestes de la personne (connexion,
     déconnexion) écrivent sans elle. Rend `None` quand elle a mordu.
+
+    `prise_le` (avec `observe`) = quand le travail qui rapporte a été PRIS. Plusieurs runs
+    d'un même abonnement finissent dans n'importe quel ordre (`runner_jobs.
+    runs_par_compte`), et le dernier à conclure effaçait ce qu'un autre venait de voir.
+    Un état écrit APRÈS cette prise (`updated_at`) tient donc :
+
+    - contre un SUCCÈS : `needs_login`, et une pause à l'échéance future ;
+    - contre une PAUSE : `needs_login`, et une pause en vigueur plus FORTE — un refus du
+      fournisseur avant un seuil de chez nous, puis l'échéance la plus lointaine, puis la
+      part la plus chargée. L'ordre d'arrivée ne change pas le résultat ;
+    - contre `needs_login` : rien. La ferme le lit à la FIN du run (`claude auth
+      status`), pas à la prise : c'est toujours l'observation la plus fraîche.
+
+    Un travail pris après l'état le remplace comme avant : la sonde (`op=forfait`) lève
+    une pause ancienne, un run lève une pause échue. Sans `prise_le` (travail pris avant
+    ce champ), rien n'est comparé. ⚠️ Quand la garde mord, RIEN ne s'écrit, `last_ok_at`
+    et `updated_at` compris : rajeunir l'un rouvrirait une alerte de déconnexion
+    (`alertes_agents`), l'autre retarderait la revérification de la pause.
+
+    ⚠️ `updated_at` bouge aussi sans changement d'état (`poser_limite`, `upsert_sandbox`).
+    Un succès pris juste avant est alors ignoré à tort, sans suite durable : le prochain
+    travail servi, donc pris après, lève la pause. Le sens sûr, comme `pause_en_vigueur`.
 
     `plan` / `method` : ce que la sonde a lu (`Max`, `claude.ai`). `None` laisse la
     valeur d'avant — un worker qui rapporte un plafond ne sait rien du palier.
@@ -184,6 +352,9 @@ def marquer_statut(sub: str, famille: str, statut: str, *,
 
     `fenetre` : la fenêtre dont la pause attend l'échéance (`COLONNE_FENETRE`), `None`
     quand on ne la connaît pas — et c'est alors seulement que la sonde la revérifie."""
+    en_vigueur = f"statut = '{PLAFOND}' AND limit_reset_at > NOW()"
+    # Dans le WHERE de l'écriture, jamais une lecture avant : deux conclusions simultanées
+    # se suivent sur le verrou de la ligne, et la seconde relit ce que la première a écrit.
     with _connect() as conn:
         row = conn.execute(
             f"""UPDATE user_model_subscriptions
@@ -198,18 +369,35 @@ def marquer_statut(sub: str, famille: str, statut: str, *,
                        limit_fenetre = CASE WHEN %s = '{PLAFOND}' THEN %s::text END,
                        last_ok_at = CASE WHEN %s THEN NOW() ELSE last_ok_at END,
                        updated_at = NOW()
-                 WHERE sub = %s AND famille = %s
+                 WHERE id = {_CIBLE}
                    AND (NOT %s::boolean OR statut <> '{DECONNECTE}')
+                   AND (NOT %s::boolean OR %s::timestamptz IS NULL
+                        OR updated_at <= %s::timestamptz
+                        OR NOT COALESCE(CASE %s::text
+                            WHEN '{CONNECTE}' THEN
+                                 statut = '{A_RECONNECTER}' OR ({en_vigueur})
+                            WHEN '{PLAFOND}' THEN
+                                 statut = '{A_RECONNECTER}' OR ({en_vigueur}
+                                 AND (limit_epuise, limit_reset_at,
+                                      COALESCE(limit_utilisation, 0))
+                                   > (%s::boolean,
+                                      COALESCE(%s::timestamptz, '-infinity'),
+                                      COALESCE(%s::double precision, 0)))
+                            ELSE FALSE END, FALSE))
              RETURNING {_CHAMPS}""",
             (statut, plan, method, statut, limit_reset_at, statut, bool(epuise),
-             statut, utilisation, statut, fenetre, bool(ok), sub, famille,
-             bool(observe)),
+             statut, utilisation, statut, fenetre, bool(ok),
+             *_cible(sub, famille, compte_id),
+             bool(observe), bool(observe), prise_le, prise_le, statut,
+             bool(epuise), limit_reset_at, utilisation),
         ).fetchone()
     return dict(row) if row else None
 
 
-def poser_limite(sub: str, famille: str, limite_pct: Optional[int]) -> Optional[dict]:
-    """Pose (ou retire, `None`) le plafond PERSO d'une personne sur SA ligne. Ne crée
+def poser_limite(sub: str, famille: str, limite_pct: Optional[int],
+                 compte_id: Optional[int] = None) -> Optional[dict]:
+    """Pose (ou retire, `None`) le plafond PERSO d'une personne sur UN de ses comptes
+    (`compte_id`, sinon le plus ancien) — un plafond par compte. Ne crée
     rien : sans abonnement, il n'y a rien à plafonner — rend `None`.
 
     Le plafond s'applique au PROCHAIN rapport de forfait (`_abonnement.noter_rapport`),
@@ -224,9 +412,9 @@ def poser_limite(sub: str, famille: str, limite_pct: Optional[int]) -> Optional[
         row = conn.execute(
             f"""UPDATE user_model_subscriptions
                    SET limite_pct = %s, updated_at = NOW()
-                 WHERE sub = %s AND famille = %s
+                 WHERE id = {_CIBLE}
              RETURNING {_CHAMPS}""",
-            (limite_pct, sub, famille),
+            (limite_pct, *_cible(sub, famille, compte_id)),
         ).fetchone()
         if row and limite_pct is not None:
             levee = conn.execute(
@@ -234,19 +422,20 @@ def poser_limite(sub: str, famille: str, limite_pct: Optional[int]) -> Optional[
                        SET statut = '{CONNECTE}', limit_reset_at = NULL,
                            limit_epuise = FALSE, limit_utilisation = NULL,
                            limit_fenetre = NULL, updated_at = NOW()
-                     WHERE sub = %s AND famille = %s
+                     WHERE id = %s
                        AND statut = '{PLAFOND}' AND NOT limit_epuise
                        AND limit_utilisation IS NOT NULL
                        AND limit_utilisation < LEAST(%s, {LIMITE_PERSO_MAX}) / 100.0
                  RETURNING {_CHAMPS}""",
-                (sub, famille, limite_pct),
+                (row["id"], limite_pct),
             ).fetchone()
             row = levee or row
     return dict(row) if row else None
 
 
-def oublier(sub: str, famille: str) -> Optional[str]:
-    """Efface la ligne et rend le sandbox à détruire, s'il y en avait un.
+def oublier(sub: str, famille: str, compte_id: Optional[int] = None) -> Optional[str]:
+    """Efface UN compte (`compte_id`, sinon le plus ancien) et rend le sandbox à
+    détruire, s'il y en avait un.
 
     ⚠️ L'ordre importe : la ligne part d'abord, la destruction suit côté
     infrastructure. Une destruction qui échoue laisse un sandbox orphelin —
@@ -255,60 +444,101 @@ def oublier(sub: str, famille: str) -> Optional[str]:
     from .org_subscription_pool import oublier_prets
     with _connect() as conn:
         row = conn.execute(
-            "DELETE FROM user_model_subscriptions WHERE sub = %s AND famille = %s "
-            "RETURNING sandbox_id",
-            (sub, famille),
+            f"DELETE FROM user_model_subscriptions WHERE id = {_CIBLE} "
+            "RETURNING id, sandbox_id",
+            _cible(sub, famille, compte_id),
         ).fetchone()
+        if row is None:
+            return None
         # Ses PRÊTS aux pools d'org partent avec lui, dans la même transaction : un
         # abonnement reconnecté plus tard ne reprête rien sans un nouveau geste.
-        oublier_prets(sub, famille, conn=conn)
+        oublier_prets(sub, famille, conn=conn, compte_id=row["id"])
         # Et les orgs où il servait : se reconnecter les rouvre une à une.
         conn.execute("DELETE FROM user_model_subscription_orgs "
-                     "WHERE sub = %s AND famille = %s", (sub, famille))
-    return (dict(row).get("sandbox_id") if row else None)
+                     "WHERE subscription_id = %s", (row["id"],))
+    return dict(row).get("sandbox_id")
+
+
+def retirer_les_lignes_sans_compte(conn, table: str, sub: str, famille: str) -> None:
+    """Retire de `table` (prêts ou ouvertures) les lignes de la personne qui ne désignent
+    AUCUN compte : jamais rempli, ou un compte effacé depuis (une fusion jouée par une
+    version d'avant les comptes). Inertes, elles ne servaient rien, mais empêchaient d'en
+    poser une vraie."""
+    conn.execute(
+        f"DELETE FROM {table} t WHERE t.sub = %s AND t.famille = %s "
+        "AND NOT EXISTS (SELECT 1 FROM user_model_subscriptions c "
+        "                 WHERE c.id = t.subscription_id)", (sub, famille))
 
 
 # ── où l'abonnement sert (`user_model_subscription_orgs`) ───────────────────
-def orgs_servies(sub: str, famille: str) -> list[int]:
-    """Les orgs où l'abonnement personnel de `sub` sert ses agents (mode personnel).
+def orgs_servies(sub: str, famille: str, compte_id: Optional[int] = None) -> list[int]:
+    """Les orgs où un compte de `sub` (`compte_id`, sinon le plus ancien) sert ses
+    agents (mode personnel).
 
     Seulement celles dont `sub` est TOUJOURS membre — la même règle que la
-    réservation (`runner_jobs._ABONNEMENT_OUVERT_ICI`) : une org quittée ne sert plus,
+    réservation (`runner_jobs._ouvert_ici`) : une org quittée ne sert plus,
     ne se rend plus, et ne bloque donc pas le PATCH qui renvoie l'ensemble."""
     with _connect() as conn:
         rows = conn.execute(
             "SELECT u.org_id FROM user_model_subscription_orgs u "
             "JOIN org_members om ON om.org_id = u.org_id AND om.sub = u.sub "
-            "WHERE u.sub = %s AND u.famille = %s ORDER BY u.org_id",
-            (sub, famille)).fetchall()
+            f"WHERE u.subscription_id = {_CIBLE} ORDER BY u.org_id",
+            _cible(sub, famille, compte_id)).fetchall()
     return [r["org_id"] for r in rows]
 
 
+def comptes_ouverts_dans(sub: str, famille: str, org_id: Optional[int]) -> list[dict]:
+    """Les comptes de `sub` ouverts dans `org_id` (`sub` toujours membre), du plus
+    ancien au plus récent. Sans org : tous ses comptes de la famille."""
+    if org_id is None:
+        return comptes(sub, famille)
+    with _connect() as conn:
+        rows = conn.execute(
+            f"SELECT {', '.join('ab.' + c.strip() for c in _CHAMPS.split(','))} "
+            "FROM user_model_subscriptions ab "
+            "JOIN user_model_subscription_orgs u ON u.subscription_id = ab.id "
+            "JOIN org_members om ON om.org_id = u.org_id AND om.sub = u.sub "
+            "WHERE ab.sub = %s AND ab.famille = %s AND u.org_id = %s ORDER BY ab.id",
+            (sub, famille, org_id)).fetchall()
+    return [dict(r) for r in rows]
+
+
 def sert_dans(sub: str, famille: str, org_id: Optional[int]) -> bool:
-    """L'abonnement de `sub` sert-il dans `org_id` ? Un travail sans org (aucun
+    """Un compte de `sub` sert-il dans `org_id` ? Un travail sans org (aucun
     aujourd'hui pour un agent hébergé) n'est pas borné ici."""
     if org_id is None:
         return True
     with _connect() as conn:
         row = conn.execute(
-            "SELECT 1 FROM user_model_subscription_orgs "
-            "WHERE sub = %s AND famille = %s AND org_id = %s",
+            "SELECT 1 FROM user_model_subscription_orgs u "
+            "JOIN user_model_subscriptions ab ON ab.id = u.subscription_id "
+            "WHERE ab.sub = %s AND ab.famille = %s AND u.org_id = %s LIMIT 1",
             (sub, famille, org_id)).fetchone()
     return row is not None
 
 
-def poser_orgs_servies(sub: str, famille: str, org_ids) -> list[int]:
-    """Remplace l'ensemble des orgs où l'abonnement sert. Une org retirée vaut pour
-    le travail SUIVANT : le run en cours finit."""
+def poser_orgs_servies(sub: str, famille: str, org_ids,
+                       compte_id: Optional[int] = None) -> list[int]:
+    """Remplace l'ensemble des orgs où un compte (`compte_id`, sinon le plus ancien)
+    sert. Une org retirée vaut pour le travail SUIVANT : le run en cours finit. Sans
+    compte, ne pose rien."""
     voulus = sorted({int(o) for o in org_ids})
     with _connect() as conn:
+        cible = conn.execute(f"SELECT {_CIBLE} AS id",
+                             _cible(sub, famille, compte_id)).fetchone()["id"]
+        if cible is None:
+            return []
         conn.execute(
             "DELETE FROM user_model_subscription_orgs "
-            "WHERE sub = %s AND famille = %s AND NOT (org_id = ANY(%s))",
-            (sub, famille, voulus))
+            "WHERE subscription_id = %s AND NOT (org_id = ANY(%s))",
+            (cible, voulus))
+        # Sous la clé `(sub, famille, org_id)`, une ouverture inerte ferait taire
+        # l'`INSERT` ci-dessous.
+        retirer_les_lignes_sans_compte(conn, "user_model_subscription_orgs", sub, famille)
         for org_id in voulus:
             conn.execute(
-                "INSERT INTO user_model_subscription_orgs (sub, famille, org_id) "
-                "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
-                (sub, famille, org_id))
+                "INSERT INTO user_model_subscription_orgs "
+                "(sub, famille, org_id, subscription_id) "
+                "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (sub, famille, org_id, cible))
     return voulus

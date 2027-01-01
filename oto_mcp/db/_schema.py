@@ -136,6 +136,7 @@ ASSEMBLAGE: tuple[str, ...] = (
     schema.apps.FICHIERS_DE_LIGNE,   # fichiers joints à une ligne de tableau, servis par les apps
     schema.usage.TRAVAUX_LANCES,     # qui a lancé un travail différé sous une clé partagée
     schema.runs.CLAIMED_AT,          # instant de la dernière réservation d'un travail
+    schema.datastore.FORMULAIRES,    # formulaires publics d'un tableau, et leurs liens
 )
 
 _SCHEMA = "".join(ASSEMBLAGE)

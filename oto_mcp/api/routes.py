@@ -93,6 +93,7 @@ from . import pennylane_firm as api_pennylane_firm
 from . import wttj as api_wttj
 from . import fichiers as api_fichiers
 from . import desktop as api_desktop
+from . import formulaires as api_formulaires
 
 logger = logging.getLogger(__name__)
 
@@ -988,6 +989,10 @@ def make_routes(verifier: JWTVerifier, mcp_instance=None) -> Iterable:
         # route, jeton (`typ`) et table distincts.
         Route("/o/r/{token}", public.readers_digest_unsubscribe, methods=["GET", "POST"]),
         Route("/o/a/{token}", public.agent_alerts_unsubscribe, methods=["GET", "POST"]),
+        # Formulaire PUBLIC d'un tableau : le jeton est le secret, la page n'a pas de
+        # script, la réception n'écrit que les champs du formulaire (api/formulaires.py).
+        Route("/f/{token}", api_formulaires.form_view, methods=["GET"]),
+        Route("/f/{token}", api_formulaires.form_submit, methods=["POST"]),
         Route("/api/orgs/{id}/logo", bind(media.org_logo_save, verifier=verifier), methods=["POST"]),
         Route("/api/orgs/{id}/logo", options_handler, methods=["OPTIONS"]),
         # /api/me/instructions* — migré en capacités (ADR 0009, capabilities/orgs/instructions.py),

@@ -511,6 +511,8 @@ def test_toute_colonne_jsonb_est_triee_pour_la_fusion():
         ("tenants", "link_paths"), ("tenants", "logto_mgmt"),
         ("transcription_jobs", "result"), ("transcription_jobs", "transcript"),
         ("user_api_tokens", "scopes"), ("user_datastores", "schema"),
+        # Un formulaire public : les colonnes qu'il montre et ses valeurs cachées.
+        ("datastore_forms", "fields"), ("datastore_forms", "hidden"),
         # Le profil de la personne : il suit SA ligne (étape 2), rien à réécrire dedans.
         ("user_account_profile", "profile"),
         # La copie d'une cause au client : des phrases, jamais un compte.

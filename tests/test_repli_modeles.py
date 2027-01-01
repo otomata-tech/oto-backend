@@ -1178,7 +1178,7 @@ def test_relancer_un_run_replie_repart_du_modele_de_l_agent(
         assert credentials_store.clear_credential("org", str(oid), _OR)
         credentials_store.platform_grant(_OR, f"org:{oid}", daily_quota=1_000_000)
     monkeypatch.setattr(db, "get_trigger", lambda *a, **k: {"id": 77, "sub": dem})
-    monkeypatch.setattr(_acces_agent, "exiger", lambda *a, **k: None)
+    monkeypatch.setattr(_acces_agent, "exiger", lambda *a, **k: "owner")
     monkeypatch.setattr(RT, "exiger_un_lancement_sans_role_plateforme", lambda *a, **k: None)
     monkeypatch.setattr(RT, "_avec_hook", lambda org, t: t)
     juges = []

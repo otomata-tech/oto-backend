@@ -110,8 +110,8 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
 
 - **Le code** tourne dans le bac à sable d'`oto_function` par le pont
   (`docs/fonctions.md` §Le pont) : `await oto.call(outil, arguments)`. Il peut appeler
-  TOUT outil de connecteur (ni outil de plateforme — hors `data_create_datastore`,
-  ci-dessous —, ni connecteur à modèle : mêmes refus que ci-dessous) — ses lectures librement, ses écritures et ses envois s'il les DÉCLARE
+  TOUT outil de connecteur (ni outil de plateforme — hors `data_create_datastore` et les
+  lectures d'organisation, ci-dessous —, ni connecteur à modèle : mêmes refus que ci-dessous) — ses lectures librement, ses écritures et ses envois s'il les DÉCLARE
   (« Écrire chez un tiers » ci-dessous) —, `data_rows`
   (une page d'un tableau que l'appelant lit, `MAX_LIGNES_LUES`) et `data_write(rows, key)`
   — dans le tableau qu'`op=run` désigne (`datastore`) ou l'un de ceux que le CORPS
@@ -146,11 +146,12 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   façon ramené à `member` (`verrou_org`), et un agent-recette ne tient pas de
   `platform_tools` (`_liste_plateforme_tenue` exige un modèle personnel).
 - **Créer des tableaux et les ranger dans un projet** (17/12/2026) : `data_create_datastore`
-  est le SEUL outil de plateforme qu'une recette-code appelle — un script lourd (cent
+  est le seul outil de plateforme par lequel une recette-code ÉCRIT — un script lourd (cent
   tableaux d'org rangés dans un projet) tourne chez nous, en un appel, sans jeton. Une
   branche NOMMÉE du pont (`pont.appeleur_de_recette`, `ecritures.CREATION_DE_TABLEAUX`),
   pas une ouverture de l'espace `data` : `contrat.NAMESPACES_INTERDITS`, partagé avec
-  `oto_call`, ne bouge pas, et tout autre outil de plateforme (`oto_project`,
+  `oto_call`, ne bouge pas, et tout autre outil de plateforme, hors les lectures
+  d'organisation ci-dessus (`oto_project`,
   `oto_resource`, `data_delete_datastore`, `data_set_schema`…) reste `tool_not_allowed`.
   Ses règles, dans l'ordre où le pont les juge — rien n'est créé sur un refus :
   - DÉCLARÉ sous son nom seul, `writes: ["data_create_datastore"]` (`write_not_declared`
@@ -190,9 +191,9 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   hébergé, la recette n'appelle que les outils de la liste de son travail : un
   agent-recette la reçoit d'office (`_declencheur_recette.outils` lit les `oto.call`
   littéraux), un agent à modèle doit lister `data_create_datastore` dans ses `tools`
-  (`tool_not_in_job` sinon). ⚠️ `data_write` n'écrit toujours que dans le tableau
-  qu'`op=run` désigne : remplir les tableaux qu'on vient de créer, dans le même run,
-  n'est pas ouvert.
+  (`tool_not_in_job` sinon). ⚠️ `data_write` n'écrit que dans le tableau
+  qu'`op=run` désigne et ceux de `tables`, liste figée dans la version : remplir les
+  tableaux qu'on vient de créer, dans le même run, n'est pas ouvert.
 
   ```python
   # writes: ["data_create_datastore"], limits: {"max_units": 1, "max_writes": 110}

@@ -4160,7 +4160,7 @@ sous un jeton `oto_` ou un jeton de délégation, ce chemin ne pouvait pas about
   `db/_conn.reuse_connection`) — à ~1 ms l'aller-retour, une estimation de quelques
   dizaines de secondes, sous la borne d'un appel d'outil (`OTO_BORNE_OUTIL_S`, 120 s).
   À mesurer avant de relever le plafond.
-- **Depuis une recette-code** : c'est le seul outil de plateforme que son pont ouvre
+- **Depuis une recette-code** : c'est le seul outil de plateforme qui écrit que son pont ouvre
   (`recipes/pont.py`, branche nommée) — déclaré dans `writes`, jamais en épreuve,
   propriétaire et projet bornés à l'org du run (`owner_outside_run_org`,
   `project_outside_run_org`), un tableau = une écriture de `max_writes`, puis cet outil

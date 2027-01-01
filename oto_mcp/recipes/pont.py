@@ -16,9 +16,10 @@ les envois qu'elle DÉCLARE (`writes`), jamais en épreuve, dans l'org du run, b
 `max_writes` (et `max_sends`) ; jamais une op qui détruit. Elle tourne avec les droits
 de qui l'EXÉCUTE (#1202) : le pont n'ouvre rien que l'appelant ne puisse appeler.
 
-UN outil de plateforme lui est ouvert, par sa branche nommée : `data_create_datastore`
+UN outil de plateforme qui écrit lui est ouvert, par sa branche nommée : `data_create_datastore`
 (`ecritures.CREATION_DE_TABLEAUX`) — créer des tableaux et les ranger dans un projet de
-l'org du run, en un appel ordinaire de l'outil. Tout autre outil de plateforme reste
+l'org du run, en un appel ordinaire de l'outil. Des lectures d'organisation, op par op, lui
+sont ouvertes aussi (`PLATEFORME_EN_LECTURE`). Tout autre outil de plateforme reste
 refusé (`tool_not_allowed`).
 """
 from __future__ import annotations
@@ -246,7 +247,7 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
 
     - `data_rows(datastore, filter?, fields?, limit?, cursor?)` : lire un tableau que
       l'appelant peut lire — une page à la fois (`MAX_LIGNES_LUES`).
-    - `data_write(rows, key)` : écrire dans le SEUL tableau que `op=run` a désigné
+    - `data_write(rows, key)` : écrire dans le tableau que `op=run` a désigné
       (`datastore`), avec les droits de l'appelant ; jamais en épreuve (`ecrire=False`).
       `key` est exigée : une relance repart du début, l'écriture doit être idempotente.
       `datastore` peut nommer un des `tableaux` que le CORPS de la recette déclare
@@ -272,7 +273,7 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
     est refusée. `compteur` reçoit les comptes.
 
     `data_create_datastore` (`ecritures.CREATION_DE_TABLEAUX`, le seul outil de
-    plateforme ouvert) : créer un tableau, ou un lot (`datastores`, ≤
+    plateforme qui écrit) : créer un tableau, ou un lot (`datastores`, ≤
     `MAX_LOT_DE_CREATION`), et les ranger dans un projet — DÉCLARÉ dans `writes`, hors
     épreuve, chaque tableau compté comme une écriture de `max_ecritures`. Le propriétaire
     et le projet restent dans l'org du run (`org_id`, l'org épinglée par `oto_recipe`) :
@@ -423,7 +424,7 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
         return await _executer(tool, sub, outil, arguments)
 
     async def _creer_des_tableaux(arguments: dict) -> dict:
-        """`data_create_datastore` : la branche NOMMÉE du seul outil de plateforme ouvert.
+        """`data_create_datastore` : la branche NOMMÉE du seul outil de plateforme qui écrit.
         Jugé dans l'ordre d'une écriture chez un tiers (déclarée, hors épreuve, sans jeton
         d'axe), puis ses arguments, puis l'org du run (base, hors boucle) ; le plafond se
         juge et se réserve en dernier, sans `await` jusqu'à l'appel."""
@@ -589,7 +590,7 @@ def _tableau_de_l_execution(arguments: dict, cible: Any, tableaux: frozenset,
     return str(nomme), None
 
 
-# ── `data_create_datastore` : le seul outil de plateforme qu'une recette appelle ─────
+# ── `data_create_datastore` : le seul outil de plateforme qui écrit ────────────
 
 #: Ce qu'une recette peut lui passer : le tableau (ou le lot), son schéma, le
 #: propriétaire, le projet. Ni jeton d'axe (`_org`, `_group`, `_project` : refusés avant,

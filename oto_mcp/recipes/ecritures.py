@@ -111,12 +111,12 @@ ECRITURES: dict[str, Ecriture] = {
                                 frozenset()),
 }
 
-#: Le SEUL outil de plateforme qu'une recette-code appelle (17/12/2026) : créer des
+#: Le SEUL outil de plateforme par lequel une recette-code ÉCRIT (17/12/2026) : créer des
 #: tableaux — un lot — et les ranger dans un projet, au nom de qui l'exécute. Un script
 #: lourd (cent tableaux d'org rangés) tourne alors chez nous, sans jeton. Déclaré sous son
 #: nom seul dans `writes`, il passe par sa branche NOMMÉE du pont
 #: (`pont.appeleur_de_recette`) : jamais en épreuve, propriétaire et projet dans l'org du
-#: run, un tableau = une écriture de `max_writes`. Tout autre outil de plateforme reste
+#: run, un tableau = une écriture de `max_writes`. Tout autre outil de plateforme qui écrit reste
 #: refusé (`hors_connecteur`, `moteur._outil`) : la liste ne s'étend qu'ici, outil par
 #: outil, et `contrat.NAMESPACES_INTERDITS` (partagé avec `oto_call`) n'en sait rien.
 CREATION_DE_TABLEAUX = "data_create_datastore"

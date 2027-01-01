@@ -15,13 +15,13 @@ Le code reçoit `oto` et les `params` résolus ; il appelle des outils (`await
 oto.call(outil, arguments)`) et rend un reçu — des COMPTES, pas des données : il est
 borné à `MAX_RECU` caractères (au-delà, l'épreuve le refuse et l'exécution le raccourcit,
 `raccourcir`). Ce qu'il peut appeler est jugé par `pont.appeleur_de_recette` :
-outils de connecteur déclarés en lecture, `data_rows`, `data_write` dans le seul tableau
-désigné par `op=run` (jamais en épreuve), et — lot 3 — les écritures chez un tiers de la
+outils de connecteur déclarés en lecture, `data_rows`, `data_write` dans le tableau
+désigné par `op=run` ou ceux de `tables` (jamais en épreuve), et — lot 3 — les écritures chez un tiers de la
 écritures chez un tiers que la recette DÉCLARE dans `writes` — tout outil de connecteur,
 classé par le verbe de son op (`ecritures.classer_appel`, `effets`), jamais une op qui
 détruit ; jamais en épreuve, `limits.max_writes` par exécution (et `limits.max_sends`
 pour les envois, s'il est posé) ; un envoi exige `allow_sending: true`. Un seul outil de
-plateforme, déclaré lui aussi : `data_create_datastore` (`ecritures.CREATION_DE_TABLEAUX`),
+plateforme qui écrit, déclaré lui aussi : `data_create_datastore` (`ecritures.CREATION_DE_TABLEAUX`),
 propriétaire et projet dans l'org du run (`org_id`), un tableau = une écriture.
 
 **Qui publie** : une recette-code tourne avec les droits de qui l'EXÉCUTE, jamais de qui

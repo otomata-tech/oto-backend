@@ -164,8 +164,9 @@ class RecipeInput(BaseModel):
         "write per record against `max_writes`; a send needs `allow_sending: true` and "
         "counts against `max_sends` when set; `time_now {tz?, at?}` gives the local time "
         "in a zone, default Europe/Paris — the sandbox has no tz database; platform READS "
-        "only: oto_org_monitoring, oto_trigger list|get|deliveries|links|graph|shares, each "
-        "under its own role check; no oto_admin_*) and returns a receipt of counts; it runs "
+        "only: oto_org_monitoring summary|connectors|adoption|runs|run|gaps|tool_quality|"
+        "agents_en_echec, oto_trigger list|get|deliveries|links|graph|shares, each under its "
+        "own role check; no oto_admin_*) and returns a receipt of counts; it runs "
         "with the rights of whoever RUNS it; test/publish are done by a person in scope "
         "(never from a hosted agent)."))
     display: Optional[dict[str, Any]] = Field(default=None, description=(

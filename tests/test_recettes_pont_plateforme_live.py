@@ -76,3 +76,26 @@ def test_aucun_outil_d_admin_meme_pour_un_operateur(serveur, monkeypatch, outil)
     monkeypatch.setattr(access, "is_platform_operator", lambda sub: True)
     r = _appeler(static_mcp(), outil, {"op": "summary"})
     assert r["ok"] is False and r["code"] == "tool_not_allowed"
+
+
+@pytest.mark.parametrize("op", ["calls", "call", "export", "signals", "ajoutee_demain", None])
+def test_une_op_de_supervision_hors_liste_n_appelle_rien(serveur, op):
+    m, appels = serveur
+
+    @m.tool()
+    def oto_org_monitoring(op: str, org_id: int = 1) -> dict:
+        appels.append(f"oto_org_monitoring:{op}")
+        return {}
+    r = _appeler(m, "oto_org_monitoring", {"op": op} if op else {})
+    assert r["ok"] is False and r["code"] == "write_op_not_allowed"
+    assert appels == []
+    assert _appeler(m, "oto_org_monitoring", {"op": "summary"})["ok"]
+
+
+def test_les_ops_ouvertes_existent_sur_l_outil():
+    from typing import get_args
+
+    from oto_mcp.capabilities.org_monitoring import OrgMonitoringInput
+    from oto_mcp.recipes import pont
+    connues = set(get_args(OrgMonitoringInput.model_fields["op"].annotation))
+    assert pont.PLATEFORME_EN_LECTURE["oto_org_monitoring"] <= connues

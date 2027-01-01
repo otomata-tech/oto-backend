@@ -202,15 +202,18 @@ def horloge(arguments: dict, maintenant: Optional[Any] = None) -> dict:
 
 
 #: Les outils de PLATEFORME qu'une recette-code peut LIRE (19/12/2026) : une liste
-#: fermée de lentilles d'observation, op par op (`None` = toutes ses ops lisent). Appels
+#: fermée de lentilles d'observation, op par op (une op ajoutée à l'outil n'y entre que
+#: nommée ici). Les comptes et les états seulement : ni le journal ligne à ligne
+#: (`calls`, `call`, `export`) ni le corps des signalements (`signals`). Appels
 #: ORDINAIRES (`meta.executer_cible`) sous l'identité de l'exécutant : la garde de
 #: chaque outil (rôle d'org, liste du travail) décide, le pont n'élève rien. Aucune
 #: écriture de plateforme : c'est le travail d'une personne ou d'un agent. ⚠️ AUCUN
 #: `oto_admin_*` : tout membre publie une recette-code, et l'opérateur qui la lancerait
 #: de sa session lui prêterait le rôle plateforme sans l'avoir nommé — la règle des
 #: agents (`platform_tools`, nommés par le propriétaire seul) n'a pas d'équivalent ici.
-PLATEFORME_EN_LECTURE: dict[str, Optional[frozenset]] = {
-    "oto_org_monitoring": None,
+PLATEFORME_EN_LECTURE: dict[str, frozenset] = {
+    "oto_org_monitoring": frozenset({"summary", "connectors", "adoption", "runs", "run",
+                                     "gaps", "tool_quality", "agents_en_echec"}),
     "oto_trigger": frozenset({"list", "get", "deliveries", "links", "graph", "shares"}),
 }
 
@@ -354,7 +357,7 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
 
     async def _plateforme_en_lecture(outil: str, arguments: dict) -> dict:
         ops = PLATEFORME_EN_LECTURE[outil]
-        if ops is not None and arguments.get("op") not in ops:
+        if arguments.get("op") not in ops:
             return {"ok": False, "code": "write_op_not_allowed",
                     "message": f"A recipe reads `{outil}` only with op in {sorted(ops)}: "
                                "a platform write is a person's or an agent's gesture. "

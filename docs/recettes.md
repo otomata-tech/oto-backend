@@ -135,7 +135,8 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   à sable n'a pas `tzdata` (`zoneinfo.ZoneInfo("Europe/Paris")` y lève), et l'y ajouter
   changerait l'empreinte de la ferme de recettes.
 - **Lectures de plateforme** (19/12/2026) : une liste FERMÉE de lentilles d'ORG, op par
-  op (`pont.PLATEFORME_EN_LECTURE` : `oto_org_monitoring`, `oto_trigger`
+  op (`pont.PLATEFORME_EN_LECTURE` : `oto_org_monitoring`
+  summary|connectors|adoption|runs|run|gaps|tool_quality|agents_en_echec, `oto_trigger`
   list|get|deliveries|links|graph|shares) — tout autre outil de plateforme reste refusé,
   une op qui écrit aussi (`write_op_not_allowed`, rien d'appelé). Appels ordinaires
   (`meta.executer_cible`) sous l'identité de l'EXÉCUTANT : la garde de chaque outil

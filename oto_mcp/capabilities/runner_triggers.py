@@ -274,7 +274,9 @@ class TriggerInput(BaseModel):
         description=(
             "What the agent gets from the received body. `ignore` (default) "
             "passes nothing. `fields` extracts only the paths named in "
-            "`payload_fields`. `inline` joins the whole body (truncated to 64 KB)."
+            "`payload_fields`. `inline` joins the whole body (truncated to 64 KB). On a "
+            "recipe agent, a change by anyone but the owner switches it off (see "
+            "`recipe`)."
         ))
     #: `{"lead_id": "$.data.id"}` — le mode `fields` et rien d'autre.
     payload_fields: Optional[dict[str, str]] = Field(
@@ -321,7 +323,8 @@ class TriggerInput(BaseModel):
             "event through: only a present, contrary value cuts it. A cut event is "
             "recorded (`filtered`, with the clause), answered 200, and starts nothing. "
             "`path` and each value are at most 200 characters. "
-            "`[]` removes the filter."))
+            "`[]` removes the filter. On a recipe agent, a change by anyone but the owner "
+            "switches it off (see `recipe`)."))
     #: L'adresse PRIVÉE : `true` en donne une à l'agent (et l'adresse numérique
     #: cesse d'ouvrir), `false` la retire. Absent = on ne touche à rien.
     private_address: Optional[bool] = Field(
@@ -437,7 +440,8 @@ class TriggerInput(BaseModel):
         "(`recipe_immutable`). The run is always the owner's: "
         "their rights on the table, their connectors. update is partial (an "
         "omitted key is kept, `datastore: null` clears it) and reserved to the owner or "
-        "an org admin (`recipe_owner_only`). A change by anyone but the owner switches "
+        "an org admin (`recipe_owner_only`). A change by anyone but the owner, to this or "
+        "to `payload_mode`, `payload_fields` or `hook_filter`, switches "
         "the agent off until the owner switches it back on (`awaiting_owner`)."))
 
 
@@ -2862,21 +2866,24 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         if inp.recipe is not None:
             champs["recipe"] = _repointer_un_agent_recette(
                 ctx, _actuel(), _declencheur_recette.spec(inp.recipe))
-            # Le run agit avec les comptes du propriétaire : ce qu'il joue, changé par
-            # un autre, attend son accord — la règle d'un agent donné (`give`).
-            attendre_le_proprietaire = (ctx.sub != _actuel().get("sub")
-                                        and champs["recipe"] != _actuel().get("recipe"))
         if inp.recipe is not None or "payload_mode" in champs:
             # Le corps transmis (`params.event`) se juge sur l'état EFFECTIF : une
             # recette re-épinglée ou un mode posé, chacun avec l'autre tel qu'il reste.
             _declencheur_recette.exiger_le_parametre_evenement(
                 ctx.org_id, champs.get("recipe") or _actuel().get("recipe") or {},
                 champs.get("payload_mode") or _actuel().get("payload_mode"))
+        # Le run agit avec les comptes du propriétaire : ce qu'il joue, ce qu'il reçoit
+        # et ce qui le fait partir, changés par un autre, attendent son accord — la
+        # règle d'un agent donné (`give`).
+        attendre_le_proprietaire = (
+            ctx.sub != _actuel().get("sub")
+            and _declencheur_recette.change_le_run(_actuel(), champs))
         if attendre_le_proprietaire:
             if champs.get("enabled") is True:
                 raise AuthzDenied(
                     403, "trigger_awaiting_owner",
-                    "changing what a recipe agent runs for someone else switches it off: "
+                    "changing what a recipe agent runs, receives or filters for someone "
+                    "else switches it off: "
                     "only its owner switches it back on. Nothing was changed.")
             champs["enabled"] = False
     if "procedure" in champs:
@@ -2965,7 +2972,7 @@ def _refus_d_attente() -> AuthzDenied:
     return AuthzDenied(
         403, "trigger_awaiting_owner",
         "cet agent attend l'accord de son propriétaire (il vient de lui être donné, ou "
-        "un autre a changé ce qu'il joue) : demande-lui de l'allumer (`op=update "
+        "un autre a changé ce qu'il joue ou reçoit) : demande-lui de l'allumer (`op=update "
         "enabled=true`). D'ici là, lui seul peut l'allumer ou le lancer à la main, et "
         "ni une chaîne ni une app ne le lancent.")
 
@@ -3717,7 +3724,8 @@ CAPABILITIES += [
                           "`update enabled=true`, `run_now` ou `rerun` par un autre que le "
                           "propriétaire, sur un agent donné que celui-ci n'a pas encore "
                           "allumé (`can_enable` et `can_run` le disent) ; `update` qui "
-                          "change la recette d'un autre et l'allume dans le même geste ; "
+                          "change la recette d'un autre, le corps qu'elle reçoit ou son "
+                          "`hook_filter`, et l'allume dans le même geste ; "
                           "maillon de chaîne ou lancement par une app d'un agent qui "
                           "attend son propriétaire"),
             DeclaredError(403, "give_human_only",

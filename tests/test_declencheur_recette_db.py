@@ -9,6 +9,7 @@ délégué que le run épinglé de son travail. `X-Oto-Run` lie la requête REST
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 import uuid
 
@@ -798,3 +799,104 @@ def test_repointee_par_un_admin_la_recette_attend_son_proprietaire(live, monkeyp
         assert e.value.code in ("trigger_awaiting_owner", "trigger_owner_required",
                                 "trigger_owner_or_admin_required"), e.value.code
     assert retoucher(_ctx(), enabled=True)["enabled"] is True
+
+
+FILTRE = [{"path": "type", "op": "eq", "value": 1}]
+
+#: (ce qui est posé, la même chose repassée, ce qui change vraiment), par champ.
+RECU_OU_FILTRE = {
+    "payload_mode": ({}, {"payload_mode": "ignore"}, {"payload_mode": "inline"}),
+    "payload_fields": (
+        {"payload_mode": "fields", "payload_fields": {"a": "a", "b": "b"}},
+        {"payload_mode": "fields", "payload_fields": {"b": "b", "a": "a"}},
+        {"payload_fields": {"a": "autre", "b": "b"}}),
+    "hook_filter": ({"hook_filter": FILTRE},
+                    {"hook_filter": [{**FILTRE[0], "if_missing": "pass"}]},
+                    # `true` n'est pas `1`, même si Python les dit égaux.
+                    {"hook_filter": [{**FILTRE[0], "value": True}]}),
+    "hook_filter retiré": ({"hook_filter": FILTRE}, {"hook_filter": FILTRE},
+                           {"hook_filter": []}),
+    "hook_filter posé": ({}, {"hook_filter": []}, {"hook_filter": FILTRE}),
+}
+
+
+@pytest.fixture(params=["admin", "editeur"])
+def un_autre(request, monkeypatch):
+    """Un autre que le propriétaire, qui peut modifier l'agent : `(contexte, préparer)`."""
+    from oto_mcp.capabilities import _acces_agent
+    if request.param == "admin":
+        monkeypatch.setattr(_acces_agent.roles, "is_org_admin",
+                            lambda sub, org_id: sub == "sub-admin")
+        return ResolvedCtx(sub="sub-admin", org_id=ORG), lambda t: None
+    return ResolvedCtx(sub=B, org_id=ORG), _partager_en_edition
+
+
+def _webhook(**pose):
+    return _creer(kind="webhook", cron=None,
+                  recipe={"slug": SLUG_EVT, "params": {"q": "x"}}, **pose)
+
+
+def _retoucher(ctx, t, **kw):
+    _worker_recette_vivant()
+    return RT._triggers_sync(ctx, RT.TriggerInput(
+        op="update", trigger_id=t["id"], **kw))["trigger"]
+
+
+def _stocke(t):
+    from oto_mcp import db
+    lu = db.get_trigger(t["id"], ORG)
+    return {c: lu[c] for c in ("payload_mode", "payload_fields", "hook_filter", "label",
+                               "enabled", "awaiting_owner", "updated_at")}
+
+
+@pytest.mark.parametrize("champ", RECU_OU_FILTRE)
+def test_ce_que_recoit_la_recette_change_par_un_autre_attend_son_proprietaire(
+        live, un_autre, champ):
+    """Ce que la recette reçoit et ce qui la fait partir suivent la règle de `recipe`."""
+    pose, pareil, neuf = RECU_OU_FILTRE[champ]
+    autre, preparer = un_autre
+    t = _webhook(**pose)
+    preparer(t)
+    # La valeur déjà posée, repassée : l'agent reste allumé, même allumé dans le geste.
+    avant = _stocke(t)
+    assert _retoucher(autre, t, **pareil)["enabled"] is True
+    assert _retoucher(autre, t, enabled=True, **pareil)["enabled"] is True
+    for c in ("payload_mode", "payload_fields", "hook_filter"):
+        assert _stocke(t)[c] == avant[c]
+    # Changer et allumer dans le même geste : refusé, rien n'est écrit.
+    avant = _stocke(t)
+    with pytest.raises(AuthzDenied) as e:
+        _retoucher(autre, t, label="autre", enabled=True, **neuf)
+    assert (e.value.status, e.value.code) == (403, "trigger_awaiting_owner")
+    assert _stocke(t) == avant
+    # Changer seul : écrit, éteint, et lui seul le rallume.
+    maj = _retoucher(autre, t, **neuf)
+    assert (maj["enabled"], maj["awaiting_owner"]) == (False, True)
+    for c, v in neuf.items():
+        assert json.dumps(maj[c] or [], sort_keys=True) == json.dumps(v or [], sort_keys=True)
+    with pytest.raises(AuthzDenied) as e:
+        _retoucher(autre, t, enabled=True)
+    assert e.value.code == "trigger_awaiting_owner"
+    assert _retoucher(_ctx(), t, enabled=True)["enabled"] is True
+
+
+@pytest.mark.parametrize("champ", RECU_OU_FILTRE)
+def test_le_proprietaire_garde_la_main_sur_ce_que_recoit_sa_recette(live, champ):
+    pose, _, neuf = RECU_OU_FILTRE[champ]
+    t = _webhook(**pose)
+    assert _retoucher(_ctx(), t, enabled=True, **neuf)["enabled"] is True
+    t = _webhook(**pose)
+    maj = _retoucher(_ctx(), t, **neuf)
+    assert maj["enabled"] is True and not maj["awaiting_owner"]
+
+
+def test_deja_eteint_change_par_un_autre_il_attend_quand_meme(live, un_autre):
+    """Éteint avant la retouche : sans la marque, un autre le rallumerait ensuite."""
+    autre, preparer = un_autre
+    t = _webhook()
+    preparer(t)
+    _retoucher(autre, t, enabled=False)
+    assert _retoucher(autre, t, hook_filter=FILTRE)["awaiting_owner"] is True
+    with pytest.raises(AuthzDenied) as e:
+        _retoucher(autre, t, enabled=True)
+    assert e.value.code == "trigger_awaiting_owner"

@@ -1982,6 +1982,9 @@ déduplication, le plafond et le lissage.
   livraisons : effacée avec l'organisation, sans purge par âge (le journal n'en a pas).
 - Pose à `create` et `update` (webhook seulement, sinon `not_a_webhook`), validée à la
   pose (`invalid_hook_filter`, rien d'écrit) ; `[]` ou `{}` le retirent (NULL).
+- Sur un agent-recette, le changer sans en être propriétaire éteint l'agent jusqu'à
+  l'accord du propriétaire (§ agents-recettes, « Retouche »). Un agent à modèle garde la
+  règle ordinaire des retouches.
 
 #### Brancher une source : le serveur inscrit le webhook lui-même (20/10/2026)
 
@@ -4476,10 +4479,14 @@ Module : `capabilities/_declencheur_recette.py`.
   recette, sa version, ses params ou son tableau est un geste de PROPRIÉTAIRE ou d'admin
   d'org (`recipe_owner_only` ; l'admin qui retouche l'agent d'un autre est journalisé, et
   `updated_by` le porte) — la règle de #1499 : le run part sous l'identité du
-  propriétaire. **Ce qu'un admin change attend le propriétaire** : la recette, sa
-  version, ses params ou son tableau modifiés par un autre que lui éteignent l'agent avec
-  la marque d'un agent donné (`don_a_allumer_at`, `awaiting_owner`) ; lui seul le
-  rallume (`trigger_awaiting_owner`, y compris `enabled: true` dans le même geste). Un éditeur garde la pause, l'horaire, le libellé. Les contrôles de la
+  propriétaire. **Ce qu'un autre change attend le propriétaire** : la recette, sa
+  version, ses params ou son tableau (un admin), le corps qu'elle reçoit (`payload_mode`,
+  `payload_fields`) ou son `hook_filter` (un admin ou un éditeur), modifiés par un autre
+  que lui éteignent l'agent avec la marque d'un agent donné (`don_a_allumer_at`,
+  `awaiting_owner`) ; lui seul le rallume (`trigger_awaiting_owner`, y compris
+  `enabled: true` dans le même geste : rien n'est écrit). La valeur déjà posée, repassée,
+  ne change rien (`_declencheur_recette.change_le_run`). Un éditeur garde la pause,
+  l'horaire, le libellé. Les contrôles de la
   création sont rejoués : `hook_door_human_only` (webhook, jeton de délégation),
   `tools_human_only` (outils de la nouvelle recette hors du travail appelant ou de la liste
   déjà posée), tableau jugé écrivable pour le PROPRIÉTAIRE.

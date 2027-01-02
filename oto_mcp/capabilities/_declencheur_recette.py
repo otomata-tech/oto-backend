@@ -21,6 +21,7 @@ sautent l'occurrence (`refused_no_model`) — jamais un run de modèle. La lectu
 """
 from __future__ import annotations
 
+import json
 import logging
 import unicodedata
 from typing import Any, Optional
@@ -277,6 +278,22 @@ def exiger_le_parametre_evenement(org_id: int, recette: dict, mode: Optional[str
                           f"`params.{PARAM_EVENEMENT}`, and recipe `{recette.get('slug')}` "
                           f"v{v.get('version')} does not declare `{PARAM_EVENEMENT}`. "
                           "Declare it (not required) in a new version, then re-pin.")
+
+
+#: Ce qui décide d'un run d'agent-recette, et la valeur que « rien » y prend : ce qu'il
+#: joue, ce qu'il reçoit du corps d'un webhook, et quelles livraisons le font partir.
+_DECIDE_DU_RUN = {"recipe": None, "payload_mode": "ignore", "payload_fields": None,
+                  "hook_filter": None}
+
+
+def change_le_run(actuel: dict, champs: dict) -> bool:
+    """`champs` (colonnes prêtes à écrire) changent-elles VRAIMENT ce qui décide d'un run ?
+    La valeur déjà posée, repassée, ne change rien. Comparé en JSON : `1` et `true`,
+    égaux en Python, ne le sont pas pour un filtre ou un paramètre."""
+    def ecrit(valeur: Any, rien: Any) -> str:
+        return json.dumps(valeur or rien, sort_keys=True)
+    return any(c in champs and ecrit(champs[c], rien) != ecrit(actuel.get(c), rien)
+               for c, rien in _DECIDE_DU_RUN.items())
 
 
 def motif_de_refus(t: dict) -> Optional[tuple[str, str]]:

@@ -1007,6 +1007,16 @@ def _geste_recette(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
                      f"everyone by publishing it: `oto_recipe op=publish slug={r['slug']} "
                      f"version={v['version']}`.")
     corps = v.get("body") or {}
+    if DR.tableaux_declares(corps):
+        # Ni le rôle, ni l'auteur, ni le lecteur ne seraient jugés sur ces tableaux-là.
+        raise _refus(409, "recipe_unavailable",
+                     f"The recipe “{inp.recipe}” declares other tables it writes (`tables`): "
+                     "from an app, a recipe writes the app's table only.")
+    if DR.cree_des_tableaux(corps):
+        raise _refus(409, "recipe_unavailable",
+                     f"The recipe “{inp.recipe}” declares `data_create_datastore`: a run "
+                     "started from an app can't link tables to a project. Run it with "
+                     "`oto_recipe op=run` or from a recipe agent.")
     ecrit = DR.ecritures_dehors(corps)
     if ecrit and app["app_role"] is not None and inp.recipe not in app["recettes_nommees"]:
         # Le manifeste ne porte pas les `writes` : jugé ici, sur la version épinglée.
@@ -1014,6 +1024,16 @@ def _geste_recette(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
                      f"This recipe writes outside the app ({', '.join(ecrit)}): the app's "
                      "owner opens it to your role by naming it in the role's `recipes`.")
     DR._params_valides(corps, params)
+    supprime = DR.supprime_des_lignes(corps)
+    if supprime:
+        # Les lignes d'un tableau entier : il faut le droit d'en retirer dans l'app
+        # (`remove`, tel que le rôle le resserre), sans périmètre de lignes.
+        t = (app["manifest"].get("tables") or {}).get(r.get("table") or "") or {}
+        if t.get("remove") is not True or str(t.get("table")) in app["row_scope"]:
+            raise _refus(403, "recipe_not_open_to_role",
+                         f"The recipe “{inp.recipe}” deletes rows, and you may not remove "
+                         "rows of its table in this app: its owner declares `remove: true` "
+                         "on that table and keeps it in your role, without a row scope.")
     datastore = None
     if r.get("table"):
         t = (app["manifest"].get("tables") or {}).get(r["table"]) or {}
@@ -1068,13 +1088,17 @@ def _geste_recette(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
         texte += ", with " + ", ".join(f"{k} = {_valeur(x)}" for k, x in params.items())
     if r.get("table"):
         texte += f", writing into table “{r['table']}”"
+    if supprime:
+        texte += (f"; it deletes rows of table “{r['table']}” (no trash, at most "
+                  f"{code_recette.PLAFOND_SUPPRESSIONS} per run)")
     if parent is not None:
         texte += f" and marking the rows it goes through in table {parent}"
     appelle = [o for o in outils if o != "oto_recipe"]
     if appelle:
         texte += f"; with your own accounts and access, it may call {', '.join(appelle)}"
     if "data_rows" in appelle:
-        texte += " (data_rows: any table you can read)"
+        texte += (" (data_rows: this organization's tables and its teams', and the one it "
+                  "writes into)")
     if ecrit:
         texte += f"; outside the app, it may write with {', '.join(ecrit)}"
     envois = ec.envoient(ecrit) if corps.get("allow_sending") else []

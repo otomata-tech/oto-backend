@@ -234,7 +234,9 @@ l'éprouve et la publie dans sa portée. Le pont en lecture (`appeleur_en_lectur
 n'appelle que des outils en lecture ; une recette-code y ajoute les tableaux et les
 écritures et envois chez un tiers qu'elle DÉCLARE, par tout outil de connecteur classé
 par le verbe de son op — jamais une op qui détruit (`recipes/ecritures.py`,
-`recipes/effets.py`, `docs/recettes.md`).
+`recipes/effets.py`, `docs/recettes.md`) —, la lecture de quelques outils
+de plateforme (une liste fermée, op par op), et un seul qui écrit, déclaré lui aussi :
+`data_create_datastore`, borné à l'org du run.
 
 ## Où vit le bac à sable
 

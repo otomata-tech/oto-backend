@@ -1913,7 +1913,8 @@ def charge_et_modele(ctx: ResolvedCtx, inp: JobsInput) -> Optional[dict]:
     if inp.payload is None and inp.kind != "continue":
         return None
     charge = {k: v for k, v in (inp.payload or {}).items()
-              if k not in ("model", "model_family", "providers")}
+              if k not in ("model", "model_family", "providers",
+                           outils_du_travail.LIEN_A_LA_CREATION)}
     # L'allowlist au canonique : c'est elle que le worker confronte, EXACTEMENT, au
     # `tools/list` qu'on lui sert en canonique (`tool_alias.prefix_for`).
     if "tools" in charge:

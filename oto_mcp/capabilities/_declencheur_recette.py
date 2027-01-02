@@ -27,7 +27,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
-from .. import runner_models
+from .. import outils_du_travail, runner_models
 from ..db import recipes as db_recipes
 from ..recipes import code as code_recette
 from ..recipes import contrat, outils_cites
@@ -173,6 +173,25 @@ def ecritures_dehors(corps: dict) -> list[str]:
     return [w for w in (corps.get("writes") or []) if isinstance(w, str)]
 
 
+def tableaux_declares(corps: dict) -> list[int]:
+    """Les tableaux qu'une recette-code déclare écrire (`tables`), en plus de celui de son
+    exécution. Une app ne sait juger que le tableau qu'elle nomme : elle les refuse."""
+    return list(corps.get("tables") or [])
+
+
+def cree_des_tableaux(corps: dict) -> bool:
+    """La version déclare la création de tableaux, qui peut les lier à un projet : un
+    travail d'app ne porte pas la marque qui ouvre ce lien, elle s'y refuse donc."""
+    from ..recipes import ecritures as ec
+    return ec.CREATION_DE_TABLEAUX in (corps.get("writes") or [])
+
+
+def supprime_des_lignes(corps: dict) -> bool:
+    """La version déclare la suppression de lignes (`data_delete_row`)."""
+    from ..recipes import pont
+    return pont.SUPPRIMER in (corps.get("writes") or [])
+
+
 def _nom_affichable(nom: Optional[str]) -> str:
     """Le nom sur une ligne, borné : ni contrôle, ni sens d'écriture, ni saut de ligne."""
     propre = "".join(" " if unicodedata.category(c) in _HORS_LIGNE else c for c in nom or "")
@@ -284,13 +303,36 @@ def motif_de_refus(t: dict) -> Optional[tuple[str, str]]:
     return None
 
 
+def _corps_epingle(org_id: int, r: dict) -> Optional[dict]:
+    fiche = db_recipes.get_recipe("org", str(int(org_id)), r.get("slug") or "")
+    v = db_recipes.get_version(fiche["id"], int(r["version"])) if fiche else None
+    corps = (v or {}).get("body")
+    return corps if isinstance(corps, dict) else None
+
+
+def _outils_du_corps(corps: Optional[dict]) -> list[str]:
+    return list(dict.fromkeys(["oto_recipe", *outils_cites.outils_cites(corps)]))
+
+
 def outils(org_id: int, r: dict) -> list[str]:
     """La liste d'outils du travail : `oto_recipe` et ce que cite la version épinglée —
     la garde du serveur (`outils_du_travail`) n'en laisse passer aucun autre."""
-    fiche = db_recipes.get_recipe("org", str(int(org_id)), r.get("slug") or "")
-    v = db_recipes.get_version(fiche["id"], int(r["version"])) if fiche else None
-    cites = outils_cites.outils_cites((v or {}).get("body"))
-    return list(dict.fromkeys(["oto_recipe", *cites]))
+    return _outils_du_corps(_corps_epingle(org_id, r))
+
+
+def lie_a_la_creation(corps: Optional[dict]) -> bool:
+    """La version épinglée DÉCLARE `data_create_datastore` dans `writes` et le CITE
+    (`oto.call` littéral, donc dans la liste) : son travail porte la marque
+    `outils_du_travail.LIEN_A_LA_CREATION` (décision du 18/12/2026). Elle ouvre le SEUL
+    lien que `data_create_datastore(project_id=…)` fait par `oto_project op=link` —
+    jamais `oto_project` lui-même : ni le pont (qui le refuse `tool_not_allowed`), ni un
+    autre chemin du travail ne le gagnent. Un agent à MODÈLE n'a pas la marque : il liste
+    `oto_project` lui-même."""
+    from ..recipes import ecritures as ec
+    if not isinstance(corps, dict):
+        return False
+    return ec.CREATION_DE_TABLEAUX in (corps.get("writes") or []) \
+        and ec.CREATION_DE_TABLEAUX in outils_cites.outils_cites(corps)
 
 
 def charge(t: dict, origine: str, *, project_id: Optional[int],
@@ -305,12 +347,16 @@ def charge(t: dict, origine: str, *, project_id: Optional[int],
     params = dict(r.get("params") or {})
     if evenement is not None:
         params[PARAM_EVENEMENT] = evenement
+    corps = _corps_epingle(int(t["org_id"]), r)
+    marque = ({outils_du_travail.LIEN_A_LA_CREATION: True}
+              if lie_a_la_creation(corps) else {})
     return {
+        **marque,
         "recipe": {"slug": r["slug"], "version": int(r["version"]), "scope": "org",
                    "params": params,
                    **({"datastore": int(r["datastore"])} if r.get("datastore") else {})},
         "model_family": FAMILLE,
-        "tools": outils(int(t["org_id"]), r),
+        "tools": _outils_du_corps(corps),
         "label": t.get("label") or f"{origine} — recette {r['slug']}",
         "trigger_id": t["id"],
         "project_id": project_id,

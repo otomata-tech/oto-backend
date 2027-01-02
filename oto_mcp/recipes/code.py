@@ -15,12 +15,14 @@ Le code reçoit `oto` et les `params` résolus ; il appelle des outils (`await
 oto.call(outil, arguments)`) et rend un reçu — des COMPTES, pas des données : il est
 borné à `MAX_RECU` caractères (au-delà, l'épreuve le refuse et l'exécution le raccourcit,
 `raccourcir`). Ce qu'il peut appeler est jugé par `pont.appeleur_de_recette` :
-outils de connecteur déclarés en lecture, `data_rows`, `data_write` dans le seul tableau
-désigné par `op=run` (jamais en épreuve), et — lot 3 — les écritures chez un tiers de la
+outils de connecteur déclarés en lecture, `data_rows`, `data_write` dans le tableau
+désigné par `op=run` ou ceux de `tables` (jamais en épreuve), et — lot 3 — les écritures chez un tiers de la
 écritures chez un tiers que la recette DÉCLARE dans `writes` — tout outil de connecteur,
 classé par le verbe de son op (`ecritures.classer_appel`, `effets`), jamais une op qui
 détruit ; jamais en épreuve, `limits.max_writes` par exécution (et `limits.max_sends`
-pour les envois, s'il est posé) ; un envoi exige `allow_sending: true`.
+pour les envois, s'il est posé) ; un envoi exige `allow_sending: true`. Un seul outil de
+plateforme qui écrit, déclaré lui aussi : `data_create_datastore` (`ecritures.CREATION_DE_TABLEAUX`),
+propriétaire et projet dans l'org du run (`org_id`), un tableau = une écriture.
 
 **Qui publie** : une recette-code tourne avec les droits de qui l'EXÉCUTE, jamais de qui
 l'a écrite (#1202, tranché le 28/10/2026) : elle ne fait rien que son exécutant ne
@@ -40,11 +42,20 @@ from starlette.concurrency import run_in_threadpool
 from .. import outils_du_travail
 from ..functions import contract as contrat_fonctions
 from ..functions import pont as pont_bac
-from . import contrat, outils_cites, pont
+from . import contrat, moteur, outils_cites, pont
 from . import ecritures as ec
 
 KIND = "code"
-_CLES = {"kind", "sources", "entrypoint", "params", "limits", "writes", "allow_sending"}
+_CLES = {"kind", "sources", "entrypoint", "params", "limits", "writes", "allow_sending",
+         "tables"}
+#: Les tableaux qu'une recette-code peut écrire EN PLUS de celui de son exécution
+#: (`tables`, 19/12/2026) : une liste fermée, nommée dans le corps versionné — donc
+#: relue par qui épingle la version —, jamais « tout tableau que l'exécutant peut
+#: écrire ». Au plus tant.
+MAX_TABLEAUX = 20
+#: Les plafonds de plateforme par exécution (`pont`), refusés à la publication au-dessus.
+PLAFOND_ECRITURES = pont.PLAFOND_ECRITURES
+PLAFOND_SUPPRESSIONS = pont.PLAFOND_SUPPRESSIONS
 #: Le reçu que rend le code : des comptes, pas un canal de données. Au-delà, l'épreuve le
 #: refuse (l'auteur l'apprend avant de publier) ; l'exécution, dont les écritures sont
 #: déjà faites, le rend RACCOURCI (`raccourcir`) au lieu de passer pour un échec.
@@ -54,9 +65,9 @@ _CHAINES = (500, 100)
 #: Les chemins nommés dans `receipt_truncated`, et la longueur de chacun.
 _MAX_CHEMINS = 8
 _MAX_CHEMIN = 60
-#: Pas de plafond de plateforme sur `max_calls`, `max_units` ni `max_writes` : ce sont les
-#: bornes de qui écrit la recette (`max_calls` absent = pas de borne). La durée garde le
-#: sien, celui du bac à sable.
+#: Pas de plafond de plateforme sur `max_calls` ni `max_units` : ce sont les bornes de qui
+#: écrit la recette (`max_calls` absent = pas de borne). La durée garde le sien, celui du
+#: bac à sable ; les écritures et les suppressions ont le leur (ci-dessus).
 MAX_SECONDES = 600
 
 
@@ -102,10 +113,43 @@ def valider(corps: Any) -> dict:
                                    or envois < 0):
             probs.append("`limits.max_sends`: 0 or more, or absent (then `max_writes` "
                          "bounds the sends too)")
+    if isinstance(lim, dict):
+        probs += probs_plafonds(c)
     probs += _probs_ecritures(c)
+    probs += _probs_tableaux(c)
     if probs:
         raise contrat.RecetteInvalide(probs)
     return c
+
+
+def probs_plafonds(c: dict) -> list[str]:
+    """Les bornes déclarées au-dessus des plafonds de plateforme. Jugé à l'écriture d'une
+    version ET à sa publication (une version rangée avant un plafond ne passe pas)."""
+    lim = c.get("limits") or {}
+    probs = []
+    ecritures = lim.get("max_writes")
+    if isinstance(ecritures, int) and ecritures > PLAFOND_ECRITURES:
+        probs.append(f"`limits.max_writes`: at most {PLAFOND_ECRITURES} per run")
+    if "max_deletes" in lim:
+        n = lim["max_deletes"]
+        if not isinstance(n, int) or isinstance(n, bool) \
+                or not 0 <= n <= PLAFOND_SUPPRESSIONS:
+            probs.append(f"`limits.max_deletes`: 0 to {PLAFOND_SUPPRESSIONS} per run")
+    return probs
+
+
+def _probs_tableaux(c: dict) -> list[str]:
+    """`tables` : une liste sans doublon de numéros de tableau (au plus `MAX_TABLEAUX`)."""
+    tables = c.setdefault("tables", [])
+    if not isinstance(tables, list) or not all(
+            isinstance(t, int) and not isinstance(t, bool) and t > 0 for t in tables):
+        return ["`tables` is a list of table numbers the code may also write "
+                "(`data_write(datastore=…)`, `data_delete_row`)"]
+    if len(tables) > MAX_TABLEAUX:
+        return [f"`tables`: at most {MAX_TABLEAUX}"]
+    if len(set(tables)) != len(tables):
+        return ["`tables` names each table once"]
+    return []
 
 
 def _probs_ecritures(c: dict) -> list[str]:
@@ -114,8 +158,11 @@ def _probs_ecritures(c: dict) -> list[str]:
     declarees = c.setdefault("writes", [])
     if not isinstance(declarees, list) or not all(isinstance(d, str) for d in declarees):
         return ["`writes` is a list of `tool:op` names (e.g. \"folk_record:create\")"]
+    # `data_delete_row` : la suppression de lignes DANS les tableaux de l'exécution
+    # (`pont.SUPPRIMER`), déclarée comme une écriture, jamais chez un tiers.
     probs = [f"`writes`: {p}" for p in
-             (ec.probleme_de_declaration(d) for d in dict.fromkeys(declarees)) if p]
+             (ec.probleme_de_declaration(d) for d in dict.fromkeys(declarees)
+              if d != pont.SUPPRIMER) if p]
     if len(set(declarees)) != len(declarees):
         probs.append("`writes` names each write once")
     envoi = c.get("allow_sending", False)
@@ -282,14 +329,24 @@ async def executer(corps: dict, params: dict, *, fastmcp, sub: Optional[str],
                                      outils_cites.outils_cites(corps))
     if manque and _part_a_coup_sur(corps, manque["missing"]):
         return refus_hors_liste(manque)
+    # Un tableau de `tables` hors de l'org du run arrête tout AVANT le départ (le pont le
+    # rejuge à chaque appel). Celui que le lanceur nomme (`datastore`) n'est pas concerné.
+    declares = [t for t in corps.get("tables") or () if str(t) != str(datastore)]
+    dehors = await run_in_threadpool(pont.tableaux_hors_de_l_org, declares, org_id) \
+        if declares else []
+    if dehors:
+        raise moteur.RecetteRefusee(pont.CODE_TABLEAU_HORS_ORG,
+                                    pont.message_tableaux_hors_de_l_org(dehors, org_id))
     ecritures = pont.compteur_neuf()
     sortie = await pont_bac.executer_avec_pont(
         sources=corps["sources"], entrypoint=corps["entrypoint"], entree=params, sub=sub, org_id=org_id,
         appeler=pont.appeleur_de_recette(
             fastmcp, sub, datastore=datastore, ecrire=ecrire,
             ecritures=frozenset(corps.get("writes") or ()),
+            tableaux=frozenset(str(int(t)) for t in corps.get("tables") or ()),
             max_ecritures=lim.get("max_writes", 0), max_envois=lim.get("max_sends"),
-            compteur=ecritures),
+            compteur=ecritures, org_id=org_id,
+            max_suppressions=lim.get("max_deletes")),
         budget=pont_bac.Budget(appels=lim.get("max_calls"), unites=float(lim["max_units"]),
                                delai_s=float(lim["max_seconds"])))
     recu = {k: sortie.get(k) for k in ("ok", "calls", "units", "refused", "stopped")}

@@ -147,6 +147,31 @@ def refus(name: str) -> Optional[str]:
             "`oto_call`, or from a recipe. Add the tool to the agent's `tools` to allow it.")
 
 
+#: La marque d'un travail d'AGENT-RECETTE dont la recette épinglée déclare et cite
+#: `data_create_datastore` (`_declencheur_recette.lie_a_la_creation`) : posée par le
+#: serveur à la charge, jamais par l'appelant (retirée d'une charge enfilée à la main,
+#: `runner_jobs`), et lue seulement pour un travail de la famille `recette`.
+LIEN_A_LA_CREATION = "link_on_create"
+
+
+def refus_du_lien_a_la_creation() -> Optional[str]:
+    """Sync (base) : le refus du lien qu'`data_create_datastore(project_id=…)` fait par
+    `oto_project op=link`, ou None. Passe : hors travail hébergé, `oto_project` dans la
+    liste (un agent à modèle), ou un travail d'agent-recette MARQUÉ
+    (`LIEN_A_LA_CREATION`) dont la liste porte `data_create_datastore`. La marque n'ouvre
+    QUE ce lien : `refus("oto_project")` reste un refus pour tout autre chemin."""
+    from . import runner_models
+    verrou = verrou_org.travail_de_la_requete()
+    if verrou is None:
+        return None
+    charge = _charge(verrou.job_id)
+    if charge is not None and charge.get(LIEN_A_LA_CREATION) is True \
+            and charge.get("model_family") == runner_models.FAMILLE_RECETTE \
+            and "data_create_datastore" in _permis(charge):
+        return None
+    return refus("oto_project")
+
+
 def permis_du_travail(job_id: Optional[int]) -> frozenset:
     """Sync (base) : tout ce que le travail `job_id` peut appeler, au canonique — sa liste
     servie et les outils de l'hôte (`exiger`). Vide hors de l'hôte si le travail est

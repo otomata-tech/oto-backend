@@ -2095,7 +2095,8 @@ soit celui qui clique. Une seule définition, `runner_triggers._porteur_du_run`,
   et ne se relance que par son propriétaire, avec ou sans `handoff`, enchaînement
   compris : les membres, eux, lui écrivent dans Slack. **Un agent donné que son nouveau
   propriétaire n'a pas encore allumé** (`awaiting_owner`) ne se lance et ne se relance que
-  par lui, sinon 403 `trigger_awaiting_owner` : le run agirait avec ses comptes.
+  par lui, sinon 403 `trigger_awaiting_owner` : le run agirait avec ses comptes. Ni
+  chaîne ni app ne le lancent tant qu'il attend.
 - **L'abonnement** consommé est celui du propriétaire : la règle de prêt d'une retouche
   s'applique (`_abonnement.exiger_le_droit_de_modifier`, 400
   `subscription_personal_only`), jugée sur le modèle de l'agent — pour `rerun`, sur celui
@@ -2919,7 +2920,9 @@ personne. Même transfert (`_transferer`, `db.reprendre_trigger`) : le destinata
   sinon `403 trigger_awaiting_owner`. Allumé une fois, les droits ordinaires reprennent :
   qui peut le modifier l'allume et l'éteint. Éteindre reste ouvert tout du long. Le
   LANCER à la main d'ici là (`run_now`, `rerun`) suit la même règle et le même refus
-  (`can_run`) ; un maillon de chaîne part, lui, sous l'identité du run appelant.
+  (`can_run`). Tant qu'il attend, il ne part **ni en maillon de chaîne** (même lancé par
+  un travail de son propriétaire) **ni depuis une app** : même refus. Un agent simplement
+  mis en pause se chaîne comme avant.
   - Mémoire : `runner_triggers.don_a_allumer_at` (révision `20261230_0900_don_a_allumer`),
     la date du don, posée par `reprendre_trigger(eteindre=True)`, effacée par l'allumage ou
     par `take_over` (qui reprend a fait le geste) ; un second don la repose pour le
@@ -4340,7 +4343,10 @@ Module : `capabilities/_declencheur_recette.py`.
   recette, sa version, ses params ou son tableau est un geste de PROPRIÉTAIRE ou d'admin
   d'org (`recipe_owner_only` ; l'admin qui retouche l'agent d'un autre est journalisé, et
   `updated_by` le porte) — la règle de #1499 : le run part sous l'identité du
-  propriétaire. Un éditeur garde la pause, l'horaire, le libellé. Les contrôles de la
+  propriétaire. **Ce qu'un admin change attend le propriétaire** : la recette, sa
+  version, ses params ou son tableau modifiés par un autre que lui éteignent l'agent avec
+  la marque d'un agent donné (`don_a_allumer_at`, `awaiting_owner`) ; lui seul le
+  rallume (`trigger_awaiting_owner`, y compris `enabled: true` dans le même geste). Un éditeur garde la pause, l'horaire, le libellé. Les contrôles de la
   création sont rejoués : `hook_door_human_only` (webhook, jeton de délégation),
   `tools_human_only` (outils de la nouvelle recette hors du travail appelant ou de la liste
   déjà posée), tableau jugé écrivable pour le PROPRIÉTAIRE.

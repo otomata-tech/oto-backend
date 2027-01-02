@@ -760,3 +760,46 @@ def test_les_recettes_comptent_dans_ce_qui_ouvre():
     from oto_mcp.capabilities import apps
     assert "recipes" in apps._CE_QUI_OUVRE
 
+
+
+def test_une_recette_qui_declare_d_autres_tableaux_ne_part_pas_d_une_app(s):
+    s["versions"][("brouillons-factures", 3)] = {
+        "kind": "code", "sources": {}, "params": {"mois": {}}, "tables": [99]}
+    r = refus(consent, **LANCER)
+    assert (r.status, r.code) == (409, "recipe_unavailable") and "tables" in r.message
+    assert s["enfiles"] == []
+    clean = {**MANIFEST, "recipes": {"b": dict(MANIFEST["recipes"]["brouillons"])}}
+    assert any("`tables`" in p for p in M._recettes_de_l_auteur(AUTEUR, ORG, clean))
+
+
+def test_une_recette_qui_cree_des_tableaux_ne_part_pas_d_une_app(s):
+    """Le travail d'une app ne peut pas lier au projet : refusé avant le départ."""
+    s["versions"][("brouillons-factures", 3)] = {
+        "kind": "code", "sources": {}, "params": {"mois": {}},
+        "writes": ["data_create_datastore"]}
+    r = refus(consent, **LANCER)
+    assert (r.status, r.code) == (409, "recipe_unavailable")
+    assert "data_create_datastore" in r.message and s["enfiles"] == []
+    clean = {**MANIFEST, "recipes": {"b": dict(MANIFEST["recipes"]["brouillons"])}}
+    assert any("data_create_datastore" in p
+               for p in M._recettes_de_l_auteur(AUTEUR, ORG, clean))
+
+
+def test_une_recette_qui_supprime_exige_le_droit_de_retirer(s):
+    s["versions"][("brouillons-factures", 3)] = {
+        "kind": "code", "sources": {}, "params": {"mois": {}},
+        "writes": ["data_delete_row"]}
+    r = refus(consent, **LANCER)
+    assert (r.status, r.code) == (403, "recipe_not_open_to_role") and s["enfiles"] == []
+    clean = {**MANIFEST, "recipes": {"b": dict(MANIFEST["recipes"]["brouillons"])}}
+    assert any("remove: true" in p for p in M._recettes_de_l_auteur(AUTEUR, ORG, clean))
+
+
+def test_l_accord_dit_qu_une_recette_supprime(s, monkeypatch):
+    s["versions"][("brouillons-factures", 3)] = {
+        "kind": "code", "sources": {}, "params": {"mois": {}},
+        "writes": ["data_delete_row"]}
+    tables = {"factures": {**MANIFEST["tables"]["factures"], "remove": True}}
+    monkeypatch.setitem(APP, "manifest", {**MANIFEST, "tables": tables})
+    r = consent(**LANCER)["summary"]
+    assert "deletes rows of table “factures”" in str(r)

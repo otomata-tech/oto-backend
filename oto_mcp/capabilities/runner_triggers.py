@@ -421,7 +421,8 @@ class TriggerInput(BaseModel):
         "(`recipe_immutable`). The run is always the owner's: "
         "their rights on the table, their connectors. update is partial (an "
         "omitted key is kept, `datastore: null` clears it) and reserved to the owner or "
-        "an org admin (`recipe_owner_only`)."))
+        "an org admin (`recipe_owner_only`). A change by anyone but the owner switches "
+        "the agent off until the owner switches it back on (`awaiting_owner`)."))
 
 
 class ToolWarning(BaseModel):
@@ -1814,6 +1815,9 @@ def _porteur_du_run(ctx: ResolvedCtx, t: Optional[dict], *,
     enchaine = verrou_org.travail_de_la_requete() is not None
     niveau = _acces_agent.exiger(ctx, t, _acces_agent.ECRIRE + (
         () if au_nom_de_l_appelant or enchaine else ("viewer",)))
+    if t.get("awaiting_owner") and (enchaine or au_nom_de_l_appelant):
+        # Ni un maillon ni une app ne tiennent lieu de l'accord attendu.
+        raise _refus_d_attente()
     if au_nom_de_l_appelant:
         return ctx, None
     if not _acces_agent.lancable(t, niveau, enchaine=enchaine):
@@ -2815,17 +2819,29 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
             "cet agent joue une procédure avec un modèle : `recipe` se pose à la "
             "création d'un agent-recette et ne se change pas en cours de route. Crée un "
             "agent-recette (`op=create recipe=…`), puis supprime celui-ci.")
+    attendre_le_proprietaire = False
     if _declencheur_recette.est_recette(_actuel()):
         _refuser_les_champs_d_agent(inp)
         if inp.recipe is not None:
             champs["recipe"] = _repointer_un_agent_recette(
                 ctx, _actuel(), _declencheur_recette.spec(inp.recipe))
+            # Le run agit avec les comptes du propriétaire : ce qu'il joue, changé par
+            # un autre, attend son accord — la règle d'un agent donné (`give`).
+            attendre_le_proprietaire = (ctx.sub != _actuel().get("sub")
+                                        and champs["recipe"] != _actuel().get("recipe"))
         if inp.recipe is not None or "payload_mode" in champs:
             # Le corps transmis (`params.event`) se juge sur l'état EFFECTIF : une
             # recette re-épinglée ou un mode posé, chacun avec l'autre tel qu'il reste.
             _declencheur_recette.exiger_le_parametre_evenement(
                 ctx.org_id, champs.get("recipe") or _actuel().get("recipe") or {},
                 champs.get("payload_mode") or _actuel().get("payload_mode"))
+        if attendre_le_proprietaire:
+            if champs.get("enabled") is True:
+                raise AuthzDenied(
+                    403, "trigger_awaiting_owner",
+                    "changing what a recipe agent runs for someone else switches it off: "
+                    "only its owner switches it back on. Nothing was changed.")
+            champs["enabled"] = False
     if "procedure" in champs:
         # Repointer l'agent : la même règle qu'à sa pose, pour son PROPRIÉTAIRE — c'est
         # sous lui qu'il tourne et lit, quel que soit l'éditeur (#1499).
@@ -2874,7 +2890,8 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     eteindre = set(champs) <= {"enabled"} and champs.get("enabled") is False
     t = db.update_trigger(inp.trigger_id, ctx.org_id, champs,
                           hors_abonnement_d_autrui=None if eteindre else ctx.sub,
-                          par=ctx.sub)
+                          par=ctx.sub,
+                          attendre_le_proprietaire=attendre_le_proprietaire)
     if not t:
         lu.pop("t", None)   # relu APRÈS l'écriture refusée : l'état qui l'a refusée
         lu.pop("juge", None)
@@ -2904,11 +2921,16 @@ def _exiger_le_premier_allumage(ctx: ResolvedCtx, agent: Optional[dict]) -> None
     même règle (`_porteur_du_run`). Allumé une fois, les droits ordinaires reprennent.
     L'écriture le juge aussi (`db.update_trigger`)."""
     if agent and agent.get("awaiting_owner") and agent.get("sub") != ctx.sub:
-        raise AuthzDenied(
-            403, "trigger_awaiting_owner",
-            "cet agent vient d'être donné et son nouveau propriétaire ne l'a pas encore "
-            "allumé : d'ici là, lui seul peut l'allumer ou le lancer. Ensuite, ceux qui "
-            "peuvent le modifier le peuvent aussi.")
+        raise _refus_d_attente()
+
+
+def _refus_d_attente() -> AuthzDenied:
+    return AuthzDenied(
+        403, "trigger_awaiting_owner",
+        "cet agent attend l'accord de son propriétaire (il vient de lui être donné, ou "
+        "un autre a changé ce qu'il joue) : demande-lui de l'allumer (`op=update "
+        "enabled=true`). D'ici là, lui seul peut l'allumer ou le lancer à la main, et "
+        "ni une chaîne ni une app ne le lancent.")
 
 
 def _a_ajouter(outils: list[str]) -> dict:
@@ -3657,7 +3679,10 @@ CAPABILITIES += [
             DeclaredError(403, "trigger_awaiting_owner",
                           "`update enabled=true`, `run_now` ou `rerun` par un autre que le "
                           "propriétaire, sur un agent donné que celui-ci n'a pas encore "
-                          "allumé (`can_enable` et `can_run` le disent)"),
+                          "allumé (`can_enable` et `can_run` le disent) ; `update` qui "
+                          "change la recette d'un autre et l'allume dans le même geste ; "
+                          "maillon de chaîne ou lancement par une app d'un agent qui "
+                          "attend son propriétaire"),
             DeclaredError(403, "give_human_only",
                           "`op=give` depuis un agent hébergé (jeton de délégation)"),
             DeclaredError(400, "link_cycle",

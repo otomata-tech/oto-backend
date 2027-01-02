@@ -75,6 +75,12 @@ def test_les_connecteurs_a_flux_sont_ceux_quon_attend():
         # `stripe` (2026-12-14) : « Connect with Stripe », la Stripe App de l'instance
         # (`auth/stripe.py`), à côté de la clé restreinte collée.
         "stripe",
+        # `sellsy` (2026-12-10) : « Connect Sellsy », l'app publique de l'instance
+        # (code + PKCE, `auth/sellsy.py`), à côté de l'accès personnel collé.
+        "sellsy",
+        # `posthog` (2026-12-14) : « Connect with PostHog » (CIMD, client public, PKCE,
+        # US/EU — `auth/posthog.py`), alternative à la clé personnelle collée.
+        "posthog",
         # `sharepoint` (2026-10-05) : connexion Microsoft de la personne, même patron.
         # Le porteur `microsoft` (2026-10-08) : le compte Microsoft 365 garde le flux
         # du compte, `sharepoint` devient son premier service — un flux par carte,
@@ -115,9 +121,10 @@ def test_le_descripteur_ne_porte_ni_url_ni_nom_de_capacite():
             assert interdit not in blob, f"{name} : « {interdit} » dans le descripteur"
 
 
-def test_un_choix_ferme_a_toujours_des_options():
+def test_un_choix_ferme_a_toujours_des_options(monkeypatch):
     """Un select vide est indémarrable. La déclaration le refuse déjà ; ce test fige
     la garantie pour les descripteurs réellement servis."""
+    monkeypatch.setenv("OTO_POSTHOG_OAUTH_ENABLED", "1")
     for name in connector_flow.entries():
         for p in connector_flow.describe(name)["params"]:
             if p["required"]:

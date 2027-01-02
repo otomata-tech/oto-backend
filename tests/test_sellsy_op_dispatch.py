@@ -37,9 +37,11 @@ def client(monkeypatch):
     inst = MagicMock()
     monkeypatch.setattr("oto.tools.sellsy.SellsyClient",
                         MagicMock(return_value=inst))
-    monkeypatch.setattr("oto_mcp.access.resolve_credential_fields",
-                        lambda provider, **kw: {"client_id": "id",
-                                                "client_secret": "sec"})
+    from types import SimpleNamespace
+    monkeypatch.setattr("oto_mcp.access.resolve_credential",
+                        lambda provider, **kw: SimpleNamespace(
+                            config={}, fields={"client_id": "id",
+                                               "client_secret": "sec"}))
     return inst
 
 

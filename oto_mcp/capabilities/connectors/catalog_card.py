@@ -168,6 +168,9 @@ class ConnectFlow(BaseModel):
     # Can the gesture be undone generically — `DELETE /api/me/connectors/{name}/oauth`
     # (`me.connector_disconnect`)? `false` = no "Disconnect" button to show.
     disconnect: bool = False
+    # `true` = the flow is an alternative to the connector's form, which is already
+    # complete on its own: the card closes after a save and keeps "Connect" at hand.
+    alternative: bool = False
     # The consent return URL to register with the provider, DERIVED from the
     # environment (never hard-coded: a URL in prose lies as soon as it is read
     # from preprod, and consent fails on an incomprehensible `redirect_uri_mismatch`).

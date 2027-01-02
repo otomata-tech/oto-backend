@@ -1226,6 +1226,12 @@ _REGLAGES: tuple[Variable, ...] = (
              "les champs `client_*` du médecin. `1`, `true`, `yes`, `on` l'allument ; "
              "absente, vide ou un non l'éteignent ; toute autre valeur lève.",
              ("oto_mcp/alertes_slack_agents.py:79",)),
+    Variable("OTO_POSTHOG_OAUTH_ENABLED", Classe.REGLAGE, "",
+             "« Connect with PostHog » (`auth/posthog.py`) : bouton de la carte, départ, "
+             "retour et document client. `1`, `true`, `yes`, `on` l'ouvrent ; absente, "
+             "vide ou un non le ferment ; toute autre valeur lève. Fermé, la clé collée "
+             "continue et les comptes déjà connectés ainsi restent servis et renouvelés.",
+             ("oto_mcp/auth/posthog.py",)),
     Variable("OTO_CATALOGUE_CAUSES_DECIDE", Classe.REGLAGE, "",
              "Le catalogue des causes de panne d'agent DÉCIDE (`medecin_agents.py`) : une "
              "cause approuvée range une panne que la regex dit `inconnu` — sa classe et son "

@@ -16,6 +16,7 @@ from ...connectors import adresse_de_carte, api_apps
 from ... import providers, credentials_store, org_store
 from .._authz import ORG_ADMIN_OF
 from .._refus_de_pose import REFUS_DE_POSE, refus_de_pose
+from .._avis_de_retrait import avis_de_retrait
 from .._retrait_hubspot import REFUS_DE_DESINSTALLATION, desinstaller_avant_retrait
 from .._types import (AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding)
 
@@ -57,6 +58,8 @@ class OrgSecretDeleted(BaseModel):
     org_id: int
     provider: str
     deleted: bool
+    # Ce que ce retrait ne retire pas chez le fournisseur (`_avis_de_retrait`).
+    warning: Optional[str] = None
 
 
 class SetSecretInput(BaseModel):
@@ -119,8 +122,10 @@ def _set_secret(ctx: ResolvedCtx, inp: SetSecretInput) -> dict:
 def _delete_secret(ctx: ResolvedCtx, inp: DeleteSecretInput) -> dict:
     account = (inp.account or "").strip()
     desinstaller_avant_retrait(inp.provider, "org", str(inp.org_id), account)
+    avis = avis_de_retrait(inp.provider, "org", str(inp.org_id), account)
     deleted = org_store.delete_org_secret(inp.org_id, inp.provider, account=account)
-    return {"ok": True, "org_id": inp.org_id, "provider": inp.provider, "deleted": deleted}
+    return {"ok": True, "org_id": inp.org_id, "provider": inp.provider, "deleted": deleted,
+            "warning": avis}
 
 
 CAPABILITIES += [

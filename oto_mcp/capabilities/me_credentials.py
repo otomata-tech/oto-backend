@@ -37,6 +37,7 @@ from ..connectors import adresse_de_carte, api_apps, destination_de_carte
 from .. import access, providers, credentials_store, db, journal_secrets, roles
 from ._authz import SUB_ONLY, _refus_chef_d_equipe, _refus_org_admin
 from ._refus_de_pose import REFUS_DE_DESTINATION
+from ._avis_de_retrait import avis_de_retrait
 from ._retrait_hubspot import REFUS_DE_DESINSTALLATION, desinstaller_avant_retrait
 from ._types import (AuthzDenied, Capability, DeclaredError, ResolvedCtx,
                      RestBinding)
@@ -534,12 +535,13 @@ def _clear(ctx: ResolvedCtx, inp: CredentialClearInput) -> dict:
     account = (inp.account or "").strip()
     entity_type, entity_id = _scoped_entity(ctx, scope, org_id)
     desinstaller_avant_retrait(inp.provider, entity_type, entity_id, account)
+    avis = avis_de_retrait(inp.provider, entity_type, entity_id, account)
     credentials_store.clear_credential(entity_type, entity_id, inp.provider,
                                        account=account)
     # `warning` TOUJOURS présent, `None` = rien à signaler : c'est ce qui distingue
     # « aucun agent programmé n'en dépend » d'un serveur trop vieux pour le savoir.
     out = {"ok": True, "provider": inp.provider, "account": account, "scope": scope,
-           "warning": None}
+           "warning": avis}
     # ⚠️ DIRE ce que ce retrait casse, tout de suite et à celui qui le fait (oto#59).
     # Le 03/09/2026, une clé a disparu et une douzaine de passages programmés ont
     # tourné à l'aveugle pendant 36 h. Personne n'avait rien fait de mal : rien ne
@@ -557,7 +559,7 @@ def _clear(ctx: ResolvedCtx, inp: CredentialClearInput) -> dict:
                 noms = ", ".join(f"`{t.get('label') or t.get('procedure')}`"
                                  for t in casses[:5])
                 reste = len(casses) - 5
-                out["warning"] = (
+                out["warning"] = (f"{avis} " if avis else "") + (
                     f"{len(casses)} agent(s) programmé(s) de cette org utilisent "
                     f"`{inp.provider}` : {noms}" + (f", et {reste} de plus" if reste > 0 else "")
                     + ". Ils continueront de partir à l'heure et échoueront en vol, "

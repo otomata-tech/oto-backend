@@ -57,3 +57,10 @@ DESCRIPTION = (
     "person's profile, a company's data, the technologies it uses and its open job "
     "postings. You only pay for what is found, on your own Pipecorn API key."
 )
+
+# The names, search words, reasons and companies a caller writes: the call log keeps their
+# size, never the value (`journal_valeurs.py`).
+VALEURS_LIBRES = {
+    "pipecorn": "firstname lastname keyword",
+    "pipecorn_act": "firstname lastname keyword reason companies",
+}

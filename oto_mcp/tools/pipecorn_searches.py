@@ -70,7 +70,7 @@ def _person(item: dict) -> dict:
     lead = item.get("lead") if isinstance(item.get("lead"), dict) else {}
     company = item.get("company") if isinstance(item.get("company"), dict) else {}
     name = " ".join(str(x) for x in (lead.get("first_name"), lead.get("last_name")) if x)
-    out = {"full_name": name or None, "title": lead.get("title"),
+    out = {"lead_id": lead.get("id"), "full_name": name or None, "title": lead.get("title"),
            "linkedin_url": lead.get("linkedin_url"), "location": lead.get("location"),
            "company": company.get("name"), "company_website": company.get("website"),
            "company_linkedin_url": company.get("linkedin_url"),

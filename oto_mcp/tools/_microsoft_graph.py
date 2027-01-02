@@ -281,14 +281,36 @@ def attachment(client, message_id: str, *, attachment_id: Optional[str] = None,
         contenu.content
 
 
+#: Graph's codes for an account without an Exchange Online mailbox (no licence with
+#: mail, or a directory with no Exchange at all). Sorted by code whatever the status:
+#: Microsoft answers 401 for some and 404 for others.
+_SANS_BOITE = frozenset({"OrganizationFromTenantGuidNotFound",
+                         "MailboxNotEnabledForRESTAPI", "MailboxNotSupportedForRESTAPI"})
+
+
 def upstream_message(e, label: str, conflict: Optional[str] = None) -> str:
     """Graph's refusal, said for the agent: what it means, and the gesture."""
     status = e.status_code
     body = e.body if isinstance(e.body, dict) else {}
-    detail = str((body.get("error") or {}).get("message") or e.body or "")[:400]
+    erreur = body.get("error") or {}
+    code = str(erreur.get("code") or "") if isinstance(erreur, dict) else ""
+    detail = str((erreur.get("message") if isinstance(erreur, dict) else None)
+                 or e.body or "")[:400]
+    if code in _SANS_BOITE:
+        return (f"Microsoft Graph: no Exchange Online mailbox was found for this "
+                f"Microsoft account (HTTP {status}, {code}). A Microsoft 365 "
+                f"administrator of its organization can assign it a licence with "
+                f"Exchange; a guest account may instead need to reconnect on its own "
+                f"organization's directory. {detail}").strip()
     if status == 401:
-        return (f"Microsoft Graph rejects the token (HTTP 401): reconnect from "
-                f"your connectors, \"{label}\". {detail}").strip()
+        quoi = f" [{code}]" if code else ""
+        # Mail and calendar only: SharePoint, Teams or OneNote never need a mailbox.
+        # `InvalidAuthenticationToken` is about the token, not the mailbox.
+        boite = (" — if it persists after reconnecting, the account may have no "
+                 "Exchange Online mailbox"
+                 if "Outlook" in label and code != "InvalidAuthenticationToken" else "")
+        return (f"Microsoft Graph rejects the token (HTTP 401){quoi}: reconnect from "
+                f"your connectors, \"{label}\"{boite}. {detail}").strip()
     if status == 403:
         return (f"Microsoft Graph denies access (HTTP 403): this Microsoft account does "
                 f"not have rights on this item, or its organization blocks oto. "

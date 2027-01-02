@@ -56,6 +56,9 @@ _KNOWN: dict[str, str] = {
     # Client ID Metadata Document read, unauthenticated, by a remote MCP server's
     # authorization server (`auth/mcp_discovery.py`) — its URL is our client id.
     "/api/custom-api/oauth/client.json": NATURE,
+    # PostHog's own Client ID Metadata Document (`auth/posthog.py`), read by PostHog.
+    "/api/posthog/oauth/client.json": NATURE,
+    "/api/posthog/oauth/callback": NATURE,
     "/api/linkedin_ads/oauth/callback": NATURE,
     "/api/mento/oauth/callback": NATURE,
     # Écran d'autorisation WordPress (mot de passe d'application) : même geste de
@@ -65,6 +68,7 @@ _KNOWN: dict[str, str] = {
     "/api/slack/oauth/callback": NATURE,
     # Installation de la Stripe App de l'instance (Stripe Apps OAuth).
     "/api/stripe/oauth/callback": NATURE,
+    "/api/sellsy/oauth/callback": NATURE,
     # --- Webhooks : un tiers appelle, non authentifié côté Logto.
     # (`/api/unipile/webhook` a quitté cette liste le 2026-08-29, #581 : dormant depuis
     #  la v2 du fournisseur — plus aucun appelant légitime, donc plus de route.)

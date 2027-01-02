@@ -32,7 +32,8 @@ def test_zoho_has_no_platform_auth_mode():
 #: The connectors whose instance-app SECRETS live in the vault, PLATFORM scope
 #: (`credentials_store.set_app_secret`, `entity_id = app:instance`): same invariant.
 _APP_INSTANCE = ("microsoft", "sharepoint", "jefacture", "mento", "instagram_meta", "hubspot",
-                 "slack", "linkedin_ads", "meta_ads", "stripe")
+                 "slack", "linkedin_ads", "meta_ads", "stripe",
+                 "sellsy")
 
 
 @pytest.mark.parametrize("name", _APP_INSTANCE)

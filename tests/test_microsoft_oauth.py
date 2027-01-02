@@ -365,7 +365,9 @@ def test_sans_reglages_le_refus_nomme_la_cle(env, monkeypatch):
     assert env.auth.app_disponible(SUB) is False
     with pytest.raises(RuntimeError) as e:
         env.auth.app()
-    assert "client_secret" in str(e.value) and '"connector": "microsoft"' in str(e.value)
+    # La clé manquante est nommée ; la commande de l'opérateur part aux journaux.
+    assert "client_secret" in str(e.value)
+    assert "oto_admin_connector_setting" not in str(e.value)
 
 
 def test_le_dialogue_d_un_service_demande_ses_scopes(env):
@@ -479,7 +481,7 @@ def test_retour_refuse_sans_state_ou_sur_refus(env):
     assert _callback({"code": "c", "state": "faux"})[0] == "error"
     etat = env.auth.make_state(SUB, ORG, "", SERVICE)
     issue, out = _callback({"error": "access_denied", "state": etat})
-    assert out["location"].endswith("?connector=sharepoint&connect=denied"), (
+    assert out["location"].endswith(f"/o/{ORG}/connectors?connector=sharepoint&connect=denied"), (
         "un refus chez Microsoft n'est pas un refus d'oto (`forbidden`) — oto-app#11")
     env.coeur.auth.exchange_code.assert_not_called()
     assert not env.coffre.lignes
@@ -494,7 +496,7 @@ def test_retour_quand_l_organisation_exige_un_administrateur(env):
     issue, out = _callback({"error": "access_denied", "state": etat,
                             "error_description": "AADSTS90094: The grant requires admin "
                                                  "permission. Trace ID: x"})
-    assert out["location"].endswith("?connector=sharepoint&connect=admin_required")
+    assert out["location"].endswith(f"/o/{ORG}/connectors?connector=sharepoint&connect=admin_required")
     assert not env.coffre.lignes
     assert _callback({"error": "access_denied", "state": etat,
                       "error_description": "AADSTS65001: The user or administrator has "
@@ -514,7 +516,7 @@ def test_retour_quand_entra_refuse_l_annuaire(env):
     etat = env.auth.make_state(SUB, ORG, "", SERVICE, "contoso.onmicrosoft.com")
     issue, out = _callback({"error": "invalid_request", "state": etat,
                             "error_description": "AADSTS90002: Tenant not found."})
-    assert out["location"].endswith("?connector=sharepoint&connect=error")
+    assert out["location"].endswith(f"/o/{ORG}/connectors?connector=sharepoint&connect=error")
 
 
 # ── Plusieurs comptes, plusieurs services : se connecter AJOUTE ─────────────
@@ -941,7 +943,8 @@ def _etat_approbation(env):
 def test_retour_d_approbation_donnee_n_ecrit_rien(env):
     etat = _etat_approbation(env)
     issue, out = _callback({"admin_consent": "True", "tenant": "un-guid", "state": etat})
-    assert out["location"].endswith("/connectors?connector=sharepoint&connect=admin_approved")
+    assert out["location"].endswith(
+        f"/connectors?orgId={ORG}&connector=sharepoint&connect=admin_approved")
     # Le lien d'approbation ne sert qu'une fois.
     assert _callback({"admin_consent": "True", "tenant": "un-guid", "state": etat}
                      )[0] == "error"
@@ -1601,3 +1604,39 @@ def test_un_compte_graph_seul_se_renouvelle_comme_avant(env):
     env.auth.access_token_for(SUB, SERVICE)
     assert env.coffre.meta("jane@contoso.example")["scopes"] == \
         "Files.ReadWrite.All Sites.ReadWrite.All"
+
+
+# --- retours d'expérience du 14/12/2026 (première connexion Outlook) -----
+
+def test_retour_d_approbation_garde_l_org_qui_a_demande(env):
+    """L'administrateur qui approuve peut ne pas être membre de l'org : l'org voyage
+    en query, jamais dans le chemin, où elle lui serait refusée."""
+    etat = _etat_approbation(env)
+    org = env.auth.verify_admin_state(etat).org
+    _, out = _callback({"admin_consent": "True", "tenant": "un-guid", "state": etat})
+    assert f"/connectors?orgId={org}&connector=sharepoint&connect=admin_approved" in (
+        out["location"])
+
+
+def test_le_lien_d_approbation_sans_carte_revient_sur_le_premier_service(env):
+    from oto_mcp.capabilities.registry import CAPABILITIES
+
+    cap = next(c for c in CAPABILITIES if c.key == "me.microsoft_admin_consent")
+    ctx = types.SimpleNamespace(sub=SUB)
+    cap.handler(ctx, cap.Input(services=["outlook", "outlook_calendar"]))
+    etat = env.auth.verify_admin_state(env.coeur.auth.admin_consent_url.call_args.args[2])
+    assert etat.connector == "outlook", "une approbation d'Outlook revient sur Outlook"
+    cap.handler(ctx, cap.Input())
+    etat = env.auth.verify_admin_state(env.coeur.auth.admin_consent_url.call_args.args[2])
+    assert etat.connector == "sharepoint", "sans service ni carte : SharePoint, comme avant"
+
+
+def test_app_non_configuree_ne_montre_pas_la_commande_operateur(env, monkeypatch):
+    """Ce texte s'affiche tel quel sur la carte d'un client : la commande de
+    l'opérateur va aux journaux, jamais à la personne."""
+    monkeypatch.setattr(env.auth, "coordonnees_manquantes",
+                        lambda: ["client_id", "client_secret"])
+    with pytest.raises(RuntimeError) as e:
+        env.auth.app()
+    assert "oto_admin_connector_setting" not in str(e.value)
+    assert "Nothing to do on your account" in str(e.value)

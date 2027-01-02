@@ -1,9 +1,11 @@
-"""The receiver of Pipecorn's company imports — an address oto hosts, that only acknowledges.
+"""The receiver of Pipecorn's company imports and advanced searches — an address oto hosts,
+that only acknowledges.
 
-Pipecorn's company search (`POST /accounts/search`) REQUIRES a `webhook_url` and POSTs the
-imported companies there. oto reads the same companies itself, by polling `GET /lists/{id}`
-with the key that started the import (`tools/pipecorn_searches.py`): it needs nothing from
-the POST. So the address is GENERATED here, on the instance's own host, never supplied by
+Pipecorn's company search (`POST /accounts/search`) and advanced people search (`POST
+/leads/advanced_search`) REQUIRE a `webhook_url` and POST the companies or the leads there.
+oto reads the same results itself, by polling `GET /lists/{id}` or `GET /searches/{id}` with
+the key that started them (`tools/pipecorn_searches.py`, `tools/pipecorn_account.py`): it
+needs nothing from the POST. So the address is GENERATED here, on the instance's own host, never supplied by
 the caller — a third party's address would receive the import, and a client that filters
 outgoing calls refuses one:
 

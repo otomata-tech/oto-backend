@@ -11,6 +11,8 @@ est faite — un passage coupé reprend à la première étape non notée :
 0. `perimetre` — les partants revus (un compte entré dans une autre org reste) ;
    `sonde`    — les droits de suppression du stockage éprouvés sur un objet témoin
    (`archives.sonder`), avant tout geste irréversible ;
+   `releve`   — le stockage ne porte aucune archive que le registre ne cite pas
+   (`archives.verifier_au_depart`), rejoué tant que `objets` n'est pas fait ;
    `repetition` — la purge jouée puis ANNULÉE, avant tout geste irréversible ;
 1. `objets`   — les objets du stockage que l'org désigne (lus en base, donc AVANT elle),
    retirés pour de bon : sur un seau versionné, versions et marqueurs compris ;
@@ -33,7 +35,7 @@ import logging
 import os
 from datetime import datetime, timedelta, timezone
 
-from . import archives, demandes, externes, purge
+from . import alerte, archives, demandes, externes, purge
 from .perimetre import Instantane, rafraichir
 
 _log = logging.getLogger("oto_mcp.effacement")
@@ -71,6 +73,8 @@ def passer(*, dry_run: bool = False) -> dict:
             out["echecs"] += 1
             continue
         out["terminees" if fini else "en_attente"] += 1
+    # Même sans rien à faire avancer : un courriel refusé hier repart.
+    alerte.signaler_arretes()
     return out
 
 
@@ -104,6 +108,11 @@ def avancer(d: dict) -> bool:
             # effacée en base et ses archives intactes.
             s3, seau = media_store.client_et_seau()
             noter("sonde", archives.sonder(s3, seau, d["id"]))
+        if "objets" not in recu:
+            # Rejoué à chaque passage jusqu'au premier geste irréversible : ce qui le précède
+            # peut échouer des jours de suite, et le stockage changer entre-temps.
+            s3, seau = media_store.client_et_seau()
+            noter("releve", archives.verifier_au_depart(conn, s3, seau, d["id"]))
         if "repetition" not in recu:
             # La purge jouée puis annulée, AVANT tout geste irréversible hors base : une
             # clé étrangère qui la ferait échouer à mi-chemin lève ici.

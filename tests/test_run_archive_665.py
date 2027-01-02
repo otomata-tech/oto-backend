@@ -196,7 +196,7 @@ def test_main_inscrit_avant_de_supprimer_et_rien_sans_inscription(monkeypatch, i
     monkeypatch.setattr(arch, "_refuser_jour_non_consolide", lambda c, j: None)
     monkeypatch.setattr(arch, "_objet_present", lambda s, b, k: None)
     monkeypatch.setattr(arch, "_export_jour", lambda c, s, b, m: f"k/{m}")
-    monkeypatch.setattr(arch, "_verify_archive", lambda s, b, k, n: journal.append("relu"))
+    monkeypatch.setattr(arch, "_prouver", lambda *a: journal.append("relu") or (5, [1]))
 
     def _record(c, m, k, n):
         if not inscription_ok:
@@ -204,7 +204,8 @@ def test_main_inscrit_avant_de_supprimer_et_rien_sans_inscription(monkeypatch, i
         journal.append("inscrit")
 
     monkeypatch.setattr(arch, "_record_archive", _record)
-    monkeypatch.setattr(arch, "_delete_jour", lambda c, m, p: journal.append("supprimé") or 5)
+    monkeypatch.setattr(arch, "_delete_jour", lambda c, ids, p: journal.append("supprimé") or 5)
+    monkeypatch.setattr(arch, "_refuser_lignes_tardives", lambda *a: None)
     monkeypatch.setattr("sys.argv", ["archive_tool_calls.py"])
     if inscription_ok:
         assert arch.main() == 0

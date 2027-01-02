@@ -382,6 +382,7 @@ def journal_tokens(*, dry_run: bool = True) -> dict:
     from . import journal_secrets
     from .api import routes as api_routes
     from .db import journal_purge
+    from .journal_verrou import ArchivageEnCours
     # `make_routes` ne fait que capturer le verifier au montage (cf.
     # `tests/api/test_api_routes_table_frozen.py`) : un objet nu suffit à obtenir
     # la table, et c'est elle qui déclare `{token}` / `{code}`.
@@ -391,11 +392,14 @@ def journal_tokens(*, dry_run: bool = True) -> dict:
         raise RuntimeError(
             "aucune route à paramètre secret déclarée — la table de routes n'a pas "
             "été montée, la purge ne saurait pas quoi chercher")
-    out: dict = {"applied": not dry_run,
-                 "routes": journal_purge.purge_route_tokens(plans, dry_run=dry_run)}
-    out["args"] = journal_purge.purge_arg_tokens(
-        journal_secrets.secret_arg_names_by_tool(), journal_secrets.mask,
-        dry_run=dry_run)
+    out: dict = {"applied": not dry_run}
+    try:
+        out["routes"] = journal_purge.purge_route_tokens(plans, dry_run=dry_run)
+        out["args"] = journal_purge.purge_arg_tokens(
+            journal_secrets.secret_arg_names_by_tool(), journal_secrets.mask,
+            dry_run=dry_run)
+    except ArchivageEnCours as e:
+        raise ActeInacheve(f"journal-tokens : {e}") from e
     return out
 
 

@@ -68,6 +68,7 @@ from oto_mcp.db import _connect
 from oto_mcp.db.sub_aliases import AliasNonResolvable
 from oto_mcp.db.users import (_MEMBERSHIP_TABLES, _PK_SUB_TABLES, _SUB_COLUMNS,
                               repointer_patrimoine)
+from oto_mcp.journal_verrou import ecarter_l_archivage
 
 _TIMEOUTS = ("SET LOCAL statement_timeout = '15s'", "SET LOCAL lock_timeout = '5s'")
 TAILLE_LOT = 20_000
@@ -281,6 +282,8 @@ def lots(paires: list[tuple[str, str]], *, apply: bool, taille: int = TAILLE_LOT
                 with connect() as conn:
                     for s in _TIMEOUTS:
                         conn.execute(s)
+                    if apply and table == "tool_calls":
+                        ecarter_l_archivage(conn)
                     n = conn.execute(sql, {"olds": olds, "news": news, "a": a,
                                            "b": a + taille}).rowcount or 0
                     if apply:

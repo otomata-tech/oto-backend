@@ -170,7 +170,7 @@ class _Trace:
 
     def execute(self, sql, params=()):
         self.sql.append(" ".join(sql.split()))
-        return _Res()
+        return _Res(one={"ok": True} if "pg_try_advisory_xact_lock_shared" in sql else None)
 
 
 def test_la_transaction_ne_touche_pas_ce_que_les_lots_repointent():
@@ -205,6 +205,8 @@ class _ConnLot:
                         else {"lo": None, "hi": None})
         if sql.startswith("SET LOCAL"):
             return _Res()
+        if "pg_try_advisory_xact_lock_shared" in sql:
+            return _Res(one={"ok": True})
         if (params or {}).get("a") == self.echoue_a:
             raise RuntimeError("canceling statement due to statement timeout")
         self.journal.append(("lot", params["a"], params["b"]))

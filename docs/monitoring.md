@@ -536,9 +536,9 @@ suppression — si l'inscription échoue, rien n'est supprimé. La page d'un run
 `message` (« Contenu archivé le … ») à afficher **à la place** du contenu. Le registre
 est lu, jamais déduit d'un corps absent : un run sans appel entre ses bornes n'est pas un
 run archivé. Rendu côté front : à faire dans `oto-dashboard` (le champ est servi).
-⚠️ Le timer exécute une **copie installée** du script (`/usr/local/sbin/oto-journal-archive.py`,
-cf. l'unité) : elle doit être rafraîchie depuis `deploy/archive_tool_calls.py` avant le
-premier tir qui archive, sinon le jour part sans être inscrit.
+Le timer exécute le script **de la version en service** : la livraison de production réécrit
+l'unité vers l'arbre de la couleur active (`install_timers` de `deploy/oto-backend.sh`,
+#1807). Rien à recopier à la main : une version livrée le soir archive dès la nuit suivante.
 
 ## Les deux surfaces (mêmes capacités, ADR 0009/0042)
 
@@ -1023,7 +1023,8 @@ le … » (registre `journal_archives`, #665 — cf. plus haut).
 
 **Trois précautions dans le script, chacune payée par une mesure du jour même :**
 - **La suppression n'est autorisée que par une RELECTURE de l'archive** (téléchargée,
-  décompressée, parsée, recomptée contre la base). Comparer la taille déposée à la taille
+  décompressée, parsée), et elle ne vise que les `id` relus dans l'archive, jamais une
+  plage de dates. Comparer la taille déposée à la taille
   locale prouve que l'upload n'a rien perdu — pas que l'export contenait tout, ni qu'il se
   relit. Sur une opération irréversible, la seule preuve est de refaire le chemin.
 - **Le jour doit être ENTIÈREMENT sorti de la fenêtre.** Archiver un jour à cheval
@@ -1042,7 +1043,7 @@ LIT avant d'agir :
 
 | registre `journal_archives` | objet S3 | ce que fait le passage |
 | --- | --- | --- |
-| absent | absent | nominal : export, relecture, inscription, suppression |
+| absent | absent | nominal : export, puis la même preuve que l'adoption (même compte, aucun doublon, chaque `id` couvert), inscription, suppression |
 | présent | présent | **reprise** : relit l'objet, exige son compte = l'inscription et CHAQUE ligne restante présente par son `id`, puis finit la suppression — sans réexporter |
 | absent | présent | passage coupé entre dépôt et inscription, ou `--export-only` : l'objet est **adopté** (inscrit, pas réécrit) s'il porte exactement les lignes en base — même compte, aucun doublon, chaque `id` couvert |
 | présent | absent | erreur |
@@ -1052,6 +1053,8 @@ supprimé : objet relu à un autre compte que l'inscription (remplacé ou tronqu
 sans inscription qui n'est pas l'export de ce qui reste, ligne entrée dans le jour après
 l'export, inscription qui désigne un autre objet, objet inscrit introuvable — ce dernier
 cas est le plus grave : ne PAS retirer l'inscription pour réexporter, retrouver l'objet.
+Une ligne entrée dans le jour APRÈS la preuve n'est pas supprimée non plus : le passage
+supprime ce que l'archive porte, puis s'arrête sur la même erreur, qui la nomme.
 L'export lui-même refuse d'écrire sur un objet existant, et un refus d'accès au `HEAD`
 n'est jamais pris pour une absence. Une inscription ne se réécrit plus (elle se posait
 en `ON CONFLICT DO UPDATE`). Bancs : `tests/deploy/test_archive_journal_reprise_1197.py`.
@@ -1089,9 +1092,8 @@ chaque lot de 20 000 relisait la table depuis son début (ou toute la table, sel
 — 53 s pour un mois d'un million de lignes à l'étude, plus de 3 h estimées pour
 septembre 2026 (8 à 9 M lignes sur ~12 M). Elle filtre maintenant sur la PLAGE
 `created_at >= début AND created_at < fin` (bornes calculées par la base dans le fuseau
-de la session, le même que celui du `date_trunc` qui compte les mois), sert
-`idx_tool_calls_created_at`, et chaque lot repart de la date de la dernière ligne
-supprimée : il ne relit ni la table ni ce qui est déjà purgé. L'export lit la même plage,
+de la session, le même que celui du `date_trunc` qui compte les mois) et sert
+`idx_tool_calls_created_at`. L'export lit la même plage,
 sans `ORDER BY` (les lignes sortent dans l'ordre de lecture, chacune porte son `id`).
 Mesuré sur une base jetable de 6 M lignes, DDL et 13 index réels, mois de 1,94 M lignes :
 
@@ -1113,6 +1115,12 @@ checkpoints. Sans pause, ~60 Mo/s atteindraient ce plafond en une vingtaine de s
 Septembre avec la pause : ~450 lots, une dizaine de minutes de suppression, loin du
 `TimeoutStartSec=3h`.
 
+Depuis le 31/12/2026, la plage sert à la preuve, plus à la suppression : celle-ci prend, par
+lots de 20 000 et par la clé primaire, les `id` relus dans l'archive. Mesuré sur une base
+jetable, un jour de 1 M de lignes dans une table de 5 M (deux index) : preuve 3,4 s contre
+2,1 s pour l'ancienne relecture, suppression sans pause 2,5 s contre 3,7 s, une dizaine de Mo
+de mémoire en plus. Le coût suit le nombre de lignes du jour, pas la taille des arguments.
+
 **Où il tourne** : sur la box, en travail planifié, jamais dans le processus MCP —
 mono-boucle, et c'est ce même journal qui l'a gelé le 27/08. Un verrou consultatif PG
 protège de deux exécutions simultanées (prod et preprod partagent la base). Options :
@@ -1120,8 +1128,7 @@ protège de deux exécutions simultanées (prod et preprod partagent la base). O
 c'est ce qui permet d'éprouver le chemin réel sans engager la moitié irréversible ; le
 passage suivant adopte l'objet déposé, cf. plus haut), `--retention-days N` (ou
 `OTO_JOURNAL_RETENTION_DAYS`), `--pause S` (entre deux lots de suppression).
-⚠️ Le timer n'est pas posé par le déploiement : passer au quotidien demande d'installer
-`deploy/oto-journal-archive.timer` sur la box et de recharger systemd.
+Le timer et son unité sont posés par la livraison de production (`install_timers`, #1807).
 
 ⚠️ **La rétention à 90 jours n'effaçait rien avant fin octobre 2026** : à sa mise en
 place, le journal ne remontait qu'au 28/07. Un premier passage qui ne supprime rien était
@@ -1140,6 +1147,16 @@ oto-mcp maintenance journal-tokens --apply    # réécrit
 durée), sa route est ramenée à la forme réduite et l'argument secret à son empreinte.
 Ce qu'elle cherche est **dérivé de la même déclaration** que le masquage à l'écriture —
 pas d'une seconde liste qui divergerait.
+
+**Jamais pendant l'archivage** (`oto_mcp/journal_verrou.py`). L'archivage prouve ses lignes
+par leur `id` : une ligne réécrite entre son export et sa suppression partirait au froid avec
+son ancien contenu. Tout geste qui réécrit des lignes de `tool_calls` prend donc le verrou de
+l'archivage, partagé, le temps de sa transaction : `journal-tokens --apply` (sortie 1), la
+fusion de comptes (`migrate_sub`) et `scripts/repointer_residus_alias.py`. Verrou tenu, il
+lève `ArchivageEnCours` et n'écrit rien : le rejouer une fois l'archivage fini. Dans l'autre
+sens, un archivage qui démarre pendant une réécriture abandonne, et reprend au tir suivant.
+L'écriture ordinaire d'un appel ne prend pas ce verrou. Une archive déjà déposée n'est pas
+réparée par ce geste.
 
 ⚠️ **À blanc par défaut, hors timer et hors `all`** (comme `journal-tokens`, #558) :
 elle réécrit des lignes servies aux lentilles de supervision, sur une base **partagée

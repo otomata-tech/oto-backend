@@ -12,6 +12,9 @@ lentilles de supervision, il cesse seulement de nommer le secret.
 
 Ce module ne décide de RIEN : il reçoit les plans dérivés de la table de routes
 servie et une fonction de masque. Deux listes divergeraient ; il n'y en a qu'une.
+
+Une passe qui écrit s'écarte de l'archivage du journal (`journal_verrou`) : pendant qu'il
+tourne, elle lève `ArchivageEnCours` sans rien écrire. Se rejoue telle quelle.
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ import json
 import logging
 from typing import Callable, Iterable
 
+from ..journal_verrou import ecarter_l_archivage
 from ._conn import _connect
 
 logger = logging.getLogger(__name__)
@@ -50,6 +54,8 @@ def purge_route_tokens(plans, *, dry_run: bool = True) -> dict:
     """Réduit les routes REST qui portent encore leur jeton. `{route: compte}`."""
     out: dict[str, int] = {}
     with _connect() as conn:
+        if not dry_run:
+            ecarter_l_archivage(conn)
         for prefixe, reduit, plus_specifiques in plans:
             where, params = _conditions(prefixe, reduit, plus_specifiques)
             if dry_run:
@@ -114,7 +120,10 @@ def purge_arg_tokens(champs_par_outil: dict[str, frozenset],
     if dry_run or not a_reparer:
         return out
     with _connect() as conn:
-        for rid, neuf in a_reparer:
+        ecarter_l_archivage(conn)
+        # Le compte des lignes réécrites, pas des lignes lues : une ligne archivée entre la
+        # lecture et ce verrou n'est plus en base.
+        out["rows"] = sum(
             conn.execute("UPDATE tool_calls SET args = %s::jsonb WHERE id = %s",
-                         (json.dumps(neuf), rid))
+                         (json.dumps(neuf), rid)).rowcount for rid, neuf in a_reparer)
     return out

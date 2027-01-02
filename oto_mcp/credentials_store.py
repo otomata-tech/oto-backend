@@ -135,7 +135,9 @@ def sharing_for_vault_rows(
             f"WHERE (entity_type, entity_id, connector, account) IN ({clause})",
             params).fetchall()
     return {(r["entity_type"], r["entity_id"], r["connector"], r["account"]):
-            (r["share_mode"], r["share_down"] or [], r["share_side"] or [])
+            (_mode_lu(r["connector"], r["share_mode"])
+             if r["entity_type"] == PLATFORM else r["share_mode"],
+             r["share_down"] or [], r["share_side"] or [])
             for r in rows}
 
 
@@ -241,6 +243,22 @@ def set_instance_sharing(entity_type: str, entity_id: str, connector: str,
     return True
 
 
+#: Connectors for which a platform row left `open` is read `closed` once the registry
+#: declares no free tier (`platform_key_open=False`): only a grant serves the key, and
+#: nothing is written to the vault. A NAMED list, never a rule over every connector: a
+#: connector absent from it keeps reading its rows as they are.
+OUVERTURE_IGNOREE = frozenset({"apollo"})
+
+
+def _mode_lu(connector: str, share_mode: str) -> str:
+    """The `share_mode` of a platform row, as resolution and its views read it."""
+    if connector in OUVERTURE_IGNOREE:
+        c = providers.REGISTRY.get(connector)
+        if not (c and c.platform_key_open):
+            return "closed"
+    return share_mode
+
+
 def list_platform_instances(provider: str) -> list[dict]:
     """ADR 0044 §F : les instances scope PLATEFORM d'un `provider` (label + partage +
     meta), SANS secret (le gagnant est déchiffré à part via `get_credential`, chemin chaud
@@ -251,7 +269,7 @@ def list_platform_instances(provider: str) -> list[dict]:
             "SELECT entity_id AS label, share_mode, share_down, share_side, meta "
             "FROM connector_credentials WHERE entity_type=%s AND connector=%s "
             "ORDER BY set_at DESC", (PLATFORM, provider)).fetchall()
-    return [{"label": r["label"], "share_mode": r["share_mode"],
+    return [{"label": r["label"], "share_mode": _mode_lu(provider, r["share_mode"]),
              "share_down": r["share_down"] or [], "share_side": r["share_side"] or [],
              "meta": r["meta"] or {}} for r in rows]
 
@@ -273,7 +291,8 @@ def list_all_platform_instances() -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
     for r in rows:
         out.setdefault(r["connector"], []).append(
-            {"label": r["label"], "account": r["account"], "share_mode": r["share_mode"],
+            {"label": r["label"], "account": r["account"],
+             "share_mode": _mode_lu(r["connector"], r["share_mode"]),
              "share_down": r["share_down"] or [], "share_side": r["share_side"] or [],
              "meta": r["meta"] or {}})
     return out

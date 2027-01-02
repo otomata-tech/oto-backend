@@ -128,7 +128,7 @@ class AppInput(BaseModel):
     html_version: Optional[str] = Field(
         default=None, description="get: the `html_version` of the HTML you already hold — "
         "if it is still what you'd be served, the reply has `html_unchanged: true` and an "
-        "empty `html`.")
+        "empty `html` (never send that one back in an update).")
     lines: Optional[list[int]] = Field(
         default=None, description="source: [first, last] — those lines of the HTML, "
         "numbered (1-based).")

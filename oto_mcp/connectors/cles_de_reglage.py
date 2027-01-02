@@ -21,6 +21,7 @@ PAR_CONNECTEUR: dict[str, frozenset] = {
     "linkedin_ads": _APPLICATION,
     "mento": _APPLICATION,
     "microsoft": _APPLICATION,
+    "sellsy": _APPLICATION,
     "slack": _APPLICATION | {"signing_secret"},
     "stripe": _APPLICATION | {"authorize_url"},
     "instagram_meta": frozenset({"app_id", "app_secret"}),

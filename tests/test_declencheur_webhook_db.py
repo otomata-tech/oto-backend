@@ -828,6 +828,37 @@ def test_bout_en_bout_le_plafond_REFUSE_la_livraison_de_trop(live):
     assert issues.count("queued") == 2 and issues.count("refused_daily_cap") == 1
 
 
+def test_le_plafond_d_une_SOURCE_vaut_sans_max_per_day_et_ne_compte_qu_elle(live):
+    from oto_mcp import db, runner_hook
+    t, _ = _webhook(db, procedure="opt-source")
+    t = db.get_trigger(t["id"], ORG)
+    assert t["max_per_day"] is None
+
+    def _enfiler(n, **kw):
+        return runner_hook.enfiler(t, n, "slack_untagged", entree="x", plafond_source=2, **kw)
+
+    runner_hook.enfiler(t, "autre", "slack", entree="x")
+    assert _enfiler("a")["job_id"] and _enfiler("b")["job_id"]
+    assert _enfiler("b")["duplicate"], "une retentative ne se refuse pas au plafond"
+    with pytest.raises(runner_hook.HookRefus) as e:
+        _enfiler("c")
+    assert (e.value.statut, e.value.code) == (429, runner_hook.SOURCE_PLAFONNEE)
+    refusee = db.livraisons(t["id"], ORG)[0]
+    assert refusee["outcome"] == "refused_daily_cap" and refusee["job_id"] is None
+    assert refusee["reason"] == "slack_untagged: at most 2 per 24 hours"
+    assert runner_hook.enfiler(t, "c", "slack", entree="x")["job_id"], (
+        "les autres livraisons passent, celle du même message comprise")
+
+
+def test_le_meme_message_sous_deux_SOURCES_ne_fait_qu_un_travail(live):
+    from oto_mcp import db, runner_hook
+    t, _ = _webhook(db, procedure="opt-jumeaux")
+    t = db.get_trigger(t["id"], ORG)
+    un = runner_hook.enfiler(t, "C0:1.1", "slack_untagged", entree="x", plafond_source=20)
+    deux = runner_hook.enfiler(t, "C0:1.1", "slack", entree="x")
+    assert deux["duplicate"] and deux["job_id"] == un["job_id"]
+
+
 def test_l_adresse_privee_se_resout_et_ferme_l_id(live):
     from oto_mcp import db, runner_hook
     t, porteur = _webhook(db, procedure="opt-adresse")

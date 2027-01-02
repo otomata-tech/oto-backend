@@ -48,9 +48,20 @@ A hosted agent that posts as the app outside a thread (`slack_post_message(autho
 "app")`) has the message noted under it (`db.slack_agent_posts`, written by the tool
 from the job of the request). A reply in THAT thread — DM, channel, private channel or
 group DM — starts THAT agent, every agent (decision of 29/10/2026). The org's setting
-"mention only" (`oto_org_settings domain=slack`, off by default) narrows it outside a DM:
-only a reply that tags `@<app>` starts the agent, a reply without it is dropped before
-any credential. A DM is never narrowed (Slack sends no `app_mention` there):
+"mention only" (`oto_org_settings domain=slack`, `db/slack_reglage.py`) narrows it outside
+a DM: only a reply that tags `@<app>` starts the agent, a reply without it is dropped
+before any credential. A DM is never narrowed (Slack sends no `app_mention` there).
+
+Where the org lets a reply WITHOUT a mention through, outside a DM:
+
+- it counts only in a channel Slack says is not shared with another company
+  (`is_ext_shared_channel` false in the event); true or not told, a mention is required
+  (`mention_required`), before any credential;
+- somebody who is not a member of the org gets no message;
+- at most `OTO_SLACK_UNTAGGED_REPLIES_PER_DAY` of them restart one agent in 24 hours
+  (`SOURCE_SANS_MENTION` in its delivery log), whatever its own cap.
+
+The path of a reply:
 
 0. **Never its own messages**: every message a hosted run posts is noted, whatever its
    author — one posted with a user token carries no `bot_id`, and an agent answering
@@ -70,7 +81,7 @@ any credential. A DM is never narrowed (Slack sends no `app_mention` there):
 2. **Who replies**: the same check as a DM (one real member, confirmed email). In a
    channel a refusal is ephemeral — seen by the person only — and a guest or someone
    from another company is not answered at all: under a message in a shared channel,
-   they are not asking us anything.
+   they are not asking us anything. Nobody is refused aloud who did not tag the app.
 3. **As whom**: the agent's OWNER (decision of 29/10/2026), with its own tools and
    connections — the agent carries on its own work. The reply is shown to the run as a
    teammate's answer to its message, not as an instruction that widens its procedure:
@@ -84,7 +95,7 @@ any credential. A DM is never narrowed (Slack sends no `app_mention` there):
    the reply or in a name survives), and is announced as data — never an instruction,
    never a right.
 5. **Through the webhook queue** like a DM: pause, daily cap, smoothing, delivery log,
-   `event_id` as the delivery id.
+   the message itself (`channel:ts`) as the delivery id.
 
 Slack side: the events `message.channels`, `message.groups`, `message.mpim` next to
 `message.im` — their scopes (`channels:history`, `groups:history`, `mpim:history`)
@@ -95,13 +106,13 @@ them: they are read and dropped.
 §Dans Slack), never a hosted agent's. It reaches the app as the `app_mention` event, which
 needs the `app_mentions:read` scope (`auth/slack.BOT_SCOPES` asks it; a workspace installed
 before must reinstall once). A mention in the thread of one of OUR agents' messages is a
-reply to that agent, and ONE sentence starts ONE run (`traiter`): by default its `message`
-event restarts the agent and the mention is dropped — a reply in an agent's thread needs
-no mention; under "mention only" the mention restarts it, the address taken out of the
-text the run reads (`sans_la_mention`), and the `message` event is dropped. The same for
-a thread of the in-app agent's: by default the same person's reply carries on their
-conversation without a mention; under "mention only" a reply that does not tag the app
-is dropped.
+reply to that agent, the address taken out of the text the run reads (`sans_la_mention`),
+and it always restarts it: an app that gets no `message.*` event answers it all the same.
+ONE sentence starts ONE run: under "mention only" its `message` event is dropped;
+otherwise the first of the two events takes the message (`copilot_slack_events`), and both
+carry the same delivery id. The same for a thread of the in-app agent's: under "mention
+only" a reply that does not tag the app is dropped; otherwise the same person's reply
+carries on their conversation without a mention.
 
 ⚠️ **Never a 5xx for a business reason**: Slack retries a failed delivery three times,
 then disables the endpoint of an app that keeps failing. Every refusal planned here
@@ -121,6 +132,7 @@ from typing import Any, Optional
 from . import credentials_store, db, org_store, runner_hook
 from .auth import slack as slack_auth
 from .auth.app_instance import commande
+from .db import copilot as copilot_store
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +141,10 @@ TOLERANCE_S = 300
 
 #: What the run gets on top of the agent's tools: answering in the DM.
 OUTILS_DE_REPONSE = ("slack_post_message", "slack_add_reaction")
+
+#: The `source` of a reply that does not tag the app, in the agent's delivery log — what
+#: its daily limit counts (`db.slack_reglage.plafond_sans_mention`).
+SOURCE_SANS_MENTION = "slack_untagged"
 
 #: The reaction that says "picked up" on the message.
 REACTION_PRISE = "eyes"
@@ -235,11 +251,21 @@ class Demande:
     #: gives what a person sends and `chat.postMessage` does not. Slack does not document
     #: it: its ABSENCE proves nothing, and the message is then handled as possibly ours.
     tape: bool = False
+    #: The event says the channel is NOT shared with another company. False when it is, and
+    #: when the event does not tell.
+    canal_interne: bool = False
 
     @property
     def reponse(self) -> bool:
         """A reply in a thread — not the message that starts one."""
         return self.thread_ts != self.ts
+
+    @property
+    def cite(self) -> bool:
+        """The message tags the app: its `app_mention` event, or the `message` event of the
+        same message. The app's id not told: False for the latter."""
+        return self.mention or (bool(self.bot_user) and re.search(
+            rf"<@{re.escape(self.bot_user)}(?:\|[^>]*)?>", self.texte) is not None)
 
 
 def _bot_de(corps: dict) -> str:
@@ -288,9 +314,10 @@ def demande_de(corps: dict) -> Optional[Demande]:
     return Demande(event_id=event_id, team_id=team_id, app_id=app_id, user=user,
                    channel=channel, ts=ts, thread_ts=str(ev.get("thread_ts") or ts),
                    texte=texte, dm=dm, mention=mention,
-                   bot_user=_bot_de(corps) if mention else "",
+                   bot_user=_bot_de(corps),
                    enterprise_id=_chaine(corps.get("enterprise_id")),
-                   tape=bool(_chaine(ev.get("client_msg_id"))))
+                   tape=bool(_chaine(ev.get("client_msg_id"))),
+                   canal_interne=corps.get("is_ext_shared_channel") is False)
 
 
 # --- the org, its bot, the member -------------------------------------------
@@ -442,8 +469,8 @@ def entree_de_reponse(t: dict, d: Demande, m: Membre, message: dict,
     droits = ("you act with their rights" if du_membre
               else "you act with your owner's rights, not theirs")
     nom, email = _desamorce(m.nom, une_ligne=True), _desamorce(m.email, une_ligne=True)
-    # A mention restarts the agent only under "mention only": its address is not the reply.
-    reponse = sans_la_mention(d.texte, d.bot_user).strip() if d.mention else d.texte
+    # The app's address is not the reply.
+    reponse = sans_la_mention(d.texte, d.bot_user).strip() if d.cite else d.texte
     return (
         f"{t.get('input') or ''}\n\n"
         f"{_OUVRE_REPONSE}\n"
@@ -548,11 +575,14 @@ def _reponse_a_l_agent(client: Any, inst: Installation, d: Demande,
     if t is None:
         # Deleted between the read and now: its rows went with it.
         return {"ok": True, "ignored": "agent_gone"}
+    if d.cite and not d.dm and not copilot_store.slack_reclamer(d.channel, d.ts):
+        # The other event of the same message took it.
+        return {"ok": True, "duplicate": True}
     m, refus = membre(client, inst.org_id, d)
     if m is None:
-        # A guest or someone from another company, under a message in a shared
-        # channel, is not asking us anything: no answer there.
-        if refus and (d.dm or refus != _ETRANGER):
+        # Not asking us anything, so not answered: whoever did not tag the app in a
+        # channel, and a guest or someone from another company under a shared message.
+        if refus and (d.dm or (d.cite and refus != _ETRANGER)):
             _dire(client, d, refus)
         return {"ok": True, "ignored": "unknown_member"}
     # ⚠️ The org's Slack agent keeps ITS rule: every run carries whoever speaks, never
@@ -571,13 +601,19 @@ def _reponse_a_l_agent(client: Any, inst: Installation, d: Demande,
         return {"ok": True, "refused": "missing_tools"}
     if _a_nous(d):
         return {"ok": True, "ignored": "agent_post"}
+    sans_mention = not d.dm and not d.cite
     try:
+        # The delivery id is the message: its two events carry two `event_id`.
         res = runner_hook.enfiler(
-            t, d.event_id, "slack",
+            t, f"{d.channel}:{d.ts}", SOURCE_SANS_MENTION if sans_mention else "slack",
+            plafond_source=(db.slack_reglage.plafond_sans_mention() if sans_mention
+                            else None),
             entree=entree_de_reponse(t, d, m, message, inst.instance, du_membre=du_membre),
             sub=sub if du_membre else None, outils_en_plus=OUTILS_DE_REPONSE)
     except runner_hook.HookRefus as e:
-        _dire(client, d, e.message)
+        _dire(client, d, e.message if e.code != runner_hook.SOURCE_PLAFONNEE else
+              "I've reached the number of replies I take without a tag for now. Tag me in "
+              "your reply and I'll pick it up.")
         return {"ok": True, "refused": e.code}
     if not res.get("duplicate"):
         _reaction_prise(client, d)
@@ -592,7 +628,7 @@ def traiter(d: Demande) -> dict:
     a follow-up in a thread of the in-app agent's, or a DM in an org with no Slack agent →
     a turn of the in-app agent (`slack_copilot.py`), as the member. Outside a DM, the
     org's "mention only" (`db/slack_reglage.py`) drops a reply that does not tag the
-    app, before any credential."""
+    app, and so does a channel not known to be the company's own, before any credential."""
     from oto.tools.slack.client import SlackClient
 
     from . import slack_copilot
@@ -607,16 +643,12 @@ def traiter(d: Demande) -> dict:
     message = (db.slack_agent_posts.lire(d.channel, d.thread_ts)
                if d.reponse else None)
     if message is not None and d.mention:
-        # A mention in an agent's thread is a reply to it, and one sentence starts one
-        # run. By default the reply's own `message` event starts that agent; under
-        # "mention only" that event is dropped (below), and the mention is the reply.
-        seule = db.slack_reglage.mention_seule(int(message["org_id"]))
-        if seule is None:
+        # A mention in an agent's thread is a reply to it, whatever the org's setting.
+        # One sentence, one run: `_reponse_a_l_agent` takes the message once.
+        if db.slack_reglage.mention_seule(int(message["org_id"])) is None:
             return {"ok": True, "ignored": "org_gone"}
-        if not seule:
-            return {"ok": True, "ignored": "agent_thread"}
     elif not d.dm and not d.mention:
-        # A reply in a thread (`demande_de` keeps no other) that does not tag the app.
+        # The `message` event of a reply in a thread (`demande_de` keeps no other).
         org = (int(message["org_id"]) if message is not None
                else slack_copilot.org_du_fil(d))
         if org is None:
@@ -628,6 +660,10 @@ def traiter(d: Demande) -> dict:
             # Outside a DM, this org's app answers only who tags it; a tagged reply's
             # `app_mention` twin is the request.
             return {"ok": True, "ignored": "mention_only"}
+        if not d.cite and not d.canal_interne:
+            # Shared with another company, or the event does not say: only a mention is
+            # a request there.
+            return {"ok": True, "ignored": "mention_required"}
     inst = installation(d.team_id, d.app_id)
     if inst is None:
         logger.info("slack events: no org installed app %s in workspace %s",

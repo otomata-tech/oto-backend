@@ -25,7 +25,8 @@ this module decides what the agent says and how Slack shows it.
    person's later replies in that thread continue it WITHOUT another mention — unless
    the org set "mention only" (`oto_org_settings domain=slack`, `db/slack_reglage.py`):
    then only a new mention of the app continues it, and a reply that does not tag the
-   app is dropped by the route before any credential (`slack_events.traiter`). Somebody
+   app is dropped by the route before any credential (`slack_events.traiter`), as it is in
+   a channel shared with another company, or not known not to be. Somebody
    else mentioning the app in the thread opens a conversation of their own — nothing is
    shared between two people. A DM is one rolling conversation per person, a new one after
    30 idle minutes.
@@ -43,9 +44,7 @@ this module decides what the agent says and how Slack shows it.
    offered, and the prompt says so.
 
 ⚠️ A mention in the thread of one of OUR AGENTS' messages is that agent's
-(`slack_events._reponse_a_l_agent`), never the copilot's: by default the reply's `message`
-event restarts it and the mention is dropped; under "mention only" the mention restarts it
-and the `message` event is dropped — either way one sentence starts one run.
+(`slack_events._reponse_a_l_agent`), never the copilot's, and one sentence starts one run.
 ⚠️ Never a 5xx for a business reason (Slack retries three times, then switches the endpoint
 off): everything planned is told to the person in Slack.
 """

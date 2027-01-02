@@ -1646,6 +1646,10 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
     # même que pose la révision `20261109_2100_slack_mention_only` : ordre indifférent.
     if _colonne_absente(conn, "orgs", slack_reglage.COLONNE):
         conn.execute(slack_reglage.DDL_COLONNE)
+    # Le choix de l'org, ou rien — la même que pose la révision
+    # `20270101_2200_slack_mention_org` : ordre indifférent.
+    if _colonne_absente(conn, "orgs", slack_reglage.COLONNE_CHOIX):
+        conn.execute(slack_reglage.DDL_COLONNE_CHOIX)
     # Les modèles qui tournent en Chine, permis ou non (`db/regions_de_modeles.py`) — la
     # même que pose la révision `20261112_1900_allow_cn_models` : ordre indifférent.
     if _colonne_absente(conn, "orgs", regions_de_modeles.COLONNE):

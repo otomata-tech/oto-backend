@@ -95,6 +95,8 @@ from . import (
     app_versions,
     # NON aplati : les arbres d'une app en plusieurs fichiers — `db.app_arbres.<fn>`.
     app_arbres,
+    # NON aplati : qui a écrit le manifeste et le HTML d'une app — `db.app_ecrivains.<fn>`.
+    app_ecrivains,
     # NON aplati : `lister`/`ajouter`/`retirer` sont trop communs —
     # `db.datastore_commentaires.<fn>`.
     datastore_commentaires,
@@ -127,6 +129,9 @@ from . import (
     regles_de_comptes,
     # NON aplati : `poser`/`suivre` sont trop communs — `db.sous_instances.<fn>`.
     sous_instances,
+    # NON aplati : `poser`/`retirer`/`lister` sont trop communs — les services machine
+    # qu'une org laisse écrire un de ses tableaux, `db.ecrivains_de_service.<fn>`.
+    ecrivains_de_service,
 )
 
 # Ré-export plat (publics + privés à un underscore). Les noms dunder restent au

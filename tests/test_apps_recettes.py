@@ -699,7 +699,7 @@ def _app_a_role(monkeypatch, role, portees=()):
          "roles": {"r": role}, "role_order": ["r"], "default_role": "r"}
     monkeypatch.setattr(db.apps, "get_for_call", lambda i: {**APP, "manifest": m})
     monkeypatch.setattr(apps_roles, "choix_du_lecteur", lambda sub, app: {
-        "editeur": False, "role": "r", "portees": list(portees), "partages": []})
+        "sans_pret": False, "editeur": False, "role": "r", "portees": list(portees), "partages": []})
 
 
 def test_un_role_en_lecture_seule_ne_lance_pas(s, monkeypatch):
@@ -744,7 +744,7 @@ def test_un_role_ne_recoit_que_nommee_une_recette_qui_ecrit_dehors(s, monkeypatc
     assert consent(**export)["consent"]
     # Pour qui modifie l'app, ou sans rôle déclaré : rien ne change.
     monkeypatch.setattr(apps_roles, "choix_du_lecteur", lambda sub, app: {
-        "editeur": True, "role": None, "portees": [], "partages": []})
+        "sans_pret": False, "editeur": True, "role": None, "portees": [], "partages": []})
     assert consent(**export)["consent"]
 
 

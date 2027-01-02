@@ -55,11 +55,13 @@ def monde(live, monkeypatch):
                                               "set": {"status": ["won", "lost"]}, "add": []}}})
     app = db.apps.create(("user", auteur), org, title=f"Desk {u}", manifest=manifest,
                          html="", thumbnail=None, by=auteur)
-    db.apps.poser_apps_act_as(org, True)
     m = {"auteur": auteur, "lecteur": lecteur, "membre": membre, "org": org,
          "autre": autre, "ns_id": ns_id, "app": int(app["id"]), "row": ligne["_id"],
          "rev": ligne["_revision"], "manifest": manifest}
     _partager_app(m, "contributor")
+    # Permis APRÈS le partage : partager aurait prêté (`test_apps_partage_prete_db.py`),
+    # et ces tests partent d'une app que personne ne prête.
+    db.apps.poser_apps_act_as(org, True)
     return m
 
 
@@ -125,7 +127,8 @@ def _preter(m, sub=None, enabled=True):
     if not enabled:
         return _app_op(m, sub, m["org"], op="act_as", enabled=False)
     rev = _app_op(m, sub, m["org"], op="get")["app"]["rev"]
-    return _app_op(m, sub, m["org"], op="act_as", enabled=True, expected_rev=rev)
+    return _app_op(m, sub, m["org"], op="act_as", enabled=True, expected_rev=rev,
+                   lend_to_all=True)       # le lecteur, hors de l'org, a l'app sans ses données
 
 
 # ── Sans prêt : le refus dit pourquoi ───────────────────────────────────────
@@ -432,7 +435,7 @@ def test_preteur_qui_ne_gere_plus_l_app_ne_prete_plus_et_peut_toujours_l_arreter
 
 def test_un_repartage_par_un_autre_gerant_ne_suspend_pas_le_pret(monde):
     """Le prêt suit l'audience de l'app : un AUTRE gérant la partage ensuite à
-    quelqu'un d'une troisième org — le prêt reste actif et sert aussi ce nouveau
+    quelqu'un d'une troisième org, données comprises (`lend_data`) — le prêt reste actif et sert aussi ce nouveau
     lecteur. Seule une écriture de l'état vivant le suspend ; pour couper l'audience
     élargie, la personne nommée retire son prêt (`op=act_as enabled=false`)."""
     from oto_mcp import db, org_store
@@ -443,13 +446,16 @@ def test_un_repartage_par_un_autre_gerant_ne_suspend_pas_le_pret(monde):
     _preter(m)
     db.grant_resource("app", str(m["app"]), "user", m["membre"], role="manager",
                       granted_by=m["auteur"])
+    for ns in db.apps.get(m["app"])["manifest"]["tables"].values():     # et ses tableaux
+        db.grant_resource("datastore_namespace", str(ns["table"]), "user", m["membre"],
+                          role="manager", granted_by=m["auteur"])
     nouveau = f"nouveau_{uuid.uuid4().hex[:8]}"
     db.upsert_user(nouveau, email=f"{nouveau}@example.test")
     tierce = org_store.create_org(f"t_{nouveau}", created_by=nouveau)
     org_store.add_org_member(tierce, nouveau, "org_admin")
     R._resources(ResolvedCtx(sub=m["membre"], org_id=m["org"]),
                  ResourceInputV2(op="share", resource_type="app", resource_id=str(m["app"]),
-                                 audience="person", role="contributor",
+                                 audience="person", role="contributor", lend_data=True,
                                  email=f"{nouveau}@example.test"))
     pret = _app_op(m, m["auteur"], m["org"], op="get")["app"]["acts_as"]
     assert (pret["sub"], pret["current"]) == (m["auteur"], True)

@@ -4193,3 +4193,180 @@ sous un jeton `oto_` ou un jeton de délégation, ce chemin ne pouvait pas about
 - La face REST n'a ni `project_id` ni le lot : elle n'avait pas le coût de trois appels.
   Le jour où elle en a besoin, elle appelle `capabilities/datastore/creation.creer_le_lot`.
   Bancs : `tests/datastore/test_creation_proprietaire_projet_lot.py`.
+
+## Formulaires publics (17/12/2026)
+
+Une personne **sans compte** remplit une ligne d'un tableau par un lien : questionnaire
+client, formulaire d'entrée, liste de pièces. Avant : un Tally/Typeform branché sur un agent
+webhook. Signature et prise de rendez-vous restent hors du sujet (outils tiers).
+
+**Fermé par défaut** : `OTO_PUBLIC_FORMS` (`datastore/formulaires_ouverts.py` ; illisible =
+fermé, avec une erreur au journal). Fermé, l'outil `data_form` et sa route ne sont pas montés
+(`Capability.gate`) et `/f/{jeton}` répond le 404 d'un lien inconnu, liens déjà remis compris ;
+rien n'est effacé.
+
+**Aucun gabarit.** La page est le HTML LIBRE que l'auteur (un agent) écrit — mise en page,
+étapes, conditions, validation à lui, CSS/JS, CDN publics — comme une page d'app. Un
+formulaire sans page n'existe pas (`invalid_form`). Le serveur n'en rend rien lui-même : il
+l'ENTOURE (cadre isolé + pont) et rejuge chaque réponse. La frontière de sécurité est la
+réception, jamais la page.
+
+**Gérer** — `data_form` (MCP) = `POST /api/me/forms` (REST), une capacité à `op`
+(`me.datastore.form`, `capabilities/datastore/forms.py`) : `create`, `list`, `get`,
+`update`, `publish`, `delete_draft`, `close`, `reopen`, `link`, `revoke_link`.
+
+- **Qui** : ouvrir un tableau à des écritures anonymes est un geste de **gouvernance**
+  (`ownership.can_govern`), rejugé à chaque op — y compris `list`/`get`, qui montrent le lien.
+  OUVRIR ou élargir la porte (`create`, `update`, `publish`, `reopen`, `link`) demande en
+  plus d'être **admin de l'org** (`403 org_admin_required`) ; lire, fermer, jeter un
+  brouillon et révoquer un lien restent à qui gouverne.
+- **Sur quoi** : un tableau possédé par l'**org** de l'appel (`not_an_org_table` sinon).
+  La réception écrit sous l'autorité de l'org (`make_org_store`, portée dure sur ce seul
+  tableau), jamais sous le compte du créateur : il peut partir, le formulaire reste.
+- **La page** (≤ 1 000 000 caractères, une borne à elle, sous celle d'une page d'app ; `op=get` seul la rend, jamais une
+  liste) passe par un **brouillon**, comme une app (`docs/apps.md` §Brouillon et
+  publication) : `create` et `update page=` écrivent `draft_page` et avancent `draft_rev`
+  (un entier qui ne recule JAMAIS, ni à la publication ni au rejet : un vieux numéro ne
+  retombe pas sur un brouillon plus récent). `op=publish expected_rev=<draft_rev>` (note
+  facultative, 500 caractères) promeut le brouillon VU en `page` — `page_rev` = ce
+  `draft_rev`, `published_at`, `version_note` — et le vide, d'un seul `UPDATE … WHERE
+  draft_rev = …` ; brouillon changé → 409 `draft_conflict`, aucun → 409 `no_draft`.
+  `op=delete_draft` le jette (`detruire` dans `tools/effets.py`, comme `publish`).
+  `/f/{jeton}` ne sert QUE la page publiée ; **jamais publié = hors ligne** : page, lecture
+  et réception refusées (404 `form_not_published`), jugé avant tout usage du lien (un lien
+  à usage unique n'est pas consommé). `op=get` rend les deux (`page`/`page_rev`,
+  `draft_page`/`draft_rev`), une liste dit seulement `draft_rev` (brouillon en attente),
+  `published` et `live`. Écarts au modèle des apps : le brouillon est toujours actif (pas
+  d'interrupteur `drafts_enabled`), ne porte que la PAGE (`fields`, `hidden`, `prefill`,
+  titre et plafond valent dès leur écriture — ajouter un champ avant de publier la page qui
+  l'envoie, le retirer après), pas d'historique des versions, et pas d'aperçu rendu : le
+  brouillon se relit en source par `op=get` (un aperçu servi serait un second chemin de
+  publication, et la réception écrit dans le VRAI tableau).
+- **Les champs** (`fields`, `datastore/formulaires.definir`) = la LISTE BLANCHE de ce que
+  la page peut envoyer : colonnes **déclarées**, de premier niveau, ni `readonly` ni
+  `formula`, ni couche ni clé réservée, d'un type saisissable (`text`, `number`, `date`,
+  `datetime`, `bool`, `url`, `email`, `phone`, `enum`), avec des règles facultatives
+  (`required`, `min`/`max` pour un nombre, `max_length` pour un texte). Les `options` sont
+  relues au schéma. `hidden` = valeurs posées sur chaque ligne, jamais envoyées à la page.
+- **`prefill`** : sur un lien de LIGNE seulement, `oto.load()` rend les valeurs actuelles des
+  seuls `fields` de SA ligne (ni `hidden`, ni autre colonne). Jamais sur le lien public.
+- **Les liens** (`datastore_form_links`) : le lien PUBLIC (`row_id` NULL) crée une ligne
+  par réponse, un seul vivant par formulaire, réaffichable (jeton scellé `token_enc`,
+  `jetons_de_lien.aad_formulaire`) ; il n'existe pas sur un tableau `new_rows: "reject"`
+  (son append modifierait une ligne). Il vaut **30 jours** par défaut (`expires_in_days`, 1 à
+  365, à la création) ; `op=link` sans `row_id` le change ou rouvre un lien échu, à la même
+  adresse (`public_url_expires_at` le dit), et la réponse (`note`) rappelle alors que ceux
+  qui avaient ce lien y ont de nouveau accès ; pour une adresse neuve, `revoke_link` puis
+  `link`. Le lien d'une LIGNE (`op=link row_id=…`) ne remplit
+  qu'elle, à usage unique par défaut, 30 jours ; montré une fois (empreinte seule).
+- **L'agent prévenu** (`trigger_id`, optionnel) : un agent `webhook` de l'org, dont la
+  personne est propriétaire ou admin de l'org ; enfilé par `runner_hook.enfiler` avec une
+  RÉFÉRENCE `{event, form_id, datastore, row_id}`, jamais les réponses — jointe en ligne
+  quel que soit son `payload_mode` (des numéros écrits par nous ; en `ignore` il ne saurait
+  pas quelle ligne lire), sous une marque par réponse (un lien de ligne réutilisable le
+  prévient à chaque fois). Son refus ne fait pas échouer la réception. `daily_cap` borne
+  ses lancements.
+
+**La page servie** — `GET /f/{token}` (`api/formulaire_page.hote`) : un document à nous,
+sans contenu, qui pose la page de l'auteur dans un cadre `srcdoc`
+`sandbox="allow-scripts allow-forms"` (origine opaque), le modèle des pages d'app du front :
+
+- au-dessus du cadre, hors de portée des scripts de l'auteur, une ligne dit quelle org
+  publie et de n'y saisir aucun mot de passe (la règle d'oto-core pour un HTML vu par un
+  lien public) ;
+
+- la CSP de l'hôte = celle d'une page d'app (scripts en ligne, CDN cdnjs/jsdelivr/unpkg,
+  Google Fonts, images `https:`) + `connect-src` = **l'URL exacte du formulaire**, seule
+  adresse appelable, `frame-src 'none'` (toute navigation du cadre est refusée — une page
+  ne part pas avec des données dans l'URL ; le `srcdoc` charge quand même), `form-action
+  'none'`, `frame-ancestors 'none'`. Le cadre hérite de cette politique ET reçoit en tête
+  la sienne (`connect-src 'none'`) : la page n'appelle RIEN elle-même ;
+- le pont, injecté avant toute ligne de l'auteur : `oto.submit(values)` → `{ok: true}` ou
+  une erreur portant `code` et `fields` ; `oto.load()` → `{title, fields, values}`. Aucun
+  autre appel, aucune identité, aucune lecture au-delà. L'hôte relaie (`postMessage`, source
+  vérifiée), un envoi à la fois, au plus 64 Ko ; un cadre qui se recharge (tentative de
+  départ) est retiré ;
+- le jeton n'entre jamais dans le cadre.
+
+**Répondre** — `POST /f/{token}` (`api/formulaires.py`, route écrite à la main : sans
+jeton, le secret est dans le chemin), **JSON seul** (`415` sinon) — ce qu'envoie
+`oto.submit`. `GET` avec `Accept: application/json` = `oto.load()`. Tout est `no-store`,
+`no-referrer`, `noindex, nofollow` ; les refus `GET` sont une page sans script (`CSP_DOC_PUBLIC`).
+La décision vit dans `datastore/reception_formulaire.py` :
+
+1. le lien par empreinte ; fermé / expiré (échéance jugée en SQL : les dates sortent du
+   pool en texte nu) → `410 form_closed`, servi → `410 link_used`,
+   inconnu ou révoqué → `404 form_not_found` ; org archivée, tableau supprimé ou cédé hors
+   de l'org → `410 form_closed` ;
+2. l'org n'est pas suspendue (`403 org_suspended`, `docs/orgs-suspendues.md`) ;
+3. le pot de miel (`website_url_confirm`) : accepté en silence, rien d'écrit ;
+4. le jugement : la ligne est CONSTRUITE depuis les champs du formulaire — une clé reçue
+   hors formulaire (`_id`, une couche, une autre colonne) est `400 unknown_field`, jamais
+   transmise ; fautes par champ `400 invalid_fields` ; un champ laissé vide n'est pas
+   écrit (il ne vide pas la valeur portée) ; une `url` est `http`, `https` ou un domaine nu,
+   aucun autre schéma ; un caractère que la base ne sait pas écrire est une faute de champ ;
+5. le débit par adresse, APRÈS le jugement (il borne les écritures ; corriger une faute ne
+   coûte rien) : seaux en mémoire, 20/h tous formulaires (rafale 5), 10/h par formulaire
+   (rafale 3), `429 rate_limited` ; l'adresse est celle de `client_trace.pick_ip` (en-têtes
+   lus des seuls proxys déclarés), en plus de la classe `sensible` de `limite_debit` (`/f/`) ;
+6. la place du jour (`429 form_daily_cap`, un `UPDATE … RETURNING`, multi-processus), puis
+   l'usage unique — **les deux rendus si l'écriture échoue** : une réponse à corriger ne
+   brûle pas un lien. Exception : une réponse en double garde sa place du jour, sinon le
+   plafond ne bornerait pas qui essaie des valeurs ;
+7. l'écriture : `append_row` (lien public) ou `update_row` (lien de ligne), sans `upsert`
+   ni `key`. Le journal des révisions signe `service:form:<id>`, source `system`. Une clé
+   métier déjà portée → `409 duplicate_answer`, **neutre** (ni ligne ni clé : le lien est
+   public). Un refus du format déclaré → `400 invalid_fields` générique (le message du
+   store, écrit pour un agent, n'est pas servi).
+
+- Révision `20270102_1410_formulaires` (le démarrage pose le même DDL,
+  `db/schema/datastore.py::FORMULAIRES`). Pas de dépôt de fichier dans un formulaire à ce
+  jour (TODO : brancher les fichiers durables de ligne quand ils existeront).
+
+## Écrivains de service — un service machine écrit un tableau d'org (22/11/2026)
+
+Un service à part (le service des visites de site, rôle `visitors`) remplit un tableau
+d'org pendant des mois, sans personne devant. Il le faisait avec un jeton `oto_` porté au
+tableau, émis par l'admin qui l'avait branché : un jeton de PERSONNE, rangé dans sa liste
+de clés, mort si elle le révoque ou perd l'accès, et dont chaque écriture se lisait dans
+l'historique comme la sienne. Code : `capabilities/datastore/ecrivains_de_service.py`,
+table `datastore_service_writers`.
+
+- **Ce que l'ouverture donne** : le service peut MODIFIER toute ligne du tableau, pas
+  seulement en ajouter : une valeur déjà présente dans la colonne `key` désigne sa ligne, qui
+  que ce soit qui l'ait écrite. Un tableau à ne remplir que par lui se crée à part.
+- **Ouvrir** : qui GOUVERNE le tableau (`govern_ns`, le droit de le partager) l'ouvre à un
+  rôle de service — `PUT /api/datastores/{datastore}/service-writers/{role}`, idempotent ;
+  `DELETE` le referme, `GET …/service-writers` relit. Seul un tableau d'ORG s'ouvre
+  (`400 org_table_required`), seul un rôle de `service_identity.ROLES_ECRIVAINS`
+  s'inscrit (`400 unknown_service_role`).
+- **Les orgs du service** : l'instance lie chaque client `visitors` à une liste fermée
+  d'orgs, `OTO_SERVICE_VISITORS_ORGS` (`{"<client_id>": [<org_id>, …]}`, la forme de
+  `OTO_SERVICE_READ_AUDIT_ORGS`). Hors liste, sans liste ou liste illisible : `403
+  service_org_not_allowed`, jugé avant l'existence de l'org. Il faut donc les DEUX : l'org
+  ouvre son tableau, l'instance y lie le client.
+- **Écrire** : le service, sous son identité (`docs/auth-logto.md` §Identité de service),
+  `POST /api/service/orgs/{id}/datastores/{datastore}/rows/batch` — le moteur du lot REST
+  (`write_rows`, mêmes refus de forme), sous l'autorité de l'org (`make_org_store`, scope
+  dur `allowed_ns_ids={ns_id}`). Le tableau se désigne par son numéro.
+- **Le même 404 nu** pour un tableau absent, non ouvert à CE rôle, ou d'une autre org que
+  celle du chemin : un identifiant faux côté service n'écrit ni chez une autre org, ni dans
+  un autre tableau de la même. Une org suspendue n'est pas écrite (`409 org_suspended`).
+- **L'auteur** : l'historique de ligne porte `service:<client_id>` (source `api`), le
+  journal du tableau aussi — plus le nom d'une personne.
+- **Le lot** n'a pas de borne à lui : c'est le moteur du lot REST ordinaire, qui n'en a pas
+  en nombre de lignes. Une borne posée un jour sur l'un vaut pour l'autre.
+- **Échéance facultative** : `PUT` avec `{"ttl_days": n}` (1 à 3650) referme seul au bout de
+  n jours ; `{"clear_expiry": true}` la retire ; sans l'un ni l'autre, une ouverture vivante
+  garde la sienne. Sans échéance, elle dure jusqu'à `DELETE` et survit au départ de qui l'a
+  posée. `GET …/service-writers` dit qui l'a faite (`granted_by`, `granted_by_email`), quand
+  (`granted_at`), jusqu'à quand (`expires_at`) ; échue, elle y reste (`expired: true`) et la
+  rouvrir repart d'un auteur et d'une date neufs. Elle ne vaut que sous
+  l'org qui l'a faite (`org_id`) : un tableau cédé à une autre org n'y emporte pas l'accès.
+- Un second service a son propre rôle, jamais un second client du même.
+- Supprimer le tableau retire l'ouverture (FK en cascade). Hors de l'export de périmètre
+  (`export_perimetre/classement.py`, `exclue`) : l'instance qui reçoit un périmètre a ses
+  propres services. `granted_by` est une colonne-compte (`migrate_sub`, indexée).
+
+Banc : `tests/datastore/test_ecrivains_de_service.py`.
+

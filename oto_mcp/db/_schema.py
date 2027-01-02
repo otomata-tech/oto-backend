@@ -34,6 +34,7 @@ ASSEMBLAGE: tuple[str, ...] = (
     schema.legal.LEGAL,              # acceptations et documents légaux
     schema.datastore.DATASTORE,      # namespaces et lignes du datastore
     schema.datastore.REVISIONS,      # journal des révisions de ligne (oto#273)
+    schema.datastore.ECRIVAINS_DE_SERVICE,  # services machine autorisés à écrire un tableau d'org
     schema.projects.PROJECTS,        # projets, pages, révisions, liens
     schema.embeddings.EMBEDDINGS,    # vecteurs (pages, sources aux, chunks, lignes)
     schema.projects.PROJECT_FILES,   # activité et fichiers d'un projet
@@ -131,11 +132,13 @@ ASSEMBLAGE: tuple[str, ...] = (
     schema.embeddings.INDEX_ELARGI,  # index sémantique élargi : procédures, fichiers, note et profil
     schema.runs.MODEL_SUBSCRIPTION_REPLI_PLATEFORME,  # repli d'un abonnement épuisé sur la clé de plateforme
     schema.runs.MODEL_SUBSCRIPTION_REPLI_QUAND,  # repli au plafond seulement, ou aussi déconnecté
+    schema.apps.ECRIVAINS,           # apps : qui a écrit le manifeste et le HTML en ligne
     schema.apps.ARBRES,              # apps en plusieurs fichiers : contenus dédupliqués et arbres
     schema.apps.FICHIERS_DE_LIGNE,   # fichiers joints à une ligne de tableau, servis par les apps
     schema.usage.TRAVAUX_LANCES,     # qui a lancé un travail différé sous une clé partagée
     schema.runs.CLAIMED_AT,          # instant de la dernière réservation d'un travail
     schema.runs.MODEL_SUBSCRIPTION_REPLI_MODELES,  # vers quel modèle un abonnement se replie
+    schema.datastore.FORMULAIRES,    # formulaires publics d'un tableau, et leurs liens
 )
 
 _SCHEMA = "".join(ASSEMBLAGE)

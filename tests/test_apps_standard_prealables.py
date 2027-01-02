@@ -100,7 +100,8 @@ def honorer(monkeypatch):
     monkeypatch.setattr(P, "_connect", _connect)
     monkeypatch.setattr(P, "prevenir_l_emetteur", lambda inv, **k: True)
     inv = {"id": 1, "resource_kind": "app", "resource_id": "5",
-           "resource_role": "contributor", "invited_by": "u1"}
+           "resource_role": "contributor", "invited_by": "u1",
+           "resource_sans_pret": True}
     return P, inv, etat
 
 

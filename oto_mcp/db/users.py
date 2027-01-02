@@ -774,6 +774,10 @@ _SUB_COLUMNS = [
     ("apps", "acts_as"),
     # qui a écrit l'app ou son brouillon sans en être l'auteur : le journal suit la personne.
     ("apps", "edited_by"), ("apps", "draft_edited_by"),
+    # qui a écrit le manifeste et le HTML (`db/app_ecrivains.py`) : pareil.
+    ("apps", "manifest_by"), ("apps", "html_by"),
+    ("apps", "draft_manifest_by"), ("apps", "draft_html_by"),
+    ("app_revisions", "manifest_by"), ("app_revisions", "html_by"),
     # à qui un consentement de geste d'app a été donné — c'est aussi le journal des
     # gestes d'app : il suit la personne. Un consentement non brûlé ne vaut que deux
     # minutes ; repointé, il ne gêne rien (aucune unicité sur `sub`).
@@ -795,9 +799,15 @@ _SUB_COLUMNS = [
     # - qui a écrit un commentaire de ligne : une signature d'auteur (`mine`, le droit
     #   de retirer le sien se lisent par elle), hors PK, indexée, UPDATE nu.
     ("datastore_row_comments", "auteur_sub"),
+    # - qui a créé un formulaire public ou un de ses liens : attribution, hors PK,
+    #   indexée, UPDATE nu (le formulaire est à l'org, pas à son créateur).
+    ("datastore_forms", "created_by"), ("datastore_form_links", "created_by"),
     # - qui a écrit un commentaire de page : même signature, même UPDATE nu.
     ("doc_comments", "auteur_sub"),
     ("doc_comments", "resolved_by"),
+    # - qui a ouvert un tableau à un service écrivain : une signature, hors PK,
+    #   sans unicité, UPDATE nu.
+    ("datastore_service_writers", "granted_by"),
     # - qui a demandé un accès, et qui l'a décidé : des signatures (la boîte « envoyées »
     #   se lit par la première), hors PK, indexées. Le demandeur est sous index unique
     #   partiel : dédoublonné d'abord par `_UNIQUE_INDEX_SUB_TABLES`, puis repointé ici.

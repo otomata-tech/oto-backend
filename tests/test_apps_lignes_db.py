@@ -737,7 +737,8 @@ def test_le_pret_ne_lit_jamais_plus_de_lignes_que_le_perimetre(monde):
     assert e.code == "app_author_not_lending"
     db.apps.poser_apps_act_as(m["org"], True)
     rev = _apps(m, m["auteur"], op="get")["app"]["rev"]
-    vu = _apps(m, m["auteur"], op="act_as", enabled=True, expected_rev=rev)["app"]
+    vu = _apps(m, m["auteur"], op="act_as", enabled=True, expected_rev=rev,
+               lend_to_all=True)["app"]
     assert vu["acts_as"]["tables"] == {"fiches": None}
     # Lire : sa fiche seule, partout (lignes, agrégat, lot, filtre de l'app).
     assert _noms(m, m["p1"]) == ["Alpha"]
@@ -1064,7 +1065,8 @@ def test_fichiers_par_le_pret_restent_dans_le_perimetre(dossiers):
     _ferme(m, m["p2"], m["b"], f["id"], code="app_author_not_lending")
     db.apps.poser_apps_act_as(m["org"], True)
     rev = _apps(m, m["auteur"], op="get")["app"]["rev"]
-    _apps(m, m["auteur"], op="act_as", enabled=True, expected_rev=rev)
+    _apps(m, m["auteur"], op="act_as", enabled=True, expected_rev=rev,
+               lend_to_all=True)
     assert _fichiers(m, m["p2"], m["b"]) == [f["id"]]
     a = _joindre(m, m["p1"], m["a"])
     assert db.apps.row_file_of(m["ns_id"], m["a"], a["id"])["uploaded_by"] == m["p1"]

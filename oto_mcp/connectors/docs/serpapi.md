@@ -1,8 +1,10 @@
 ## prerequisite — get a serpapi key
 
 create an api key (`private api key`) in your [serpapi](https://serpapi.com) dashboard.
-- paste it into your oto connectors on `/account` — serpapi is **byo** (everyone brings their own key)
-- your own key, your team's or your org's: without one, the call is refused with the link to this card
+- paste it into your oto connectors on `/account` — serpapi is **byo** (bring your own key)
+- your own key, your team's or your org's serves first. without one, a call runs on a shared key
+  (daily quota) only where this instance provides one to you; otherwise it is refused with the
+  link to this card
 
 ## usage — multi-engine search
 

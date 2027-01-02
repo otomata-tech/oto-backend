@@ -8,7 +8,8 @@ from __future__ import annotations
 from ._model import _c
 
 # kaspr: no free tier since 01/2027: the client brings their key; a platform key only
-# serves who it was granted to, within `default_quota` per day when the grant sets none.
+# serves who it was granted to, within `default_quota` per day when the grant sets none. An
+# instance may keep its own key open to all (`OTO_CLES_PLATEFORME_OUVERTES`).
 CONNECTOR = _c(
     "kaspr", ["kaspr"], auth_modes={"byo_user", "byo_org", "platform"}, keyed=True,
     secret_kind="api_key", default_quota=5,
@@ -24,6 +25,7 @@ LOGO_DOMAIN = "kaspr.io"
 
 DESCRIPTION = (
     "Contact enrichment at Kaspr: find a person's email and direct phone "
-    "number from their profile. Requires your own Kaspr key, or your "
-    "organization's."
+    "number from their profile. Requires a "
+    "Kaspr key: your own, your organization's, or a shared one where this "
+    "instance provides it."
 )

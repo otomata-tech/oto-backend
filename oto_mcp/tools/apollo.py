@@ -7,7 +7,8 @@ endpoint queries, NOT on read/write:
 - **Shared Apollo database** (`mixed_companies/search`, `mixed_people/api_search`,
   `people/match`, `organizations/*`): `access.resolve_api_key("apollo")` — user
   key (`/account`, team, org) first, otherwise the platform key, only for who was
-  granted it (no free tier; daily quota = the grant's, else `default_quota`, per
+  granted it, or for everyone on an instance that keeps it open
+  (`OTO_CLES_PLATEFORME_OUVERTES`; daily quota = the grant's, else `default_quota`, per
   user/day). Any key returns the SAME database (~28M
   companies) → a pooled platform key is safe there. The metered platform quota =
   the **Apollo credits** (`people/match`, which reveals a

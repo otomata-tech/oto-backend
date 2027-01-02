@@ -334,6 +334,10 @@ coffre, et une rotation le garde : pour les connecteurs nommés dans
 écrire. Seuls un accord (`oto_admin_key_grant`, ou un bénéficiaire déjà listé en
 `share_down`) et la clé de l'appelant servent ; l'arête « tout le monde » ne rouvre pas :
 sur une ligne lue fermée, la chaîne ne la compte que pour qui la ligne nomme.
+Une installation qui offre sa propre clé à toutes ses organisations le déclare :
+`OTO_CLES_PLATEFORME_OUVERTES=apollo,kaspr` (absente ou vide = aucune). Le réglage lève cette
+lecture forcée, rien d'autre : une ligne `closed` reste fermée, une clé neuve (autre
+libellé) naît fermée, et un nom hors d'`OUVERTURE_IGNOREE` refuse le démarrage.
 ⚠️ Les autres connecteurs sans palier gratuit lisent leur ligne telle qu'elle est : une
 clé restée `open` y sert toujours.
 **Révoquer COUPE, re-poser ne touche pas aux accords (F-046).** `platform_revoke` inscrit

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from dataclasses import dataclass
 from typing import Optional, Sequence
@@ -250,12 +251,44 @@ def set_instance_sharing(entity_type: str, entity_id: str, connector: str,
 OUVERTURE_IGNOREE = frozenset({"apollo", "kaspr", "serpapi"})
 
 
+def cles_ouvertes_ici() -> frozenset[str]:
+    """The connectors of `OUVERTURE_IGNOREE` whose platform row THIS instance keeps
+    reading as it is (`OTO_CLES_PLATEFORME_OUVERTES`, comma-separated). Unset or empty:
+    none. It lifts the forced `closed` reading and nothing else: a row stored `closed`
+    stays closed, and naming any other connector raises (at startup, see
+    `verifier_reglages`) rather than being ignored."""
+    brut = (os.environ.get("OTO_CLES_PLATEFORME_OUVERTES") or "").strip().lower()
+    if not brut:
+        return frozenset()
+    noms = frozenset(n.strip() for n in brut.split(",") if n.strip())
+    refuses = sorted(noms - OUVERTURE_IGNOREE)
+    if refuses or not noms:
+        raise RuntimeError(
+            f"OTO_CLES_PLATEFORME_OUVERTES={brut!r} : "
+            + (f"{', '.join(refuses)} n'y a pas sa place" if refuses
+               else "aucun connecteur nommé")
+            + f" ; attendu, séparés par des virgules : {', '.join(sorted(OUVERTURE_IGNOREE))} "
+              "(absente ou vide = aucun).")
+    return noms
+
+
+def verifier_reglages() -> None:
+    """Startup guard (`server.main`): an unreadable setting refuses to start."""
+    cles_ouvertes_ici()
+
+
+def palier_ouvert(connector: str) -> bool:
+    """Is the platform key of `connector` offered without a grant on THIS instance: the
+    registry's free tier, or this instance's setting. Necessary, never sufficient: the
+    vault row decides whether it serves."""
+    c = providers.REGISTRY.get(connector)
+    return bool(c and c.platform_key_open) or connector in cles_ouvertes_ici()
+
+
 def _mode_lu(connector: str, share_mode: str) -> str:
     """The `share_mode` of a platform row, as resolution and its views read it."""
-    if connector in OUVERTURE_IGNOREE:
-        c = providers.REGISTRY.get(connector)
-        if not (c and c.platform_key_open):
-            return "closed"
+    if connector in OUVERTURE_IGNOREE and not palier_ouvert(connector):
+        return "closed"
     return share_mode
 
 

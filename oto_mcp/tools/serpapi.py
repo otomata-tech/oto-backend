@@ -31,8 +31,9 @@ array is named — always for `serpapi_jobs`, on `results_key=` for
 `serpapi_search`.
 
 Key resolved per call via `access.resolve_api_key("serpapi")`: the caller's key
-(`/account`), their team's or their org's. Without one, the call is refused with the
-link to the connector's card (no free tier since 21/12/2026). Why SerpApi in addition
+(`/account`), their team's or their org's, otherwise the platform key for who was granted
+it, or for everyone on an instance that keeps it open (`OTO_CLES_PLATEFORME_OUVERTES`).
+Without any, the call is refused with the link to the connector's card. Why SerpApi in addition
 to Serper: SerpApi has dedicated engines that Serper does not (jobs, trends, finance,
 flights, hotels, marketplaces…).
 """

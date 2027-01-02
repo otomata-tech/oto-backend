@@ -1,8 +1,10 @@
 ## prerequisite — get an apollo key
 
 create an api key in the developer/api settings of your [apollo](https://app.apollo.io) account.
-- paste it into your oto connectors on `/account` — apollo is **byo** (everyone brings their own key)
-- your own key, your team's or your org's: without one, the call is refused with the link to this card
+- paste it into your oto connectors on `/account` — apollo is **byo** (bring your own key)
+- your own key, your team's or your org's serves first. without one, company and people
+  search/enrichment run on a shared key (daily quota) only where this instance provides one
+  to you; otherwise the call is refused with the link to this card
 - the key inherits the credits of your apollo plan
 - quota exhausted: `apollo_match_person` refuses by NAMING the counter (`used/limit`) and
   says it resets at midnight — the response of a successful call also carries `platform_quota`

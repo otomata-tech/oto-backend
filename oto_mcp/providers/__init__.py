@@ -764,6 +764,7 @@ def public_catalog() -> list[dict]:
     from ..connectors import flow as connector_flow
     from ..connectors import identities as connector_identities
     from ..connectors import verify as connector_verify
+    from ..credentials_store import palier_ouvert
     return [
         {
             "name": c.name,
@@ -800,7 +801,8 @@ def public_catalog() -> list[dict]:
             "credential_fields": c.auth["fields"],
             # Free-tier (ADR 0031): platform key open without grant, free quota
             # per user/day. The dashboard shows a "free: N/d" badge on the USER side.
-            "free_tier": {"daily_quota": c.default_quota} if c.platform_key_open else None,
+            # An instance may keep one open by setting (`credentials_store.palier_ouvert`).
+            "free_tier": {"daily_quota": c.default_quota} if palier_ouvert(c.name) else None,
             # Identity selector (ADR 0024): the connector lets you choose a default
             # identity/target (pennylaneged: the company = ITS GED). The
             # USER card derives its picker from it (google/unipile have their own widget).

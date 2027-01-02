@@ -128,7 +128,8 @@ def seed_default_on(conn) -> OuvertureParDefaut:
     opens the whole backlog of connectors added since `seed_initial` and never decided,
     not only the latest release's.
 
-    **Excluded: platform-key connectors** (`platform_key_open=True`). Opening one makes
+    **Excluded: platform-key connectors** (`credentials_store.palier_ouvert`: the registry's
+    `platform_key_open=True`, or the instance's setting). Opening one makes
     the platform key usable by every org without a grant, at the instance's expense: it
     stays closed until a platform row opens it explicitly. They are returned in
     `exclus` so the boot journal names them.
@@ -145,11 +146,11 @@ def seed_default_on(conn) -> OuvertureParDefaut:
     Run AFTER the split fan-outs (`db.init_db`): a split's targets must first copy
     their source's state, ON or OFF, before anything fills them with ON. Read at
     boot only — a new connector only arrives with a new release, hence a boot."""
-    from .. import interrupteurs, providers
+    from .. import credentials_store, interrupteurs, providers
 
     if not interrupteurs.oui_non(ENV_DEFAUT_ACTIF, os.environ.get(ENV_DEFAUT_ACTIF)):
         return OuvertureParDefaut((), ())
-    cle_plateforme = [n for n, c in providers.REGISTRY.items() if c.platform_key_open]
+    cle_plateforme = [n for n in providers.REGISTRY if credentials_store.palier_ouvert(n)]
     ouvrables = [n for n in providers.REGISTRY if n not in cle_plateforme]
     # ONE write, not one per connector: it replays at every boot (`db/_ddl_garde`
     # spirit — a boot with nothing to do should cost next to nothing).

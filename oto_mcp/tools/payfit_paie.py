@@ -30,8 +30,10 @@ from typing import Literal, Optional
 
 from fastmcp import FastMCP
 
-from .. import file_extract
+from .. import access, file_extract
 from ..fichier_borne import PAYFIT_DOCUMENT_MAX, sous_plafond
+from ..file_content import FICHIER_SANS_TAILLE
+from ..lecture_fichiers import memoire
 from . import payfit_brut as B
 from . import payfit_bulletin
 from . import payfit_socle as S
@@ -42,6 +44,19 @@ from .payfit_garde import (OVERTIME_LINE_LOCKED, _bad, _client, documents_unlock
 
 # Beyond this, the call would carry too many downloads: ask for one month.
 OVERTIME_MAX_PAYSLIPS = 24
+
+
+def _read_payslip(sub: str, fetch) -> file_extract.Extraction:
+    """One payslip, downloaded then read ; `busy` when the server has no room for it now."""
+    try:
+        with memoire.fichier(sub, FICHIER_SANS_TAILLE):
+            blob = run(fetch) or {}
+            return file_extract.extract(blob.get("data") or b"",
+                                        blob.get("filename") or "bulletin.pdf",
+                                        blob.get("mimetype") or "application/pdf",
+                                        compte=sub)
+    except memoire.LectureOccupee as e:
+        return file_extract.Extraction(file_extract.BUSY, detail=str(e))
 
 
 def _overtime(c, collaborator_id: str, date: Optional[str]) -> dict:
@@ -56,6 +71,7 @@ def _overtime(c, collaborator_id: str, date: Optional[str]) -> dict:
     if date is not None and not re.fullmatch(r"\d{4}(0[1-9]|1[0-2])", date):
         raise _bad(f"PayFit: `date` is written `YYYYMM` (January = 01), got \"{date}\".")
     brute = documents_unlocked()
+    sub = access.current_user_sub_or_raise()
     env = run(lambda: c.list_payslips(collaborator_id))
     slips = [p for p in ((env or {}).get("payslips") or []) if isinstance(p, dict)]
     if date is not None:
@@ -66,18 +82,24 @@ def _overtime(c, collaborator_id: str, date: Optional[str]) -> dict:
     truncated = len(slips) > OVERTIME_MAX_PAYSLIPS
     rows = []
     for p in slips[:OVERTIME_MAX_PAYSLIPS]:
-        blob = run(lambda p=p: sous_plafond(
+        ex = _read_payslip(sub, lambda p=p: sous_plafond(
             lambda: c.get_payslip(collaborator_id, p.get("contractId"), p.get("payslipId"),
                                   max_bytes=PAYFIT_DOCUMENT_MAX),
             sinon="Open it in PayFit, and read the other months one by one (`date`)."))
-        ex = file_extract.extract((blob or {}).get("data") or b"",
-                                  (blob or {}).get("filename") or "bulletin.pdf",
-                                  (blob or {}).get("mimetype") or "application/pdf")
         row = {"year": p.get("year"), "month": p.get("month"),
                "contractId": p.get("contractId"), "payslipId": p.get("payslipId")}
         if ex.ok:
             row["lines"] = [l if brute else {k: v for k, v in l.items() if k != "line"}
                             for l in payfit_bulletin.overtime_lines(ex.text)]
+            if ex.tronque:
+                row["truncated"] = (f"only the beginning of this payslip was read "
+                                    f"({ex.detail}): lines may be missing. Open the payslip "
+                                    "before drawing a total for this month.")
+        elif ex.status == file_extract.BUSY:
+            row["lines"] = []
+            row["unreadable"] = (f"{ex.status} : not read, other files are being read. Run "
+                                 "the same call again in a few seconds before drawing a "
+                                 "total.")
         else:
             row["lines"] = []
             row["unreadable"] = f"{ex.status} : {ex.detail}"

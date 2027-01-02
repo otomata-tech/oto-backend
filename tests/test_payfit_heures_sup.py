@@ -14,7 +14,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from _pdf_texte import pdf_sans_texte, pdf_texte
+from _pdf_texte import pdf_sans_texte, pdf_tableau, pdf_texte
+from oto_mcp import file_extract
 from oto_mcp.fichier_borne import PAYFIT_DOCUMENT_MAX
 from oto_mcp.mcp_errors import McpError
 from oto_mcp.tools import payfit_bulletin as pb
@@ -76,6 +77,7 @@ def client(monkeypatch):
     monkeypatch.setattr("oto.tools.payfit.PayfitClient", lambda **kw: inst)
     monkeypatch.setattr("oto_mcp.access.resolve_api_key",
                         lambda provider, account=None: ("pf-test", False))
+    monkeypatch.setattr("oto_mcp.access.current_user_sub_or_raise", lambda: "s")
     inst.list_payslips.return_value = {"payslips": [
         {"year": 2026, "month": 1, "contractId": "c1", "payslipId": "p1"},
         {"year": 2026, "month": 2, "contractId": "c1", "payslipId": "p2"},
@@ -125,6 +127,51 @@ def test_an_unreadable_payslip_says_why(client):
                                        "mimetype": "application/pdf"}
     slip = _payslip()(op="overtime", collaborator_id=K, date="202601")["payslips"][0]
     assert slip["lines"] == [] and slip["unreadable"].startswith("empty")
+
+
+#: Un bulletin sur deux pages, colonnes posées une à une comme l'écrit un logiciel de paie.
+COLONNES = [30, 230, 290, 350, 420, 480]
+TABLEAU = [
+    [["Rubrique", "Base", "Taux", "Gain", "Retenue", "Part patronale"],
+     ["Salaire de base", "151,67", "12,5000", "1 895,88"],
+     ["Heures supplémentaires 25%", "17,33", "15,6250", "270,78"],
+     ["H. sup. structurelles 50 %", "4,00", "18,7500", "1 075,00"],
+     ["Prime d'ancienneté", "", "", "50,00"]],
+    [["Heures complémentaires 10%", "4,00", "13,7500", "55,00"],
+     ["Réduction cotisations heures supplémentaires", "270,78", "11,3100", "", "-30,63"],
+     ["Net à payer avant impôt", "", "", "", "", "1 912,40"]],
+]
+
+
+def test_un_bulletin_en_tableau_rend_ses_heures_ligne_par_ligne(client):
+    """Lu par la vraie bibliothèque : chaque ligne garde ses nombres, dans l'ordre, sur
+    toutes les pages, et rien d'autre ne sort."""
+    client.get_payslip.return_value = {"data": pdf_tableau(TABLEAU, colonnes=COLONNES),
+                                       "filename": "bulletin.pdf",
+                                       "mimetype": "application/pdf"}
+    slip = _payslip()(op="overtime", collaborator_id=K, date="202601")["payslips"][0]
+    assert [(l["kind"], l["label"], l["rates"], l["numbers"]) for l in slip["lines"]] == [
+        ("paiement", "Heures supplémentaires", [25.0], [17.33, 15.625, 270.78]),
+        ("paiement", "H. sup. structurelles", [50.0], [4.0, 18.75, 1075.0]),
+        ("paiement", "Heures complémentaires", [10.0], [4.0, 13.75, 55.0]),
+        ("allegement", "Réduction cotisations heures supplémentaires", [],
+         [270.78, 11.31, -30.63])]
+    assert "truncated" not in slip and "unreadable" not in slip
+
+
+def test_un_bulletin_coupe_le_dit_sur_sa_ligne(client, monkeypatch):
+    monkeypatch.setattr(file_extract, "extract", lambda *a, **_: file_extract.Extraction(
+        file_extract.OK, BULLETIN[1], pages=2, detail="tronqué à la page 1 sur 2"))
+    slip = _payslip()(op="overtime", collaborator_id=K, date="202601")["payslips"][0]
+    assert len(slip["lines"]) == 1
+    assert "page 1 sur 2" in slip["truncated"] and "lines may be missing" in slip["truncated"]
+
+
+def test_un_bulletin_sans_place_dit_de_relancer(client, monkeypatch):
+    monkeypatch.setattr(file_extract, "extract", lambda *a, **_: file_extract.Extraction(
+        file_extract.BUSY, detail="x"))
+    slip = _payslip()(op="overtime", collaborator_id=K, date="202601")["payslips"][0]
+    assert slip["lines"] == [] and "same call again" in slip["unreadable"]
 
 
 @pytest.mark.parametrize("date", ["2026-01", "202613", "2026"])

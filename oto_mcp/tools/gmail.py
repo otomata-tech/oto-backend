@@ -42,6 +42,8 @@ from .lecture import ACTE, SIMULATION, documente
 from ..auth import google as google_oauth
 from ..fichier_borne import GMAIL_PIECE_MAX, sous_plafond
 from ..journal_erreurs import type_de
+from ..lecture_fichiers import memoire
+from ..lecture_fichiers.pool import dans_un_fil
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +177,35 @@ def _resolve_attachments(attachments):
     except Exception:
         cleanup()
         raise
+
+
+#: Gmail serves an attachment as base64 inside JSON: while it is decoded, the server holds
+#: up to four times its size (response, text, JSON value, bytes).
+_COPIES = 4
+
+
+@file_content.fichier_tenu()
+def _piece_jointe(client, message_id: str, filename: str, index: int, *, sheet, max_rows):
+    """op=attachment: the attachment, read then rendered. BLOCKING (`dans_un_fil`)."""
+    try:
+        # The size comes from the message, before anything is downloaded. The largest one is
+        # counted, whichever `filename` designates.
+        poids = [a.get("size") or 0
+                 for a in client.get_message(message_id).get("attachments") or ()]
+        memoire.annoncer(_COPIES * max(poids, default=0))
+        att = sous_plafond(
+            lambda: client.get_attachment(message_id, filename, index,
+                                          max_bytes=GMAIL_PIECE_MAX),
+            sinon="Open the message in Gmail.")
+    except Exception as e:
+        raise _bad(str(e))
+    try:
+        return file_content.render_attachment_for_agent(
+            att["data"], att["filename"], att["mimeType"],
+            sub=access.current_user_sub_or_raise(), prefix="gmail-attachments",
+            sheet=sheet, max_rows=max_rows)
+    except (file_content.MediaUnavailable, file_content.SpreadsheetError) as e:
+        raise _bad(str(e))
 
 
 class _AttachmentsFolder:
@@ -591,24 +622,9 @@ def register(mcp: FastMCP) -> None:
                 client.get_message, _need(message_id, "message_id", op))
 
         if op == "attachment":
-            mid = _need(message_id, "message_id", op)
-            name = _need(filename, "filename", op)
-            try:
-                att = await asyncio.to_thread(
-                    sous_plafond,
-                    lambda: client.get_attachment(mid, name, index,
-                                                  max_bytes=GMAIL_PIECE_MAX),
-                    sinon="Open the message in Gmail.")
-            except Exception as e:
-                raise _bad(str(e))
-            data, att_filename, mime = att["data"], att["filename"], att["mimeType"]
-            sub = access.current_user_sub_or_raise()
-            try:
-                return await asyncio.to_thread(
-                    file_content.render_attachment_for_agent, data, att_filename, mime,
-                    sub=sub, prefix="gmail-attachments", sheet=sheet, max_rows=max_rows)
-            except (file_content.MediaUnavailable, file_content.SpreadsheetError) as e:
-                raise _bad(str(e))
+            return await dans_un_fil(
+                _piece_jointe, client, _need(message_id, "message_id", op),
+                _need(filename, "filename", op), index, sheet=sheet, max_rows=max_rows)
 
         if op == "drafts":
             drafts = await asyncio.to_thread(client.list_drafts, max_results)

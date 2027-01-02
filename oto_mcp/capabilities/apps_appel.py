@@ -1948,12 +1948,14 @@ def deposer(ctx: ResolvedCtx, app_id: int, consent: Optional[str], name: str,
                      "This gesture needs the viewer's consent: ask "
                      "`POST /api/me/apps/{app_id}/consent` with action upload_file first.")
     exiger_confirmation(app, {"action": inp.action}, confirmed)
+    # Lu AVANT de brûler le consentement : faute de place, le même geste se refait tel quel.
+    lu = _texte_du_fichier(ctx.sub, name, media_type, data)
     g = geste.courant()
     if db.apps.consent_burn(int(app["id"]), ctx.sub, "upload_file", _empreinte(inp),
                             _hash_jeton(consent), g.geste_id if g else None) is None:
         raise _refus(403, "consent_invalid",
                      "This consent is used, expired, or for another file: ask again.")
-    return {"file": _ranger(app, ctx.sub, name, media_type, data, "upload")}
+    return {"file": _ranger(app, ctx.sub, name, media_type, data, "upload", lu)}
 
 
 def _deposer_sur_la_ligne(ctx: ResolvedCtx, app: dict, consent: Optional[str],
@@ -1997,20 +1999,33 @@ def _type_pris(data: bytes, declared_type: Optional[str]) -> str:
     return servi.content_type
 
 
+def _texte_du_fichier(sub: str, name: str, media_type: str,
+                      data: bytes) -> tuple[Optional[str], str]:
+    """`(texte, statut)` du fichier, extrait UNE fois au dépôt (borné : il ne nourrit que
+    l'extrait remis à un run). Faute de place pour le lire : 503, rien n'est rangé — un
+    `busy` écrit sur la ligne y resterait."""
+    from .. import file_extract
+
+    ex = file_extract.extract(data, name, media_type, compte=sub)
+    if ex.status == file_extract.BUSY:
+        raise _refus(503, "file_unavailable",
+                     "Other files are being read: send this one again in a few seconds.")
+    return (ex.text[:STORED_TEXT_CHARS] if ex.ok else None), ex.status
+
+
 def _ranger(app: dict, sub: str, name: str, media_type: str, data: bytes,
-            origin: str) -> dict:
+            origin: str, lu: tuple[Optional[str], str]) -> dict:
     """Stocke un fichier JUGÉ (type, taille, plafond) pour `sub` dans l'app : l'objet
-    sous `app-files/`, son texte extrait UNE fois (borné : il ne nourrit que l'extrait
-    remis à un run), la ligne. Commun au dépôt du lecteur et au rendu d'un agent."""
-    from .. import file_extract, media_store, objets_a_retirer
+    sous `app-files/`, la ligne avec son texte (`lu`, de `_texte_du_fichier`). Commun au
+    dépôt du lecteur et au rendu d'un agent."""
+    from .. import media_store, objets_a_retirer
 
     try:
         key = media_store.upload_object("app-files", str(app["id"]), data, media_type, name,
                                         max_bytes=MAX_FILE_BYTES, propre_au_depot=True)
     except media_store.MediaError as e:
         raise _refus(e.status, e.code, str(e)) from None
-    ex = file_extract.extract(data, name, media_type)
-    texte, statut = (ex.text[:STORED_TEXT_CHARS] if ex.ok else None), ex.status
+    texte, statut = lu
     try:
         # Compte ET insertion dans une transaction, sous le verrou du lecteur : deux
         # dépôts concurrents ne passent pas tous deux sous le plafond.
@@ -2078,7 +2093,8 @@ def rendre(sub: str, app: dict, name: str, media_type: Optional[str], data: byte
     pris = _type_pris(data, media_type)
     if pris in _TABLEURS:
         data = _tableur_neutralise(data, pris)
-    return _ranger(app, sub, name.strip(), pris, data, "agent")
+    return _ranger(app, sub, name.strip(), pris, data, "agent",
+                   _texte_du_fichier(sub, name.strip(), pris, data))
 
 
 def _depuis_l_hote(ctx: ResolvedCtx) -> None:

@@ -214,6 +214,21 @@ def test_word_lu_en_pdf(construits, monkeypatch):
     assert out["converted_from"] == "docx"
 
 
+@pytest.mark.parametrize("nom, source, retenu", [
+    ("a.docx", 1, 25), ("a.docx", 40, 40), ("a.xlsx", 1, 16)])
+def test_un_document_converti_retient_au_moins_25_mo(construits, monkeypatch, nom, source,
+                                                     retenu):
+    from oto_mcp.lecture_fichiers import memoire
+    inst, _ = construits
+    mo, vus = 1024 ** 2, []
+    inst.get_item.return_value = {"id": "i1", "name": nom, "size": source * mo, "file": {}}
+    inst.download.side_effect = lambda *a, **k: vus.append(
+        sum(f.octets for f in memoire._tenus) // mo) or b"x"
+    _render_capture(monkeypatch)
+    _tool("sharepoint_file")(op="download", drive_id="d1", item_id="i1")
+    assert vus == [retenu] and not memoire._tenus
+
+
 def test_tableur_lu_tel_quel_avec_sa_feuille(construits, monkeypatch):
     inst, _ = construits
     mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

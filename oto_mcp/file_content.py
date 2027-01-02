@@ -19,12 +19,14 @@ une image, ou un PDF scanné dont les pages sont des JPEG, revient en BLOC IMAGE
 """
 from __future__ import annotations
 
-import io
-from typing import Optional, Union
+import functools
+from typing import Callable, Optional, Union
 
 from . import file_extract
 from .file_extract import (DEFAULT_SHEET_ROWS, NOT_A_SPREADSHEET, SpreadsheetError,
                            is_spreadsheet, render_xlsx_csv)
+from .lecture_fichiers import memoire
+from .lecture_fichiers.places import LectureOccupee
 
 # Au-delà de cette taille, même un contenu textuel part en URL signée plutôt que
 # d'être injecté dans le contexte de l'agent (texte = tokens).
@@ -126,13 +128,51 @@ def image_dimensions(octets: bytes) -> Optional[tuple[int, int]]:
 
 
 class MediaUnavailable(RuntimeError):
-    """Le stockage temporaire (S3) requis pour servir un binaire/gros fichier en
-    URL signée est indisponible — l'appelant traduit en erreur de tool."""
+    """Le fichier ne peut pas être servi MAINTENANT : le stockage temporaire (S3) requis
+    pour une URL signée est indisponible, ou il n'y a pas de place pour le lire. Le
+    message dit quoi faire — l'appelant traduit en erreur de tool."""
+
+
+def _exiger_une_lecture(statut: str, detail: str) -> None:
+    """Pas de place pour lire (`busy`) n'est pas un verdict sur le fichier : le dire en
+    erreur qui se retente, jamais dans un rendu qu'on croirait définitif."""
+    if statut == file_extract.BUSY:
+        raise MediaUnavailable(f"Fichier non lu : {detail}.")
+
+
+#: Le poids retenu quand la source n'annonce pas la taille (documents de paie, contrats
+#: signés, images d'une conversation) : l'occupation est bornée dans les cas courants.
+FICHIER_SANS_TAILLE = 25 * 1024 * 1024
+
+
+def fichier_tenu(octets: int = 0) -> Callable:
+    """Décore une fonction synchrone qui télécharge UN fichier pour la personne connectée et
+    le rend : son poids est retenu tout ce temps (`lecture_fichiers/memoire.py`).
+
+    `octets` : le poids à retenir quand la source ne l'annonce pas ; à 0, la fonction
+    l'annonce elle-même (`memoire.annoncer`) avant de télécharger. Le rendu le ramène au
+    poids réel. Pas de mémoire à temps : erreur MCP qui dit de relancer."""
+    def decorer(fonction: Callable) -> Callable:
+        @functools.wraps(fonction)
+        def tenue(*args, **kwargs):
+            from mcp.types import INVALID_PARAMS, ErrorData
+
+            from . import access
+            from .mcp_errors import McpError
+            try:
+                with memoire.fichier(access.current_user_sub_or_raise(), octets):
+                    return fonction(*args, **kwargs)
+            except LectureOccupee as e:
+                raise McpError(ErrorData(code=INVALID_PARAMS,
+                                         message=f"Fichier non lu : {e}.")) from None
+        return tenue
+    return decorer
 
 
 def render_for_agent(data: bytes, filename: str, mime: str, *, sub: str, prefix: str,
                      sheet: Optional[Union[int, str]] = None,
-                     max_rows: Optional[int] = None) -> dict:
+                     max_rows: Optional[int] = None,
+                     deja_lu: Optional[file_extract.Extraction] = None) -> dict:
     """Rendu d'un contenu de fichier pour un agent MCP — **home unique** de la
     règle inline-vs-URL (ex-duplication gmail/drive/slack).
 
@@ -141,7 +181,8 @@ def render_for_agent(data: bytes, filename: str, mime: str, *, sub: str, prefix:
     - binaire ou volumineux → dépôt privé S3 + **URL signée temporaire**
       `{encoding: "url", url, expires_in}` (`media_store.upload_private`) ;
     - tableur `.xlsx` → INLINE en CSV par feuille : `{encoding: "text",
-      format: "csv", content, sheets, sheet_names, truncated}`, restreint à la
+      format: "csv", content, sheets, sheet_names, sheet_count, truncated}`
+      (`sheet_names` : 200 au plus, `sheet_count` : toutes), restreint à la
       feuille `sheet` (nom ou index) et borné à `max_rows` lignes par feuille et à
       `INLINE_TEXT_CAP` caractères. `sheet`/`max_rows` sur un autre format lèvent
       `SpreadsheetError` (`not_a_spreadsheet`) : jamais ignorés en silence.
@@ -155,24 +196,38 @@ def render_for_agent(data: bytes, filename: str, mime: str, *, sub: str, prefix:
       content, pages, truncated}` + TOUJOURS `raw_url` vers l'original (la mise en
       page et les images ne passent pas dans le texte). Sans texte extractible
       (scanné, protégé, illisible) → URL signée comme un binaire, et
-      `text_unavailable` dit pourquoi.
+      `text_unavailable` dit pourquoi ;
+    - document dont la lecture dépasse une borne (`unreadable`), tableur compris → URL
+      signée vers l'original, et `text_unavailable` dit laquelle.
 
+    `deja_lu` : l'extraction d'un PDF que l'appelant vient de faire — il n'est pas relu.
     `prefix` = préfixe de clé S3 (`gmail-attachments`, `drive-files`,
-    `slack-files`…) ; `sub` = propriétaire du dépôt. **Appel BLOQUANT** (I/O S3) :
-    invoquer depuis un handler sync (threadpool) ou via `asyncio.to_thread`.
-    Lève `MediaUnavailable` si le stockage est absent (S3 non configuré), et
+    `slack-files`…) ; `sub` = propriétaire du dépôt, et compte pour qui le document
+    se lit (`lecture_fichiers/places.py`). **Appel BLOQUANT** (I/O S3) :
+    depuis un handler sync (threadpool), ou par `lecture_fichiers.pool.dans_un_fil`.
+    Lève `MediaUnavailable` si le stockage est absent (S3 non configuré) ou s'il n'y a
+    pas de place pour lire le document (message : relancer), et
     `SpreadsheetError` (statut nommé) sur un tableur trop gros, forgé ou illisible.
     """
+    memoire.ajuster(len(data))
     out = {"filename": filename, "mimeType": mime, "size": len(data)}
     if is_spreadsheet(filename, mime):
-        r = render_xlsx_csv(data, sheet=sheet,
-                            max_rows=DEFAULT_SHEET_ROWS if max_rows is None else max_rows,
-                            max_chars=INLINE_TEXT_CAP)
+        try:
+            r = render_xlsx_csv(data, compte=sub, sheet=sheet,
+                                max_rows=DEFAULT_SHEET_ROWS if max_rows is None else max_rows,
+                                max_chars=INLINE_TEXT_CAP)
+        except SpreadsheetError as e:
+            _exiger_une_lecture(e.status, e.detail)
+            if e.status != file_extract.UNREADABLE:
+                raise
+            out["text_unavailable"] = f"{e.status} : {e.detail}"
+            return _en_url(out, data, filename, mime, sub=sub, prefix=prefix)
         out.update(encoding="text", format="csv", content=r.text,
                    sheets=[{"index": s.index, "name": s.name, "rows_total": s.rows_total,
                             "rows_rendered": s.rows_rendered, "truncated": s.truncated}
                            for s in r.sheets],
-                   sheet_names=list(r.sheet_names), truncated=r.truncated)
+                   sheet_names=list(r.sheet_names), sheet_count=r.sheet_count,
+                   truncated=r.truncated)
         # ALWAYS the original, truncated or not (#1347): the CSV loses formats,
         # widths and types — a workbook to edit and send back needs its bytes.
         _joindre_le_brut(out, data, filename, mime, sub=sub, prefix=prefix)
@@ -184,20 +239,29 @@ def render_for_agent(data: bytes, filename: str, mime: str, *, sub: str, prefix:
             f"({mime or 'type inconnu'}) n'en est pas un : relance sans ces paramètres.")
     pdf = file_extract.is_pdf(filename, mime)
     if pdf:
-        ex = file_extract.extract(data, filename, mime)
+        ex = deja_lu or file_extract.extract(data, filename, mime, compte=sub)
+        _exiger_une_lecture(ex.status, ex.detail)
         if ex.ok:
             out.update(encoding="text", format="pdf-text",
                        content=ex.text[:INLINE_TEXT_CAP], pages=ex.pages,
-                       truncated=len(ex.text) > INLINE_TEXT_CAP)
+                       truncated=ex.tronque or len(ex.text) > INLINE_TEXT_CAP)
             _joindre_le_brut(out, data, filename, mime, sub=sub, prefix=prefix)
             return out
         out["text_unavailable"] = f"{ex.status} : {ex.detail}"
     # Un PDF sans texte extractible part en URL : ses octets, même décodables, ne
-    # sont pas un texte à lire.
-    text = None if pdf else as_text(data, mime)
-    if text is not None and len(data) <= INLINE_TEXT_CAP:
+    # sont pas un texte à lire. La taille se juge AVANT de décoder : un gros fichier n'est
+    # pas rendu en ligne, quel que soit son contenu.
+    text = None if pdf or len(data) > INLINE_TEXT_CAP else as_text(data, mime)
+    if text is not None:
         out.update(encoding="text", content=text)
         return out
+    return _en_url(out, data, filename, mime, sub=sub, prefix=prefix)
+
+
+def _en_url(out: dict, data: bytes, filename: str, mime: str, *, sub: str,
+            prefix: str) -> dict:
+    """Le fichier déposé en privé, servi par URL signée (`MediaUnavailable` sans
+    stockage)."""
     from . import media_store
     try:
         url = media_store.upload_private(prefix, sub, data, mime, filename)
@@ -259,7 +323,8 @@ def render_attachment_for_agent(data: bytes, filename: str, mime: str, *, sub: s
     privé de `render_for_agent` (`_joindre_le_brut`, sous `tmp/`, purgé en un jour) —
     dans la ligne de texte d'une réponse en images, en `raw_url` d'un texte rendu en
     ligne. Un stockage absent le DIT (`raw_unavailable`), le rendu n'échoue pas."""
-    raison = None
+    memoire.ajuster(len(data))
+    raison = ex = None
     if sheet is None and max_rows is None and not is_spreadsheet(filename, mime):
         fmt = image_format(data)
         if fmt is not None:
@@ -270,22 +335,31 @@ def render_attachment_for_agent(data: bytes, filename: str, mime: str, *, sub: s
             raison = (f"image of {len(data)} bytes, over the "
                       f"{INLINE_IMAGE_CAP // 1_000_000} MB served as image content")
         elif file_extract.is_pdf(filename, mime):
-            ex = file_extract.extract(data, filename, mime)
+            ex = file_extract.extract(data, filename, mime, compte=sub)
             if ex.status == file_extract.EMPTY:
-                images, raison = _jpeg_des_pages(data)
+                images, raison = _images_des_pages(data, sub)
                 if images is not None:
                     return _en_images(
                         filename, mime, len(data),
                         f"scanned PDF without text, {ex.pages} page(s), "
-                        f"{len(images)} page image(s) in JPEG", images, _brut_en_texte(
+                        f"{len(images)} page image(s) in JPEG",
+                        [("jpeg", i) for i in images], _brut_en_texte(
                             lien, data, filename, mime, sub=sub, prefix=prefix))
     out = render_for_agent(data, filename, mime, sub=sub, prefix=prefix, sheet=sheet,
-                           max_rows=max_rows)
+                           max_rows=max_rows, deja_lu=ex)
     if lien and not ({"url", "raw_url", "raw_unavailable"} & out.keys()):
         _joindre_le_brut(out, data, filename, mime, sub=sub, prefix=prefix)
     if raison is not None:
         out["image_unavailable"] = f"{raison} — served as a signed URL instead."
     return out
+
+
+def _images_des_pages(data: bytes, sub: str) -> tuple[Optional[list], Optional[str]]:
+    try:
+        return file_extract.page_images(data, compte=sub, max_pages=SCAN_PAGES_CAP,
+                                        max_bytes=INLINE_IMAGE_CAP)
+    except LectureOccupee as e:
+        raise MediaUnavailable(f"Fichier non lu : {e}.") from None
 
 
 def _brut_en_texte(lien: bool, data: bytes, filename: str, mime: str, *, sub: str,
@@ -312,60 +386,3 @@ def _en_images(filename: str, mime: str, size: int, quoi: str, images: list,
     return ToolResult(content=[TextContent(type="text", text=ligne),
                                *(Image(data=octets, format=fmt).to_image_content()
                                  for fmt, octets in images)])
-
-
-def _filtres(x) -> list[str]:
-    f = x.get("/Filter")
-    if f is None:
-        return []
-    f = f.get_object()
-    return [str(v.get_object()) for v in f] if isinstance(f, list) else [str(f)]
-
-
-def _jpeg_des_pages(data: bytes) -> tuple[Optional[list], Optional[str]]:
-    """Les images de page d'un PDF scanné, en JPEG tels que le PDF les porte : `(images,
-    None)`, ou `(None, raison)` dès qu'une page ne se rend pas ainsi.
-
-    Pur pypdf, sans Pillow : seul un flux `/Filter /DCTDecode` (sans autre filtre) est
-    un fichier JPEG tel quel — on en lit les octets ENCODÉS (`_data`), jamais décodés.
-    CCITTFax, JBIG2, JPX ou des pixels bruts (Flate) demanderaient un moteur de rendu
-    que le paquet n'embarque pas : le scan reste alors en URL, raison dite."""
-    from pypdf import PdfReader
-    try:
-        reader = PdfReader(io.BytesIO(data))
-        if getattr(reader, "is_encrypted", False):
-            reader.decrypt("")
-        n = len(reader.pages)
-        if n > SCAN_PAGES_CAP:
-            return None, (f"scanned PDF of {n} pages, over the {SCAN_PAGES_CAP} pages "
-                          "served as images")
-        images, total = [], 0
-        for i, page in enumerate(reader.pages, start=1):
-            ressources = (page.get("/Resources") or {})
-            ressources = ressources.get_object() if ressources else {}
-            xobjets = ressources.get("/XObject")
-            xobjets = xobjets.get_object() if xobjets is not None else {}
-            for ref in xobjets.values():
-                x = ref.get_object()
-                if x.get("/Subtype") != "/Image":
-                    continue
-                filtres = _filtres(x)
-                if filtres != ["/DCTDecode"]:
-                    return None, (f"page {i} image is encoded "
-                                  f"{'+'.join(filtres) or 'raw'}, not JPEG: it cannot "
-                                  "be rendered without an imaging engine")
-                octets = bytes(x._data)
-                if image_format(octets) != "jpeg":
-                    return None, f"page {i} image is not a readable JPEG stream"
-                total += len(octets)
-                if total > INLINE_IMAGE_CAP:
-                    return None, (f"page images over the "
-                                  f"{INLINE_IMAGE_CAP // 1_000_000} MB served as image "
-                                  "content")
-                images.append(("jpeg", octets))
-    # noqa: SILENT — PDF illisible : la raison nommée est rendue à l'appelant
-    except Exception as e:
-        return None, f"page images unreadable ({type(e).__name__})"
-    if not images:
-        return None, "no page image found in this PDF"
-    return images, None

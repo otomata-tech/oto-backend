@@ -10,6 +10,7 @@ doit les rendre octet pour octet.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import importlib.util
 import json
 import pathlib
@@ -93,6 +94,10 @@ def _tenant(base, m) -> purge_archives.Tenant:
 ENTETE = "id,sub,effective_sub,org_id,args\n"
 
 
+def _empreinte(gardes: list[str]) -> str:
+    return hashlib.sha256((ENTETE + "".join(gardes)).encode()).hexdigest()
+
+
 def _poser_archive(base, s3, m: str, voisin: str) -> tuple[list[str], list[str]]:
     """L'archive, une seule version, écrite quand les versions étaient actives (versionId
     réel), comme sur le stockage avant une suspension."""
@@ -165,7 +170,8 @@ def test_archives_compter_extraire_reecrire_et_reprendre(base, seau, tmp_path):
             mois, autre = purge_archives.compter(c, s3, SEAU, tenant, extrait)
             assert mois.registre_en_retard and (mois.total, mois.tenant) == (5, 0)
             fait = purge_archives.reecrire(c, s3, SEAU, tenant, [mois, autre], extrait)
-            assert fait == {MOIS: {"retirees": 3, "reste": 5, "version_nouvelle": nouvelle,
+            assert fait == {MOIS: {"retirees": 3, "reste": 5, "empreinte": _empreinte(autres),
+                                   "version_nouvelle": nouvelle,
                                    "versions_supprimees": [ancienne], "reprise": "registre"}}
             assert [v for v, _ in s3.versions[CLE]] == [nouvelle]
             reecrit = gzip.decompress(s3.versions[CLE][-1][1]).decode()
@@ -193,7 +199,8 @@ def test_reecrire_verifie_la_nouvelle_puis_supprime_l_ancienne(base, seau, tmp_p
             purge_archives.extraire(s3, SEAU, tenant, mois, extrait)
             fait = purge_archives.reecrire(c, s3, SEAU, tenant, mois, extrait)
         nouvelle = "null" if statut == "Suspended" else s3.versions[CLE][-1][0]
-        assert fait == {MOIS: {"retirees": 3, "reste": 5, "version_supprimee": ancienne,
+        assert fait == {MOIS: {"retirees": 3, "reste": 5, "empreinte": _empreinte(autres),
+                               "version_supprimee": ancienne,
                                "version_nouvelle": nouvelle}}
         assert [v for v, _ in s3.versions[CLE]] == [nouvelle]
         assert gzip.decompress(s3.versions[CLE][0][1]).decode() == ENTETE + "".join(autres)
@@ -389,8 +396,68 @@ def test_extraire_remet_le_journal_et_les_lignes_tardives_sans_secret(base, tmp_
     assert manifeste["tables"]["runner_triggers"] == 1
 
 
+OUBLIE = "journal/tool_calls/2026-01-02.csv.gz"
+
+
+def _a_blanc(script, base, dossier) -> int:
+    return script.main(["tout", "--tenant", base[F]["slug"], "--dossier", str(dossier)])
+
+
+@STATUTS
+def test_a_blanc_les_objets_hors_registre_sont_nommes_sans_rien_ecrire(base, seau, tmp_path,
+                                                                       monkeypatch, capsys):
+    """Le relevé du passage, après les comptes, sans refuser et sans le verrou."""
+    script = _script(monkeypatch, seau)
+    monkeypatch.setenv("DATABASE_URL", base["dsn"])
+    _poser_archive(base, seau, F, E)
+    seau.poser(OUBLIE, seau.versions[CLE][0][1])
+    avant = {k: list(v) for k, v in seau.versions.items()}
+    try:
+        with psycopg.connect(base["dsn"], autocommit=True) as archivage:
+            archivage.execute("SELECT pg_advisory_lock(%s)", (0x07C11,))
+            assert _a_blanc(script, base, tmp_path / "un") == 0
+            archivage.execute("SELECT pg_advisory_unlock(%s)", (0x07C11,))
+        sortie = capsys.readouterr().out
+        assert "Objets d'archive hors registre : 1 " in sortie
+        assert "relevé fait hors verrou, un archivage en cours peut y paraître" in sortie
+        assert f"{OUBLIE} (jamais inscrit)" in sortie and "s'arrêterait" in sortie
+        assert sortie.index("3 ligne(s) à retirer") < sortie.index("hors registre")
+        assert seau.versions == avant and _lignes(base) == 8
+        del seau.versions[OUBLIE]
+        assert _a_blanc(script, base, tmp_path / "deux") == 0
+        sortie = capsys.readouterr().out
+        assert "hors registre : 0 " in sortie and "s'arrêterait" not in sortie
+        assert "Archives inscrites à plusieurs versions : 0 (0 attendu)" in sortie
+        # Dit, sans arrêter le compte à blanc.
+        statut, seau.statut = seau.statut, "Enabled"
+        seau.poser(CLE, seau.versions[CLE][0][1])
+        seau.statut = statut
+        assert _a_blanc(script, base, tmp_path / "trois") == 0
+        sortie = capsys.readouterr().out
+        assert "Archives inscrites à plusieurs versions : 1 (0 attendu)" in sortie
+        assert f"{CLE} (2 versions)" in sortie
+    finally:
+        _vider(base, seau)
+
+
+def test_a_blanc_un_releve_refuse_ne_fait_pas_perdre_les_comptes(base, tmp_path, script, s3,
+                                                                 monkeypatch, capsys):
+    from oto_mcp import retrait_seau
+
+    def refus(*_):
+        raise ClientError({"Error": {"Code": "AccessDenied"}}, "ListObjectVersions")
+    monkeypatch.setattr(retrait_seau, "cles", refus)
+    _poser_archive(base, s3, F, E)
+    try:
+        with pytest.raises(ClientError):
+            _a_blanc(script, base, tmp_path / "un")
+        assert "3 ligne(s) à retirer" in capsys.readouterr().out
+    finally:
+        _vider(base, s3)
+
+
 def test_tout_en_un_passage_avec_constat_puis_rien(base, tmp_path, script, s3, capsys):
-    _poser_archive(base, s3, E, F)
+    _, autres = _poser_archive(base, s3, E, F)
     slug, dossier = base[E]["slug"], str(tmp_path / "passage")
     with psycopg.connect(base["dsn"], autocommit=True, row_factory=dict_row) as c:
         joints, voisins = (fichiers_de_ligne(c, base[m], m) for m in (E, F))
@@ -413,11 +480,12 @@ def test_tout_en_un_passage_avec_constat_puis_rien(base, tmp_path, script, s3, c
     assert e["archives"]["avant"] == {MOIS: 3} and e["archives"]["reste"] == 0
     nouvelle = s3.versions[CLE][-1][0]
     assert e["archives"]["fait"] == {MOIS: {"retirees": 3, "reste": 5,
+                                            "empreinte": _empreinte(autres),
                                             "version_supprimee": ancienne,
                                             "version_nouvelle": nouvelle}}
     assert [v for v, _ in s3.versions[CLE]] == [nouvelle]
     assert (f"{MOIS} : 3 ligne(s) retirée(s) ; ancienne version supprimée {ancienne} ; "
-            f"nouvelle version {nouvelle}") in capsys.readouterr().out
+            f"nouvelle version {nouvelle} ; empreinte {_empreinte(autres)}") in capsys.readouterr().out
     assert "annuaire" in e and "sauvegardes" in e
     # Ce que la purge ne rend pas est nommé : relevé avant elle, elle en efface la trace.
     assert e["sieges_unipile"]["identifiants"] == ["siege-plateforme"]

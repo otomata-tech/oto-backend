@@ -833,8 +833,10 @@ tests = ["tests/**/test_email*.py", "tests/**/test_conservation_emails*.py", "te
 nom = "fichiers"
 sources = [
   "oto_mcp/file_*.py",
+  "oto_mcp/lecture_fichiers/*.py",
   "oto_mcp/csv_*.py",
   "oto_mcp/media_store.py",
+  "oto_mcp/archive_zip.py",
   "oto_mcp/retrait_seau.py",
   "oto_mcp/objets_a_retirer.py",
   "oto_mcp/db/objets_a_retirer.py",
@@ -856,9 +858,10 @@ sources = [
   "oto_mcp/tools/images_base64.py",
   "oto_mcp/formula_backfill_worker.py",
 ]
-tests = ["tests/**/test_file*.py", "tests/test_fichier_borne.py", "tests/test_places_audio.py", "tests/**/test_upload*.py", "tests/**/test_csv*.py", "tests/**/test_media*.py",
+tests = ["tests/**/test_file*.py", "tests/test_fichier_borne.py", "tests/test_places_audio.py", "tests/test_lecture_fichiers.py",
+         "tests/**/test_upload*.py", "tests/**/test_csv*.py", "tests/**/test_media*.py",
          "tests/test_transit.py", "tests/test_large_uploads.py",
-         "tests/**/test_liens_fichiers*.py",
+         "tests/**/test_liens_fichiers*.py", "tests/test_archive_zip.py",
          "tests/test_migration_20261202_file_expiry.py",
          "tests/test_migration_20261202_large_upload_slots.py",
          "tests/test_objets_a_retirer*.py",
@@ -891,6 +894,7 @@ sources = [
   "oto_mcp/journal_valeurs.py",
   "oto_mcp/valeurs_secretes.py",
   "oto_mcp/journal_erreurs.py",
+  "oto_mcp/journal_verrou.py",
   "oto_mcp/capabilities/monitoring.py",
   "oto_mcp/capabilities/org_monitoring.py",
   "oto_mcp/capabilities/audit_log.py",

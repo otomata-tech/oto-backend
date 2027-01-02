@@ -311,6 +311,9 @@ esac''',
 VERROU_NOM = "uv.lock"
 VERROU = "# uv.lock du banc\nversion = 1\n"
 
+# Le témoin de relève (`BG_TEMOIN`), que tient tests/deploy/test_temoin_de_releve.py.
+TEMOIN = ".oto-relevee"
+
 # L'interpréteur du venv de la couleur : appelé par son chemin (jamais par le PATH),
 # il est posé dans chaque arbre et journalise comme une doublure.
 # `-c` (la lecture de sa version) : il rend celle de son venv (`bin/version-banc`).
@@ -427,15 +430,22 @@ def _preparer(racine: pathlib.Path, deploy: pathlib.Path, env: str, active: str,
 def _etat(racine: pathlib.Path) -> list[str]:
     lignes = []
     # Le verrou est une ENTRÉE du tag que le script ne fait que lire : son empreinte
-    # est déjà dans la sortie (« installé par le verrou : uv.lock <sha12> »).
+    # est déjà dans la sortie (« installé par le verrou : uv.lock <sha12> »). Le témoin de
+    # relève se lit à part (`_releves`).
     for rel in sorted(p.relative_to(racine).as_posix() for p in racine.rglob("*")
                       if p.is_file() and not p.relative_to(racine).as_posix()
                       .startswith(("banc-bin/", "opt/deploy/", "opt/oto-mcp-python/", "trace"))
                       and "/.venv/" not in "/" + p.relative_to(racine).as_posix()
-                      and p.name != VERROU_NOM):
+                      and p.name not in (VERROU_NOM, TEMOIN)):
         lignes.append(f"--- /{rel}")
         lignes.extend((racine / rel).read_text(encoding="utf-8").splitlines())
     return lignes
+
+
+def _releves(racine: pathlib.Path, env: str) -> list[str]:
+    """Les couleurs dont l'arbre porte le témoin de relève."""
+    return [c for c in ("blue", "green")
+            if pathlib.Path(f"{racine}{ARBRES[env]}-{c}", TEMOIN).exists()]
 
 
 def _venvs(racine: pathlib.Path, env: str) -> list[str]:
@@ -451,11 +461,15 @@ def _venvs(racine: pathlib.Path, env: str) -> list[str]:
     return lignes
 
 
-def rejouer(deploy: pathlib.Path, scenario: str) -> str:
+def rejouer(deploy: pathlib.Path, scenario: str, *, releves: list[str] | None = None) -> str:
+    """La trace du scénario. `releves` : une liste où noter les couleurs relevées à la fin ;
+    ce qu'elle contient au départ désigne celles qui l'étaient déjà."""
     script, args, env, active, variantes = SCENARIOS[scenario]
     with tempfile.TemporaryDirectory(prefix="banc-bv-") as tmp:
         racine = pathlib.Path(tmp)
         doublures = _preparer(racine, deploy, env, active, variantes)
+        for couleur in releves or ():
+            pathlib.Path(f"{racine}{ARBRES[env]}-{couleur}", TEMOIN).write_text("relevée\n")
         trace = racine / "trace"
         trace.write_text("")
         environnement = {
@@ -477,6 +491,8 @@ def rejouer(deploy: pathlib.Path, scenario: str) -> str:
                   "### état final", *_etat(racine)]
         if variantes.get("BANC_BG_PYTHON"):
             sortie += ["### venvs", *_venvs(racine, env)]
+        if releves is not None:
+            releves[:] = _releves(racine, env)
         texte = "\n".join(sortie).replace(str(racine), "") + "\n"
     # Les durées mesurées (`SECONDS`) dépendent de la machine ; rien d'autre ne varie.
     return re.sub(r"(?<=en )\d+s\b|(?<=démarrage )\d+s\b|(?<=après )\d+s\b", "Ns", texte)

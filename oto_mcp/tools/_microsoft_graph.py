@@ -26,6 +26,7 @@ from typing import Callable, NoReturn, Optional, TypeVar
 from mcp.types import ErrorData, INVALID_PARAMS
 
 from .. import access
+from ..lecture_fichiers import memoire
 from ..lost_answer import may_be_done, never_sent, retry_is_safe
 from ..mcp_errors import McpError
 
@@ -255,6 +256,8 @@ def attachment(client, message_id: str, *, attachment_id: Optional[str] = None,
             raise bad(f"{len(memes)} attachments are named {filename!r} on this "
                       f"message — pass `attachment_id` (name, id): {noms}.")
         aid = memes[0]["id"]
+    poids = memes[0].get("size") if attachment_id is None else None
+    memoire.annoncer(poids or max_bytes)
     try:
         contenu = client.get_attachment_content(message_id, aid, max_bytes=max_bytes,
                                                 **boite)

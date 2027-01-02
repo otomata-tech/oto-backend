@@ -15,8 +15,9 @@ Le passage (`tout --appliquer`) exige le compte à blanc fait sur le MÊME dossi
 figé le périmètre (`etat.json`), comparé ensuite à une lecture fraîche tant que le tenant
 existe — le moindre écart refuse. Ordre : la base (une transaction, tout sauf le journal),
 le journal par lots, les archives (sous le verrou de l'archivage quotidien), les objets,
-puis le recompte depuis le périmètre figé et le constat (`constat.json`). Une étape faite
-n'est pas rejouée ; une étape qui échoue s'inscrit dans `etat.json` et tout s'arrête ;
+puis le recompte depuis le périmètre figé et le constat (`constat.json`, avec l'empreinte
+de chaque archive réécrite). Un seul passage à la fois par dossier. Une étape faite n'est
+pas rejouée ; une étape qui échoue s'inscrit dans `etat.json` et tout s'arrête ;
 rejoué sur le même dossier, le passage reprend là.
 
 Les comptes tournent dans une transaction `READ ONLY` explicite. L'environnement est
@@ -27,6 +28,8 @@ nommé et sort en code 2.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import importlib.util
 import json
 import os
@@ -39,6 +42,11 @@ from psycopg.rows import dict_row
 _RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_RACINE))
 
+from oto_mcp.effacement.archives import (  # noqa: E402
+    ObjetsHorsRegistre,
+    refuser_hors_registre,
+    relever_seau,
+)
 from oto_mcp.export_perimetre import (purge, purge_archives, purge_objets,  # noqa: E402
                                       purge_remise)
 from oto_mcp.export_perimetre.perimetre import PerimetreRefuse  # noqa: E402
@@ -110,7 +118,27 @@ def _ecrire_json(dossier: str, nom: str, donnees: dict) -> None:
     chemin = os.path.join(dossier, nom)
     with open(chemin + ".tmp", "w", encoding="utf-8") as f:
         json.dump(donnees, f, indent=2, ensure_ascii=False, default=str)
+        f.flush()
+        os.fsync(f.fileno())    # une preuve notée précède une suppression
     os.replace(chemin + ".tmp", chemin)
+
+
+@contextlib.contextmanager
+def _dossier_reserve(dossier: str):
+    """Un seul passage à la fois sur un dossier : deux se remplaceraient `etat.json`, donc
+    les étapes faites et les empreintes. Le verrou est sur le dossier lui-même (aucun
+    fichier de plus) et tombe avec le processus."""
+    if not os.path.isdir(dossier):
+        raise EtapeEchouee(f"dossier {dossier} absent : faire d'abord le compte à blanc")
+    fd = os.open(dossier, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as e:
+            raise EtapeEchouee(f"un autre passage tourne sur {dossier}") from e
+        yield
+    finally:
+        os.close(fd)
 
 
 def _tenant_du_journal(fige) -> purge_archives.Tenant:
@@ -158,6 +186,7 @@ def compte_archives(conn, s3, bucket: str, fige, extrait: str | None = None) -> 
         mois = purge_archives.compter(conn, s3, bucket, _tenant_du_journal(fige), extrait)
     return {m.mois: {"cle": m.cle, "version_courante": m.version, "verdict": _verdict(m),
                      "total": m.total, "tenant": m.tenant, "reste": m.reste,
+                     "empreinte_du_reste": m.empreinte,
                      "versions_anciennes": m.versions_anciennes,
                      "registre_en_retard": m.registre_en_retard} for m in mois}
 
@@ -175,13 +204,31 @@ def _archives_texte(archives: dict) -> str:
                      f"{a['tenant']} ligne(s) à retirer" for mois, a in archives.items())
 
 
+def _releve_texte(conn, s3, bucket: str, statut: str | None) -> str:
+    """Le relevé que le passage joue avant de réécrire les archives, dit sans refuser."""
+    with purge.en_lecture_seule(conn):
+        restes, doubles = relever_seau(conn, s3, bucket, statut)
+    lignes = [f"\nObjets d'archive hors registre : {len(restes)} "
+              "(relevé fait hors verrou, un archivage en cours peut y paraître)",
+              *(f"  {r}" for r in restes)]
+    if restes:
+        lignes.append("  Le passage s'arrêterait dessus (ObjetsHorsRegistre) : à traiter avant, "
+                      "voir docs/purge-de-tenant.md.")
+    lignes += [f"Archives inscrites à plusieurs versions : {len(doubles)} (0 attendu)",
+               *(f"  {d}" for d in doubles)]
+    return "\n".join(lignes)
+
+
 # ── tout ─────────────────────────────────────────────────────────────────────────────
 
 def tout(args) -> int:
     mod = _archivage()
     bucket, s3 = mod._env("OTO_MCP_S3_BUCKET"), mod._s3_client()
     with _connexion() as conn:
-        return (_passage if args.appliquer else _a_blanc)(args, conn, mod, bucket, s3)
+        if not args.appliquer:
+            return _a_blanc(args, conn, mod, bucket, s3)
+        with _dossier_reserve(args.dossier):
+            return _passage(args, conn, mod, bucket, s3)
 
 
 def _a_blanc(args, conn, _mod, bucket, s3) -> int:
@@ -202,6 +249,8 @@ def _a_blanc(args, conn, _mod, bucket, s3) -> int:
                      ensure_ascii=False, default=str))
     print(f"\nArchives (versionnement du seau : {avant['seau_versionnement']}) :\n"
           + _archives_texte(avant["archives"]))
+    # APRÈS les comptes : un relevé que le stockage refuse ne les fait pas perdre.
+    print(_releve_texte(conn, s3, bucket, avant["seau_versionnement"]))
     print(f"\nÀ BLANC : rien n'a été écrit en base ni sur le stockage. Périmètre figé dans "
           f"{os.path.join(args.dossier, 'etat.json')}.")
     return 0
@@ -243,13 +292,24 @@ def _passage(args, conn, mod, bucket, s3) -> int:
                 fait = {"supprime": purge.vider_journal(conn, fige, rapport=_avancement)}
             elif etape == "archives":
                 with _Verrou(conn, mod):
+                    # Un objet que le registre ne cite pas ne serait ni compté ni réécrit.
+                    refuser_hors_registre(conn, s3, bucket,
+                                          purge_archives.statut_versionnement(s3, bucket))
                     mois = purge_archives.compter(conn, s3, bucket, tenant, extrait)
                     purge_archives.exiger_acceptees(mois)
                     etat.setdefault("archives_avant", {m.mois: m.tenant for m in mois})
+                    _ecrire_json(args.dossier, "etat.json", etat)   # avant toute réécriture
                     purge_archives.extraire(s3, bucket, tenant, [m for m in mois if m.tenant],
                                             extrait)
-                    fait = {"extrait": extrait, "mois": purge_archives.reecrire(
-                        conn, s3, bucket, tenant, mois, extrait)}
+                    # Chaque mois se note avant sa suppression : un mois fini avant un
+                    # arrêt ne se distingue plus ensuite d'un mois jamais touché.
+                    notes = etat.setdefault("archives_mois", {})
+
+                    def noter(nom: str, entree: dict) -> None:
+                        notes[nom] = entree
+                        _ecrire_json(args.dossier, "etat.json", etat)
+                    purge_archives.reecrire(conn, s3, bucket, tenant, mois, extrait, noter)
+                    fait = {"extrait": extrait, "mois": notes}
             else:
                 # La base purgée, ce qu'une ligne désigne encore est à autrui.
                 with purge.en_lecture_seule(conn):
@@ -333,7 +393,8 @@ def _constat_texte(c: dict) -> str:
         supprimees = f.get("version_supprimee") or ", ".join(f.get("versions_supprimees", ()))
         lignes.append(f"  {mois} : {f['retirees']} ligne(s) retirée(s) ; ancienne version "
                       f"supprimée {supprimees or '—'} ; nouvelle version "
-                      f"{f['version_nouvelle']}" + (f" (reprise : {f['reprise']})"
+                      f"{f['version_nouvelle']} ; empreinte "
+                      f"{f.get('empreinte', 'non relevée')}" + (f" (reprise : {f['reprise']})"
                                                     if "reprise" in f else ""))
     lignes += [f"{n:<9}: À FAIRE HORS SCRIPT — {v['hors_script']}"
                + (f" : {len(v['identifiants'])}" if "identifiants" in v else "")
@@ -399,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
         return {"tout": tout, "base": base, "objets": objets, "archives": archives,
                 "extraire": extraire}[args.commande](args)
     except (purge.PurgeRefusee, purge.PurgeIncoherente, PerimetreRefuse,
-            purge_archives.ArchiveDiscordante, EtapeEchouee) as e:
+            purge_archives.ArchiveDiscordante, ObjetsHorsRegistre, EtapeEchouee) as e:
         print(f"✗ REFUS — {type(e).__name__} : {e}", file=sys.stderr)
         return 2
 

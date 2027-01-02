@@ -35,7 +35,7 @@ restent des gestes qui ne détruisent rien.
 | `cancelled` | admin de l'org ou super admin | possible jusqu'au début de la purge ; la suspension posée par la confirmation est levée (et elle seule : une suspension d'une autre origine reste). |
 | `expired` | — | lien non utilisé en 72 h. |
 | `running` | `oto-mcp maintenance effacements` | les étapes ci-dessous, chacune notée au reçu ; un échec garde l'état et rejoue au passage suivant. |
-| `failed` | — | 5 échecs : un opérateur lit `last_error`. |
+| `failed` | — | 5 échecs : l'équipe reçoit un courriel, un opérateur lit `last_error`. |
 | `done` | — | reçu écrit ; nom de l'org, adresse de confirmation et périmètre retirés de la demande ; mail « c'est fait ». |
 
 Surfaces (REST seule — le jeton est un secret porteur, aucune face MCP ne le reçoit) :
@@ -117,6 +117,13 @@ travail liste ce qu'il ferait et n'écrit rien. Dans l'ordre, chaque étape not�
    relu, supprimé, puis, sur un seau versionné, ses versions et marqueurs par leur versionId ;
    un refus lève `DroitManquant`, qui nomme le droit en cause (`DeleteObject`,
    `DeleteObjectVersion`…), AVANT la purge de la base ;
+   **relevé** (`archives.verifier_au_depart`) : le relevé du seau de l'étape 6, sous le verrou de
+   l'archivage, rejoué à chaque passage tant que l'étape 1 n'est pas faite. Un objet hors
+   registre arrête l'effacement ici (`ObjetsHorsRegistre`), rien d'irréversible n'étant fait.
+   Une archive inscrite qui a plus d'une version l'arrête aussi (`ArchivesAPlusieursVersions`) :
+   l'ancienne peut porter des lignes de l'org, qu'un mois sans rien à réécrire laisserait. Ce
+   contrôle se rejoue après la réécriture (étape 6) : l'effacement reste alors inachevé, repris
+   au passage suivant ;
    **répétition** : la purge entière jouée puis ANNULÉE dans une seule transaction
    (journal sauté) — une clé étrangère qu'une ligne restante pose sur une ligne effacée
    lève ici, nommée, AVANT tout geste irréversible hors base ;
@@ -148,15 +155,19 @@ travail liste ce qu'il ferait et n'écrit rien. Dans l'ordre, chaque étape not�
    (il élargirait un accès), une instance de connecteur héritée est détachée ;
 6. **archives froides du journal** (`effacement/archives.py`) : chaque mois archivé depuis
    la création de l'org est relu en flux et redéposé SANS ses lignes, sous une clé neuve
-   (une archive n'est jamais écrasée), recompté, repointé dans `journal_archives`, puis
-   l'ancien objet retiré — sous le verrou consultatif de l'archivage. Une suppression
-   coupée se rejoue au passage suivant ; un objet retiré l'est pour de bon (versions et
-   marqueurs compris sur un seau versionné) ; l'étape n'est notée que s'il ne reste rien
-   d'aucun objet d'origine (la chaîne entière, quand plusieurs effacements ont touché le
-   mois : ni objet, ni version — un marqueur sans version ne porte rien), sinon elle lève
-   en le nommant (marche à suivre plus bas). Une origine
-   laissée par un effacement ANTÉRIEUR n'est pas retirée d'office : elle arrête
-   l'effacement en cours, nommée ;
+   (une archive n'est jamais écrasée), repointé dans `journal_archives`, puis l'ancien objet
+   retiré — sous le verrou consultatif de l'archivage. Une **preuve de contenu**, la même que
+   la purge d'un tenant (`export_perimetre/purge_archives.py`), précède tout retrait : l'objet
+   neuf et chaque version de l'ancien, relus du stockage, gardent les mêmes lignes (même
+   nombre, même empreinte, rien de l'org). Preuve impossible : le mois lève, rien n'est
+   retiré. Une suppression coupée se rejoue au passage suivant, preuve refaite ; un objet retiré l'est pour de bon (versions et
+   marqueurs compris sur un seau versionné) ; l'étape n'est notée que si le registre cite tout ce que
+   porte le préfixe des archives. Un **relevé du seau** (`archives.refuser_hors_registre`,
+   qui ne supprime rien), déjà joué au départ, le vérifie avant et après la réécriture :
+   un objet, ou une version même sous un marqueur, que le registre ne cite pas lève
+   `ObjetsHorsRegistre`, qui liste les clés (marche à suivre plus bas). Avant, il laisse de côté l'origine et la neuve de CET
+   effacement, que le passage traite lui-même ; celles d'un AUTRE effacement coupé
+   l'arrêtent avant toute réécriture (cet autre doit pouvoir finir la sienne) ;
 7. **done**.
 
 Les objets du stockage sont ceux des colonnes de clé, des colonnes d'URL, ET de toute URL
@@ -170,35 +181,87 @@ l'annulation** : `op=resume` (super admin, commerce) refuse en 409 `erasure_sche
 Ce que l'effacement ne touche pas, et le dit : les **sauvegardes** de la base expirent selon
 leur rétention (dépôt `infra`) ; les événements **Sentry** selon la leur ; le **bac à
 sable** d'un abonnement de modèle (`user_model_subscriptions.sandbox_id`) vit hors base et
-n'est pas détruit par ce geste. Un passage en échec est journalisé (Sentry) et rejoué ;
-au-delà de 5, la demande passe en `failed` et attend un opérateur — aucune alerte dédiée.
+n'est pas détruit par ce geste.
 
-### Marche à suivre : une origine d'archive laissée par un effacement antérieur
+Un passage en échec est au journal de l'unité `oto-mcp-maintenance` (pas à Sentry, que ce
+processus n'initialise pas) et rejoué ; au cinquième, la demande passe en `failed` et attend un
+opérateur. **L'équipe est prévenue au même passage** (`effacement/alerte.py`) : un courriel aux
+admins de plateforme de l'instance, comme les autres alertes du minuteur, avec le numéro de
+l'effacement, celui de l'org, le type de l'erreur et si la base est déjà purgée. Une fois par
+arrêt (`receipt.alerte_echec`) ; refusé par toutes les adresses, il repart au passage suivant.
+Il ne part pas si le minuteur ne tourne pas, si `OTO_EFFACEMENTS` est absent, ou si l'instance
+n'a aucun admin de plateforme joignable (une ligne ERROR le dit).
 
-Avant le retrait par versions et la reprise des suppressions coupées, un effacement a pu
-se dire fait en laissant l'objet d'origine d'un mois réécrit (suppression coupée), ou ses
-versions sous un marqueur (seau versionné). Cette origine porte encore des lignes : elle
-arrête désormais tout effacement qui relit ce mois, avec `ArchiveNonReecrite` « objet(s)
-d'origine encore dans le seau … `<clé>` (remplacé par l'effacement `<id>`) ».
+### Marche à suivre : un objet d'archive hors registre
+
+`ObjetsHorsRegistre` arrête l'effacement (ou la purge d'un tenant) tant que le seau porte,
+sous `journal/tool_calls/`, un objet que `journal_archives` ne cite pas : il peut porter des
+lignes de l'org, et rien ne le réécrirait. L'erreur liste les clés et dit, pour chacune :
+
+| ce que dit l'erreur | ce que c'est | quoi faire |
+|---|---|---|
+| `remplacé par l'effacement <id>` | l'origine d'un mois réécrit, dont le retrait a été coupé | la marche ci-dessous |
+| `déposé et jamais inscrit par l'effacement <id>` | la neuve d'un effacement coupé entre le dépôt et le registre | laisser finir cet effacement (point 4 s'il est `failed`) : il l'adopte sur preuve. Si un autre a réécrit le mois depuis, il ne l'adoptera pas : faire examiner |
+| `jamais inscrit` | un jour dont l'archivage a été coupé avant l'inscription, ou `--export-only` | attendre l'archivage suivant, qui l'adopte ou dit pourquoi (`ArchiveIncoherente`) ; toute autre clé : faire examiner |
+
+Aucun de ces objets ne se supprime parce qu'il n'est pas cité : il peut être la seule copie
+de ses lignes.
+
+`ArchivesAPlusieursVersions` nomme les archives inscrites qui ont plus d'une version. Celle d'une
+purge de tenant arrêtée avant son dernier retrait se finit en rejouant cette purge sur son
+dossier (`docs/purge-de-tenant.md`), qui refait la preuve ; toute autre est à faire examiner.
+Une version ne se supprime pas parce qu'elle est ancienne.
+
+**Une origine laissée par un effacement antérieur.** Avant le retrait par versions et la
+reprise des suppressions coupées, un effacement a pu se dire fait en laissant l'objet
+d'origine d'un mois réécrit, ou ses versions sous un marqueur (seau versionné).
 
 1. **Ne pas remettre d'effacement en service tant que la sonde refuse** (`DroitManquant`
    dans `last_error`) : chaque refus compte un essai sur 5, et la demande finit en
    `failed`. Accorder d'abord le droit nommé à la clé du stockage.
-2. **Vérifier** la clé nommée : le registre du mois (`SELECT cle, lignes FROM
-   journal_archives WHERE mois = '<mois>'`) pointe une archive dont la chaîne
-   (`archives.origines`) contient la clé nommée, et cette archive se relit au compte
-   inscrit. Alors la clé nommée n'est plus qu'une copie remplacée.
-3. **La retirer avec ses versions**, depuis le commit déployé, sur la box de prod :
+2. **Lire le cas**, avant tout geste : le registre du mois (`SELECT cle, lignes FROM
+   journal_archives WHERE mois = '<mois>'`), et l'effacement qui a laissé l'origine
+   (`SELECT org_id, state FROM org_erasures WHERE id = <id>`).
+   - Il n'est pas `done` : ne rien retirer à la main. Le remettre en file (point 4) : sa
+     reprise refait la preuve et retire elle-même son origine.
+   - Il est `done` : seule la preuve de contenu du point 3 autorise le retrait. ⚠️ Un nombre
+     de lignes juste, une clé plus courte que celle du registre ou une date ancienne n'en
+     sont pas une.
+3. **Prouver, puis retirer**, d'un seul geste, depuis le commit déployé, sur la box de prod.
+   La preuve est celle de l'effacement (`archives._prouver`) : l'archive inscrite et chaque
+   version de l'origine sont relues en entier, et gardent les mêmes lignes (même nombre,
+   même empreinte, rien de l'org). Le retrait relit ensuite le registre et les versions.
 
    ```python
    from oto_mcp import media_store, retrait_seau
+   from oto_mcp.db._conn import _connect_autocommit
+   from oto_mcp.effacement import archives
+
+   mois, origine = "<mois>", "<clé>"     # ce que nomme l'erreur
+   id_effacement, org_id = <id>, <org>   # l'effacement qui l'a remplacée, et son org
+   partants = set()                      # vide : un effacement `done` ne les garde plus
+
    s3, seau = media_store.client_et_seau()
-   cle = "journal/tool_calls/<mois>.csv.gz"           # la clé que nomme l'erreur
-   statut = retrait_seau.statut_versionnement(s3, seau)
-   print(statut, retrait_seau.versions(s3, seau, cle))  # ce qui va partir
-   retrait_seau.retirer(s3, seau, statut, cle)
-   assert not retrait_seau.reste(s3, seau, statut, cle)
+   with _connect_autocommit(bornee=False) as conn:
+       assert conn.execute("SELECT pg_try_advisory_lock(%s) AS ok",
+                           (archives.LOCK_KEY,)).fetchone()["ok"], "l'archivage tourne"
+       neuve = conn.execute("SELECT cle FROM journal_archives WHERE mois = %s",
+                            (mois,)).fetchone()["cle"]
+       assert neuve == archives.cle_neuve(origine, id_effacement), "réécrite depuis"
+       statut = retrait_seau.statut_versionnement(s3, seau)
+       preuve = archives._prouver(s3, seau, statut, origine, neuve,
+                                  archives._regle(org_id, partants))
+       print(statut, preuve)             # les versions qui vont partir, et leur relevé
+       archives._retirer_prouvee(conn, s3, seau, statut, mois, origine, neuve, preuve)
+       assert not retrait_seau.reste(s3, seau, statut, origine)
    ```
+
+   **Une ligne du bloc lève : ne rien retirer, et faire examiner le cas.** Sans preuve, on ne
+   sait pas laquelle des deux copies est la bonne. C'est ce qui arrive notamment quand un
+   autre effacement a réécrit le mois depuis (« réécrite depuis »), quand l'origine porte des
+   lignes sans org d'un compte parti (les partants d'un effacement `done` ne sont plus
+   connus), ou quand une version ne se relit pas. Ne pas contourner en appelant
+   `retrait_seau.retirer` à la main, et ne pas remettre en file la demande arrêtée.
 
 4. **Remettre la demande en file.** Une demande `running` est reprise seule au tir
    suivant. Une demande déjà `failed` ne l'est PAS : la repasser en `running`, essais

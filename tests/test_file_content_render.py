@@ -27,6 +27,16 @@ def test_render_binary_uploads_and_signs(monkeypatch):
     assert calls == {"prefix": "slack-files", "sub": "u1", "filename": "img.png", "size": 5}
 
 
+def test_un_gros_fichier_part_en_url_sans_etre_decode(monkeypatch):
+    monkeypatch.setattr(media_store, "upload_private", lambda *a, **k: "https://signed/y")
+    monkeypatch.setattr(media_store, "presign_expiry", lambda: 3600)
+    monkeypatch.setattr(file_content, "as_text", lambda *a: pytest.fail("décodé"))
+    for nom, mime in (("gros.txt", "text/plain"), ("gros.bin", "application/octet-stream")):
+        out = file_content.render_for_agent(b"x" * (file_content.INLINE_TEXT_CAP + 1), nom,
+                                            mime, sub="s", prefix="p")
+        assert out["encoding"] == "url"
+
+
 def test_render_large_text_goes_to_url(monkeypatch):
     monkeypatch.setattr(media_store, "upload_private", lambda *a, **k: "https://signed/y")
     monkeypatch.setattr(media_store, "presign_expiry", lambda: 3600)

@@ -34,6 +34,10 @@ Environment=OTO_FUNCTIONS_ISOLATION=bwrap
 StateDirectory=@UNITE@-%i
 LoadCredential=scw:@CLE_SCW@
 ExecStart=@ARBRE@-%i/.venv/bin/python @ARBRE@-%i/deploy/lanceur_secrets.py
+# Un fichier reçu se lit dans un processus séparé (docs/lecture-des-fichiers.md). Si la
+# mémoire manque, dans le service ou sur la machine, le noyau arrête celui-là seul ; le
+# réglage par défaut (`stop`) arrêterait alors tout le service.
+OOMPolicy=continue
 Restart=on-failure
 RestartSec=5
 # L'arrêt direct (machine éteinte, `systemctl stop`) laisse finir le travail en vol autant

@@ -12,7 +12,8 @@ réel, Object Storage factice qui répond comme boto3) :
   après avoir prouvé que chaque ligne restante est dans l'archive, et tout état
   incohérent lève `ArchiveIncoherente` sans rien supprimer ;
 - **la suppression ne passait pas à l'échelle** : son prédicat `to_char(date_trunc(...))`
-  ne servait aucun index ; elle avance maintenant par plage de `created_at`.
+  ne servait aucun index ; elle vise maintenant, par la clé primaire, les seuls `id` relus
+  dans l'archive (la preuve, elle, lit le jour par sa plage de `created_at`).
 """
 from __future__ import annotations
 
@@ -214,6 +215,123 @@ def test_un_objet_depose_sans_inscription_est_adopte_s_il_porte_exactement_le_mo
     assert _ordinaires_du_mois(base) == []
 
 
+# ── Le cas ordinaire : seule une ligne relue dans l'archive se supprime ────────────────
+
+class S3QuiAgitAuDepot(FauxS3):
+    """`au_depot(contenu)` s'exécute au dépôt et rend ce qui est réellement gardé, annoncé à
+    la taille déposée : le contrôle de taille, distinct, ne masque pas celui du contenu."""
+
+    def __init__(self, au_depot):
+        super().__init__()
+        self.au_depot, self.tailles = au_depot, {}
+
+    def upload_file(self, path, Bucket, Key):
+        super().upload_file(path, Bucket, Key)
+        self.tailles[Key] = len(self.objets[Key])
+        self.objets[Key] = self.au_depot(self.objets[Key])
+
+    def head_object(self, Bucket, Key):
+        return {**super().head_object(Bucket, Key), "ContentLength": self.tailles.get(Key, 0)}
+
+
+def _entrer(c) -> int:
+    """Une ligne de plus dans le jour, en fin de plage."""
+    return c.execute("INSERT INTO tool_calls (created_at, sub, tool) VALUES "
+                     "('2025-03-01 23:00+00', 'u1', 'fr_search') RETURNING id").fetchone()["id"]
+
+
+def _remplacer_un_id(contenu: bytes, neuf: int | None) -> bytes:
+    """Le même nombre d'enregistrements, l'un sous un autre `id` (`None` : en double)."""
+    entete, lignes = _lire(contenu)
+    col = entete.index("id")
+    lignes[0][col] = str(neuf) if neuf is not None else lignes[1][col]
+    tampon = io.StringIO()
+    csv.writer(tampon, lineterminator="\n").writerows([entete, *lignes])
+    return gzip.compress(tampon.getvalue().encode())
+
+
+@pytest.mark.parametrize("neuf", [999_999, None], ids=["autre id", "id en double"])
+def test_une_archive_au_bon_compte_sans_toutes_les_lignes_ne_supprime_rien(
+        base, monkeypatch, neuf):
+    arch = _script()
+    ids = _ordinaires_du_mois(base)
+    s3 = S3QuiAgitAuDepot(lambda contenu: _remplacer_un_id(contenu, neuf))
+    with pytest.raises(arch.ArchiveIncoherente, match="sans inscription|id distincts"):
+        _lancer(arch, s3, monkeypatch)
+    assert _ordinaires_du_mois(base) == ids and _registre(base) == []
+
+
+def test_une_ligne_entree_pendant_l_export_n_est_pas_perdue(base, monkeypatch):
+    """Entrée après la lecture de la base, avant la preuve : rien n'est supprimé."""
+    arch = _script()
+    ids = _ordinaires_du_mois(base)
+    entrees = []
+
+    def au_depot(contenu):
+        entrees.append(_entrer(base))
+        return contenu
+
+    with pytest.raises(arch.ArchiveIncoherente, match="1 lignes en base absentes de l'objet"):
+        _lancer(arch, S3QuiAgitAuDepot(au_depot), monkeypatch)
+    assert _ordinaires_du_mois(base) == sorted(ids + entrees) and _registre(base) == []
+
+
+@pytest.mark.parametrize("moment", ["inscription", "suppression"])
+def test_une_ligne_entree_apres_la_preuve_reste_en_base(base, s3, monkeypatch, moment):
+    """Ce que l'archive porte part ; la ligne tardive reste, et le passage le dit. Le
+    suivant la refuse de même, sans rien supprimer."""
+    arch = _script()
+    ids, entrees = _ordinaires_du_mois(base), []
+    if moment == "inscription":
+        inscrire = arch._record_archive
+
+        def _inscrire(*a):
+            inscrire(*a)
+            entrees.append(_entrer(base))
+
+        monkeypatch.setattr(arch, "_record_archive", _inscrire)
+    else:
+        monkeypatch.setattr(arch, "DELETE_BATCH", 7)
+
+        class _Temps:
+            @staticmethod
+            def sleep(_s):
+                if not entrees:
+                    entrees.append(_entrer(base))
+
+        monkeypatch.setattr(arch, "time", _Temps)
+    with pytest.raises(arch.ArchiveIncoherente, match="pendant la suppression ne sont PAS"):
+        _lancer(arch, s3, monkeypatch)
+    assert len(entrees) == 1 and _ordinaires_du_mois(base) == entrees
+    entete, lignes = _lire(s3.objets[CLE])
+    assert sorted(int(l[entete.index("id")]) for l in lignes) == ids
+    assert [r["lignes"] for r in _registre(base)] == [ORDINAIRES]
+    trace = base.execute("SELECT ok, detail FROM journal_archive_passages").fetchall()
+    assert [t["ok"] for t in trace] == [False] and str(entrees[0]) in trace[0]["detail"]
+
+    arch = _script()
+    with pytest.raises(arch.ArchiveIncoherente, match="ne sont PAS dans"):
+        _lancer(arch, s3, monkeypatch)
+    assert _ordinaires_du_mois(base) == entrees
+
+
+def test_une_ligne_entree_avant_l_export_part_avec_les_autres(base, s3, monkeypatch):
+    """Comptée ou non au départ, elle est dans l'archive : c'est ce qui l'autorise."""
+    arch = _script()
+    ids = _ordinaires_du_mois(base)
+    export = arch._export_jour
+
+    def _export(*a):
+        ids.append(_entrer(base))
+        return export(*a)
+
+    monkeypatch.setattr(arch, "_export_jour", _export)
+    assert _lancer(arch, s3, monkeypatch) == 0
+    entete, lignes = _lire(s3.objets[CLE])
+    assert sorted(int(l[entete.index("id")]) for l in lignes) == ids
+    assert _ordinaires_du_mois(base) == []
+
+
 # ── Les incohérences : une erreur nommée, et rien de supprimé ni d'écrasé ──────────────
 
 def _objet_csv(ids: list[int]) -> bytes:
@@ -293,20 +411,20 @@ def test_un_refus_d_acces_n_est_pas_une_absence(base, s3, monkeypatch):
 
 # ── La suppression se sert de l'index, sur le même découpage de jours que le compte ────
 
-def test_le_lot_et_l_export_se_servent_de_l_index_created_at(base):
+def test_la_preuve_et_l_export_lisent_par_created_at_le_lot_supprime_par_la_cle(base):
     arch = _script()
     debut, fin = arch._bornes(base, JOUR)
-    params = {"facts": list(arch.RUN_FACTS), "curseur": debut, "debut": debut, "fin": fin,
-              "lot": arch.DELETE_BATCH}
+    params = {"facts": list(arch.RUN_FACTS), "debut": debut, "fin": fin, "ids": [1, 2]}
     base.execute("SET enable_seqscan = off")
     try:
-        for requete in (arch._SQL_LOT, f"SELECT * FROM tool_calls WHERE {arch._DU_JOUR}"):
+        for requete, index in ((f"SELECT * FROM tool_calls WHERE {arch._DU_JOUR}",
+                                r"idx_tool_calls_created_at[\s\S]*Index Cond: \(\(created_at >="),
+                               (arch._SQL_LOT, r"tool_calls_pkey[\s\S]*Index Cond: \(id = ANY")):
             base.execute("BEGIN")
             plan = "\n".join(r["QUERY PLAN"] for r in base.execute(
                 "EXPLAIN (COSTS OFF) " + requete, params).fetchall())
             base.execute("ROLLBACK")
-            assert "idx_tool_calls_created_at" in plan, plan
-            assert re.search(r"Index Cond: \(\(created_at >=", plan), plan
+            assert re.search(index, plan), plan
     finally:
         base.execute("RESET enable_seqscan")
 

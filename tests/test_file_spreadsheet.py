@@ -21,6 +21,7 @@ import zipfile
 import pytest
 
 from oto_mcp import file_content, file_extract as fe, media_store
+from oto_mcp.lecture_fichiers import lecteurs
 
 openpyxl = pytest.importorskip("openpyxl")
 
@@ -73,7 +74,7 @@ MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 # ── le rendu pur ─────────────────────────────────────────────────────────────
 
 def test_chaque_feuille_est_un_csv_avec_son_en_tete():
-    r = fe.render_xlsx_csv(XLSX)
+    r = fe.render_xlsx_csv(XLSX, compte="s")
     assert [s.name for s in r.sheets] == ["Devis", "Vide", "Articles"]
     assert r.sheet_names == ("Devis", "Vide", "Articles")
     blocs = r.text.split("\n\n")
@@ -88,19 +89,19 @@ def test_chaque_feuille_est_un_csv_avec_son_en_tete():
 
 
 def test_la_formule_rend_sa_valeur_jamais_son_texte():
-    r = fe.render_xlsx_csv(XLSX, sheet="Devis")
+    r = fe.render_xlsx_csv(XLSX, sheet="Devis", compte="s")
     assert "SUM" not in r.text and "=" not in r.text.split("\n", 1)[1]
     assert ",,15.5" in r.text
 
 
 def test_une_feuille_vide_se_dit_vide():
-    r = fe.render_xlsx_csv(XLSX, sheet="Vide")
+    r = fe.render_xlsx_csv(XLSX, sheet="Vide", compte="s")
     assert r.text == '# sheet=1 name="Vide" rows_total=0 rows_rendered=0 truncated=false'
     assert r.sheets[0].rows_total == 0 and not r.sheets[0].truncated
 
 
 def test_la_feuille_longue_est_bornee_et_le_dit():
-    r = fe.render_xlsx_csv(XLSX, sheet=2)
+    r = fe.render_xlsx_csv(XLSX, sheet=2, compte="s")
     s = r.sheets[0]
     assert (s.name, s.rows_total, s.rows_rendered, s.truncated) == (
         "Articles", LONGUE + 1, fe.DEFAULT_SHEET_ROWS, True)
@@ -111,20 +112,20 @@ def test_la_feuille_longue_est_bornee_et_le_dit():
 
 
 def test_max_rows_leve_la_borne():
-    r = fe.render_xlsx_csv(XLSX, sheet="Articles", max_rows=1000)
+    r = fe.render_xlsx_csv(XLSX, sheet="Articles", max_rows=1000, compte="s")
     assert r.sheets[0].rows_rendered == LONGUE + 1 and not r.sheets[0].truncated
     assert r.text.splitlines()[-1] == f"{LONGUE - 1},article {LONGUE - 1}"
 
 
 def test_la_borne_de_caracteres_coupe_a_la_ligne_et_le_dit():
-    r = fe.render_xlsx_csv(XLSX, max_rows=1000, max_chars=400)
+    r = fe.render_xlsx_csv(XLSX, max_rows=1000, max_chars=400, compte="s")
     assert len(r.text) <= 400 + 200            # un en-tête + la ligne des omises
     assert r.truncated
     assert any(s.truncated for s in r.sheets)
 
 
 def test_les_feuilles_hors_budget_sont_omises_et_c_est_dit():
-    r = fe.render_xlsx_csv(XLSX, max_chars=150)
+    r = fe.render_xlsx_csv(XLSX, max_chars=150, compte="s")
     assert [s.name for s in r.sheets] == ["Devis"]
     assert r.sheet_names == ("Devis", "Vide", "Articles")
     assert r.truncated
@@ -136,39 +137,39 @@ def test_les_feuilles_hors_budget_sont_omises_et_c_est_dit():
 
 
 def test_la_feuille_se_choisit_par_nom_ou_par_index():
-    assert fe.render_xlsx_csv(XLSX, sheet="Articles").sheets[0].index == 2
-    assert fe.render_xlsx_csv(XLSX, sheet=2).sheets[0].name == "Articles"
-    assert fe.render_xlsx_csv(XLSX, sheet="2").sheets[0].name == "Articles"
+    assert fe.render_xlsx_csv(XLSX, sheet="Articles", compte="s").sheets[0].index == 2
+    assert fe.render_xlsx_csv(XLSX, sheet=2, compte="s").sheets[0].name == "Articles"
+    assert fe.render_xlsx_csv(XLSX, sheet="2", compte="s").sheets[0].name == "Articles"
 
 
 def test_une_feuille_inconnue_nomme_les_feuilles_existantes():
     with pytest.raises(fe.SpreadsheetError) as e:
-        fe.render_xlsx_csv(XLSX, sheet="Budget")
+        fe.render_xlsx_csv(XLSX, sheet="Budget", compte="s")
     assert e.value.status == "sheet_not_found"
     assert "Devis" in str(e.value) and "Articles" in str(e.value)
     with pytest.raises(fe.SpreadsheetError):
-        fe.render_xlsx_csv(XLSX, sheet=7)
+        fe.render_xlsx_csv(XLSX, sheet=7, compte="s")
 
 
 @pytest.mark.parametrize("n", [0, -1, fe.MAX_SHEET_ROWS + 1])
 def test_max_rows_hors_bornes_est_refuse(n):
     with pytest.raises(fe.SpreadsheetError) as e:
-        fe.render_xlsx_csv(XLSX, max_rows=n)
+        fe.render_xlsx_csv(XLSX, max_rows=n, compte="s")
     assert e.value.status == "invalid_argument"
 
 
 def test_un_fichier_corrompu_leve_une_erreur_nommee():
     with pytest.raises(fe.SpreadsheetError) as e:
-        fe.render_xlsx_csv(b"PK\x03\x04 pas vraiment un zip")
+        fe.render_xlsx_csv(b"PK\x03\x04 pas vraiment un zip", compte="s")
     assert e.value.status == fe.FAILED
 
 
 def test_une_archive_demesuree_est_refusee_avant_lecture():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("xl/gros.xml", "a" * (fe.MAX_UNCOMPRESSED_BYTES + 1024))
+        z.writestr("xl/gros.xml", "a" * (lecteurs.MAX_UNCOMPRESSED_BYTES + 1024))
     with pytest.raises(fe.SpreadsheetError) as e:
-        fe.render_xlsx_csv(buf.getvalue())
+        fe.render_xlsx_csv(buf.getvalue(), compte="s")
     assert e.value.status == fe.TOO_LARGE
 
 
@@ -261,13 +262,43 @@ def test_render_for_agent_ne_masque_pas_un_tableur_corrompu(monkeypatch):
                                       sub="s", prefix="p")
 
 
+@pytest.fixture(scope="module")
+def classeur_de_300_feuilles():
+    wb = openpyxl.Workbook()
+    wb.active.title = "f0"
+    for i in range(1, 300):
+        wb.create_sheet(f"f{i}")
+    wb["f299"].append(["la dernière"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_les_noms_de_feuilles_sont_bornes_et_leur_total_dit(
+        monkeypatch, classeur_de_300_feuilles):
+    _s3_qui_note(monkeypatch)
+    out = file_content.render_for_agent(classeur_de_300_feuilles, "a.xlsx", MIME, sub="s",
+                                        prefix="p", sheet=299)
+    assert out["sheet_names"] == [f"f{i}" for i in range(200)] and out["sheet_count"] == 300
+    assert "la dernière" in out["content"], "une feuille non nommée se lit par son index"
+    out = file_content.render_for_agent(XLSX, "a.xlsx", MIME, sub="s", prefix="p")
+    assert out["sheet_count"] == len(out["sheet_names"]) == 3
+
+
+def test_feuille_introuvable_nomme_200_feuilles_et_le_total(classeur_de_300_feuilles):
+    with pytest.raises(fe.SpreadsheetError) as e:
+        fe.render_xlsx_csv(classeur_de_300_feuilles, sheet="absente", compte="s")
+    assert '199: "f199"' in e.value.detail and '"f200"' not in e.value.detail
+    assert "200 nommées sur 300" in e.value.detail and "0 à 299" in e.value.detail
+
+
 # ── l'index de recherche des fichiers de projet : même lecture, même forme ────
 
 def test_l_index_garde_une_cellule_par_ligne_mais_lit_les_valeurs_calculees():
     """Le worker d'extraction partage la LECTURE (valeurs calculées, dates ISO) mais
     garde sa forme d'index — une cellule par ligne —, pour ne pas changer ce que la
     recherche plein texte trouve (cf. docstring de `_extract_xlsx`)."""
-    out = fe.extract(XLSX, "devis.xlsx")
+    out = fe.extract(XLSX, "devis.xlsx", compte="s")
     assert out.ok
     lignes = out.text.splitlines()
     assert "Vis, inox" in lignes and "2026-09-01" in lignes and "15.5" in lignes

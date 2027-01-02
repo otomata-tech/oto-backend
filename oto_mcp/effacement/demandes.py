@@ -36,6 +36,10 @@ _COLONNES_PUBLIQUES = (
     "commerce_erased_at")
 
 
+#: Au reçu d'une demande `failed` : l'équipe a été prévenue de CET arrêt (`alerte`).
+MARQUE_ALERTE = "alerte_echec"
+
+
 class DemandeEnConflit(RuntimeError):
     def __init__(self, code: str, message: str):
         self.code = code
@@ -167,13 +171,25 @@ def maj_snapshot(id_: int, snapshot: dict) -> None:
 
 def echec(id_: int, erreur: str) -> str:
     """Note l'échec d'un passage ; rend l'état (`running`, ou `failed` au-delà de
-    `ESSAIS_MAX`)."""
+    `ESSAIS_MAX`, dont l'équipe n'est pas encore prévenue)."""
     with _connect() as conn:
         r = conn.execute(
             "UPDATE org_erasures SET last_error = %s, attempts = attempts + 1, "
-            "  state = CASE WHEN attempts + 1 >= %s THEN 'failed' ELSE state END "
-            "WHERE id = %s RETURNING state", (erreur[:2000], ESSAIS_MAX, id_)).fetchone()
+            "  state = CASE WHEN attempts + 1 >= %s THEN 'failed' ELSE state END, "
+            "  receipt = receipt - %s "
+            "WHERE id = %s RETURNING state",
+            (erreur[:2000], ESSAIS_MAX, MARQUE_ALERTE, id_)).fetchone()
     return r["state"] if r else "unknown"
+
+
+def arretees_a_signaler() -> list[dict]:
+    """Les demandes `failed` dont l'équipe n'a pas été prévenue."""
+    with _connect() as conn:
+        rows = conn.execute(
+            f"SELECT {_COLONNES_PUBLIQUES} FROM org_erasures WHERE state = 'failed' "
+            "AND NOT COALESCE(receipt, '{}'::jsonb) ? %s ORDER BY id",
+            (MARQUE_ALERTE,)).fetchall()
+    return [dict(r) for r in rows]
 
 
 def terminer(id_: int, recu: dict) -> None:

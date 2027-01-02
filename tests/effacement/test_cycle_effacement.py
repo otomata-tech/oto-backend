@@ -201,7 +201,25 @@ def test_le_travail_purge_au_terme_du_delai_puis_retire_le_personnel(base, mails
     # Ce que CET effacement détachera n'est pas de l'ancien stock : la file est datée d'avant.
     with psycopg.connect(base["dsn"]) as c:
         assert c.execute("SELECT count(*) FROM objets_a_retirer_debut").fetchone()[0] == 1
-    # Le droit accordé, le passage suivant reprend.
+    # Le droit accordé, le relevé du stockage refuse à son tour, au même point du cycle.
+    oubliee = "journal/tool_calls/2026-01-02.csv.gz"
+
+    def le_releve_refuse():
+        seau.poser(oubliee, b"x")
+        assert travail.passer()["echecs"] == 1
+        d2 = demandes.lire(d["id"])
+        assert d2["last_error"].startswith("ObjetsHorsRegistre") and oubliee in d2["last_error"]
+        assert not {"repetition", "objets", "comptes", "base"} & set(d2["receipt"])
+        assert supprimes == [] and list(seau.versions) == [oubliee]
+        seau.versions.clear()
+    le_releve_refuse()
+    # Passé une fois, il se rejoue tant que rien d'irréversible n'est fait.
+    with monkeypatch.context() as m:
+        m.setattr(travail.purge, "repeter", lambda *a: 1 / 0)
+        assert travail.passer()["echecs"] == 1
+    assert demandes.lire(d["id"])["receipt"]["releve"]["hors_registre"] == 0
+    le_releve_refuse()
+    # Le stockage en ordre, le passage suivant reprend.
     # Les comptes de connexion partent, puis la base ATTEND l'échéance des jetons émis.
     assert travail.passer()["en_attente"] == 1
     assert sorted(supprimes) == sorted([TITULAIRE, MEMBRE])

@@ -39,6 +39,7 @@ from mcp.types import TextContent
 
 from .. import access
 from ..fichier_borne import TEAMS_IMAGE_MAX, sous_plafond
+from ..file_content import FICHIER_SANS_TAILLE, fichier_tenu
 from ._microsoft_graph import (bad, client_for, markdown_html, need, raw,
                                read_under_tier, refuse_ignored, run, run_write)
 from .lecture import ACTE, LECTURE
@@ -143,6 +144,7 @@ def register(mcp: FastMCP) -> None:
                  "(permission ChannelMessage.Read.All)."),
             without="Chats (`chat_id`) and posting work without it.")
 
+    @fichier_tenu(FICHIER_SANS_TAILLE)
     def _image(ref: str) -> ToolResult:
         """A pasted image: a channel's under the administrator tier, like its messages."""
         from ..file_content import MediaUnavailable, render_for_agent

@@ -53,7 +53,7 @@ résumé des connecteurs configurés et l'ancre de la KB d'org. C'est le pendant
 sensible. Pour basculer : `oto_use_org`.
 
 ⚠️ **`connectors.platform_quotas` (oto-backend#710)** : pour un connecteur en mode
-plateforme au quota jour PLAFONNÉ (ex. apollo), `{used, limit, remaining}` — dérivé
+plateforme au quota jour PLAFONNÉ (ex. serper), `{used, limit, remaining}` — dérivé
 du même calcul que `status_for`/`/api/me`, aucune marche de cascade en plus. Sert
 exactement le « avant une action sensible » ci-dessus quand l'action dépense un
 quota partagé : un worker batch le regarde avant de lancer un lot d'appels plutôt

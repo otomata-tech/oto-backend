@@ -44,7 +44,7 @@ from .. import (credentials_store, grants_chain, group_store, org_store, provide
                 tenant_vault)
 from ..connectors import cle_perso
 from ..db import grants as db_grants
-from . import heritage, scope
+from . import heritage, platform_grant, scope
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +76,18 @@ def _group_ids(sub: str, org: Optional[int]) -> list[int]:
     if org is None:
         return []
     return sorted(int(g["group_id"]) for g in group_store.list_groups_for_user(sub, org))
+
+
+def _arete_commune_sert(sub: str, org: Optional[int], inst: dict) -> bool:
+    """Does the "everyone" edge of this instance hold for `sub`? The edge states that the
+    vault row is open to all: on a row read `closed` (stored so, or read so —
+    `credentials_store._mode_lu`, the one reading both paths share) it opens nothing,
+    and only who the row names is served. Any other disagreement between the edge and
+    the row (a denial the edge ignores) is left to the comparison, which reports it."""
+    if inst.get("share_mode") != "closed":
+        return True
+    return (platform_grant._platform_grantee_scope(sub, org, inst.get("share_down")) is not None
+            or scope._sub_matches_scopes(sub, inst.get("share_side") or []))
 
 
 def _platform_pick(sub: str, provider: str, org: Optional[int]) -> "tuple[Optional[ChainPick], Optional[str]]":
@@ -139,7 +151,7 @@ def _platform_pick(sub: str, provider: str, org: Optional[int]) -> "tuple[Option
         if any(e.get("revoked_at") is None for e in nomme):
             return (ChainPick("platform", credentials_store.PLATFORM,
                               inst["label"], via="grant"), hors_modele)
-        if tous:
+        if tous and _arete_commune_sert(sub, org, inst):
             return (ChainPick("platform", credentials_store.PLATFORM, inst["label"],
                               via="tout_le_monde"), hors_modele)
     return (None, hors_modele)

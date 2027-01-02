@@ -1,7 +1,9 @@
 """Kaspr — B2B contact enrichment from a LinkedIn URL (emails + phone numbers).
 
-User-only provider: no platform quota, each user sets their key on
-`/account`. Kaspr bills credits per enrichment.
+The caller's key (`/account`, team, org) first, otherwise the platform key, only for who
+was granted it, or for everyone on an instance that keeps it open
+(`OTO_CLES_PLATEFORME_OUVERTES`; daily quota = the grant's, else `default_quota`). Kaspr
+bills credits per enrichment.
 """
 from __future__ import annotations
 

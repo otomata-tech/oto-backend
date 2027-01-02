@@ -92,7 +92,7 @@ def test_byo_missing_credential_error_clarifies_the_platform_split(monkeypatch):
     with pytest.raises(McpError) as e:
         fn()
     assert "credential configured for" in e.value.error.message
-    assert "search" in e.value.error.message  # la clarification a été ajoutée
+    assert "only your own key" in e.value.error.message  # la clarification a été ajoutée
 
 
 def test_byo_other_resolution_errors_pass_through_unchanged(monkeypatch):

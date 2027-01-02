@@ -89,11 +89,13 @@ logger = logging.getLogger(__name__)
 # Hunter commune » valait pour UNE instance, pas pour le produit. L'interrupteur, propre
 # à chaque instance, est la présence d'une clé plateforme Hunter dans SON coffre.
 # Le 21/12/2026, `hunter` et `serpapi` perdent à leur tour `platform_key_open` : chaque
-# client apporte sa clé ; une clé plateforme ne sert plus que les accordés.
+# client apporte sa clé ; une clé plateforme ne sert plus que les accordés. `apollo` et
+# `kaspr` de même (01/2027).
 CHAIN_CONNECTORS = frozenset({
     "fullenrich",                                     # pilote (12/08), flag éteint
     "serper", "hunter", "apollo", "serpapi", "kaspr", # vague 2 — flag éteint pour hunter
-                                                      # et serpapi le 21/12/2026
+                                                      # et serpapi (21/12/2026),
+                                                      # puis apollo et kaspr (01/2027)
     "reddit",                                         # vague 2 — 0 arête, no-op prouvé
 })
 

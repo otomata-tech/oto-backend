@@ -478,10 +478,17 @@ def _list_instances(ctx: ResolvedCtx, inp: ListInstancesInput) -> dict:
     # Free-tier ADR 0031: most recent key of each `platform_key_open` provider,
     # usable without a grant (ADR 0044 §F: PLATFORM-scope instances of the unified vault,
     # sorted set_at DESC → first encountered per provider = the most recent).
+    # A key this instance keeps open by setting is listed only if its row IS open to all.
+    par_reglage = {
+        (p, i["label"]) for p in credentials_store.cles_ouvertes_ici()
+        for i in credentials_store.list_platform_instances(p)
+        if i["share_mode"] == "open" and not i["share_down"]}
     last_open: dict[str, dict] = {}
     for k in credentials_store.list_platform_credentials():
         con = providers.REGISTRY.get(k["provider"])
-        if con is not None and con.platform_key_open and k["provider"] not in last_open:
+        ouverte = con is not None and (
+            con.platform_key_open or (k["provider"], k.get("label")) in par_reglage)
+        if ouverte and k["provider"] not in last_open:
             last_open[k["provider"]] = k
     for k in last_open.values():
         if k["provider"] in seen_providers or not _platform_eligible(k["provider"]):

@@ -66,12 +66,10 @@ A **single trunk**, `main`, and no long-lived release branches.
 
 **Credential cascade.** One walker (`oto_mcp/access/cascade.py`) resolves in order: member (scoped to the active organization) → personal cross-org instance → group → organization → platform key (metered, and only for providers declaring a platform auth mode; for the free-tier connectors below, reachable by **any** account without a grant). A named account found nowhere raises, never silently falls back to a platform key.
 
-**Free tier — what a brand-new account can call** (stated 2026-09-23, oto-backend#804). Sign-up is self-serve and open. An account with no grant, no option and no subscription already resolves the platform key of some connectors, within a daily cap. **This is intended**: it is how a new account discovers the platform. It is not a gap, and it must not be described as one that is closed. A connector is on the free tier when it declares `platform_key_open` in the registry (`oto_mcp/providers/`) **and** its platform key is stored in `open` sharing mode with no named grantee (`oto_mcp/access/platform_grant.py`). The second condition is database state, not code: read it per connector as `open_tier` on `GET /api/admin/connectors/{provider}/platform-access`.
+**Free tier — what a brand-new account can call** (stated 2026-09-23, oto-backend#804). Sign-up is self-serve and open. An account with no grant, no option and no subscription already resolves the platform key of some connectors, within a daily cap. **This is intended**: it is how a new account discovers the platform. It is not a gap, and it must not be described as one that is closed. A connector is on the free tier when it declares `platform_key_open` in the registry (`oto_mcp/providers/`), or when an installation names it in `OTO_CLES_PLATEFORME_OUVERTES` (unset by default; only the connectors of `credentials_store.OUVERTURE_IGNOREE` are accepted), **and** its platform key is stored in `open` sharing mode with no named grantee (`oto_mcp/access/platform_grant.py`). The second condition is database state, not code: read it per connector as `open_tier` on `GET /api/admin/connectors/{provider}/platform-access`.
 
 | connector | default daily cap, per user |
 |---|---|
-| `apollo` | 20 |
-| `kaspr` | 5 |
 | `reddit` | 100 |
 | `serper` | 200 |
 | `searchapi` | 200 |

@@ -1208,6 +1208,9 @@ def main():
     # jamais lu « défaut » en silence. Cf. `access/platform_rate.verifier_reglages`.
     from .access import platform_rate
     platform_rate.verifier_reglages()
+    # Clés plateforme gardées ouvertes (`OTO_CLES_PLATEFORME_OUVERTES`) : même garde.
+    from . import credentials_store
+    credentials_store.verifier_reglages()
     # Ère MCP 2026-07-28 (`OTO_MCP_PROTOCOLE_2026`) : même garde.
     from .middleware import protocole_moderne
     protocole_moderne.verifier_reglages()

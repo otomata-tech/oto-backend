@@ -527,7 +527,9 @@ relevé : un `web_read` réussi par un autre cran ne doit pas effacer la marque.
 
 Le refus « aucune clé » ne propose le **prêt d'une clé plateforme** que si oto en détient
 une pour ce connecteur (`access.resolve._poser_ou_accorder`) — et dit qu'il relève des
-admins d'oto, pas de ceux de l'org.
+admins d'oto, pas de ceux de l'org. Pour les connecteurs de
+`credentials_store.OUVERTURE_IGNOREE`, le refus ne le propose jamais : il dit seulement de poser
+sa propre clé (le diagnostic de la fiche, `connectors.readiness`, de même).
 
 ⚠️ **`ready` n'inclut PAS l'état de sélection** (`not_selected` / `paused`), et c'est
 volontaire : un connecteur non sélectionné reste **appelable par `oto_call`** (dispatch

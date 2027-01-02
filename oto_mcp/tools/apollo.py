@@ -6,8 +6,10 @@ endpoint queries, NOT on read/write:
 
 - **Shared Apollo database** (`mixed_companies/search`, `mixed_people/api_search`,
   `people/match`, `organizations/*`): `access.resolve_api_key("apollo")` — user
-  key (`/account`) first, otherwise the platform key (free-tier, daily quota =
-  `default_quota` per user/day). Any key returns the SAME database (~28M
+  key (`/account`, team, org) first, otherwise the platform key, only for who was
+  granted it, or for everyone on an instance that keeps it open
+  (`OTO_CLES_PLATEFORME_OUVERTES`; daily quota = the grant's, else `default_quota`, per
+  user/day). Any key returns the SAME database (~28M
   companies) → a pooled platform key is safe there. The metered platform quota =
   the **Apollo credits** (`people/match`, which reveals a
   contact); org/people search and job postings consume no credit →
@@ -189,8 +191,7 @@ def register(mcp: FastMCP) -> None:
 
     _BYO_ESPACE_PRIVE = (
         "this ONLY concerns sequences/emails/conversations (your own "
-        "data): Apollo search and enrichment remain usable "
-        "without your own key.")
+        "data), which only your own key can reach.")
 
     # Apollo's REVEALS bill a SURCHARGE on top of the match, while the platform
     # counter (`units`) is what a batch worker stops on BEFORE the wall
@@ -224,7 +225,7 @@ def register(mcp: FastMCP) -> None:
         emails).
 
         Apollo is the first connector to mix the two regimes in the
-        SAME module (search/enrichment = platform_key_open, everything
+        SAME module (search/enrichment = platform tier, on grant, everything
         else = byo-only): the generic message of `resolve_credential`
         ("No `apollo` credential configured for you") would be misleading for a
         user who already sees apollo_search_organizations working via the platform

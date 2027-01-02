@@ -111,10 +111,12 @@ def diagnose(sub: str, connector: str, *, org, group) -> Optional[Diagnosis]:
         return Diagnosis(PENDING_STEP, step) if step else None
     mode = access.credential_mode_for(sub, connector, org=org, group=group)
     if mode == "forbidden":
+        # Same rule as the call's refusal (`access.indices`): no loan is proposed there.
+        pret = ("" if porteur in credentials_store.OUVERTURE_IGNOREE
+                else ", or ask an admin to lend you the platform key")
         return Diagnosis(NO_CREDENTIAL, (
             f"No `{porteur}` key resolves for you in this org: set "
-            f"your own{links.ou_poser_la_cle(sub, org=org, connecteur=porteur)}, or "
-            f"ask an admin to lend you the platform key."))
+            f"your own{links.ou_poser_la_cle(sub, org=org, connecteur=porteur)}{pret}."))
     if mode == OVER_QUOTA:
         # Distinct from `no_credential` ON PURPOSE: the key is fine, it is the day
         # that is over. Confusing them sends people to reconfigure a healthy credential.

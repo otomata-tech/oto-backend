@@ -520,6 +520,15 @@ _REGLAGES: tuple[Variable, ...] = (
              "poser sur un rôle ouvre pour les deux. Absente, vide ou un non = "
              "deny-by-default. Toute autre valeur lève.",
              ("oto_mcp/connectors/activation.py:150",)),
+    Variable("OTO_CLES_PLATEFORME_OUVERTES", Classe.REGLAGE, "",
+             "Connecteurs (virgules) dont la clé plateforme restée ouverte au coffre sert "
+             "encore toutes les organisations de CETTE installation, sans accord, au quota "
+             "quotidien. N'accepte que ceux que le code ferme à la lecture "
+             "(`credentials_store.OUVERTURE_IGNOREE` : `apollo`, `kaspr`, `serpapi`) ; tout "
+             "autre nom refuse le "
+             "démarrage. N'ouvre jamais une ligne fermée, ni une clé posée depuis sous un "
+             "autre libellé. Absente ou vide = aucun : la clé ne sert que les accordés.",
+             ("oto_mcp/credentials_store.py:260",)),
     Variable("OTO_EQUIPE_PAR_DEFAUT_TENANTS", Classe.REGLAGE, "",
              "Slugs de tenants (virgules) dont les membres d'équipe ne sont jamais "
              "« sans équipe » : faute d'équipe désignée, l'équipe du sub dans l'org "

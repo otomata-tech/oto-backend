@@ -332,7 +332,8 @@ refus « No `<connecteur>` key configured for you » pointe la carte du connecte
 coffre, et une rotation le garde : pour les connecteurs nommés dans
 `credentials_store.OUVERTURE_IGNOREE` (`apollo` seul), le code la lit fermée, sans rien
 écrire. Seuls un accord (`oto_admin_key_grant`, ou un bénéficiaire déjà listé en
-`share_down`) et la clé de l'appelant servent ; l'arête « tout le monde » ne rouvre pas.
+`share_down`) et la clé de l'appelant servent ; l'arête « tout le monde » ne rouvre pas :
+sur une ligne lue fermée, la chaîne ne la compte que pour qui la ligne nomme.
 ⚠️ Les autres connecteurs sans palier gratuit lisent leur ligne telle qu'elle est : une
 clé restée `open` y sert toujours.
 **Révoquer COUPE, re-poser ne touche pas aux accords (F-046).** `platform_revoke` inscrit

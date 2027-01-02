@@ -382,8 +382,13 @@ qui contient le champ du périmètre, ou aucune.
 - **Le HTML se LIT à l'écriture, sans refuser** (`capabilities/apps_html.py`) —
   `create`, `update`, `patch`, `restore` et `validate` (qui prend aussi `html`) rendent
   `warnings` : chaque appel `oto.rows` / `oto.aggregate` écrit en clair (le pont
-  sous un autre nom compris, `const T = window.oto`) qui trie, filtre, regroupe,
-  mesure ou cherche hors de ce que le manifeste déclare, avec sa ligne. Ce sont
+  sous un autre nom compris, `const T = window.oto`, et le nom sous lequel le produit de
+  l'org sert la plateforme : le préfixe d'outils que son tenant déclare, `apps._ponts`) qui trie, filtre, regroupe,
+  mesure ou cherche hors de ce que le manifeste déclare, avec sa ligne ; et chaque
+  `oto.set` / `update` / `add` / `upsert` qui écrit un champ hors de `set` / `add`, ou une
+  valeur littérale que `set` n'admet pas (la règle même du geste, `_valeur_permise`). La
+  clé d'un `upsert`, lue sur le schéma vivant, n'est pas connue de cette lecture : un seul
+  champ d'`add` absent de `set` peut être elle, rien n'est dit ; à partir de deux, si. Ce sont
   exactement les appels que l'app ouverte se verrait refuser (« An app can only sort
   on a field it declares. ») devant son premier lecteur : l'agent qui écrit les
   corrige tout de suite. Seul le contenu des `<script>` est lu, commentaires blanchis ;
@@ -392,6 +397,12 @@ qui contient le champ du périmètre, ou aucune.
   une exécution. Les avertissements se calculent AVANT l'écriture (un défaut du lecteur
   refuse sans rien écrire, jamais après une création commitée), et la lecture est
   bornée (`MAX_APPELS` appels examinés, `MAX_ARGS` caractères d'arguments par appel).
+- **Une page hors de la marque de l'org, dite à l'écriture** (`capabilities/apps_marque.py`)
+  — sur les mêmes gestes, `publish` compris. Quand l'org de l'APP a un guide `brand`
+  (portée org) qui pose une marque (`accent`, `hero`, `font` ou un logo), un HTML sans la
+  couleur `accent` ni `var(--brand-` rend un avertissement, avant ceux que la borne
+  `MAX_WARNINGS` peut couper. Il ne va qu'à qui écrit : l'écran qui ouvre l'app n'en dit
+  rien. Jamais un refus ; un guide illisible ne dit rien.
 - **Le standard de sécurité REFUSE l'app exposée qui ne le respecte pas, sur une
   instance qui l'exige** (sinon il avertit) — § App security standard, juste en dessous.
 - **`op=patch` édite le HTML sans le réémettre** (`capabilities/remplacements.py`,
@@ -665,6 +676,20 @@ d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
   `{field, dir}` (`asc` par défaut) —, la première triant, les suivantes départageant
   (`page_rows(then_by=…)`, chacune triée par son type déclaré comme `order_by`, servie
   par le chemin historique de `datastore_list_rows`).
+- **Les colonnes d'UNE lecture** (`read_rows`, `options.fields`, seule ou dans un `batch`) :
+  une liste non vide de noms de colonnes ; les lignes ne portent alors qu'elles, plus
+  `_id`, `_revision`, `_created_at`, `_updated_at`. Absent (ou `null`) : rien ne change,
+  la lecture rend tout ce que le manifeste ouvre. Elle ne fait que RESSERRER : un champ
+  que le manifeste (et le rôle du lecteur) n'ouvre pas est refusé comme au filtre et au
+  tri (403 `undeclared_field`), une forme invalide — pas une liste, vide, un élément qui
+  n'est pas une chaîne non vide, un nom qui contient `.` ou `[` (couche, chemin de liste) — est
+  un 400 `invalid_fields`. Filtre, tri et périmètre
+  de lignes portent sur la ligne entière : un champ déclaré absent de `fields` y sert
+  toujours, et la règle de `q` (tableau déclaré sans liste de champs) ne bouge pas. La
+  projection descend jusqu'à PostgreSQL (`page_rows(fields=…)`, `cles_data`) : une
+  colonne lourde qu'un écran n'affiche pas ne quitte pas la base. Tableau déclaré sans
+  liste de champs : un nom qui n'est celui d'aucune colonne n'est pas refusé, il est
+  absent des lignes.
 - **`read_rows` : un total BORNÉ** (`page_rows(total_max=…)`) — une app pagine en boucle,
   et chaque page recomptait tout le jeu (avec `q`, le compte coûte autant que de lignes
   trouvées). Borne : `max(TOTAL_MAX_APP, offset + limit + 1)` (5 000 ;
@@ -716,6 +741,21 @@ d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
   connexion le temps de toutes ses lectures, l'une après l'autre : dix lectures lentes
   la tiennent dix fois plus longtemps qu'une. Gardé par
   `tests/test_apps_appel_lot.py`.
+- **Des comptes réunis dans un lot** (`capabilities/apps_fusion.py`) : un écran qui compte
+  six colonnes d'un tableau (« par état », « par pays »…) relisait le tableau six fois. Les
+  `read_aggregate` d'un lot qui lisent les MÊMES lignes partagent une requête : même
+  tableau (son numéro, quel que soit l'alias), même identité de lecture (lecteur ou
+  prêteur, org, accès par l'app), mêmes filtres tels que PostgreSQL les reçoit — le
+  périmètre de lignes en est —, regroupement par une colonne simple, et seulement `count`
+  ou `count_rows` sans champ. Tout le reste (une somme, une liste, une couche, un compte
+  sans `group_by`, un filtre écrit autrement) se lit seul. Chaque lecture est jugée AVANT,
+  par `_lire`, comme un appel seul : rien n'est partagé que la lecture des lignes, et la
+  réponse, l'ordre, la limite de 1 000 groupes, le débit et le journal sont les mêmes.
+  ⚠️ Coupée par `statement_timeout`, la requête réunie rend `read_timeout` à TOUTES ses
+  lectures, sans rien relancer ; une panne du serveur remonte ; un défaut de la requête
+  réunie est journalisé en erreur et chaque lecture est refaite seule. Interrupteur :
+  `OTO_APPS_LOT_SANS_FUSION` (`1`, `true`, `yes`, `on` = chaque compte relit son tableau, comme avant ;
+  absente = réunis ; illisible = refus au démarrage). Gardé par `tests/test_apps_fusion.py`.
 - **Journal** : l'appel est tracé comme toute requête REST (`tool_calls`, `kind=rest`),
   mais la route y est réduite (`/api/me/apps/:id/call`) : le numéro de l'app et le
   tableau lu n'y sont pas. Qui a lu quel tableau par quelle app se lit dans le **journal
@@ -1427,6 +1467,34 @@ au brouillon à la place, pour l'essayer avant de la publier (app à brouillon s
 version ENTIÈRE (manifeste, HTML), aux éditeurs seuls — un HTML d'hier peut porter ce
 qu'on en a retiré — pour la lire ou la comparer avant de la restaurer. Une révision dit
 quand son état a été REMPLACÉ (`created_at`), pas quand il a été écrit.
+
+## Rouvrir une app sans reprendre son HTML (`html_version`)
+
+Le HTML d'une grosse app (plus d'un million de caractères) voyage dans le JSON d'`op=get`,
+un POST que le navigateur ne met pas en cache : sans rien d'autre, il repart entier à
+chaque ouverture. `op=get` rend donc `html_version`, l'empreinte (sha256) du HTML servi.
+Un client qui garde ce HTML la renvoie à l'ouverture suivante (`html_version`, facultatif) :
+si c'est encore ce qu'il recevrait, la réponse porte `html_unchanged: true` et **pas de
+`html`**. Tout le reste (manifeste, `access`, `can_edit`, `can_use`, `acts_as`, titre,
+`rev`, brouillon) est relu et servi comme d'habitude. Sans le champ, la réponse porte le
+HTML, comme avant ; une empreinte inconnue ou périmée aussi.
+
+- **L'accès se juge à chaque ouverture, AVANT de comparer** : la comparaison est le
+  dernier geste d'`op=get` (`apps_versions.sans_html_deja_tenu`), après l'accès à l'app,
+  la suspension de l'org, le rôle, le refus du mode strict et le droit au brouillon. Un
+  accès retiré rend le même 404 avec ou sans empreinte, jamais « inchangé ».
+- **L'empreinte est celle du HTML SERVI, pas de la révision** : après le retrait des
+  sections, et du brouillon quand c'est lui qu'on ouvre. Un changement de rôle qui change
+  le HTML la change ; modifier une section qu'un lecteur ne voit pas ne la change PAS pour
+  lui — n'y ajouter ni `rev`, ni rôle, ni rien qui vienne du HTML stocké : elle dirait
+  alors qu'une section cachée existe. Découper une app en fichiers change son `rev`, pas
+  son HTML : l'empreinte reste. Restaurer une version rend l'empreinte qu'elle avait.
+- **Ce que ça n'épargne pas** : le HTML est encore lu en base, le `rev` se calcule dessus
+  (`db.apps.app_rev`) et les sections s'y retirent. Mesuré en local, 1,2 million de
+  caractères : lire et calculer le `rev`, 3,8 ms. S'en passer demande des empreintes
+  stockées, donc une migration.
+- **C'est au client de garder sa copie sûrement** : par compte, vidée à la déconnexion,
+  montrée seulement une fois la réponse reçue.
 
 ## Brouillon et publication
 

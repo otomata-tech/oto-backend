@@ -1180,6 +1180,9 @@ def main():
     # Réponses dans un fil Slack sans mention (`db/slack_reglage.py`) : illisible, refus ici.
     from .db import slack_reglage
     slack_reglage.verifier_configuration()
+    # Les comptes d'un lot d'app réunis (`OTO_APPS_LOT_SANS_FUSION`) : illisible, refus ici.
+    from .capabilities import apps_fusion
+    apps_fusion.verifier_reglages()
     # Exécutions simultanées du bac à sable (`functions/places.py`) : illisible, refus ici.
     from .functions import places
     places.verifier_configuration()

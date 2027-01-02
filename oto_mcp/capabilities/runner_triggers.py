@@ -40,7 +40,7 @@ from . import (_abonnement, _acces_agent, _cle_exigee, _declencheur_recette, _in
 from .. import (db, deprecations, org_store, outils_du_travail, ownership,
                 procedure_retiree, roles, runner_hook, runner_models, runner_tick,
                 session_visibility, signature_hmac, tool_alias, tool_registry,
-                verrou_org)
+                output_projection, verrou_org)
 from ..db import recipes as db_recipes
 from ..recipes import outils_cites
 from ..tools import catalogue as tool_catalogue
@@ -159,7 +159,8 @@ class TriggerInput(BaseModel):
         f"update, IN BULK (≤ {_LOT_MAX}): file these agents under `folder` in one call — "
         "instead of `trigger_id`, never with it, and with `folder` as the only field. "
         "Each agent is checked as if updated alone; one refused does not stop the others "
-        "(returns `total` / `succeeded` / `failed`)."))
+        "(returns `total` / `succeeded` / `failed`). "
+        "list: ONLY these agents (any number) — a supervisor reads exactly its scope."))
     # create / update —
     procedure: Optional[str] = None
     cron: Optional[str] = None
@@ -225,7 +226,22 @@ class TriggerInput(BaseModel):
         "slower and costlier per run. Omitted = the catalogue's; `\"\"` on update = back to "
         "the catalogue's. Refused (`invalid_effort`) with the accepted values when the model "
         "does not take it."))
-    enabled: Optional[bool] = None
+    enabled: Optional[bool] = Field(default=None, description=(
+        "create/update: switch the agent on or off. list: only the agents switched on "
+        "(`true`) or off (`false`); omitted = both."))
+    #: `list` : la PAGE (`offset` + `limit`), dans l'ordre des ids — le seul ordre qui
+    #: tienne d'une page à l'autre. Une liste d'une grande org dépasse ce qu'un run hébergé
+    #: peut lire (des centaines de milliers de caractères, coupés vers 120 000 : feedback 2568).
+    offset: Optional[int] = Field(default=None, ge=0, description=(
+        "list only: skip this many agents (ordered by id) — the page starts after them. "
+        "Pass back the reply's `next_offset` to read the next page."))
+    view: Optional[Literal["full", "compact"]] = Field(default=None, description=(
+        "list only. `compact` = a CARD per agent: `id` and the fields to sort and decide what to open — `label`, `procedure`, `kind`, "
+        "`enabled`, `cron`, `tz`, `next_due`, `model`, `sub` (owner), `folder`, "
+        "`project_id`, `recipe` ({slug, version}), `last_run` {status, due_at, "
+        "finished_at}, `last_done_at`, `expired_count`, `my_access` — and `projection` "
+        "names what it leaves out; `op=get` returns the full agent. Omitted / `full` = "
+        "every field (the default)."))
     # RETIRÉS le 01/12/2026 avec le préréglage personnel : un agent naît privé, toujours.
     # `default_sharing` est déclaré pour être refusé NOMMÉMENT
     # (`agent_default_sharing_removed`) plutôt qu'ignoré. `private` est accepté sans effet,
@@ -362,8 +378,11 @@ class TriggerInput(BaseModel):
         "op=connect_source, Linear only (required there): the team whose changes "
         "start the agent — its id, or its key (`ENG`). One team per wiring: all "
         "public teams at once is not offered."))
-    #: `deliveries` : combien de livraisons rendre.
-    limit: Optional[int] = None
+    #: `deliveries` : combien de livraisons rendre ; `list` : la taille de la page.
+    limit: Optional[int] = Field(default=None, description=(
+        "deliveries: how many deliveries. list: page size (1-500; omitted = every "
+        "agent, no paging) — the reply carries `total` and, while more remain, "
+        "`next_offset`."))
     with_input: Optional[bool] = Field(
         default=None,
         description=(
@@ -393,8 +412,11 @@ class TriggerInput(BaseModel):
         "`run_now`: {slug, version?, params?, datastore?}. The version is PINNED (the "
         "one in service at create; a number re-pins on update): a newer published "
         "version never runs until re-pinned. With `recipe`, `procedure`, `model`, "
-        "`input`, `tools`, `max_steps`, `max_tokens`, `max_run_seconds`, "
-        "`payload_mode`/`payload_fields` are refused (`recipe_trigger_field`). Set at "
+        "`input`, `tools`, `max_steps`, `max_tokens`, `max_run_seconds` are refused "
+        "(`recipe_trigger_field`). A webhook recipe agent with `payload_mode` inline|"
+        "fields passes the received body (untrusted data, ≤ 64 KB, secret removed) to "
+        "the recipe as `params.event` — the recipe declares `event` (not required) or "
+        "no params at all. Set at "
         "create only: an agent never becomes, or stops being, a recipe agent "
         "(`recipe_immutable`). The run is always the owner's: "
         "their rights on the table, their connectors. update is partial (an "
@@ -779,6 +801,13 @@ class TriggerOut(BaseModel):
     succeeded: Optional[int] = None
     failed: Optional[list[BulkFailure]] = None
     triggers: Optional[list[Trigger]] = None
+    #: `list` : où reprendre (`offset=next_offset`) tant qu'il reste des agents après
+    #: la page ; absent sur la dernière. `total` (plus haut) = les agents qui passent
+    #: les filtres, toutes pages comprises.
+    next_offset: Optional[int] = None
+    #: `list view=compact` : la notice du seam (`output_projection.summarize`) qui NOMME
+    #: les champs écartés et le verbe qui les rend (`op=get`).
+    projection: Optional[dict] = None
     ok: Optional[bool] = None
     runner: Optional[RunnerArme] = None
     deliveries: Optional[list[Delivery]] = None
@@ -1091,6 +1120,63 @@ def _avec_hook(org_id: int, t: dict, compte: Optional[dict] = None,
             "last_delivery": str(compte["derniere"]) if compte["derniere"] else None,
             "queue_pending": file["pending"],
             "queue_held": file["held"]}
+
+
+#: `op=list` : la taille de page la plus grande admise. Une carte (`view=compact`) pèse
+#: ~550 caractères en JSON : 100 cartes (~55 000 c.) tiennent sous le plafond d'un tool
+#: result hébergé (~120 000 c.), 500 non — d'où le conseil servi, `limit=100`.
+LISTE_PAGE_MAX = 500
+
+#: `op=list view=compact` : la CARTE d'un agent — de quoi trier, écarter et choisir
+#: quoi ouvrir (`op=get`). Né d'un agent superviseur (feedback 2568) : la liste
+#: entière était coupée vers 120 000 caractères, il ne voyait que les
+#: premiers agents.
+CARTE_AGENT = ("id", "label", "procedure", "kind", "enabled", "cron", "tz", "next_due",
+               "model", "sub", "folder", "project_id", "recipe", "last_run",
+               "last_done_at", "expired_count", "my_access")
+_INDICE_CARTE_AGENT = ("Carte de tri : `op=get` avec `trigger_id` rend l'agent complet "
+                       "(instruction, outils, bornes, webhook, partage).")
+
+
+def _filtres_de_liste(inp: "TriggerInput", ts: list[dict]) -> list[dict]:
+    """`op=list` : `enabled` et `trigger_ids` filtrent AVANT tout le reste — ce qui
+    n'est pas demandé ne coûte aucune lecture."""
+    if inp.enabled is not None:
+        ts = [t for t in ts if bool(t.get("enabled")) is inp.enabled]
+    if inp.trigger_ids is not None:
+        voulus = {int(i) for i in inp.trigger_ids}
+        ts = [t for t in ts if int(t["id"]) in voulus]
+    return ts
+
+
+def _page_de_liste(inp: "TriggerInput", ts: list[dict]) -> tuple[list[dict], dict]:
+    """`op=list` : la page demandée, dans l'ordre des ids, et ce qui la situe.
+
+    Sans `limit` ni `offset`, la liste entière, comme avant (rien d'autre n'est ajouté
+    à la réponse). Avec : `total` (les agents qui passent les filtres, toutes pages
+    comprises) et `next_offset` tant qu'il en reste après la page."""
+    if inp.limit is None and inp.offset is None:
+        return ts, {}
+    if inp.limit is not None and not 1 <= inp.limit <= LISTE_PAGE_MAX:
+        raise AuthzDenied(400, "invalid_paging",
+                          f"`limit` de 1 à {LISTE_PAGE_MAX} sur `op=list`.")
+    ts = sorted(ts, key=lambda t: int(t["id"]))
+    debut = inp.offset or 0
+    fin = len(ts) if inp.limit is None else debut + inp.limit
+    page = ts[debut:fin]
+    return page, {"total": len(ts), **({"next_offset": fin} if fin < len(ts) else {})}
+
+
+def _en_cartes(rep: dict) -> dict:
+    """`op=list view=compact` : chaque agent réduit à sa CARTE (`CARTE_AGENT`), par le
+    seam commun qui NOMME ce qu'il écarte (`projection`). La recette garde son slug et
+    sa version épinglée — ses `params` peuvent peser autant qu'une instruction."""
+    cartes, notice = output_projection.summarize(
+        [{**t, "recipe": ({k: t["recipe"].get(k) for k in ("slug", "version")}
+                          if isinstance(t.get("recipe"), dict) else t.get("recipe"))}
+         for t in rep.get("triggers") or []],
+        body_fields=(), fields=CARTE_AGENT, always=("id",), hint=_INDICE_CARTE_AGENT)
+    return {**rep, "triggers": cartes, "projection": notice}
 
 
 def _servis_en_liste(org_id: int, ts: list[dict]) -> list[dict]:
@@ -1666,6 +1752,8 @@ def _creer_un_agent_recette(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
             raise AuthzDenied(400, "invalid_schedule", str(e))
     recette = _declencheur_recette.valider(ctx.org_id, _declencheur_recette.spec(inp.recipe),
                                            sub=ctx.sub)
+    mode = (inp.payload_mode or runner_hook.IGNORE) if webhook else runner_hook.IGNORE
+    _declencheur_recette.exiger_le_parametre_evenement(ctx.org_id, recette, mode)
     _exiger_projet_de_l_org(ctx, inp.project_id)
     # Sous un jeton de délégation, l'agent créé n'appelle pas plus que le travail qui
     # le crée (`tools_human_only`) : la liste de son travail, c'est ce que cite la
@@ -1687,7 +1775,8 @@ def _creer_un_agent_recette(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         cron=inp.cron or None,
         next_due=runner_tick.next_due(inp.cron, tz) if not webhook else None,
         project_id=inp.project_id, label=inp.label, model=None, kind=genre,
-        payload_mode=runner_hook.IGNORE, max_per_hour=inp.max_per_hour,
+        payload_mode=mode, payload_fields=inp.payload_fields if webhook else None,
+        max_per_hour=inp.max_per_hour,
         fraicheur_s=inp.freshness_seconds, max_per_day=inp.max_per_day or None,
         enabled=allume, recipe=recette)
     t = _acces_agent.avec_visibilites(ctx.org_id, [t])[0]
@@ -2021,9 +2110,14 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     inp = _noms_canoniques(ctx, inp)
     # Le lot ne vaut que pour `update` — refusé AVANT les branches `create` et `list`,
     # qui sinon l'ignoreraient sans rien dire (un rangement demandé, un autre geste fait).
-    if inp.trigger_ids is not None and inp.op != "update":
+    # `list` le prend comme FILTRE (les agents demandés, et eux seuls).
+    if inp.trigger_ids is not None and inp.op not in ("update", "list"):
         raise AuthzDenied(400, "bulk_unsupported",
-                          "`trigger_ids` ne vaut que pour `op=update`.")
+                          "`trigger_ids` ne vaut que pour `op=update` (et `op=list`, "
+                          "comme filtre).")
+    paging = [k for k in ("offset", "view") if getattr(inp, k) is not None]
+    if paging and inp.op != "list":
+        raise AuthzDenied(400, "list_only", f"`{paging[0]}` ne vaut que pour `op=list`.")
     if inp.op in ("create", "update"):
         _limites_du_run.valider(inp.max_tokens, inp.max_run_seconds)
 
@@ -2208,14 +2302,20 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
                else db.list_triggers(ctx.org_id))
         # ⚠️ Un agent ne se LISTE qu'à qui le voit : son propriétaire, un admin de
         # l'org, et ceux avec qui il est partagé (`_acces_agent`).
+        lus = _filtres_de_liste(inp, lus)
         niveaux = _acces_agent.niveaux(ctx.sub, ctx.org_id, lus)
         vus = [t for t in lus if niveaux[int(t["id"])]]
-        pretes = _acces_agent.forfaits_pretes(ctx.sub, vus)
+        # La page est coupée APRÈS le filtre d'accès (un `total` qui compterait des
+        # agents invisibles mentirait) et AVANT les lectures par agent : une page de
+        # 50 ne paie que ses 50 (`_servis_en_liste`).
+        page, pagination = _page_de_liste(inp, vus)
+        pretes = _acces_agent.forfaits_pretes(ctx.sub, page)
         return {"triggers": [_acces_agent.avec_acces(
                                  t, niveaux[int(t["id"])],
                                  ferme=_acces_agent.forfait_ferme(ctx.sub, t, pretes))
                              for t in _acces_agent.avec_visibilites(
-                                 ctx.org_id, _servis_en_liste(ctx.org_id, vus))],
+                                 ctx.org_id, _servis_en_liste(ctx.org_id, page))],
+                **pagination,
                 "runner": _modele.etat_servi(db.runner_arme(ctx.org_id), ctx.org_id, ctx.sub)}
 
     if inp.trigger_ids is not None:
@@ -2720,6 +2820,12 @@ def _triggers_sync(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
         if inp.recipe is not None:
             champs["recipe"] = _repointer_un_agent_recette(
                 ctx, _actuel(), _declencheur_recette.spec(inp.recipe))
+        if inp.recipe is not None or "payload_mode" in champs:
+            # Le corps transmis (`params.event`) se juge sur l'état EFFECTIF : une
+            # recette re-épinglée ou un mode posé, chacun avec l'autre tel qu'il reste.
+            _declencheur_recette.exiger_le_parametre_evenement(
+                ctx.org_id, champs.get("recipe") or _actuel().get("recipe") or {},
+                champs.get("payload_mode") or _actuel().get("payload_mode"))
     if "procedure" in champs:
         # Repointer l'agent : la même règle qu'à sa pose, pour son PROPRIÉTAIRE — c'est
         # sous lui qu'il tourne et lit, quel que soit l'éditeur (#1499).
@@ -3500,7 +3606,12 @@ async def _triggers(ctx: ResolvedCtx, inp: TriggerInput) -> dict:
     # d'écritures, dont la résolution des noms — est ICI hors de la
     # boucle (le serveur est mono-loop : `docs/event-loop-perf.md`).
     rep = await run_in_threadpool(_triggers_et_acces, ctx, inp)
-    rep = _sans_adresse_brute(await _ajouter_tool_warnings(ctx, rep))
+    if inp.op == "list" and inp.view == "compact":
+        # La carte n'en porte pas : les calculer pour les jeter coûterait le catalogue.
+        # La carte se taille APRÈS la sortie commune, qui lit des champs qu'elle écarte.
+        rep = _en_cartes(_sans_adresse_brute(rep))
+    else:
+        rep = _sans_adresse_brute(await _ajouter_tool_warnings(ctx, rep))
     if ctx.channel == "rest":
         rep.update(_PARTAGE_D_OFFICE_REST)
     return rep
@@ -3530,7 +3641,11 @@ CAPABILITIES += [
                           "`create` sans `procedure`/`cron`/`tools`, ou une "
                           "opération sur une automatisation sans `trigger_id`, ou "
                           "`rerun` sans `job_id`"),
-            DeclaredError(400, "bulk_unsupported", "`trigger_ids` sur un autre geste qu'`update`"),
+            DeclaredError(400, "bulk_unsupported",
+                          "`trigger_ids` sur un autre geste qu'`update` ou `list`"),
+            DeclaredError(400, "invalid_paging",
+                          f"`op=list` avec un `limit` hors de 1-{LISTE_PAGE_MAX}"),
+            DeclaredError(400, "list_only", "`offset` ou `view` hors d'`op=list`"),
             DeclaredError(410, _acces_agent.PARTAGE_D_OFFICE_RETIRE,
                           _acces_agent.PARTAGE_D_OFFICE_RETIRE_DECLARE),
             DeclaredError(400, "link_fields_link_only",
@@ -3636,6 +3751,12 @@ CAPABILITIES += [
                           "un champ d'agent à modèle (`procedure`, `model`, `input`, "
                           "`tools`, `max_steps`…) passé avec `recipe` ou sur un "
                           "agent-recette"),
+            DeclaredError(400, "recipe_event_param_missing",
+                          "agent-recette webhook en `payload_mode` inline|fields dont la "
+                          "recette épinglée déclare des params sans `event`"),
+            DeclaredError(400, "recipe_event_param_pinned",
+                          "agent-recette webhook en `payload_mode` inline|fields avec "
+                          "`event` épinglé dans `recipe.params`"),
             DeclaredError(400, "recipe_immutable",
                           "`update recipe=…` sur un agent à modèle : `recipe` se pose à "
                           "la création d'un agent-recette"),
@@ -3794,7 +3915,12 @@ CAPABILITIES += [
             "op=create "
             "(procedure slug + `cron` + `tools` allowlist ; `tz` defaults to "
             "Europe/Paris and the cron evaluates IN that timezone — say WHICH 8am "
-            "you mean) / list / get / update (editing cron or tz revalidates and "
+            "you mean) / list (filters: `enabled`, `trigger_ids`, `procedure`; paging: "
+            "`limit` + `offset`, ordered by id, the reply carries `total` and "
+            "`next_offset` while more remain; `view=compact` = one card per agent, "
+            "`projection` names what it leaves out. A hosted agent should use "
+            "view=compact + enabled=true + paging (limit=100): the full list can exceed "
+            "what a run can read) / get / update (editing cron or tz revalidates and "
             "recomputes the next due; `folder` = a display label the lists group "
             "agents under, \"\" clears it — `trigger_ids=[…]` instead of `trigger_id` "
             "files up to 100 agents in one call, `folder` only) / delete / run_now (start "

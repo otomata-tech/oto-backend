@@ -41,8 +41,8 @@ from .._authz import ORG_MEMBER
 from .._types import (AuthzDenied, Capability, DeclaredError, EventStream, ResolvedCtx,
                       RestBinding)
 from ..registry import CAPABILITIES
-from . import (annulation, boucle, cle as cles, compactage, consigne, depense, dictee, outils,
-               palier, pieces)
+from . import (annulation, boucle, cle as cles, compactage, consigne, depense, dictee,
+               historique, outils, palier, pieces)
 from .boucle import ev
 
 logger = logging.getLogger(__name__)
@@ -325,7 +325,8 @@ async def _tour(ctx: ResolvedCtx, inp: TurnInput, marques: list[dict], canal: st
             contexte = issue.texte if issue.ok else ""
         thread_id = f"thr_{uuid.uuid4().hex}"
         await run_in_threadpool(store.creer, thread_id, sub, org, projet,
-                                consigne.consigne(contexte, canal), palier.defaut())
+                                consigne.consigne(contexte, canal),
+                                await run_in_threadpool(palier.defaut_pour, org))
         fil = _fil(await run_in_threadpool(store.lire, thread_id, sub))
         await run_in_threadpool(_ouvrir_run, fil, inp.text)
         await run_in_threadpool(store.enregistrer, thread_id, {"run_id": fil["run_id"]})
@@ -349,6 +350,9 @@ async def _tour(ctx: ResolvedCtx, inp: TurnInput, marques: list[dict], canal: st
         if projet is not None:
             f["project_id"] = projet
         boucle.regler_interrompus(f, boucle.ECHEC_ARRETE)
+        # The person's words close the last turn: a tool search still waiting there would
+        # never be answered (`historique`).
+        historique.regler_recherches_en_attente(f["messages"])
         f["messages"].append({"role": "user", "content": [
             {"type": "text", "text": "<page_context>" + json.dumps(
                 inp.page_context, ensure_ascii=False, default=str)[:60_000]

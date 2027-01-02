@@ -103,7 +103,20 @@ jusqu'au 01/09/2026 : c'est faux et constaté sur la machine), gaté par le cran
   la relance reste une tentative comptée dans `max_attempts`. ⚠️ Un marqueur DÉFINITIF
   dans le même motif l'emporte — autre 4xx, quota, crédit, facturation,
   authentification, permission, argument invalide (`insufficient_quota` arrive en
-  HTTP 429) — et garde le linéaire : attendre ne répare pas une clé refusée),
+  HTTP 429) — et garde le linéaire : attendre ne répare pas une clé refusée).
+  ⚠️ Un CRÉDIT ÉPUISÉ (`db.runner_jobs.credit_epuise` : `billing_error`, « credit
+  balance is too low », `insufficient_quota`, HTTP 402)
+  n'est **pas rejoué du tout** — reconnu seulement dans un refus du fournisseur du modèle,
+  à la forme que le runner lui donne (un « 402 » d'un outil ou d'un autre service ne
+  compte pas) :
+  `failed` à la première tentative, la raison écrite en tête du motif (22/12/2026 :
+  le rejeu reprenait une place à chaque tentative pour le même refus). Et une clé d'org connue
+  sans crédit (`cle_sans_credit` : un tel refus depuis moins de 6 h, aucun succès de la
+  même famille depuis, ni de clé reposée depuis) **ne paie plus le repli d'abonnement** — le travail attend son
+  forfait, comme dans une org sans clé — **sauf un travail lancé À LA MAIN** par une
+  personne (`run_now` hors chaîne, `rerun` ; marqueur serveur `_lance_par`) : il
+  tente la clé quand même, pour débloquer sans attendre après un rechargement ; réussi,
+  il rouvre la porte pour tous, refusé, il conclut une fois,
   `claimed_at` = l'instant de la DERNIÈRE réservation (réservation ordinaire et prise
   d'un repli, réécrit à chaque fois, 22/12/2026) : l'attente d'un travail pris du
   premier coup se lit `claimed_at − created_at`, sans le pré-run du worker que compte
@@ -1121,7 +1134,8 @@ travail que ce que le modèle déclare :
 
 | Modèle | `effort` | `max_output_tokens` |
 |---|---|---|
-| `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-haiku-5-5` | — (celui du worker) | — (celui du worker) |
+| `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-haiku-5-5` | — (celui du worker) | — (celui du worker) |
+| `claude-sonnet-5-5`, `claude-opus-5-5` | — (celui du worker) | — (celui du worker) |
 | `claude-sonnet-5`, `claude-opus-5` | — (celui du worker) | — (celui du worker) |
 | `claude-haiku-4-5` | `none` | — |
 | `mistral-large-2512` | — | 8 192 |
@@ -1157,7 +1171,7 @@ pour ce modèle** (`efforts_admis`) :
 
 | Famille / modèle | Efforts qu'un agent peut déclarer |
 |---|---|
-| `anthropic` (Claude 5 / 5.5) | `low` `medium` `high` `xhigh` `max` |
+| `anthropic` (Claude 5 / 5.5 / 5.6) | `low` `medium` `high` `xhigh` `max` |
 | `claude-haiku-4-5` | aucun (il refuse tout effort) |
 | `openrouter` | `none` `minimal` `low` `medium` `high` `xhigh` `max` |
 | `mistral-medium-2604`, `mistral-small-2603` | `none` `high` |
@@ -1207,6 +1221,46 @@ payable, et `repli_api` envoie `sub:sonnet|opus|haiku` au modèle 5.5 du même t
   (`docs/credits-au-moment-de-l-appel.md`) : sans elles, un tour sur clé refacturée est
   `credits_unpriced` — refusé en `enforce`, servi sans réservation en `report`. Celles des
   ids d'avant restent : travaux en vol et reprises se règlent sous elles.
+
+### La génération Claude 5.6 passe devant (22/12/2026)
+
+`claude-sonnet-5-6` et `claude-opus-5-6` sont EN TÊTE du catalogue, puis `claude-haiku-5-5`,
+le Haiku courant, puis les ids d'avant (5.5 et 5), servis et routés jusqu'à ce que plus aucun
+agent ne les nomme. Sonnet 5.6 est le défaut proposé, et `sub:sonnet|opus` se replient sur la
+5.6. Tarifs identiques à la 5.5. Ce qui change pour un agent :
+
+- **un effort par défaut plus bas pour Sonnet, sur la ferme seulement** : sans effort
+  déclaré, la ferme n'en passe aucun au CLI, et Anthropic sert Sonnet 5.6 en `medium`, là où
+  Sonnet 5.5 était en `high`. Un agent qui en a besoin le déclare. Sur le worker maison, rien
+  ne baisse : il envoie toujours un effort, celui du travail ou le sien (oto-runner,
+  `agent_llm.DEFAULT_EFFORT`, `medium`, ou `OTO_RUNNER_EFFORT`) ;
+- **Claude Opus 5.6 sur la clé propre d'une organisation** : jamais sans le choix d'un de
+  ses admins (`oto_org_settings domain=models`, qui montre l'avertissement ;
+  `orgs.chosen_models`). D'ici là il est éteint pour ses agents, l'agent intégré monte sur
+  Opus 5.5 et un abonnement au plafond s'y replie (Sonnet 5.6 si un admin l'a éteint).
+  Clé de la plateforme ou clé partagée : rien ne change ;
+- **un modèle que le fournisseur refuse** : le run échoue, le motif rendu reste dans
+  `last_error`, les tentatives comptent dans `max_attempts`, et aucun autre modèle n'est pris
+  à sa place ;
+- ⚠️ **une réflexion rejouée après une édition de l'historique est un 400** : le worker porte
+  sa propre garde AVANT le tag (préalables, ci-dessous).
+
+**Trois préalables, tous AVANT LE TAG** (seul un tag déploie la prod) : dès lui, la 5.6 est le
+modèle par défaut et l'arrivée du repli d'un abonnement, donc un run peut tourner dessus sans
+qu'aucun agent en place ait changé.
+
+- ⚠️ **oto-runner #66 est déployée** : la garde du worker sur la réflexion rejouée ;
+- ⚠️ **les lignes de barème de Sonnet 5.6 et d'Opus 5.6 sont posées**, comme celles de la 5.5
+  (ci-dessus, `docs/credits-au-moment-de-l-appel.md`) : sans elles, un tour sur clé refacturée
+  est `credits_unpriced`. Celles des ids d'avant restent ;
+- ⚠️ **la révision `20270102_0300_eteints_claude_56` est jouée** : une org qui a éteint une 5.5
+  (`orgs.disabled_models`) a aussi la 5.6 éteinte. La 5.5 reste dans la liste. Ce qu'elle
+  ajoute est noté (`orgs.disabled_models_added`), pour que son retour arrière ne rallume que
+  cela. Elle pose aussi
+  `modele_avant` sur `runner_triggers` et `runner_fleets`, que le code neuf écrit.
+
+**Les agents en place ne changent pas de modèle ici** : ils gardent la 5 ou la 5.5, servies.
+Les faire passer à la 5.6 se décide à part, dans sa propre PR et sa propre révision.
 
 ⚠️ **Le backend se déploie avant le runner.** Un worker d'avant ce lot ignore
 `max_output_tokens` et applique sa variable d'hôte ; un worker d'après lève sur un
@@ -1292,6 +1346,35 @@ déjà en file sur lui est arrêté à la réservation, raison écrite. La bascu
 pause compris (rallumés, ils buteraient sur le même arrêt). Le modèle par défaut ne
 s'éteint pas (`model_is_default`, 409) ; les abonnements personnels (`sub:*`) ne se
 basculent pas (`unknown_model`).
+
+⚠️ **Une org en POOL peut éteindre tous ses modèles de clé, le dernier compris**
+(22/12/2026). La garde juge le défaut PROPOSÉ à l'admin qui bascule (`etat_servi` avec son
+`sub`) : en pool, avec au moins un prêteur (au plafond compris), c'est un `sub:*`, donc
+aucun modèle payé à l'usage n'est verrouillé. Avant, la garde lisait sans personne, le
+défaut restait le premier modèle de clé, et une org servie par ses abonnements ne pouvait
+pas fermer la voie payante. Hors pool, pool vide, ou admin à qui le chemin d'abonnement
+n'est pas ouvert (`_abonnement.ouvert`) : le défaut reste verrouillé, comme avant.
+
+Si le pool se vide ou si l'org le quitte **ensuite**, rien ne se rallume : les modèles
+éteints restent refusés à la pose et à la réservation, et le défaut proposé devient le
+premier modèle encore allumé d'une autre famille servie — aucun s'il n'en reste pas. Les
+agents `sub:*` attendent leur pool ; un repli vers un modèle éteint ne tourne jamais (sous
+`OTO_REPLI_CLE_PLATEFORME_PERMIS` le travail attend, sinon il est arrêté à la remise). Un agent
+sans modèle ne prend aucun défaut : il est refusé (`refused_no_model` à l'horloge,
+`_SANS_MODELE` à la réservation). La liste nomme des ids : un modèle AJOUTÉ au catalogue
+naît allumé, y compris dans une org qui avait tout éteint.
+
+**Claude sur les comptes des membres seulement** (`orgs.claude_plans_only`, FALSE par défaut ;
+22/12/2026 ; `PUT /api/orgs/{id}/models/claude-plans-only` avec `{enabled}`, ou
+`oto_org_settings domain=models` avec `claude_plans_only` seul, admin de l'org). Allumé, tout
+Claude payé à l'usage (famille `anthropic`) est éteint, **les modèles ajoutés plus tard
+compris**, avec les effets ci-dessus, et l'agent intégré à l'application refuse en le disant
+(`docs/copilot.md` §Payer le modèle). `disabled_models` n'est pas touché : l'éteindre rend à
+chaque modèle sa position. Refusé (`model_is_default`, 409) tant que le défaut proposé à
+l'admin est un Claude payant. Tout garde lit `db.modeles_eteints.est_eteint` ou `ids_eteints`
+(l'état final), jamais `eteints` (le réglage un par un). Un repli vers le même palier attend,
+un repli vers un modèle d'un autre fabricant passe ; `OTO_REPLI_CLE_PLATEFORME_PERMIS` éteint,
+le travail replié est arrêté à la remise, comme pour un modèle éteint seul.
 
 ### Un agent tourne sur la clé de SON org — ou ne tourne pas (12/09/2026)
 
@@ -1872,6 +1955,33 @@ capacité REST `runner.trigger.hook_auth`, et rangés — non secrets — dans
   de l'agent. `oto_trigger` en sert l'ÉTAT (`hook_auth`, `hook_auth_params`,
   `signing_secret_set`, `setup_window_until`) pour qu'un agent dise à la personne ce
   qui manque.
+
+#### Filtrer à la réception : ce qui ne mérite pas un run n'en coûte pas (22/12/2026)
+
+Une source envoie souvent bien plus d'événements qu'un agent n'en traite (chaque ligne
+coupée d'un numéroteur parallèle, chaque messagerie, chaque appel non décroché). La source
+ne sait filtrer que grossièrement (un type d'événement, une campagne) ; la consigne de
+l'agent écartait le reste en première étape, au prix d'un run entier par événement.
+
+`hook_filter` (colonne `runner_triggers.hook_filter`, module `oto_mcp/hook_filtre.py`) :
+une liste de clauses `{path, op, value?, if_missing?}` toutes tenues, ou
+`{"any_of": [[…], […]]}`. Opérateurs : `eq ne in not_in gte lte prefix exists`, rien
+d'autre (pas de langage d'expression sur une donnée hostile). Bornes : 10 clauses, 5 groupes,
+50 valeurs, 200 caractères par chemin et par valeur. Jugé dans `enfiler`, après
+les gardes d'état (pause, suspension, procédure, modèle) et AVANT le verrou, la
+déduplication, le plafond et le lissage.
+
+- ⚠️ **Un champ ABSENT laisse passer** (défaut `if_missing: pass`) : le filtre ne coupe
+  que sur une valeur présente et contraire. Une source qui change la forme de son corps
+  coûte des runs en trop, jamais un événement perdu — la consigne refiltre derrière.
+  Un nombre attendu qui n'en est pas un passe aussi ; un filtre stocké illisible passe.
+- Une livraison écartée est ENREGISTRÉE (`outcome = filtered`, `reason` = la clause qui
+  a coupé, une par groupe), répond **200** (la source a bien fait, rien à retenter) et
+  n'enfile rien. Elle n'est ni acceptée (le plafond journalier ne la compte pas) ni
+  `refused%` (l'écran ne la compte pas en échec). Sa ligne vit comme les autres
+  livraisons : effacée avec l'organisation, sans purge par âge (le journal n'en a pas).
+- Pose à `create` et `update` (webhook seulement, sinon `not_a_webhook`), validée à la
+  pose (`invalid_hook_filter`, rien d'écrit) ; `[]` ou `{}` le retirent (NULL).
 
 #### Brancher une source : le serveur inscrit le webhook lui-même (20/10/2026)
 
@@ -2587,6 +2697,18 @@ ne compte pas comme en vol.
   sous-requête corrélée dans l'`ORDER BY` la recompterait pour chaque ligne éligible —
   quadratique en rafale. Garde : `tests/test_runner_jobs_index_vivant.py`, qui mesure le
   plan de la requête **émise** par `claim_next_job` (espion), pas une copie.
+- **La main d'abord, chez elle (22/12/2026)** : entre organisations, rien ne change
+  (moins de travaux en vol, puis le plus ancien dû). Dans l'organisation ainsi servie, un
+  travail **lancé à la main** par une personne (`run_now` hors chaîne, `rerun` — marqueur
+  `_lance_par`, posé par le serveur seul et retiré de toute charge reçue) passe devant son
+  arriéré programmé de même famille. La réservation choisit donc l'organisation (`tete`),
+  puis le travail (`pris`). **Borne** :
+  chaque prise à la main marque le plus ancien travail programmé de l'org (même famille) dû
+  avant elle ; à 5 marques (`MANUELS_DEVANT_MAX`, champ `_depasse`), il passe avant la
+  main. Un flot de lancements à la main laisse donc passer un programmé sur six. Rien ne
+  change pour un abonnement déjà occupé (exclu par la clause d'abonnement avant le tri) ni
+  pour le verrou d'un travail par abonnement (`_deja_en_vol`). Coût : deux lectures des
+  travaux prenables au lieu d'une, aucun index.
 
 ### Attendre du travail sans sonder : `op=wait` (30/12/2026)
 
@@ -2851,7 +2973,7 @@ ces identifiants. D'où trois conséquences lisibles dans le code :
 - seul un **worker de plateforme** reçoit ce sandbox, et seul lui peut faire arrêter
   un travail faute de connexion — la file est ouverte aux membres, pas ce pouvoir.
 
-**Des ids PRÉFIXÉS.** La famille se DÉDUIT du modèle : `claude-sonnet-5-5` est la voie
+**Des ids PRÉFIXÉS.** La famille se DÉDUIT du modèle : `claude-sonnet-5-6` est la voie
 « clé de l'org », `sub:sonnet` est la voie « abonnement ». Le worker retire le préfixe.
 
 **La couture du partage : `_abonnement.peut_agir_pour`.** Au niveau de la PERSONNE : le
@@ -3258,6 +3380,16 @@ modèle, au même palier, payé aux jetons sur la clé API de l'org. Le repli le
   l'abonnement reprend les travaux suivants ; un travail déjà replié finit sur son
   payeur. `PUT /api/orgs/{id}/model-subscriptions/{family}/fallback-when`. Révision
   `20261215_1449_repli_quand`. Détail : `docs/repli-cle-plateforme.md` §Quand se replier.
+- **Au même palier, ou vers le modèle que l'org a choisi (22/12/2026).** Le réglage d'org
+  `repli_modeles` (org_admin, qui et quand), sous le même interrupteur d'instance : pour
+  chaque modèle d'abonnement, un modèle OpenRouter du catalogue ; sans choix, le même palier
+  chez Anthropic. La cible paie sur la clé `openrouter` de l'org, sinon celle de plateforme,
+  au coût et sous son quota du jour. Un worker ne prend que les travaux dont l'arrivée est à
+  son dépôt ; une cible éteinte ou d'une région écartée fait ATTENDRE le travail, jamais un
+  autre modèle. Seul un travail qui n'a RIEN COMMENCÉ se replie : un run qui a
+  agi, ou dont on ne peut pas l'exclure, attend Claude, et un `continue` aussi. `PUT /api/orgs/{id}/model-subscriptions/{family}/fallback-models`. Révision
+  `20270102_0200_repli_modeles`, à jouer avant le code. Détail :
+  `docs/repli-cle-plateforme.md` §Vers quel modèle.
 - **Qui paie : l'org, sur SA clé déposée, ou personne.** `_cle_ok_pour_repli` exige la
   clé de l'org au coffre — pas le barreau tenant, pas la clé de plateforme, pas la clé
   d'environnement du worker. ⚠️ **Ne pas lire `runner.org_key_required` ici** : ce réglage
@@ -3298,13 +3430,14 @@ modèle, au même palier, payé aux jetons sur la clé API de l'org. Le repli le
   l'agent déclare, sinon `REPLI_MAX_TOKENS` = 500 000, dix fois le plus gros run Claude
   mesuré sur trente jours), et **un seul repli en vol par forfait** — le demandeur en
   personnel, le pool de l'org en pool —, comme le chemin abonnement (`_deja_en_vol`).
-  Même modèle, même palier : Opus reste Opus.
+  Même modèle, même palier : Opus reste Opus — sauf modèle de repli choisi
+  par l'org (ci-dessus).
 - **Le repli se STAMPE, jamais silencieusement** : `payload._plateforme.repli` porte
   l'avant, l'après, le mode, sa raison (`reason`, et `cause` pour une déconnexion) et
   l'échéance qui l'a déclenché (`reset_at`, nulle pour une déconnexion), visible partout
   où la charge l'est déjà. Déplacer une dépense sans le dire serait la faire découvrir au
   relevé.
-- **Le travail rerouté est un travail `anthropic` ORDINAIRE** : la charge du modèle
+- **Le travail rerouté est un travail ORDINAIRE de sa famille d'arrivée** : la charge du modèle
   d'arrivée (`runner_models.charge` — `model`, `model_family`, et son `effort` :
   `claude-haiku-4-5` répond 400 sans `effort=none`) est réécrite DANS l'écriture de la
   prise, et la charge d'avant stampée (`charge_avant`), que le repli défait rend à

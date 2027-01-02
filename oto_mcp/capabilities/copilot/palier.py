@@ -1,7 +1,7 @@
 """Which model answers a conversation (`docs/copilot.md` §Quel modèle répond).
 
 A conversation starts on the instance's DEFAULT model (`OTO_COPILOT_MODEL`, Claude Sonnet
-5.5) and moves to its STRONGER one (`OTO_COPILOT_MODEL_UP`, Claude Opus 5.5) on a fixed
+5.6) and moves to its STRONGER one (`OTO_COPILOT_MODEL_UP`, Claude Opus 5.6) on a fixed
 list of signs that the work is hard — never by asking a model to judge itself:
 
 - it changes what makes other things run or behave later — an agent, a schedule, a fleet,
@@ -17,6 +17,13 @@ list of signs that the work is hard — never by asking a model to judge itself:
 the default again. Never down inside one: a switch restarts the provider's cache, and the
 stronger model reads the default one's thinking blocks, not the reverse.
 
+**An org on its own Anthropic key** gets Claude Opus 5.6 only once one of its admins has
+chosen it (`db.modeles_eteints.sans_choix`): until then its stronger model is Opus 5.5.
+
+**A conversation stored on a 5.5 model keeps it** when the instance's models change: one
+started on Sonnet 5.5 moves up to the current stronger model (which reads its thinking
+blocks), one already up on Opus 5.5 stays there (`FORTS_D_AVANT`).
+
 **A conversation created before this existed has no model** (`model` NULL): it keeps the
 model and the tool list it was started with — changing either under it would invalidate
 its cache and, on these models, its earlier reasoning.
@@ -25,14 +32,19 @@ from __future__ import annotations
 
 import logging
 import os
+from typing import Optional
 
+from ...db import modeles_eteints
 from . import classement
 from .modele import MODELE
 
 logger = logging.getLogger(__name__)
 
-DEFAUT = "claude-sonnet-5-5"
-FORT = "claude-opus-5-5"
+DEFAUT = "claude-sonnet-5-6"
+FORT = "claude-opus-5-6"
+#: The stronger models of before: a conversation on one of them is already up. Moving it
+#: again would restart its cache for nothing.
+FORTS_D_AVANT = frozenset({"claude-opus-5-5"})
 #: What a conversation without a model ran on: the model of the first version.
 HERITE = MODELE
 #: Consecutive failed tool batches before the conversation moves up.
@@ -68,6 +80,25 @@ def fort() -> str:
     return _lu("OTO_COPILOT_MODEL_UP", FORT)
 
 
+def fort_pour(org_id: Optional[int]) -> str:
+    """The stronger model for this org."""
+    return modeles_eteints.sans_choix(org_id, fort())
+
+
+def defaut_pour(org_id: Optional[int]) -> str:
+    """The model a new conversation of this org starts on: never one the org has to
+    choose first (an instance may name it as its default)."""
+    nom = defaut()
+    return DEFAUT if modeles_eteints.sans_choix(org_id, nom) != nom else nom
+
+
+def attend_un_choix(fil: dict) -> bool:
+    """The conversation is on a model its org has not chosen: it was moved there on
+    another key, or the choice was taken back."""
+    return (modele_du_fil(fil) == modeles_eteints.A_CHOISIR
+            and modeles_eteints.a_choisir(fil.get("org_id")))
+
+
 def verifier_reglages() -> None:
     """The startup guard: an unknown model refuses to start, rather than failing the
     first conversation (or its first move up) in front of a person."""
@@ -89,8 +120,11 @@ def monter(fil: dict, raison: str) -> bool:
     and is not a conversation of the first version)."""
     if not fil.get("model"):
         return False
-    haut = fort()
-    if fil["model"] == haut:
+    haut = fil["_fort"] if "_fort" in fil else fort_pour(fil.get("org_id"))
+    # Already on the top model: never moved back down to its predecessor.
+    if fil["model"] in (haut, modeles_eteints.A_CHOISIR):
+        return False
+    if fil["model"] in FORTS_D_AVANT and fil["model"] != defaut():
         return False
     logger.info("copilot : conversation %s passe de %s à %s (%s)",
                 fil.get("id"), fil["model"], haut, raison)

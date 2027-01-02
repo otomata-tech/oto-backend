@@ -330,7 +330,10 @@ def _aucun_modele_eteint_sans_base(monkeypatch: pytest.MonkeyPatch) -> None:
     if os.environ.get("DATABASE_URL"):
         return
     from oto_mcp.db import modeles_eteints
-    monkeypatch.setattr(modeles_eteints, "eteints", lambda org_id: [])
+    monkeypatch.setattr(modeles_eteints, "lire",
+                        lambda org_id: {"disabled": [], "claude_plans_only": False})
+    # Ni de modèle qu'un admin doit choisir (org sur sa propre clé).
+    monkeypatch.setattr(modeles_eteints, "a_choisir", lambda org_id: False)
 
 
 @pytest.fixture(autouse=True)

@@ -545,6 +545,8 @@ tests = ["tests/**/test_service_commerce*.py", "tests/**/test_coupure_du_coeur.p
 nom = "runner et automatisations"
 sources = [
   "oto_mcp/runner_*.py",
+  # Le filtre des livraisons d'un webhook (`runner_hook.enfiler`).
+  "oto_mcp/hook_filtre.py",
   # La signature HMAC d'une source décrite par des paramètres (`runner_hook`, schéma `hmac`).
   "oto_mcp/signature_hmac.py",
   "oto_mcp/run_*.py",
@@ -592,6 +594,7 @@ tests = [
   "tests/**/test_repli*.py",
   "tests/**/test_migration_20261212_repli_plateforme.py",
   "tests/**/test_migration_20261215_repli_quand.py",
+  "tests/**/test_migration_20270102_repli_modeles.py",
   "tests/**/test_declencheur*.py",
   "tests/**/test_webhook*.py",
   "tests/**/test_slack_events.py",
@@ -614,7 +617,9 @@ tests = [
   "tests/**/test_regions_de_modeles*.py",
   "tests/api/test_regions_de_modeles_rest.py",
   "tests/**/test_modeles_eteints*.py",
+  "tests/**/test_migration_20270102_claude_plans_only.py",
   "tests/api/test_modeles_eteints_rest.py",
+  "tests/**/test_modele_au_choix.py",
   "tests/**/test_modeles_ouverts_openrouter.py",
 ]
 

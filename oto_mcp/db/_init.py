@@ -704,6 +704,12 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
         conn.execute(runner_triggers.DDL_COLONNE_EFFORT)
     if _colonne_absente(conn, "runner_fleets", runner_fleets.COLONNE_EFFORT):
         conn.execute(runner_fleets.DDL_COLONNE_EFFORT)
+    # Le modèle d'avant une réécriture par révision — les mêmes que pose la révision
+    # `20270102_0300_eteints_claude_56` : ordre indifférent entre elles.
+    if _colonne_absente(conn, "runner_triggers", runner_triggers.COLONNE_MODELE_AVANT):
+        conn.execute(runner_triggers.DDL_COLONNE_MODELE_AVANT)
+    if _colonne_absente(conn, "runner_fleets", runner_fleets.COLONNE_MODELE_AVANT):
+        conn.execute(runner_fleets.DDL_COLONNE_MODELE_AVANT)
     # La recette d'un agent sans modèle — la même que pose la révision
     # `20261216_1105_triggers_recette` : ordre indifférent entre elles.
     if _colonne_absente(conn, "runner_triggers", runner_triggers.COLONNE_RECETTE):
@@ -724,6 +730,10 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
     # révision `20261215_1500_hook_auth_config` : ordre indifférent entre elles.
     if _colonne_absente(conn, "runner_triggers", runner_triggers.COLONNE_HOOK_AUTH_CONFIG):
         conn.execute(runner_triggers.DDL_COLONNE_HOOK_AUTH_CONFIG)
+    # Le filtre des livraisons d'un webhook — le même que pose la révision
+    # `20270102_0100_hook_filter` : ordre indifférent entre elles.
+    if _colonne_absente(conn, "runner_triggers", runner_triggers.COLONNE_HOOK_FILTER):
+        conn.execute(runner_triggers.DDL_COLONNE_HOOK_FILTER)
     # La date du dernier changement d'un agent — la même que pose la révision
     # `20261023_1033_trigger_updated_at` : ordre indifférent entre elles.
     if _colonne_absente(conn, "runner_triggers", runner_triggers.COLONNE_UPDATED_AT):
@@ -1658,6 +1668,17 @@ def apply_boot_schema(conn: psycopg.Connection) -> None:
     # pose la révision `20261115_2100_disabled_models` : ordre indifférent.
     if _colonne_absente(conn, "orgs", modeles_eteints.COLONNE):
         conn.execute(modeles_eteints.DDL_COLONNE)
+    # Les modèles qu'une révision a éteints d'elle-même — la même que pose la révision
+    # `20270102_0300_eteints_claude_56` : ordre indifférent.
+    if _colonne_absente(conn, "orgs", modeles_eteints.COLONNE_AJOUTS):
+        conn.execute(modeles_eteints.DDL_AJOUTS)
+    # Claude sur les comptes des membres seulement (même module) — la même que pose la
+    # révision `20270102_0400_claude_plans_only` : ordre indifférent.
+    if _colonne_absente(conn, "orgs", modeles_eteints.COLONNE_COMPTES_SEULS):
+        conn.execute(modeles_eteints.DDL_COMPTES_SEULS)
+    # Les modèles choisis par un admin : révision `20270102_0500_chosen_models`.
+    if _colonne_absente(conn, "orgs", modeles_eteints.COLONNE_CHOISIS):
+        conn.execute(modeles_eteints.DDL_CHOISIS)
     # SUSPENSION d'une org (`org_suspension`) : l'org ne peut plus agir — outils,
     # capacités, travaux de fond — et rien de ce qui lui appartient n'est touché.
     # Même forme que `users.suspended_*`. NULL = active.

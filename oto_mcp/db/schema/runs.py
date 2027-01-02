@@ -136,6 +136,9 @@ CREATE TABLE IF NOT EXISTS runner_fleets (
     -- L'effort de raisonnement DÉCLARÉ par le passage (`runner_models.efforts_admis`) :
     -- il l'emporte sur celui du catalogue. NULL = celui du catalogue.
     effort TEXT,
+    -- Le modèle d'avant une réécriture par révision (`db/runner_fleets.py`,
+    -- `COLONNE_MODELE_AVANT`). NULL = jamais réécrit, ou choisi depuis.
+    modele_avant JSONB,
     -- Ce que l'agent LIT des outils (oto#241) : {defaut, entieres}, figé comme le reste du
     -- contexte d'exécution. NULL = rien ne part, le worker garde son défaut.
     descriptions_outils JSONB,
@@ -338,6 +341,9 @@ CREATE TABLE IF NOT EXISTS runner_triggers (
     -- L'effort de raisonnement que l'agent DÉCLARE (`runner_models.efforts_admis`), qui
     -- l'emporte sur celui du catalogue. NULL = celui du catalogue.
     effort TEXT,
+    -- Le modèle d'avant une réécriture par révision (`db/runner_triggers.py`,
+    -- `COLONNE_MODELE_AVANT`). NULL = jamais réécrit, ou choisi depuis.
+    modele_avant JSONB,
     -- 12/09/2026 : CE QUI DÉCLENCHE. `schedule` = l'horloge (`cron`/`next_due`),
     -- `webhook` = un tiers qui POSTe. Le reste de la ligne — procédure, outils,
     -- modèle, identité — est le même objet : un agent ne change pas de nature
@@ -787,6 +793,24 @@ MODEL_SUBSCRIPTION_REPLI_QUAND = """
 ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_quand TEXT NOT NULL DEFAULT 'plafond' CHECK (repli_quand IN ('plafond', 'plafond_ou_deconnexion'));
 ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_quand_by TEXT;
 ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_quand_at TIMESTAMPTZ;
+"""
+
+# VERS QUEL MODÈLE chaque modèle d'abonnement se replie (22/12/2026,
+# docs/repli-cle-plateforme.md §Vers quel modèle)
+MODEL_SUBSCRIPTION_REPLI_MODELES = """
+-- Le choix de l'org (org_admin) : `{modèle d'abonnement: modèle de repli}`, un modèle
+-- OpenRouter du catalogue. Un modèle absent — et NULL, jamais réglé — se replie au même
+-- palier chez Anthropic, la règle d'avant. Il ne choisit ni le repli (`repli_api`), ni
+-- quand (`repli_quand`), ni le payeur. Lu SEULEMENT sur une instance qui permet le repli
+-- sur la clé de plateforme (`OTO_REPLI_CLE_PLATEFORME_PERMIS`). Une cible retirée du
+-- catalogue depuis reste écrite : ses travaux attendent.
+--
+-- ⚠️ Qui l'a réglé et quand, sur des colonnes à lui (`_by`, `_at`), comme `repli_quand`.
+-- `_by` est une colonne de compte : `migrate_sub` la repointe (`users._SUB_COLUMNS`). Une
+-- ligne par ordre.
+ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_modeles JSONB CHECK (jsonb_typeof(repli_modeles) = 'object');
+ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_modeles_by TEXT;
+ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_modeles_at TIMESTAMPTZ;
 """
 
 # Les LIENS entre agents (22/10/2026) — docs/runner-et-automatisations.md §Lier des agents

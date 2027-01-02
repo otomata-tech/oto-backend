@@ -12,7 +12,7 @@ import pytest
 
 from oto_mcp.capabilities._types import AuthzDenied
 
-OPUS, SONNET, HAIKU = "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"
+OPUS, SONNET, HAIKU = "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"
 
 
 @pytest.fixture
@@ -46,10 +46,12 @@ def _agent(org_id, model, enabled=True) -> int:
 
 
 def test_tous_allumes_par_defaut_puis_un_eteint_et_rallume(org):
-    assert _reglage("get", org) == {"org_id": org, "disabled": []}
+    rien = {"awaiting_choice": [], "notices": {}}   # org sans clé à elle
+    assert _reglage("get", org) == {
+        "org_id": org, "disabled": [], "claude_plans_only": False, **rien}
     assert _reglage("set", org, model=OPUS, enabled=False) == {
-        "org_id": org, "disabled": [OPUS], "model": OPUS,
-        "agents_on_model": {"count": 0, "ids": []}}
+        "org_id": org, "disabled": [OPUS], "claude_plans_only": False, "model": OPUS,
+        **rien, "agents_on_model": {"count": 0, "ids": []}}
     # Idempotent : l'éteindre deux fois ne le liste qu'une.
     assert _reglage("set", org, model=OPUS, enabled=False)["disabled"] == [OPUS]
     assert _reglage("set", org, model=OPUS, enabled=True)["disabled"] == []

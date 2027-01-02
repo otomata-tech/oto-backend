@@ -1645,8 +1645,8 @@ Le HTML d'une grosse app (plus d'un million de caractères) voyage dans le JSON 
 un POST que le navigateur ne met pas en cache : sans rien d'autre, il repart entier à
 chaque ouverture. `op=get` rend donc `html_version`, l'empreinte (sha256) du HTML servi.
 Un client qui garde ce HTML la renvoie à l'ouverture suivante (`html_version`, facultatif) :
-si c'est encore ce qu'il recevrait, la réponse porte `html_unchanged: true` et **pas de
-`html`**. Tout le reste (manifeste, `access`, `can_edit`, `can_use`, `acts_as`, titre,
+si c'est encore ce qu'il recevrait, la réponse porte `html_unchanged: true` et un
+**`html` vide** (le champ reste, pour un client qui le lit toujours). Tout le reste (manifeste, `access`, `can_edit`, `can_use`, `acts_as`, titre,
 `rev`, brouillon) est relu et servi comme d'habitude. Sans le champ, la réponse porte le
 HTML, comme avant ; une empreinte inconnue ou périmée aussi.
 

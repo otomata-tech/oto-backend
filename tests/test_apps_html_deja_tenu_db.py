@@ -78,13 +78,13 @@ def _refus(m, qui, tenu, **kw):
 
 
 @pytest.mark.parametrize("qui", ["auteur", "membre"])
-def test_tenu_le_html_est_omis_et_le_reste_est_servi_a_l_identique(monde, qui):
+def test_tenu_le_html_est_vide_et_le_reste_est_servi_a_l_identique(monde, qui):
     entier = _ouvrir(monde, qui)
     assert entier["html_version"] == _sha(entier["html"]) and "html_unchanged" not in entier
     tenu = _ouvrir(monde, qui, entier["html_version"])
-    assert tenu["html_unchanged"] is True and "html" not in tenu
+    assert tenu["html_unchanged"] is True and tenu["html"] == ""
     assert ({k: v for k, v in tenu.items() if k != "html_unchanged"}
-            == {k: v for k, v in entier.items() if k != "html"})
+            == {**entier, "html": ""})
 
 
 @pytest.mark.parametrize("tenu", ["", "inconnue", _sha("autre")])
@@ -169,7 +169,7 @@ def test_brouillon_et_vivant(monde):
     assert "Bureau" in d["app"]["html"] and d["target"] == "draft"
     brouillon = d["app"]["html_version"]
     d2 = _apps(monde, "auteur", op="get", draft=True, html_version=brouillon)
-    assert d2["app"]["html_unchanged"] is True and "html" not in d2["app"]
+    assert d2["app"]["html_unchanged"] is True and d2["app"]["html"] == ""
     assert d2["draft"] == d["draft"] and d2["app"]["rev"] == d["app"]["rev"]
     assert _ouvrir(monde, "auteur", brouillon)["html"] == HTML
     # Le brouillon reste fermé à qui ne modifie pas l'app, empreinte juste comprise.
@@ -232,4 +232,4 @@ def test_par_la_route_rest_la_cle_html_est_absente(monde):
 
     entier = get()
     tenu = get(html_version=entier["html_version"])
-    assert tenu["html_unchanged"] is True and "html" not in tenu
+    assert tenu["html_unchanged"] is True and tenu["html"] == ""

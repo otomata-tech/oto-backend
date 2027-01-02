@@ -124,7 +124,8 @@ def lire(row: dict, can_edit: bool) -> tuple[dict, dict]:
 def sans_html_deja_tenu(view: dict, tenu: Optional[str]) -> dict:
     """`op=get`, en DERNIER, sur la vue prête à partir (accès jugé, rôle et sections
     appliqués, brouillon substitué) : elle porte `html_version`, l'empreinte du HTML
-    servi, et perd son `html` si l'appelant dit tenir celui-là (`html_unchanged`).
+    servi, et un `html` vide si l'appelant dit tenir celui-là (`html_unchanged`).
+    Le champ reste : un client qui épingle la réponse le lit toujours comme un texte.
 
     L'empreinte se calcule sur les octets SERVIS et sur rien d'autre — ni `rev`, ni rôle,
     ni HTML stocké : un lecteur borné par un rôle ne doit pas la voir bouger quand
@@ -133,8 +134,7 @@ def sans_html_deja_tenu(view: dict, tenu: Optional[str]) -> dict:
     version = hashlib.sha256(view["html"].encode("utf-8")).hexdigest()
     if tenu != version:
         return {**view, "html_version": version}
-    return {**{k: v for k, v in view.items() if k != "html"},
-            "html_version": version, "html_unchanged": True}
+    return {**view, "html": "", "html_version": version, "html_unchanged": True}
 
 
 def publier(ctx: ResolvedCtx, row: dict, expected_rev: Optional[str], note: Optional[str],

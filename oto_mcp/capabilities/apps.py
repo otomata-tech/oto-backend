@@ -127,8 +127,8 @@ class AppInput(BaseModel):
         "draft, false = the live text (default: the text a patch writes to).")
     html_version: Optional[str] = Field(
         default=None, description="get: the `html_version` of the HTML you already hold — "
-        "if it is still what you'd be served, the reply has `html_unchanged: true` and no "
-        "`html`.")
+        "if it is still what you'd be served, the reply has `html_unchanged: true` and an "
+        "empty `html`.")
     lines: Optional[list[int]] = Field(
         default=None, description="source: [first, last] — those lines of the HTML, "
         "numbered (1-based).")
@@ -244,11 +244,11 @@ class AppCard(BaseModel):
 
 class AppView(AppCard):
     manifest: dict
-    # Absent seulement quand `html_unchanged` est vrai.
-    html: Optional[str] = None
+    # Toujours là ; vide quand `html_unchanged` est vrai.
+    html: str
     rev: str
     # `op=get` : l'empreinte du HTML SERVI à cet appelant, et `true` quand c'est celle
-    # qu'il a nommée — `html` est alors omis (`apps_versions.sans_html_deja_tenu`).
+    # qu'il a nommée — `html` est alors vide (`apps_versions.sans_html_deja_tenu`).
     html_version: Optional[str] = None
     html_unchanged: Optional[bool] = None
     # Brouillon et versions (`apps_versions.py`) : l'app passe-t-elle par un

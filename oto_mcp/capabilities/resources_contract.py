@@ -387,6 +387,9 @@ REFUS: tuple[DeclaredError, ...] = (
     DeclaredError(400, "credentials_project_share_only",
                   "`credentials` sur autre chose que le partage d'un projet à une "
                   "personne, une équipe ou une org"),
+    DeclaredError(400, "lend_data_app_share_only",
+                  "`lend_data` sur autre chose que le partage d'une app à une personne, "
+                  "une équipe ou une org"),
     DeclaredError(400, "ttl_days_grant_only",
                   "`ttl_days` hors du partage d'une ressource à une personne, une équipe "
                   "ou une org (autre op, ou audience public/private)"),

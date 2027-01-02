@@ -434,7 +434,7 @@ def test_preteur_qui_ne_gere_plus_l_app_ne_prete_plus_et_peut_toujours_l_arreter
 
 def test_un_repartage_par_un_autre_gerant_ne_suspend_pas_le_pret(monde):
     """Le prêt suit l'audience de l'app : un AUTRE gérant la partage ensuite à
-    quelqu'un d'une troisième org — le prêt reste actif et sert aussi ce nouveau
+    quelqu'un d'une troisième org, données comprises (`lend_data`) — le prêt reste actif et sert aussi ce nouveau
     lecteur. Seule une écriture de l'état vivant le suspend ; pour couper l'audience
     élargie, la personne nommée retire son prêt (`op=act_as enabled=false`)."""
     from oto_mcp import db, org_store
@@ -451,7 +451,7 @@ def test_un_repartage_par_un_autre_gerant_ne_suspend_pas_le_pret(monde):
     org_store.add_org_member(tierce, nouveau, "org_admin")
     R._resources(ResolvedCtx(sub=m["membre"], org_id=m["org"]),
                  ResourceInputV2(op="share", resource_type="app", resource_id=str(m["app"]),
-                                 audience="person", role="contributor",
+                                 audience="person", role="contributor", lend_data=True,
                                  email=f"{nouveau}@example.test"))
     pret = _app_op(m, m["auteur"], m["org"], op="get")["app"]["acts_as"]
     assert (pret["sub"], pret["current"]) == (m["auteur"], True)

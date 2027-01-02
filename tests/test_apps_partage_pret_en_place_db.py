@@ -299,7 +299,7 @@ def test_l_ecriture_tient_la_ligne_le_partage_l_attend_et_ne_prete_pas(m):
     from oto_mcp.capabilities import apps_pret
     rendu: list = []
     t = threading.Thread(target=lambda: rendu.append(
-        apps_pret.au_partage(m["julie"], m["app"], P.rev(m))))
+        apps_pret.au_partage(m["julie"], m["app"], ("user", m["paul"]), P.rev(m))))
     with db._connect() as c:
         c.execute("UPDATE apps SET html = '<p>v2</p>', updated_by = %s, edited_by = %s "
                   "WHERE id = %s", (m["marc"], m["marc"], m["app"]))

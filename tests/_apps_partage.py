@@ -78,8 +78,11 @@ def ressource(m, sub, **kw):
 
 
 def partager(m, sub=None, role="viewer", a=None, **kw):
+    """Par défaut à `paul`, d'une autre organisation : les données partent alors sur
+    demande (`lend_data`), comme l'écran le propose."""
     if not {"org_id", "group_id"} & set(kw):
         kw.update(audience="person", email=a or f"{m['paul']}@example.test")
+        kw.setdefault("lend_data", True)
     return ressource(m, sub or m["julie"], op="share", role=role, **kw)
 
 

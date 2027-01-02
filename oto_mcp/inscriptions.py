@@ -83,7 +83,7 @@ def _de_l_adresse(adresse: str) -> Iterator[dict]:
         lignes = conn.execute(
             "SELECT id, org_id, email, org_role, group_id, group_role, invited_by, source, "
             "resource_type, resource_kind, resource_id, resource_role, resource_ttl_days, "
-            f"resource_name FROM org_invitations WHERE {_PENDING} AND lower(email) = %s "
+            f"resource_name, resource_sans_pret FROM org_invitations WHERE {_PENDING} AND lower(email) = %s "
             "ORDER BY resource_kind IS NOT NULL, created_at DESC",
             (adresse.strip().lower(),)).fetchall()
     return (dict(ligne) for ligne in lignes)

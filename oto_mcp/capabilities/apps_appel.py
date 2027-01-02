@@ -502,7 +502,8 @@ def _au_role(sub: str, app: dict, as_role: Optional[str]) -> dict:
         # L'éditeur qui ESSAIE un rôle n'a pas de partage retenu : `$email` se résout
         # sur SA propre adresse vérifiée, `$share` ne trouve rien (aucune ligne), et
         # l'app ne lui ouvre aucun tableau.
-        choix = {"editeur": False, "role": as_role, "portees": [], "partages": []}
+        choix = {"editeur": False, "role": as_role, "portees": [], "partages": [],
+                 "sans_pret": apps_roles.choix_du_lecteur(sub, app)["sans_pret"]}
     else:
         choix = apps_roles.choix_du_lecteur(sub, app)
     role = choix["role"]
@@ -513,6 +514,7 @@ def _au_role(sub: str, app: dict, as_role: Optional[str]) -> dict:
         manifest, role, choix["portees"], lambda: _email_verifie(sub)))
     return {**app, "manifest": apps_roles.resserrer(manifest, role), "app_role": role,
             "row_scope": lignes, "partages_retenus": choix["partages"],
+            "sans_pret": choix["sans_pret"],
             "recettes_nommees": apps_roles.recettes_nommees(manifest, role)}
 
 
@@ -571,6 +573,9 @@ def _table(app: dict, alias: Optional[str], viewer: str,
     if par_app == "write" or (par_app == "read" and want == "read"):
         return ns, t, None
     preteur, raison = _preteur(app, ns, t, want)
+    if preteur is not None and app.get("sans_pret") \
+            and not ownership.owns(viewer, APP_RTYPE, str(app["id"])):
+        preteur, raison = None, _PARTAGEE_SANS
     if preteur is None:
         raise AuthzDenied(403, "app_author_not_lending",
                      f"You can't {want} the table “{alias}” yourself, and this app doesn't "
@@ -613,6 +618,8 @@ class Raison(str):
 
 
 _SANS_CHAMPS = Raison("no_field_list", "the table is declared without a list of fields")
+_PARTAGEE_SANS = Raison("shared_without_data",
+                        "it was shared with you without the data it lends")
 _SANS_PARTAGE = Raison("cannot_share_table",
                        "the person who lent their access can't share this table")
 

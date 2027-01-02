@@ -3,6 +3,9 @@
 - `apps.acts_as_off` : le prêt coupé exprès (`oto_apps op=act_as enabled=false`), qu'un
   partage ne rallume pas. NULL sur toute ligne existante : jamais touché. Le DDL est
   celui du fragment `PRET` (`db/schema/apps.py`), que le démarrage joue aussi.
+- `resource_grants.app_sans_pret`, `org_invitations.resource_sans_pret` : ce partage, fait
+  ou en attente, l'a été sans les données de l'app. NULL sur toute ligne existante : elle
+  garde ce qu'elle montrait.
 - `apps.manifest_by`, `html_by` et leur date, ceux du brouillon et des révisions : qui a
   écrit le manifeste en ligne, de qui vient son HTML (fragment `ECRIVAINS`). NULL sur
   toute ligne existante : pas su.
@@ -64,6 +67,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute(_ATTENTE_MAX)
     op.execute("ALTER TABLE apps DROP COLUMN IF EXISTS acts_as_off")
+    op.execute("ALTER TABLE resource_grants DROP COLUMN IF EXISTS app_sans_pret")
+    op.execute("ALTER TABLE org_invitations DROP COLUMN IF EXISTS resource_sans_pret")
     for table, colonnes in _NOMS.items():
         for c in colonnes:
             op.execute(f"ALTER TABLE {table} DROP COLUMN IF EXISTS {c}")

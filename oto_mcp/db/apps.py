@@ -578,7 +578,8 @@ _JUGE_DU_PRET = ("rev", "updated_by", "edited_by", "manifest_by", "html_by", "ac
 
 
 def set_acts_as(app_id: int, sub: Optional[str], expected_rev: Optional[str] = None,
-                juge: Optional[dict] = None) -> Optional[dict]:
+                juge: Optional[dict] = None,
+                pour: Optional[tuple[str, str]] = None) -> Optional[dict]:
     """L'app prête les droits de `sub`, sur son manifeste VIVANT de cet instant (lu sous
     le verrou de la ligne : une écriture concurrente ne passe pas entre la lecture et
     l'empreinte) — ou plus rien (`sub=None`). `expected_rev` : la version que la personne
@@ -595,7 +596,11 @@ def set_acts_as(app_id: int, sub: Optional[str], expected_rev: Optional[str] = N
     tient rien quand l'instance n'exige pas le standard de sécurité.
 
     Ne plus prêter (`sub=None`) COUPE le prêt (`acts_as_off`), même si personne ne
-    prêtait : un partage ne le rallume pas. Prêter lève la coupure."""
+    prêtait : un partage ne le rallume pas. Prêter lève la coupure.
+
+    `pour` = le seul partage que ce prêt sert (`(type, id)`, ou `("email", adresse)` en
+    attente) : les autres, qui ne voyaient pas ces données, restent sans elles. Omis en
+    prêtant : l'app les montre à tous ceux à qui elle est partagée."""
     with _connect() as conn, conn.transaction():
         prior = with_rev(conn.execute(
             f"SELECT {_TOUT} FROM apps WHERE id = %s FOR UPDATE", (app_id,)).fetchone())
@@ -605,6 +610,8 @@ def set_acts_as(app_id: int, sub: Optional[str], expected_rev: Optional[str] = N
             raise AppConflict(prior["rev"])
         if juge is not None and any(prior[c] != juge[c] for c in _JUGE_DU_PRET if c in juge):
             raise PretChange()
+        if sub is not None:
+            _a_qui_sert_le_pret(conn, app_id, pour)
         return with_rev(conn.execute(
             "UPDATE apps SET acts_as = %s, "
             "acts_as_manifest = CASE WHEN %s::text IS NULL THEN NULL "
@@ -613,6 +620,53 @@ def set_acts_as(app_id: int, sub: Optional[str], expected_rev: Optional[str] = N
             "acts_as_off = (%s::text IS NULL) "
             f"WHERE id = %s RETURNING {_TOUT}",
             (sub, sub, sub, sub, app_id)).fetchone())
+
+
+def _a_qui_sert_le_pret(conn, app_id: int, pour: Optional[tuple[str, str]]) -> None:
+    """Marque les partages de l'app, faits et en attente, que le prêt posé ne sert pas."""
+    ptype, pid = (pour[0], str(pour[1])) if pour else (None, None)
+    conn.execute(
+        "UPDATE resource_grants SET app_sans_pret = CASE WHEN %(t)s::text IS NOT NULL THEN "
+        "(principal_type, principal_id) IS DISTINCT FROM (%(t)s::text, %(p)s::text) END "
+        "WHERE resource_type = 'app' AND resource_id = %(app)s",
+        {"t": ptype, "p": pid, "app": str(app_id)})
+    conn.execute(
+        "UPDATE org_invitations SET resource_sans_pret = CASE WHEN %(t)s::text IS NOT NULL "
+        "THEN NOT (%(t)s::text = 'email' AND lower(email) = lower(%(p)s::text)) END "
+        "WHERE resource_kind = 'app' AND resource_id = %(app)s AND accepted_at IS NULL",
+        {"t": ptype, "p": pid, "app": str(app_id)})
+
+
+def servis_par_le_pret(app_id: int, org_id: Optional[int], preteur: str) -> dict:
+    """Combien de personnes lisent par ce que l'app prête, `preteur` non compté :
+    `{people, outside}`, `outside` = hors de l'org de l'app. Ses propriétaires et les
+    partages vivants, équipes et organisations dépliées ; un partage fait sans les données
+    ne compte pas."""
+    from ._partage_vivant import PARTAGE_VIVANT_G
+    with _connect() as conn:
+        row = conn.execute(
+            "WITH tenants AS ("
+            "  SELECT owner_type AS t, owner_id::text AS i FROM apps WHERE id = %(app)s "
+            "  UNION SELECT g.principal_type, g.principal_id FROM resource_grants g "
+            "  WHERE g.resource_type = 'app' AND g.resource_id = %(app)s::text "
+            f"   AND g.app_sans_pret IS NOT TRUE AND {PARTAGE_VIVANT_G}), "
+            "gens AS ("
+            "  SELECT i AS sub FROM tenants WHERE t = 'user' "
+            "  UNION SELECT m.sub FROM tenants JOIN org_members m "
+            "    ON t = 'org' AND m.org_id::text = i "
+            "  UNION SELECT m.sub FROM tenants JOIN org_group_members m "
+            "    ON t = 'group' AND m.group_id::text = i) "
+            "SELECT COUNT(*) AS people, COUNT(*) FILTER (WHERE NOT EXISTS ("
+            "  SELECT 1 FROM org_members o WHERE o.org_id = %(org)s AND o.sub = gens.sub)) "
+            "  AS outside FROM gens WHERE sub <> %(preteur)s",
+            {"app": int(app_id), "org": org_id, "preteur": preteur}).fetchone()
+    return {"people": int(row["people"]), "outside": int(row["outside"])}
+
+
+def partage_sert_le_pret(app_id: int, principal_type: str, principal_id: str) -> bool:
+    """Le partage vivant de ce principal montre-t-il ce que l'app prête ?"""
+    partages = app_shares_of(str(app_id), [(principal_type, str(principal_id))])
+    return any(not g["app_sans_pret"] for g in partages)
 
 
 def apps_act_as_de_l_org(org_id: int) -> Optional[bool]:
@@ -1139,7 +1193,7 @@ def purge_row_file_deletions() -> int:
 
 def app_shares_of(app_id: str, principals: list[tuple[str, str]]) -> list[dict]:
     """Chaque partage VIVANT de l'app que tiennent ces principals, rôle posé ou non :
-    `[{principal_type, principal_id, app_role, app_scope}]`
+    `[{principal_type, principal_id, app_role, app_scope, app_sans_pret}]`
     (`capabilities/apps_roles.choix_du_lecteur` : le rôle ET le périmètre de lignes du
     partage retenu). UNE requête pour tous les principals."""
     from ._partage_vivant import PARTAGE_VIVANT_G
@@ -1148,7 +1202,7 @@ def app_shares_of(app_id: str, principals: list[tuple[str, str]]) -> list[dict]:
         return []
     with _connect() as conn:
         return conn.execute(
-            "SELECT g.principal_type, g.principal_id, g.app_role, g.app_scope "
+            "SELECT g.principal_type, g.principal_id, g.app_role, g.app_scope, g.app_sans_pret "
             "FROM resource_grants g "
             "JOIN unnest(%s::text[], %s::text[]) AS pr(t, i) "
             "  ON g.principal_type = pr.t AND g.principal_id = pr.i "

@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 SOURCE = "resource_share"
 
 _COLONNES = ("resource_type, resource_kind, resource_id, resource_role, "
-             "resource_ttl_days, resource_name")
+             "resource_ttl_days, resource_name, resource_sans_pret")
 
 
 def _norm(email: Optional[str]) -> str:
@@ -40,14 +40,17 @@ def _norm(email: Optional[str]) -> str:
 
 
 def creer(*, resource_type: str, kind: str, resource_id: str, email: str, role: str,
-          ttl_days: Optional[int], invited_by: str, nom: Optional[str]) -> dict:
+          ttl_days: Optional[int], invited_by: str, nom: Optional[str],
+          sans_pret: Optional[bool] = None) -> dict:
     """Pose le partage en attente de l'objet vers `email`. Rend `{id, token,
     expires_at, nouveau}` — `token` en clair (à mettre dans le lien, jamais
     persisté) seulement quand la ligne est NEUVE : un partage déjà en attente pour
     le même objet et la même adresse est rendu tel quel (`nouveau=False`, `token`
     None), sans second secret porteur. Le lien vit autant que toute invitation de l'instance
     (`config.invitation_ttl_hours`) ; `ttl_days` est la durée de l'ACCÈS une fois
-    accepté, une autre chose."""
+    accepté, une autre chose. `sans_pret` (une app) : son partage ne montrera pas les
+    données que l'app prête ; faux les donne aussi au partage déjà en attente, vrai ne les
+    lui retire pas."""
     email = _norm(email)
     if "@" not in email:
         raise ValueError("email invalide")
@@ -65,24 +68,30 @@ def creer(*, resource_type: str, kind: str, resource_id: str, email: str, role: 
             INSERT INTO org_invitations
                 (org_id, email, token_hash, invited_by, source, expires_at, {_COLONNES})
             VALUES (NULL, %s, %s, %s, %s, NOW() + (%s || ' hours')::interval,
-                    %s, %s, %s, %s, %s, %s)
+                    %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT DO NOTHING
             RETURNING id, expires_at
             """,
             (email, _hash_token(token), invited_by, SOURCE, duree,
-             resource_type, kind, resource_id, role, ttl_days, nom),
+             resource_type, kind, resource_id, role, ttl_days, nom, sans_pret),
         ).fetchone()
         if row:
             return {"id": int(row["id"]), "token": token,
-                    "expires_at": row["expires_at"], "nouveau": True}
+                    "expires_at": row["expires_at"], "nouveau": True,
+                    "sans_pret": bool(sans_pret)}
+        if sans_pret is False:
+            conn.execute(
+                f"UPDATE org_invitations SET resource_sans_pret = FALSE WHERE "
+                f"resource_kind = %s AND resource_id = %s AND lower(email) = %s AND {_PENDING}",
+                (kind, resource_id, email))
         row = conn.execute(
-            f"SELECT id, expires_at FROM org_invitations WHERE resource_kind = %s "
+            f"SELECT id, expires_at, resource_sans_pret FROM org_invitations WHERE resource_kind = %s "
             f"AND resource_id = %s AND lower(email) = %s AND {_PENDING}",
             (kind, resource_id, email)).fetchone()
     if not row:  # la ligne concurrente a été acceptée ou refusée entre-temps
         raise RuntimeError("partage en attente introuvable après un conflit")
     return {"id": int(row["id"]), "token": None, "expires_at": row["expires_at"],
-            "nouveau": False}
+            "nouveau": False, "sans_pret": bool(row["resource_sans_pret"])}
 
 
 def lister(kind: str, resource_id: str) -> list[dict]:
@@ -229,7 +238,8 @@ def honorer(inv: dict, sub: str) -> Optional[dict]:
                 return None
             ownership.grant(kind, rid, "user", sub, role=inv.get("resource_role"),
                             granted_by=inv.get("invited_by"),
-                            ttl_days=inv.get("resource_ttl_days"))
+                            ttl_days=inv.get("resource_ttl_days"),
+                            app_sans_pret=inv["resource_sans_pret"])
     return {"resource_type": inv.get("resource_type"), "resource_id": rid,
             "resource_role": inv.get("resource_role"),
             "resource_name": inv.get("resource_name"),

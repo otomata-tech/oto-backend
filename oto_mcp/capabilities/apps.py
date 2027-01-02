@@ -59,6 +59,7 @@ from pydantic import BaseModel, Field
 
 from .. import db, interrupteurs, org_suspension, ownership
 from ._authz import SUB_ONLY
+from ._session_exigee import exiger_session
 from ._types import AuthzDenied, Capability, ResolvedCtx, RestBinding
 from .apps_html import MAX_WARNINGS, avertissements
 from . import apps_arbre
@@ -634,6 +635,7 @@ def _preter(ctx: ResolvedCtx, row: dict, enabled: Optional[bool],
                  "Only who manages this app, or the person it lends, stops the lending.", 403)
         out = db.apps.set_acts_as(int(row["id"]), None)
         return {"app": _view(sub, out)} if _can(sub, row["id"], "read") else {"ok": True}
+    exiger_session("Prêter les données d'une app")
     org = org_de_l_app(row)
     _require(gouverne, "forbidden",
              "Only who manages this app (its owner, a manager) lends their access to it.", 403)
@@ -1000,11 +1002,14 @@ def _poser_le_partage_par_defaut(sub: str, row: dict, org_id: int, role: str,
                         "stays private until it meets the app security standard. "
                         + e.message)
                 return {**extra, "warnings": [avis, *(extra.get("warnings") or [])]}
+        retenu = apps_pret.retenue(row["id"], None, ("org", str(org_id)))
         ownership.grant(APP_RTYPE, str(row["id"]), "org", str(org_id), role=role,
-                        granted_by=db.MARQUE_PARTAGE_PAR_DEFAUT)
+                        granted_by=db.MARQUE_PARTAGE_PAR_DEFAUT,
+                        app_sans_pret=retenu is not None)
         # Partager prête : au nom de qui crée l'app, qui en a écrit la version.
-        pourquoi = apps_pret.au_partage(sub, row["id"])
-    return {**extra, **apps_pret.apres(sub, row["id"], pourquoi)}
+        pourquoi = retenu or apps_pret.au_partage(sub, row["id"], ("org", str(org_id)))
+    return {**extra, **apps_pret.apres(sub, row["id"], pourquoi, sert=retenu is None,
+                                       retenu=retenu)}
 
 
 def _sous_verrou(inp: AppInput) -> bool:

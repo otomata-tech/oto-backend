@@ -136,6 +136,12 @@ class ResourceInput(BaseModel):
     expected_rev: Optional[str] = Field(default=None, description=(
         "App share only: the `rev` you read, needed to lend the app's data when you "
         "didn't write that version."))
+    # Hors de l'organisation de l'app, ses données ne partent que sur demande (`apps_pret`).
+    lend_data: Optional[bool] = Field(default=None, description=(
+        "App share only — whether the recipient sees the data the app lends. Omitted: yes "
+        "inside the app's organization, NO outside it. `true`: lend it to them too; refused "
+        "to an API token. `false`: this share lends nothing (an active one keeps what it "
+        "showed)."))
     confirm_transfer: bool = False          # transfer : lever la confirmation anti-lockout (perte de contrôle assumée)
 
     # L'avis de l'alias daté qui a servi l'appel (`deprecations.VALEURS`), ou None.
@@ -570,7 +576,7 @@ def _role_en_place(kind: str, rid: str, principal: tuple[str, str]) -> str:
 
 
 def _creer_en_attente(ctx: ResolvedCtx, inp: ResourceInput, rid: str, kind: str,
-                      role: str) -> dict:
+                      role: str, sans_pret: Optional[bool] = None) -> dict:
     """Partage vers une adresse SANS COMPTE : un partage EN ATTENTE (29/09/2026).
 
     Il ne porte que CET objet et son rôle — un mail avec un lien d'invitation, et
@@ -590,7 +596,7 @@ def _creer_en_attente(ctx: ResolvedCtx, inp: ResourceInput, rid: str, kind: str,
     nom = _resource_name(inp.resource_type, rid)
     return partage_en_attente.creer(
         resource_type=inp.resource_type, kind=kind, resource_id=rid, email=inp.email,
-        role=role, ttl_days=inp.ttl_days, invited_by=ctx.sub, nom=nom)
+        role=role, ttl_days=inp.ttl_days, invited_by=ctx.sub, nom=nom, sans_pret=sans_pret)
 
 
 def _standard_du_transfert(inp: ResourceInput, rid: str) -> None:
@@ -955,6 +961,13 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
                 400, "credentials_project_share_only",
                 "`credentials` ne se déclare que sur le partage d'un PROJET à une "
                 "personne, une équipe ou une org (audience person/team/org).")
+        if inp.lend_data is not None and (
+                inp.resource_type != "app"
+                or inp.audience in (*_PUBLICATION_AUDIENCE, "private")):
+            raise AuthzDenied(
+                400, "lend_data_app_share_only",
+                "`lend_data` ne se déclare que sur le partage d'une APP à une personne, une "
+                "équipe ou une org (audience person/team/org).")
         if inp.audience in _PUBLICATION_AUDIENCE:
             return _publish_audience(ctx, inp, rid, _PUBLICATION_AUDIENCE[inp.audience])
         if inp.audience == "private":
@@ -972,7 +985,7 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
         # de l'app (`apps_verrou`) : une écriture simultanée du manifeste attend. Le
         # courriel d'un partage en attente part APRÈS, verrou rendu.
         from . import apps_pret, apps_reprise, apps_verrou
-        attente = reprise = pas_prete = None
+        attente = reprise = pas_prete = retenu = sans = sert = None
         est_une_app = inp.resource_type == "app"
         # Rôle omis (`permission` au défaut : la face MCP ne distingue pas un défaut d'une
         # valeur passée) : retirer l'échéance ne change le rôle d'aucun partage vivant.
@@ -985,7 +998,10 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
                 if e.code != "unknown_user" or not inp.email or inp.sub:
                     raise
                 apps_reprise.juger(kind, rid, role, None, None)
-                attente = _creer_en_attente(ctx, inp, rid, kind, role)
+                if est_une_app:
+                    retenu = apps_pret.retenue(rid, inp.lend_data, None)
+                    sans = retenu is not None
+                attente = _creer_en_attente(ctx, inp, rid, kind, role, sans)
             if attente is None:
                 if garde_les_roles:
                     role = _role_en_place(kind, rid, (ptype, pid))
@@ -993,13 +1009,24 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
                 reprise = apps_reprise.ranime(kind, rid, (ptype, str(pid)))
                 apps_reprise.juger(kind, rid, role, (ptype, str(pid)), reprise)
                 creds = _share_credentials(ctx.sub, inp, rid)
+                if est_une_app:
+                    retenu = apps_pret.retenue(rid, inp.lend_data, (ptype, str(pid)))
+                    sans = retenu is not None
                 expires_at = ownership.grant(kind, rid, ptype, pid, role=role,
                                              granted_by=ctx.sub, ttl_days=inp.ttl_days,
-                                             clear_expiry=inp.clear_expiry)
+                                             clear_expiry=inp.clear_expiry,
+                                             **({"app_sans_pret": sans} if est_une_app
+                                                else {}))
             if est_une_app:
                 # Le partage est écrit : prêter les données, ou savoir pourquoi pas.
-                pas_prete = apps_pret.au_partage(ctx.sub, rid, inp.expected_rev)
-        donnees = apps_pret.apres(ctx.sub, rid, pas_prete) if est_une_app else {}
+                pour = (("email", inp.email.strip()) if attente is not None
+                        else (ptype, str(pid)))
+                pas_prete = retenu or apps_pret.au_partage(ctx.sub, rid, pour,
+                                                           inp.expected_rev)
+                sert = (not attente["sans_pret"] if attente is not None
+                        else db.apps.partage_sert_le_pret(int(rid), *pour))
+        donnees = (apps_pret.apres(ctx.sub, rid, pas_prete, sert=sert, retenu=retenu)
+                   if est_une_app else {})
         if attente is not None:
             return {**_share_pending(ctx, inp, rid, role, perm, attente), **donnees}
         out = {"ok": True, "resource_id": rid, "shared_with": plabel,

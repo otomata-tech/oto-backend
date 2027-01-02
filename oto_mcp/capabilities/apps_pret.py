@@ -1,6 +1,12 @@
 """Partager une app PRÊTE ses données, et le dit (`docs/apps.md` § Partager prête les
 données).
 
+**À qui.** Partager dans l'organisation de l'app prête ses données ; HORS d'elle, seulement
+si l'appel le demande (`lend_data`). Le prêt ne sert que les partages qui le portent
+(`resource_grants.app_sans_pret`) : celui que pose un partage ne sert que son
+destinataire, `op=act_as` sert tous ceux à qui l'app est partagée. Un jeton d'API ne
+prête par aucune voie (`_session_exigee`).
+
 Deux choses, une fois pour tous les chemins (partage, partage en attente, partage par
 défaut à la création ; un transfert n'en prend que la seconde) :
 
@@ -21,7 +27,8 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from .. import db, org_suspension, ownership, roles
+from .. import db, group_store, org_suspension, ownership, roles
+from ._session_exigee import exiger_session, porteur_de_jeton
 from ._types import AuthzDenied
 from .apps_manifeste import org_de_l_app
 
@@ -76,6 +83,40 @@ def _tableaux(row: dict) -> dict[str, dict]:
             if isinstance(t, dict) and str(t.get("table") or "").isdigit()}
 
 
+def _dans_l_org(row: dict, principal: Optional[tuple[str, str]]) -> bool:
+    """Ce destinataire est-il de l'organisation de l'app ? None = une adresse sans compte :
+    non. Une app sans organisation n'en a pas d'extérieur (elle ne prête pas)."""
+    org = org_de_l_app(row)
+    if org is None:
+        return True
+    if principal is None:
+        return False
+    ptype, pid = principal
+    if ptype == "org":
+        return int(pid) == int(org)
+    if ptype == "group":
+        g = group_store.get_group(int(pid))
+        return g is not None and int(g["org_id"]) == int(org)
+    return roles.is_org_member(pid, int(org))
+
+
+def retenue(app_id, lend_data: Optional[bool],
+            principal: Optional[tuple[str, str]]) -> Optional[str]:
+    """Pourquoi CE partage ne demande pas de prêter les données, ou None s'il le demande :
+    un jeton (`session_required`), `lend_data=false` (`not_asked`), un destinataire hors de
+    l'organisation sans `lend_data=true` (`outside_org`). Lève, avant toute écriture, si un
+    jeton le demande expressément."""
+    if lend_data:
+        exiger_session("Prêter les données d'une app")
+        return None
+    if porteur_de_jeton():
+        return "session_required"
+    if lend_data is False:
+        return "not_asked"
+    row = db.apps.get(int(app_id))
+    return None if row is None or _dans_l_org(row, principal) else "outside_org"
+
+
 def _juger(sub: str, row: dict, expected_rev: Optional[str]) -> tuple[bool, Optional[str]]:
     """`(prêter ?, sinon pourquoi)` au partage. `(False, None)` = rien à faire : l'app ne
     déclare aucun tableau, ou quelqu'un prête déjà — un prêt SUSPENDU compte tant que sa
@@ -95,7 +136,8 @@ def _juger(sub: str, row: dict, expected_rev: Optional[str]) -> tuple[bool, Opti
     return True, None
 
 
-def _preter(sub: str, app_id: int, expected_rev: Optional[str]) -> Optional[str]:
+def _preter(sub: str, app_id: int, expected_rev: Optional[str],
+            pour: tuple[str, str]) -> Optional[str]:
     from . import apps_verrou
     with apps_verrou.tenir(app_id):
         for _ in range(_ESSAIS):
@@ -107,19 +149,21 @@ def _preter(sub: str, app_id: int, expected_rev: Optional[str]) -> Optional[str]
                 return pourquoi
             apps_verrou.confirmer()
             try:
-                db.apps.set_acts_as(app_id, sub, row["rev"], juge=row)
+                db.apps.set_acts_as(app_id, sub, row["rev"], juge=row, pour=pour)
                 return None
             except (db.apps.AppConflict, db.apps.PretChange):
                 continue
     return "version_not_seen"
 
 
-def au_partage(sub: str, app_id, expected_rev: Optional[str] = None) -> Optional[str]:
-    """Prêter l'accès de `sub` à l'app qu'il vient de partager. Rend le code de ce qui
+def au_partage(sub: str, app_id, pour: tuple[str, str],
+               expected_rev: Optional[str] = None) -> Optional[str]:
+    """Prêter l'accès de `sub` à l'app qu'il vient de partager à `pour` (`(type, id)`, ou
+    `("email", adresse)` en attente), et à lui seul. Rend le code de ce qui
     l'a empêché, `None` si l'app prête (ou n'a rien à prêter, ou prêtait déjà). Ne lève
     jamais : le partage est écrit."""
     try:
-        return _preter(sub, int(app_id), expected_rev)
+        return _preter(sub, int(app_id), expected_rev, pour)
     except AuthzDenied as e:
         # L'app est tenue par un autre geste, ou son verrou s'est perdu : ce qu'elle est
         # devenue n'a pas été lu.
@@ -131,9 +175,10 @@ def au_partage(sub: str, app_id, expected_rev: Optional[str] = None) -> Optional
 
 
 def rapport(sub: str, row: dict, pourquoi: Optional[str] = None,
-            pret: Optional[dict] = None) -> dict:
-    """`data`, pour un ÉDITEUR de l'app `row` : `{status, reason, lender, tables_lent,
-    tables_hidden: [{table, reason}], can_fix}`. `pourquoi` = ce que `au_partage` a rendu.
+            pret: Optional[dict] = None,
+            sert: Optional[bool] = None, retenu: Optional[str] = None) -> dict:
+    """`data`, pour un ÉDITEUR de l'app `row` (`AppData`). `sert` = le partage qui vient
+    d'être fait porte-t-il les données (None : pas de partage), `retenu` = pourquoi non. `pourquoi` = ce que `au_partage` a rendu.
     `pret` = `apps._pret_vu(row)` déjà jugé. Une raison d'app vaut pour chaque tableau."""
     from . import apps, apps_appel
     tables = _tableaux(row)
@@ -148,6 +193,9 @@ def rapport(sub: str, row: dict, pourquoi: Optional[str] = None,
         else:
             caches = {a: r.code for a, r in pret["tables"].items() if r}
     pretes = [a for a in tables if a not in caches]
+    gens = (db.apps.servis_par_le_pret(int(row["id"]), org_de_l_app(row), row["acts_as"])
+            if pretes else {"people": 0, "outside": 0})
+    recoit = None if sert is None or not tables else bool(sert and pretes)
     return {
         "status": ("none" if not tables else "shared" if not caches
                    else "partial" if pretes else "hidden"),
@@ -155,6 +203,10 @@ def rapport(sub: str, row: dict, pourquoi: Optional[str] = None,
         "lender": {k: pret[k] for k in ("sub", "email", "at", "current")} if pret else None,
         "tables_lent": sorted(pretes),
         "tables_hidden": [{"table": a, "reason": r} for a, r in sorted(caches.items())],
+        "people": gens["people"], "people_outside": gens["outside"],
+        "recipient_lent": recoit,
+        "recipient_reason": None if recoit is not False else
+                            (raison if sert else retenu) or "not_asked",
         "can_fix": bool(caches) and _peut_reparer(sub, row, {a: tables[a] for a in caches})}
 
 
@@ -177,7 +229,7 @@ def _peut_reparer(sub: str, row: dict, caches: dict[str, dict]) -> bool:
     """`op=act_as enabled=true` par `sub`, sur la version en ligne, serait accepté ET
     montrerait au moins un des tableaux cachés."""
     from . import apps_appel
-    if row.get("acts_as") != sub and pret_vivant(row):
+    if porteur_de_jeton() or (row.get("acts_as") != sub and pret_vivant(row)):
         return False
     if empechement(sub, row) is not None:
         return False
@@ -185,7 +237,8 @@ def _peut_reparer(sub: str, row: dict, caches: dict[str, dict]) -> bool:
                apps_appel._preteurs(row, caches, "read", (sub, "")).values())
 
 
-def apres(sub: str, app_id, pourquoi: Optional[str] = None) -> dict:
+def apres(sub: str, app_id, pourquoi: Optional[str] = None, *,
+          sert: Optional[bool] = None, retenu: Optional[str] = None) -> dict:
     """`{"data": …}` sur l'app relue, après un geste qui la partage ou la cède. Un
     gérant qui n'est pas éditeur (il gouverne sans lire) n'apprend ni le nom des tableaux
     ni qui prête. Vide si le rapport échoue : le geste est écrit, il ne casse pas."""
@@ -194,10 +247,10 @@ def apres(sub: str, app_id, pourquoi: Optional[str] = None) -> dict:
         if row is None:
             return {}
         if ownership.can_access(sub, APP_RTYPE, str(app_id), "write"):
-            return {"data": rapport(sub, row, pourquoi)}
+            return {"data": rapport(sub, row, pourquoi, sert=sert, retenu=retenu)}
         if not ownership.can_govern(sub, APP_RTYPE, str(app_id)):
             return {}
-        return {"data": {**rapport(sub, row, pourquoi), "lender": None, "tables_lent": [],
+        return {"data": {**rapport(sub, row, pourquoi, sert=sert, retenu=retenu), "lender": None, "tables_lent": [],
                          "tables_hidden": [], "can_fix": False}}
     except Exception:
         log.exception("app %s : l'état du prêt n'a pas pu être dit", app_id)

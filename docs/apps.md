@@ -932,6 +932,24 @@ Un partage d'app réussi — `oto_resource` ou `oto_resource_v2` `op=share`, à 
 la création — prête l'accès de QUI PARTAGE, comme son `op=act_as enabled=true` l'aurait
 fait et jamais plus que lui : l'écran, un agent et l'API ont le même résultat.
 
+- **À qui** (`retenue`) : dans l'organisation de l'app, partager prête. HORS d'elle (une
+  personne qui n'en est pas membre, une adresse sans compte, une autre org), rien sans
+  `lend_data=true` dans l'appel : l'app est partagée, ses données non (`outside_org`).
+  `lend_data=false` partage sans prêter partout (`not_asked`). Un partage VIVANT garde ce
+  qu'il montrait quand on ne fait que changer son rôle ou son échéance.
+- **Le prêt ne sert que les partages qui le portent** (`resource_grants.app_sans_pret`,
+  `apps_appel._table`) : posé par un partage, il ne sert que son destinataire ; ceux qui
+  avaient l'app sans ses données restent sans elles. Posé par `op=act_as enabled=true`, il
+  sert tous ceux à qui l'app est partagée. Exception, qui vient du modèle : les
+  PROPRIÉTAIRES de l'app (les membres de l'org ou de l'équipe qui la possède) n'ont pas de
+  partage à marquer, le prêt les sert toujours. `people` et `people_outside` disent combien
+  de personnes lisent par lui, prêteur non compté.
+- **Approuver une demande d'accès ne prête rien** : une app ne se demande pas
+  (`capabilities/demandes_acces.py`, `resource_type`). Le jour où elle s'y ajoute,
+  l'approbation passe `lend_data=false` sauf geste de qui approuve.
+- **Un jeton `oto_` ne prête par aucune voie** : `act_as enabled=true` et
+  `lend_data=true` sont refusés (403 `api_token_forbidden`), un partage ordinaire ou une
+  création partagée par défaut partage sans prêter (`session_required`).
 - **Quand** (`_juger`) : l'app déclare des tableaux ; personne ne prête, ou la personne
   nommée ne peut plus prêter ; le prêt n'a pas été coupé exprès ; et les gardes d'`act_as`
   (`empechement`) : lire et gouverner l'app, être membre de son org, une org qui le permet
@@ -954,7 +972,7 @@ fait et jamais plus que lui : l'écran, un agent et l'API ont le même résultat
   prêter : partager n'approuve pas ce qu'un autre a changé (`not_approved`).
 - **La coupure se retient** : `op=act_as enabled=false` pose `apps.acts_as_off`, même si
   personne ne prêtait ; les partages suivants ne rallument rien (`turned_off`), seul un
-  `enabled=true` explicite la lève. C'est aussi la façon de partager sans les données.
+  `enabled=true` explicite la lève.
 - **Une seule transaction** : ce qui vit sur la ligne de l'app (version, écrivain,
   prêteur, coupure, propriétaire) est relu sous `SELECT … FOR UPDATE` par l'écriture même
   (`db.apps.set_acts_as`, `juge`) ; s'il a bougé depuis le jugement, on rejuge.
@@ -966,7 +984,9 @@ fait et jamais plus que lui : l'écran, un agent et l'API ont le même résultat
 **`data`**, rendu par le partage, le transfert, la création partagée par défaut,
 `op=act_as` et `op=get` — aux ÉDITEURS de l'app, jamais dans une liste :
 `{status, reason, lender: {sub, email, at, current} | null, tables_lent: [alias],
-tables_hidden: [{table, reason}], can_fix}` (`apps_pret_contract.py`). Qui gouverne l'app
+tables_hidden: [{table, reason}], can_fix, people, people_outside, recipient_lent,
+recipient_reason}` (`apps_pret_contract.py`). Les deux derniers disent, au partage, si le
+destinataire voit ces données, sinon pourquoi. Qui gouverne l'app
 sans la lire reçoit `status` et `reason`, sans tableaux ni prêteur.
 
 | `status` | |
@@ -982,6 +1002,8 @@ sans la lire reçoit `status` et `reason`, sans tableaux ni prêteur.
 | `version_not_seen` | app | l'appelant n'a ni lu ni écrit la version en ligne, ou elle a changé pendant le partage |
 | `security_standard` | app | le standard exigé refuse le prêt |
 | `not_approved` | app | prêt suspendu par l'écriture d'un autre, ou personne n'a encore prêté |
+| `outside_org`, `not_asked` | app, destinataire | destinataire hors de l'organisation sans `lend_data=true` / `lend_data=false`, ou partage fait sans |
+| `session_required` | app, destinataire | partagée par un jeton |
 | `no_field_list` | tableau | déclaré sans liste de champs, même si un rôle en donne une |
 | `cannot_share_table`, `cannot_read_table` | tableau | la personne nommée ne peut pas le partager / le lire |
 
@@ -992,7 +1014,8 @@ montrerait au moins un tableau de plus. Gardé par `tests/test_apps_partage_pret
 
 **Déploiement** (`20270102_1400_app_share_lends`) : la révision d'abord — le CHECK
 d'`app_reads.access` admet `lent`, `acts_as_off` est nullable. Personne ne gagne d'accès au
-tag : une app déjà partagée sans prêt le reste jusqu'au prochain partage. Tant qu'un code
+tag : une app déjà partagée sans prêt le reste jusqu'au prochain partage ; un partage
+d'avant garde ce qu'il montrait (`app_sans_pret` NULL). Tant qu'un code
 d'avant sert encore, couper le prêt par lui ne retient pas la coupure.
 
 #### Déploiement du prêt lui-même

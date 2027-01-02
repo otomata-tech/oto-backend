@@ -500,7 +500,7 @@ def test_un_role_qui_retire_remove_ne_supprime_pas(s, monkeypatch):
                         lambda i: {**APP, "manifest": roles} if i == 5 else None)
     from oto_mcp.capabilities import apps_roles
     monkeypatch.setattr(apps_roles, "choix_du_lecteur", lambda sub, app: {
-        "editeur": False, "role": "lecteur", "portees": [], "partages": []})
+        "sans_pret": False, "editeur": False, "role": "lecteur", "portees": [], "partages": []})
     assert refus(consent, **RETIRER).code == "undeclared_write"
 
 
@@ -600,7 +600,7 @@ def test_un_role_qui_retire_un_champ_type_ne_le_modifie_pas(typee, monkeypatch):
     monkeypatch.setattr(db.apps, "get_for_call", lambda i: {**APP, "manifest": m} if i == 5 else None)
     from oto_mcp.capabilities import apps_roles
     monkeypatch.setattr(apps_roles, "choix_du_lecteur", lambda sub, app: {
-        "editeur": False, "role": "lecteur", "portees": [], "partages": []})
+        "sans_pret": False, "editeur": False, "role": "lecteur", "portees": [], "partages": []})
     assert refus(consent, **MAJ).code == "undeclared_write"
     assert refus(consent, **{**MAJ, "values": {"stage": "won"}}).code == "undeclared_value"
 

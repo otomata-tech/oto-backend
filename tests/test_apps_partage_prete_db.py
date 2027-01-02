@@ -30,7 +30,8 @@ def test_a1_voir_montre_les_donnees_et_ne_modifie_rien(m):
                     "lender": {"sub": m["julie"], "email": f"{m['julie']}@example.test",
                                "at": P.ligne(m)["acts_as_at"], "current": True},
                     "tables_lent": ["factures", "fiches"], "tables_hidden": [],
-                    "can_fix": False}
+                    "can_fix": False, "people": 1, "people_outside": 1,
+                    "recipient_lent": True, "recipient_reason": None}
     assert set(data) == set(AppData.model_fields)
     assert P.lire(m) == ["fiches"] and P.lire(m, table="factures") == ["factures"]
     assert P.refus(P.ecrire, m) == "app_view_only"
@@ -163,6 +164,7 @@ def test_a9_la_surface_heritee_prete_aussi(m):
     from oto_mcp.capabilities import resources as R
     out = R._resources(P.ctx(m, m["julie"]), R.ResourceInput(
         op="share", resource_type="app", resource_id=str(m["app"]), role="viewer",
+        lend_data=True,
         email=f"{m['paul']}@example.test"))
     assert out["data"]["status"] == "shared" and P.lire(m) == ["fiches"]
 
@@ -293,7 +295,7 @@ def test_b3_une_org_suspendue_ne_prete_pas(m):
     org_store.suspend_org(m["org"], by=m["chef"], reason="test")
     org_suspension.invalider()
     try:
-        assert apps_pret.au_partage(m["julie"], m["app"]) == "org_off"
+        assert apps_pret.au_partage(m["julie"], m["app"], ("user", m["paul"])) == "org_off"
         assert P.refus(P.preter, m, m["julie"]) == "org_suspended"
     finally:
         org_store.resume_org(m["org"])
@@ -343,7 +345,9 @@ def test_qui_gouverne_sans_lire_ne_prete_pas_et_n_apprend_pas_les_tableaux(m):
     assert not ownership.can_access(m["chef"], "app", str(m["app"]), "read")
     data = P.partager(m, m["chef"], expected_rev=P.rev(m))["data"]
     assert data == {"status": "hidden", "reason": "not_manager", "lender": None,
-                    "tables_lent": [], "tables_hidden": [], "can_fix": False}
+                    "tables_lent": [], "tables_hidden": [], "can_fix": False, "people": 0,
+                    "people_outside": 0, "recipient_lent": False,
+                    "recipient_reason": "not_manager"}
     assert P.refus(P.preter, m, m["chef"]) == "unknown_app"
     assert P.ligne(m)["acts_as"] is None
 
@@ -363,7 +367,7 @@ def test_un_pret_qui_echoue_ne_casse_pas_le_partage(m, monkeypatch):
 
 def test_get_le_dit_aux_editeurs_seuls(m):
     from oto_mcp import db
-    data = P.partager(m)["data"]
+    data = {**P.partager(m)["data"], "recipient_lent": None}     # dit au partage seul
     assert P.app_op(m, m["julie"], op="get")["data"] == data
     for role in ("viewer", "contributor"):
         P.partager(m, role=role)

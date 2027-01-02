@@ -179,6 +179,12 @@ ALTER TABLE apps ADD COLUMN IF NOT EXISTS acts_as_at TIMESTAMPTZ;
 -- `enabled=true` le lève. NULL = jamais touché. Colonne AJOUTÉE (révision
 -- `20270102_1400_app_share_lends`).
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS acts_as_off BOOLEAN;
+-- Ce PARTAGE de l'app a été fait SANS ses données : ce que l'app prête n'est pas servi à
+-- qui ne la tient que par lui (`capabilities/apps_pret.py`). NULL ou faux = servi. Et le
+-- même choix sur un partage en attente, qu'il porte jusqu'à l'inscription. Colonnes
+-- AJOUTÉES (révision `20270102_1400_app_share_lends`), nullables.
+ALTER TABLE resource_grants ADD COLUMN IF NOT EXISTS app_sans_pret BOOLEAN;
+ALTER TABLE org_invitations ADD COLUMN IF NOT EXISTS resource_sans_pret BOOLEAN;
 -- Le réglage de l'ORG de l'app : ses apps peuvent-elles prêter. NULL = le défaut de
 -- l'instance (`OTO_APPS_ACT_AS_DEFAULT`, éteint s'il n'est pas déclaré) ; TRUE / FALSE =
 -- le choix d'un admin de l'org (`oto_org_settings domain=apps_act_as`).

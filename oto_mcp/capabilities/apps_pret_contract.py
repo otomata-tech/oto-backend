@@ -9,9 +9,11 @@ from pydantic import BaseModel
 
 # Ce qui ferme TOUTE l'app, et ce qui ferme UN tableau.
 RaisonDeLApp = Literal["org_off", "not_manager", "not_member", "turned_off",
-                       "version_not_seen", "security_standard", "not_approved"]
+                       "version_not_seen", "security_standard", "not_approved",
+                       "outside_org", "not_asked", "session_required"]
 RaisonDuTableau = Literal["org_off", "not_manager", "not_member", "turned_off",
                           "version_not_seen", "security_standard", "not_approved",
+                          "outside_org", "not_asked", "session_required",
                           "no_field_list", "cannot_share_table", "cannot_read_table"]
 
 
@@ -33,7 +35,10 @@ class AppData(BaseModel):
     """`status` : `shared` (tous les tableaux déclarés sont prêtés), `partial`, `hidden`
     (aucun), `none` (l'app n'en déclare pas). `reason` : ce qui ferme toute l'app, null
     sinon. `can_fix` : `oto_apps op=act_as enabled=true` par l'appelant serait accepté et
-    montrerait au moins un tableau de plus. À qui gère l'app sans la lire : ni tableaux
+    montrerait au moins un tableau de plus. `people` / `people_outside` : combien de
+    personnes lisent par ce que l'app prête, prêteur non compté, et combien d'entre elles
+    sont hors de l'organisation de l'app. `recipient_lent` : au partage, le destinataire
+    voit-il ces données, sinon `recipient_reason` ; null hors d'un partage. À qui gère l'app sans la lire : ni tableaux
     ni prêteur."""
     status: Literal["shared", "partial", "hidden", "none"]
     reason: Optional[RaisonDeLApp] = None
@@ -41,3 +46,7 @@ class AppData(BaseModel):
     tables_lent: list[str]
     tables_hidden: list[AppTableHidden]
     can_fix: bool
+    people: int = 0
+    people_outside: int = 0
+    recipient_lent: Optional[bool] = None
+    recipient_reason: Optional[RaisonDeLApp] = None

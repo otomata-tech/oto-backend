@@ -39,7 +39,7 @@ libellés se perdent). Impossible après le lot B, la bascule de clé, qui part 
 propre révision, jouée une fois ce code servi.
 
 Révision : 20270101_2100_abo_comptes
-Précédente : 20261230_0900_don_a_allumer
+Précédente : 20270101_1200_jobs_claimed_at
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ from alembic import op
 from oto_mcp.db.user_subscriptions import DDL_COLONNE_LABEL, DDL_INDEX_LABEL
 
 revision = "20270101_2100_abo_comptes"
-down_revision = "20261230_0900_don_a_allumer"
+down_revision = "20270101_1200_jobs_claimed_at"
 branch_labels = None
 depends_on = None
 

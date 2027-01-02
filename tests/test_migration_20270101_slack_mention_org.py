@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 RACINE = Path(__file__).resolve().parent.parent
-_PRECEDENTE = "20261230_0900_don_a_allumer"
+_PRECEDENTE = "20270101_2100_abo_comptes"
 _REVISION = "20270101_2200_slack_mention_org"
 _POSEE = [("boolean", "YES", None)]
 

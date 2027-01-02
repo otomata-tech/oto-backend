@@ -18,7 +18,7 @@ Retour arrière : retire la colonne. Les filtres posés se perdent : ces agents
 reçoivent alors tout, comme avant (des runs en plus, aucun événement perdu).
 
 Révision : 20270102_0100_hook_filter
-Précédente : 20270101_1200_jobs_claimed_at
+Précédente : 20270101_2200_slack_mention_org
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from alembic import op
 from oto_mcp.db import runner_triggers
 
 revision = "20270102_0100_hook_filter"
-down_revision = "20270101_1200_jobs_claimed_at"
+down_revision = "20270101_2200_slack_mention_org"
 branch_labels = None
 depends_on = None
 

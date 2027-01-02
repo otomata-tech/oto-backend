@@ -28,7 +28,7 @@ code d'avant aurait écrit), le CHECK retrouve sa forme, la colonne part : une c
 retenue est oubliée, les noms aussi.
 
 Révision : 20270102_1400_app_share_lends
-Précédente : 20270101_1200_jobs_claimed_at
+Précédente : 20270102_0500_chosen_models
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ from alembic import op
 from oto_mcp.db.schema.apps import ECRIVAINS, PRET
 
 revision = "20270102_1400_app_share_lends"
-down_revision = "20270101_1200_jobs_claimed_at"
+down_revision = "20270102_0500_chosen_models"
 branch_labels = None
 depends_on = None
 

@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 RACINE = Path(__file__).resolve().parent.parent
-_PRECEDENTE = "20261230_0900_don_a_allumer"
+_PRECEDENTE = "20270101_1200_jobs_claimed_at"
 _LOT_A = "20270101_2100_abo_comptes"
 _F = "claude_subscription"
 _LIEES = ("user_model_subscription_loans", "user_model_subscription_orgs")

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 RACINE = Path(__file__).resolve().parent.parent
-_PRECEDENTE = "20270101_1200_jobs_claimed_at"
+_PRECEDENTE = "20270102_0500_chosen_models"
 _REVISION = "20270102_1400_app_share_lends"
 _NOM = "app_reads_access_check"
 _AVANT = "CHECK ((access = ANY (ARRAY['own'::text, 'app'::text, 'run'::text])))"

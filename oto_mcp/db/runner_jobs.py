@@ -1791,14 +1791,10 @@ def _rien_commence() -> str:
 
 
 def _a_choisir_sql() -> str:
-    """`modeles_eteints.a_choisir` en SQL, pour l'org du travail `rj` : sa clé Anthropic
-    déposée, et aucun admin qui ait choisi le modèle."""
-    return f"""EXISTS (SELECT 1 FROM connector_credentials k_ch
-                           WHERE k_ch.entity_type = 'org'
-                             AND k_ch.entity_id = rj.org_id::text
-                             AND k_ch.connector = 'anthropic' AND k_ch.account = '')
-               AND NOT EXISTS (SELECT 1 FROM orgs o_ch WHERE o_ch.id = rj.org_id
-                    AND '{modeles_eteints.A_CHOISIR}' = ANY(o_ch.chosen_models))"""
+    """`modeles_eteints.a_choisir` en SQL, pour l'org du travail `rj` : aucun
+    admin n'a choisi le modèle."""
+    return f"""EXISTS (SELECT 1 FROM orgs o_ch WHERE o_ch.id = rj.org_id
+                    AND NOT '{modeles_eteints.A_CHOISIR}' = ANY(o_ch.chosen_models))"""
 
 
 def _remplacant_sql() -> str:

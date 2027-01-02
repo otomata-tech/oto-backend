@@ -17,8 +17,8 @@ list of signs that the work is hard — never by asking a model to judge itself:
 the default again. Never down inside one: a switch restarts the provider's cache, and the
 stronger model reads the default one's thinking blocks, not the reverse.
 
-**An org on its own Anthropic key** gets Claude Opus 5.6 only once one of its admins has
-chosen it (`db.modeles_eteints.sans_choix`): until then its stronger model is Opus 5.5.
+**An org gets Claude Opus 5.6 only once one of its admins has chosen it**, whichever key
+pays (`db.modeles_eteints.sans_choix`): until then its stronger model is Opus 5.5.
 
 **A conversation stored on a 5.5 model keeps it** when the instance's models change: one
 started on Sonnet 5.5 moves up to the current stronger model (which reads its thinking
@@ -93,8 +93,8 @@ def defaut_pour(org_id: Optional[int]) -> str:
 
 
 def attend_un_choix(fil: dict) -> bool:
-    """The conversation is on a model its org has not chosen: it was moved there on
-    another key, or the choice was taken back."""
+    """The conversation is on a model its org has not chosen: the choice was taken
+    back since."""
     return (modele_du_fil(fil) == modeles_eteints.A_CHOISIR
             and modeles_eteints.a_choisir(fil.get("org_id")))
 

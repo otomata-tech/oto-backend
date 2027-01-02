@@ -12,6 +12,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from oto_mcp import runner_models
+from oto_mcp.db.modeles_eteints import D_AVANT
 
 _F = "claude_subscription"
 _ENV = "OTO_REPLI_CLE_PLATEFORME_PERMIS"
@@ -130,7 +131,9 @@ def test_allume_une_org_sans_ligne_lit_le_meme_palier_et_ce_qui_se_propose(monte
     assert lu.json() == {
         "org_id": org["id"], "family": _F, "fallback_models": _VIDE,
         "fallback_models_set_by": None, "fallback_models_set_at": None,
-        "same_tier_models": {m: runner_models.repli_api(m) for m in _VIDE},
+        # Opus 5.6 attend le choix d'un admin : d'ici là, le modèle d'avant.
+        "same_tier_models": {**{m: runner_models.repli_api(m) for m in _VIDE},
+                             "sub:opus": D_AVANT},
         "suggested_models": {"sub:opus": "deepseek/deepseek-v4-pro",
                              "sub:sonnet": "deepseek/deepseek-v4.1-flash-1017",
                              "sub:haiku": "deepseek/deepseek-v4.1-flash-1017"},
@@ -209,16 +212,16 @@ def test_les_modeles_que_l_org_ne_peut_pas_faire_tourner_sont_dits(monter, org):
     sait que ses travaux attendraient. La région d'abord, comme au refus."""
     from oto_mcp.db import modeles_eteints, regions_de_modeles
     client = monter("1")
-    pro = "deepseek/deepseek-v4-pro"
+    pro, sonnet = "deepseek/deepseek-v4-pro", runner_models.repli_api("sub:sonnet")
     modeles_eteints.poser(org["id"], pro, allume=False)
-    modeles_eteints.poser(org["id"], _CLAUDE, allume=False)
+    modeles_eteints.poser(org["id"], sonnet, allume=False)
     lu = client.get(org["choix"], headers=_h(org["membre"])).json()
-    assert lu["unavailable_models"] == {pro: "disabled", _CLAUDE: "disabled"}
+    assert lu["unavailable_models"] == {pro: "disabled", sonnet: "disabled"}
     regions_de_modeles.poser_chine_permise(org["id"], False)
     r = client.put(org["choix"], json={"models": {}}, headers=_h(org["admin"])).json()
     assert r["unavailable_models"] == {
         **dict.fromkeys(runner_models.MODELES_EN_CHINE, "region_blocked"),
-        _CLAUDE: "disabled"}
+        sonnet: "disabled"}
     assert r["allowed_models"] == lu["allowed_models"]
 
 

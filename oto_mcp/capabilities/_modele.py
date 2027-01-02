@@ -135,8 +135,8 @@ def raison_eteint(org_id: Optional[int], model: Optional[str]) -> str:
     if model == m.A_CHOISIR and model not in (m.eteints(int(org_id)) or []) \
             and m.a_choisir(org_id) \
             and not (m.lire(int(org_id)) or {}).get("claude_plans_only"):
-        return ("l'organisation tourne sur sa propre clé Anthropic : ce modèle demande le "
-                "choix explicite d'un admin (`oto_org_settings domain=models`). "
+        return ("ce modèle demande le choix explicite d'un admin de l'organisation "
+                "(`oto_org_settings domain=models`). "
                 f"{m.AVERTISSEMENT}")
     return RAISON_MODELE_ETEINT
 

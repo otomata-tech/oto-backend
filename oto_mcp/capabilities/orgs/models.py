@@ -68,15 +68,15 @@ class SetModelInput(BaseModel):
 
 class ModelesDeLOrg(BaseModel):
     org_id: int
-    #: Les ids des modèles éteints par un admin de l'org, triés. Vide = tous allumés.
+    #: Les ids des modèles éteints par un admin de l'org, triés. Vide par défaut.
     disabled: list[str]
     #: Claude ne tourne que sur les comptes des membres : tout Claude payé à l'usage est
     #: éteint, quoi que dise `disabled`.
     claude_plans_only: bool
-    #: Les modèles qu'un admin de l'org doit choisir avant qu'ils ne servent (org sur sa
-    #: propre clé) : éteints tant qu'il ne les a pas allumés.
+    #: Les modèles qu'un admin de l'org doit choisir avant qu'ils ne servent, quelle
+    #: que soit la clé : éteints tant qu'il ne les a pas allumés.
     awaiting_choice: list[str] = []
-    #: `{modèle: avertissement}` à montrer là où le modèle se choisit.
+    #: `{modèle: avertissement}` à montrer là où le modèle se choisit, choix fait ou non.
     notices: dict[str, str] = {}
 
 
@@ -104,10 +104,9 @@ def lire(org_id: int) -> dict:
     if reglage is None:
         raise AuthzDenied(404, "unknown_org", f"Org #{org_id} inconnue.")
     m = db.modeles_eteints
-    sur_sa_cle = m.cle_propre(org_id)
     return {"org_id": org_id, **reglage,
             "awaiting_choice": [m.A_CHOISIR] if m.a_choisir(org_id) else [],
-            "notices": {m.A_CHOISIR: m.AVERTISSEMENT} if sur_sa_cle else {}}
+            "notices": {m.A_CHOISIR: m.AVERTISSEMENT}}
 
 
 def _defaut_propose(org_id: int, sub: str) -> Optional[str]:
@@ -190,11 +189,11 @@ CAPABILITIES += [
         key="org.models.get", handler=_get, Input=GetModelsInput,
         authz=ORG_MEMBER_OF("org_id"), Output=ModelesDeLOrg, errors=_ERREURS_GET,
         description=("Read the models the org turned off for its agents: `disabled` = their "
-                     "ids (`runner.models[].id`), empty by default: every model is on. "
+                     "ids (`runner.models[].id`), empty by default. "
                      "`claude_plans_only` = Claude runs on members' Claude accounts only: "
                      "every pay-per-use Claude model is off, whatever `disabled` says. "
-                     "`awaiting_choice` = models off until an admin turns them on (an org "
-                     "on its own Anthropic key); `notices` = what to show the admin "
+                     "`awaiting_choice` = models off until an admin turns them on, "
+                     "whichever key pays; `notices` = what to show the admin "
                      "where the model is chosen."),
         rest=RestBinding("GET", _PATH, _ID),
     ),
@@ -211,8 +210,8 @@ CAPABILITIES += [
                      "model, paused ones included. The default model cannot be turned "
                      "off (`model_is_default`); in an org whose agents run on its pool of "
                      "lent subscriptions, the default is a subscription model, so every "
-                     "API model can be turned off, the last one included. In an org on "
-                     "its own Anthropic key, Claude Opus 5.6 is off until an admin turns "
+                     "API model can be turned off, the last one included. "
+                     "Claude Opus 5.6 is off in every org until an admin turns "
                      "it on here: show them its `notices` entry. Personal "
                      "subscription models are not switchable. Org admin."),
         rest=RestBinding("PUT", _PATH, _ID),

@@ -20,6 +20,7 @@ import pytest
 
 from oto_mcp import runner_models
 from oto_mcp.capabilities._types import AuthzDenied
+from oto_mcp.db import modeles_eteints as M
 
 _F = "claude_subscription"
 ADMIN, PRETEUR = "admin-eteints", "preteur-eteints"
@@ -244,7 +245,7 @@ def test_un_seul_interrupteur_ferme_tout_claude_payant(org, servies):
     servies.append("openrouter")
     rendu = _reserver_aux_comptes(org, True)
     assert rendu == {"org_id": org, "disabled": [], "claude_plans_only": True,
-                     "awaiting_choice": [], "notices": {},
+                     "awaiting_choice": [M.A_CHOISIR], "notices": {M.A_CHOISIR: M.AVERTISSEMENT},
                      "agents_on_paid_claude": {"count": 0, "ids": []}}
     defaut, modeles = _propose(org)
     assert runner_models.famille(defaut) == _F
@@ -353,13 +354,13 @@ def test_eteint_l_interrupteur_ne_change_rien_et_ne_touche_aucun_pret(org, servi
     avant = prets()
     assert avant, "le banc a un prêt"
     assert db.modeles_eteints.lire(org) == {"disabled": [], "claude_plans_only": False}
-    assert db.modeles_eteints.ids_eteints(org) == set()
-    for model in CLAUDE:
+    assert db.modeles_eteints.ids_eteints(org) == {M.A_CHOISIR}, "il attend un choix"
+    for model in set(CLAUDE) - {M.A_CHOISIR}:
         _modele.exige_modele_permis(org, model)
     _reserver_aux_comptes(org, True)
     _reserver_aux_comptes(org, False)
     assert prets() == avant
-    assert db.modeles_eteints.ids_eteints(org) == set()
+    assert db.modeles_eteints.ids_eteints(org) == {M.A_CHOISIR}
 
 
 @pytest.mark.parametrize("cle_de_l_org", [True, False])

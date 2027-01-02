@@ -315,17 +315,19 @@ def test_plafond_franchi_refuse_l_appel_suivant_dans_le_flux(monde, modele, monk
 def test_le_passage_au_fort_est_garde_par_conversation(monde, modele):
     """The move up is stored on the CONVERSATION (`copilot_threads.model`): the next
     request of the same conversation goes to the stronger model, a new conversation of
-    the same person starts on the default again."""
+    the same person starts on the default again. The org has not chosen Claude Opus 5.6:
+    its stronger model is the one before."""
     from oto_mcp.capabilities.copilot import palier
     from oto_mcp.db import copilot as store
+    from oto_mcp.db.modeles_eteints import D_AVANT
     modele.script = [_outil("tu_up", "oto_trigger", {"op": "list"}), _fin("ok")]
     evs = _evs(_tour(monde, A, "why did my agent fail?"))
     thread = evs[0]["thread_id"]
-    assert [c["model"] for c in modele.requetes[-2:]] == [palier.DEFAUT, palier.FORT]
-    assert store.lire(thread, A)["model"] == palier.FORT
+    assert [c["model"] for c in modele.requetes[-2:]] == [palier.DEFAUT, D_AVANT]
+    assert store.lire(thread, A)["model"] == D_AVANT
     modele.script = [_fin("still up")]
     _evs(_tour(monde, A, "and now?", thread_id=thread))
-    assert modele.requetes[-1]["model"] == palier.FORT
+    assert modele.requetes[-1]["model"] == D_AVANT
     modele.script = [_fin("fresh")]
     autre = _evs(_tour(monde, A, "hello"))[0]["thread_id"]
     assert modele.requetes[-1]["model"] == palier.DEFAUT

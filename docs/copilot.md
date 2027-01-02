@@ -132,14 +132,14 @@ envoyé, dans le préfixe en cache). Les définitions du socle faisaient l'essen
 qu'emporte une requête. Le point de cache des outils est sur le dernier outil non différé
 (le fournisseur refuse un point de cache sur un outil différé).
 
-**Une organisation sur sa propre clé Anthropic** n'a Claude Opus 5.6 qu'après le choix d'un
-de ses admins (`oto_org_settings domain=models`, où l'avertissement est montré) : d'ici là
-la conversation monte à Opus 5.5 (Sonnet 5.6 si un admin l'a éteint), envoyé sans les blocs
-de réflexion de l'historique. Une conversation déjà sur Opus 5.6 est refusée, nommée
+**Une organisation n'a Claude Opus 5.6 qu'après le choix d'un de ses admins**, quelle que
+soit la clé qui paie (`oto_org_settings domain=models`, où l'avertissement est montré) :
+d'ici là la conversation monte à Opus 5.5 (Sonnet 5.6 si un admin l'a éteint), envoyé sans
+les blocs de réflexion de l'historique. Une conversation déjà sur Opus 5.6 est refusée, nommée
 (`model_choice_required`).
 
 **Une conversation posée sur la 5.5** garde son modèle, et son prix : partie de Sonnet 5.5,
-elle monte à Opus 5.6 (qui lit sa réflexion) ; déjà montée sur Opus 5.5, elle y reste
+elle monte au modèle fort de l'organisation (ci-dessus) ; déjà montée sur Opus 5.5, elle y reste
 (`palier.FORTS_D_AVANT`).
 
 **Une conversation d'avant** (`model` NULL) garde le modèle (`claude-opus-5-5`) et la liste
@@ -385,8 +385,9 @@ refusé `insufficient_credits`.
 Avant d'ouvrir l'agent sur une instance :
 
 1. **les quatre lignes de CHAQUE modèle choisi** — `anthropic/messages:claude-sonnet-5-6`
-   (le défaut, `OTO_COPILOT_MODEL`), `…:claude-opus-5-6` (le fort), `…:claude-sonnet-5-5`
-   et `…:claude-opus-5-5` (les conversations d'avant) — (`input_tokens`,
+   (le défaut, `OTO_COPILOT_MODEL`), `…:claude-opus-5-6` (le fort, une fois choisi),
+   `…:claude-opus-5-5` (le fort d'ici là, et les conversations d'avant) et
+   `…:claude-sonnet-5-5` (les conversations d'avant) — (`input_tokens`,
    `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) posées au
    barème par le commerce (`PUT /api/service/credits/scales/{version}`) : sans elles,
    l'agent intégré refuse chaque appel sur une clé refacturée (`credits_unpriced`), **en

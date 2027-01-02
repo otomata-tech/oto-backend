@@ -25,12 +25,13 @@ Two readings, never to be mixed up: `eteints` = what an admin turned off one by 
 the settings show); `est_eteint` / `ids_eteints` = what is off in the end (what every guard
 reads).
 
-**Claude Opus 5.6 on the org's OWN Anthropic key** — its provider keeps the exchanges
-longer than for the models before it (`AVERTISSEMENT`). Such an org never gets it by
-itself: until one of its admins has turned it on (`orgs.chosen_models`), it is off like a
+**Claude Opus 5.6 waits for an admin's choice** — its provider keeps the exchanges longer
+than for the models before it (`AVERTISSEMENT`). No org gets it by itself, whatever key
+pays: until one of its admins has turned it on (`orgs.chosen_models`), it is off like a
 switched-off model, and whatever would have gone to it on its own (the in-app agent's
-stronger model, a subscription's fallback) goes to the model before (`sans_choix`). An org
-on the platform's key, or on a shared one, is not concerned.
+stronger model, a subscription's fallback) goes to the model before (`sans_choix`). The
+rule is on this id only: a run on a member's Claude plan names `sub:opus`, never this
+model, and is not concerned.
 
 Not flattened into `db.*` — callers write `db.modeles_eteints.<fn>`.
 """
@@ -56,8 +57,8 @@ COLONNE_COMPTES_SEULS = "claude_plans_only"
 DDL_COMPTES_SEULS = (f"ALTER TABLE orgs ADD COLUMN IF NOT EXISTS {COLONNE_COMPTES_SEULS} "
                      "BOOLEAN NOT NULL DEFAULT FALSE")
 
-# The model an org on its own key only gets by an admin's explicit choice, what takes its
-# place until then, and the ordinary model when the former is not served either.
+# The model an org only gets by an admin's explicit choice, what takes its place until
+# then, and the ordinary model when the former is not served either.
 A_CHOISIR = "claude-opus-5-6"
 D_AVANT = "claude-opus-5-5"
 ORDINAIRE = "claude-sonnet-5-6"
@@ -69,22 +70,15 @@ DDL_CHOISIS = (f"ALTER TABLE orgs ADD COLUMN IF NOT EXISTS {COLONNE_CHOISIS} "
                "TEXT[] NOT NULL DEFAULT '{}'")
 
 
-def cle_propre(org_id: int) -> bool:
-    """Has the org deposited its own Anthropic key — the one its agents run on
-    (`runner_jobs._cle_de_modele`)? Presence only, never decrypted."""
-    from .. import credentials_store   # it imports `db`, which imports this module
-    return credentials_store.has_credential("org", str(int(org_id)), "anthropic",
-                                            account="")
-
-
 def a_choisir(org_id: Optional[int]) -> bool:
-    """Is `A_CHOISIR` waiting for an admin's choice in this org?"""
+    """Is `A_CHOISIR` waiting for an admin's choice in this org? Without an org, or in an
+    unknown one: False (nothing runs there, `copilot.cle.resoudre`)."""
     if not org_id:
         return False
     with _connect() as conn:
         row = conn.execute(f"SELECT {COLONNE_CHOISIS} AS c FROM orgs WHERE id = %s",
                            (int(org_id),)).fetchone()
-    return row is not None and A_CHOISIR not in (row["c"] or []) and cle_propre(org_id)
+    return row is not None and A_CHOISIR not in (row["c"] or [])
 
 
 def sans_choix(org_id: Optional[int], model: Optional[str]) -> Optional[str]:
@@ -140,10 +134,10 @@ def poser(org_id: int, model: str, allume: bool) -> bool:
     """Turns one model on (removed from the list) or off (added, once). False if the org
     does not exist. Idempotent both ways. The admin's word also leaves `COLONNE_AJOUTS`.
 
-    Turning `A_CHOISIR` on in an org on its own key records the choice (they were shown
-    `AVERTISSEMENT`); turning it off takes it back."""
+    Turning `A_CHOISIR` on records the choice (they were shown `AVERTISSEMENT`); turning it
+    off takes it back."""
     choix = None
-    if model == A_CHOISIR and (not allume or cle_propre(org_id)):
+    if model == A_CHOISIR:
         sans = f"array_remove({COLONNE_CHOISIS}, '{A_CHOISIR}')"
         choix = f"array_append({sans}, '{A_CHOISIR}')" if allume else sans
     a_soi = f"{COLONNE_AJOUTS} = array_remove({COLONNE_AJOUTS}, %s)"

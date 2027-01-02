@@ -1,6 +1,6 @@
 """Les modèles qu'une org éteint pour ses agents, SUR LA ROUTE et sur une vraie base :
 `GET|PUT /api/orgs/{id}/models`. Lire est un geste de membre, basculer un geste d'admin
-d'org ; tous allumés par défaut.
+d'org ; rien d'éteint par défaut, Claude Opus 5.6 en attente du choix d'un admin.
 """
 from __future__ import annotations
 
@@ -9,6 +9,10 @@ import uuid
 import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
+
+from oto_mcp.db.modeles_eteints import A_CHOISIR, AVERTISSEMENT
+
+ATTEND = {"awaiting_choice": [A_CHOISIR], "notices": {A_CHOISIR: AVERTISSEMENT}}
 
 
 class _Claims:
@@ -75,11 +79,11 @@ def org(live):
             "route": f"/api/orgs/{oid}/models"}
 
 
-def test_un_membre_lit_tous_allumes(client, org):
+def test_un_membre_lit_ce_qui_attend_un_choix(client, org):
     r = client.get(org["route"], headers=_h(org["membre"]))
     assert r.status_code == 200, r.text
     assert r.json() == {"org_id": org["id"], "disabled": [],
-                        "claude_plans_only": False, "awaiting_choice": [], "notices": {}}
+                        "claude_plans_only": False, **ATTEND}
 
 
 def test_un_membre_ne_bascule_pas_et_un_etranger_ne_lit_pas(client, org):
@@ -119,7 +123,7 @@ def test_claude_sur_les_comptes_seulement(client, org, monkeypatch):
     r = client.put(route, json={"enabled": True}, headers=_h(org["admin"]))
     assert r.status_code == 200, r.text
     assert r.json() == {"org_id": org["id"], "disabled": [], "claude_plans_only": True,
-                        "awaiting_choice": [], "notices": {},
+                        **ATTEND,
                         "agents_on_paid_claude": {"count": 0, "ids": []}}
     # La bascule d'UN modèle porte aussi le réglage : l'écran relit sa réponse.
     r = client.put(org["route"], json={"model": "claude-opus-5", "enabled": False},

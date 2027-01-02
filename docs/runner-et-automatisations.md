@@ -1227,18 +1227,20 @@ payable, et `repli_api` envoie `sub:sonnet|opus|haiku` au modèle 5.5 du même t
 `claude-sonnet-5-6` et `claude-opus-5-6` sont EN TÊTE du catalogue, puis `claude-haiku-5-5`,
 le Haiku courant, puis les ids d'avant (5.5 et 5), servis et routés jusqu'à ce que plus aucun
 agent ne les nomme. Sonnet 5.6 est le défaut proposé, et `sub:sonnet|opus` se replient sur la
-5.6. Tarifs identiques à la 5.5. Ce qui change pour un agent :
+5.6 (Opus : une fois choisi, ci-dessous). Tarifs identiques à la 5.5. Ce qui change pour un agent :
 
 - **un effort par défaut plus bas pour Sonnet, sur la ferme seulement** : sans effort
   déclaré, la ferme n'en passe aucun au CLI, et Anthropic sert Sonnet 5.6 en `medium`, là où
   Sonnet 5.5 était en `high`. Un agent qui en a besoin le déclare. Sur le worker maison, rien
   ne baisse : il envoie toujours un effort, celui du travail ou le sien (oto-runner,
   `agent_llm.DEFAULT_EFFORT`, `medium`, ou `OTO_RUNNER_EFFORT`) ;
-- **Claude Opus 5.6 sur la clé propre d'une organisation** : jamais sans le choix d'un de
-  ses admins (`oto_org_settings domain=models`, qui montre l'avertissement ;
-  `orgs.chosen_models`). D'ici là il est éteint pour ses agents, l'agent intégré monte sur
-  Opus 5.5 et un abonnement au plafond s'y replie (Sonnet 5.6 si un admin l'a éteint).
-  Clé de la plateforme ou clé partagée : rien ne change ;
+- **Claude Opus 5.6 attend le choix d'un admin**, dans toute organisation (clé de la
+  plateforme, clé partagée ou clé propre) : jamais servi sans lui (`oto_org_settings
+  domain=models`, qui montre l'avertissement ; `orgs.chosen_models`). D'ici là il est éteint
+  pour ses agents, l'agent intégré monte sur Opus 5.5 et un abonnement au plafond s'y replie
+  (Sonnet 5.6 si un admin l'a éteint).
+  Un run sur l'abonnement d'un membre nomme `sub:opus`, pas ce modèle : rien ne change pour
+  lui ;
 - **un modèle que le fournisseur refuse** : le run échoue, le motif rendu reste dans
   `last_error`, les tentatives comptent dans `max_attempts`, et aucun autre modèle n'est pris
   à sa place ;

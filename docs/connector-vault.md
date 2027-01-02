@@ -198,6 +198,17 @@ reçue (`CredentialFieldsDialog.vue`, garde `!f.secret`).
   **vide est un effacement explicite**. Le formulaire du dashboard, qui poste tous
   ses champs, garde donc son comportement de remplacement. **C'est le seul chemin de
   changement d'une clé** : on repose, on ne relit pas.
+- **Un secret vaut pour sa destination** (`connectors/destination_de_carte`, 31/12/2026).
+  Un champ qui choisit l'hôte le déclare (`CredentialField.destination`) : `url`, comparée
+  par son origine (schéma, hôte, port), `host` (un sous-domaine) ou `setting` (région, mode
+  de connexion, étapes de session). Destination inchangée, le merge complète ; un chemin, un
+  libellé, un nom d'en-tête se corrigent donc sans la clé. Destination changée, aucun secret
+  n'est repris : la pose qui n'apporte pas un secret requis est refusée (`400
+  secret_to_reenter`, le champ nommé, rien d'écrit), et un jeton posé par une connexion au
+  service (`refresh_token`) est laissé, la carte demandant de se reconnecter. Même règle à
+  tous les paliers (membre, équipe, org, tenant, plateforme), et que celle d'une application
+  de Custom API envers ses clés (`api_apps.destination`). Un champ non secret ajouté sans
+  être classé fait échouer `tests/connectors/test_destination_de_carte.py`.
 - **La lecture existe à TOUS les paliers** (oto-backend#448, 2026-08-27).
   `me.credential.get` prend un `scope` (`member` défaut / `group` / `org`, les deux
   derniers gardés admin du palier, l'org_admin subsumant l'admin d'équipe).
@@ -263,6 +274,15 @@ connexion de l'application.
 Bancs : `tests/test_egress_lecture_adresse.py`, `tests/test_identifiants_adresse_de_carte.py`,
 `tests/test_adresse_de_carte_lecture_et_pose.py`,
 `tests/connectors/test_adresse_de_carte_live.py`.
+
+**Un secret n'a pas sa place dans l'adresse quand la carte sait le garder**
+(`connectors/secret_dans_adresse`). Est refusé à la pose : un paramètre au nom de secret (ou une
+valeur au format de clé reconnu) dans une adresse à laquelle le chemin de l'appel s'ajoute ; le
+même, seul, sur un serveur MCP ou une route de documentation que le mode `query` sait porter ;
+des identifiants devant l'hôte là où l'appel les refuse. Reste admis : un jeton dans le chemin,
+plusieurs secrets sur une adresse appelée telle quelle, les identifiants là où ils servent. Une
+adresse déjà enregistrée se repose sans ce refus tant qu'elle ne porte rien de nouveau. Banc :
+`tests/connectors/test_secret_dans_adresse.py`.
 
 **L'instance elle-même est refusée (#1499)**, quelle que soit la politique et sans
 exception possible : l'hôte de `OTO_MCP_PUBLIC_URL` (`config.public_host()`), ses
@@ -888,7 +908,9 @@ la sonde équipe de la résolution (`access.resolve._group_fetch` →
 compte de l'équipe elle-même sert, sinon le palier suivant (org, tenant) ; si seuls des
 prêts auraient servi, refus `account_required` qui les nomme avec leur prêteur — jamais la
 clé plateforme à leur place. Le prêt servi est la ligne du PRÊTEUR (trace du journal, écho
-`lent_by`/`lent_via_group`, rotation d'un jeton). Il reste au prêteur : même org que
+`lent_by`/`lent_via_group`, rotation d'un jeton). Qui atteint l'équipe sans en être membre
+(admin de l'org, bénéficiaire d'un projet partagé) n'y trouve que les clés de l'équipe
+elle-même (`PretsDuParcours.au_palier_equipe`). Il reste au prêteur : même org que
 l'équipe seulement (un prêt à une équipe ne traverse pas d'org), ignoré dès que le prêteur
 quitte l'org, se met en pause, suspend l'instance, ou que l'org interdit la clé perso pour
 ce connecteur (#1239, refusé aussi à la pose) ; un nom de compte que l'équipe détient déjà
@@ -1177,6 +1199,24 @@ secret ; l'application de Custom API aussi :
   le client sorti du corps ; PKCE reste envoyé. Une seule méthode, jamais de second
   essai avec une autre : un code ne sert qu'une fois. Sans secret posé, la requête est
   celle d'un client public, inchangée.
+
+### Un appel à une Custom API tient dans un nombre et dans une durée
+
+`connectors/api_bornes.py`, pour toutes les faces (outils `api_*`, source de fichier `api`,
+import d'une description, serveur MCP distant) :
+
+- **8 appels en cours par fiche** (sa ligne du coffre), **12 par organisation** (toutes ses
+  fiches, celles de ses équipes et de ses membres comprises), **16 pour le serveur** ; sans
+  place, un appel attend 3 s, puis est refusé sans rien envoyer (`api_busy`, à rejouer). Le
+  refus dit laquelle des trois est pleine ;
+- **4 appels en attente par fiche, 8 pour le serveur** : au-delà, le même refus, tout de suite ;
+- **110 s par appel**, connexion au service et téléchargement compris : au-delà, ses connexions
+  sont coupées, même gardées d'un appel précédent (`api_too_slow`). Le refus d'une écriture dit
+  de vérifier avant de rejouer : elle a pu passer.
+
+`tools/api.client_for` pose la borne sur le client de chaque appel ; `api_mcp` sur sa session.
+L'attente et l'appel tiennent ensemble dans le délai d'un outil (`OTO_BORNE_OUTIL_S`, 120 s) :
+c'est ce refus-ci, avec sa consigne, que l'appelant lit. Un appel qui met plus de 110 s se découpe (filtre, pages) ou se lance en tâche côté service.
 
 ### Un serveur MCP comme Custom API : `protocol: mcp` (23/11/2026)
 
@@ -1840,8 +1880,8 @@ crierait au loup à tort sur un simple throttle passager :
      imposent pas, et le démarquage ne doit pas attendre un événement qui n'arrivera
      peut-être jamais).
    - `zoho` : **couvert depuis oto-core v1.116.0.** Le client expose désormais un
-     `on_refresh` symétrique à celui de Salesforce, et le backend le câble sur le
-     démarquage. C'était un manque assumé tant que le refresh réussi restait
+     `on_refresh` symétrique à celui de Salesforce. Le backend note depuis la réussite
+     autour du client (`tools/zoho_session.py`, cf. « Renouveler un jeton » plus bas). C'était un manque assumé tant que le refresh réussi restait
      entièrement interne au client (cache process-wide), donc invisible du backend :
      le corriger demandait de toucher oto-core, ce qu'un lot backend-only ne pouvait
      pas faire.
@@ -1864,7 +1904,17 @@ Une ligne remplacée pendant l'appel n'est ni écrite ni marquée. Si elle est d
 repris **une** fois avec le jeton neuf ; sinon il est refusé, en disant de réessayer. Quand
 rien ne désigne le compte, `microsoft`, `api`, `salesforce` et `instagram_meta` refusent. Une
 connexion d'API ne dit jamais de quel compte elle est : seule une ligne de même `connected_at`
-(un autre renouvellement) y est reprise. Banc : `tests/test_renouvellement_ligne_relue.py`.
+(un autre renouvellement) y est reprise. Chez **Google**, la ligne est le compte (son
+`account` est l'adresse) : une ligne remplacée est reprise une fois. Chez **Zoho** (CRM,
+Analytics, Desk, Sign), rien n'y désigne le compte : l'appel est refusé. Le jeton de ces deux
+fournisseurs ne tourne pas, le renouvellement n'écrit donc que l'état de santé, à la même
+condition : le refus par `mark_rejected_if_unchanged`, la réussite sur la connexion de
+`remplacer_secret`. Pour Zoho, `tools/zoho_session.brancher` pose les deux autour du client.
+
+Banc : `tests/test_renouvellement_ligne_relue.py`. Un module qui parle d'un jeton de
+renouvellement sans passer par ces gestes, un marquage direct de plus, ou un paquet de la
+bibliothèque qui renouvelle un jeton sans être rangé, fait rougir
+`tests/test_renouvellement_mecanisme_commun.py`.
 
 ## Validation
 

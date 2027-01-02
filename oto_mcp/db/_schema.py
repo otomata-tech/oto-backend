@@ -133,6 +133,7 @@ ASSEMBLAGE: tuple[str, ...] = (
     schema.runs.MODEL_SUBSCRIPTION_REPLI_QUAND,  # repli au plafond seulement, ou aussi déconnecté
     schema.apps.ARBRES,              # apps en plusieurs fichiers : contenus dédupliqués et arbres
     schema.apps.FICHIERS_DE_LIGNE,   # fichiers joints à une ligne de tableau, servis par les apps
+    schema.usage.TRAVAUX_LANCES,     # qui a lancé un travail différé sous une clé partagée
 )
 
 _SCHEMA = "".join(ASSEMBLAGE)

@@ -25,6 +25,7 @@ CONNECTOR = _c(
                  "that creates it: invitations go out under that name."),
         CredentialField(
             "environment", "Environment", secret=False, required=False,
+            destination="setting",
             choices=("production", "sandbox"),
             help="\"sandbox\" for a Yousign sandbox key; empty or "
                  "\"production\" otherwise. A key from one environment is rejected "

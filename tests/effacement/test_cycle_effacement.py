@@ -15,9 +15,10 @@ psycopg = pytest.importorskip("psycopg")
 from psycopg.rows import dict_row  # noqa: E402
 
 from _seau_versionne import FauxS3Versionne  # noqa: E402
-from oto_mcp import config, org_store  # noqa: E402
+from oto_mcp import config, db, org_store  # noqa: E402
 from oto_mcp.capabilities import org_erasure as cap  # noqa: E402
 from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx  # noqa: E402
+from oto_mcp.db import noms_de_projet  # noqa: E402
 from oto_mcp.effacement import demandes, externes, travail  # noqa: E402
 
 TITULAIRE, MEMBRE, AUTRE = "cycle-titulaire", "cycle-membre", "cycle-autre"
@@ -34,8 +35,10 @@ def base(dsn_role_applicatif, pg_module_dsn):
         c.execute("INSERT INTO org_members (org_id, sub, org_role) VALUES (%s, %s, 'org_admin'),"
                   " (%s, %s, 'org_member'), (%s, %s, 'org_admin')",
                   (o, TITULAIRE, o, MEMBRE, autre, AUTRE))
-        c.execute("INSERT INTO projects (owner_type, owner_id, name) VALUES ('org', %s, 'p')",
-                  (str(o),))
+        c.execute("INSERT INTO projects (owner_type, owner_id, name, mcp_slug) "
+                  "VALUES ('org', %s, 'p', 'nom-public-cycle')", (str(o),))
+        c.execute("INSERT INTO projects (owner_type, owner_id, name, mcp_slug) "
+                  "VALUES ('org', %s, 'p', 'nom-public-ailleurs')", (str(autre),))
     yield {"dsn": pg_module_dsn, "org": o}
 
 
@@ -216,6 +219,12 @@ def test_le_travail_purge_au_terme_du_delai_puis_retire_le_personnel(base, mails
     assert seau.versions == {}
     assert fin["receipt"]["repetition"]["lignes"] > 0
     assert fin["receipt"]["base"]["total"] > 0
+    # Le nom public du projet effacé reste réservé, par son empreinte seule.
+    assert fin["receipt"]["noms_publics"] == [noms_de_projet.empreinte("nom-public-cycle")]
+    assert "nom-public" not in str(fin["receipt"])
+    neuf = db.create_project("org", "999999", "neuf")
+    with pytest.raises(ValueError, match="slug_taken"):
+        db.set_project_mcp_publication(neuf, slug="nom-public-cycle", access="org", tools=["t"])
     assert {"fin": d["id"]} in mails
     with psycopg.connect(base["dsn"], row_factory=dict_row) as c:
         assert c.execute("SELECT count(*) AS n FROM projects WHERE owner_type = 'org' "

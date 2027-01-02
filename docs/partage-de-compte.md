@@ -101,8 +101,10 @@ comptes de l'équipe et de l'org elles-mêmes et laissent ses prêts à son rés
 (`prets.RESOLVEUR_PROPRE`). Dans la cascade, sans désignation,
 le compte de l'équipe elle-même sert, sinon celui de l'org ; si seuls des prêts auraient
 servi, le refus les nomme (avec « via the team … » ou « to the whole org … »), jamais la
-clé plateforme à leur place. Un prêt à l'org ne sert que les membres de cette org, la ligne
-du prêteur exceptée ; l'écho dit `lent_by` et `lent_via_org`.
+clé plateforme à leur place. Un prêt à une équipe ne sert que ses membres : un admin de
+l'org qui la gouverne sans en être membre, ou le bénéficiaire d'un projet qu'elle partage, y
+trouve ses clés à elle, jamais ses prêts. Un prêt à l'org ne sert que les membres de cette
+org, la ligne du prêteur exceptée ; l'écho dit `lent_by` et `lent_via_org`.
 
 *Ce qui change pour qui s'en servait* : un membre d'équipe qui utilisait un prêt à son
 équipe sans le nommer reçoit `account_required` à son prochain appel, et le rejoue avec

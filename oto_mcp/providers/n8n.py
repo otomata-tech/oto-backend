@@ -20,7 +20,7 @@ CONNECTOR = _c(
     help="workflow automation — build and run workflows, track executions (public API)",
     href="https://n8n.io", credential_fields=(
         CredentialField("api_key", "API key", secret=True),
-        CredentialField("base_url", "Instance URL", secret=False,
+        CredentialField("base_url", "Instance URL", secret=False, destination="url",
                         help="e.g. https://acme.app.n8n.cloud"),
     ),
 )

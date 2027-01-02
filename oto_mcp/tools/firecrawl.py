@@ -30,7 +30,7 @@ from fastmcp import FastMCP
 from ..mcp_errors import McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import access, egress, egress_transport, path_ids, url_perimeter
+from .. import access, egress, egress_transport, path_ids, travaux_lances, url_perimeter
 from ..connectors import verify as connector_verify
 
 
@@ -72,6 +72,11 @@ def _next_slice(next_url: str) -> str:
                    f"(https://{_HOST}/v2/crawl/…), not read. Pass that value unchanged, "
                    "or `job_id` to read the crawl from its first page.")
     return sent
+
+
+def _noter(job: Any) -> None:
+    """A crawl or an extraction just started: who launched it."""
+    travaux_lances.noter("firecrawl", job.get("id") if isinstance(job, dict) else None)
 
 
 def _guarded(client):
@@ -287,12 +292,14 @@ def register(mcp: FastMCP) -> None:
         """
         url_perimeter.refuse_if_excluded(url, url_perimeter.perimeter_of_call())
         with _upstream():
-            return _client().crawl(
+            job = _client().crawl(
                 url, limit=limit, include_paths=include_paths,
                 exclude_paths=exclude_paths, max_discovery_depth=max_discovery_depth,
                 crawl_entire_domain=crawl_entire_domain,
                 allow_subdomains=allow_subdomains, sitemap=sitemap,
                 delay=delay, prompt=prompt, scrape_options=scrape_options)
+        _noter(job)
+        return job
 
     @mcp.tool()
     def firecrawl_crawl_status(
@@ -354,9 +361,11 @@ def register(mcp: FastMCP) -> None:
         """
         url_perimeter.refuse_if_any_excluded(urls, url_perimeter.perimeter_of_call())
         with _upstream():
-            return _client().extract(
+            job = _client().extract(
                 urls, prompt=prompt, schema=schema,
                 enable_web_search=enable_web_search, show_sources=show_sources)
+        _noter(job)
+        return job
 
     @mcp.tool()
     def firecrawl_extract_status(job_id: str) -> Any:

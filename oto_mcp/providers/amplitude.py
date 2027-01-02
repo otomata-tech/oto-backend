@@ -32,6 +32,7 @@ CONNECTOR = _c(
                  "refused by every read endpoint."),
         CredentialField(
             "region", "Data region", secret=False, required=False,
+            destination="setting",
             choices=("us", "eu"),
             help="Where the project's data lives: empty or « us » (amplitude.com), "
                  "« eu » (analytics.eu.amplitude.com). A key is unknown to the "

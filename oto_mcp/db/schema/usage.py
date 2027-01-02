@@ -439,6 +439,22 @@ CREATE TABLE IF NOT EXISTS limite_refus_jour (
 
 # Les runs Apify lancés sur la clé plateforme — fragment séparé (révision
 # `20261031_1000_apify_runs`, `db/apify_runs.py`).
+TRAVAUX_LANCES = """
+-- Qui a lancé un travail différé (`oto_mcp/travaux_lances.py`). Rien d'autre : ni coût,
+-- ni contenu.
+CREATE TABLE IF NOT EXISTS travaux_lances (
+    genre TEXT NOT NULL,             -- la famille d'identifiants (`fullenrich`, `apify_dataset`…)
+    travail_id TEXT NOT NULL,        -- l'identifiant rendu par le fournisseur
+    org_id BIGINT,                   -- NULL = lancé hors de toute org : `sub` fait foi
+    sub TEXT,
+    lance_le TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (genre, travail_id)
+);
+CREATE INDEX IF NOT EXISTS idx_travaux_lances_org ON travaux_lances(org_id);
+CREATE INDEX IF NOT EXISTS idx_travaux_lances_sub ON travaux_lances(sub);
+"""
+
+
 APIFY_RUNS = """
 -- Un run Apify vit hors de l'appel qui l'a lancé : à 300 s, `apify_run_sync` rend la
 -- main et le run continue. Seul un `apify_run_status` lisant le run TERMINÉ le trace,

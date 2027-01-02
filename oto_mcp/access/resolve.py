@@ -27,7 +27,7 @@ from mcp.types import ErrorData, INVALID_PARAMS
 # `links`: where to set a key ACCORDING TO THE ACCOUNT'S PRODUCT — no template, no link
 # (oto-backend#935, cf. `links.ou_poser_la_cle`).
 from .. import links
-from .. import (providers, credentials_store, db, group_store, instance_refs, org_store,
+from .. import (providers, credentials_store, db, instance_refs, org_store,
                 session_org, tenant_vault)
 from ..connectors import cle_perso, connect_link
 from . import (cascade, chain_shadow, cle_revoquee, credits, heritage, indices,
@@ -281,12 +281,12 @@ def _resolve_credential_impl(provider: str, want: str, sub: str,
         # The CONTEXT org, not the group's: an override is read on the
         # requester (same seam as everywhere else).
         multi = cascade._is_multi_account(mprov, active_org)
-        decide, hit = prets_vus.au_palier_equipe(gid, mprov, named_account if multi else None,
-                                                 multi=multi)
+        decide, hit = prets_vus.au_palier_equipe(gid, mprov, sub,
+                                                 named_account if multi else None, multi=multi)
         if decide:
             return hit
         if not multi:
-            return group_store.get_group_secret(gid, mprov)
+            return prets_vus.cle_de_l_equipe(gid, mprov)
         eff, explicit = _pick_account("group", str(gid), mprov, "for your team",
                                       scope="group")
         key = prets_vus.cle_de_l_equipe(gid, mprov, eff)

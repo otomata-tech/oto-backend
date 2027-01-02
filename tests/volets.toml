@@ -184,6 +184,8 @@ chemins = [
   "oto_mcp/auth/revocation_mot_de_passe.py",
   "oto_mcp/auth/revocation_2fa.py",
   "oto_mcp/auth/alerte_facteurs_admin.py",  # alerte des facteurs d'un admin : courriels + suivi
+  "oto_mcp/auth/alerte_adresse_admin.py",  # alerte d'un changement d'adresse d'un admin
+  "oto_mcp/auth/adresse_annuaire.py",  # adresse confirmée par l'annuaire, hors requête
   "oto_mcp/auth/empreintes_2fa_pose.py",
   "oto_mcp/auth/platform_worker.py",
   "oto_mcp/auth/service_identity.py",
@@ -553,6 +555,9 @@ sources = [
   "oto_mcp/db/slack_reglage.py",
   "oto_mcp/db/apify_runs.py",
   "oto_mcp/db/higgsfield_jobs.py",
+  # Quelle org relit un travail différé, sous une clé partagée.
+  "oto_mcp/travaux_lances.py",
+  "oto_mcp/db/travaux_lances.py",
   "oto_mcp/higgsfield_releve.py",
   # Le tour d'un modèle facturé au coût (OpenRouter), journalisé au `meter` du runner.
   "oto_mcp/tours_au_cout.py",
@@ -779,6 +784,8 @@ sources = [
   "oto_mcp/capabilities/project_files.py",
   "oto_mcp/project_audit.py",
   "oto_mcp/db/projects.py",
+  # Un ancien nom public reste réservé à son projet.
+  "oto_mcp/db/noms_de_projet.py",
   "oto_mcp/db/project_nodes.py",
   "oto_mcp/db/schema/projects.py",
 ]
@@ -863,6 +870,8 @@ sources = [
   "oto_mcp/journal_messages.py",
   "oto_mcp/journal_reglages.py",
   "oto_mcp/journal_secrets.py",
+  "oto_mcp/journal_valeurs.py",
+  "oto_mcp/valeurs_secretes.py",
   "oto_mcp/journal_erreurs.py",
   "oto_mcp/capabilities/monitoring.py",
   "oto_mcp/capabilities/org_monitoring.py",

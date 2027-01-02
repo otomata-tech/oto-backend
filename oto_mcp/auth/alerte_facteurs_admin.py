@@ -44,6 +44,11 @@ logger = logging.getLogger(__name__)
 
 TAG = "oto.admin_facteurs"
 TAG_COURRIEL = "oto.admin_facteurs_courriel"
+#: Les tags de l'alerte voisine, l'adresse d'un compte d'administration remplacée
+#: (`alerte_adresse_admin`), qui part par le même suivi (`_suivi`).
+TAG_ADRESSE = "oto.admin_adresse"
+TAG_ADRESSE_COURRIEL = "oto.admin_adresse_courriel"
+_TAGS = frozenset({TAG, TAG_COURRIEL, TAG_ADRESSE, TAG_ADRESSE_COURRIEL})
 
 #: Le changement lu par une personne : l'événement Logto, ou le geste d'un opérateur.
 REMISE_A_ZERO = "reset_mfa"
@@ -72,7 +77,7 @@ def _seulement_l_alerte(event, hint):
     """Le processeur du scope de l'alerte : ne laisse partir que `_CHAMPS_GARDES`."""
     garde = {k: v for k, v in event.items() if k in _CHAMPS_GARDES}
     tags = event.get("tags") or {}
-    garde["tags"] = {k: v for k, v in tags.items() if k in (TAG, TAG_COURRIEL)}
+    garde["tags"] = {k: v for k, v in tags.items() if k in _TAGS}
     return garde
 
 

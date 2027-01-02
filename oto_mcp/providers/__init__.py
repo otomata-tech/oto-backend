@@ -464,6 +464,11 @@ _SANS_LOGO_DE_MARQUE: frozenset = frozenset(_curee("SANS_LOGO_DE_MARQUE"))
 MESSAGES_PAR_OUTIL: dict[str, frozenset] = {
     outil: frozenset(champs.split())
     for declares in _curee("MESSAGES").values() for outil, champs in declares.items()}
+# The arguments whose shape the caller or the remote service decides (the body of a raw API
+# call): the call log keeps their field names and sizes (`journal_valeurs.py`).
+VALEURS_LIBRES_PAR_OUTIL: dict[str, tuple[str, ...]] = {
+    outil: tuple(champs.split())
+    for declares in _curee("VALEURS_LIBRES").values() for outil, champs in declares.items()}
 
 
 REGISTRY: dict[str, Connector] = {c.name: c for c in _REGISTRY_LIST}

@@ -50,6 +50,7 @@ DROITS: dict[str, tuple[str, ...]] = {
     "agent_health_settings": DML,
     "api_apps": DML,
     "apify_runs": DML,
+    "travaux_lances": DML,
     "apollo_phone_reveals": DML,
     "app_blobs": DML,
     "app_consents": DML,

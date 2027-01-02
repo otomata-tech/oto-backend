@@ -71,7 +71,7 @@ from fastmcp import FastMCP
 from oto.tools.monid.client import (MonidClient, MonidHTTPError, MonidProtocolError,
                                     is_terminal)
 
-from .. import access, session_org
+from .. import access, session_org, travaux_lances
 from ..connectors import verify as connector_verify
 from .monid_socle import (_CONNECT_S, _DISCOVER_LIMIT_MAX, _DROP_ENDPOINT, _DROP_RUN,
                           _RUN_BUDGET_S, _RUN_READ_MIN_S, _RUN_READ_S, _RUNS_LIMIT_MAX,
@@ -236,6 +236,7 @@ def register(mcp: FastMCP) -> None:
             # a served call into an error (`access.reglement`).
             session_org.note_call_trace(units=1)
         rid = run["runId"]
+        travaux_lances.noter("monid", rid)
         if is_terminal(run) or wait_seconds == 0:
             return _enveloppe(run, run_id=rid)
         reste = min(wait_seconds, _RUN_BUDGET_S - (time.monotonic() - debut))

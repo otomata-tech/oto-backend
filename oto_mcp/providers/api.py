@@ -87,7 +87,7 @@ CONNECTOR = _c(
     # `when=` = the modes that make the field RELEVANT; `required` then applies
     # WITHIN those modes. The three fields without `when` apply whatever the mode.
     credential_fields=(
-        CredentialField("base_url", "Base URL", secret=False,
+        CredentialField("base_url", "Base URL", secret=False, destination="url",
                         help="root of the API (e.g. https://api.acme.com). `http://` "
                              "is accepted. An INTERNAL address (loopback, "
                              "private network) is refused until it has been "
@@ -104,7 +104,7 @@ CONNECTOR = _c(
                              "action. `mcp`: the base URL is an MCP server (Streamable "
                              "HTTP); agents list its tools (`api(op=\"mcp_tools\")`) and "
                              "call them (`api_act(op=\"call_mcp\")`), same auth"),
-        CredentialField("auth_mode", "Auth mode", secret=False,
+        CredentialField("auth_mode", "Auth mode", secret=False, destination="setting",
                         choices=AUTH_MODES,
                         help="what the API expects to authenticate you — it decides the "
                              "fields to fill in next"),
@@ -155,7 +155,7 @@ CONNECTOR = _c(
         # (`oto.tools.http.session.SessionConfig`: an unknown key raises, and the visitor
         # mode has its own closed set). Not a secret: paths, field names, hosts. Its
         # whitespace is kept — a constant may hold one.
-        CredentialField("session", "Session steps", secret=False,
+        CredentialField("session", "Session steps", secret=False, destination="setting",
                         when=("session", "visitor"),
                         whitespace_significant=True,
                         help="JSON object describing the sign-in. `login`: {path, "
@@ -173,7 +173,7 @@ CONNECTOR = _c(
                              "followed; no `follow`, no login pages by default. E.g. "
                              "{\"login\": {\"path\": \"/api/session\", \"method\": "
                              "\"GET\"}}"),
-        CredentialField("token_url", "Token URL", secret=False,
+        CredentialField("token_url", "Token URL", secret=False, destination="url",
                         when=("oauth2", "oauth2_user"),
                         help="token endpoint of the authorization server (client "
                              "credentials in `oauth2` mode; code exchange and renewal "
@@ -191,6 +191,7 @@ CONNECTOR = _c(
         # a secret — a PUBLIC client (PKCE S256, no client secret), registered at the
         # API's authorization server with oto's callback as redirect URI.
         CredentialField("authorize_url", "Authorization URL", secret=False,
+                        destination="url",
                         when=("oauth2_user",),
                         help="authorization endpoint of the API's sign-in server "
                              "(`authorization_endpoint` of its "
@@ -233,3 +234,11 @@ DESCRIPTION = (
     "site with no account is read in visitor mode: oto opens its entry page and calls with "
     "the cookies it sets."
 )
+
+# The arguments whose shape the remote API decides: the call log keeps their field names and sizes,
+# never the values (`journal_valeurs.py`).
+VALEURS_LIBRES = {
+    "api_act": "args params body document headers variables",
+    "api_get": "params",
+    "api_post": "body params",
+}

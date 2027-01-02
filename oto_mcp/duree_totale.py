@@ -3,8 +3,8 @@
 `timeout=` de `requests` borne chaque lecture, pas l'échange entier. Ici, au terme de la
 durée, les sockets de l'échange sont coupées : la lecture en cours rend la main.
 
-Le transport épinglé déclare les sockets qu'il ouvre (`tenir`). Ce qui est lu après une
-coupure peut être tronqué : l'appelant regarde `echue` avant de s'en servir.
+Le transport épinglé déclare les sockets qu'il ouvre ou réutilise (`tenir`). Ce qui est lu
+après une coupure peut être tronqué : l'appelant regarde `echue` avant de s'en servir.
 """
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ class Coupure:
         self.echue = False
 
     def tenir(self, sock: socket.socket) -> None:
-        # Un double, pris avant TLS : TLS détache la socket d'origine.
-        prise = sock.dup()
+        # Un double : TLS détache la socket d'origine, et refuse `dup()` sur la sienne.
+        prise = socket.fromfd(sock.fileno(), sock.family, sock.type)
         with self._verrou:
             self._prises.append(prise)
             if self.echue:
@@ -68,7 +68,7 @@ def au_plus(secondes: float) -> Iterator[Coupure]:
 
 
 def tenir(sock: socket.socket) -> None:
-    """Déclare une socket ouverte pour l'échange en cours, s'il est borné."""
+    """Déclare une socket de l'échange en cours, s'il est borné."""
     if (coupure := _COURANTE.get()) is not None:
         coupure.tenir(sock)
 

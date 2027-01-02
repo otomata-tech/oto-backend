@@ -136,6 +136,70 @@ def test_creer_rend_un_lien_public_qui_se_relit(banc):
     assert _op(client, org, MEMBRE, op="get", form=f["id"]).status_code == 403
 
 
+GERANT = "sub-formulaires-gerant"
+
+
+def test_ouvrir_un_formulaire_est_reserve_a_un_admin_de_l_org(banc):
+    """Un membre qui GOUVERNE le tableau n'ouvre ni n'élargit rien ; il lit, ferme et
+    révoque."""
+    from oto_mcp import db, org_store
+    client, org = banc
+    db.upsert_user(GERANT, email=f"{GERANT}@formulaires.invalid", name=GERANT)
+    org_store.add_org_member(org, GERANT)
+    ns_id = _tableau(org)
+    db.grant_resource("datastore_namespace", str(ns_id), "user", GERANT, role="manager",
+                      granted_by=ADMIN)
+    f = _creer(client, org, ns_id)
+    _op(client, org, op="update", form=f["id"], page=PAGE)
+    gestes = [dict(op="create", datastore=str(ns_id), title="x", fields=["nom"], page=PAGE),
+              dict(op="update", form=f["id"], fields=["nom", "statut"]),
+              dict(op="publish", form=f["id"], expected_rev=2),
+              dict(op="reopen", form=f["id"]), dict(op="link", form=f["id"])]
+    for corps in gestes:
+        r = _op(client, org, GERANT, **corps)
+        assert (r.status_code, r.json()["error"]) == (403, "org_admin_required"), corps["op"]
+    vu = _op(client, org, GERANT, op="get", form=f["id"]).json()
+    assert vu["form"]["public_url"] == f["public_url"]
+    assert _op(client, org, GERANT, op="delete_draft", form=f["id"]).status_code == 200
+    assert _op(client, org, GERANT, op="close", form=f["id"]).status_code == 200
+    r = _op(client, org, GERANT, op="revoke_link", form=f["id"], link_id=vu["links"][0]["id"])
+    assert r.status_code == 200, r.text
+
+
+def _jours(iso: str) -> float:
+    from datetime import datetime, timezone
+    d = datetime.fromisoformat(iso)
+    return ((d if d.tzinfo else d.replace(tzinfo=timezone.utc))
+            - datetime.now(timezone.utc)).total_seconds() / 86400
+
+
+def test_le_lien_public_a_une_echeance_de_30_jours_modifiable(banc):
+    from oto_mcp.db._conn import _connect
+    client, org = banc
+    ns_id = _tableau(org)
+    f = _creer(client, org, ns_id)
+    url = f["public_url"]
+    assert 29.9 < _jours(f["public_url_expires_at"]) <= 30
+    court = _creer(client, org, ns_id, expires_in_days=7)
+    assert 6.9 < _jours(court["public_url_expires_at"]) <= 7
+    # Le redemander ne le déplace pas ; donner une durée, si, à la même adresse.
+    lien = _op(client, org, op="link", form=court["id"]).json()["link"]
+    assert 6.9 < _jours(lien["expires_at"]) <= 7
+    lien = _op(client, org, op="link", form=f["id"], expires_in_days=90).json()["link"]
+    assert lien["url"] == url and 89.9 < _jours(lien["expires_at"]) <= 90
+    for jours in (0, 366):
+        assert _op(client, org, op="link", form=f["id"],
+                   expires_in_days=jours).json()["error"] == "invalid_form"
+    # Échu : fermé au public ; redemandé, il repart pour 30 jours à la même adresse.
+    with _connect() as conn:
+        conn.execute("UPDATE datastore_form_links SET expires_at = now() - interval '1 hour' "
+                     "WHERE id = %s", (lien["id"],))
+    assert client.post(f"/f/{_jeton(url)}", json={"nom": "Ada"}).status_code == 410
+    lien = _op(client, org, op="link", form=f["id"]).json()["link"]
+    assert lien["url"] == url and 29.9 < _jours(lien["expires_at"]) <= 30
+    assert client.post(f"/f/{_jeton(url)}", json={"nom": "Ada"}).status_code == 200
+
+
 # ── 2. répondre ────────────────────────────────────────────────────────────────
 
 def test_repondre_sans_compte_ecrit_une_ligne_signee_par_le_formulaire(banc):

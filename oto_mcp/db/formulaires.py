@@ -164,10 +164,19 @@ def sceller_lien(link_id: int, token_enc: str) -> None:
                      (token_enc, int(link_id)))
 
 
+def prolonger_lien(link_id: int, expires_at) -> dict:
+    """Une nouvelle échéance, même adresse."""
+    with _connect() as conn:
+        return dict(conn.execute(
+            f"UPDATE datastore_form_links SET expires_at = %s WHERE id = %s RETURNING {_LIEN}",
+            (expires_at, int(link_id))).fetchone())
+
+
 def lien_public(form_id: int) -> Optional[dict]:
+    """Le lien public non révoqué, échu compris (`expired`, jugé par la base)."""
     with _connect() as conn:
         r = conn.execute(
-            f"SELECT {_LIEN} FROM datastore_form_links WHERE form_id = %s "
+            f"SELECT {_LIEN}, COALESCE(expires_at <= now(), FALSE) AS expired FROM datastore_form_links WHERE form_id = %s "
             "AND row_id IS NULL AND revoked_at IS NULL", (int(form_id),)).fetchone()
         return dict(r) if r else None
 

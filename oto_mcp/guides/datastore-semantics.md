@@ -736,6 +736,7 @@ data_write(datastore=…, id=…, via="apollo_match_person", row={"email": "…"
 ## 11. Collect answers from people WITHOUT an account: `data_form`
 
 Only where the instance opened public forms: otherwise `data_form` is not in the toolbox.
+Opening or changing a form is for an **org admin** (`org_admin_required` otherwise).
 
 To have clients, prospects or candidates fill a table themselves (questionnaire, onboarding
 form, document checklist), create a **public form** rather than wiring Tally or Typeform to
@@ -761,7 +762,8 @@ a webhook agent. **There is no template: you write the page.**
    `fields` is the **allowlist**: the server rejects any other
    key and re-checks every value against the column type and your rules — never rely on
    the page's own checks. Each answer on the public link is a **new row**. The table must
-   belong to the **org** and you must govern it.
+   belong to the **org** and you must govern it. The public link works **30 days**
+   (`expires_in_days`, max 365); `op=link form=<id> expires_in_days=…` changes that, same URL.
 4. For a questionnaire about ONE existing record: `data_form op=link form=<id>
    row_id=<_id>` → a URL that fills **only that row**, once (`single_use`), for 30 days
    (`expires_in_days`). It is shown once: write it into the row or send it right away.

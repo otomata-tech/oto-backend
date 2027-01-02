@@ -11,6 +11,9 @@ sur quoi.
 
 **Qui.** Ouvrir un tableau à des écritures anonymes est un geste de GOUVERNANCE, pas
 d'écriture : `ownership.can_govern` sur le tableau (propriétaire, gérant, escalade).
+Et OUVRIR ou élargir la porte (`create`, `update`, `publish`, `reopen`, `link`) demande en
+plus d'être ADMIN de l'org : des inconnus écrivent sous son nom. Lire, lister, fermer,
+jeter un brouillon et révoquer un lien restent à qui gouverne le tableau.
 Chaque op sur un formulaire existant le rejuge — pas de formulaire « à soi » qui
 survivrait à un retrait de droit. **Sur quoi.** Un tableau de l'ORG de l'appel
 seulement (pas un tableau personnel ni d'équipe) : la réception écrit sous l'autorité de
@@ -32,8 +35,8 @@ valent dès leur écriture. Toujours actif (pas d'interrupteur), pas d'historiqu
 versions.
 
 **Les liens.** Le lien PUBLIC (`row_id` absent) crée une ligne par réponse ; il naît avec
-le formulaire et se relit (`op=get`), sauf sur un tableau fermé aux lignes neuves
-(`new_rows: "reject"`). Le lien d'UNE LIGNE (`op=link row_id=…`) ne remplit qu'elle —
+le formulaire et se relit (`op=get`), 30 jours par défaut, sauf sur un tableau fermé aux
+lignes neuves (`new_rows: "reject"`). Le lien d'UNE LIGNE (`op=link row_id=…`) ne remplit qu'elle —
 un questionnaire par dossier — à usage unique par défaut, 30 jours ; il n'est montré
 qu'UNE fois (rangé par empreinte seule).
 """
@@ -100,11 +103,14 @@ class FormInput(BaseModel):
     expires_at: Optional[str] = Field(default=None, description=(
         "ISO date-time after which the form closes. Empty string removes it."))
     row_id: Optional[str] = Field(default=None, description=(
-        "op=link: the row this link fills (one questionnaire per record)."))
+        "op=link: the row this link fills (one questionnaire per record). Omitted: the "
+        "public link."))
     single_use: Optional[bool] = Field(default=None, description=(
         "op=link: the link works once (default true)."))
     expires_in_days: Optional[int] = Field(default=None, description=(
-        f"op=link: validity (default {JOURS_LIEN_DEFAUT}, max {JOURS_LIEN_MAX})."))
+        f"create / op=link: how long the link works, counted from now (default "
+        f"{JOURS_LIEN_DEFAUT}, max {JOURS_LIEN_MAX}). op=link without row_id changes the "
+        "public link's, same URL."))
     link_id: Optional[int] = None
     expected_rev: Optional[int] = Field(default=None, description=(
         "op=publish (required): the `draft_rev` you reviewed — refused (409 "
@@ -149,6 +155,21 @@ def _gouverner(ctx: ResolvedCtx, ns_id: int) -> None:
     if not ownership.can_govern(ctx.sub, "datastore_namespace", str(ns_id)):
         raise AuthzDenied(403, "forbidden", "Opening a table to public answers is a "
                           "governance act: only who governs this table can do it.")
+
+
+def _exiger_admin(ctx: ResolvedCtx) -> None:
+    """Ouvrir la porte au public : un admin de l'org seulement (le tableau est à elle)."""
+    if not roles.is_org_admin(ctx.sub, _exiger_org(ctx)):
+        raise AuthzDenied(403, "org_admin_required", "Opening a table to people without an "
+                          "account is for an org admin: ask one to do it. Whoever governs "
+                          "the table can still read, close the form and revoke its links.")
+
+
+def _echeance_de_lien(jours: Optional[int]) -> datetime:
+    jours = JOURS_LIEN_DEFAUT if jours is None else jours
+    if jours < 1 or jours > JOURS_LIEN_MAX:
+        raise AuthzDenied(400, "invalid_form", f"`expires_in_days` is 1 to {JOURS_LIEN_MAX}.")
+    return datetime.now(timezone.utc) + timedelta(days=jours)
 
 
 def _tableau_de_l_org(ctx: ResolvedCtx, datastore: Optional[str]) -> dict:
@@ -221,6 +242,7 @@ def _vue(f: dict, *, avec_lien: bool = True) -> dict:
     if avec_lien:
         pub = dbf.lien_public(int(f["id"]))
         v["public_url"] = _lien_vue(pub).get("url") if pub else None
+        v["public_url_expires_at"] = _iso(pub.get("expires_at")) if pub else None
     return v
 
 
@@ -262,6 +284,7 @@ def _page(v) -> str:
 def _create(ctx: ResolvedCtx, inp: FormInput) -> dict:
     ns = _tableau_de_l_org(ctx, inp.datastore)
     champs, caches = _definir(ns, inp)
+    echeance = _echeance_de_lien(inp.expires_in_days)
     page = _page(inp.page)
     title = _texte(inp.title, fm.MAX_LIBELLE, "title")
     if not title:
@@ -279,7 +302,8 @@ def _create(ctx: ResolvedCtx, inp: FormInput) -> dict:
         note = ("This table refuses new rows (`new_rows: \"reject\"`): no public link. "
                 "Send per-row links instead (op=link row_id=…).")
     else:
-        _nouveau_lien(int(f["id"]), ctx.sub, row_id=None, single_use=False, expires_at=None)
+        _nouveau_lien(int(f["id"]), ctx.sub, row_id=None, single_use=False,
+                      expires_at=echeance)
     a_publier = (f"Saved as a draft (draft_rev {f['draft_rev']}): the form is NOT online "
                  f"until op=publish expected_rev={f['draft_rev']}.")
     return {"form": _vue(f), "note": f"{a_publier} {note}" if note else a_publier}
@@ -344,6 +368,7 @@ def _delete_draft(ctx: ResolvedCtx, inp: FormInput) -> dict:
 def _link(ctx: ResolvedCtx, inp: FormInput) -> dict:
     f = _form(ctx, inp.form)
     if inp.row_id is None:
+        echeance = _echeance_de_lien(inp.expires_in_days)
         pub = dbf.lien_public(int(f["id"]))
         if pub is None:
             ns = db.get_datastore_by_id(int(f["ns_id"])) or {}
@@ -351,26 +376,32 @@ def _link(ctx: ResolvedCtx, inp: FormInput) -> dict:
                 raise AuthzDenied(409, "no_public_link", "This table refuses new rows: "
                                   "send per-row links (row_id).")
             pub, jeton = _nouveau_lien(int(f["id"]), ctx.sub, row_id=None,
-                                       single_use=False, expires_at=None)
+                                       single_use=False, expires_at=echeance)
             return {"link": _lien_vue(pub, jeton)}
+        if inp.expires_in_days is not None or pub["expired"]:
+            # La même adresse, déjà remise : sa date repart d'aujourd'hui.
+            pub = dbf.prolonger_lien(int(pub["id"]), echeance)
         return {"link": _lien_vue(pub)}
     store = make_store(ctx.sub)
     try:
         store.get_row(str(f["ns_id"]), str(inp.row_id))
     except Exception:  # noqa: BLE001 — refus nommé ci-dessous
         raise AuthzDenied(404, "row_not_found", f"Row {inp.row_id} not found in this table.")
-    jours = inp.expires_in_days or JOURS_LIEN_DEFAUT
-    if jours < 1 or jours > JOURS_LIEN_MAX:
-        raise AuthzDenied(400, "invalid_form", f"`expires_in_days` is 1 to {JOURS_LIEN_MAX}.")
     l, jeton = _nouveau_lien(
         int(f["id"]), ctx.sub, row_id=str(inp.row_id),
         single_use=True if inp.single_use is None else bool(inp.single_use),
-        expires_at=datetime.now(timezone.utc) + timedelta(days=jours))
+        expires_at=_echeance_de_lien(inp.expires_in_days))
     return {"link": _lien_vue(l, jeton),
             "note": "Shown once: store or send this URL now (op=revoke_link to cancel)."}
 
 
+#: Les gestes qui ouvrent ou élargissent la porte : admin de l'org (`_exiger_admin`).
+_OUVRIR = ("create", "update", "publish", "reopen", "link")
+
+
 def _dispatch(ctx: ResolvedCtx, inp: FormInput) -> dict:
+    if inp.op in _OUVRIR:
+        _exiger_admin(ctx)
     if inp.op == "create":
         return _create(ctx, inp)
     if inp.op == "list":
@@ -411,7 +442,8 @@ CAPABILITIES += [
         description=(
             "PUBLIC FORMS: collect answers from people WITHOUT an account into an org "
             "table, through a link (client questionnaire, onboarding form, document "
-            "request). The page is YOURS: free HTML/CSS/JS (any layout, steps, logic), "
+            "request). Org admins only (create, update, publish, reopen, link); who governs "
+            "the table reads, closes and revokes. The page is YOURS: free HTML/CSS/JS (any layout, steps, logic), "
             "served sandboxed, whose only bridge is `oto.submit(values)` / `oto.load()`; "
             "the server re-checks every answer against `fields`. op=create (datastore = "
             "table number you govern, title, page = full HTML, fields = allowlist of "
@@ -424,6 +456,7 @@ CAPABILITIES += [
             "online page stays) · op=delete_draft · op=link (form, row_id, single_use=true, "
             "expires_in_days=30) → a URL that fills ONLY that row, shown once — put it in "
             "an email to the person concerned · op=link without row_id → the public URL "
+            "(works 30 days by default; expires_in_days changes it, same URL) "
             "· op=list (optional datastore) · op=get (form) → form (published `page` + `page_rev`, `draft_page` + `draft_rev`) "
             "+ links · op=update · "
             "op=close / op=reopen · op=revoke_link (form, link_id). Only the form's fields are ever written, never other "
@@ -431,6 +464,8 @@ CAPABILITIES += [
         mcp="data_form",
         rest=RestBinding(verb="POST", path="/api/me/forms", provisoire=True),
         errors=(
+            DeclaredError(403, "org_admin_required", "opening or widening a form (create, "
+                          "update, publish, reopen, link) is for an org admin"),
             DeclaredError(403, "forbidden", "the caller does not govern the table (or, "
                           "for trigger_id, does not own the agent and is not org admin)"),
             DeclaredError(400, "not_an_org_table", "the table is personal or a team's: "

@@ -4210,6 +4210,9 @@ réception, jamais la page.
 
 - **Qui** : ouvrir un tableau à des écritures anonymes est un geste de **gouvernance**
   (`ownership.can_govern`), rejugé à chaque op — y compris `list`/`get`, qui montrent le lien.
+  OUVRIR ou élargir la porte (`create`, `update`, `publish`, `reopen`, `link`) demande en
+  plus d'être **admin de l'org** (`403 org_admin_required`) ; lire, fermer, jeter un
+  brouillon et révoquer un lien restent à qui gouverne.
 - **Sur quoi** : un tableau possédé par l'**org** de l'appel (`not_an_org_table` sinon).
   La réception écrit sous l'autorité de l'org (`make_org_store`, portée dure sur ce seul
   tableau), jamais sous le compte du créateur : il peut partir, le formulaire reste.
@@ -4243,7 +4246,10 @@ réception, jamais la page.
 - **Les liens** (`datastore_form_links`) : le lien PUBLIC (`row_id` NULL) crée une ligne
   par réponse, un seul vivant par formulaire, réaffichable (jeton scellé `token_enc`,
   `jetons_de_lien.aad_formulaire`) ; il n'existe pas sur un tableau `new_rows: "reject"`
-  (son append modifierait une ligne). Le lien d'une LIGNE (`op=link row_id=…`) ne remplit
+  (son append modifierait une ligne). Il vaut **30 jours** par défaut (`expires_in_days`, 1 à
+  365, à la création) ; `op=link` sans `row_id` le change ou rouvre un lien échu, à la même
+  adresse (`public_url_expires_at` le dit) ; pour une adresse neuve, `revoke_link` puis
+  `link`. Le lien d'une LIGNE (`op=link row_id=…`) ne remplit
   qu'elle, à usage unique par défaut, 30 jours ; montré une fois (empreinte seule).
 - **L'agent prévenu** (`trigger_id`, optionnel) : un agent `webhook` de l'org, dont la
   personne est propriétaire ou admin de l'org ; enfilé par `runner_hook.enfiler` avec une

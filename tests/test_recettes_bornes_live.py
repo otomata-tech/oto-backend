@@ -249,6 +249,45 @@ def test_data_rows_et_les_connecteurs_suivent_la_regle_de_tables(orgs, m):
     assert recus == [org]
 
 
+def test_qui_lance_sa_recette_en_code_y_nomme_ses_tableaux(orgs, m):
+    """La règle de `for_each`, pour le code : mes tableaux dans ma recette, avec ou sans
+    org ; ni ceux d'un autre, ni ceux d'une autre org."""
+    ici, ailleurs, _ = orgs
+    perso, dehors = _table("user", SUB), _table("org", ailleurs)
+    lire = {"datastore": perso}
+    for org_id in (ici, None):
+        assert _appeler(m, "data_rows", lire, org_id=org_id, lanceur=SUB)["ok"]
+        assert _appeler(m, "data_rows", lire, org_id=org_id)["code"] == "table_outside_run_org"
+        assert _appeler(m, "data_rows", lire, org_id=org_id,
+                        lanceur="sub-d-un-autre")["code"] == "table_outside_run_org"
+        assert _appeler(m, "data_rows", {"datastore": dehors}, org_id=org_id,
+                        lanceur=SUB)["code"] == "table_outside_run_org"
+
+
+@pytest.mark.parametrize("a_lui", [True, False])
+def test_oto_recipe_dit_au_code_qui_lance_sa_recette(monkeypatch, orgs, m, a_lui):
+    from oto_mcp.capabilities import recipes as REC
+    from oto_mcp.capabilities._types import ResolvedCtx
+    from oto_mcp.recipes import code
+    vus: list = []
+
+    async def jouer(*a, **kw):
+        vus.append(kw["lanceur"])
+        return {"ok": True}
+    monkeypatch.setattr(code, "executer", jouer)
+    monkeypatch.setattr(REC, "_instance", lambda: m)
+    monkeypatch.setattr(REC, "_fiche", lambda ctx, inp: {
+        "id": 1, "slug": "x", "owner_type": "user" if a_lui else "org",
+        "owner_id": SUB if a_lui else str(orgs[0])})
+    monkeypatch.setattr(REC, "_version", lambda fiche, n: {
+        "version": 1, "status": "publiee", "body": {
+            "kind": "code", "sources": {"r.py": ""}, "entrypoint": "r:run", "params": {},
+            "limits": {"max_units": 1, "max_seconds": 5}}})
+    asyncio.run(REC._recipe(ResolvedCtx(sub=SUB, org_id=orgs[0]),
+                            REC.RecipeInput(op="test", slug="x")))
+    assert vus == [SUB if a_lui else None]
+
+
 @pytest.fixture
 def declaratif(m, monkeypatch):
     """`op=test` d'une recette déclarative, jusqu'au départ du moteur : `jouer(corps,

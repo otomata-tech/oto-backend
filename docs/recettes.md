@@ -120,7 +120,8 @@ en Python. Une recette-code se range comme les autres (mêmes tables, même cycl
   (« Écrire chez un tiers » ci-dessous) —, `data_rows`
   (une page d'un tableau que l'appelant lit, `MAX_LIGNES_LUES`) — `data_rows`, et tout outil
   de connecteur appelé avec `datastore`, ne prend qu'un tableau de l'org du run ou d'une de
-  ses équipes, ou celui qu'`op=run` désigne, nommé par son numéro ou un `slot:` lié
+  ses équipes, celui qu'`op=run` désigne, ou un tableau personnel de qui lance une recette
+  à lui (la règle de `for_each`), nommé par son numéro ou un `slot:` lié
   (`table_outside_run_org` sinon) — et `data_write(rows, key)`
   — dans le tableau qu'`op=run` désigne (`datastore`) ou l'un de ceux que le CORPS
   déclare dans `tables` (liste fermée de numéros, ≤ 20, 19/12/2026 : le code nomme

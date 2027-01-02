@@ -286,11 +286,14 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
                         compteur: Optional[dict] = None,
                         tableaux: frozenset = frozenset(),
                         org_id: Optional[int] = None,
-                        max_suppressions: Optional[int] = None):
+                        max_suppressions: Optional[int] = None,
+                        lanceur: Optional[str] = None):
     """L'`appeler` d'une recette-code (lot 2) : celui de la lecture, plus les tableaux.
 
     - `data_rows(datastore, filter?, fields?, limit?, cursor?)` : lire un tableau que
-      l'appelant peut lire — une page à la fois (`MAX_LIGNES_LUES`).
+      l'appelant peut lire — une page à la fois (`MAX_LIGNES_LUES`). `lanceur` : qui
+      lance une recette À LUI, dont les tableaux personnels passent alors aussi
+      (`tableau_designe_par_une_recette`) ; absent, l'org du run seulement.
     - `data_write(rows, key)` : écrire dans le tableau que `op=run` a désigné
       (`datastore`), avec les droits de l'appelant ; jamais en épreuve (`ecrire=False`).
       `key` est exigée : une relance repart du début, l'écriture doit être idempotente.
@@ -342,7 +345,8 @@ def appeleur_de_recette(fastmcp, sub: Optional[str], *, datastore: Any, ecrire: 
                 and arguments.get("datastore") is not None:
             # `data_rows` et les outils de connecteur qui prennent un tableau.
             numero, refus = await run_in_threadpool(
-                tableau_designe_par_une_recette, arguments["datastore"], datastore, org_id)
+                tableau_designe_par_une_recette, arguments["datastore"], datastore, org_id,
+                lanceur)
             if refus:
                 return refus
             arguments = {**arguments, "datastore": numero}

@@ -311,13 +311,14 @@ def raccourcir(resultat: Any) -> dict:
 
 async def executer(corps: dict, params: dict, *, fastmcp, sub: Optional[str],
                    datastore: Any = None, ecrire: bool,
-                   org_id: Optional[int] = None) -> dict:
+                   org_id: Optional[int] = None, lanceur: Optional[str] = None) -> dict:
     """Joue une recette-code VALIDÉE. `ecrire=False` = l'épreuve : aucune écriture,
     `data_write` et les écritures chez un tiers refusés. Rend le reçu `{ok, result |
     error, calls, units, refused, stopped, writes, done}` (+ `journal` en épreuve, où
     seule la plateforme lit) ; `writes` compte les écritures chez un tiers TENTÉES, par
     nom déclaré. Un reçu trop long est refusé en épreuve (`receipt_too_large`) ; en
-    exécution il est raccourci et `receipt_truncated` dit ce qui manque (`raccourcir`)."""
+    exécution il est raccourci et `receipt_truncated` dit ce qui manque (`raccourcir`).
+    `lanceur` : l'exécutant quand la recette lui appartient (`appeleur_de_recette`)."""
     lim = corps["limits"]
     # Lancée par un agent hébergé : ce que le code CITE et que la liste du travail n'a
     # pas est jugé ici, avant le premier appel. Refusé UNE fois, en nommant chaque outil
@@ -346,7 +347,7 @@ async def executer(corps: dict, params: dict, *, fastmcp, sub: Optional[str],
             tableaux=frozenset(str(int(t)) for t in corps.get("tables") or ()),
             max_ecritures=lim.get("max_writes", 0), max_envois=lim.get("max_sends"),
             compteur=ecritures, org_id=org_id,
-            max_suppressions=lim.get("max_deletes")),
+            max_suppressions=lim.get("max_deletes"), lanceur=lanceur),
         budget=pont_bac.Budget(appels=lim.get("max_calls"), unites=float(lim["max_units"]),
                                delai_s=float(lim["max_seconds"])))
     recu = {k: sortie.get(k) for k in ("ok", "calls", "units", "refused", "stopped")}

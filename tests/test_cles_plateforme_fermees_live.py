@@ -75,7 +75,11 @@ def test_sans_cle_le_refus_pointe_la_carte(base, membre_de_l_org, provider):
 
     assert not credentials_store.list_platform_instances(provider)
     msg = _refus(provider)
-    assert f"oto does not provide a `{provider}` platform key" in msg, msg
+    if provider in credentials_store.OUVERTURE_IGNOREE:
+        # Only « bring your own » there: no loan proposed, nothing said of the key.
+        assert "platform key" not in msg, msg
+    else:
+        assert f"oto does not provide a `{provider}` platform key" in msg, msg
 
 
 @pytest.mark.parametrize("provider", FERMES)

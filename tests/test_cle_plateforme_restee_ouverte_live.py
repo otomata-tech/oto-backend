@@ -110,3 +110,39 @@ def test_apollo_accorde_par_share_down_reste_servi(base):
     credentials_store.set_instance_sharing("platform", "env", "apollo",
                                            share_down=[f"org:{ORG}"])
     assert _resoudre("apollo").is_platform
+
+
+def test_le_refus_dit_seulement_d_apporter_sa_cle(base):
+    from oto_mcp import links
+
+    _ligne_restee_ouverte("apollo")
+    with pytest.raises(McpError) as e:
+        _resoudre("apollo")
+    lien = links.ou_poser_la_cle(SUB, org=ORG, connecteur="apollo")
+    assert str(e.value).startswith(
+        f"No `apollo` key configured for you. Set your own key{lien}.")
+    assert "lend" not in str(e.value)
+
+
+def test_la_fiche_ne_propose_pas_de_pret(base):
+    from oto_mcp import links
+    from oto_mcp.connectors import readiness
+
+    _ligne_restee_ouverte("apollo")
+    diag = readiness.diagnose(SUB, "apollo", org=ORG, group=None)
+    lien = links.ou_poser_la_cle(SUB, org=ORG, connecteur="apollo")
+    assert diag.next_step == (
+        f"No `apollo` key resolves for you in this org: set your own{lien}.")
+
+
+def test_un_autre_connecteur_a_cle_plateforme_propose_toujours_le_pret(base):
+    from oto_mcp import credentials_store
+    from oto_mcp.connectors import readiness
+
+    credentials_store.set_platform_key("env", "firecrawl", "cle-plateforme",
+                                       set_by="admin")
+    with pytest.raises(McpError, match="admins to lend your org the `firecrawl` "
+                                       "platform key"):
+        _resoudre("firecrawl")
+    diag = readiness.diagnose(SUB, "firecrawl", org=ORG, group=None)
+    assert "ask an admin to lend you the platform key." in diag.next_step

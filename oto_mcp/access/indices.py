@@ -178,7 +178,8 @@ def _reachable_hint(sub: str, org: Optional[int], provider: str, *,
 
 def _poser_ou_accorder(sub: str, lien_org, porteur: str) -> str:
     """The gesture proposed when no `porteur` key resolves. Setting your own key, always;
-    lending a PLATFORM key only if oto holds one for this connector.
+    lending a PLATFORM key only if oto holds one for this connector, and never for the
+    connectors of `credentials_store.OUVERTURE_IGNOREE`, where each client brings its own.
     Without it, "ask an admin to grant you a platform key" pointed to an impossible
     gesture — reported by an org_admin who had done exactly that
     (#1156). Lending is up to oto's admins, not the org's: we say so.
@@ -186,6 +187,8 @@ def _poser_ou_accorder(sub: str, lien_org, porteur: str) -> str:
     Fail-soft like the other refusal hints (`_revoked_hint`): a DB hiccup
     here returns the refusal without the second proposal, never a 500 in its place."""
     poser = f"Set your own key{links.ou_poser_la_cle(sub, org=lien_org, connecteur=porteur)}"
+    if porteur in credentials_store.OUVERTURE_IGNOREE:
+        return f"{poser}."
     sans_cle_commune = f"{poser} — oto does not provide a `{porteur}` platform key."
     con = providers.connector_for_provider(porteur)
     if con is None or "platform" not in con.auth_modes:

@@ -49,6 +49,19 @@ def test_a_fresh_file_is_pending_without_any_flag(projet):
     assert fid in _ids_en_attente()
 
 
+def test_les_fichiers_sautes_laissent_passer_les_suivants(projet):
+    """`sauf` : le lot se remplit avec les suivants de la file, chacun avec son déposant."""
+    from oto_mcp import db
+    ancien, recent = _fichier(projet), int(db.add_project_file(
+        projet, "s3/" + uuid.uuid4().hex, "b.pdf", mime="application/pdf", created_by="u1")["id"])
+    lot = db.files_pending_extraction(limit=1)
+    assert [(f["id"], f["created_by"]) for f in lot] == [(recent, "u1")]
+    assert [f["id"] for f in db.files_pending_extraction(limit=1, sauf={recent})] == [ancien]
+    # Un échec à reprendre se saute aussi.
+    db.save_extracted_text(recent, status="failed")
+    assert recent not in {f["id"] for f in db.files_pending_extraction(100, sauf={recent})}
+
+
 def test_an_extracted_file_leaves_the_queue(projet):
     from oto_mcp import db
     fid = _fichier(projet)

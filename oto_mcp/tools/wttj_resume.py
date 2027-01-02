@@ -197,9 +197,21 @@ def fresh_resume_url(prep: Prepared, candidate_reference: str) -> str:
 RESUME_MAX_BYTES = 10 * 1024 * 1024
 
 
-def resume_text(url: str) -> dict:
+def resume_text(url: str, sub: str) -> dict:
+    """`_resume_text`, the resume counted among the files the server holds
+    (`lecture_fichiers/memoire.py`)."""
+    from ..lecture_fichiers import memoire
+    try:
+        with memoire.fichier(sub, RESUME_MAX_BYTES):
+            return _resume_text(url, sub)
+    except memoire.LectureOccupee as e:
+        raise ValueError(f"resume not read: {e}") from None
+
+
+def _resume_text(url: str, sub: str) -> dict:
     """The TEXT of the resume at `url` (a `resume_url` WTTJ just signed), read in
     memory and dropped: nothing is stored, the file itself never leaves this call.
+    `sub`: the person it is read for (`lecture_fichiers/places.py`).
 
     Returns `{format, text, pages, truncated}`, or `{text_unavailable}` naming why
     (a scanned resume has no text: there is no OCR). Raises `ValueError` on a
@@ -240,12 +252,12 @@ def resume_text(url: str) -> dict:
         raise ValueError(f"the resume could not be downloaded "
                          f"({type(e).__name__}).") from e
     filename = unquote(urlsplit(url).path.rsplit("/", 1)[-1]) or "resume"
-    ex = file_extract.extract(bytes(data), filename, mime)
+    ex = file_extract.extract(bytes(data), filename, mime, compte=sub)
     if not ex.ok:
         return {"text_unavailable": f"{ex.status}: {ex.detail}"}
     return {"format": filename.rsplit(".", 1)[-1].lower() if "." in filename else mime,
             "text": ex.text[:INLINE_TEXT_CAP], "pages": ex.pages,
-            "truncated": len(ex.text) > INLINE_TEXT_CAP}
+            "truncated": ex.tronque or len(ex.text) > INLINE_TEXT_CAP}
 
 
 def journal_line(payload: dict, *, ok: bool, error: Optional[str], duration_ms: int,

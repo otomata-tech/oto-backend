@@ -1184,11 +1184,14 @@ def _app_sur_la_ligne(ctx: ResolvedCtx, inp: AppInput, row: dict) -> dict:
         _require(f is not None, "unknown_file",
                  f"No file {inp.file_id} of yours in app {row['id']}.", 404)
         from .. import file_content, media_store
+        from ..lecture_fichiers import memoire
         try:
-            data = media_store.fetch_object(f["s3_key"])
-            rendu = file_content.render_for_agent(data, f["name"], f["media_type"],
-                                                  sub=sub, prefix="app-files")
-        except (media_store.MediaError, file_content.MediaUnavailable) as e:
+            with memoire.fichier(sub, int(f["size"])):
+                data = media_store.fetch_object(f["s3_key"])
+                rendu = file_content.render_for_agent(data, f["name"], f["media_type"],
+                                                      sub=sub, prefix="app-files")
+        except (media_store.MediaError, file_content.MediaUnavailable,
+                memoire.LectureOccupee) as e:
             raise AuthzDenied(503, "file_unavailable",
                               f"The file can't be read right now: {e}") from None
         return {"file": {"id": int(f["id"]), **rendu}}

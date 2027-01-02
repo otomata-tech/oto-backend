@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from mcp.types import ErrorData, INVALID_PARAMS
 
-from .. import access
+from .. import access, file_content
 from ..connectors import verify as connector_verify
 from ..mcp_errors import McpError
 
@@ -222,10 +222,13 @@ def serve_document(fetch: Callable[[], dict]) -> dict:
 
     Rendering goes through `file_content.render_for_agent`, the single home of the
     inline-vs-signed-URL rule."""
-    from .. import file_content
-
     if not documents_unlocked():
         raise _bad(DOCUMENTS_LOCKED)
+    return _telecharger_et_rendre(fetch)
+
+
+@file_content.fichier_tenu(file_content.FICHIER_SANS_TAILLE)
+def _telecharger_et_rendre(fetch: Callable[[], dict]) -> dict:
     blob = run(fetch)
     sub = access.current_user_sub_or_raise()
     try:

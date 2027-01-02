@@ -37,7 +37,7 @@ class Google:
             return self._json({"data": base64.urlsafe_b64encode(self.contenu).decode()})
         if "/messages/" in uri:
             taille = {} if self.annonce is None else {"size": self.annonce}
-            return self._json({"payload": {"parts": [{
+            return self._json({"id": "m1", "threadId": "t1", "payload": {"parts": [{
                 "filename": "scan.pdf", "mimeType": "application/pdf",
                 "body": {"attachmentId": "a", **taille}}]}})
         if "alt=media" not in uri:
@@ -135,6 +135,7 @@ def test_l_outil_gmail_rend_le_meme_refus(google, monkeypatch):
 
     monkeypatch.setattr(gmail, "_client_for_user_async", client)
     monkeypatch.setattr(gmail, "GMAIL_PIECE_MAX", 2 * MO)
+    monkeypatch.setattr("oto_mcp.access.current_user_sub_or_raise", lambda: "s")
     m = FastMCP("t")
     gmail.register(m)
 

@@ -17,21 +17,40 @@ def pdf_sans_texte() -> bytes:
 
 
 def pdf_texte(lignes: list[str]) -> bytes:
-    def esc(s: str) -> str:
-        return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    return _pdf(["BT /F1 11 Tf 14 TL 50 800 Td " + " ".join(
+        f"({_esc(l)}) Tj T*" for l in lignes) + " ET"])
 
-    flux = "BT /F1 11 Tf 14 TL 50 800 Td " + " ".join(
-        f"({esc(l)}) Tj T*" for l in lignes) + " ET"
-    corps = flux.encode("latin-1")
+
+def pdf_tableau(pages: list[list[list[str]]], *, colonnes: list[int]) -> bytes:
+    """Un tableau dont chaque cellule est posée à sa place, comme l'écrit un logiciel de
+    paie : `pages` → lignes → cellules, la i-ème à l'abscisse `colonnes[i]`. Une cellule
+    vide n'écrit rien."""
+    return _pdf(["BT /F1 8 Tf " + " ".join(
+        f"1 0 0 1 {colonnes[c]} {800 - 12 * l} Tm ({_esc(texte)}) Tj"
+        for l, ligne in enumerate(lignes) for c, texte in enumerate(ligne) if texte) + " ET"
+        for lignes in pages])
+
+
+def _esc(s: str) -> str:
+    return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _pdf(flux: list[str]) -> bytes:
+    """Un PDF d'une page par flux de contenu."""
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(flux)))
     objets = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
-        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        f"<< /Type /Pages /Kids [{kids}] /Count {len(flux)} >>".encode(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica "
         b"/Encoding /WinAnsiEncoding >>",
-        b"<< /Length %d >>\nstream\n" % len(corps) + corps + b"\nendstream",
     ]
+    for i, texte in enumerate(flux):
+        corps = texte.encode("cp1252")
+        objets += [
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources "
+            b"<< /Font << /F1 3 0 R >> >> /Contents %d 0 R >>" % (5 + 2 * i),
+            b"<< /Length %d >>\nstream\n" % len(corps) + corps + b"\nendstream",
+        ]
     out = bytearray(b"%PDF-1.4\n")
     positions = []
     for i, o in enumerate(objets, start=1):

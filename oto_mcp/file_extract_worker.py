@@ -39,6 +39,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import db, file_extract
 from .journal_erreurs import type_de
+from .lecture_fichiers import memoire
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,8 @@ _BATCH = 5
 
 
 def _extract_one(f: dict) -> str:
-    """Un fichier : télécharger, extraire, enregistrer. Rend le statut obtenu.
+    """Un fichier : télécharger, extraire, enregistrer. Rend le statut obtenu ; `busy`, sans
+    rien écrire, quand il n'a pas eu la mémoire ou la place à temps.
 
     Une erreur de TÉLÉCHARGEMENT (stockage indisponible, clé absente) est un `failed`
     reprenable : contrairement à un format non supporté, elle peut disparaître
@@ -60,7 +62,7 @@ def _extract_one(f: dict) -> str:
     `_traiter` qui enregistre alors l'échec, sans quoi le fichier ne sortirait jamais
     de la file.
     """
-    from . import media_store, upload_tokens
+    from . import upload_tokens
 
     fid = int(f["id"])
     # Un gros fichier (une vidéo déposée par parties, `large_uploads`) dépasse ce que la
@@ -69,6 +71,20 @@ def _extract_one(f: dict) -> str:
         db.save_extracted_text(fid, status=file_extract.UNSUPPORTED,
                                detail="too large to read")
         return file_extract.UNSUPPORTED
+    # Lu au nom de qui l'a déposé : la file d'une personne ne prend pas la place des autres.
+    compte = f.get("created_by") or f"projet:{f['project_id']}"
+    try:
+        with memoire.fichier(compte, int(f.get("size_bytes") or upload_tokens.max_bytes())):
+            return _telecharger_et_extraire(f, compte)
+    # noqa: SILENT — rien n'a été téléchargé : le fichier reste en file, sans essai compté
+    except memoire.LectureOccupee:
+        return file_extract.BUSY
+
+
+def _telecharger_et_extraire(f: dict, compte: str) -> str:
+    from . import media_store, upload_tokens
+
+    fid = int(f["id"])
     try:
         # Le plafond d'un FICHIER DE PROJET (celui du dépôt) : sans lui, la lecture
         # retombe sur celui d'une image (2 Mo) et tout fichier plus gros échoue ici.
@@ -79,7 +95,12 @@ def _extract_one(f: dict) -> str:
         db.save_extracted_text(fid, status=file_extract.FAILED, detail=str(detail))
         return file_extract.FAILED
 
-    out = file_extract.extract(data, f.get("filename") or "", f.get("mime") or "")
+    out = file_extract.extract(data, f.get("filename") or "", f.get("mime") or "",
+                               compte=compte)
+    if out.status == file_extract.BUSY:
+        # Rien n'a été lu : ne rien écrire laisse le fichier en file, sans lui compter
+        # une tentative.
+        return out.status
     db.save_extracted_text(fid, status=out.status, text=out.text,
                            pages=out.pages, detail=out.detail)
     return out.status
@@ -128,18 +149,28 @@ def _traiter(f: dict) -> "str | None":
         return statut
 
 
-def _extract_batch() -> tuple:
+def _extract_batch(occupes: set[int]) -> tuple:
     """Un tour SYNC (exécuté en threadpool). Rend `(traités, extraits)`.
 
+    `occupes` : les fichiers restés sans place aux tours précédents, tenus par la boucle.
+    Ils passent APRÈS le reste de la file, qui sert les plus récents d'abord : sans cela,
+    les mêmes reviendraient en tête à chaque tour et retiendraient tous les suivants.
+
     `traités` compte tout ce qui a reçu une réponse — refus inclus, puisque c'est ce
-    qui les fait sortir de la file. `extraits` ne compte que les succès : c'est le
+    qui les fait sortir de la file ; un fichier qui n'a pas trouvé de place pour être lu
+    (`busy`) y reste. `extraits` ne compte que les succès : c'est le
     chiffre qui dit si la recherche s'enrichit, et les distinguer évite de lire « 40
     fichiers traités » comme « 40 fichiers devenus cherchables »."""
-    lot = db.files_pending_extraction(limit=_BATCH)
+    lot = db.files_pending_extraction(limit=_BATCH, sauf=occupes)
+    if not lot and occupes:
+        occupes.clear()            # le reste est passé : leur tour revient
+        lot = db.files_pending_extraction(limit=_BATCH)
     if not lot:
         return 0, 0
-    extraits = sum(1 for f in lot if _traiter(f) == file_extract.OK)
-    return len(lot), extraits
+    statuts = [_traiter(f) for f in lot]
+    occupes.update(int(f["id"]) for f, s in zip(lot, statuts) if s == file_extract.BUSY)
+    return (sum(s != file_extract.BUSY for s in statuts),
+            sum(s == file_extract.OK for s in statuts))
 
 
 async def run_extract_loop(interval: int = _POLL_S) -> None:
@@ -150,9 +181,10 @@ async def run_extract_loop(interval: int = _POLL_S) -> None:
     proprement et la file se borne d'elle-même (`attempts`), ce qui est plus honnête
     qu'un worker qui se tait."""
     logger.info("file_extract_worker: démarré (poll %ss, lot %s).", interval, _BATCH)
+    occupes: set[int] = set()
     while True:
         try:
-            traites, extraits = await run_in_threadpool(_extract_batch)
+            traites, extraits = await run_in_threadpool(_extract_batch, occupes)
             if traites:
                 logger.info("file_extract_worker: %d fichier(s) traité(s), "
                             "%d extrait(s).", traites, extraits)

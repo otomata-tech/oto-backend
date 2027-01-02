@@ -247,7 +247,7 @@ def set_instance_sharing(entity_type: str, entity_id: str, connector: str,
 #: declares no free tier (`platform_key_open=False`): only a grant serves the key, and
 #: nothing is written to the vault. A NAMED list, never a rule over every connector: a
 #: connector absent from it keeps reading its rows as they are.
-OUVERTURE_IGNOREE = frozenset({"apollo"})
+OUVERTURE_IGNOREE = frozenset({"apollo", "kaspr", "serpapi"})
 
 
 def _mode_lu(connector: str, share_mode: str) -> str:

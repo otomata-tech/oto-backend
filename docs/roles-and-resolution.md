@@ -328,9 +328,9 @@ sachant. (Retirée le 29/11 pour toutes les instances, remise le 30/11.)
 `platform_key_open` est éteint : le client apporte sa clé (membre, équipe ou org). Une clé
 plateforme posée naît fermée (`set_platform_key`) et ne sert qu'un accordé ; sans clé, le
 refus « No `<connecteur>` key configured for you » pointe la carte du connecteur.
-**Apollo de même** (01/2027). Une clé posée du temps du palier gratuit reste `open` au
+**Apollo et Kaspr de même** (01/2027). Une clé posée du temps du palier gratuit reste `open` au
 coffre, et une rotation le garde : pour les connecteurs nommés dans
-`credentials_store.OUVERTURE_IGNOREE` (`apollo` seul), le code la lit fermée, sans rien
+`credentials_store.OUVERTURE_IGNOREE` (`apollo`, `kaspr`, `serpapi`), le code la lit fermée, sans rien
 écrire. Seuls un accord (`oto_admin_key_grant`, ou un bénéficiaire déjà listé en
 `share_down`) et la clé de l'appelant servent ; l'arête « tout le monde » ne rouvre pas :
 sur une ligne lue fermée, la chaîne ne la compte que pour qui la ligne nomme.

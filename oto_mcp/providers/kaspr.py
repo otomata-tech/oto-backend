@@ -7,9 +7,11 @@ from __future__ import annotations
 
 from ._model import _c
 
+# kaspr: no free tier since 01/2027: the client brings their key; a platform key only
+# serves who it was granted to, within `default_quota` per day when the grant sets none.
 CONNECTOR = _c(
     "kaspr", ["kaspr"], auth_modes={"byo_user", "byo_org", "platform"}, keyed=True,
-    secret_kind="api_key", default_quota=5, platform_key_open=True,
+    secret_kind="api_key", default_quota=5,
     label="Kaspr", help="enrichment", href="https://app.kaspr.io",
     # logo.dev serves a marketing banner for kaspr.io (not the brand) →
     # override with the official favicon (white K on gradient, 160×160).
@@ -22,6 +24,6 @@ LOGO_DOMAIN = "kaspr.io"
 
 DESCRIPTION = (
     "Contact enrichment at Kaspr: find a person's email and direct phone "
-    "number from their profile. A free platform key is available, with a "
-    "limited daily quota."
+    "number from their profile. Requires your own Kaspr key, or your "
+    "organization's."
 )

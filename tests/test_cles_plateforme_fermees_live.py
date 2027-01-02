@@ -1,4 +1,4 @@
-"""Hunter, SerpApi, FullEnrich (21/12/2026) et Apollo (01/2027) : le client apporte sa clé.
+"""Hunter, SerpApi, FullEnrich (21/12/2026), Apollo, Kaspr (01/2027) : le client apporte sa clé.
 
 Plus de palier gratuit pour ces connecteurs : `platform_key_open` est éteint.
 Ce banc le tient sur une vraie base, par le résolveur réel
@@ -22,7 +22,7 @@ from oto_mcp.mcp_errors import McpError
 
 ORG = 42
 SUB = "membre-sans-cle"
-FERMES = ("hunter", "serpapi", "fullenrich", "apollo")
+FERMES = ("hunter", "serpapi", "fullenrich", "apollo", "kaspr")
 
 
 @pytest.fixture

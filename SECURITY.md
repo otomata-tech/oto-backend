@@ -70,7 +70,6 @@ A **single trunk**, `main`, and no long-lived release branches.
 
 | connector | default daily cap, per user |
 |---|---|
-| `kaspr` | 5 |
 | `reddit` | 100 |
 | `serper` | 200 |
 | `searchapi` | 200 |

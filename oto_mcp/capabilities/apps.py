@@ -59,7 +59,7 @@ from pydantic import BaseModel, Field
 
 from .. import db, interrupteurs, org_suspension, ownership
 from ._authz import SUB_ONLY
-from ._session_exigee import exiger_session
+from ._session_exigee import exiger_session, porteur_de_jeton
 from ._types import AuthzDenied, Capability, ResolvedCtx, RestBinding
 from .apps_html import MAX_WARNINGS, avertissements
 from . import apps_arbre
@@ -149,6 +149,10 @@ class AppInput(BaseModel):
         "op=publish makes live; false = every edit is live at once. act_as: true = the "
         "app shows what it declares with YOUR access to anyone it is shared with; "
         "false = it lends nobody's access.")
+    lend_to_all: Optional[bool] = Field(
+        default=None, description="act_as with enabled=true: also show the lent data to the "
+        "people outside the app's organization it was shared with WITHOUT its data "
+        "(`data.people_outside_without` says how many). Omitted: they stay without.")
     file_id: Optional[int] = Field(
         default=None, description="read_file: a file a person dropped in the app (its id "
         "comes with the run's input).")
@@ -595,11 +599,17 @@ def _donnees(sub: str, row: dict, vue: dict) -> dict:
 def _avertir_pret(avant: dict, apres: Optional[dict]) -> list[str]:
     """Le prêt vaut pour le code que la personne nommée a approuvé : une écriture de l'app
     par quelqu'un d'autre le SUSPEND (`db.apps.ecrire_sous_verrou`), jusqu'à ce qu'elle
-    prête à nouveau. Dit à qui écrit."""
+    prête à nouveau. La sienne aussi, sous un jeton d'API, quand elle ouvre davantage
+    (`db/app_elargi.py`). Dit à qui écrit."""
     if not apres or not avant.get("acts_as"):
         return []
     if avant.get("acts_as_current") and not apres.get("acts_as_current"):
         qui = db.emails_by_subs([avant["acts_as"]]).get(avant["acts_as"]) or "its lender"
+        if apres.get("edited_by") == avant["acts_as"]:
+            return [f"This app no longer lends {qui}'s access: this version opens more than "
+                    "the one approved, and an API token doesn't approve it. People without "
+                    f"their own access to its tables can't read them until {qui} lends it "
+                    "again from a signed-in session (oto_apps op=act_as enabled=true)."]
         return [f"This app no longer lends {qui}'s access: someone else changed it. People "
                 "without their own access to its tables can't read them until "
                 f"{qui} approves this version and lends it again (oto_apps op=act_as "
@@ -615,7 +625,7 @@ def _avec(extra: dict, avertis: list[str]) -> dict:
 
 
 def _preter(ctx: ResolvedCtx, row: dict, enabled: Optional[bool],
-            expected_rev: Optional[str] = None) -> dict:
+            expected_rev: Optional[str] = None, a_tous: Optional[bool] = None) -> dict:
     """`op=act_as` : l'app montre ce qu'elle déclare avec les droits de l'APPELANT, à qui
     elle est partagée (`enabled=true`), ou ne prête plus rien (`false`). On ne prête que
     ses propres droits : la personne nommée est toujours l'appelant. Prêter appartient à
@@ -628,6 +638,8 @@ def _preter(ctx: ResolvedCtx, row: dict, enabled: Optional[bool],
     from . import apps_appel
     _require(enabled is not None, "missing_enabled",
              "`enabled` is required: true lends your access, false stops lending.")
+    _require(a_tous is None or enabled, "lend_to_all_needs_enabled",
+             "`lend_to_all` only goes with enabled=true.")
     rid, sub = str(row["id"]), ctx.sub
     gouverne = ownership.can_govern(sub, APP_RTYPE, rid)
     if not enabled:
@@ -656,7 +668,8 @@ def _preter(ctx: ResolvedCtx, row: dict, enabled: Optional[bool],
     exiger_le_standard_de_l_app(row, "op=act_as",
                                 None if row.get("acts_as") else "would lend access (act_as)")
     try:
-        prete = db.apps.set_acts_as(int(row["id"]), sub, expected_rev, juge=row)
+        prete = db.apps.set_acts_as(int(row["id"]), sub, expected_rev, juge=row,
+                                    org_id=org, a_tous=bool(a_tous))
     except db.apps.AppConflict as e:
         raise AuthzDenied(409, "conflict",
                           f"This app changed since you read it (now at rev {e.current_rev}): "
@@ -670,6 +683,12 @@ def _preter(ctx: ResolvedCtx, row: dict, enabled: Optional[bool],
     out: dict = {"app": vue, **_donnees(sub, prete, vue)}
     if refuses:
         out["warnings"] = [f"Table “{a}” isn't lent: {r}." for a, r in sorted(refuses.items())]
+    sans = (out.get("data") or {}).get("people_outside_without")
+    if sans:
+        out["warnings"] = [*out.get("warnings", []),
+                           f"{sans} outside this app's organization still have the app without "
+                           "its data. To show it to all of them: op=act_as enabled=true "
+                           "lend_to_all=true."]
     return out
 
 
@@ -1002,7 +1021,7 @@ def _poser_le_partage_par_defaut(sub: str, row: dict, org_id: int, role: str,
                         "stays private until it meets the app security standard. "
                         + e.message)
                 return {**extra, "warnings": [avis, *(extra.get("warnings") or [])]}
-        retenu = apps_pret.retenue(row["id"], None, ("org", str(org_id)))
+        retenu = apps_pret.retenue(sub, row["id"], None, ("org", str(org_id)))
         ownership.grant(APP_RTYPE, str(row["id"]), "org", str(org_id), role=role,
                         granted_by=db.MARQUE_PARTAGE_PAR_DEFAUT,
                         app_sans_pret=retenu is not None)
@@ -1241,7 +1260,7 @@ def _app_sur_la_ligne(ctx: ResolvedCtx, inp: AppInput, row: dict) -> dict:
         return {"app": _view(sub, V.regler(row, inp.enabled))}
 
     if inp.op == "act_as":
-        return _preter(ctx, row, inp.enabled, inp.expected_rev)
+        return _preter(ctx, row, inp.enabled, inp.expected_rev, inp.lend_to_all)
 
     if inp.op == "revisions":
         return {"revisions": db.apps.revisions(row["id"])}
@@ -1879,7 +1898,9 @@ def _update(sub: str, row: dict, expected_rev: Optional[str], *,
     L'auteur est prévenu quand une autre personne écrit (`apps_auteur_prevenu`)."""
     try:
         out = db.apps.update(row["id"], by=auteur or sub, edited_by=sub,
-                             expected_rev=expected_rev, **fields)
+                             expected_rev=expected_rev,
+                             **({"approuve": False} if porteur_de_jeton() else {}),
+                             **fields)
     except db.apps.AppConflict as e:
         raise AuthzDenied(409, "conflict",
                           f"This app changed since you read it (now at rev {e.current_rev}): "
@@ -2086,8 +2107,10 @@ def description_app(liens: bool, standard: bool, recettes: bool) -> str:
             "tables declared with a `fields` list that you could share yourself, writes "
             "bounded by the manifest, never agents (a run stays the viewer's). It lends for "
             "the version you approved — anyone else changing the app suspends it until you "
-            "lend again — and only where the org allows it (oto_org_settings "
-            "domain=apps_act_as); 409 already_lent while someone else's lending stands; "
+            "lend again (so does your own write under an API token when it opens more) — and "
+            "only where the org allows it (oto_org_settings domain=apps_act_as). People "
+            "outside the org who got the app without its data stay without, unless "
+            "`lend_to_all`; 409 already_lent while someone else's lending stands; "
             "enabled=false also stops later shares from lending. op=get shows editors "
             "`acts_as` and `data`: tables lent, hidden and why, `can_fix`.\n"
             "create, update, patch, restore, publish and validate also return `warnings`: "

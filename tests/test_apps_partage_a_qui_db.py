@@ -123,7 +123,7 @@ def test_repartager_ne_donne_les_donnees_qu_a_la_personne_ajoutee(m):
     data = P.partager(m)["data"]                # paul, hors de l'organisation, sur demande
     assert (data["people"], data["people_outside"]) == (2, 1)
     assert P.refus(P.lire, m, m["marc"]) == SANS
-    # `act_as`, lui, sert tous ceux à qui l'app est partagée, et le compte le dit.
+    # `act_as`, lui, sert toute l'organisation, et le compte le dit.
     P.preter(m, m["julie"], False)
     data = P.preter(m, m["julie"])["data"]
     assert (data["people"], data["people_outside"]) == (3, 1)

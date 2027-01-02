@@ -875,7 +875,10 @@ en montre.
   SUSPENDU, l'écriture le dit dans ses `warnings`, jusqu'à ce que la personne approuve
   la nouvelle version en prêtant à nouveau (`op=act_as enabled=true` contre la rev
   qu'elle a lue). Écrite par elle, l'empreinte la suit — si le prêt valait encore : sa
-  propre écriture n'approuve pas ce qu'un autre a changé avant elle. Un brouillon
+  propre écriture n'approuve pas ce qu'un autre a changé avant elle. **Sous un jeton
+  d'API**, sa propre écriture suspend aussi le prêt quand le manifeste OUVRE DAVANTAGE
+  (`db/app_elargi.py` : un tableau, un champ, une écriture de plus, des rôles changés),
+  publication et restauration comprises ; la réponse le dit. Un brouillon
   écrit par un autre ne change rien tant qu'il n'est pas publié ; publié par la personne
   nommée, il est le sien (elle publie contre la rev du brouillon qu'elle a lu). Un
   aperçu de brouillon ne prête jamais.
@@ -917,9 +920,9 @@ dépend pas du tableau (`_pret_de_l_app` : org, appartenance, gestion de l'app) 
 une fois, pas une fois par tableau déclaré.
 
 **Qui décide de qui voit** : la personne nommée prête SES droits, et le prêt suit
-l'audience de l'app. Quiconque peut repartager l'app (un autre gérant, le partage par
-défaut de l'org, un transfert à l'org) élargit cette audience, une autre org comprise,
-**sans suspendre le prêt** : il sert aussi les lecteurs ajoutés après lui. Seule une
+l'audience de l'app. Qui peut l'étendre (un autre gérant selon « Par qui », ci-dessous, le
+partage par défaut de l'org, un transfert à l'org) le fait **sans suspendre le prêt** : il
+sert aussi les lecteurs ajoutés après lui. Seule une
 écriture de l'état vivant par un autre le suspend (ci-dessus). La personne nommée le
 retire par `op=act_as enabled=false` ; le prêt tombe aussi quand elle ne gère plus
 l'app. L'écran le dit à qui prête. Gardé par
@@ -937,10 +940,27 @@ fait et jamais plus que lui : l'écran, un agent et l'API ont le même résultat
   `lend_data=true` dans l'appel : l'app est partagée, ses données non (`outside_org`).
   `lend_data=false` partage sans prêter partout (`not_asked`). Un partage VIVANT garde ce
   qu'il montrait quand on ne fait que changer son rôle ou son échéance.
+- **Par qui** (`qui_manque`, jugé avant toute écriture, à l'identique pour un compte et pour
+  une adresse sans compte). Étendre un prêt en place HORS de l'organisation : la personne
+  qui prête, ou un gérant membre de l'organisation de l'app qui peut lui-même partager
+  CHACUN des tableaux. Personne n'étend, à soi ou à un autre, dans l'organisation ou dehors,
+  un prêt qu'il ne reçoit pas (`_recoit` : il possède l'app ou en tient un partage vivant
+  fait avec ses données ; la gouverner ne suffit pas). Les autres partagent l'app SANS ses
+  données : `recipient_reason: ask_lender`, et `ask` dit à qui s'adresser. Leur
+  `lend_data=true` explicite est refusé (403 `cannot_extend_lending`), rien n'est partagé.
+  Quand personne ne prête, `lend_data=true` demande de pouvoir prêter soi-même (gérer l'app,
+  être membre de son organisation), et hors d'elle de le faire dans ce partage ou de pouvoir
+  partager chaque tableau.
+- **À l'inscription d'une adresse en attente**, le droit de qui a partagé est rejugé
+  (`sans_a_l_inscription`) : s'il ne l'a plus, l'app arrive sans ses données. Les ajouter à
+  une attente déjà posée la met au nom de qui les ajoute.
 - **Le prêt ne sert que les partages qui le portent** (`resource_grants.app_sans_pret`,
   `apps_appel._table`) : posé par un partage, il ne sert que son destinataire ; ceux qui
   avaient l'app sans ses données restent sans elles. Posé par `op=act_as enabled=true`, il
-  sert tous ceux à qui l'app est partagée. Exception, qui vient du modèle : les
+  sert toute l'organisation et garde SANS les données ceux qui, hors d'elle, avaient l'app
+  sans elles : `people_outside_without` dit combien (adresses en attente comprises), dans
+  `op=get` comme dans la réponse ; les servir aussi est un choix explicite, `lend_to_all=true`.
+  Exception, qui vient du modèle : les
   PROPRIÉTAIRES de l'app (les membres de l'org ou de l'équipe qui la possède) n'ont pas de
   partage à marquer, le prêt les sert toujours. `people` et `people_outside` disent combien
   de personnes lisent par lui, prêteur non compté.
@@ -984,9 +1004,10 @@ fait et jamais plus que lui : l'écran, un agent et l'API ont le même résultat
 **`data`**, rendu par le partage, le transfert, la création partagée par défaut,
 `op=act_as` et `op=get` — aux ÉDITEURS de l'app, jamais dans une liste :
 `{status, reason, lender: {sub, email, at, current} | null, tables_lent: [alias],
-tables_hidden: [{table, reason}], can_fix, people, people_outside, recipient_lent,
-recipient_reason}` (`apps_pret_contract.py`). Les deux derniers disent, au partage, si le
-destinataire voit ces données, sinon pourquoi. Qui gouverne l'app
+tables_hidden: [{table, reason}], can_fix, people, people_outside,
+people_outside_without, recipient_lent, recipient_reason, ask}` (`apps_pret_contract.py`). Les
+trois derniers disent, au partage, si le destinataire voit ces données, sinon pourquoi et à
+qui le demander. Qui gouverne l'app
 sans la lire reçoit `status` et `reason`, sans tableaux ni prêteur.
 
 | `status` | |
@@ -1004,19 +1025,49 @@ sans la lire reçoit `status` et `reason`, sans tableaux ni prêteur.
 | `not_approved` | app | prêt suspendu par l'écriture d'un autre, ou personne n'a encore prêté |
 | `outside_org`, `not_asked` | app, destinataire | destinataire hors de l'organisation sans `lend_data=true` / `lend_data=false`, ou partage fait sans |
 | `session_required` | app, destinataire | partagée par un jeton |
+| `ask_lender` | destinataire | quelqu'un prête, et l'appelant ne peut pas étendre ce prêt : `ask` dit à qui demander |
 | `no_field_list` | tableau | déclaré sans liste de champs, même si un rôle en donne une |
-| `cannot_share_table`, `cannot_read_table` | tableau | la personne nommée ne peut pas le partager / le lire |
+| `cannot_share_table`, `cannot_read_table` | tableau | la personne nommée ne peut pas le partager / le lire. `cannot_share_table` au destinataire : personne ne prête, et l'appelant ne peut pas partager chaque tableau |
 
 Une raison d'app vaut pour chaque tableau de `tables_hidden`. `can_fix` est vrai quand
 `op=act_as enabled=true` par l'appelant, sur la version en ligne, serait accepté ET
 montrerait au moins un tableau de plus. Gardé par `tests/test_apps_partage_prete_db.py` et
-`tests/test_apps_partage_pret_en_place_db.py`.
+`tests/test_apps_partage_pret_en_place_db.py` ; qui étend un prêt, par
+`tests/test_apps_partage_etendre_db.py`.
 
 **Déploiement** (`20270102_1400_app_share_lends`) : la révision d'abord — le CHECK
 d'`app_reads.access` admet `lent`, `acts_as_off` est nullable. Personne ne gagne d'accès au
 tag : une app déjà partagée sans prêt le reste jusqu'au prochain partage ; un partage
 d'avant garde ce qu'il montrait (`app_sans_pret` NULL). Tant qu'un code
 d'avant sert encore, couper le prêt par lui ne retient pas la coupure.
+
+**Avant un retour au code d'avant** : il ignore `app_sans_pret` et montrerait les données
+prêtées à tous ceux qui ont l'app. Compter d'abord les apps qui prêtent et ont un partage
+marqué, fait ou en attente :
+
+```sql
+WITH sans AS (
+  SELECT resource_id, 1 AS faits, 0 AS attentes FROM resource_grants
+   WHERE resource_type = 'app' AND app_sans_pret
+     AND (expires_at IS NULL OR expires_at > now())
+  UNION ALL
+  SELECT resource_id, 0, 1 FROM org_invitations
+   WHERE resource_kind = 'app' AND resource_sans_pret
+     AND accepted_at IS NULL AND declined_at IS NULL AND expires_at > now())
+SELECT COUNT(DISTINCT a.id) AS apps, COALESCE(SUM(s.faits), 0) AS partages,
+       COALESCE(SUM(s.attentes), 0) AS en_attente
+  FROM apps a JOIN sans s ON s.resource_id = a.id::text
+ WHERE a.acts_as IS NOT NULL;
+```
+
+Si `apps` n'est pas nul, couper le prêt de ces apps AVANT le retour (`op=act_as
+enabled=false`, ou l'équivalent en base : `acts_as`, `acts_as_manifest` et `acts_as_at` à
+NULL, `acts_as_off` vrai) : plus personne n'y lit par l'app, rien d'autre ne change. Ne pas
+redescendre la révision, qui perdrait les marques. Au retour du code à jour, qui prêtait
+prête à nouveau (`op=act_as enabled=true`) : les marques posées avant valent encore. Un
+partage fait, ou une attente honorée, pendant le retour n'en a pas : les relire avant de
+prêter. Tant que ce code sert, ne rallumer aucun prêt sur une app qui a un partage marqué,
+prêteur ou non (la même requête sans sa dernière ligne les compte).
 
 #### Déploiement du prêt lui-même
 

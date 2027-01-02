@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 from .. import (access, contenus_reduits, db, deprecations, email, group_store, org_store, ownership,
                partage_en_attente, roles, verrou_org)
 from ..access import heritage
-from . import _portee, _publication
+from . import _portee, _publication, apps_pret
 from ._authz import RESOURCE_GOVERN
 from ._session_exigee import exiger_session
 from ._types import AuthzDenied, Capability, ResolvedCtx, RestBinding
@@ -140,7 +140,9 @@ class ResourceInput(BaseModel):
     lend_data: Optional[bool] = Field(default=None, description=(
         "App share only — whether the recipient sees the data the app lends. Omitted: yes "
         "inside the app's organization, NO outside it. `true`: lend it to them too; refused "
-        "to an API token. `false`: this share lends nothing (an active one keeps what it "
+        "to an API token, and 403 cannot_extend_lending unless the data is yours to lend: "
+        "you are its lender, or you see it yourself and, outside the organization, are a "
+        "member who can share every table. `false`: this share lends nothing (an active one keeps what it "
         "showed)."))
     confirm_transfer: bool = False          # transfer : lever la confirmation anti-lockout (perte de contrôle assumée)
 
@@ -921,7 +923,7 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
                 f"pourras plus récupérer cette ressource toi-même (seul un admin Otomata le "
                 f"pourra). Renvoie avec confirm_transfer=true pour confirmer."
                 + (f" {avis}" if avis else ""))
-        from . import apps_pret, apps_verrou
+        from . import apps_verrou
         with apps_verrou.tenir(rid if inp.resource_type == "app" else None):
             _standard_du_transfert(inp, rid)
             try:
@@ -984,7 +986,7 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
         # Le partage d'une app se juge (standard de sécurité) puis s'écrit sous le verrou
         # de l'app (`apps_verrou`) : une écriture simultanée du manifeste attend. Le
         # courriel d'un partage en attente part APRÈS, verrou rendu.
-        from . import apps_pret, apps_reprise, apps_verrou
+        from . import apps_reprise, apps_verrou
         attente = reprise = pas_prete = retenu = sans = sert = None
         est_une_app = inp.resource_type == "app"
         # Rôle omis (`permission` au défaut : la face MCP ne distingue pas un défaut d'une
@@ -999,7 +1001,8 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
                     raise
                 apps_reprise.juger(kind, rid, role, None, None)
                 if est_une_app:
-                    retenu = apps_pret.retenue(rid, inp.lend_data, None)
+                    retenu = apps_pret.retenue(ctx.sub, rid, inp.lend_data, None,
+                                               inp.expected_rev)
                     sans = retenu is not None
                 attente = _creer_en_attente(ctx, inp, rid, kind, role, sans)
             if attente is None:
@@ -1010,7 +1013,8 @@ def _gouverner(ctx: ResolvedCtx, inp: ResourceInput) -> dict:
                 apps_reprise.juger(kind, rid, role, (ptype, str(pid)), reprise)
                 creds = _share_credentials(ctx.sub, inp, rid)
                 if est_une_app:
-                    retenu = apps_pret.retenue(rid, inp.lend_data, (ptype, str(pid)))
+                    retenu = apps_pret.retenue(ctx.sub, rid, inp.lend_data,
+                                               (ptype, str(pid)), inp.expected_rev)
                     sans = retenu is not None
                 expires_at = ownership.grant(kind, rid, ptype, pid, role=role,
                                              granted_by=ctx.sub, ttl_days=inp.ttl_days,

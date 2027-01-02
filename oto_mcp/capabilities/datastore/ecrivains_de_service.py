@@ -221,8 +221,9 @@ CAPABILITIES += [
         handler=_lister, Input=ServiceWritersInput, Output=ServiceWriters,
         authz=SUB_ONLY, mcp=None,
         rest=RestBinding(verb="GET", path=_CHEMIN),
-        description=("The service roles this table is open to for writing (governance "
-                     "right: whoever may share the table)."),
+        description=("The service roles this table is open to: each may add rows and "
+                     "modify any row of the table (governance right: whoever may "
+                     "share the table)."),
     ),
     Capability(
         key="me.datastore.service_writer.put",
@@ -230,8 +231,9 @@ CAPABILITIES += [
         authz=SUB_ONLY, mcp=None,
         errors=(_ROLE_INCONNU, _TABLEAU_D_ORG_REQUIS),
         rest=RestBinding(verb="PUT", path=_CHEMIN + "/{role}"),
-        description=("Opens an ORG table to a service role: that service may then write "
-                     "its rows under the org's authority, with no person's token. "
+        description=("Opens an ORG table to a service role: that service may then ADD rows "
+                     "and MODIFY ANY existing row of the table, not only the ones it wrote, "
+                     "under the org's authority, with no person's token. "
                      "Idempotent. `ttl_days` makes it end by itself. Governance right "
                      "required."),
     ),
@@ -261,10 +263,10 @@ CAPABILITIES += [
                               "nomme son rang")) + _REFUS_D_ECRITURE,
         rest=RestBinding("POST", "/api/service/orgs/{id}/datastores/{datastore}/rows/batch",
                          _ID),
-        description=("[service visitors] Writes a batch of rows into an org table the org "
-                     "opened to this service role (`PUT …/service-writers/{role}`). The "
-                     "table must belong to the org in the path; anything else is the same "
-                     "404. The instance binds each client to a closed list of orgs; any "
+        description=("[service visitors] Writes a batch of rows (new ones, or changes to any "
+                     "existing row) into an org table the org opened to this service "
+                     "role (`PUT …/service-writers/{role}`). The table must belong to the "
+                     "org in the path; anything else is the same 404. The instance binds each client to a closed list of orgs; any "
                      "other org is refused."),
     ),
 ]

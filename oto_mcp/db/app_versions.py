@@ -178,11 +178,13 @@ def set_enabled(app_id: int, enabled: bool) -> Optional[dict]:
 
 
 def publish(app_id: int, *, by: str, expected_rev: Optional[str], manifest: dict,
-            note: Optional[str] = None, edited_by: Optional[str] = None) -> Optional[dict]:
+            note: Optional[str] = None, edited_by: Optional[str] = None,
+            approuve: bool = True) -> Optional[dict]:
     """Rend le brouillon vivant : `manifest` est celui du brouillon, déjà REJUGÉ par
     l'appelant contre `by` (qui devient l'auteur de l'app) ; le HTML est celui du
     brouillon nommé par `expected_rev` — refusé s'il a changé. L'état remplacé est
-    gardé, le brouillon vidé, dans la même transaction. `None` = app inconnue."""
+    gardé, le brouillon vidé, dans la même transaction. `None` = app inconnue.
+    `approuve` : `ecrire_sous_verrou`."""
     with _connect() as conn:
         prior = _verrou(conn, app_id)
         if prior is None:
@@ -194,7 +196,7 @@ def publish(app_id: int, *, by: str, expected_rev: Optional[str], manifest: dict
             raise DraftConflict(courant["rev"])
         row = ecrire_sous_verrou(
             conn, prior, by=by, edited_by=edited_by, manifest=manifest, html=courant["html"],
-            published=True, note=note, arbre=courant.get("tree_id"), noms=courant["noms"],
+            published=True, note=note, approuve=approuve, arbre=courant.get("tree_id"), noms=courant["noms"],
             extra_sets=("draft_manifest = NULL", "draft_html = NULL", "draft_by = NULL",
                         "draft_edited_by = NULL", "draft_at = NULL", "draft_tree_id = NULL"))
     return with_rev(row)

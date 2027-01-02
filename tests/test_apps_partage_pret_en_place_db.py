@@ -154,7 +154,7 @@ def test_d2_d3_partage_retire_ou_echu_puis_refait(m):
 
 def test_d4_un_autre_gerant_partage_le_meme_pret_couvre(m):
     P.partager(m, a=f"{m['chef']}@example.test")
-    P.gerant(m, m["marc"])           # il ne peut partager aucun tableau
+    P.gerant(m, m["marc"], TOUS)     # il reçoit le prêt, et peut partager chaque tableau
     data = P.partager(m, m["marc"])["data"]
     assert data["status"] == "shared" and data["lender"]["sub"] == m["julie"]
     assert P.lire(m) == ["fiches"]

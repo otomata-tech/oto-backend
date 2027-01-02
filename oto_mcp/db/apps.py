@@ -37,7 +37,7 @@ from typing import Any, Iterable, Optional
 
 from psycopg.types.json import Jsonb
 
-from . import app_ecrivains, objets_a_retirer
+from . import app_ecrivains, app_elargi, objets_a_retirer
 from ._conn import _connect
 
 # Ce qu'une LISTE rend : de quoi dessiner une carte, jamais le HTML (une app pèse
@@ -368,7 +368,7 @@ def update(app_id: int, *, by: str, edited_by: Optional[str] = None,
            published: bool = False, note: Optional[str] = None,
            fichiers: Any = ...,
            noms: Optional[app_ecrivains.Noms] = None,
-           html_entier: bool = False) -> Optional[dict]:
+           html_entier: bool = False, approuve: bool = True) -> Optional[dict]:
     """Change les champs donnés (`thumbnail=None` l'efface ; omis, il reste). Écrit
     l'état précédent dans `app_revisions` d'abord. `None` = app inconnue.
     `fichiers` : l'arbre d'une app en plusieurs fichiers (`[(chemin, contenu)]`, dont
@@ -376,6 +376,7 @@ def update(app_id: int, *, by: str, edited_by: Optional[str] = None,
     écrit sans son arbre fait aussi de l'app une app d'un seul fichier.
     `published` : l'état écrit est une version publiée (`op=restore`), avec `note`.
     `by` devient l'auteur de l'app ; `edited_by` (défaut : `by`) dit qui a écrit.
+    `approuve` : `ecrire_sous_verrou`.
     `noms` : ceux du contenu qu'une restauration remet ; `html_entier` : `html` est envoyé
     entier, pas retouché (`app_ecrivains`)."""
     with _connect() as conn:
@@ -392,7 +393,8 @@ def update(app_id: int, *, by: str, edited_by: Optional[str] = None,
         row = ecrire_sous_verrou(conn, prior, by=by, edited_by=edited_by, title=title,
                                  manifest=manifest,
                                  html=html, thumbnail=thumbnail, published=published,
-                                 note=note, arbre=arbre, noms=noms, html_entier=html_entier)
+                                 note=note, arbre=arbre, noms=noms, html_entier=html_entier,
+                                 approuve=approuve)
     return with_rev(row)
 
 
@@ -414,7 +416,7 @@ def ecrire_sous_verrou(conn, prior: dict, *, by: str, edited_by: Optional[str] =
                        note: Optional[str] = None, extra_sets: Iterable[str] = (),
                        arbre: Any = ...,
                        noms: Optional[app_ecrivains.Noms] = None,
-                       html_entier: bool = False) -> dict:
+                       html_entier: bool = False, approuve: bool = True) -> dict:
     """Le cœur d'une écriture de l'état vivant, sur la ligne `prior` déjà verrouillée
     (`FOR UPDATE`) par l'appelant : garde l'état remplacé dans `app_revisions` (avec sa
     marque de version publiée et sa note), purge, écrit. Partagé par `update` et la
@@ -432,7 +434,10 @@ def ecrire_sous_verrou(conn, prior: dict, *, by: str, edited_by: Optional[str] =
     publiée la garde vivante, et en ferait sinon une deuxième copie épinglée.
 
     `noms` : de qui vient le contenu écrit, quand ce n'est pas de qui l'écrit (un
-    brouillon publié, une version restaurée) ; omis, `app_ecrivains.apres`."""
+    brouillon publié, une version restaurée) ; omis, `app_ecrivains.apres`.
+
+    `approuve` : faux (un jeton d'API), la personne dont l'app prête l'accès n'approuve pas
+    en l'écrivant un manifeste qui ouvre davantage (`app_elargi`) : le prêt est suspendu."""
     app_id = prior["id"]
     avant = app_ecrivains.connus(prior, conn)
     if noms is None:
@@ -503,12 +508,15 @@ def ecrire_sous_verrou(conn, prior: dict, *, by: str, edited_by: Optional[str] =
         sets.append("tree_id = %s")
         params.append(arbre)
     if prior["acts_as"]:
-        if prior["acts_as"] != (edited_by or by):
+        if prior["acts_as"] != (edited_by or by) or (
+                not approuve and manifest is not None
+                and app_elargi.elargit(prior["manifest"], manifest)):
             # Le prêt vaut pour le code que la personne nommée a approuvé : toute écriture
             # par quelqu'un d'autre le SUSPEND, jusqu'à ce qu'elle prête à nouveau, sur la
             # version qu'elle a lue (`op=act_as`, `expected_rev`). Jugé sur qui ÉCRIT
             # (`edited_by`), jamais sur l'auteur gardé : un éditeur sans les tableaux
-            # écrit sous l'auteur d'avant, qui peut être la personne nommée.
+            # écrit sous l'auteur d'avant, qui peut être la personne nommée. Par elle, mais
+            # sous un jeton, un manifeste ÉLARGI le suspend aussi.
             sets.append("acts_as_manifest = NULL")
         elif manifest is not None:
             # Réécrit par elle, le prêt la suit — s'il valait encore : sa propre écriture
@@ -579,7 +587,8 @@ _JUGE_DU_PRET = ("rev", "updated_by", "edited_by", "manifest_by", "html_by", "ac
 
 def set_acts_as(app_id: int, sub: Optional[str], expected_rev: Optional[str] = None,
                 juge: Optional[dict] = None,
-                pour: Optional[tuple[str, str]] = None) -> Optional[dict]:
+                pour: Optional[tuple[str, str]] = None, *,
+                org_id: Optional[int] = None, a_tous: bool = False) -> Optional[dict]:
     """L'app prête les droits de `sub`, sur son manifeste VIVANT de cet instant (lu sous
     le verrou de la ligne : une écriture concurrente ne passe pas entre la lecture et
     l'empreinte) — ou plus rien (`sub=None`). `expected_rev` : la version que la personne
@@ -600,7 +609,8 @@ def set_acts_as(app_id: int, sub: Optional[str], expected_rev: Optional[str] = N
 
     `pour` = le seul partage que ce prêt sert (`(type, id)`, ou `("email", adresse)` en
     attente) : les autres, qui ne voyaient pas ces données, restent sans elles. Omis en
-    prêtant : l'app les montre à tous ceux à qui elle est partagée."""
+    prêtant : l'app les montre à tous ceux à qui elle est partagée, sauf à qui, hors de
+    l'organisation `org_id`, a été partagé SANS elles — `a_tous` les leur ouvre aussi."""
     with _connect() as conn, conn.transaction():
         prior = with_rev(conn.execute(
             f"SELECT {_TOUT} FROM apps WHERE id = %s FOR UPDATE", (app_id,)).fetchone())
@@ -611,7 +621,7 @@ def set_acts_as(app_id: int, sub: Optional[str], expected_rev: Optional[str] = N
         if juge is not None and any(prior[c] != juge[c] for c in _JUGE_DU_PRET if c in juge):
             raise PretChange()
         if sub is not None:
-            _a_qui_sert_le_pret(conn, app_id, pour)
+            _a_qui_sert_le_pret(conn, app_id, pour, org_id, a_tous)
         return with_rev(conn.execute(
             "UPDATE apps SET acts_as = %s, "
             "acts_as_manifest = CASE WHEN %s::text IS NULL THEN NULL "
@@ -622,19 +632,69 @@ def set_acts_as(app_id: int, sub: Optional[str], expected_rev: Optional[str] = N
             (sub, sub, sub, sub, app_id)).fetchone())
 
 
-def _a_qui_sert_le_pret(conn, app_id: int, pour: Optional[tuple[str, str]]) -> None:
-    """Marque les partages de l'app, faits et en attente, que le prêt posé ne sert pas."""
-    ptype, pid = (pour[0], str(pour[1])) if pour else (None, None)
+# Un partage `g` à quelqu'un de l'organisation `%(org)s` : elle, une de ses équipes, un de
+# ses membres. Tout le reste est dehors.
+_DANS_L_ORG_G = (
+    "((g.principal_type = 'org' AND g.principal_id = %(org)s::bigint::text) "
+    " OR (g.principal_type = 'group' AND EXISTS (SELECT 1 FROM org_groups e "
+    "     WHERE e.id::text = g.principal_id AND e.org_id = %(org)s::bigint)) "
+    " OR (g.principal_type = 'user' AND EXISTS (SELECT 1 FROM org_members o "
+    "     WHERE o.sub = g.principal_id AND o.org_id = %(org)s::bigint)))")
+
+
+def _a_qui_sert_le_pret(conn, app_id: int, pour: Optional[tuple[str, str]],
+                        org_id: Optional[int], a_tous: bool) -> None:
+    """Marque les partages de l'app, faits et en attente, que le prêt posé ne sert pas.
+    Sans `pour` : ceux de l'organisation perdent leur marque ; dehors, seulement `a_tous`."""
+    if pour is not None:
+        ptype, pid = pour[0], str(pour[1])
+        conn.execute(
+            "UPDATE resource_grants SET app_sans_pret = "
+            "(principal_type, principal_id) IS DISTINCT FROM (%(t)s::text, %(p)s::text) "
+            "WHERE resource_type = 'app' AND resource_id = %(app)s",
+            {"t": ptype, "p": pid, "app": str(app_id)})
+        conn.execute(
+            "UPDATE org_invitations SET resource_sans_pret = "
+            "NOT (%(t)s::text = 'email' AND lower(email) = lower(%(p)s::text)) "
+            "WHERE resource_kind = 'app' AND resource_id = %(app)s AND accepted_at IS NULL",
+            {"t": ptype, "p": pid, "app": str(app_id)})
+        return
     conn.execute(
-        "UPDATE resource_grants SET app_sans_pret = CASE WHEN %(t)s::text IS NOT NULL THEN "
-        "(principal_type, principal_id) IS DISTINCT FROM (%(t)s::text, %(p)s::text) END "
-        "WHERE resource_type = 'app' AND resource_id = %(app)s",
-        {"t": ptype, "p": pid, "app": str(app_id)})
-    conn.execute(
-        "UPDATE org_invitations SET resource_sans_pret = CASE WHEN %(t)s::text IS NOT NULL "
-        "THEN NOT (%(t)s::text = 'email' AND lower(email) = lower(%(p)s::text)) END "
-        "WHERE resource_kind = 'app' AND resource_id = %(app)s AND accepted_at IS NULL",
-        {"t": ptype, "p": pid, "app": str(app_id)})
+        "UPDATE resource_grants g SET app_sans_pret = NULL "
+        "WHERE g.resource_type = 'app' AND g.resource_id = %(app)s AND g.app_sans_pret "
+        f"AND (%(tous)s OR {_DANS_L_ORG_G})",
+        {"app": str(app_id), "org": org_id, "tous": a_tous})
+    if a_tous:
+        conn.execute(
+            "UPDATE org_invitations SET resource_sans_pret = NULL WHERE resource_kind = 'app' "
+            "AND resource_id = %s AND accepted_at IS NULL", (str(app_id),))
+
+
+def prives_du_pret(app_id: int, org_id: Optional[int], preteur: Optional[str]) -> int:
+    """Combien de personnes HORS de l'organisation tiennent l'app par les seuls partages
+    faits SANS ses données, adresses en attente comprises : celles que `a_tous` servirait."""
+    from ..org_store.invitations import _PENDING
+    from ._partage_vivant import PARTAGE_VIVANT_G
+    with _connect() as conn:
+        row = conn.execute(
+            "WITH p AS (SELECT g.principal_type AS t, g.principal_id AS i, "
+            "    g.app_sans_pret IS TRUE AS sans FROM resource_grants g "
+            f"  WHERE g.resource_type = 'app' AND g.resource_id = %(app)s AND {PARTAGE_VIVANT_G}), "
+            "gens AS ("
+            "  SELECT i AS sub, sans FROM p WHERE t = 'user' "
+            "  UNION ALL SELECT m.sub, sans FROM p JOIN org_members m "
+            "    ON t = 'org' AND m.org_id::text = i "
+            "  UNION ALL SELECT m.sub, sans FROM p JOIN org_group_members m "
+            "    ON t = 'group' AND m.group_id::text = i), "
+            "prives AS (SELECT sub FROM gens WHERE sub IS DISTINCT FROM %(preteur)s "
+            "  GROUP BY sub HAVING bool_and(sans)) "
+            "SELECT (SELECT COUNT(*) FROM prives WHERE NOT EXISTS (SELECT 1 FROM org_members o "
+            "    WHERE o.org_id = %(org)s::bigint AND o.sub = prives.sub)) "
+            "  + (SELECT COUNT(DISTINCT lower(email)) FROM org_invitations "
+            "     WHERE resource_kind = 'app' AND resource_id = %(app)s "
+            f"    AND resource_sans_pret AND {_PENDING}) AS n",
+            {"app": str(app_id), "org": org_id, "preteur": preteur}).fetchone()
+    return int(row["n"])
 
 
 def servis_par_le_pret(app_id: int, org_id: Optional[int], preteur: str) -> dict:

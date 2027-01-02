@@ -4248,7 +4248,8 @@ réception, jamais la page.
   `jetons_de_lien.aad_formulaire`) ; il n'existe pas sur un tableau `new_rows: "reject"`
   (son append modifierait une ligne). Il vaut **30 jours** par défaut (`expires_in_days`, 1 à
   365, à la création) ; `op=link` sans `row_id` le change ou rouvre un lien échu, à la même
-  adresse (`public_url_expires_at` le dit) ; pour une adresse neuve, `revoke_link` puis
+  adresse (`public_url_expires_at` le dit), et la réponse (`note`) rappelle alors que ceux
+  qui avaient ce lien y ont de nouveau accès ; pour une adresse neuve, `revoke_link` puis
   `link`. Le lien d'une LIGNE (`op=link row_id=…`) ne remplit
   qu'elle, à usage unique par défaut, 30 jours ; montré une fois (empreinte seule).
 - **L'agent prévenu** (`trigger_id`, optionnel) : un agent `webhook` de l'org, dont la
@@ -4324,6 +4325,9 @@ de clés, mort si elle le révoque ou perd l'accès, et dont chaque écriture se
 l'historique comme la sienne. Code : `capabilities/datastore/ecrivains_de_service.py`,
 table `datastore_service_writers`.
 
+- **Ce que l'ouverture donne** : le service peut MODIFIER toute ligne du tableau, pas
+  seulement en ajouter : une valeur déjà présente dans la colonne `key` désigne sa ligne, qui
+  que ce soit qui l'ait écrite. Un tableau à ne remplir que par lui se crée à part.
 - **Ouvrir** : qui GOUVERNE le tableau (`govern_ns`, le droit de le partager) l'ouvre à un
   rôle de service — `PUT /api/datastores/{datastore}/service-writers/{role}`, idempotent ;
   `DELETE` le referme, `GET …/service-writers` relit. Seul un tableau d'ORG s'ouvre

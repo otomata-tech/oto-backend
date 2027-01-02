@@ -127,7 +127,8 @@ def _preter(m, sub=None, enabled=True):
     if not enabled:
         return _app_op(m, sub, m["org"], op="act_as", enabled=False)
     rev = _app_op(m, sub, m["org"], op="get")["app"]["rev"]
-    return _app_op(m, sub, m["org"], op="act_as", enabled=True, expected_rev=rev)
+    return _app_op(m, sub, m["org"], op="act_as", enabled=True, expected_rev=rev,
+                   lend_to_all=True)       # le lecteur, hors de l'org, a l'app sans ses données
 
 
 # ── Sans prêt : le refus dit pourquoi ───────────────────────────────────────
@@ -445,6 +446,9 @@ def test_un_repartage_par_un_autre_gerant_ne_suspend_pas_le_pret(monde):
     _preter(m)
     db.grant_resource("app", str(m["app"]), "user", m["membre"], role="manager",
                       granted_by=m["auteur"])
+    for ns in db.apps.get(m["app"])["manifest"]["tables"].values():     # et ses tableaux
+        db.grant_resource("datastore_namespace", str(ns["table"]), "user", m["membre"],
+                          role="manager", granted_by=m["auteur"])
     nouveau = f"nouveau_{uuid.uuid4().hex[:8]}"
     db.upsert_user(nouveau, email=f"{nouveau}@example.test")
     tierce = org_store.create_org(f"t_{nouveau}", created_by=nouveau)

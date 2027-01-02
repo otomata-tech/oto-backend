@@ -29,6 +29,7 @@ import hashlib
 from typing import Any, Optional
 
 from .. import db
+from ._session_exigee import porteur_de_jeton
 from ._types import AuthzDenied, ResolvedCtx
 from .apps_manifeste import org_de_l_app
 
@@ -158,7 +159,8 @@ def publier(ctx: ResolvedCtx, row: dict, expected_rev: Optional[str], note: Opti
     try:
         out = db.app_versions.publish(row["id"], by=auteur, edited_by=ctx.sub,
                                       expected_rev=expected_rev,
-                                      manifest=manifest, note=_note(note))
+                                      manifest=manifest, note=_note(note),
+                                      **({"approuve": False} if porteur_de_jeton() else {}))
     except db.app_versions.NoDraft:
         raise AuthzDenied(409, "no_draft", "This app has no draft to publish.") from None
     except db.app_versions.DraftConflict as e:

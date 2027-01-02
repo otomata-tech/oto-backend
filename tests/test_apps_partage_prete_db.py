@@ -30,8 +30,8 @@ def test_a1_voir_montre_les_donnees_et_ne_modifie_rien(m):
                     "lender": {"sub": m["julie"], "email": f"{m['julie']}@example.test",
                                "at": P.ligne(m)["acts_as_at"], "current": True},
                     "tables_lent": ["factures", "fiches"], "tables_hidden": [],
-                    "can_fix": False, "people": 1, "people_outside": 1,
-                    "recipient_lent": True, "recipient_reason": None}
+                    "can_fix": False, "people": 1, "people_outside": 1, "people_outside_without": 0,
+                    "recipient_lent": True, "recipient_reason": None, "ask": None}
     assert set(data) == set(AppData.model_fields)
     assert P.lire(m) == ["fiches"] and P.lire(m, table="factures") == ["factures"]
     assert P.refus(P.ecrire, m) == "app_view_only"
@@ -308,8 +308,12 @@ def test_b4_un_gerant_hors_de_l_org(m):
     P.gerant(m, m["paul"], ("fiches", "factures"))
     tiers = f"tiers_{m['u']}"
     db.upsert_user(tiers, email=f"{tiers}@example.test")
-    data = P.partager(m, m["paul"], a=f"{tiers}@example.test",
+    assert P.refus(P.partager, m, m["paul"], a=f"{tiers}@example.test",
+                   expected_rev=P.rev(m)) == "cannot_extend_lending"
+    assert db.get_resource_grant("app", str(m["app"]), "user", tiers) is None
+    data = P.partager(m, m["paul"], a=f"{tiers}@example.test", lend_data=None,
                       expected_rev=P.rev(m))["data"]
+    assert data["recipient_reason"] == "not_member"
     assert (data["status"], data["reason"], data["can_fix"]) \
         == ("hidden", "not_member", False)
     assert P.ligne(m)["acts_as"] is None
@@ -343,11 +347,11 @@ def test_qui_gouverne_sans_lire_ne_prete_pas_et_n_apprend_pas_les_tableaux(m):
     db.set_user_role(m["chef"], "super_admin")
     assert ownership.can_govern(m["chef"], "app", str(m["app"]))
     assert not ownership.can_access(m["chef"], "app", str(m["app"]), "read")
-    data = P.partager(m, m["chef"], expected_rev=P.rev(m))["data"]
+    data = P.partager(m, m["chef"], lend_data=None, expected_rev=P.rev(m))["data"]
     assert data == {"status": "hidden", "reason": "not_manager", "lender": None,
                     "tables_lent": [], "tables_hidden": [], "can_fix": False, "people": 0,
-                    "people_outside": 0, "recipient_lent": False,
-                    "recipient_reason": "not_manager"}
+                    "people_outside": 0, "people_outside_without": 1, "recipient_lent": False,
+                    "recipient_reason": "not_manager", "ask": None}
     assert P.refus(P.preter, m, m["chef"]) == "unknown_app"
     assert P.ligne(m)["acts_as"] is None
 

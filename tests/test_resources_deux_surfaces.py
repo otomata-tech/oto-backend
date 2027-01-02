@@ -105,6 +105,9 @@ def test_le_schema_servi_de_la_surface_heritee_est_inchange():
     d'une app que l'appelant a lue, pour que le partage en prête les données). Défaut
     `None` : le partage se fait comme avant.
 
+    ⚠️ **Regravé le 2027-01-02, un champ OPTIONNEL ajouté : `lend_data`** (le destinataire
+    voit-il les données que l'app prête). Défaut `None` : oui dans l'organisation de l'app.
+
     Ce fichier `.json` EST la déclaration : le régénérer est un geste qui se voit en
     revue et qui se nomme, exactement comme `tests/api/api_routes_table.txt`. Toute
     évolution du contrat d'entrée de la gouvernance passe par `oto_resource_v2`, dont

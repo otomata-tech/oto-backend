@@ -390,6 +390,9 @@ REFUS: tuple[DeclaredError, ...] = (
     DeclaredError(400, "lend_data_app_share_only",
                   "`lend_data` sur autre chose que le partage d'une app à une personne, "
                   "une équipe ou une org"),
+    DeclaredError(403, "cannot_extend_lending",
+                  "`lend_data=true` par qui ne peut pas montrer les données de l'app à ce "
+                  "destinataire : rien n'est partagé, le message dit à qui s'adresser"),
     DeclaredError(400, "ttl_days_grant_only",
                   "`ttl_days` hors du partage d'une ressource à une personne, une équipe "
                   "ou une org (autre op, ou audience public/private)"),

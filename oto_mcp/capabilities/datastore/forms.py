@@ -365,6 +365,12 @@ def _delete_draft(ctx: ResolvedCtx, inp: FormInput) -> dict:
     return {"form": _vue(out)}
 
 
+#: Un lien échu redemandé : la même adresse se rouvre, pour tous ceux qui l'avaient.
+LIEN_ROUVERT = ("This link had expired: the SAME address has just been reopened, and everyone "
+                "who already had it can use it again. For a new address, op=revoke_link, then "
+                "op=link.")
+
+
 def _link(ctx: ResolvedCtx, inp: FormInput) -> dict:
     f = _form(ctx, inp.form)
     if inp.row_id is None:
@@ -378,10 +384,11 @@ def _link(ctx: ResolvedCtx, inp: FormInput) -> dict:
             pub, jeton = _nouveau_lien(int(f["id"]), ctx.sub, row_id=None,
                                        single_use=False, expires_at=echeance)
             return {"link": _lien_vue(pub, jeton)}
-        if inp.expires_in_days is not None or pub["expired"]:
+        rouvert = pub["expired"]
+        if inp.expires_in_days is not None or rouvert:
             # La même adresse, déjà remise : sa date repart d'aujourd'hui.
             pub = dbf.prolonger_lien(int(pub["id"]), echeance)
-        return {"link": _lien_vue(pub)}
+        return {"link": _lien_vue(pub), **({"note": LIEN_ROUVERT} if rouvert else {})}
     store = make_store(ctx.sub)
     try:
         store.get_row(str(f["ns_id"]), str(inp.row_id))

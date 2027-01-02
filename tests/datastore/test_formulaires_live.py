@@ -664,3 +664,16 @@ def test_prefill_ne_rend_que_les_champs_de_sa_ligne(banc):
     # Le lien PUBLIC ne relit jamais rien, même avec `prefill`.
     j = client.get(f"/f/{_jeton(avec['public_url'])}", headers={"Accept": "application/json"})
     assert j.json()["values"] is None
+
+
+def test_un_lien_echu_redemande_dit_que_le_meme_lien_est_rouvert(banc):
+    from oto_mcp.db._conn import _connect
+    client, org = banc
+    f = _creer(client, org, _tableau(org))
+    assert _op(client, org, op="link", form=f["id"]).json().get("note") is None
+    with _connect() as conn:
+        conn.execute("UPDATE datastore_form_links SET expires_at = now() - interval '1 day' "
+                     "WHERE form_id = %s", (f["id"],))
+    corps = _op(client, org, op="link", form=f["id"]).json()
+    assert corps["link"]["url"] == f["public_url"]
+    assert "SAME address" in corps["note"] and "reopened" in corps["note"]

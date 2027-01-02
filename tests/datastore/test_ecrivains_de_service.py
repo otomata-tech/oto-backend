@@ -56,6 +56,14 @@ def test_la_route_d_ecriture_est_celle_du_service_visitors():
         "POST", "/api/service/orgs/{id}/datastores/{datastore}/rows/batch")
 
 
+def test_ouvrir_un_tableau_dit_que_le_service_en_modifie_toute_ligne():
+    from oto_mcp.capabilities.registry import CAPABILITIES
+    dits = {c.key: c.description for c in CAPABILITIES}
+    assert "MODIFY ANY existing row" in dits["me.datastore.service_writer.put"]
+    assert "modify any row" in dits["me.datastore.service_writers.list"]
+    assert "any existing row" in dits["service.datastore.write_rows"]
+
+
 def test_le_service_visitors_passe(principal):
     p = principal("visitors")
     ctx = _cap("service.datastore.write_rows").authz(RawCtx(sub=p["sub"]))

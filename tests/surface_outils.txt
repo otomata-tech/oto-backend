@@ -628,7 +628,7 @@ oto_admin_tenant	admin_add admin_remove admins disable enable get key_clear keys
 oto_admin_unipile_seat	list release	e3671a6c4efb51d1
 oto_admin_user	get list set_role	fe90c33537874b74
 oto_admin_vault_health	-	fd3168d48576c83d
-oto_apps	act_as archive create delete_draft delete_source file files get grant_through_app join list move_source patch publish put_file put_source read_file reads restore revision revisions revoke_through_app roles set_drafts set_role set_scope source split unarchive unfile update validate	cf84eb6ea314ddf7
+oto_apps	act_as archive create delete_draft delete_source file files get grant_through_app join list move_source patch publish put_file put_source read_file reads restore revision revisions revoke_through_app roles set_drafts set_role set_scope source split unarchive unfile update validate	104397fd7e5e0fdc
 oto_call	-	6b4ca33383bb0eba
 oto_clear_group	-	fd3168d48576c83d
 oto_clear_org	-	fd3168d48576c83d
@@ -666,8 +666,8 @@ oto_profile	get update	bcb6908e4296dc31
 oto_project	activity archive copy create get handoff inventory link lint list list_templates publish_mcp rank_link runs unarchive unlink unpublish_mcp update	b3d696cca2f91c04
 oto_project_files	delete get list	dda9ed5f5f94085d
 oto_recipe	create describe get list propose publish run sample test versions	ede9e37c55ae35be
-oto_resource	get list share transfer unshare	547186c97f822f94
-oto_resource_v2	get list share transfer unshare	996e64d9a06b8d38
+oto_resource	get list share transfer unshare	7a973ecef55c576d
+oto_resource_v2	get list share transfer unshare	4e4fe3db999b10ab
 oto_run_thread	append read	44bbcd76833e2fd0
 oto_scheduled_emails	cancel list	8667993dedb8c784
 oto_search	-	bc9ec7089f5b4e82

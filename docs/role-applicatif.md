@@ -110,8 +110,9 @@ rôle applicatif (ni `public`, ni `pg_*`, ni le rôle des migrations, ni superut
 ni membre de ce rôle), puis `REVOKE ALL` sur toutes les tables et séquences du schéma —
 ce qui emporte aussi les droits par colonne —, puis les `GRANT` de la table. Le service ne
 crée aucune table temporaire : `TEMPORARY` sur la base est retiré au rôle et à `PUBLIC`
-quand le rôle des migrations possède la base ; sinon, le contrôle qui suit le nomme et la
-livraison échoue, jusqu'à ce que le propriétaire de la base le retire. Un objet du
+quand le rôle des migrations possède la base ; sinon, le contrôle qui suit décide : admis au
+rôle seul sur une [base créée par l'hébergeur](#une-base-créée-par-lhébergeur), refusé
+partout ailleurs, jusqu'à ce que le propriétaire de la base le retire. Un objet du
 schéma absent de la table, ou l'inverse, fait échouer la livraison et rien n'est appliqué :
 **une table neuve déclare ses droits dans le commit qui la crée**. Jamais d'`ALTER DEFAULT
 PRIVILEGES` : une table née d'une migration reçoit ses droits dans la même transaction.
@@ -156,6 +157,9 @@ lit dans `pg_catalog`.
   - qui reçoit un droit avec `GRANT OPTION`, sur une relation, une colonne, une fonction,
     un schéma ou la base ;
   - qui pose, ou reçoit, un privilège par défaut (`pg_default_acl`).
+
+  Deux points de cette liste sont admis sur une base créée par l'hébergeur, et là
+  seulement (section suivante).
   `EXECUTE`, donné à `PUBLIC` par défaut sur les fonctions ordinaires, n'entre pas dans
   le contrôle.
 - **Démarrage** (`role_applicatif.controler_le_demarrage`, en tête de
@@ -180,6 +184,35 @@ lit dans `pg_catalog`.
 - Régime d'avant la bascule : le démarrage le dit au journal, la sonde ne compare pas les
   droits. Sur une instance déclarée basculée (`OTO_MCP_ROLE_APPLICATIF_EXIGE`), ce régime
   est un refus.
+
+## Une base créée par l'hébergeur
+
+Une base créée par l'interface de l'hébergeur lui appartient, et l'ouvrir à un rôle y pose
+deux droits que le propriétaire du schéma ne peut pas retirer : `TEMPORARY` sur la base, et
+des privilèges par défaut du rôle de l'hébergeur, qui ne jouent que sur les objets que ce
+rôle crée lui-même. Le contrôle admet ces deux points, et rien d'autre. Aucun réglage : il
+lit les faits en base (`role_applicatif._BASE_DE_L_HEBERGEUR`), à la livraison, au démarrage
+et à la sonde.
+
+- **Le cas** : le propriétaire de la base n'est le propriétaire d'aucune relation du schéma
+  de l'application, aucun de ces propriétaires n'est membre de son rôle (`SET ROLE`
+  suffirait à retirer les deux droits), et le rôle applicatif non plus. Le propriétaire du
+  schéma se lit sur ses relations, pas sur le schéma : depuis PostgreSQL 15, `public`
+  appartient à `pg_database_owner`, donc au propriétaire de la base, sur toute base.
+- **`TEMPORARY` sur la base** : admis au rôle, refusé si `PUBLIC` l'a aussi. Une table
+  temporaire ne vit que dans la session du rôle ; la fonction `SECURITY DEFINER` admise met
+  `pg_temp` en dernier dans son `search_path`.
+- **Un privilège par défaut** : admis s'il est posé par le propriétaire de la base, que
+  celui-ci ne possède aucun objet du schéma de l'application, et qu'aucun de ses privilèges
+  par défaut ne donne à `PUBLIC` plus que PostgreSQL ne le fait seul. Dès qu'il possède un
+  objet du schéma : refus. Les objets d'une extension (`pg_depend`, `deptype = 'e'`) ne
+  comptent pas : c'est l'hébergeur qui installe les extensions. Une relation, elle, compte
+  toujours.
+
+`CREATE` ou un droit transmissible sur la base, un privilège par défaut posé par un autre
+rôle, l'appartenance au rôle de l'hébergeur : refusés comme ailleurs. Quand la base
+appartient au propriétaire du schéma, rien de ceci ne joue. Essais :
+`tests/test_role_applicatif_hebergeur.py`.
 
 ## Les commandes d'exploitation du propriétaire
 

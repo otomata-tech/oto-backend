@@ -243,11 +243,68 @@ SECURITY_DEFINER_ADMISES: dict[str, tuple[str, str]] = _securite_definer_admises
 #: Les seuls droits qu'un objet du schéma peut donner au rôle, ou à PUBLIC.
 PRIVILEGES_ADMIS: frozenset[str] = frozenset({"SELECT", "INSERT", "UPDATE", "DELETE", "USAGE"})
 
+# Une base créée par l'hébergeur, et restée à lui : deux droits s'y ajoutent, que le
+# propriétaire du schéma ne peut pas retirer. Rien ne se déclare ; les faits lus en base
+# décident, et ces colonnes n'ouvrent que `temporary_base` et `par_defaut` de `_EXCES`.
+#
+# `base_a_l_hebergeur` : aucun propriétaire d'une relation du schéma de l'application n'est
+# le propriétaire de la base, ni membre de son rôle (il pourrait retirer ces droits : c'est
+# la condition d'`appliquer`), et le rôle applicatif non plus. Les relations font foi, pas
+# `nspowner` : depuis PostgreSQL 15, `public` est à `pg_database_owner` sur toute base.
+# Aucune relation : faux.
+# `temporary_public` : PUBLIC a aussi TEMPORARY ; le droit n'est admis qu'au rôle.
+# `hebergeur_possede` : le propriétaire de la base possède un objet du schéma, quel que soit
+# son genre (une relation ferme déjà `base_a_l_hebergeur`). Les objets d'une extension
+# ('e') n'y comptent pas : c'est l'hébergeur qui installe les extensions.
+# `defaut_public` : ses droits par défaut donnent à PUBLIC plus que PostgreSQL seul (une
+# entrée globale recopie EXECUTE sur les fonctions et USAGE sur les types).
+_BASE_DE_L_HEBERGEUR = """
+    SELECT b.datdba,
+      COALESCE((SELECT bool_and(NOT pg_has_role(c.relowner, b.datdba, 'MEMBER'))
+                FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = current_schema()
+                  AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')), false)
+        AND NOT pg_has_role(r.oid, b.datdba, 'MEMBER') AS base_a_l_hebergeur,
+      has_database_privilege('public', b.oid, 'TEMPORARY') AS temporary_public,
+      EXISTS (
+        SELECT 1 FROM (
+          SELECT 'pg_proc'::regclass AS cat, oid, proowner AS proprio, pronamespace AS nsp
+            FROM pg_proc
+          UNION ALL SELECT 'pg_type'::regclass, oid, typowner, typnamespace FROM pg_type
+          UNION ALL SELECT 'pg_operator'::regclass, oid, oprowner, oprnamespace
+            FROM pg_operator
+          UNION ALL SELECT 'pg_opclass'::regclass, oid, opcowner, opcnamespace
+            FROM pg_opclass
+          UNION ALL SELECT 'pg_opfamily'::regclass, oid, opfowner, opfnamespace
+            FROM pg_opfamily
+          UNION ALL SELECT 'pg_collation'::regclass, oid, collowner, collnamespace
+            FROM pg_collation
+          UNION ALL SELECT 'pg_conversion'::regclass, oid, conowner, connamespace
+            FROM pg_conversion
+          UNION ALL SELECT 'pg_ts_config'::regclass, oid, cfgowner, cfgnamespace
+            FROM pg_ts_config
+          UNION ALL SELECT 'pg_ts_dict'::regclass, oid, dictowner, dictnamespace
+            FROM pg_ts_dict
+          UNION ALL SELECT 'pg_statistic_ext'::regclass, oid, stxowner, stxnamespace
+            FROM pg_statistic_ext
+        ) o JOIN pg_namespace n ON n.oid = o.nsp
+        WHERE n.nspname = current_schema() AND o.proprio = b.datdba
+          AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                          WHERE d.classid = o.cat AND d.objid = o.oid
+                            AND d.deptype = 'e')) AS hebergeur_possede,
+      EXISTS (SELECT 1 FROM pg_default_acl d, aclexplode(d.defaclacl) a
+              WHERE d.defaclrole = b.datdba AND a.grantee = 0
+                AND NOT (d.defaclnamespace = 0 AND (d.defaclobjtype, a.privilege_type)
+                         IN (('f', 'EXECUTE'), ('T', 'USAGE')))) AS defaut_public
+    FROM pg_database b, r WHERE b.datname = current_database()
+"""
+
 # Ce qui fait d'un rôle autre chose qu'un rôle applicatif. UN prédicat, évalué pour un rôle
 # NOMMÉ : par le propriétaire avant d'accorder (`appliquer`), par le service sur lui-même
 # au démarrage et par la sonde (`verifier_le_role`).
-_EXCES = """
-    WITH r AS (SELECT * FROM pg_roles WHERE rolname = %(role)s)
+_EXCES = f"""
+    WITH r AS (SELECT * FROM pg_roles WHERE rolname = %(role)s),
+         h AS ({_BASE_DE_L_HEBERGEUR})
     SELECT
       r.rolsuper AS superutilisateur, r.rolcreaterole AS createrole,
       r.rolcreatedb AS createdb, r.rolbypassrls AS bypassrls, r.rolreplication AS replication,
@@ -258,7 +315,8 @@ _EXCES = """
       ARRAY(SELECT n.nspname FROM pg_namespace n
             WHERE has_schema_privilege(r.oid, n.oid, 'CREATE') ORDER BY 1) AS create_schemas,
       has_database_privilege(r.oid, current_database(), 'CREATE') AS create_base,
-      has_database_privilege(r.oid, current_database(), 'TEMPORARY') AS temporary_base,
+      has_database_privilege(r.oid, current_database(), 'TEMPORARY')
+        AND NOT (h.base_a_l_hebergeur AND NOT h.temporary_public) AS temporary_base,
       EXISTS (SELECT 1 FROM pg_class c WHERE pg_has_role(r.oid, c.relowner, 'MEMBER'))
         OR EXISTS (SELECT 1 FROM pg_proc f WHERE pg_has_role(r.oid, f.proowner, 'MEMBER'))
         OR EXISTS (SELECT 1 FROM pg_type t WHERE pg_has_role(r.oid, t.typowner, 'MEMBER'))
@@ -386,10 +444,12 @@ _EXCES = """
             ORDER BY 1) AS transmissibles,
       ARRAY(SELECT DISTINCT format('%%s:%%s', COALESCE(n.nspname, '*'), d.defaclobjtype)
             FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
-            WHERE d.defaclrole = r.oid
-               OR EXISTS (SELECT 1 FROM aclexplode(d.defaclacl) a WHERE a.grantee = r.oid)
+            WHERE (d.defaclrole = r.oid
+                   OR EXISTS (SELECT 1 FROM aclexplode(d.defaclacl) a WHERE a.grantee = r.oid))
+              AND NOT (h.base_a_l_hebergeur AND d.defaclrole = h.datdba
+                       AND NOT h.hebergeur_possede AND NOT h.defaut_public)
             ORDER BY 1) AS par_defaut
-    FROM r
+    FROM r, h
 """
 
 
@@ -411,7 +471,12 @@ def exces_du_role(conn, role: str) -> list[str]:
     l'application ; TEMPORARY sur la base ; une fonction SECURITY DEFINER dans le schéma
     de l'application, hors `SECURITY_DEFINER_ADMISES` ; hors de ce schéma, une fonction
     SECURITY DEFINER exécutable par PUBLIC ou un droit DML à PUBLIC ; un droit reçu avec
-    GRANT OPTION ; un privilège par défaut (`pg_default_acl`) posé par le rôle ou à lui."""
+    GRANT OPTION ; un privilège par défaut (`pg_default_acl`) posé par le rôle ou à lui.
+
+    Sur une base créée par l'hébergeur et restée à lui (`_BASE_DE_L_HEBERGEUR`), et là
+    seulement, deux points sont admis : TEMPORARY sur la base, donné au rôle et pas à
+    PUBLIC ; un privilège par défaut posé par le propriétaire de la base, s'il ne possède
+    aucun objet du schéma de l'application et ne donne rien par défaut à PUBLIC."""
     definer = sorted(SECURITY_DEFINER_ADMISES.items())
     r = conn.execute(_EXCES, {"role": role, "admises": sorted(APPARTENANCES_ADMISES),
                               "admis": sorted(PRIVILEGES_ADMIS),
@@ -496,7 +561,7 @@ def appliquer(conn, role: str) -> None:
     conn.execute(sql.SQL("REVOKE ALL ON ALL SEQUENCES IN SCHEMA {s} FROM {r}").format(s=s, r=r))
     # Le service ne crée aucune table temporaire : TEMPORARY sur la base est retiré au rôle
     # et à PUBLIC, qui le donne par défaut. Seul le propriétaire de la base le peut ; sinon,
-    # le prédicat ci-dessous le nomme et rien n'est appliqué.
+    # le prédicat ci-dessous décide (`_BASE_DE_L_HEBERGEUR`) : admis au rôle seul, ou refusé.
     base = conn.execute("SELECT current_database() AS b, pg_has_role(current_user, datdba, "
                         "'MEMBER') AS proprietaire FROM pg_database "
                         "WHERE datname = current_database()").fetchone()

@@ -1,11 +1,9 @@
 ## prerequisite — get an apollo key
 
 create an api key in the developer/api settings of your [apollo](https://app.apollo.io) account.
-- paste it into your oto connectors on `/account`
+- paste it into your oto connectors on `/account` — apollo is **byo** (everyone brings their own key)
+- your own key, your team's or your org's: without one, the call is refused with the link to this card
 - the key inherits the credits of your apollo plan
-- **only company and people search/enrichment** (below) allows
-  a free-tier platform key (daily quota) if you do not set your own — it
-  queries Apollo's SHARED database, the same for everyone.
 - quota exhausted: `apollo_match_person` refuses by NAMING the counter (`used/limit`) and
   says it resets at midnight — the response of a successful call also carries `platform_quota`
   (`used`/`limit`/`remaining`) so you can stop before the refusal in the middle of a batch. Set your
@@ -19,8 +17,8 @@ create an api key in the developer/api settings of your [apollo](https://app.apo
   1) as well as personal emails (separate pot, plan-dependent scale — gap not measured,
   so not debitable either). `apollo_match_person` keeps working without your key, it
   simply returns no mobile, no direct dial, and no personal email.
-- **contacts, sequences, emails and conversations are BYO-only** — no platform fallback
-  on these tools, you need your own key. Not only to write: even listing or
+- **contacts, sequences, emails and conversations are BYO-only** — on these tools you
+  need your own key. Not only to write: even listing or
   reading them returns YOUR data (your contact book, your connected mailboxes, the content
   of your sent emails, your call transcripts) — a pooled platform key
   would expose that to any other oto user.

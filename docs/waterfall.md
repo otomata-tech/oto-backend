@@ -392,7 +392,7 @@ Mesuré sur une vraie société (~360 personnes en base) :
   décompte un quota d'appels de la clé** (`limitation`, −1 par appel quelle que soit la
   `size`) : l'étape est `quota_only` — elle ne compte pas dans `max_paid_steps` et ses
   pages se lisent comme une recherche gratuite, mais elle GARDE sa place dans l'ordre (un
-  `free` passerait devant l'Apollo de la clé partagée : un quota partagé n'est pas rien) —
+  `free` passerait devant l'Apollo d'une clé partagée : un quota partagé n'est pas rien) —
   et des pages de 100 sous `qualify` (moins d'appels). **Sur la clé de l'appelant** (perso,
   équipe ou org), l'ordre par défaut la met **en tête** des clés de l'appelant (derrière
   les seules étapes gratuites, aucune chez les gens), devant Apollo même sur sa propre

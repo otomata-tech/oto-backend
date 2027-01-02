@@ -174,11 +174,11 @@ def test_group_scope_is_the_ACTIVE_team_and_only_one_of_his(monkeypatch):
 # Les connecteurs à `platform_key_open` — fait de PRODUIT, inchangé par la vague 2 :
 # basculer un connecteur sur la chaîne n'éteint pas son free-tier (celle décision-là
 # se prend connecteur par connecteur — fullenrich le 12/08, hunter et serpapi le
-# 21/12/2026 : chaque client apporte sa clé).
+# 21/12/2026, apollo en 01/2027 : chaque client apporte sa clé).
 FREE_TIER_OTHERS = ("serper", "reddit", "sirene", "kaspr",
-                    "unipile", "apollo", "searchapi",
+                    "unipile", "searchapi",
                     "tavily")  # 26/08 : socle recherche web, ouvert sans quota (GO du partenaire)
-CLOSED_FREE_TIER = ("fullenrich", "hunter", "serpapi")
+CLOSED_FREE_TIER = ("fullenrich", "hunter", "serpapi", "apollo")
 
 # Vague 2 (23/08) : chaînés SANS toucher leur flag — arêtes semées au boot, révocation
 # vraie, metering d'arête ; un appelant sans arête retombe sur le chemin ouvert.
@@ -246,7 +246,7 @@ def test_wave2_revocation_cuts_access_even_on_open_key(monkeypatch):
 
 def test_only_decided_connectors_lost_their_free_tier_flag():
     """`platform_key_open` s'éteint pour les connecteurs où la décision a été prise
-    (fullenrich, puis hunter et serpapi le 21/12/2026) — vague 2 comprise : chaîner un
+    (fullenrich, puis hunter et serpapi le 21/12/2026, puis apollo) — vague 2 comprise : chaîner un
     connecteur n'éteint PAS son free-tier. Le flag survivant des autres est un fait de
     produit — l'éteindre en passant serait couper un free-tier sans le décider."""
     for nom in CLOSED_FREE_TIER:

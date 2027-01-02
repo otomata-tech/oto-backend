@@ -187,6 +187,13 @@ _CLE_PRISE_LE = "prise_le"
 _FORFAIT_SQL = (f"COALESCE({{a}}.payload->'{_CHAMP_PLATEFORME}'->>'{_CLE_FORFAIT}', "
                 "{a}.sub)")
 
+#: La clé de `_plateforme` qui dit QUEL COMPTE du porteur sert un travail pris
+#: (`user_model_subscriptions.id`, 18/12/2026) — une personne peut en connecter
+#: plusieurs par famille. Posée à chaque réservation d'un travail d'abonnement, à côté
+#: de `_CLE_FORFAIT` ; lue par la sérialisation (un travail à la fois PAR COMPTE), la
+#: remise du sandbox, la sonde et le rapport de forfait.
+_CLE_COMPTE = "abonnement_id"
+
 
 ENV_RUNS_PAR_COMPTE = "OTO_ABONNEMENT_RUNS_PAR_COMPTE"
 RUNS_PAR_COMPTE_MAX = 4
@@ -207,47 +214,54 @@ def runs_par_compte() -> int:
         defaut=1, mini=1, maxi=RUNS_PAR_COMPTE_MAX)
 
 
-def _en_vol(porteur: str, famille: str, *, borne: int = 1, sauf: str = "") -> str:
-    """« L'abonnement `porteur` de `famille` sert déjà `borne` travaux ou plus » — la
-    seule écriture de la borne, que la file, le pool et `_deja_en_vol` lisent. Tous ses
-    travaux en vol comptent, les siens comme ceux qu'il sert au pool d'une org.
+def _compte_sql(a: str) -> str:
+    """Le COMPTE qui sert le travail `a`, en SQL : celui que la réservation a écrit,
+    sinon — un travail pris avant la clé — le plus ancien compte de son porteur (le
+    seul qu'il avait alors). NULL si le porteur n'a aucun compte."""
+    return (f"COALESCE(({a}.payload->'{_CHAMP_PLATEFORME}'->>'{_CLE_COMPTE}')::bigint, "
+            f"(SELECT MIN(o.id) FROM user_model_subscriptions o "
+            f"  WHERE o.sub = {_FORFAIT_SQL.format(a=a)} "
+            f"    AND o.famille = {a}.payload->>'model_family'))")
 
-    ⚠️ **Un abonnement PRÊTÉ sert UN travail**, quelle que soit `borne` : dès qu'un prêt
-    existe pour ce compte et cette famille (à n'importe quelle org), ou qu'un de ses
-    travaux en vol vient du pool (un prêt retiré pendant qu'il sert), un seul travail en
-    vol suffit à le remplir. À 1, la règle est déjà celle-là.
+
+def _en_vol(compte: str, famille: str, *, borne: int = 1, sauf: str = "") -> str:
+    """« Le COMPTE `compte` (un `id` SQL) de `famille` sert déjà `borne` travaux ou plus » —
+    la seule écriture de la borne, que la file, le pool et `_deja_en_vol` lisent. Deux
+    comptes d'une même personne sont deux bacs à sable : ils se comptent à part. Tous les
+    travaux en vol d'un compte comptent, ceux de son titulaire comme ceux du pool d'une org.
+
+    ⚠️ **Un compte PRÊTÉ sert UN travail**, quelle que soit `borne` : dès qu'un prêt existe
+    pour lui (à n'importe quelle org ; un autre compte de la personne ne compte pas), ou
+    qu'un de ses travaux en vol vient du pool (un prêt retiré pendant qu'il sert), un seul
+    travail en vol suffit à le remplir. À 1, la règle est déjà celle-là.
 
     `borne` : un entier du code (`runs_par_compte`), écrit dans la requête et non passé en
     paramètre — le fragment s'insère au milieu de paramètres positionnels. `sauf` : le
     travail à ne pas compter (`_deja_en_vol`).
 
-    À 1, un `EXISTS` nu. ⚠️ Au-delà, un compte GROUPÉ, sans référence au travail examiné :
-    PostgreSQL le calcule une fois par réservation. Corrélé (`EXISTS … OFFSET`), il
-    relisait les travaux en vol pour chaque travail dû (mesuré : 108 ms contre 6, mille
-    travaux dus). Le prêt se lit par GROUPE, sur la clé primaire de sa table : jamais par
-    travail dû. Les NULL s'écartent des deux côtés : comme l'`EXISTS`, la clause vaut
-    vrai ou faux, jamais NULL (un `NOT IN` sur NULL écarterait le travail sans un mot)."""
-    forfait, exclu = _FORFAIT_SQL.format(a="vol"), f" AND vol.id <> {sauf}" if sauf else ""
-    if borne == 1:
-        return f"""EXISTS (
-                SELECT 1 FROM runner_jobs vol
-                 WHERE vol.status = 'claimed' AND vol.lease_until > NOW()
-                   AND vol.payload->>'model_family' = {famille}
-                   AND {forfait} = {porteur}{exclu})"""
-    return f"""COALESCE(({famille}, {porteur}) IN (
-                SELECT v.famille, v.porteur
+    ⚠️ Un ensemble SANS référence au travail examiné : PostgreSQL le calcule une fois par
+    réservation, et y cherche chaque compte. Corrélé (`EXISTS`), il relisait les travaux en
+    vol, et le compte de chacun (`_compte_sql`), pour chaque travail dû. `OFFSET 0` : le
+    compte d'un travail en vol se calcule une fois, pas à chacun de ses emplois. Les NULL
+    s'écartent des deux côtés : la clause vaut vrai ou faux, jamais NULL (un `NOT IN` sur
+    NULL écarterait le travail sans un mot)."""
+    exclu = f" AND vol.id <> {sauf}" if sauf else ""
+    pleins = "" if borne == 1 else f"""
+                 GROUP BY v.famille, v.compte
+                HAVING COUNT(*) >= {int(borne)} OR BOOL_OR(v.du_pool)
+                    OR v.compte IN (SELECT pr.subscription_id
+                                      FROM user_model_subscription_loans pr
+                                     WHERE pr.subscription_id IS NOT NULL)"""
+    return f"""COALESCE(({famille}, {compte}) IN (
+                SELECT v.famille, v.compte
                   FROM (SELECT vol.payload->>'model_family' AS famille,
-                               {forfait} AS porteur,
+                               {_compte_sql("vol")} AS compte,
                                vol.payload->'{_CHAMP_PLATEFORME}'->>'{_CLE_POOL}' = 'true'
                                    AS du_pool
                           FROM runner_jobs vol
-                         WHERE vol.status = 'claimed' AND vol.lease_until > NOW(){exclu}) v
-                 WHERE v.famille IS NOT NULL AND v.porteur IS NOT NULL
-                 GROUP BY v.famille, v.porteur
-                HAVING COUNT(*) >= {int(borne)} OR BOOL_OR(v.du_pool)
-                    OR EXISTS (SELECT 1 FROM user_model_subscription_loans pr
-                                WHERE pr.sub = v.porteur AND pr.famille = v.famille)),
-                FALSE)"""
+                         WHERE vol.status = 'claimed' AND vol.lease_until > NOW(){exclu}
+                        OFFSET 0) v
+                 WHERE v.famille IS NOT NULL AND v.compte IS NOT NULL{pleins}), FALSE)"""
 
 
 _CHARGE_PRISE = f"CASE WHEN clos.a IS NULL THEN j.payload ELSE {_TRACE_RUN_CLOS} END"
@@ -255,18 +269,24 @@ _CHARGE_PRISE = f"CASE WHEN clos.a IS NULL THEN j.payload ELSE {_TRACE_RUN_CLOS}
 #: La famille du travail examiné par la réservation.
 _FAMILLE_RJ = "rj.payload->>'model_family'"
 
-#: L'abonnement personnel du demandeur `rj.sub` SERT l'org du travail (08/10/2026) :
-#: ouvert dans cette org (`user_model_subscription_orgs`) ET la personne en est
-#: toujours membre. Une seule écriture, lue par la réservation (sinon le travail
-#: ATTEND) et par le repli (sinon il ne replie pas : un travail qui attend parce que
-#: l'abonnement n'est pas ouvert ici n'est pas un travail bloqué par un plafond).
-_ABONNEMENT_OUVERT_ICI = f"""(rj.org_id IS NULL OR EXISTS (
-                                 SELECT 1 FROM user_model_subscription_orgs u
-                                   JOIN org_members om
-                                     ON om.org_id = u.org_id AND om.sub = u.sub
-                                  WHERE u.sub = rj.sub
-                                    AND u.famille = {_FAMILLE_RJ}
-                                    AND u.org_id = rj.org_id))"""
+
+def _ouvert_ici(ab: str) -> str:
+    """SQL : le COMPTE `ab` (un alias de `user_model_subscriptions`) SERT l'org du
+    travail `rj` (08/10/2026, par compte depuis le 18/12/2026) : ouvert dans cette org
+    (`user_model_subscription_orgs`) ET la personne en est toujours membre. Une seule
+    écriture, lue par la réservation (sinon le compte ne sert pas, et sans autre compte
+    le travail ATTEND) et par le repli (un compte qui n'est pas ouvert ici ne compte
+    pas : un travail qui attend pour ça n'est pas bloqué par un plafond).
+
+    ⚠️ `u.sub` et `u.famille` répètent ce que `subscription_id` dit déjà : c'est la clé
+    `(sub, famille, org_id)`, et sans eux chaque travail dû relit toute la table."""
+    return f"""(rj.org_id IS NULL OR EXISTS (
+                    SELECT 1 FROM user_model_subscription_orgs u
+                      JOIN org_members om
+                        ON om.org_id = u.org_id AND om.sub = u.sub
+                     WHERE u.subscription_id = {ab}.id
+                       AND u.sub = {ab}.sub AND u.famille = {ab}.famille
+                       AND u.org_id = rj.org_id))"""
 
 
 def _par_le_pool(sonde: bool = False) -> str:
@@ -276,7 +296,7 @@ def _par_le_pool(sonde: bool = False) -> str:
     from .org_subscription_pool import sql_par_le_pool, sql_propre_sert
     return sql_par_le_pool(
         "rj.org_id", _FAMILLE_RJ, "rj.fleet_id IS NOT NULL",
-        sql_propre_sert("rj.sub", _FAMILLE_RJ, _ABONNEMENT_OUVERT_ICI, sonde), sonde)
+        sql_propre_sert("rj.sub", _FAMILLE_RJ, _ouvert_ici, sonde), sonde)
 
 
 def _fragments_abonnement(abonnement: bool, sonde: bool = False) -> dict:
@@ -287,7 +307,7 @@ def _fragments_abonnement(abonnement: bool, sonde: bool = False) -> dict:
     **Voie personnelle** (mode `personnel` réglé, ou sans mode quand l'abonnement du
     demandeur sert ici) — le travail tourne sur l'abonnement de SON demandeur, `rj.sub` :
 
-    1. Un nombre BORNÉ de travaux à la fois par ABONNEMENT : UN, sauf réglage de
+    1. Un nombre BORNÉ de travaux à la fois par COMPTE d'abonnement : UN, sauf réglage de
        l'instance (`runs_par_compte`). Le bac à sable est celui de la personne,
        et deux exécutions concurrentes y partagent une même session : le
        rafraîchissement du jeton se joue entre elles. Tant que ce n'est pas mesuré
@@ -324,47 +344,66 @@ def _fragments_abonnement(abonnement: bool, sonde: bool = False) -> dict:
     from .org_subscription_pool import PRET_VIVANT, preteur_servable
     PRETEUR_SERVABLE = preteur_servable(sonde)
     return {
-        "colonnes_forfait": ", pret.sub AS preteur, COALESCE(pret.sub, rj.sub) AS forfait",
+        "colonnes_forfait": (", pret.sub AS preteur, COALESCE(pret.sub, rj.sub) AS forfait,"
+                             " COALESCE(pret.compte, compte.id) AS compte"),
         # ⚠️ LATERAL, et `FOR UPDATE OF rj` (écrit dans la prise, pour les deux
         # modes) : la ligne du prêteur n'est pas verrouillée (une jointure externe ne
         # se verrouille pas), la course entre deux prises sur le même prêteur se
         # tranche au verrou consultatif de `_deja_en_vol`.
         # `viap` : CE travail passe-t-il par le pool ? Lu une fois, par la prise et
-        # par le choix du prêteur.
-        "jointure_pret": f"""CROSS JOIN LATERAL (SELECT {_par_le_pool(sonde)} AS actif) viap
+        # par le choix du prêteur. ⚠️ `OFFSET 0` : sans lui, PostgreSQL déplie la sous-
+        # requête et la recalcule à chacun de ses trois emplois, pour chaque travail dû.
+        "jointure_pret": f"""CROSS JOIN LATERAL (SELECT {_par_le_pool(sonde)} AS actif
+                                     OFFSET 0) viap
                 LEFT JOIN LATERAL (
-                    SELECT l.sub FROM user_model_subscription_loans l
+                    SELECT l.sub, ab.id AS compte FROM user_model_subscription_loans l
                       {PRET_VIVANT}
                      WHERE viap.actif
                        AND l.org_id = rj.org_id AND l.famille = {_FAMILLE_RJ}
                        AND {PRETEUR_SERVABLE}
-                       AND NOT {_en_vol("l.sub", "l.famille")}
-                     ORDER BY l.servi_at NULLS FIRST, l.created_at, l.sub
-                     LIMIT 1) pret ON TRUE""",
+                       AND NOT {_en_vol("ab.id", "l.famille")}
+                     ORDER BY l.servi_at NULLS FIRST, l.created_at, l.sub, ab.id
+                     LIMIT 1) pret ON TRUE
+                -- La voie personnelle : le COMPTE du demandeur qui servira — ouvert
+                -- dans CETTE org (08/10/2026, par compte), servable, libre ; le moins
+                -- récemment servi d'abord (`servi_at`, NULL en tête). Aucun : le
+                -- travail ATTEND.
+                LEFT JOIN LATERAL (
+                    SELECT ab.id FROM user_model_subscriptions ab
+                     WHERE NOT viap.actif
+                       AND ab.sub = rj.sub AND ab.famille = {_FAMILLE_RJ}
+                       AND ab.statut NOT IN ('needs_login', 'disconnected')
+                       AND NOT {user_subscriptions.pause_en_vigueur('ab', sonde)}
+                       AND {_ouvert_ici("ab")}
+                       AND NOT {_en_vol("ab.id", _FAMILLE_RJ, borne=runs_par_compte())}
+                     -- Un compte CONNECTÉ d'abord : un plafond ancien qu'un worker
+                     -- qui sonde peut servir ne passe pas devant un compte qui sert.
+                     ORDER BY ab.statut = 'paused_limit', ab.servi_at NULLS FIRST, ab.id
+                     LIMIT 1) compte ON TRUE""",
         "clause_abonnement": f"""AND CASE WHEN viap.actif
-                        THEN pret.sub IS NOT NULL
-                        ELSE NOT {_en_vol("rj.sub", _FAMILLE_RJ, borne=runs_par_compte())}
-                             -- L'abonnement du demandeur sert CETTE org (08/10/2026) :
-                             -- ouvert par org, une à une ; sinon le travail ATTEND.
-                             AND {_ABONNEMENT_OUVERT_ICI}
-                             AND NOT EXISTS (
-                                 SELECT 1 FROM user_model_subscriptions ab
-                                  WHERE ab.sub = rj.sub
-                                    AND ab.famille = {_FAMILLE_RJ}
-                                    AND (ab.statut IN ('needs_login', 'disconnected')
-                                         OR {user_subscriptions.pause_en_vigueur('ab', sonde)}))
+                        THEN pret.compte IS NOT NULL
+                        ELSE compte.id IS NOT NULL
+                             -- Un travail SANS org d'un demandeur SANS compte : pris,
+                             -- pour que la remise l'arrête en le disant
+                             -- (`_avec_abonnement`) — le comportement d'avant les comptes.
+                             OR (rj.org_id IS NULL AND NOT EXISTS (
+                                     SELECT 1 FROM user_model_subscriptions aucun
+                                      WHERE aucun.sub = rj.sub
+                                        AND aucun.famille = {_FAMILLE_RJ}
+                                        AND aucun.sandbox_id IS NOT NULL))
                    END""",
         "charge_prise": f"""(SELECT jsonb_set(
                         c.charge, '{{{_CHAMP_PLATEFORME}}}',
                         COALESCE(c.charge->'{_CHAMP_PLATEFORME}', '{{}}'::jsonb)
                         || jsonb_build_object('{_CLE_FORFAIT}', pris.forfait,
+                                              '{_CLE_COMPTE}', pris.compte,
                                               '{_CLE_POOL}', pris.preteur IS NOT NULL,
                                               '{_CLE_PRISE_LE}', NOW()))
                      FROM (SELECT COALESCE({_CHARGE_PRISE}, '{{}}'::jsonb) AS charge) c)""",
         # `fleet_id` : la remise refuse une flotte hors pool (`_avec_abonnement`) — un
         # passage armé en pool, dont l'org est repassée en personnel, ferait sinon
         # payer le forfait de son créateur pour le travail de tous.
-        "retour_preteur": ", j.fleet_id, pris.preteur AS _preteur",
+        "retour_preteur": ", j.fleet_id, pris.preteur AS _preteur, pris.compte AS _compte",
     }
 
 
@@ -1247,6 +1286,7 @@ def claim_next_job(org_id: Optional[int], worker_sub: str,
         row = dict(row) if row else None
         if abonnement:
             preteur = row.pop("_preteur", None) if row else None
+            compte = row.pop("_compte", None) if row else None
             if row and _deja_en_vol(conn, row):
                 # Un autre worker a pris, AU MÊME INSTANT, un autre travail servi par
                 # le MÊME abonnement (le même demandeur, ou le même prêteur du pool).
@@ -1255,13 +1295,16 @@ def claim_next_job(org_id: Optional[int], worker_sub: str,
                 # sur un autre prêteur s'il y en a un de libre.
                 conn.execute("ROLLBACK TO SAVEPOINT prise_abonnement")
                 row = None
-            elif row and preteur:
-                # Le tourniquet du pool : ce prêteur passe en DERNIER, dans toutes
-                # les orgs auxquelles il prête (un forfait, une file d'attente).
-                conn.execute(
-                    "UPDATE user_model_subscription_loans SET servi_at = NOW() "
-                    "WHERE sub = %s AND famille = %s",
-                    (preteur, (row.get("payload") or {}).get("model_family")))
+            elif row and compte is not None:
+                # Les tourniquets : ce COMPTE passe en DERNIER — parmi les comptes de
+                # son titulaire (voie personnelle), et, prêté, dans toutes les orgs
+                # auxquelles il l'est (un forfait, une file d'attente).
+                conn.execute("UPDATE user_model_subscriptions SET servi_at = NOW() "
+                             "WHERE id = %s", (compte,))
+                if preteur:
+                    conn.execute(
+                        "UPDATE user_model_subscription_loans SET servi_at = NOW() "
+                        "WHERE subscription_id = %s", (compte,))
             conn.execute("RELEASE SAVEPOINT prise_abonnement")
     return row
 
@@ -1461,9 +1504,10 @@ def _jointures_de_repli(seuil_defaut_pct: int, deconnexion: bool) -> str:
     - `modep` : sa voie, la même que la réservation (`_par_le_pool`, jamais `sonde`) ;
     - `quand` : ce que l'org a choisi (`repli_quand`, 22/11/2026), lu seulement si
       `deconnexion` (l'instance le permet, `repli_cle_plateforme_permis`) ;
-    - `perso` : voie personnelle, l'abonnement du demandeur ouvert ICI
-      (`_ABONNEMENT_OUVERT_ICI`), en pause pour l'org du travail (`_pause_pour_l_org`) —
-      ou, si l'org l'a choisi, déconnecté (`_deconnecte`) ;
+    - `perso` : voie personnelle, les comptes du demandeur ouverts ICI (`_ouvert_ici`),
+      aucun ne pouvant servir : en pause pour l'org du travail (`_pause_pour_l_org`) —
+      ou, si l'org l'a choisi, déconnecté (`_deconnecte`) — au moins un, les autres en
+      pause ou hors service ;
     - `voiep` : la voie du REPLI — celle de la réservation, plus un cas, sous
       `plafond_ou_deconnexion` seulement : sans mode réglé, le pool COMPLÈTE, et un
       demandeur SANS abonnement ouvert ici n'a que lui. Quand aucun prêteur ne peut
@@ -1488,25 +1532,38 @@ def _jointures_de_repli(seuil_defaut_pct: int, deconnexion: bool) -> str:
       LEFT JOIN LATERAL (SELECT {_par_le_pool()} AS actif) modep ON TRUE
       {_quand_se_replier(deconnexion)}
       LEFT JOIN LATERAL (
-             SELECT CASE WHEN e.pause THEN e.limit_reset_at END AS reset_at,
-                    CASE WHEN e.pause THEN '{CAUSE_PLAFOND}'
+             -- Les COMPTES du demandeur ouverts ici (18/12/2026) : repliable seulement
+             -- quand AUCUN ne peut servir — au moins un en pause pour l'org (ou, si
+             -- l'org l'a choisi, déconnecté), et chacun des autres en pause, à
+             -- reconnecter ou déconnecté. Un compte libre ou simplement occupé fait
+             -- ATTENDRE le travail : il le servira. Pour un seul compte, la règle
+             -- d'avant à l'identique.
+             SELECT CASE WHEN bool_or(e.pause)
+                         THEN MIN(e.limit_reset_at) FILTER (WHERE e.pause) END AS reset_at,
+                    CASE WHEN bool_or(e.pause) THEN '{CAUSE_PLAFOND}'
                          ELSE '{CAUSE_DECONNEXION}' END AS cause
                FROM (SELECT ab.limit_reset_at, {pause} AS pause,
-                            {_deconnecte("ab")} AS deconnecte
+                            {_deconnecte("ab")} AS deconnecte,
+                            COALESCE(ab.statut IN ('{user_subscriptions.A_RECONNECTER}',
+                                                   '{user_subscriptions.DECONNECTE}'),
+                                     false) AS hors_service
                        FROM user_model_subscriptions ab
                       WHERE NOT modep.actif AND ab.sub = rj.sub
                         AND ab.famille = {_FAMILLE_RJ}
-                        AND {_ABONNEMENT_OUVERT_ICI}) e
-              WHERE e.pause OR (quand.deconnexion AND e.deconnecte)
+                        AND {_ouvert_ici("ab")}) e
+             HAVING bool_or(e.pause OR (quand.deconnexion AND e.deconnecte))
+                AND bool_and(e.pause OR e.hors_service
+                             OR (quand.deconnexion AND e.deconnecte))
             ) perso ON TRUE
       CROSS JOIN LATERAL (
              SELECT modep.actif
                     OR (quand.deconnexion AND NOT quand.mode_regle
                         AND rj.org_id IS NOT NULL
-                        AND NOT ({_ABONNEMENT_OUVERT_ICI} AND EXISTS (
+                        AND NOT EXISTS (
                                 SELECT 1 FROM user_model_subscriptions propre
                                  WHERE propre.sub = rj.sub
-                                   AND propre.famille = {_FAMILLE_RJ})))
+                                   AND propre.famille = {_FAMILLE_RJ}
+                                   AND {_ouvert_ici("propre")}))
                         AS actif
             ) voiep
       LEFT JOIN LATERAL (
@@ -2102,10 +2159,11 @@ def agent_du_travail(job_id: int, org_id: int) -> Optional[int]:
 
 
 def porteur_et_famille(job_id: int) -> Optional[dict]:
-    """`{sub, org_id, model_family, abonnement, pool, prise_le}` d'un travail — de quoi adresser le
-    rapport de forfait à la conclusion (OTO-130) à l'abonnement qui l'a SERVI
-    (`abonnement` : le demandeur, ou le prêteur du pool), et lire le plafond que son
-    ORG a réglé (`_abonnement.seuil`). `prise_le` : l'instant de la prise, en texte à la
+    """`{sub, org_id, model_family, abonnement, abonnement_id, pool, prise_le}` d'un
+    travail — de quoi adresser le rapport de forfait à la conclusion (OTO-130) au COMPTE
+    qui l'a SERVI (`abonnement` : le demandeur, ou le prêteur du pool ; `abonnement_id` :
+    son compte, le plus ancien pour un travail pris avant la clé), et lire le plafond que
+    son ORG a réglé (`_abonnement.seuil`). `prise_le` : l'instant de la prise, en texte à la
     microseconde avec son fuseau ; None pour un travail pris avant que la clé n'existe.
 
     Une lecture À PART, et non deux colonnes de plus au `RETURNING` de
@@ -2116,6 +2174,7 @@ def porteur_et_famille(job_id: int) -> Optional[dict]:
         row = conn.execute(
             "SELECT sub, org_id, payload->>'model_family' AS model_family, "
             f"{_FORFAIT_SQL.format(a='runner_jobs')} AS abonnement, "
+            f"{_compte_sql('runner_jobs')} AS abonnement_id, "
             f"(payload->'{_CHAMP_PLATEFORME}'->>'{_CLE_POOL}')::boolean AS pool, "
             f"payload->'{_CHAMP_PLATEFORME}'->>'{_CLE_PRISE_LE}' AS prise_le "
             "FROM runner_jobs WHERE id = %s", (job_id,)).fetchone()
@@ -2147,17 +2206,27 @@ def porteur_du_forfait(job: dict) -> Optional[str]:
     return plateforme.get(_CLE_FORFAIT) or job.get("sub")
 
 
+def compte_du_forfait(job: dict) -> Optional[int]:
+    """Le COMPTE que la réservation a écrit pour ce travail pris
+    (`_plateforme.abonnement_id`), ou None — un travail pris avant la clé : l'appelant
+    lit alors le plus ancien compte du porteur (`user_subscriptions.get_subscription`
+    sans `compte_id`), la lecture Python de `_compte_sql`."""
+    plateforme = (job.get("payload") or {}).get(_CHAMP_PLATEFORME) or {}
+    compte = plateforme.get(_CLE_COMPTE)
+    return int(compte) if compte is not None else None
+
+
 def _deja_en_vol(conn, pris: dict) -> bool:
-    """L'ABONNEMENT qui sert ce travail (même porteur du forfait, même famille) était-il
+    """Le COMPTE d'abonnement qui sert ce travail (`_plateforme.abonnement_id`) était-il
     déjà à sa borne, sans le compter ? Le porteur est le demandeur en mode personnel, le
     prêteur en mode pool : un seul compte pour les deux, parce qu'un bac à sable ne sait
     pas pour qui il travaille. La borne est celle de la voie PRISE : un par le pool ;
-    `runs_par_compte` pour le titulaire, qu'`_en_vol` ramène à un si l'abonnement est
+    `runs_par_compte` pour le titulaire, qu'`_en_vol` ramène à un si ce compte est
     prêté ou sert déjà le pool. Deux prises simultanées, une à soi et une du pool, n'en
     gardent donc qu'une, dans les deux ordres.
 
     Un prêt créé pendant que deux travaux du titulaire tournent ne les coupe pas : ils
-    finissent, et rien d'autre ne part sur cet abonnement tant qu'il en reste un.
+    finissent, et rien d'autre ne part sur ce compte tant qu'il en reste un.
 
     ⚠️ **Pourquoi la clause `NOT EXISTS` de la réservation ne suffit pas** (mesuré
     le 21/09/2026, trois prises simultanées → deux travaux en vol) : elle lit un
@@ -2180,13 +2249,22 @@ def _deja_en_vol(conn, pris: dict) -> bool:
         return False
     charge = pris.get("payload") or {}
     famille = charge.get("model_family")
+    compte = compte_du_forfait(pris)
+    if compte is None:
+        # Aucun compte écrit (un travail sans org d'un demandeur sans compte, que la
+        # remise arrêtera) : rien à sérialiser.
+        return False
     par_le_pool = bool((charge.get(_CHAMP_PLATEFORME) or {}).get(_CLE_POOL))
     borne = 1 if par_le_pool else runs_par_compte()
-    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                 (f"abonnement:{famille}:{porteur}",))
+    # ⚠️ DEUX verrous, toujours dans cet ordre. Le premier est celui de la version d'avant
+    # les comptes, par PERSONNE : tant que les deux versions servent la même base, lui seul
+    # les fait passer une à une sur un même bac à sable. À retirer dans la livraison qui
+    # suit celle-ci. Le second, par COMPTE, est celui qui reste.
+    for cle in (f"abonnement:{famille}:{porteur}", f"abonnement:{famille}:compte:{compte}"):
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (cle,))
     return conn.execute(
-        f"SELECT {_en_vol('%s::text', '%s::text', borne=borne, sauf='%s')} AS pleine",
-        (famille, porteur, pris["id"]),
+        f"SELECT {_en_vol('%s::bigint', '%s::text', borne=borne, sauf='%s')} AS pleine",
+        (famille, compte, pris["id"]),
     ).fetchone()["pleine"]
 
 

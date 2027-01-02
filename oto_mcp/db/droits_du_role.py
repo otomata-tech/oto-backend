@@ -284,6 +284,7 @@ DROITS: dict[str, tuple[str, ...]] = {
     "usage_signals.id": SEQUENCE,
     "user_api_tokens.id": SEQUENCE,
     "user_datastores.id": SEQUENCE,
+    "user_model_subscriptions.id": SEQUENCE,
     # --- séquences autonomes, sans colonne propriétaire : leur nom.
     "resource_grants_share_id_seq": SEQUENCE,
 }

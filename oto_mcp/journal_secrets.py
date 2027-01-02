@@ -112,7 +112,12 @@ SECRET_TOOL_ARGS: dict[str, frozenset] = {
     # `http_headers` often carries the receiver's authentication.
     "tally_webhook": frozenset({"signing_secret", "http_headers"}),
     "fireflies_live_meeting": frozenset({"meeting_password"}),
-    "linkedin_unipile_act": frozenset({"shared_secret"}),
+    "linkedin_unipile_act": frozenset({"shared_secret", "code"}),
+    # Personal as search criteria (names, notes, tags, free text, a pasted search address).
+    # Declared here and not as a message: a search keeps a readable error.
+    "linkedin_unipile_search": frozenset(
+        {"keywords", "advanced_keywords", "recruiter_filters", "url"}),
+    "linkedin_unipile_recruiter": frozenset({"keywords", "filters"}),
     # The salt of the masking fingerprints.
     "oto_org_settings": frozenset({"salt"}),
     # The media of an imported call is often a presigned link, its credential in the query.

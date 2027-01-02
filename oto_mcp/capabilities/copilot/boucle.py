@@ -17,8 +17,9 @@ from starlette.concurrency import run_in_threadpool
 
 from ... import geste
 from ...lectures_sensibles import garde
-from ...db import copilot as store
-from . import annulation, carte, classement, cle as cles, depense, modele, palier, pieces
+from ...db import copilot as store, modeles_eteints
+from . import (annulation, carte, classement, cle as cles, depense, historique, modele,
+               palier, pieces)
 from .outils import Boite, a_la_demande, executer
 from .texte import FiltreSuite, alleger, couper, plafond_de
 
@@ -254,6 +255,11 @@ async def _un_appel(fil: dict, b: Boite, cle: cles.Cle, sortie: dict) -> AsyncIt
     rang = int(fil.get("model_calls") or 0) + 1
     uid = cles.uid_du_tour(fil["id"], rang)
     nom = palier.modele_du_fil(fil)
+    if await run_in_threadpool(palier.attend_un_choix, fil):
+        raise cles.SansCle(
+            "model_choice_required", "This conversation runs on Claude Opus 5.6, which an "
+            "organization admin has to turn on (Models settings). Start a new "
+            f"conversation, or ask them. {modeles_eteints.AVERTISSEMENT}", 409)
     await run_in_threadpool(cles.reserver, cle, uid, fil["sub"], fil["org_id"],
                             nom, modele.MAX_TOKENS, thread_id=fil["id"],
                             run_id=fil.get("run_id"))
@@ -267,6 +273,11 @@ async def _un_appel(fil: dict, b: Boite, cle: cles.Cle, sortie: dict) -> AsyncIt
     # content, presigned once per leg (`_pieces`, never stored), earlier ones as a line.
     envoyes = await run_in_threadpool(pieces.resoudre, fil["messages"], fil["sub"],
                                       fil["org_id"], fil.setdefault("_pieces", {}))
+    if nom == modeles_eteints.D_AVANT:
+        # An older model than the one that may have written the history: it is sent
+        # without its thinking blocks (the API takes none, not a gap).
+        envoyes = list(envoyes)
+        historique.retirer_reflexion(envoyes)
     corps = modele.corps_de_requete(fil["system"], _outils_du_modele(fil, b), envoyes, nom)
     try:
         async for quoi, val in modele.flux(cle.secret, cle.workspace, corps, releve=releve):
@@ -337,6 +348,7 @@ async def conduire(fil: dict, b: Boite, cle: cles.Cle) -> AsyncIterator[dict]:
         fil["messages"].append({"role": "user", "content": fil["results"]})
         fil["results"] = []
     coupes = 0
+    fil["_fort"] = await run_in_threadpool(palier.fort_pour, fil.get("org_id"))
     for _ in range(MAX_ETAPES):
         await run_in_threadpool(store.prolonger, fil["id"], fil["_verrou"], VERROU_S)
         sortie: dict = {}

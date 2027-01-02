@@ -73,6 +73,11 @@ class ModelesDeLOrg(BaseModel):
     #: Claude ne tourne que sur les comptes des membres : tout Claude payé à l'usage est
     #: éteint, quoi que dise `disabled`.
     claude_plans_only: bool
+    #: Les modèles qu'un admin de l'org doit choisir avant qu'ils ne servent (org sur sa
+    #: propre clé) : éteints tant qu'il ne les a pas allumés.
+    awaiting_choice: list[str] = []
+    #: `{modèle: avertissement}` à montrer là où le modèle se choisit.
+    notices: dict[str, str] = {}
 
 
 class AgentsDuModele(BaseModel):
@@ -98,7 +103,11 @@ def lire(org_id: int) -> dict:
     reglage = db.modeles_eteints.lire(org_id)
     if reglage is None:
         raise AuthzDenied(404, "unknown_org", f"Org #{org_id} inconnue.")
-    return {"org_id": org_id, **reglage}
+    m = db.modeles_eteints
+    sur_sa_cle = m.cle_propre(org_id)
+    return {"org_id": org_id, **reglage,
+            "awaiting_choice": [m.A_CHOISIR] if m.a_choisir(org_id) else [],
+            "notices": {m.A_CHOISIR: m.AVERTISSEMENT} if sur_sa_cle else {}}
 
 
 def _defaut_propose(org_id: int, sub: str) -> Optional[str]:
@@ -183,7 +192,10 @@ CAPABILITIES += [
         description=("Read the models the org turned off for its agents: `disabled` = their "
                      "ids (`runner.models[].id`), empty by default: every model is on. "
                      "`claude_plans_only` = Claude runs on members' Claude accounts only: "
-                     "every pay-per-use Claude model is off, whatever `disabled` says."),
+                     "every pay-per-use Claude model is off, whatever `disabled` says. "
+                     "`awaiting_choice` = models off until an admin turns them on (an org "
+                     "on its own Anthropic key); `notices` = what to show the admin "
+                     "where the model is chosen."),
         rest=RestBinding("GET", _PATH, _ID),
     ),
     Capability(
@@ -199,7 +211,9 @@ CAPABILITIES += [
                      "model, paused ones included. The default model cannot be turned "
                      "off (`model_is_default`); in an org whose agents run on its pool of "
                      "lent subscriptions, the default is a subscription model, so every "
-                     "API model can be turned off, the last one included. Personal "
+                     "API model can be turned off, the last one included. In an org on "
+                     "its own Anthropic key, Claude Opus 5.6 is off until an admin turns "
+                     "it on here: show them its `notices` entry. Personal "
                      "subscription models are not switchable. Org admin."),
         rest=RestBinding("PUT", _PATH, _ID),
     ),

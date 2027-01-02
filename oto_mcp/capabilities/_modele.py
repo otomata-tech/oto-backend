@@ -128,12 +128,25 @@ def modele_eteint(org_id: Optional[int], model: Optional[str]) -> bool:
     return db.modeles_eteints.est_eteint(org_id, model)
 
 
+def raison_eteint(org_id: Optional[int], model: Optional[str]) -> str:
+    """La raison d'un refus `model_disabled` : un modèle éteint par un admin, ou un
+    modèle qu'aucun admin n'a encore choisi (`modeles_eteints.A_CHOISIR`)."""
+    m = db.modeles_eteints
+    if model == m.A_CHOISIR and model not in (m.eteints(int(org_id)) or []) \
+            and m.a_choisir(org_id) \
+            and not (m.lire(int(org_id)) or {}).get("claude_plans_only"):
+        return ("l'organisation tourne sur sa propre clé Anthropic : ce modèle demande le "
+                "choix explicite d'un admin (`oto_org_settings domain=models`). "
+                f"{m.AVERTISSEMENT}")
+    return RAISON_MODELE_ETEINT
+
+
 def exige_modele_permis(org_id: Optional[int], model: Optional[str]) -> None:
     """Refuse de poser un agent sur un modèle que l'org a écarté : sa région
     (`model_region_blocked`, 403) ou le modèle lui-même (`model_disabled`, 403)."""
     exige_region_permise(org_id, model)
     if modele_eteint(org_id, model):
-        raise AuthzDenied(403, "model_disabled", RAISON_MODELE_ETEINT)
+        raise AuthzDenied(403, "model_disabled", raison_eteint(org_id, model))
 
 
 def exige_un_modele(famille: Optional[str]) -> None:

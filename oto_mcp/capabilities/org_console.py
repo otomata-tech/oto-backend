@@ -243,7 +243,8 @@ def _regions_de_modeles(ctx: ResolvedCtx, inp: OrgSettingsInput) -> dict:
 
 def _modeles_eteints(ctx: ResolvedCtx, inp: OrgSettingsInput) -> dict:
     """Les modèles qu'un admin a éteints pour les agents de l'org (`orgs/models.py`) :
-    `disabled`, et `claude_plans_only` (posé seul, sans `model`). Même handler que `/api/orgs/{id}/models` — pas une copie."""
+    `disabled`, `claude_plans_only` (posé seul, sans `model`), `awaiting_choice` et
+    `notices` (l'avertissement à montrer à l'admin qui choisit). Même handler que `/api/orgs/{id}/models` — pas une copie."""
     from .orgs import models as orgs_models
     if inp.op not in ("get", "set"):
         raise AuthzDenied(400, "unsupported_op", "preview n'existe que pour field_filters.")
@@ -539,7 +540,10 @@ CAPABILITIES += [
             "org running on its pool of lent subscriptions defaults to one of them, so all "
             "its API models can be turned off; set with `claude_plans_only` true|false "
             "alone = Claude on members' accounts only, every pay-per-use Claude model off, "
-            "future ones included, the in-app agent refuses and says so) | apps_act_as "
+            "future ones included, the in-app agent refuses and says so; in an org on "
+            "its own Anthropic key, Claude Opus 5.6 is listed in `awaiting_choice` and "
+            "stays off until an admin turns it on: show them its `notices` entry) "
+            "| apps_act_as "
             "(may the org's apps lend a named person's access to the people they are "
             "shared with — `oto_apps op=act_as`: set takes `enabled` true|false; get "
             "returns `enabled` (what applies), `chosen` (null = no choice, the instance "

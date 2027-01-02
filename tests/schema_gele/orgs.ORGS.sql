@@ -20,5 +20,6 @@ slack_mention_only BOOLEAN NOT NULL DEFAULT TRUE,
 allow_cn_models BOOLEAN NOT NULL DEFAULT TRUE,
 disabled_models TEXT[] NOT NULL DEFAULT '{}',
 disabled_models_added TEXT[] NOT NULL DEFAULT '{}',
-claude_plans_only BOOLEAN NOT NULL DEFAULT FALSE
+claude_plans_only BOOLEAN NOT NULL DEFAULT FALSE,
+chosen_models TEXT[] NOT NULL DEFAULT '{}'
 );

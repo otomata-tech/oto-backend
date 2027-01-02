@@ -74,7 +74,11 @@ CREATE TABLE IF NOT EXISTS orgs (
     -- Claude ne tourne que sur les comptes des membres : tout Claude payé à l'usage est
     -- éteint (`db/modeles_eteints.py`). FALSE = toutes les orgs d'avant. Base existante :
     -- révision `20270102_0400_claude_plans_only`.
-    claude_plans_only BOOLEAN NOT NULL DEFAULT FALSE
+    claude_plans_only BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Les modèles qu'un admin a choisis explicitement, là où rien ne les donne tout seuls
+    -- (`db/modeles_eteints.py`). Base existante : révision
+    -- `20270102_0500_chosen_models`.
+    chosen_models TEXT[] NOT NULL DEFAULT '{}'
 );
 """
 

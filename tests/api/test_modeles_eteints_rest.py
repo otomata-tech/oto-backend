@@ -79,7 +79,7 @@ def test_un_membre_lit_tous_allumes(client, org):
     r = client.get(org["route"], headers=_h(org["membre"]))
     assert r.status_code == 200, r.text
     assert r.json() == {"org_id": org["id"], "disabled": [],
-                        "claude_plans_only": False}
+                        "claude_plans_only": False, "awaiting_choice": [], "notices": {}}
 
 
 def test_un_membre_ne_bascule_pas_et_un_etranger_ne_lit_pas(client, org):
@@ -119,6 +119,7 @@ def test_claude_sur_les_comptes_seulement(client, org, monkeypatch):
     r = client.put(route, json={"enabled": True}, headers=_h(org["admin"]))
     assert r.status_code == 200, r.text
     assert r.json() == {"org_id": org["id"], "disabled": [], "claude_plans_only": True,
+                        "awaiting_choice": [], "notices": {},
                         "agents_on_paid_claude": {"count": 0, "ids": []}}
     # La bascule d'UN modèle porte aussi le réglage : l'écran relit sa réponse.
     r = client.put(org["route"], json={"model": "claude-opus-5", "enabled": False},

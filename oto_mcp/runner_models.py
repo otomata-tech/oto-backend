@@ -539,7 +539,9 @@ def arrivees_de_repli(vers_famille: Optional[str]) -> tuple[str, ...]:
     chez Anthropic, ceux qu'une org peut choisir ailleurs. Une cible hors de ces listes —
     retirée du catalogue après le choix — n'arrive nulle part : le travail attend."""
     if vers_famille == FAMILLE_DE_REPLI_PAR_DEFAUT:
-        return tuple(dict.fromkeys(repli_au_meme_palier().values()))
+        # Le modèle d'avant l'Opus courant reste une arrivée : une org sur sa propre clé
+        # s'y replie tant qu'aucun admin n'a choisi le neuf (`modeles_eteints.sans_choix`).
+        return tuple(dict.fromkeys((*repli_au_meme_palier().values(), "claude-opus-5-5")))
     if vers_famille == FAMILLE_DE_REPLI_AU_CHOIX:
         return MODELES_DE_REPLI_AU_CHOIX
     return ()

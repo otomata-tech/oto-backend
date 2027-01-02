@@ -132,6 +132,12 @@ envoyé, dans le préfixe en cache). Les définitions du socle faisaient l'essen
 qu'emporte une requête. Le point de cache des outils est sur le dernier outil non différé
 (le fournisseur refuse un point de cache sur un outil différé).
 
+**Une organisation sur sa propre clé Anthropic** n'a Claude Opus 5.6 qu'après le choix d'un
+de ses admins (`oto_org_settings domain=models`, où l'avertissement est montré) : d'ici là
+la conversation monte à Opus 5.5 (Sonnet 5.6 si un admin l'a éteint), envoyé sans les blocs
+de réflexion de l'historique. Une conversation déjà sur Opus 5.6 est refusée, nommée
+(`model_choice_required`).
+
 **Une conversation posée sur la 5.5** garde son modèle, et son prix : partie de Sonnet 5.5,
 elle monte à Opus 5.6 (qui lit sa réflexion) ; déjà montée sur Opus 5.5, elle y reste
 (`palier.FORTS_D_AVANT`).

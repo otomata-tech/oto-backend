@@ -1730,7 +1730,8 @@ def _exiger_lancable(ctx: ResolvedCtx, t: dict, procedure: Optional[str],
     # Un modèle ÉTEINT par un admin de l'org : le run ne part pas, et rien ne le
     # remplace (même refus qu'à la pose, `model_disabled`).
     if _modele.modele_eteint(ctx.org_id, model):
-        raise AuthzDenied(403, "model_disabled", _modele.RAISON_MODELE_ETEINT)
+        raise AuthzDenied(403, "model_disabled",
+                          _modele.raison_eteint(ctx.org_id, model))
     famille = runner_models.famille(model)
     _modele.exige_servi(_modele.exige_un_runner(ctx.org_id), famille)
     _cle_exigee.exiger_a_la_pose(ctx.org_id, famille)

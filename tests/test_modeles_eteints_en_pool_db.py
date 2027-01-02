@@ -244,6 +244,7 @@ def test_un_seul_interrupteur_ferme_tout_claude_payant(org, servies):
     servies.append("openrouter")
     rendu = _reserver_aux_comptes(org, True)
     assert rendu == {"org_id": org, "disabled": [], "claude_plans_only": True,
+                     "awaiting_choice": [], "notices": {},
                      "agents_on_paid_claude": {"count": 0, "ids": []}}
     defaut, modeles = _propose(org)
     assert runner_models.famille(defaut) == _F

@@ -364,7 +364,8 @@ def _repli_modeles_servi(org_id: int, famille: str) -> dict:
     choisis = ligne.get("repli_modeles") or {}
     quand = ligne.get("repli_modeles_at")
     sources = _modeles_de(famille)
-    palier = runner_models.repli_au_meme_palier()
+    palier = {m: db.modeles_eteints.sans_choix(org_id, cible)
+              for m, cible in runner_models.repli_au_meme_palier().items()}
     return {"org_id": org_id, "family": famille,
             "fallback_models": {m: choisis.get(m) for m in sources},
             "fallback_models_set_by": ligne.get("repli_modeles_by"),

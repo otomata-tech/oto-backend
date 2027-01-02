@@ -809,7 +809,8 @@ def _avec_cle(job: dict, depot: Optional[str], appelant: str, *,
         # Un admin a ÉTEINT ce modèle (`orgs.disabled_models`) depuis que le travail a été
         # posé. Il ne part sur aucun autre modèle : il est arrêté, raison écrite. Les
         # occurrences suivantes de l'agent ne s'enfilent plus (`refused_model_disabled`).
-        return _refuser_sans_cle(job, appelant, _modele.RAISON_MODELE_ETEINT)
+        return _refuser_sans_cle(job, appelant, _modele.raison_eteint(
+            job["org_id"], (job.get("payload") or {}).get("model")))
     if _abonnement.est_abonnement(famille):
         # ⚠️ **Aucune clé n'est cherchée ici, et c'est le fond du sujet** (OTO-130) :
         # ce travail tournera dans le sandbox de SON DEMANDEUR, sur le programme

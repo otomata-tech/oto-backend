@@ -33,7 +33,7 @@ import time
 from typing import Any, Callable, Iterable, Optional
 
 from .. import runner_models
-from . import user_subscriptions
+from . import modeles_eteints, user_subscriptions
 from ._conn import _connect
 from .index_concurrent import IndexConcurrent
 from .lecture_bornee import lecture_d_agregat
@@ -1670,11 +1670,34 @@ def _rien_commence() -> str:
                                          AND f.created_at IS NOT NULL))"""
 
 
+def _a_choisir_sql() -> str:
+    """`modeles_eteints.a_choisir` en SQL, pour l'org du travail `rj` : sa clé Anthropic
+    déposée, et aucun admin qui ait choisi le modèle."""
+    return f"""EXISTS (SELECT 1 FROM connector_credentials k_ch
+                           WHERE k_ch.entity_type = 'org'
+                             AND k_ch.entity_id = rj.org_id::text
+                             AND k_ch.connector = 'anthropic' AND k_ch.account = '')
+               AND NOT EXISTS (SELECT 1 FROM orgs o_ch WHERE o_ch.id = rj.org_id
+                    AND '{modeles_eteints.A_CHOISIR}' = ANY(o_ch.chosen_models))"""
+
+
+def _remplacant_sql() -> str:
+    """Ce qui prend la place du modèle à choisir (`modeles_eteints.sans_choix`)."""
+    return f"""CASE WHEN EXISTS (SELECT 1 FROM orgs o_av WHERE o_av.id = rj.org_id
+                      AND '{modeles_eteints.D_AVANT}' = ANY(o_av.disabled_models))
+                   THEN '{modeles_eteints.ORDINAIRE}'
+                   ELSE '{modeles_eteints.D_AVANT}' END"""
+
+
 #: Le modèle d'ARRIVÉE du travail `rj` : la cible que l'org a choisie pour son modèle, sinon
 #: le même palier chez Anthropic (`%s`, `runner_models.repli_au_meme_palier` en JSON).
-_ARRIVEE = """CROSS JOIN LATERAL (
-             SELECT COALESCE(reg_m.repli_modeles ->> (rj.payload->>'model'),
-                             %s::jsonb ->> (rj.payload->>'model')) AS modele
+_ARRIVEE = f"""CROSS JOIN LATERAL (
+             SELECT CASE WHEN brut.modele = '{modeles_eteints.A_CHOISIR}'
+                          AND {_a_choisir_sql()}
+                         THEN {_remplacant_sql()}
+                         ELSE brut.modele END AS modele
+               FROM (SELECT COALESCE(reg_m.repli_modeles ->> (rj.payload->>'model'),
+                                     %s::jsonb ->> (rj.payload->>'model')) AS modele) brut
             ) arrivee"""
 
 #: L'arrivée est servie par le dépôt du worker, et permise chez l'org (22/12/2026) — la
@@ -2329,7 +2352,8 @@ def repli_disponible(org_id: Optional[int], org_ids: Optional[list], worker_sub:
                                            seuil_defaut_pct, ferme=ferme,
                                            plateforme=plateforme):
         # Interrupteur éteint, la lecture ne rend pas d'arrivée : le même palier.
-        to_model = cand.get("to_model") or runner_models.repli_api(cand["model"])
+        to_model = cand.get("to_model") or modeles_eteints.sans_choix(
+            cand["org_id"], runner_models.repli_api(cand["model"]))
         if not to_model or runner_models.famille(to_model) != depot:
             continue
         # La clé se lit sur le dépôt d'ARRIVÉE (c'est lui qui facture), DÉCHIFFRÉE

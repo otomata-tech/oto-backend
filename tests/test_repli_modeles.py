@@ -166,7 +166,9 @@ def test_le_meme_palier_reste_la_regle_et_chaque_depot_connait_ses_arrivees():
     palier = runner_models.repli_au_meme_palier()
     assert palier == {m: runner_models.repli_api(m)
                       for m in runner_models.MODELES_PERSONNELS}
-    assert set(runner_models.arrivees_de_repli(_API)) == set(palier.values())
+    # L'Opus d'avant en plus : l'arrivée d'une org sur sa clé qui n'a pas choisi le neuf.
+    assert set(runner_models.arrivees_de_repli(_API)) == {*palier.values(),
+                                                          "claude-opus-5-5"}
     assert runner_models.arrivees_de_repli(_OR) == runner_models.MODELES_DE_REPLI_AU_CHOIX
     for ailleurs in ("mistral", None):
         assert runner_models.arrivees_de_repli(ailleurs) == ()

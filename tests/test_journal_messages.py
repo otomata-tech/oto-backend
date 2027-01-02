@@ -73,6 +73,8 @@ SANS_MESSAGE = {
             "api_post make_run_scenario n8n_activate_workflow phantombuster_launch_agent "
             "routine_fire zapier_execute_action",
         "masqué par sa propre déclaration (arguments `personal`)": "skipcall_act",
+        "audience publicitaire : personnes et entreprises masquées par `SECRET_TOOL_ARGS`":
+            "linkedin_ads_act",
         "plateforme : comptes, organisations, agents, contenus":
             "oto_account_access oto_admin_agent_repair oto_admin_invite oto_admin_key_grant "
             "oto_admin_org_member oto_admin_signal oto_admin_tenant oto_apps oto_doc "

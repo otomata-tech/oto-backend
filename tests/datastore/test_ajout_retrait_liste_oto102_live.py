@@ -87,7 +87,7 @@ def _table(**data) -> tuple:
     ns = str(ns_id)
     st = make_store(SUB)
     st.set_schema(ns, SCHEMA)
-    rid = st.append_row(ns, {"siren": "552032534", **data})["_id"]
+    rid = st.append_row(ns, {"siren": "000001677", **data})["_id"]
     return st, ns, ns_id, rid
 
 
@@ -146,9 +146,9 @@ def test_deux_ajouts_simultanes_par_la_cle_metier_ne_perdent_rien(base):
     st, ns, ns_id, rid = _table()
     for i in range(TOURS):
         erreurs = _ensemble(
-            lambda: st.append_row(ns, {"siren": "552032534", "tags[+]": f"x{i}"},
+            lambda: st.append_row(ns, {"siren": "000001677", "tags[+]": f"x{i}"},
                                   key="siren"),
-            lambda: st.write_rows(ns, [{"siren": "552032534", "tags[+]": f"y{i}"}],
+            lambda: st.write_rows(ns, [{"siren": "000001677", "tags[+]": f"y{i}"}],
                                   key="siren"))
         assert erreurs == []
     assert sorted(_stockee(ns_id, rid)["tags"]) == sorted(
@@ -297,7 +297,7 @@ def test_la_face_MCP_ajoute_retire_et_le_lot_aussi(outils, acteur, table):
     outils["data_write"](datastore=ns, id=rid, row={"tags[-]": "a"})
     assert _stockee(ns_id, rid)["tags"] == ["b"]
     outils["data_write"](datastore=ns, key="siren",
-                         rows=[{"siren": "552032534", "tags[+]": ["c", "d"]}])
+                         rows=[{"siren": "000001677", "tags[+]": ["c", "d"]}])
     assert _stockee(ns_id, rid)["tags"] == ["b", "c", "d"]
 
 
@@ -306,7 +306,7 @@ def test_la_face_MCP_ajoute_retire_et_le_lot_aussi(outils, acteur, table):
 def test_l_agregat_compte_par_element(outils, acteur, base):
     st, ns, _ns_id, _rid = _table(tags=["chaud", "rappel", "chaud"])
     st.append_row(ns, {"siren": "130025265", "tags": ["rappel"]})
-    st.append_row(ns, {"siren": "356000000"})
+    st.append_row(ns, {"siren": "000001222"})
     st.append_row(ns, {"siren": "775665019", "tags": []})
 
     par_tag = st.aggregate(ns, group_by="tags[]",

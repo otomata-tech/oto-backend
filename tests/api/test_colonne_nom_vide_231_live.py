@@ -57,7 +57,7 @@ def table(base):
     ns = str(ns_id)
     st = make_store(SUB)
     st.set_schema(ns, {"fields": [{"key": "siren"}, {"key": "statut"}]})
-    row = st.append_row(ns, {"siren": "552032534"})
+    row = st.append_row(ns, {"siren": "000001677"})
     return ns, ns_id, row["_id"]
 
 

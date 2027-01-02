@@ -310,6 +310,8 @@ CLASSEMENT: dict[str, Table] = {
     "apify_runs": exclue(_ORG_OU_COMPTE, "suivi de la clé PLATEFORME de l'instance d'origine : "
                          "ses runs ne se relèvent qu'avec cette clé, et le coût relevé "
                          "part avec le journal"),
+    "travaux_lances": exclue(_ORG_OU_COMPTE, "qui a lancé un travail sous une clé PARTAGÉE de "
+                             "l'instance d'origine : il ne se relit qu'avec cette clé"),
     "higgsfield_jobs": exclue(_ORG_OU_COMPTE, "suivi de la clé PLATEFORME de l'instance d'origine : "
                               "ses travaux ne se relèvent qu'avec cette clé, et le prix "
                               "facturé part avec le journal"),

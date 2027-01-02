@@ -12,8 +12,8 @@ livraison est refusée sur `motif_sans_famille` (21/10/2026).
 
 ⚠️ **Le catalogue refuse à l'ÉCRITURE, jamais à la lecture.** Une valeur inconnue
 déjà en base (une flotte déclarée avec un modèle libre avant ce lot) se lit
-toujours ; elle ne voyage simplement pas avec le travail, puisque rien ne sait la
-router.
+toujours, mais aucun travail ne part sur elle : l'agent est arrêté sur un motif qui
+nomme le modèle (`motif_sans_famille`), jamais servi par un autre.
 
 Pur : aucune dépendance (hors la bibliothèque standard), pour que la base comme les
 capacités puissent le lire.
@@ -73,6 +73,11 @@ MODELES: tuple[Modele, ...] = (
     # le worker Anthropic envoie sinon à chaque tour. Avec `none`, il n'en envoie aucun.
     Modele("claude-haiku-4-5", "Claude Haiku 4.5", "anthropic", effort="none"),
     # La voie Conversations des workers de production (cf. oto-runner).
+    # ⚠️ Seuls des modèles Mistral en service général, nommés par leur VERSION (l'id finit
+    # par quatre chiffres) : jamais un alias `-latest`, qui change de modèle sans préavis,
+    # jamais un modèle Labs (`labs-…`) ni en préversion. Tenu par
+    # `tests/test_modeles_mistral_stables.py`, qui juge aussi la transcription et les
+    # embeddings.
     Modele("mistral-large-2512", "Mistral Large", "mistral", max_output_tokens=8192),
     Modele("mistral-medium-2604", "Mistral Medium", "mistral", effort="high",
            max_output_tokens=16000),
@@ -357,6 +362,15 @@ def motif_sans_famille(model: Optional[str]) -> Optional[str]:
             "il ne sera pas exécuté")
 
 
+#: Le code qui ouvre le motif d'arrêt d'une campagne au modèle sorti du catalogue.
+CODE_MODELE_INCONNU = "unknown_model"
+
+
+class ModeleInconnu(ValueError):
+    """Un travail allait partir sur un modèle que le catalogue ne connaît pas. Son message
+    est le motif que lit la personne (`motif_sans_famille`)."""
+
+
 #: Les efforts qu'un AGENT peut demander (`effort` sur un déclencheur ou une flotte),
 #: par famille, puis par modèle quand il s'écarte de sa famille. Vide = le modèle n'en
 #: accepte aucun réglé par l'agent : il garde celui du catalogue. Sources : la
@@ -420,13 +434,17 @@ def charge(model: Optional[str], effort: Optional[str] = None) -> dict:
     claude-haiku-4-5 sans effort — et `providers`, les hôtes OpenRouter épinglés. Une clé
     que le modèle ne déclare pas ne part pas.
 
-    ⚠️ Un modèle que le catalogue ne connaît pas ne part PAS : sans famille, il
-    atteindrait un worker quelconque qui tenterait de l'appeler chez un
-    fournisseur qui ne le sert peut-être pas. Ne rien envoyer rend le travail au
-    comportement d'avant — le worker tourne sur son propre modèle."""
-    m = _PAR_ID.get(model or "")
-    if not m:
+    `{}` sans modèle : la réservation arrête ce travail (`runner_jobs._SANS_MODELE`).
+
+    ⚠️ Un modèle que le catalogue ne connaît pas LÈVE `ModeleInconnu`. Rendre `{}` ferait
+    passer l'agent pour un agent sans modèle, ou le ferait tourner sur celui du worker.
+    Chaque appelant l'écarte AVANT, avec son refus lisible ; ceci tient la règle si l'un
+    d'eux l'oubliait."""
+    if not model:
         return {}
+    m = _PAR_ID.get(model)
+    if not m:
+        raise ModeleInconnu(motif_sans_famille(model))
     charge = {"model": model, "model_family": m.family}
     if m.effort:
         charge["effort"] = m.effort

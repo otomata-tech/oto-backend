@@ -402,7 +402,8 @@ def set_project_mcp_publication(project_id: int, *, slug: Optional[str],
     datastore d'une org ; un endpoint `org` a déjà un membre authentifié (sub) qui
     résout `data_*` nativement, l'opt-in y est sans objet.
     Un nom du mode `secret` (celui que porte la ligne, ou sa forme) ne passe jamais à un
-    autre mode.
+    autre mode. Changer de nom ne libère pas l'ancien : il reste à ce projet, qui peut le
+    reprendre (`db/noms_de_projet.py`).
     `expose_datastore_write` = opt-in ADDITIONNEL (#193) pour l'écriture ; sans objet
     (forcé FALSE) si la lecture n'est pas exposée."""
     if access not in _MCP_ACCESS:
@@ -420,7 +421,9 @@ def set_project_mcp_publication(project_id: int, *, slug: Optional[str],
     if not _MCP_SLUG_RE.match(slug):
         raise ValueError(
             "mcp_slug invalide: 3+ caractères [a-z0-9-], sans tiret en bordure")
-    with _connect() as conn:
+    from . import noms_de_projet
+    with _connect() as conn, conn.transaction():
+        noms_de_projet.verrouiller(conn)
         if access in ("anonymous", "org"):
             ancien = conn.execute(
                 "SELECT 1 FROM projects WHERE id = %s AND mcp_access = 'secret' "
@@ -429,12 +432,9 @@ def set_project_mcp_publication(project_id: int, *, slug: Optional[str],
                 raise ValueError(
                     "mcp_slug invalide: c'est un nom du partage par lien secret, qui ne se "
                     "réutilise pas — choisis un nom neuf")
-        taken = conn.execute(
-            "SELECT id FROM projects WHERE mcp_slug = %s AND id <> %s",
-            (slug, project_id),
-        ).fetchone()
-        if taken:
+        if noms_de_projet.pris(conn, project_id, slug):
             raise ValueError(f"slug_taken: le sous-domaine « {slug} » est déjà pris")
+        noms_de_projet.garder(conn, project_id, slug)
         conn.execute(
             "UPDATE projects SET mcp_slug = %s, mcp_access = %s, mcp_tools = %s, "
             "mcp_expose_datastore = %s, mcp_expose_datastore_write = %s, "
@@ -1187,6 +1187,14 @@ def set_doc_public(doc_id: int, public: bool) -> Optional[str]:
                          "public_token = NULL WHERE id = %s",
                          (_jetons.sceller(token, aad), _jetons.empreinte(token), doc_id))
         return token
+
+
+def pages_ouvertes_par_lien(doc_ids: list[int]) -> set[int]:
+    """Celles de ces pages qui portent un lien public, sans l'ouvrir."""
+    with _connect() as conn:
+        return {r["id"] for r in conn.execute(
+            "SELECT id FROM docs WHERE id = ANY(%s) AND public_token_enc IS NOT NULL",
+            (doc_ids,)).fetchall()}
 
 
 def get_doc_by_public_token(token: str) -> Optional[dict]:

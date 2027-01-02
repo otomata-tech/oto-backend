@@ -40,7 +40,7 @@ from ..mcp_errors import ErreurAmont, McpError
 from mcp.types import ErrorData, INVALID_PARAMS
 from oto.tools.common.errors import UpstreamHTTPError
 
-from .. import access, path_ids, session_org
+from .. import access, path_ids, session_org, travaux_lances
 from ..connectors import verify as connector_verify
 from . import apify_recu
 from .lecture import LECTURE
@@ -711,10 +711,12 @@ def _dire_plafond_ramene(usd: float, borne: _Borne) -> None:
 
 
 def _noter_lancement(run_id: str, actor_id: str, outil: str,
-                     plafond: Optional[float]) -> None:
-    """Record a run started on the platform key: the record names the org that
-    launched it (`_hors_du_lanceur`). A customer's own key pays Apify directly. Never
-    blocks the run: a miss is logged."""
+                     plafond: Optional[float], dataset_id: Any = None) -> None:
+    """Note who launched this run and its dataset (`travaux_lances`). On the platform key
+    a second record also carries its ceiling and its billing (`_hors_du_lanceur`). A
+    customer's own key pays Apify directly. Never blocks the run: a miss is logged."""
+    travaux_lances.noter("apify_run", run_id)
+    travaux_lances.noter("apify_dataset", dataset_id)
     releve = session_org.current_call_trace() or {}
     if releve.get("key_mode") != "platform":
         return
@@ -988,7 +990,7 @@ def lancer_acteur(
     if not isinstance(run_id, str) or not run_id:
         raise _bad(f"Apify started {actor_id} without a readable run id — "
                    "find the run with `apify_actors` / the Apify console.")
-    _noter_lancement(run_id, actor_id, outil, plafond)
+    _noter_lancement(run_id, actor_id, outil, plafond, run.get("defaultDatasetId"))
     # From here the run EXISTS: every refusal names it, so the agent can pick it
     # up with `apify_run_status` instead of launching (and paying for) it again.
     with _upstream_du_run(run_id):
@@ -1190,7 +1192,8 @@ def register(mcp: FastMCP) -> None:
         run = _run_of(out)
         run_id = run.get("id") if run else None
         if isinstance(run_id, str) and run_id:
-            _noter_lancement(run_id, actor_id, "apify_run", plafond)
+            _noter_lancement(run_id, actor_id, "apify_run", plafond,
+                             run.get("defaultDatasetId"))
         # Launching is free; the cost comes from `apify_run_status`.
         _gratuit()
         return _avec_recu(out, _recu(out, run_id if isinstance(run_id, str) else None))

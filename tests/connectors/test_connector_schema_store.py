@@ -2,7 +2,7 @@
 from oto_mcp.connectors import schema_store as css
 
 _PROFILE = {
-    "first_name": "Alexis", "last_name": "Laporte", "headline": "Founder",
+    "first_name": "Jane", "last_name": "Example", "headline": "Founder",
     "is_premium": True, "follower_count": 1200,
     "contact_info": {"emails": ["a@b.com"], "phones": ["+33..."]},
     "skills": [{"name": "Python", "endorsement_count": 5}, {"name": "LangChain"}],
@@ -26,7 +26,7 @@ def test_leaves_captures_paths_and_types_no_values():
     assert "recommendations.received[].actor.first_name" in lv["first_name"]["paths"]
     # aucune VALEUR ne fuit dans le squelette
     blob = repr(lv)
-    for secret in ("Alexis", "Laporte", "a@b.com", "Python", "Jean"):
+    for secret in ("Jane", "Example", "a@b.com", "Python", "Jean"):
         assert secret not in blob
 
 

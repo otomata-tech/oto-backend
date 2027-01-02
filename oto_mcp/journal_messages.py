@@ -15,6 +15,9 @@ type, statut HTTP) : celle d'un fournisseur recopie volontiers une adresse ou un
 Éteint, la ligne garde le message tel qu'il est reçu, relayé compris, et l'erreur son texte ;
 les secrets restent masqués (`tels_que_recus`, `calllog._message_tu`).
 
+Celle des champs LIBRES (`journal_valeurs`), que ce module applique aux mêmes endroits, ne
+dépend pas du réglage.
+
 La règle vaut pour les lignes à venir. La purge rétroactive (`journal_secrets.
 secret_arg_names_by_tool`, `oto-mcp maintenance`) ne lit pas ces déclarations : les lignes
 déjà écrites restent telles quelles.
@@ -28,7 +31,7 @@ import json
 import re
 from typing import Any, Optional
 
-from . import appels_relayes, contenus_reduits, journal_secrets
+from . import appels_relayes, contenus_reduits, journal_secrets, journal_valeurs
 
 #: Les outils de messagerie de la plateforme, qui n'ont pas de connecteur.
 DE_LA_PLATEFORME = {
@@ -67,18 +70,19 @@ _TEXTE_MAX = 100_000
 _PROFONDEUR = 64
 
 
-def masquer(tool: Optional[str], arguments: dict) -> dict:
-    """`arguments`, ce qui porte un message réduit : les champs de l'outil, et ceux de tout
-    appel porté dedans, en objet ou en texte JSON. Un argument déjà déclaré secret garde sa
-    seule empreinte, posée par l'appelant."""
-    return _champs_reduits(tool, _parcourir(arguments, _PROFONDEUR))
+def masquer(tool: Optional[str], arguments: dict, *, messages: bool = True) -> dict:
+    """`arguments`, ce qui porte un message ou une valeur libre réduit : les champs de
+    l'outil, et ceux de tout appel porté dedans, en objet ou en texte JSON. Un argument déjà
+    déclaré secret garde sa seule empreinte, posée par l'appelant. `messages=False` : les
+    valeurs libres seules."""
+    return _champs_reduits(tool, _parcourir(arguments, _PROFONDEUR, messages), messages)
 
 
 def au_journal(tool: Optional[str], recus: dict, masques: dict) -> dict:
     """Les arguments que la ligne garde : `recus`, les arguments de l'appel, `masques`, les
     mêmes sans leurs secrets (`appels_relayes.masquer`)."""
     return (masquer(tool, masques) if contenus_reduits.actif()
-            else tels_que_recus(tool, recus, masques))
+            else masquer(tool, tels_que_recus(tool, recus, masques), messages=False))
 
 
 def tels_que_recus(tool: Optional[str], recus: dict, masques: dict) -> dict:
@@ -104,12 +108,14 @@ def tels_que_recus(tool: Optional[str], recus: dict, masques: dict) -> dict:
 
 def porte_un_message(tool: Optional[str], arguments: Any) -> bool:
     """L'appel, ou un appel porté dedans, vise un outil de messagerie avec des arguments que
-    la réduction toucherait."""
-    return isinstance(arguments, dict) and masquer(tool, arguments) != arguments
+    la réduction des messages toucherait."""
+    return (isinstance(arguments, dict)
+            and masquer(tool, arguments) != masquer(tool, arguments, messages=False))
 
 
-def _champs_reduits(outil: Optional[str], arguments: dict) -> dict:
-    declares = champs(outil) - journal_secrets.secret_arg_names(outil)
+def _champs_reduits(outil: Optional[str], arguments: dict, messages: bool) -> dict:
+    declares = champs(outil) - journal_secrets.secret_arg_names(outil) if messages else frozenset()
+    arguments = journal_valeurs.reduire(outil, arguments)
     return {k: reduire(v) if k in declares and v is not None else v
             for k, v in arguments.items()} if declares else arguments
 
@@ -124,42 +130,46 @@ def _lire(texte: str) -> Any:
     return lu if isinstance(lu, (dict, list)) else None
 
 
-def _parcourir(valeur: Any, reste: int) -> Any:
+def _parcourir(valeur: Any, reste: int, messages: bool) -> Any:
     if isinstance(valeur, str):
-        return _parcourir_un_texte(valeur, reste)
+        return _parcourir_un_texte(valeur, reste, messages)
     if not isinstance(valeur, (dict, list)):
         return valeur
     if reste <= 0:
         return reduire(valeur)
     if isinstance(valeur, list):
-        return [_parcourir(v, reste - 1) for v in valeur]
-    vises = [valeur[c] for c in _NOMS if champs(valeur.get(c))]
-    out = {k: _charge(vises, v, reste) if vises and k in _CHARGES and v is not None
-           else _parcourir(v, reste - 1) for k, v in valeur.items()}
+        return [_parcourir(v, reste - 1, messages) for v in valeur]
+    vises = [valeur[c] for c in _NOMS
+             if messages and champs(valeur.get(c)) or journal_valeurs.champs(valeur.get(c))]
+    out = {k: _charge(vises, v, reste, messages) if vises and k in _CHARGES and v is not None
+           else _parcourir(v, reste - 1, messages) for k, v in valeur.items()}
     for outil in vises:                    # les arguments posés à côté du nom
         nommes = {k: out[k] for k in _NOMS if k in out}
-        out = {**_champs_reduits(outil, out), **nommes}
+        out = {**_champs_reduits(outil, out, messages), **nommes}
     return out
 
 
-def _charge(vises: list, charge: Any, reste: int) -> Any:
+def _charge(vises: list, charge: Any, reste: int, messages: bool) -> Any:
     lu = _lire(charge) if isinstance(charge, str) else charge
     if not isinstance(lu, dict):
         return reduire(charge)
-    lu = _parcourir(lu, reste - 1)
+    lu = _parcourir(lu, reste - 1, messages)
     for outil in vises:
-        lu = _champs_reduits(outil, lu)
+        lu = _champs_reduits(outil, lu, messages)
     return lu
 
 
-def _parcourir_un_texte(texte: str, reste: int) -> str:
+def _parcourir_un_texte(texte: str, reste: int, messages: bool) -> str:
     if not (texte.lstrip().startswith(("{", "["))
             and any(n in texte for n in _NOMS) and any(c in texte for c in _CHARGES)):
         return texte
     lu = _lire(texte)
     if lu is None:
-        return reduire(texte) if any(o in texte for o in outils()) else texte
-    masque = _parcourir(lu, reste - 1)
+        from . import providers
+        cites = {**(outils() if messages else {}), **providers.VALEURS_LIBRES_PAR_OUTIL,
+                 **journal_valeurs.DE_LA_PLATEFORME}
+        return reduire(texte) if any(o in texte for o in cites) else texte
+    masque = _parcourir(lu, reste - 1, messages)
     return texte if masque == lu else json.dumps(masque, ensure_ascii=False)
 
 

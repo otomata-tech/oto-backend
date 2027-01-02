@@ -38,7 +38,7 @@ def _mount(monkeypatch, *, byo: bool = True, match_return=_DEFAUT, bulk_return=_
     from oto_mcp.mcp_errors import McpError
     from oto_mcp.tools import apollo as apollo_tool
 
-    grosse_org = {"name": "Acme", "primary_domain": "acme.test", "phone": "+33100000000",
+    grosse_org = {"name": "Acme", "primary_domain": "acme.test", "phone": "+33199000000",
                   "current_technologies": ["t"] * 500, "technology_names": ["n"] * 200,
                   "funding_events": [{"x": 1}] * 50, "suborganizations": [{"y": 2}] * 40,
                   "keywords": ["k"] * 300}
@@ -151,7 +151,7 @@ def test_a_single_match_sheds_the_company_mass_and_NAMES_it(monkeypatch):
         assert lourd not in org
     # ce qui sert à sourcer RESTE
     assert org["name"] == "Acme" and org["primary_domain"] == "acme.test"
-    assert org["phone"] == "+33100000000"
+    assert org["phone"] == "+33199000000"
     assert out["projection"]["how_to_get_everything"] == "full=True"
     assert any("current_technologies" in d for d in out["projection"]["dropped"])
 
@@ -248,7 +248,7 @@ def _fiche_de_lot(i: int) -> dict:
         "account": {"id": "a" * 24, "name": "Acme", "domain": "acme.test",
                     "label_ids": ["l" * 24] * 10, "notes": "n" * 2000},
         "organization": {"name": "Acme", "primary_domain": "acme.test",
-                         "phone": "+33100000000", "industry": "software",
+                         "phone": "+33199000000", "industry": "software",
                          "short_description": "s" * 320, "keywords": ["k" * 10] * 25},
     }
 

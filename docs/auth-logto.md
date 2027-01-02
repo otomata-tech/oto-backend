@@ -157,6 +157,7 @@ orphelin (ni email, ni dashboard, org à poser par `PUT /api/me/active-org` faut
 ⚠️ **Un jeton PORTÉ (`scopes`) est refusé ici** : son gate `auth.token_scopes.authorize`
 raisonne sur méthode + chemin HTTP, notions absentes d'un appel MCP — l'accepter
 élargirait sa portée en silence. Fail-closed figé par `tests/test_mcp_api_token.py`.
+La portée qui lit une org entière : `docs/jeton-lecture-organisation.md`.
 Procédure côté utilisateur = guide plateforme `claude-tag` (+ template public
 `otomata-tech/oto-claude-tag-template`, Claude Tag n'acceptant qu'un dépôt privé
 comme source de plugins).
@@ -712,6 +713,15 @@ appel à l'API de gestion, aucune colonne. `_authenticate` (`api/base.py`) le po
 compte qui le porte, `email_verifie_de(sub)` le rend. **`null` = inconnu, jamais un faux** :
 jeton API (`oto_`), jeton sans le claim ou d'une autre forme qu'un booléen (journalisé), et
 « voir en tant que » (le jeton est celui de l'opérateur, pas de la cible).
+
+**L'adresse enregistrée (`users.email`) ne se remplace que par une adresse dite vérifiée**
+(`db.users.upsert_user`, les deux faces) : un jeton où `email_verified` n'est pas `true`
+remplit une ligne neuve ou sans adresse, et ne change jamais celle qui y est. Quand le jeton
+n'a pas le claim, l'adresse primaire de l'annuaire de l'installation est lue hors de la
+requête (`auth/adresse_annuaire.py`) : la même que celle du jeton, elle remplace. Un compte
+d'un annuaire tiers qui n'émet pas le claim garde l'adresse de la première connexion. Sur un compte `admin` ou `super_admin`, le remplacement
+est signalé à l'ancienne adresse, aux autres admins de la plateforme et au suivi d'erreurs
+(`auth/alerte_adresse_admin.py`, #1986).
 
 ## CUTOVER ADR 0040 (2026-07-06) — `.ninja` ↔ `.cx` inversés
 

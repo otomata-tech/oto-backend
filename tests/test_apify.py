@@ -16,6 +16,8 @@ from oto_mcp import providers
 from oto_mcp.connectors import verify as connector_verify
 from oto_mcp.tool_visibility import namespace_of
 
+pytestmark = pytest.mark.usefixtures("trace_sans_base")
+
 EXPECTED_TOOLS = {
     "apify_store_search", "apify_actors", "apify_actor",
     "apify_run_sync", "apify_run", "apify_run_status", "apify_abort_run",

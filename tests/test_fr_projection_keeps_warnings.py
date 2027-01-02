@@ -21,8 +21,8 @@ from __future__ import annotations
 import pytest
 
 # Charges utiles telles que FOD les sert — relevées sur `data.oto.zone` le 13/08/2026.
-_NORAUTO = {
-    "siren": "480470152", "nom_complet": "NORAUTO FRANCE",
+_AUTO = {
+    "siren": "000001586", "nom_complet": "AUTO EXEMPLE FRANCE",
     "tranche_effectif_salarie": "52", "categorie_entreprise": "GE",
     "finances": {"2024": {"ca": None, "resultat_net": 37748283,
                           "alerte": ["non_declare"]}},
@@ -30,8 +30,8 @@ _NORAUTO = {
     "siege": {}, "dirigeants": [], "matching_etablissements": [],
 }
 
-# Michelin 2024 : le dépôt porte un montant que l'INT32 du parquet ne peut pas tenir.
-_MICHELIN_EXERCICES = [
+# Grande entreprise 2024 : le dépôt porte un montant que l'INT32 du parquet ne peut pas tenir.
+_SATURES = [
     {"date_cloture_exercice": "2024-12-31", "type_bilan": "C",
      "confidentiality": "Public", "chiffre_d_affaires": None,
      "alerte": ["valeur_indisponible", "saturation_probable"],
@@ -72,10 +72,10 @@ def register_with(monkeypatch):
 
         class _Inpi:
             def list_exercises(self, siren):
-                return [dict(e) for e in _MICHELIN_EXERCICES]
+                return [dict(e) for e in _SATURES]
 
             def get_bilan(self, siren, date_cloture):
-                return dict(_MICHELIN_EXERCICES[0], liasse={"FL": 1})
+                return dict(_SATURES[0], liasse={"FL": 1})
 
         class _Bodacc:
             def search_by_siren(self, siren, *a):
@@ -93,7 +93,7 @@ def register_with(monkeypatch):
 
 @pytest.fixture()
 def fr_tools(register_with):
-    return register_with(_NORAUTO)
+    return register_with(_AUTO)
 
 
 # --- l'invariant ---------------------------------------------------------------
@@ -101,23 +101,23 @@ def fr_tools(register_with):
 def test_the_sibling_warning_survives_the_identity_projection(fr_tools):
     """`finances_avertissement` est un FRÈRE de `finances` : hors de la liste des
     clés gardées, il disparaît sans bruit."""
-    hit = fr_tools["fr_search"](query="norauto")["results"][0]
+    hit = fr_tools["fr_search"](query="auto exemple")["results"][0]
     assert hit["finances_avertissement"]
 
 
 def test_the_nested_alert_survives_too(fr_tools):
     """`alerte` voyage DANS `finances`, donc il suit sa clé parente — figé pour que
     quiconque remplacerait le passthrough par une re-projection du bloc le casse."""
-    hit = fr_tools["fr_get"](siren="480470152")["identity"]
+    hit = fr_tools["fr_get"](siren="000001586")["identity"]
     assert hit["finances"]["2024"]["alerte"] == ["non_declare"]
     assert hit["finances"]["2024"]["ca"] is None
 
 
 def test_bilan_warnings_survive_their_own_projection(fr_tools):
     """`latest_bilan` est projeté sur `_LATEST_BILAN_KEYS` : sans `alerte` et
-    `postes_indisponibles` dedans, Michelin ressort avec un CA `None` nu —
+    `postes_indisponibles` dedans, une grande entreprise ressort avec un CA `None` nu —
     indistinguable d'une entreprise qui n'a jamais déposé."""
-    out = fr_tools["fr_get"](siren="855200507")
+    out = fr_tools["fr_get"](siren="000002279")
     bilan = out["latest_bilan"]
     assert bilan["chiffre_d_affaires"] is None
     assert bilan["alerte"] == ["valeur_indisponible", "saturation_probable"]
@@ -127,9 +127,9 @@ def test_bilan_warnings_survive_their_own_projection(fr_tools):
 def test_data_may_still_be_reduced(register_with):
     """La contrepartie : la projection garde son travail. Réduire les données reste
     permis — c'est l'avertissement, et lui seul, qui est intouchable."""
-    bavard = dict(_NORAUTO, est_bio=True, est_qualiopi=False,
+    bavard = dict(_AUTO, est_bio=True, est_qualiopi=False,
                   matching_etablissements=[{"siret": f"4804701520{i:04}"} for i in range(40)])
-    hit = register_with(bavard)["fr_search"](query="norauto")["results"][0]
+    hit = register_with(bavard)["fr_search"](query="auto exemple")["results"][0]
     assert "est_bio" not in hit and "est_qualiopi" not in hit, "booléens d'annuaire écartés"
     assert len(hit["etablissements"]) == 25, "établissements tronqués"
     assert hit["_etablissements_truncated"] == 40, "et la troncature est DÉCLARÉE"
@@ -153,9 +153,9 @@ def test_a_healthy_record_is_not_burdened(register_with):
     C'est la contrepartie du retrait de la détection locale : là où l'ancien module
     aurait recalculé (et marqué `ca_invraisemblable` sur un montant que FOD juge
     sain), il n'y a plus qu'un passage."""
-    sain = dict(_NORAUTO, finances={"2024": {"ca": 5570764860, "resultat_net": -1}})
+    sain = dict(_AUTO, finances={"2024": {"ca": 5570764860, "resultat_net": -1}})
     sain.pop("finances_avertissement")
-    hit = register_with(sain)["fr_search"](query="michelin")["results"][0]
+    hit = register_with(sain)["fr_search"](query="grande entreprise")["results"][0]
     assert hit["finances"] == {"2024": {"ca": 5570764860, "resultat_net": -1}}
     assert "finances_avertissement" not in hit
 

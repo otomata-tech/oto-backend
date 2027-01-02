@@ -225,6 +225,16 @@ lit pas cette table : les lignes déjà écrites ne changent pas. `tests/test_jo
 échoue sur un outil d'envoi, ou un champ libre ajouté à l'un d'eux, sans déclaration ni
 exemption écrite.
 
+**Un champ libre laisse ses noms et ses tailles** (`journal_valeurs.py`), quel que soit le
+réglage : les `params` d'une recette, l'`input` d'une fonction, le code de l'une et de l'autre,
+le corps et les paramètres d'un appel à une API extérieure, à 3CX ou à WordPress. Leur forme
+est décidée par l'auteur ou par le service distant : le serveur ne sait pas ce qui y est
+sensible. La ligne garde `{"siren": "[not kept: 9 characters]", "actif": "[not kept: boolean]"}`,
+le slug, la version, l'opération et l'issue ; une valeur citée par l'erreur y devient une
+empreinte. La déclaration vit près du connecteur (`VALEURS_LIBRES` dans `providers/<nom>.py`),
+celle de la plateforme dans le module. Les appels qu'une recette lance gardent chacun leur
+ligne, sous la règle de l'outil appelé. Banc : `tests/test_journal_valeurs.py`.
+
 **Un appel relayé suit la règle de l'outil visé** (`appels_relayes.py`) : `oto_call`,
 l'essai d'un outil et le corps d'une recette (`oto_recipe`), le tour enregistré d'un
 déroulé (`oto_run_thread`). Les arguments de la cible se lisent en objet, même arrivés en

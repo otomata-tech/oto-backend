@@ -139,9 +139,12 @@ def test_invitation_avec_org_emise_par_le_super_admin_s_accepte(live, monkeypatc
     from oto_mcp.db import upsert_user
     monkeypatch.setenv("OTO_MCP_ADMIN_SUB", "u-pi-super")
     sub = "u-pi-invite-ok"
-    upsert_user(sub, email=f"{sub}@x.tld")
+    email = f"{sub}@x.tld"
+    upsert_user(sub, email=email)
+    monkeypatch.setattr("oto_mcp.auth.annuaire.logto_user_primary_email",
+                        lambda s, strict=False: email)
     org = _org("Org cible super")
-    _id, token = org_store.create_invitation(org, None, "org_admin", "u-pi-super",
+    _id, token = org_store.create_invitation(org, email, "org_admin", "u-pi-super",
                                              source="platform_admin")
     res = _accepter(sub, token)
     assert res["ok"] and res["org_id"] == org

@@ -180,8 +180,8 @@ RENOMMAGES_MESSAGERIES: tuple[Renommage, ...] = (
     *_messagerie_unipile("whatsapp"),
     *_messagerie_unipile("telegram"),
     *_messagerie_unipile("instagram"),
-    *_ops("linkedin_unipile_chat", "linkedin_unipile", ("list", "read", "attendees",
-                                                        "contacts"), LOT_MESSAGERIES),
+    *_ops("linkedin_unipile_chat", "linkedin_unipile", ("list", "read", "attendees"),
+          LOT_MESSAGERIES),
     *_vers("linkedin_unipile_chat", "linkedin_unipile_act",
            {"send": "send", "update": "update", "react": "react_message"}, LOT_MESSAGERIES),
     *_vers("linkedin_unipile_send", "linkedin_unipile_act",
@@ -248,6 +248,24 @@ OPS_DEPLACEES_ENVOIS: tuple[Renommage, ...] = (
 
 #: Tous les lecteurs MIXTES (envois, puis personas) : ce que le refus et l'annonce lisent.
 OPS_DEPLACEES: tuple[Renommage, ...] = OPS_DEPLACEES_ENVOIS + OPS_DEPLACEES_PERSONAS
+
+#: Les ops RETIRÉES d'un outil encore servi, sans successeur du même nom : (outil, op) → leur
+#: refus. Hors de la signature, donc plus promises ; `op_deplacee` les refuse avant tout
+#: appel au fournisseur.
+OPS_RETIREES: dict[tuple[str, str], Retrait] = {
+    # Unipile répond 501 « Listing contacts is not supported for LinkedIn », toujours.
+    ("linkedin_unipile", "contacts"): Retrait(
+        message=(
+            '`linkedin_unipile(op="contacts")` is retired: LinkedIn has no contact book to '
+            "read, the provider refuses that call every time. Nothing was sent. Depending on "
+            "what you need: your 1st-degree connections → "
+            '`linkedin_unipile_network(op="relations")`; the people of a conversation → '
+            '`linkedin_unipile(op="list")` names the counterpart of each 1-to-1 thread, '
+            '`linkedin_unipile(op="attendees", chat_id=…)` lists a group\'s; someone by name '
+            'or job → `linkedin_unipile_search(category="people", keywords=…)`. If a '
+            "procedure or a page told you to call it, it predates this change."),
+        hint='`linkedin_unipile_network(op="relations")` for your connections'),
+}
 
 #: Les ops NÉES sur un acteur après les lots : aucun ancien outil ne les faisait, donc
 #: aucun refus ni annonce ne les nomme. Elles comptent dans ce que l'acteur fait
@@ -347,8 +365,11 @@ def _selectionne(r: Renommage, op: str) -> bool:
 
 
 def op_deplacee(outil: str, op: str) -> Optional[Retrait]:
-    """Le refus d'une op d'envoi qu'un outil encore servi a perdue (`OPS_DEPLACEES`), ou
-    None. Lu par `error_taxonomy.classify` quand la signature refuse cette `op`."""
+    """Le refus d'une op qu'un outil encore servi a perdue, passée à son acteur
+    (`OPS_DEPLACEES`) ou retirée (`OPS_RETIREES`), ou None. Lu par
+    `error_taxonomy.classify` quand la signature refuse cette `op`."""
+    if (outil, op) in OPS_RETIREES:
+        return OPS_RETIREES[outil, op]
     lignes = [r for r in OPS_DEPLACEES if r.ancien == outil and _selectionne(r, op)]
     if not lignes:
         return None

@@ -330,10 +330,10 @@ def test_le_compte_se_nomme_par_userinfo_des_que_lidentite_est_la(monkeypatch):
         def raise_for_status(self):
             pass
     monkeypatch.setattr(requests, "get", lambda url, **k: vus.append(url) or _R(
-        {"email": "u@i.com", "emailAddress": "g@mail.com"}))
+        {"email": "u@i.com", "emailAddress": "g@example.org"}))
     assert G._fetch_email("tok", [EMAIL, "https://www.googleapis.com/auth/drive"]) == "u@i.com"
     assert "userinfo" in vus[-1]
-    assert G._fetch_email("tok", ["https://www.googleapis.com/auth/gmail.modify"]) == "g@mail.com"
+    assert G._fetch_email("tok", ["https://www.googleapis.com/auth/gmail.modify"]) == "g@example.org"
     assert "gmail" in vus[-1]
 
 

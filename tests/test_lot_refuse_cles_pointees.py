@@ -67,14 +67,14 @@ def test_le_LOT_refuse_la_cle_pointee(table):
     st, ns, ns_id = table
 
     with pytest.raises(RowValidationError) as e:
-        st.write_rows(ns, [{"siren": "552032534",
+        st.write_rows(ns, [{"siren": "000001677",
                             "contact9_nom.comment": "site — probable"}])
 
     assert "`contact9_nom`" in str(e.value) and "not declared" in str(e.value)
     assert "contact9_nom.comment" not in _colonnes(ns_id), "rien n'est écrit"
 
     # Et le pendant : la colonne DÉCLARÉE, elle, se range — c'est l'aller-retour.
-    st.write_rows(ns, [{"siren": "552032534", "contact2_nom.comment": "au registre"}])
+    st.write_rows(ns, [{"siren": "000001677", "contact2_nom.comment": "au registre"}])
     assert "contact2_nom.comment" not in _colonnes(ns_id), "rangée, pas littérale"
 
 
@@ -102,7 +102,7 @@ def test_une_ecriture_EN_COUCHES_par_le_lot_passe_toujours(table):
     Sans ce cas, « refuser les points » pourrait se durcir en « refuser les couches »
     et rendre le lot inutilisable là où il sert le plus."""
     st, ns, ns_id = table
-    st.write_rows(ns, [{"siren": "552032534",
+    st.write_rows(ns, [{"siren": "000001677",
                         "contact2_nom": {"valeur": "Jo", "comment": "site"}}])
     cols = _colonnes(ns_id)
     assert "contact2_nom" in cols

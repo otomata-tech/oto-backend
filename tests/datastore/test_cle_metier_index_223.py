@@ -208,7 +208,7 @@ def peuplee(pg):
                    "FROM generate_series(1, 3000) g", (ns,))
         nss.append(ns)
     pg.execute("INSERT INTO datastore_rows (ns_id, row_id, data) VALUES "
-               "(%s, 'a', '{\"siren\": \"552081317\"}'), "
+               "(%s, 'a', '{\"siren\": \"999001735\"}'), "
                "(%s, 'b', '{\"siren\": {\"valeur\": \"111111111\", \"comment\": \"registre\"}}')",
                (nss[0], nss[0]))
     pg.execute("ANALYZE datastore_rows")
@@ -265,7 +265,7 @@ def test_la_definition_enregistree_par_postgres_est_l_index_unique(pg):
 
 def test_le_lookup_trouve_une_cle_nue_comme_une_cle_enveloppee(peuplee, monkeypatch):
     _, ns = peuplee
-    assert _lookup_capture(monkeypatch, ns, "552081317")[2] == "a"
+    assert _lookup_capture(monkeypatch, ns, "999001735")[2] == "a"
     assert _lookup_capture(monkeypatch, ns, "111111111")[2] == "b"
 
 
@@ -275,7 +275,7 @@ def test_le_lookup_est_servi_par_l_index_dans_les_deux_plans(peuplee, monkeypatc
     tableau (oto#225) : le plan GÉNÉRIQUE, celui que PostgreSQL peut retenir une fois que
     psycopg a préparé la requête, l'emprunte aussi. Le lookup rend la bonne ligne."""
     conn, ns = peuplee
-    requete, params, trouve = _lookup_capture(monkeypatch, ns, "552081317")
+    requete, params, trouve = _lookup_capture(monkeypatch, ns, "999001735")
     assert trouve == "a"
     plan = _plan(conn, requete, params, mode)
     assert "uq_datastore_rows_bkey" in plan, plan
@@ -287,8 +287,8 @@ def test_temoin_une_cle_non_declaree_ne_prend_pas_l_index(peuplee, monkeypatch):
     et ne trouve pas l'index (la branche `bkey` est écartée une fois pour toutes)."""
     conn, ns = peuplee
     from oto_mcp.db import datastore as dsdb
-    requete, params, _ = _lookup_capture(monkeypatch, ns, "552081317")
+    requete, params, _ = _lookup_capture(monkeypatch, ns, "999001735")
     params = {**params, "k": "autre"}
     plan = _plan(conn, requete, params, "force_custom_plan")
     assert "One-Time Filter" in plan, plan
-    assert dsdb.datastore_find_row_id_by_key(ns, "autre", "552081317") is None
+    assert dsdb.datastore_find_row_id_by_key(ns, "autre", "999001735") is None

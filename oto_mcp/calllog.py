@@ -28,7 +28,7 @@ from typing import Any, Awaitable, Callable, Optional
 from fastmcp.server.middleware import Middleware
 
 from . import (appels_relayes, contenus_reduits, error_taxonomy, fin_d_appel, geste, journal_messages,
-               journal_reglages, journal_secrets, limite_refus_top, session_org)
+               journal_reglages, journal_secrets, limite_refus_top, session_org, valeurs_secretes)
 from .db._hors_boucle import HorsBoucle
 from .db.journal_calls import (ARGS_CANCELLED_KEY, ARGS_CLIENT_KEY, ARGS_REFUSED_KEY,
                                ARGS_TRUNCATED_KEY)
@@ -317,9 +317,10 @@ def erreur_journalisable(tool: Optional[str], e: BaseException,
     sensible = _cible_sensible(tool, arguments) or _message_tu(tool, arguments, relaye=relaye)
     code = _code_nomme(e, sensible=sensible)
     if not sensible:
+        secretes = valeurs_secretes.valeurs(tool, arguments)
         refus = _trace_d_un_refus(_outil_vise(tool, arguments), e, code)
         if refus is not None:
-            return refus[:MAX_ERROR_CHARS]
+            return _sans_valeur(refus, secretes, code)
         texte = _sans_les_valeurs(str(e), e, tool, arguments)
         # Un refus NOMMÉ garde son code en tête : son message seul ne permet pas de dire
         # lequel (`invalid_params`, `recipe_timeout`… d'une capacité, #2218). EN TÊTE, et
@@ -328,12 +329,21 @@ def erreur_journalisable(tool: Optional[str], e: BaseException,
         # sans message (son texte EST le code) n'est pas doublé.
         if code and texte != code and not texte.startswith(f"{code}:"):
             texte = f"{code}: {texte}"
-        return texte[:MAX_ERROR_CHARS]
+        return _sans_valeur(texte, secretes, code)
     nature = code or type(e).__name__
     if code is None or _message_tu(tool, arguments, relaye=relaye):
         statut = error_taxonomy.upstream_status_in_chain(e)
         nature += f" HTTP {statut}" if statut else ""
     return f"{_nature_tue(tool, arguments)}: {nature} (message withheld)"
+
+
+def _sans_valeur(texte: str, secretes: Optional[dict], code: Optional[str]) -> str:
+    """`texte` borné, les valeurs `secretes` masquées ; retenu en entier (trop de valeurs à
+    chercher), il garde le code du refus."""
+    garde = valeurs_secretes.masquer(texte, secretes)
+    if code and garde == valeurs_secretes.RETENU:
+        garde = f"{code}: {garde}"
+    return garde[:MAX_ERROR_CHARS]
 
 
 def _nature_seule(e: BaseException) -> str:
@@ -431,12 +441,13 @@ def _erreur_de_l_enveloppe(error: str, arguments: Any) -> str:
     if _cible_sensible("oto_call", arguments):
         # La cible tait ses erreurs : son message ne se garde pas.
         return f"{_nature_tue('oto_call', arguments)}: target error (message withheld)"
+    secretes = valeurs_secretes.valeurs("oto_call", arguments)
     refus = (session_org.current_call_trace() or {}).get(_REFUS_DE_LA_CIBLE)
     if refus:
-        return refus[:MAX_ERROR_CHARS]
+        return valeurs_secretes.masquer(refus, secretes)[:MAX_ERROR_CHARS]
     if _est_un_outil_de_tableau(_outil_vise("oto_call", arguments)):
         return "withheld: target error (message withheld)"
-    return error
+    return valeurs_secretes.masquer(error, secretes)[:MAX_ERROR_CHARS]
 
 
 #: La forme d'un code nommé : un jeton court, jamais une phrase.
@@ -718,7 +729,7 @@ def _oto_call_outcome(result) -> tuple[bool, Optional[str]]:
         if not isinstance(sc, dict) or "ok" not in sc:
             return True, None
         ok = bool(sc["ok"])
-        error = None if ok else str(sc.get("error") or "")[:MAX_ERROR_CHARS]
+        error = None if ok else str(sc.get("error") or "")
         return ok, error
     except Exception:  # noqa: SILENT — une mesure ne casse jamais l'appel qu'elle observe ; forme illisible = comportement d'avant
         return True, None

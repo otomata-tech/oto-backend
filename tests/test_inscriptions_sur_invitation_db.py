@@ -325,7 +325,8 @@ def test_un_lien_inconnu_ou_expire_n_ouvre_rien(monde):
 
 def test_un_compte_existant_et_un_geste_interne_ne_sont_pas_concernes(monde):
     from oto_mcp import db
-    db.upsert_user(monde.admin, email="nouvelle@example.test", par_jeton=True)
+    db.upsert_user(monde.admin, email="nouvelle@example.test", email_verified=True,
+                   par_jeton=True)
     assert db.get_user(monde.admin)["email"] == "nouvelle@example.test"
     db.upsert_user(monde.sub)                      # un ajout de membre, pas un jeton présenté
     assert db.get_user(monde.sub)

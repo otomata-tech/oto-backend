@@ -53,11 +53,11 @@ def _serveur(rows):
 
     @mcp.tool
     def refus_poli() -> dict:
-        return {"error": "not_found", "siren": "552100554"}
+        return {"error": "not_found", "siren": "000001768"}
 
     @mcp.tool
     def refus_en_texte_libre() -> dict:
-        return {"ok": False, "error": "TypeError: le siren 552100554 est invalide"}
+        return {"ok": False, "error": "TypeError: le siren 000001768 est invalide"}
 
     @mcp.tool
     def casse() -> str:

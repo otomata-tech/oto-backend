@@ -17,12 +17,16 @@ DIT_AU_BENEFICIAIRE = {"reopened", "app_role", "scoped_tables"}
 @pytest.fixture
 def courriels(monde, monkeypatch):  # noqa: F811
     """Les courriels de partage (`lien`) et de partage retenu (`retenus`)."""
+    from oto_mcp import db
     from oto_mcp import partage_en_attente as P
     from oto_mcp.auth import annuaire
     from oto_mcp.capabilities import resources as R
     partis = {"liens": [], "retenus": []}
     monkeypatch.setattr(annuaire, "magic_url", lambda url, email, **_: url)
     monkeypatch.setattr(P, "_prevenus", {})
+    # L'annuaire garantit l'adresse de chaque compte : l'accepter la lit.
+    monkeypatch.setattr(annuaire, "logto_user_primary_email",
+                        lambda sub, strict=False: (db.get_user(sub) or {}).get("email"))
     monkeypatch.setattr(R.email, "send_resource_shared_email",
                         lambda to, **kw: partis["liens"].append(kw["app_url"]) or True)
     monkeypatch.setattr(R.email, "send_app_share_on_hold_email",
@@ -51,7 +55,7 @@ def _inviter(m, courriels, role):
     from oto_mcp import db
     adresse = f"nouvelle_{m['partenaire']}@example.test"
     assert _partager(m, {"email": adresse}, role)["pending"] is True
-    db.upsert_user(m["partenaire"], email=adresse)
+    db.upsert_user(m["partenaire"], email=adresse, email_verified=True)
     return courriels["liens"][-1].rsplit("/", 1)[1]
 
 
@@ -167,7 +171,8 @@ def test_l_acceptation_sans_partage_echu_ne_dit_aucune_reprise(monde, courriels)
     ownership.revoke("app", str(m["app"]), "user", m["partenaire"])
     _echoir(m, "user", m["gerant"])                          # l'échu d'un autre
     from oto_mcp import db
-    db.upsert_user(m["partenaire"], email=f"{m['partenaire']}@example.test")
+    db.upsert_user(m["partenaire"], email=f"{m['partenaire']}@example.test",
+                   email_verified=True)
     jeton = _inviter(m, courriels, "viewer")
     out = _accepter(m, jeton)
     assert out["resource_role"] == "viewer" and not DIT_AU_BENEFICIAIRE & set(out)

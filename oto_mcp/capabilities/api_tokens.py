@@ -64,9 +64,10 @@ from .. import (access, credentials_store, db, org_origin, org_store, ownership,
 from ..auth import token_scopes
 from ..datastore.errors import est_un_nom_de_tableau
 from .datastore.common import refus_nom_de_tableau
+from . import org_read_tokens
 from ._authz import SERVICE_OU, SUB_ONLY, SUPER_ADMIN
 from ..auth.service_identity import COMMERCE
-from ._refus_de_pose import REFUS_DE_VERIFICATION, refus_de_pose
+from ._refus_de_pose import REFUS_DE_POSE, refus_de_pose
 from ._types import AuthzDenied, Capability, ResolvedCtx, RestBinding
 from .registry import CAPABILITIES
 
@@ -477,6 +478,8 @@ def _my_create(ctx: ResolvedCtx, inp: TokenCreateInput) -> dict:
     label = _libelle(inp.label)
     scopes = _par_identifiant(ctx.sub, _portee(inp.scopes))
     ttl_days = _jours(inp.ttl_days)
+    if token_scopes.org_lue(scopes) is not None:
+        return org_read_tokens.creer(ctx, scopes, label=label, ttl_days=ttl_days)
     if em:
         _borne_enfant(scopes, ttl_days, em[1])
     else:
@@ -505,10 +508,12 @@ def _my_create(ctx: ResolvedCtx, inp: TokenCreateInput) -> dict:
 
 def _my_delete(ctx: ResolvedCtx, inp: TokenDeleteInput) -> dict:
     em = _emetteur()
-    if not db.revoke_api_token(ctx.sub, _entier(inp.token_id), revoked_by=ctx.sub,
+    token_id = _entier(inp.token_id)
+    if not db.revoke_api_token(ctx.sub, token_id, revoked_by=ctx.sub,
                                reason=_motif(inp.reason),
                                parent_id=em[0] if em else None):
         raise AuthzDenied(404, "unknown_token")
+    org_read_tokens.tracer_revocation(token_id, ctx.sub)
     return {"ok": True}
 
 
@@ -527,6 +532,7 @@ def _admin_create(ctx: ResolvedCtx, inp: AdminTokenCreateInput) -> dict:
     # Rangée dans ce que voit le PORTEUR du jeton, pas l'émetteur : c'est pour lui
     # que l'identifiant doit désigner le tableau.
     scopes = _par_identifiant(cible, _portee(inp.scopes))
+    org_read_tokens.refuser(scopes, "Un jeton émis pour un autre compte")
     _echeance_d_emetteur(scopes, ttl_days)
     _orgs_du_plafond(cible, scopes)
     ttl_days = _echeance_plafonnee(ttl_days)
@@ -543,6 +549,7 @@ def _admin_delete(ctx: ResolvedCtx, inp: AdminTokenDeleteInput) -> dict:
     if not db.revoke_api_token(cible, token_id, revoked_by=ctx.sub,
                                reason=_motif(inp.reason)):
         raise AuthzDenied(404, "unknown_token")
+    org_read_tokens.tracer_revocation(token_id, ctx.sub)
     return {"ok": True, "id": token_id}
 
 
@@ -612,6 +619,9 @@ _D_CREATE = ("Émet un jeton API. ⚠️ Le secret n'est rendu QU'UNE FOIS. `sco
              "qu'il émet est une portée incluse dans le plafond (tableaux et projets), "
              "au plus 90 jours, révoquée avec lui. Tout jeton vit au plus 90 jours "
              "(`ttl_days`, `token_ttl_too_long` au-delà) ; sans `ttl_days`, 90 jours. "
+             "`{\"orgs\": {\"<id>\": \"read\"}}`, seul, fait un jeton qui ne fait que LIRE "
+             "une organisation que j'administre, pour la transférer : `ttl_days` = 1, "
+             "depuis le tableau de bord seulement. "
              "Réservé à une session interactive, "
              "ou à un jeton émetteur.")
 _D_DELETE = ("Révoque un de mes jetons : il cesse de fonctionner, et la révocation est "
@@ -651,6 +661,7 @@ CAPABILITIES += [
     Capability(
         key="me.token.create", handler=_my_create, Input=TokenCreateInput,
         authz=SUB_ONLY, Output=ApiTokenCreated, description=_D_CREATE, mcp=None,
+        errors=org_read_tokens.REFUS_DE_CREATION,
         # 201 : forme historique de CE palier — l'admin, lui, rend 200.
         rest=RestBinding("POST", _ME, status=201, allow_api_token=False,
                          allow_issuer_token=True),
@@ -689,7 +700,7 @@ CAPABILITIES += [
     Capability(
         key="platform.key.create", handler=_keys_create, Input=PlatformKeyCreateInput,
         authz=SUPER_ADMIN, Output=PlatformKeyCreated, description=_D_K_CREATE,
-        errors=REFUS_DE_VERIFICATION,
+        errors=REFUS_DE_POSE,
         mcp=None,   # `api_key` est un secret brut : jamais un argument d'outil
         # Poser ou retirer une clé plateforme : session seule (`_session_exigee`).
         rest=RestBinding("POST", _KEYS, allow_api_token=False),

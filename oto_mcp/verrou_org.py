@@ -49,6 +49,12 @@ quel que soit celui qui l'a modifié, donc un agent qu'un autre peut retoucher (
 la main ou d'une flotte (aucun `trigger_id`) n'a pas de liste. Sans outil posé (la face
 REST), rien n'est permis. **La trace reste** : chaque outil exercé ainsi est journalisé,
 une ligne par outil et par requête, quel que soit le mode.
+
+**Le verrou de LECTURE d'une org** (`nature=LECTURE`) : celui du jeton qui ne fait que
+lire une organisation (portée `orgs`, `auth/lecture_d_org.py`). Il n'est pas un travail :
+`travail_de_la_requete` ne le rend pas, donc rien ne le prend pour un agent hébergé. Et
+aucun réglage ne le desserre : `_regime` le tient toujours en `enforce`, pour l'org comme
+pour les rôles plateforme.
 """
 from __future__ import annotations
 
@@ -65,6 +71,10 @@ CODE = "org_out_of_job"
 _ENV = "OTO_VERROU_ORG_DELEGATION"
 _MODES = ("enforce", "report", "off")
 
+#: Les deux natures d'un verrou : un TRAVAIL (jeton de délégation, clé d'org), ou la
+#: LECTURE d'une org par un jeton qui ne fait que cela.
+TRAVAIL, LECTURE = "travail", "lecture"
+
 
 @dataclass(frozen=True)
 class Verrou:
@@ -73,6 +83,9 @@ class Verrou:
     sub: str
     org_id: Optional[int]
     job_id: Optional[int] = None
+    nature: str = TRAVAIL
+    #: L'échéance du jeton (epoch), pour borner ce qu'une LECTURE émet (`media_store`).
+    expire_le: Optional[float] = None
 
 
 class HorsVerrou(Exception):
@@ -80,6 +93,11 @@ class HorsVerrou(Exception):
 
     def __init__(self, org_id: object, verrou: Verrou):
         self.org_id, self.verrou = org_id, verrou
+        if verrou.nature == LECTURE:
+            super().__init__(
+                f"This token reads org {verrou.org_id} only; org {org_id} is out of its "
+                "scope.")
+            return
         ici = (f"org {verrou.org_id}" if verrou.org_id is not None
                else "no org (personal scope only)")
         super().__init__(
@@ -132,8 +150,12 @@ def depuis_ligne(row: Optional[dict]) -> Optional[Verrou]:
         return None
     org = row.get("verrou_org_id")
     job = row.get("job_id")
+    from .auth import token_scopes
+    lecture = token_scopes.org_lue(row.get("scopes")) is not None
     return Verrou(sub=str(row["sub"]), org_id=int(org) if org is not None else None,
-                  job_id=int(job) if job is not None else None)
+                  job_id=int(job) if job is not None else None,
+                  nature=LECTURE if lecture else TRAVAIL,
+                  expire_le=row.get("expire_le") if lecture else None)
 
 
 def mode() -> str:
@@ -143,19 +165,40 @@ def mode() -> str:
     return m if m in _MODES else "enforce"
 
 
+def _regime(v: Verrou, reglage: str) -> str:
+    """Le mode qui vaut pour CE verrou : le réglage de l'instance pour un travail,
+    toujours `enforce` pour une lecture d'org. Seul point où la nature compte."""
+    return "enforce" if v.nature == LECTURE else reglage
+
+
 def courant() -> Optional[Verrou]:
     """Le verrou actif, ou None (aucun, ou désactivé)."""
     v = _COURANT.get()
-    if v is None or mode() == "off":
+    if v is None or _regime(v, mode()) == "off":
         return None
     return v
+
+
+def org_lue() -> Optional[int]:
+    """L'org que lit le jeton de la requête, s'il ne fait que lire une org — sinon None.
+    `ownership` y borne la propriété."""
+    v = lecture_de_la_requete()
+    return v.org_id if v is not None else None
+
+
+def lecture_de_la_requete() -> Optional[Verrou]:
+    """Le verrou de la requête s'il est celui d'une LECTURE d'org, sinon None."""
+    v = _COURANT.get()
+    return v if v is not None and v.nature == LECTURE else None
 
 
 def travail_de_la_requete() -> Optional[Verrou]:
     """Le verrou posé pour la requête, QUEL QUE SOIT le mode du verrou d'org : il dit quel
     travail porte le jeton. La liste d'outils de ce travail (`outils_du_travail`) n'est pas
-    le verrou d'org et ne se coupe pas avec lui (`OTO_VERROU_ORG_DELEGATION=off`)."""
-    return _COURANT.get()
+    le verrou d'org et ne se coupe pas avec lui (`OTO_VERROU_ORG_DELEGATION=off`). Le
+    verrou d'une LECTURE d'org ne porte aucun travail : None."""
+    v = _COURANT.get()
+    return v if v is not None and v.nature == TRAVAIL else None
 
 
 def borne(sub: object, *, route: str, ecart: bool) -> Optional[Verrou]:
@@ -166,7 +209,7 @@ def borne(sub: object, *, route: str, ecart: bool) -> Optional[Verrou]:
     v = courant()
     if v is None or sub is None or str(sub) != v.sub:
         return None
-    if mode() == "report":
+    if _regime(v, mode()) == "report":
         if ecart:
             logger.warning("verrou d'org (report) : %s aurait été borné à l'org %s "
                            "(travail %s)", route, v.org_id, v.job_id)
@@ -188,7 +231,7 @@ def hors(sub: Optional[str], org_id: object, *, route: str) -> bool:
         return False
     if cible is None and v.org_id is None:
         return False
-    if mode() == "report":
+    if _regime(v, mode()) == "report":
         logger.warning("verrou d'org (report) : %s viserait l'org %s hors du travail %s "
                        "(org %s)", route, cible, v.job_id, v.org_id)
         return False
@@ -206,7 +249,7 @@ def interdit(sub: Optional[str], *, route: str) -> bool:
     v = courant()
     if v is None or sub is None or str(sub) != v.sub:
         return False
-    if mode() == "report":
+    if _regime(v, mode()) == "report":
         logger.warning("verrou d'org (report) : %s aurait été refusé (travail %s)",
                        route, v.job_id)
         return False
@@ -337,7 +380,7 @@ def role_plateforme(sub: Optional[str], role: str) -> str:
     v = _COURANT.get()
     if v is None or sub is None or str(sub) != v.sub:
         return role
-    m = mode_roles()
+    m = _regime(v, mode_roles())
     if m == "off":
         return role
     outil = _OUTIL.get()

@@ -14,7 +14,7 @@ import pytest
 
 from oto_mcp.mcp_errors import McpError
 
-_SIG = '<div>Alexis — <a href="https://oto.cx">oto</a></div>'
+_SIG = '<div>Jane — <a href="https://oto.cx">oto</a></div>'
 
 
 class _FauxClient:
@@ -131,9 +131,9 @@ def test_le_texte_servi_annonce_la_signature():
 
 
 @pytest.mark.parametrize("signature", [
-    "-- <br>Alexis",
-    '<div dir="ltr">--&nbsp;<br>Alexis</div>',
-    "<div>\n  <span>--</span><br>Alexis</div>",
+    "-- <br>Jane",
+    '<div dir="ltr">--&nbsp;<br>Jane</div>',
+    "<div>\n  <span>--</span><br>Jane</div>",
 ])
 def test_une_signature_qui_porte_son_separateur_n_en_recoit_pas_un_second(
         monkeypatch, signature):

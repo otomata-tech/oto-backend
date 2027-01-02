@@ -47,7 +47,7 @@ CONNECTOR = _c(
                  "connector can read and write."),
         CredentialField(
             "base_url", "API URL (Enterprise Server)", secret=False,
-            required=False,
+            required=False, destination="url",
             help="Leave EMPTY for github.com. For a self-hosted GitHub "
                  "Enterprise Server: https://<your-host>/api/v3"),
     ),

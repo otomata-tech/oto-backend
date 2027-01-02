@@ -44,7 +44,10 @@ Partage/transfert via **`oto_resource`** (resource_type=`project` ajouté au dis
 > **Archiver retire la publication**, quel que soit son mode, dans la même transaction et par
 > l'écriture de `unpublish_mcp` (`db/projects._depublier`) : accès, outils et opt-ins, et le nom
 > d'un lien `secret`. **Le nom d'un projet `anonymous` ou `org` reste au sien**, publié ou non :
-> `409 slug_taken` pour tout autre projet ; lui peut le reprendre en se republiant. Non publié,
+> `409 slug_taken` pour tout autre projet ; lui peut le reprendre en se republiant. Changer de
+> nom ne libère pas l'ancien : il reste réservé au projet qui l'a porté en dernier (activité
+> `project.mcp_name_kept`), et l'effacement d'une org n'en libère aucun
+> (`db/noms_de_projet.py`). Non publié,
 > aucune vue ne le sert (`mcp_slug`, `mcp_url` nuls).
 > La réponse le dit (`unpublished`), l'activité aussi (`project.unpublish_mcp`). Tous les
 > chemins passent par `db.archive_project`. `op=unarchive` rend un projet **non publié**,

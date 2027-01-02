@@ -1155,8 +1155,16 @@ def merge_with_existing(entity_type: str, entity_id: str, connector: str,
     ⚠️ **Le merge se fait ICI, côté serveur.** L'existant est relu et rechiffré dans
     la MÊME ligne (l'AAD dérive de `entity_type/entity_id/connector/account`, tous
     inchangés) : le secret ne repasse jamais par le client. C'est ce qui permet de
-    repointer une `base_url` sans détenir le bearer — le piège à perte de données que
-    formait « lecture impossible + écriture par remplacement total ».
+    corriger un chemin ou un libellé sans détenir le bearer — le piège à perte de données
+    que formait « lecture impossible + écriture par remplacement total ».
+
+    **À destination inchangée seulement** (`connectors/destination_de_carte`) : quand un
+    champ qui choisit l'hôte change (adresse, région, mode de connexion, étapes de
+    session), aucun secret n'est repris, et la saisie qui n'apporte pas un secret requis
+    est refusée (`secret_to_reenter`), en nommant ce qu'il faut saisir à nouveau.
+
+    Un secret neuf dans une adresse, là où la carte a un champ pour lui, est refusé
+    (`connectors/secret_dans_adresse`).
 
     Une adresse reposée avec ses identifiants masqués (`***@`) garde ceux du coffre ;
     des identifiants nouveaux ne se posent que par une personne
@@ -1168,9 +1176,10 @@ def merge_with_existing(entity_type: str, entity_id: str, connector: str,
     manque. Une repose complète doit rester possible quand le coffre ne se relit plus."""
     c = providers.REGISTRY.get(connector)
     declared = {f.name for f in (c.secret_fields if c is not None else ())}
-    from .connectors import adresse_de_carte
+    from .connectors import adresse_de_carte, destination_de_carte, secret_dans_adresse
     adresse = adresse_de_carte.a_reprendre(connector, provided)
-    if not adresse and (len(declared) < 2 or declared <= set(provided)):
+    a_juger = secret_dans_adresse.a_examiner(connector, provided)
+    if not adresse and not a_juger and (len(declared) < 2 or declared <= set(provided)):
         return dict(provided)          # mono-champ, ou saisie déjà complète
     try:
         ligne = get_credential_with_meta(entity_type, entity_id, connector, account)
@@ -1187,8 +1196,14 @@ def merge_with_existing(entity_type: str, entity_id: str, connector: str,
         prior = None
     if adresse:
         provided = adresse_de_carte.reprendre(connector, provided, prior or {})
+    # Après la reprise : des identifiants masqués sont alors redevenus ceux d'avant.
+    if a_juger and (refus := secret_dans_adresse.refus(connector, provided, prior or {})):
+        raise CredentialFieldsInvalid("invalid_field_value", refus)
     if prior is None:
         return dict(provided)
+    prior, refus = destination_de_carte.sans_reprise(connector, provided, prior)
+    if refus:
+        raise CredentialFieldsInvalid("secret_to_reenter", refus)
     # Le chiffré ET les champs `in_meta` de la même ligne : un champ rangé dans `meta` se
     # conserve à la repose comme un champ du chiffré.
     return {**{k: v for k, v in prior.items() if k in declared and k not in provided},

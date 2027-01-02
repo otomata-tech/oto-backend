@@ -113,6 +113,7 @@ NON_EXPORTEES: dict[str, Decision] = {
     "objets_a_retirer": effacer("objets retirés qui attendent leur effacement du stockage "
                                 "(l'objet part avec la ligne)"),
     "apify_runs": effacer("suivi des runs de l'org sur la clé plateforme"),
+    "travaux_lances": effacer("qui a lancé un travail sous une clé partagée"),
     "higgsfield_jobs": effacer("suivi des travaux de l'org sur la clé plateforme"),
     "agent_episodes": effacer("pannes et relances des agents de l'org"),
     "copilot_threads": effacer(_ETAT_DE_TRAVAIL),
@@ -150,7 +151,8 @@ NON_EXPORTEES: dict[str, Decision] = {
     "unipile_sending_log": expire("compte glissant des envois des 7 derniers jours, "
                                   "purgé au-delà de 8 jours"),
     "org_erasures": conserver("la preuve de l'effacement lui-même (RGPD art. 5 §2) : "
-                              "elle ne garde, à la fin, que des comptes et des dates"),
+                              "elle ne garde, à la fin, que des comptes, des dates et "
+                              "l'empreinte des noms publics de projet, qui restent réservés"),
     # ── l'instance : rien d'une org, ou un dérivé du journal ────────────────────
     "journal_totaux_jour": effacer("totaux par jour dérivés du journal de l'org",
                                    Ou((ParOrg(), ParSubSansOrg()))),

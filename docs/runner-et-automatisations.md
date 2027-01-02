@@ -1019,8 +1019,14 @@ posé, sinon le modèle stocké) et le changement de modèle d'un déclencheur A
 et côté flottes `launch` — un passage armé sur une famille absente passerait
 `running` au premier travail et n'avancerait plus jamais. Éteint, un agent se
 corrige librement. Un modèle hors catalogue est refusé à l'écriture
-(`invalid_model`), jamais à la lecture : ce qui est déjà en base se lit, et ne
-voyage simplement pas.
+(`invalid_model`), jamais à la lecture : ce qui est déjà en base se lit.
+
+⚠️ **Un modèle sorti du catalogue arrête l'agent, sans repli sur un autre modèle.**
+L'horloge et le webhook refusent la livraison (`refused_no_model`), une campagne s'arrête
+(`stop_reason = unknown_model : …`), et un travail déjà en file, ou la suite d'un run parti
+sur ce modèle, est arrêté à la réservation. Le motif nomme le modèle
+(`runner_models.motif_sans_famille`). `runner_models.charge` lève `ModeleInconnu` si un
+chemin oubliait ce contrôle.
 
 ⚠️ **La présence se lit PAR FAMILLE, dans une table à part**
 (`runner_platform_depots`) : plusieurs processus partagent un secret de worker, donc

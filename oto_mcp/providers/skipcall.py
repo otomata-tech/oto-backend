@@ -46,3 +46,10 @@ DESCRIPTION = (
     "contacts (one or a thousand at once), load them into a sequence, tag the outcome, "
     "add notes and callbacks. Your own workspace API key."
 )
+
+# The arguments whose shape the account decides: the call log keeps their field names and sizes,
+# never the values (`journal_valeurs.py`).
+VALEURS_LIBRES = {
+    "skipcall": "filters",
+    "skipcall_act": "custom_fields",
+}

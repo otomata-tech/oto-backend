@@ -13,7 +13,7 @@ CONNECTOR = _c(
     help="workflow automation — scenarios, execution, logs (API v2)",
     href="https://www.make.com", credential_fields=(
         CredentialField("api_token", "API token", secret=True),
-        CredentialField("base_url", "Zone URL", secret=False,
+        CredentialField("base_url", "Zone URL", secret=False, destination="url",
                         help="e.g. https://eu1.make.com or https://us1.make.com"),
     ),
 )

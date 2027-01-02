@@ -13,7 +13,7 @@ from oto_mcp.fod import (bofip, ccn, client, fr, frenchtech, http, juris, marque
                          sante, urba)
 from oto_mcp.mcp_errors import McpError
 
-SIREN, SIRET, COMMUNE = "552032534", "55203253400646", "2A004"
+SIREN, SIRET, COMMUNE = "000001677", "00000167700646", "2A004"
 
 #: (appel, argument nommé au refus, valeur réelle, chemin attendu)
 APPELS = [
@@ -129,8 +129,8 @@ def test_siren_siret_et_commune_par_leur_forme(vus, appel, argument, valeur, che
 
 @pytest.mark.parametrize("espace", [" ", "\u00a0", "\u202f", "\t"])
 def test_les_espaces_qui_groupent_les_chiffres_sont_retires(vus, espace):
-    fr.entreprises.get_by_siren(espace.join(("552", "032", "534")))
-    client.lookup_siret(espace.join(("552", "032", "534", "00646")))
+    fr.entreprises.get_by_siren(espace.join(("000", "001", "677")))
+    client.lookup_siret(espace.join(("000", "001", "677", "00646")))
     assert vus == [f"/api/fr/entreprises/{SIREN}", f"/api/sirene/siret/{SIRET}"]
 
 

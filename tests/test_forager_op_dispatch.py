@@ -201,9 +201,9 @@ def test_person_bad_op(client):
 
 def test_feedback_personal_email(client):
     _tool("forager_feedback")(op="personal_email", contact_status="valid",
-                               is_correct_person=True, email="jane@gmail.com")
+                               is_correct_person=True, email="jane-example@example.com")
     client.submit_personal_email_feedback.assert_called_once_with(
-        "jane@gmail.com", "valid", True, name=None, person_id=None,
+        "jane-example@example.com", "valid", True, name=None, person_id=None,
     )
 
 
@@ -375,7 +375,7 @@ _EVERYTHING_BUT_PHONES = [
     ("forager_autocomplete", {"op": "locations", "q": "Paris"}),
     ("forager_account", {}),
     ("forager_feedback", {"op": "phone_number", "contact_status": "connected",
-                          "is_correct_person": True, "phone_number": "+33100000000"}),
+                          "is_correct_person": True, "phone_number": "+33199000000"}),
 ]
 
 
@@ -391,9 +391,9 @@ def test_unset_the_platform_key_refuses_everything_but_phone_numbers(
 def test_platform_key_runs_phone_numbers_and_meters_it(
         client, key_mode, setting, trace, platform_usage):
     key_mode["platform"] = True
-    client.lookup_person_phone_numbers.return_value = [{"phone_number": "+33100000000"}]
+    client.lookup_person_phone_numbers.return_value = [{"phone_number": "+33199000000"}]
     out = _tool("forager_person")(op="phone_numbers", person_id=7)
-    assert out == [{"phone_number": "+33100000000"}]
+    assert out == [{"phone_number": "+33199000000"}]
     assert trace == {"found_work_emails": 0, "found_personal_emails": 0,
                      "found_phones": 1, "quantity": 1, "provider_credits": 15}
     assert platform_usage == [("forager", 1)]
@@ -487,7 +487,7 @@ def test_each_served_call_notes_its_units_ONCE(client, key_mode, setting, monkey
     monkeypatch.setattr("oto_mcp.session_org.note_call_trace",
                         lambda **kw: notes.append(kw["units"]) if "units" in kw else None)
     key_mode["platform"] = True
-    client.lookup_person_phone_numbers.return_value = [{"phone_number": "+33100000000"}]
+    client.lookup_person_phone_numbers.return_value = [{"phone_number": "+33199000000"}]
     _tool("forager_person")(op="phone_numbers", person_id=7)
     assert notes == [1]
     _tool("forager_person")(op="phone_numbers", person_id=7)
@@ -533,7 +533,7 @@ def test_the_billing_lens_reads_the_trace_as_found_phones(client, trace, platfor
     is ALL OR NOTHING over the three `found_*` (a lone `found_phones` read `None`)."""
     from oto_mcp.db.usage import BILLABLE_FOUND_ARGS, _found_from_row
 
-    client.lookup_person_phone_numbers.return_value = [{"phone_number": "+33100000000"}]
+    client.lookup_person_phone_numbers.return_value = [{"phone_number": "+33199000000"}]
     _tool("forager_person")(op="phone_numbers", person_id=7)
     ligne = {arg: str(trace[arg]) for arg in BILLABLE_FOUND_ARGS.values()}
     assert _found_from_row(ligne) == {"work_emails": 0, "personal_emails": 0, "phones": 1}
@@ -594,7 +594,7 @@ def test_every_paid_op_has_its_cost():
      "lookup_person_personal_emails", 5),
     ("forager_person", {"op": "reverse_by_email", "email": "a@b.c"},
      "lookup_person_by_email", 5),
-    ("forager_person", {"op": "reverse_by_phone", "phone_number": "+33100000000"},
+    ("forager_person", {"op": "reverse_by_phone", "phone_number": "+33199000000"},
      "lookup_person_by_phone_number", 15),
     ("forager_person", {"op": "role_search"}, "search_person_roles", 1),
     ("forager_organization", {"op": "website", "domain": "example.com"},

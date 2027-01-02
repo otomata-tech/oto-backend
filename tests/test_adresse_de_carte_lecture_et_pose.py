@@ -238,7 +238,7 @@ def test_ils_ne_suivent_pas_l_adresse_vers_une_autre_origine(coffre, personne, p
 def test_une_autre_origine_sans_masque_les_efface(coffre, personne, palier):
     coffre.lignes["n8n"] = N8N
     for url in ("http://carte.example/v1", "https://carte.example:8443/v1"):
-        POSES[palier]("n8n", {"base_url": url})
+        POSES[palier]("n8n", {"base_url": url, "api_key": "K2"})
         assert _ecrit(coffre) == url
 
 
@@ -247,7 +247,7 @@ def test_un_autre_schema_sur_le_meme_port_est_une_autre_origine(coffre, personne
     with pytest.raises(AuthzDenied):
         POSES["org"]("n8n", {"base_url": "http://***@carte.example:8443/v1"})
     assert coffre.ecrits == []
-    POSES["org"]("n8n", {"base_url": "http://carte.example:8443/v1"})
+    POSES["org"]("n8n", {"base_url": "http://carte.example:8443/v1", "api_key": "K2"})
     assert _ecrit(coffre) == "http://carte.example:8443/v1"
 
 

@@ -40,7 +40,7 @@ from datetime import datetime, timezone
 
 from starlette.concurrency import run_in_threadpool
 
-from . import contenus_reduits, db, media_store, transcript
+from . import contenus_reduits, db, media_store, transcript, transcription_modele
 from .crypto import decrypt as _decrypt
 from .db._conn import transaction_d_ecriture
 from .db.conservation_transcriptions import CONSERVATION, COPIE, ENTIERE, PAGE
@@ -208,12 +208,20 @@ def _transcribe_one(job: dict) -> str:
     debut = time.monotonic()
     try:
         api_key = _decrypt(job["api_key_enc"], _aad(job["audio_key"]))
-        brut = MistralClient(api_key=api_key).transcribe(
-            data, job["filename"], mime=job.get("mime"), language=job["language"],
+        client = MistralClient(api_key=api_key)
+        if (refus := transcription_modele.refus(client, api_key)) is not None:
+            db.mark_transcription_job_failed(jid, error=refus)
+            return "failed"
+        # Le modèle vérifié est celui envoyé : nommé ici, pas laissé au défaut du client.
+        brut = client.transcribe(
+            data, job["filename"], model=transcription_modele.modele(),
+            mime=job.get("mime"), language=job["language"],
             timestamps=True, diarize=True, context_bias=job["vocabulary"] or None,
             timeout=(10, 300))
     except UpstreamHTTPError as e:
-        db.mark_transcription_job_failed(jid, error=_traduire(e))
+        db.mark_transcription_job_failed(
+            jid, error=transcription_modele.noter_refus(api_key)
+            if transcription_modele.est_modele_refuse(e) else _traduire(e))
         return "failed"
     except requests.Timeout:
         db.mark_transcription_job_failed(jid, error="Mistral n'a pas répondu dans le délai (300 s). "
@@ -225,6 +233,9 @@ def _transcribe_one(job: dict) -> str:
         return "failed"
 
     _facturer(job, brut.get("duration_s"), debut)
+    # Un autre modèle a répondu : cet audio est parti et payé, sa page s'écrit ; les
+    # suivants ne partent plus.
+    transcription_modele.controler_reponse(brut.get("model"))
     tours = transcript.process(brut["segments"])
     if not tours and brut["text"].strip():
         tours = [{"speaker": None, "start": None, "end": None, "text": brut["text"].strip()}]

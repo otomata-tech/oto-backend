@@ -114,7 +114,7 @@ def divergent(conn):
     _journal_open(conn, "r1", label="prospection été", doctrine="prospection-ete",
                   version=4, org_id=35)
     _journal_close(conn, "r1", outcome="failed", org_id=35)
-    conn.execute("INSERT INTO users (sub, email) VALUES ('u1', 'a@otomata.tech')")
+    conn.execute("INSERT INTO users (sub, email) VALUES ('u1', 'a@example.com')")
     return conn
 
 
@@ -124,7 +124,7 @@ def test_la_lentille_admin_sert_le_journal(divergent):
     (run,) = usage.list_runs(100)
     assert run["outcome"] == "failed"
     assert run["label"] == "prospection été" and run["doctrine"] == "prospection-ete"
-    assert run["email"] == "a@otomata.tech"
+    assert run["email"] == "a@example.com"
 
 
 def test_la_lentille_dorg_sert_le_journal(divergent):

@@ -35,7 +35,7 @@ SUB = "sub-test-valeurs-materialisees"
 LIGNES = {
     "frag":   {"code": "XCAHIERSY"},
     "cahier": {"titre": "Le Cahier des charges"},
-    "acme":   {"societe": "ACME Corp", "siren": "552100554"},
+    "acme":   {"societe": "ACME Corp", "siren": "000001768"},
     "url":    {"site": "https://www.exemple-acme.fr/contact?id=42"},
     "evry":   {"ville": "Évry-Courcouronnes", "enseigne": "Cafe du Port"},
     "couche": {"email": {"valeur": "jean@exemple.fr", "comment": "trouvé via hunter"}},

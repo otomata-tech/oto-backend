@@ -32,7 +32,7 @@ def table(live):
     ns = str(ns_id)
     st = make_store("sub-test")
     st.set_schema(ns, {"key": "siren", "fields": [{"key": "siren", "type": "text"}]})
-    row = st.append_row(ns, {"siren": "552032534"})
+    row = st.append_row(ns, {"siren": "000001677"})
     return st, ns, ns_id, row["_id"]
 
 

@@ -271,6 +271,8 @@ un rattrapage de données qui déchiffre en a besoin dès que la base porte des 
 sous Key Manager seul, c'est sa seule clé. Le rechiffrement de fond lui-même :
 `lanceur maintenance rechiffrer-coffre [--apply | --verifier] [--lot N]`, avec la même ligne
 `LoadCredential=scw-kms` (docs/connector-vault.md §Le rechiffrement de fond).
+`maintenance all` sort en `2`, sans jouer aucun travail, si le trousseau déclaré ne s'ouvre
+pas ; `systemctl status` de l'unité le montre en échec.
 
 ```bash
 # Sur la box (prod).

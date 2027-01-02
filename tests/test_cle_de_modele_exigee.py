@@ -125,7 +125,7 @@ def _travail(**kw):
     # Un travail porte la famille de son modèle déclaré : sans elle, il est arrêté
     # avant toute question de clé (24/09/2026, banc `test_agent_heberge_modele_
     # obligatoire.py`) — ce fichier-ci parle de la clé.
-    return {"id": 9, "org_id": ORG, "sub": "alexis", "delegated_token": "otd_x",
+    return {"id": 9, "org_id": ORG, "sub": "jane-example", "delegated_token": "otd_x",
             "payload": {"model_family": "anthropic"}, **kw}
 
 
@@ -206,7 +206,7 @@ def test_un_refus_d_IDENTITE_garde_sa_raison(monkeypatch, arret):
 # ── 5. à la pose ─────────────────────────────────────────────────────────────
 
 def _ctx():
-    return ResolvedCtx(sub="alexis", org_id=ORG)
+    return ResolvedCtx(sub="jane-example", org_id=ORG)
 
 
 def test_poser_un_agent_sans_la_cle_exigee_est_refuse_LISIBLEMENT(monkeypatch):

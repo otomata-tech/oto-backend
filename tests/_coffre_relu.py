@@ -1,4 +1,4 @@
-"""Neuf connecteurs qui renouvellent un jeton, chacun derrière un fournisseur simulé, sur la
+"""Quatorze connecteurs qui renouvellent un jeton, chacun derrière un fournisseur simulé, sur la
 vraie table du coffre : le banc de `test_renouvellement_ligne_relue.py`."""
 from __future__ import annotations
 
@@ -48,6 +48,10 @@ class Cas:
     fixe: dict = {}
     #: Le fournisseur refuse-t-il un jeton de renouvellement déjà employé ?
     usage_unique = True
+    #: Le fournisseur rend-il un autre jeton de renouvellement, réécrit au coffre ?
+    tourne = True
+    #: Une ligne remplacée pendant l'appel est-elle reprise ? Sinon, l'appel est refusé.
+    reprend = True
 
     def __init__(self, amont: Amont, mp: Any):
         self.amont, self.mp = amont, mp
@@ -307,5 +311,124 @@ class Api(Cas):
         return self.m._renouveler(self.ligne, {"refresh_token": "RT1"})
 
 
+class Google(Cas):
+    """La ligne EST le compte : son `account` est l'adresse."""
+    connecteur, account = "google", "a@exemple.test"
+    usage_unique = tourne = False
+    fixe = {"scopes": "https://www.googleapis.com/auth/calendar"}
+
+    def preparer(self):
+        from oto_mcp import access
+        from oto_mcp.auth import google as m
+        self.m = m
+        m._JETONS.clear()
+        self.etranger = lambda row, app: False
+
+        def resoudre(connecteur, *, want, sub, account):
+            ligne = self.lire()
+            if ligne is None:
+                raise access.CredentialUnavailable("aucun compte")
+            return types.SimpleNamespace(entity_type=ENTITE[0], entity_id=ENTITE[1],
+                                         account=self.account, key=ligne["secret"])
+
+        def rafraichir(jeton, sub, app, scopes=None):
+            try:
+                self._grant(jeton)
+            except Mort as e:
+                raise m.GoogleReauthRequired("invalid_grant") from e
+            return {"access_token": f"AT-{jeton}", "expires_in": 3600}
+        self.mp.setattr(access, "resolve_credential", resoudre)
+        for nom, valeur in {
+                "_refresh_access_token": rafraichir,
+                "app_for": lambda sub: types.SimpleNamespace(client_id="ci", client_secret="cs"),
+                "_emis_par_un_autre_client": lambda row, app: self.etranger(row, app),
+                "_ctx_org": lambda sub: ORG,
+                "_reconnecter": lambda sub: "https://exemple.test",
+                "_no_account_message": lambda *a: "aucun compte"}.items():
+            self.mp.setattr(m, nom, valeur)
+
+    def appeler(self):
+        return self.m.credentials_for(SUB, self.account).token
+
+
+class _Zoho(Cas):
+    """Un connecteur Zoho, par le client que son outil construit. Rien sur la ligne n'y
+    désigne le compte, et le jeton de renouvellement ne tourne pas."""
+    usage_unique = tourne = reprend = False
+    #: Le client de la bibliothèque, la lecture que l'outil appelle, et cet outil.
+    client = lecture = outil = ""
+
+    def secret(self, jeton):
+        from oto_mcp import credentials_store as cs
+        return cs.pack_secret(self.connecteur, {
+            "client_id": "ci", "client_secret": "cs", "refresh_token": jeton,
+            "data_center": "eu"})
+
+    def jeton(self, secret):
+        return json.loads(secret)["refresh_token"]
+
+    def preparer(self):
+        import importlib
+
+        from oto.tools.zoho import auth
+
+        from oto_mcp import access
+        auth._TOKEN_CACHE.clear()
+
+        def poster(url, data=None, **k):
+            try:
+                self.amont.demander(data["refresh_token"])
+                corps = {"access_token": f"AT-{data['refresh_token']}", "expires_in": 3600}
+            except Mort:
+                corps = {"error": "invalid_code"}
+            return types.SimpleNamespace(status_code=200, headers={}, json=lambda: corps,
+                                         is_redirect=False)
+        self.mp.setattr(auth, "requests", types.SimpleNamespace(post=poster))
+
+        def resoudre(connecteur, *, want):
+            assert connecteur == self.connecteur
+            secret = self.secret("RT1")
+            return types.SimpleNamespace(entity_type=ENTITE[0], entity_id=ENTITE[1],
+                                         account="", secret=secret, fields=json.loads(secret))
+        self.mp.setattr(access, "resolve_credential", resoudre)
+        if self.lecture:
+            lib = importlib.import_module(f"oto.tools.{self.connecteur}.client")
+            self.mp.setattr(getattr(lib, self.client), self.lecture,
+                            lambda client, *a, **k: client._get_access_token())
+
+    def appeler(self):
+        import asyncio
+        import importlib
+
+        from fastmcp import FastMCP
+        mcp = FastMCP("banc")
+        importlib.import_module(f"oto_mcp.tools.{self.connecteur}").register(mcp)
+        rendu = asyncio.run(mcp.get_tool(self.outil)).fn()
+        return rendu["modules"] if isinstance(rendu, dict) else rendu
+
+
+class ZohoCrm(_Zoho):
+    connecteur, client = "zoho", "ZohoClient"
+    lecture, outil = "list_modules", "zoho_modules"
+
+
+class ZohoAnalytics(_Zoho):
+    connecteur, client = "zohoanalytics", "ZohoAnalyticsClient"
+    lecture, outil = "list_workspaces", "zohoanalytics_workspaces"
+
+
+class ZohoDesk(_Zoho):
+    connecteur, client = "zohodesk", "ZohoDeskClient"
+    lecture, outil = "list_departments", "zohodesk_departments"
+
+
+class ZohoSign(_Zoho):
+    connecteur = "zohosign"
+
+    def appeler(self):
+        from oto_mcp.tools import zohosign as m
+        return m._run(lambda: m._client()._token())
+
+
 TOUS = (InstagramMeta, Hubspot, Jefacture, Mento, LinkedinAds, Ubersuggest, Salesforce,
-        Microsoft, Api)
+        Microsoft, Api, Google, ZohoCrm, ZohoAnalytics, ZohoDesk, ZohoSign)

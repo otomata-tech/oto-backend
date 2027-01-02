@@ -46,7 +46,7 @@ def table(live):
     # applique — c'est exactement ce que `enforced` existe pour empêcher.
     assert "readonly" in set(pose["enforced"])
     assert "origine" not in set(pose["enforced"])
-    row = st.append_row(ns, {"siren": "552032534", "raison_sociale": "TEMOIN",
+    row = st.append_row(ns, {"siren": "000001677", "raison_sociale": "TEMOIN",
                              "adresse": "1 rue A"})
     return st, ns, ns_id, row["_id"]
 
@@ -90,7 +90,7 @@ def terrain(live):
         {"key": "raison_sociale", "type": "text", "readonly": True},
         *({"key": k, "type": "text"} for k in ENRICHISSEMENT),
     ]})
-    row = st.append_row(ns, {"siren": "552032534", "raison_sociale": "TEMOIN"})
+    row = st.append_row(ns, {"siren": "000001677", "raison_sociale": "TEMOIN"})
     return st, ns, ns_id, row["_id"]
 
 
@@ -108,7 +108,7 @@ def test_terrain_2_la_fiche_entiere_passe(terrain):
     """② le même, plus vingt colonnes d'enrichissement — la fiche passe en entier,
     par le chemin de `data_write(row=…)` (fusion sur la clé) ET par `id`."""
     st, ns, ns_id, rid = terrain
-    fiche = {"siren": "552032534",
+    fiche = {"siren": "000001677",
              "raison_sociale": {"valeur": "TEMOIN", "origine": "TEMOIN"}, **ENRICHISSEMENT}
     out = st.append_row(ns, fiche, upsert=True)
     assert out["_id"] == rid
@@ -125,7 +125,7 @@ def test_terrain_3_une_valeur_differente_est_refusee_rien_d_ecrit(terrain):
     with pytest.raises(RowValidationError, match="`raison_sociale`"):
         st.update_row(ns, rid, {"raison_sociale": "AUTRE", **ENRICHISSEMENT})
     with pytest.raises(RowValidationError, match="`raison_sociale`"):
-        st.append_row(ns, {"siren": "552032534", "raison_sociale": "AUTRE"}, upsert=True)
+        st.append_row(ns, {"siren": "000001677", "raison_sociale": "AUTRE"}, upsert=True)
     assert _donnees(ns_id, rid) == avant
 
 

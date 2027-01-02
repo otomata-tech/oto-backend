@@ -39,7 +39,7 @@ SUB = "user-de-test"
 MEMBRE = f"{ORG}:{SUB}"
 _RETOUR = "https://mcp.exemple.test/api/linkedin_ads/oauth/callback"
 _APP = {"client_id": "id-de-l-application", "client_secret": "secret-de-l-application"}
-_COMPTE = "502840441"
+_COMPTE = "500000001"
 
 
 def _grant(access="AT1", refresh="RT1", expires_in=5184000, refresh_in=31536000):

@@ -363,7 +363,7 @@ def pose(monkeypatch):
     monkeypatch.setattr(RT.db, "comptage_perime",
                         lambda o, t: {"expired_count": 0, "expired_since": None,
                                       "expired_last": None})
-    ligne = {"id": 5, "org_id": ORG, "sub": "alexis", "kind": "webhook",
+    ligne = {"id": 5, "org_id": ORG, "sub": "jane-example", "kind": "webhook",
              "procedure": "assistant", "tools": ["a"], "enabled": True,
              "payload_mode": "ignore", "payload_fields": None,
              "model": "claude-sonnet-5", "hook_auth": "bearer",
@@ -390,7 +390,7 @@ def pose(monkeypatch):
 
 
 def _poser_slack():
-    return asyncio.run(RT._hook_auth(ResolvedCtx(sub="alexis", org_id=ORG),
+    return asyncio.run(RT._hook_auth(ResolvedCtx(sub="jane-example", org_id=ORG),
                                      RT.HookAuthInput(trigger_id=5, hook_auth="slack")))
 
 

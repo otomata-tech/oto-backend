@@ -351,7 +351,7 @@ def register(mcp: FastMCP) -> None:
         6 NEW_DEPOSITS_PAID, 9 ONLY_DEPOSITS, 10 ISSUED, 11 DEPOSITS_PAID, 12 NEUTRALIZED.
 
         Period filter (op="list"): `invoiced_from` / `invoiced_to` (YYYY-MM-DD, inclusive,
-        on `invoiced_time`). Nextmotion neither filters nor orders, so the tool reads
+        on `invoiced_time`, which Nextmotion does not filter). The tool reads
         EVERY page (100 per call, up to `max_pages`) and says `pages_lues`,
         `factures_parcourues`, `complet`. `complet: false` = PARTIAL: call again with
         `offset=offset_suivant` and the same period. With a period, `limit` is refused

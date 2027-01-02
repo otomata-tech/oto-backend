@@ -28,6 +28,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 
+#: How a field that chooses the host is compared (`CredentialField.destination`).
+DESTINATIONS = ("", "url", "host", "setting")
+
+
 @dataclass(frozen=True)
 class CredentialField:
     """An input field of a credential (generic multi-field model, ADR 0011).
@@ -96,8 +100,22 @@ class CredentialField:
     # of the prod/preprod shared database. Founding case: the workspace of an Anthropic
     # organization key.
     in_meta: bool = False
+    # Does this field choose WHERE the card's secrets are sent, and how is it compared?
+    # A secret kept in the vault belongs to the destination it was saved for: when one of
+    # these fields changes, the write asks for the secret again
+    # (`connectors/destination_de_carte.py`).
+    # - `url`: an address, compared by its origin (scheme, host, port): a corrected path
+    #   keeps the secret;
+    # - `host`: a piece of the host name (a subdomain), compared without case;
+    # - `setting`: a region, a connection mode, sign-in steps: compared whole.
+    # Empty = it chooses no host; `tests/connectors/test_destination_de_carte.py` keeps the
+    # list of those, so that a new field is classified when it is declared.
+    destination: str = ""
 
     def __post_init__(self):
+        if self.destination not in DESTINATIONS:
+            raise TypeError(
+                f"CredentialField `{self.name}`: `destination` is one of {DESTINATIONS}.")
         # ⚠️ `meta` goes out in clear to the status and listing screens (`public_meta`):
         # a secret field living there would go out with it. Refused at import, not at use.
         if self.in_meta and self.secret:
@@ -798,5 +816,6 @@ def _champs_de_reglage(name, description, settings_help, in_meta=False, de_la_so
         CredentialField(r["name"], r["label"], secret=False, help=settings_help[r["name"]],
                         required="default" not in r and r["name"] not in de_la_sonde,
                         choices=tuple(r.get("choices") or ()),
-                        in_meta=in_meta)
+                        in_meta=in_meta,
+                        destination=descriptions.destination_du_reglage(description, r))
         for r in declares)

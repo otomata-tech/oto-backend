@@ -7,7 +7,7 @@ connect YOUR LinkedIn account from the oto dashboard — no cookie to paste, no 
 ## usage — LinkedIn prospecting and messaging
 
 search, profiles, posts, network, job offers and messaging — you act as yourself, under your own account.
-- the tools that read only read: `linkedin_unipile` (messaging: `op=list|read|attendees|contacts`), `linkedin_unipile_post`, `linkedin_unipile_network`, `linkedin_unipile_profile`, `linkedin_unipile_search`.
+- the tools that read only read: `linkedin_unipile` (messaging: `op=list|read|attendees`), `linkedin_unipile_post`, `linkedin_unipile_network`, `linkedin_unipile_profile`, `linkedin_unipile_search`.
 - everything that acts at someone else or in your name is ONE tool, `linkedin_unipile_act` — your client asks you to confirm it, so allowing reads never allows it: a message (`op=send|react_message|update`), a post (`op=publish_post|repost_post|comment_post|react_post`, with mentions, a reply to a comment or one image in a comment), an invitation (`op=invite|accept_invitation|decline_invitation|cancel_invitation`), an invitation to follow a company page you administer (`op=invite_to_follow_page`), a member (`op=endorse|update_member`).
 - "search LinkedIn for CFOs in the Lyon area in my 1st-degree network"
 - "open this slug's LinkedIn profile and summarize their career"

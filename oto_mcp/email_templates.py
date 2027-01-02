@@ -1059,3 +1059,45 @@ def send_admin_facteurs_email(to: str, *, compte: str, role: str, changement: st
         m, contenu, preheader=subject,
         mention=_charte.mention_transactionnelle(m, "en" if en else None),
         locale="en" if en else "fr"))
+
+
+def send_admin_adresse_email(to: str, *, ancienne: str, nouvelle: str, role: str,
+                             quand: str, titulaire: bool,
+                             locale: str | None = None) -> bool:
+    """L'alerte d'une adresse remplacée sur un compte d'administration de la plateforme
+    (`auth.alerte_adresse_admin`). À l'ANCIENNE adresse (`titulaire`) : « si ce n'est pas
+    vous », sans la nouvelle ; aux autres admins : les deux adresses et le geste à faire."""
+    m = _charte.marque(None)
+    en = titulaire and locale == "en"
+    avant, apres = _email._esc(ancienne), _email._esc(nouvelle)
+    date, rang = _email._esc(quand), _email._esc(role)
+    if titulaire and en:
+        subject = "e-mail address changed on your administrator account"
+        contenu = (
+            f'<p style="{_charte.PARA}">the e-mail address of your platform administrator '
+            f"account ({rang}) is no longer <strong>{avant}</strong>: it was replaced on "
+            f"{date} (UTC). Messages about this account now go to the new address.</p>"
+            f'<p style="{_charte.PARA}">if this was not you, reply to this message or warn '
+            "another platform administrator right away.</p>")
+    elif titulaire:
+        subject = "adresse changée sur votre compte administrateur"
+        contenu = (
+            f'<p style="{_charte.PARA}">l\'adresse de votre compte administrateur de la '
+            f"plateforme ({rang}) n'est plus <strong>{avant}</strong> : elle a été remplacée "
+            f"le {date} (UTC). Les messages de ce compte partent désormais à la nouvelle "
+            "adresse.</p>"
+            f'<p style="{_charte.PARA}">si ce n\'est pas vous, répondez à ce message ou '
+            "prévenez sans attendre un autre administrateur de la plateforme.</p>")
+    else:
+        subject = f"[équipe] adresse changée : {ancienne}"
+        contenu = (
+            f'<p style="{_charte.PARA}">l\'adresse du compte administrateur '
+            f"<strong>{avant}</strong> ({rang}) a été remplacée par <strong>{apres}</strong>, "
+            f"le {date} (UTC). L'ancienne adresse a reçu un avis.</p>"
+            f'<p style="{_charte.PARA}">si le titulaire ne reconnaît pas ce geste : retirer '
+            "son rôle (<code>oto_admin_user op=set_role</code>), puis rétablir son adresse "
+            "avec lui.</p>")
+    return _envoyer(m, to, subject, _charte.page(
+        m, contenu, preheader=subject,
+        mention=_charte.mention_transactionnelle(m, "en" if en else None),
+        locale="en" if en else "fr"))

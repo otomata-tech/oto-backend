@@ -62,7 +62,7 @@ def _webhook(db, procedure="veille", org=ORG, **kw):
     # Un agent sans modèle n'enfile plus rien (`refused_no_model`) : ces bancs parlent
     # du lissage et de la porte, leur agent déclare donc un modèle.
     kw.setdefault("model", "claude-sonnet-5")
-    t = db.create_trigger(org, "alexis", procedure=procedure, tz="UTC",
+    t = db.create_trigger(org, "jane-example", procedure=procedure, tz="UTC",
                           tools=["a"], kind="webhook", **kw)
     from oto_mcp import runner_hook
     secret, hache = runner_hook.nouveau_secret()
@@ -97,7 +97,7 @@ def test_un_agent_PROGRAMME_n_est_jamais_trouve_par_secret(live):
     """`kind = 'webhook'` est dans le WHERE : un agent programmé n'a pas de porte."""
     from oto_mcp import db, runner_hook
     import datetime
-    t = db.create_trigger(ORG, "alexis", procedure="programme", cron="5 6 * * *",
+    t = db.create_trigger(ORG, "jane-example", procedure="programme", cron="5 6 * * *",
                           tz="UTC", tools=["a"],
                           next_due=datetime.datetime.now(datetime.timezone.utc))
     db.poser_secret_de_hook(t["id"], ORG, runner_hook.hacher("otoh_x"))
@@ -153,7 +153,7 @@ def test_un_agent_programme_reste_VU_par_le_tick(live):
     from oto_mcp import db
     import datetime
     hier = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
-    t = db.create_trigger(ORG, "alexis", procedure="programme-du", cron="5 6 * * *",
+    t = db.create_trigger(ORG, "jane-example", procedure="programme-du", cron="5 6 * * *",
                           tz="UTC", tools=["a"], next_due=hier)
     assert t["id"] in [d["id"] for d in db.due_triggers(limit=500)]
 
@@ -381,7 +381,7 @@ def test_un_agent_PROGRAMME_perime_toujours_a_la_pause(live):
     FAUX (#814). Un événement n'a pas de successeur. Rien de #814 n'est défait."""
     import datetime
     from oto_mcp import db
-    t = db.create_trigger(ORG, "alexis", procedure="programme-pause",
+    t = db.create_trigger(ORG, "jane-example", procedure="programme-pause",
                           cron="5 6 * * *", tz="UTC", tools=["a"],
                           next_due=datetime.datetime.now(datetime.timezone.utc))
     db.enqueue_job(ORG, "start", payload={"procedure": "p", "trigger_id": t["id"]})
@@ -635,7 +635,7 @@ def test_un_declencheur_DEJA_POSE_survit_a_la_migration_et_tique_encore(pg_dsn):
         from oto_mcp import db as dbf
         init_db()
         hier = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
-        t = dbf.create_trigger(9100, "alexis", procedure="veille-historique",
+        t = dbf.create_trigger(9100, "jane-example", procedure="veille-historique",
                                cron="5 6 * * *", tz="UTC", tools=["a"],
                                next_due=hier)
         # ── l'état d'AVANT : les colonnes du lot n'existent pas encore ──

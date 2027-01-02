@@ -42,7 +42,7 @@ def _cle_de_modele_non_exigee(monkeypatch):
                         lambda org_id: False)
 
 
-def _ctx(sub="alexis", org_id=2):
+def _ctx(sub="jane-example", org_id=2):
     return ResolvedCtx(sub=sub, org_id=org_id)
 
 

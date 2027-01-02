@@ -174,7 +174,7 @@ def signe(monkeypatch):
     """Un agent en mode signature ; le chiffrement réel, avec une clé de test."""
     monkeypatch.setenv("OTO_MCP_MASTER_KEY", "4" * 64)
     vu = {"livraisons": [], "deja": None}
-    t = {"id": 5, "org_id": ORG, "sub": "alexis", "procedure": "veille",
+    t = {"id": 5, "org_id": ORG, "sub": "jane-example", "procedure": "veille",
          "tools": ["a"], "input": "fais la veille", "enabled": True,
          "kind": "webhook", "payload_mode": "inline", "payload_fields": None,
          "max_per_hour": None, "fraicheur_s": None, "model": "claude-sonnet-5",
@@ -303,7 +303,7 @@ def test_la_route_verifie_les_OCTETS_recus(monkeypatch):
 # ── 3. la POSE : secret en écriture seule, réglages inertes refusés ────────────
 
 def _ctx():
-    return ResolvedCtx(sub="alexis", org_id=ORG)
+    return ResolvedCtx(sub="jane-example", org_id=ORG)
 
 
 def _appel(**kw):
@@ -335,7 +335,7 @@ def _org_servie(monkeypatch):
 def base(monkeypatch):
     """Une « base » en mémoire pour les écritures du mode d'authentification."""
     monkeypatch.setenv("OTO_MCP_MASTER_KEY", "4" * 64)
-    ligne = {"id": 5, "org_id": ORG, "sub": "alexis", "kind": "webhook",
+    ligne = {"id": 5, "org_id": ORG, "sub": "jane-example", "kind": "webhook",
              "procedure": "veille", "tools": ["a"], "enabled": True,
              "payload_mode": "ignore", "payload_fields": None, "model": "claude-sonnet-5",
              "hook_auth": "bearer", "signing_secret_set": False}

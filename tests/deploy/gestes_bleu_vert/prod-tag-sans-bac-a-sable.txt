@@ -19,6 +19,8 @@ git -C /opt/oto-mcp-green rev-parse HEAD
   (dans /opt/oto-mcp-green)
 date -Is
 date +%H:%M:%S
+systemctl cat oto-mcp@green.service
+systemctl show -p EnvironmentFiles --value oto-mcp@green.service
 date +%H:%M:%S
 systemctl start oto-mcp@green
 systemctl is-active --quiet oto-mcp@green

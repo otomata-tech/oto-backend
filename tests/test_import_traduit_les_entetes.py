@@ -65,9 +65,9 @@ def test_une_annotation_sur_une_colonne_INCONNUE_est_bien_TRADUITE():
 
 def test_un_entete_pointe_devient_une_colonne():
     lignes, traduits = _parse_rows(
-        _csv("N.SIREN,Tel.mobile\n552032534,0102030405\n"), "csv")
+        _csv("N.SIREN,Tel.mobile\n000001677,0199000405\n"), "csv")
     assert traduits == {"N.SIREN": "N_SIREN", "Tel.mobile": "Tel_mobile"}
-    assert lignes == [{"N_SIREN": "552032534", "Tel_mobile": "0102030405"}]
+    assert lignes == [{"N_SIREN": "000001677", "Tel_mobile": "0199000405"}]
 
 
 def test_un_entete_SANS_point_n_est_pas_touche():

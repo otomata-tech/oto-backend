@@ -83,7 +83,7 @@ def client(live):
 # sans valeur (import de socle : `origine` seule), une cellule scalaire, une liste de
 # fiches dont un attribut porte une couche, une liste de scalaires.
 LIGNE = {
-    "siren": "552032534",
+    "siren": "000001677",
     "suivi": {"valeur": "a_traiter", "comment": "à rappeler"},
     "socle": {"origine": "import"},
     "ville": "Lyon",

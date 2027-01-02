@@ -128,7 +128,7 @@ def _salon(**kw):
     s.id = kw.get("id", "biz-un")
     s.name = kw.get("name", "Salon Exemple")
     s.slug = "salon-exemple"
-    s.phone = "0100000000"
+    s.phone = "0199000000"
     s.opening_hours = "10:00-19:00"
     s.db_shard = "fr-00"
     s.calendars = kw.get("calendars", ["cal-1"])

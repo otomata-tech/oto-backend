@@ -563,7 +563,7 @@ _REGLAGES: tuple[Variable, ...] = (
              "(défaut) refuse toute résolution du porteur hors de l'org de son travail, "
              "`report` la journalise et la laisse passer, `off` le coupe. Une valeur "
              "inconnue vaut `enforce`.",
-             ("oto_mcp/verrou_org.py:142",)),
+             ("oto_mcp/verrou_org.py:164",)),
     Variable("OTO_MCP_PROTOCOLE_2026", Classe.REGLAGE, "",
              "Ère MCP 2026-07-28 (`server/discover`, extensions Tasks et Skills), réglage "
              "d'instance : non posé ou `off` = fermée, `server/discover` et toute requête de "
@@ -587,7 +587,7 @@ _REGLAGES: tuple[Variable, ...] = (
              "(posé explicitement) journalise ce qui serait retiré et ne retire rien, "
              "`off` le coupe. Une valeur inconnue vaut `enforce`. Indépendant "
              "d'`OTO_VERROU_ORG_DELEGATION`.",
-             ("oto_mcp/verrou_org.py:227",)),
+             ("oto_mcp/verrou_org.py:270",)),
     Variable("OTO_SERVICE_READ_AUDIT_ORGS", Classe.REGLAGE, "",
              "Les orgs que chaque client de service `read_audit` peut lire (journal des "
              "lectures sensibles, `GET /api/service/orgs/{id}/connector-reads`, "
@@ -1281,14 +1281,20 @@ _REGLAGES: tuple[Variable, ...] = (
              "Ouvre le travail `unipile-orphelins` (#2211) : suppression chez unipile "
              "des comptes de la clé plateforme qu'aucune ligne `unipile_accounts` ne "
              "rattache, créés depuis plus d'1 h (plus la marge d'horloge) et après "
-             "`OTO_UNIPILE_ORPHELINS_DEPUIS`. Absente : le travail journalise ce qu'il "
-             "supprimerait, ne supprime rien.", ("oto_mcp/maintenance.py:743",)),
+             "`OTO_UNIPILE_ORPHELINS_DEPUIS`. Sans effet sans `OTO_UNIPILE_CLE_EXCLUSIVE`. "
+             "Absente : le travail journalise ce qu'il supprimerait, ne supprime rien.",
+             ("oto_mcp/maintenance.py:804",)),
+    Variable("OTO_UNIPILE_CLE_EXCLUSIVE", Classe.REGLAGE, "",
+             "Déclare que la clé plateforme unipile ne sert que cette instance. À ne "
+             "jamais poser si un autre produit y branche des comptes : le travail "
+             "`unipile-orphelins` les prendrait pour des orphelins et les supprimerait. "
+             "Absente : ce travail reste à blanc.", ("oto_mcp/maintenance.py:809",)),
     Variable("OTO_UNIPILE_ORPHELINS_DEPUIS", Classe.REGLAGE, None,
              "Borne de mise en service du travail `unipile-orphelins`, en ISO 8601 "
              "(`AAAA-MM-JJ` ou `AAAA-MM-JJThh:mm:ss`, UTC si sans fuseau) : un compte "
              "créé chez unipile avant elle n'est jamais touché. Sans défaut : absente "
              "ou illisible, le travail lève dès qu'une clé plateforme unipile existe, "
-             "à blanc compris.", ("oto_mcp/maintenance.py:751",)),
+             "à blanc compris.", ("oto_mcp/maintenance.py:817",)),
     # -- secrets / URLs optionnels (absence = dégradation propre) -------------
     Variable("OTO_MCP_OAUTH_STATE_SECRET_PREVIOUS", Classe.REGLAGE, None,
              "Ancienne valeur de `OTO_MCP_OAUTH_STATE_SECRET`, posée le temps d'une rotation "
@@ -1425,6 +1431,12 @@ _REGLAGES: tuple[Variable, ...] = (
              "Région Scaleway de cette clé Key Manager (ex. fr-par ; non secret). Exigée "
              "avec le trousseau, refusée sans lui.",
              ("oto_mcp/crypto.py:203",)),
+    Variable("OTO_MCP_KMS_FICHIER", Classe.REGLAGE, "",
+             "Le chemin du fichier de la clé d'API de Key Manager du rôle, que les refus du "
+             "coffre citent ; rien ne l'ouvre par là. Écrite par `deploy/cible/declaration.py` "
+             "dans le `lanceur.env` d'un rôle qui déclare `OTO_MCP_TROUSSEAU`, jamais à la "
+             "main (docs/instance-cible.md § 3 bis).",
+             ("oto_mcp/crypto.py:350",)),
     Variable("OTO_MCP_CLE_ECRITURE", Classe.REGLAGE, "01",
              "Le key_ref sous lequel le coffre ÉCRIT (deux chiffres hexadécimaux) : `01` "
              "(clé plate) par défaut, `02` une fois le trousseau posé et vérifié. Un key_ref "
@@ -1433,7 +1445,7 @@ _REGLAGES: tuple[Variable, ...] = (
     Variable("CREDENTIALS_DIRECTORY", Classe.REGLAGE, "",
              "Posée par systemd, jamais à la main : le dossier des credentials de l'unité. "
              "Le coffre y lit `scw-kms`, la clé d'API de `Decrypt` de Key Manager "
-             "(`LoadCredential=scw-kms:/etc/oto-mcp/scw-kms.key`, ligne ajoutée à l'unité au passage à Key "
+             "(`LoadCredential=scw-kms:<fichier>`, ligne ajoutée à l'unité au passage à Key "
              "Manager), en mode Key Manager seulement.",
              ("oto_mcp/crypto.py:271",)),
     Variable("OTO_EXPORT_CLE_CIBLE", Classe.REGLAGE, None,

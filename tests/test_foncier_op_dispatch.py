@@ -401,9 +401,9 @@ def test_le_dpe_tertiaire_refuse_lui_aussi_un_scan_national(clients):
 
 def test_beges_se_cherche_par_siren_pas_par_adresse(clients):
     """C'est ce qui le distingue des réseaux : la clé est l'organisation."""
-    _tool("foncier_beges")(siren="095720314")
+    _tool("foncier_beges")(siren="000001016")
     kw = clients["beges"].bilans.call_args.kwargs
-    assert kw["siren"] == "095720314"
+    assert kw["siren"] == "000001016"
 
 
 def test_transport_tier_is_exempt_from_the_perimeter_guard(clients):

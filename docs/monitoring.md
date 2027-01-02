@@ -536,9 +536,9 @@ suppression — si l'inscription échoue, rien n'est supprimé. La page d'un run
 `message` (« Contenu archivé le … ») à afficher **à la place** du contenu. Le registre
 est lu, jamais déduit d'un corps absent : un run sans appel entre ses bornes n'est pas un
 run archivé. Rendu côté front : à faire dans `oto-dashboard` (le champ est servi).
-⚠️ Le timer exécute une **copie installée** du script (`/usr/local/sbin/oto-journal-archive.py`,
-cf. l'unité) : elle doit être rafraîchie depuis `deploy/archive_tool_calls.py` avant le
-premier tir qui archive, sinon le jour part sans être inscrit.
+Le timer exécute le script **de la version en service** : la livraison de production réécrit
+l'unité vers l'arbre de la couleur active (`install_timers` de `deploy/oto-backend.sh`,
+#1807). Rien à recopier à la main : une version livrée le soir archive dès la nuit suivante.
 
 ## Les deux surfaces (mêmes capacités, ADR 0009/0042)
 
@@ -1128,8 +1128,7 @@ protège de deux exécutions simultanées (prod et preprod partagent la base). O
 c'est ce qui permet d'éprouver le chemin réel sans engager la moitié irréversible ; le
 passage suivant adopte l'objet déposé, cf. plus haut), `--retention-days N` (ou
 `OTO_JOURNAL_RETENTION_DAYS`), `--pause S` (entre deux lots de suppression).
-⚠️ Le timer n'est pas posé par le déploiement : passer au quotidien demande d'installer
-`deploy/oto-journal-archive.timer` sur la box et de recharger systemd.
+Le timer et son unité sont posés par la livraison de production (`install_timers`, #1807).
 
 ⚠️ **La rétention à 90 jours n'effaçait rien avant fin octobre 2026** : à sa mise en
 place, le journal ne remontait qu'au 28/07. Un premier passage qui ne supprime rien était

@@ -1179,6 +1179,12 @@ def main():
     # Tours simultanés de l'agent intégré dans Slack : un réglage illisible refuse ici.
     from . import slack_copilot_places
     slack_copilot_places.verifier_configuration()
+    # Réponses dans un fil Slack sans mention (`db/slack_reglage.py`) : illisible, refus ici.
+    from .db import slack_reglage
+    slack_reglage.verifier_configuration()
+    # Les comptes d'un lot d'app réunis (`OTO_APPS_LOT_SANS_FUSION`) : illisible, refus ici.
+    from .capabilities import apps_fusion
+    apps_fusion.verifier_reglages()
     # Exécutions simultanées du bac à sable (`functions/places.py`) : illisible, refus ici.
     from .functions import places
     places.verifier_configuration()
@@ -1221,6 +1227,10 @@ def main():
     # (`OTO_MCP_APOLLO_PHONE_REVEALS_PER_ORG_DAILY`) : même garde.
     from .tools import apollo as apollo_outils
     apollo_outils.verifier_reglages()
+    # Travaux à la fois par abonnement (`OTO_ABONNEMENT_RUNS_PAR_COMPTE`) : même garde.
+    # Sans elle, une valeur illisible ferait échouer chaque réservation d'abonnement.
+    from .db import runner_jobs as file_des_travaux
+    file_des_travaux.runs_par_compte()
     # Chemins des liens de l'instance (`OTO_DASHBOARD_LINK_PATHS`) : une déclaration
     # illisible ou un type de lien inconnu refuse le démarrage ici, jamais nos chemins
     # par défaut en silence. Cf. `links.verifier_reglages`.

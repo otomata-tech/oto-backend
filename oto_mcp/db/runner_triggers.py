@@ -52,6 +52,13 @@ DDL_COLONNE_HOOK_SOURCES = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXIS
 COLONNE_HOOK_AUTH_CONFIG = "hook_auth_config"
 DDL_COLONNE_HOOK_AUTH_CONFIG = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS "
                                 f"{COLONNE_HOOK_AUTH_CONFIG} JSONB")
+# Le FILTRE d'un webhook (`hook_filtre`) : les clauses qu'une livraison doit tenir pour
+# enfiler un run, jugées à la réception. Posée par la révision
+# `20270102_0100_hook_filter` ET par le démarrage, sous garde de catalogue — même DDL.
+# NULL = aucun filtre (l'état de tout agent d'avant : tout ce qui est reçu part).
+COLONNE_HOOK_FILTER = "hook_filter"
+DDL_COLONNE_HOOK_FILTER = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS "
+                           f"{COLONNE_HOOK_FILTER} JSONB")
 # L'effort de raisonnement que l'agent DÉCLARE (`runner_models.efforts_admis`), qui
 # l'emporte sur celui du catalogue : posée par la révision `20261209_0735_effort_agents`
 # ET par le démarrage, sous garde de catalogue — même DDL. NULL = celui du catalogue.
@@ -66,6 +73,14 @@ DDL_COLONNE_EFFORT = f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS {COL
 COLONNE_DON_A_ALLUMER = "don_a_allumer_at"
 DDL_COLONNE_DON_A_ALLUMER = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS "
                              f"{COLONNE_DON_A_ALLUMER} TIMESTAMPTZ")
+# Ce que l'agent nommait AVANT qu'une révision réécrive son modèle, `{"model": …,
+# "forfait_prete_model": …}` : écrite par la révision qui réécrit les agents en place (PR à
+# part), relue par son seul retour arrière. Un modèle CHOISI l'efface (`update_trigger`) : le retour ne défait
+# jamais un choix. NULL = modèle jamais réécrit, ou choisi depuis. Posée par la révision
+# `20270102_0300_eteints_claude_56` ET par le démarrage, sous garde de catalogue — même DDL.
+COLONNE_MODELE_AVANT = "modele_avant"
+DDL_COLONNE_MODELE_AVANT = (f"ALTER TABLE runner_triggers ADD COLUMN IF NOT EXISTS "
+                            f"{COLONNE_MODELE_AVANT} JSONB")
 # La date du dernier CHANGEMENT d'un agent — allumé, éteint, horaire, réglage, adresse,
 # propriétaire (docs/runner-et-automatisations.md §Dater un changement) : posée par la
 # révision `20261023_1033_trigger_updated_at` ET par le démarrage, sous garde de
@@ -173,7 +188,7 @@ _COLS = ("id, org_id, sub, label, folder, "
          "max_tokens, max_run_seconds, model, effort, kind, payload_mode, payload_fields, max_per_hour, fraicheur_s, "
          "cron, tz, enabled, next_due, last_enqueued_at, created_at, updated_at, hook_auth, "
          "(hook_signing_secret_enc IS NOT NULL) AS signing_secret_set, "
-         "max_per_day, hook_slug, hook_sources, hook_auth_config, updated_by, "
+         "max_per_day, hook_slug, hook_sources, hook_auth_config, hook_filter, updated_by, "
          # Le prêt VIVANT, pas la colonne : un prêt caduc (modèle changé) se sert
          # `false`, comme aucun prêt.
          "(forfait_prete_model IS NOT NULL AND forfait_prete_model = model) "
@@ -209,6 +224,7 @@ def create_trigger(org_id: int, sub: str, *, procedure: str, tz: str,
                    max_per_hour: Optional[int] = None,
                    fraicheur_s: Optional[int] = None,
                    max_per_day: Optional[int] = None,
+                   hook_filter: Optional[Any] = None,
                    enabled: bool = True,
                    recipe: Optional[dict] = None) -> dict:
     """Pose un déclencheur — programmé (`cron` + `next_due`) ou par webhook.
@@ -224,9 +240,9 @@ def create_trigger(org_id: int, sub: str, *, procedure: str, tz: str,
                    (org_id, sub, label, procedure, project_id, tools, input,
                     max_steps, max_tokens, max_run_seconds, model, effort, kind, payload_mode,
                     payload_fields, max_per_hour, fraicheur_s, cron, tz, next_due,
-                    max_per_day, enabled, recipe)
+                    max_per_day, enabled, recipe, hook_filter)
             VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                    %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)
             RETURNING {_COLS}
             """,
             (org_id, sub, label, procedure, project_id,
@@ -234,7 +250,8 @@ def create_trigger(org_id: int, sub: str, *, procedure: str, tz: str,
              max_tokens, max_run_seconds, model, effort, kind, payload_mode,
              json.dumps(payload_fields, ensure_ascii=False) if payload_fields else None,
              max_per_hour, fraicheur_s, cron, tz, next_due, max_per_day, enabled,
-             json.dumps(recipe, ensure_ascii=False) if recipe else None),
+             json.dumps(recipe, ensure_ascii=False) if recipe else None,
+             json.dumps(hook_filter, ensure_ascii=False) if hook_filter else None),
         ).fetchone()
     return dict(row)
 
@@ -706,7 +723,8 @@ def poser_pret_du_forfait(trigger_id: int, org_id: int, proprietaire: str,
 
 def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
                    hors_abonnement_d_autrui: Optional[str] = None,
-                   par: Optional[str] = None) -> Optional[dict]:
+                   par: Optional[str] = None,
+                   attendre_le_proprietaire: bool = False) -> Optional[dict]:
     """Mise à jour partielle, org-scopée. `champs` ne contient QUE des colonnes
     déjà validées par la capacité (jamais de SQL construit sur l'entrée brute).
 
@@ -741,6 +759,8 @@ def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
                  # (`hook_slug`) n'y est PAS : elle se pose par son verbe,
                  # `poser_adresse_de_hook`, jamais par une retouche générique.
                  "max_per_day",
+                 # Le FILTRE des livraisons (`hook_filtre`), validé par la capacité.
+                 "hook_filter",
                  # La recette d'un agent-recette (slug, version épinglée, params,
                  # tableau), jugée par la capacité (`_declencheur_recette.valider`).
                  "recipe"}
@@ -757,6 +777,9 @@ def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
         elif k == "recipe":
             sets.append("recipe = %s::jsonb")
             vals.append(json.dumps(v, ensure_ascii=False) if v else None)
+        elif k == "hook_filter":
+            sets.append("hook_filter = %s::jsonb")
+            vals.append(json.dumps(v, ensure_ascii=False) if v else None)
         elif k == "payload_fields":
             # Un dict nu ne s'adapte pas en jsonb (psycopg refuse `dict`) : le
             # passer tel quel faisait échouer TOUTE mise à jour qui le portait.
@@ -766,11 +789,18 @@ def update_trigger(trigger_id: int, org_id: int, champs: dict[str, Any], *,
             sets.append(f"{k} = %s")
             vals.append(v)
     allumer = champs.get("enabled") is True
-    if "enabled" in champs:
+    if attendre_le_proprietaire:
+        # Éteint avec la même marque qu'un agent donné : son propriétaire seul l'allume.
+        if champs.get("enabled") is not False:
+            raise ValueError("attendre_le_proprietaire exige enabled=False")
+        sets.append(f"{COLONNE_DON_A_ALLUMER} = NOW()")
+    elif "enabled" in champs:
         # Un agent qui a tourné n'attend plus son propriétaire, même éteint ensuite.
         sets.append(f"{COLONNE_DON_A_ALLUMER} = "
                     + ("NULL" if allumer else
                        f"CASE WHEN enabled THEN NULL ELSE {COLONNE_DON_A_ALLUMER} END"))
+    if "model" in champs:
+        sets.append(f"{COLONNE_MODELE_AVANT} = NULL")
     sets.append(_CHANGEMENT_PAR)
     vals.append(par)
     with _connect() as conn:

@@ -117,8 +117,9 @@ def test_me_deconnecter_GARDE_le_bac_a_sable(client, abonne):
     from oto_mcp.db import user_subscriptions as US
     r = client.delete(f"{ROUTE}/{_FAMILLE}", headers=_h(abonne["moi"]))
     assert r.status_code == 200, r.text
-    assert r.json() == {"ok": True, "family": _FAMILLE, "sandbox_destroyed": False}
     ligne = US.get_subscription(abonne["moi"], _FAMILLE)
+    assert r.json() == {"ok": True, "family": _FAMILLE, "subscription_id": ligne["id"],
+                        "sandbox_destroyed": False}
     assert ligne["statut"] == US.DECONNECTE
     assert ligne["sandbox_id"], "le sandbox reste : se reconnecter est une connexion, pas tout refaire"
 
@@ -150,11 +151,13 @@ def test_me_connecter_en_deux_temps_ouvre_MON_bac(client, gens, ferme):
     r = client.post(f"{ROUTE}/{_FAMILLE}/login", json={}, headers=_h(gens["moi"]))
     assert r.status_code == 200, r.text
     assert r.json()["url"].startswith("https://claude.com/")
+    compte = r.json()["subscription_id"]
     r = client.put(f"{ROUTE}/{_FAMILLE}/login/code", json={"code": "abc#def"},
                    headers=_h(gens["moi"]))
     assert r.status_code == 200, r.text
     assert r.json()["statut"] == "connected" and r.json()["plan"] == "max"
-    sandbox = F.sandbox_de(gens["moi"])
+    assert r.json()["id"] == compte
+    sandbox = F.sandbox_de(gens["moi"], compte)
     assert ferme["appels"] == [("creer", sandbox), ("login", sandbox), ("code", sandbox, "abc#def")]
     assert US.get_subscription(gens["moi"], _FAMILLE)["sandbox_id"] == sandbox
     # Ce que le programme a lu du compte du fournisseur ne ressort pas.

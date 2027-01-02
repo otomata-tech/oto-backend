@@ -96,7 +96,10 @@ DROITS: dict[str, tuple[str, ...]] = {
     "credit_scale_lines": DML,
     "credit_scales": DML,
     "datastore_cell_sources": DML,
+    "datastore_form_links": DML,
+    "datastore_forms": DML,
     "datastore_row_comments": DML,
+    "datastore_service_writers": DML,
     "datastore_row_embeddings": DML,
     "datastore_row_revisions": DML,
     "datastore_rows": DML,
@@ -235,6 +238,8 @@ DROITS: dict[str, tuple[str, ...]] = {
     "connector_loan_events.id": SEQUENCE,
     "credential_disparitions.id": SEQUENCE,
     "credit_movements.id": SEQUENCE,
+    "datastore_form_links.id": SEQUENCE,
+    "datastore_forms.id": SEQUENCE,
     "datastore_row_comments.id": SEQUENCE,
     "datastore_row_revisions.id": SEQUENCE,
     "doc_change_requests.id": SEQUENCE,
@@ -284,6 +289,7 @@ DROITS: dict[str, tuple[str, ...]] = {
     "usage_signals.id": SEQUENCE,
     "user_api_tokens.id": SEQUENCE,
     "user_datastores.id": SEQUENCE,
+    "user_model_subscriptions.id": SEQUENCE,
     # --- séquences autonomes, sans colonne propriétaire : leur nom.
     "resource_grants_share_id_seq": SEQUENCE,
 }

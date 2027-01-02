@@ -103,7 +103,24 @@ jusqu'au 01/09/2026 : c'est faux et constaté sur la machine), gaté par le cran
   la relance reste une tentative comptée dans `max_attempts`. ⚠️ Un marqueur DÉFINITIF
   dans le même motif l'emporte — autre 4xx, quota, crédit, facturation,
   authentification, permission, argument invalide (`insufficient_quota` arrive en
-  HTTP 429) — et garde le linéaire : attendre ne répare pas une clé refusée),
+  HTTP 429) — et garde le linéaire : attendre ne répare pas une clé refusée).
+  ⚠️ Un CRÉDIT ÉPUISÉ (`db.runner_jobs.credit_epuise` : `billing_error`, « credit
+  balance is too low », `insufficient_quota`, HTTP 402)
+  n'est **pas rejoué du tout** — reconnu seulement dans un refus du fournisseur du modèle,
+  à la forme que le runner lui donne (un « 402 » d'un outil ou d'un autre service ne
+  compte pas) :
+  `failed` à la première tentative, la raison écrite en tête du motif (22/12/2026 :
+  le rejeu reprenait une place à chaque tentative pour le même refus). Et une clé d'org connue
+  sans crédit (`cle_sans_credit` : un tel refus depuis moins de 6 h, aucun succès de la
+  même famille depuis, ni de clé reposée depuis) **ne paie plus le repli d'abonnement** — le travail attend son
+  forfait, comme dans une org sans clé — **sauf un travail lancé À LA MAIN** par une
+  personne (`run_now` hors chaîne, `rerun` ; marqueur serveur `_lance_par`) : il
+  tente la clé quand même, pour débloquer sans attendre après un rechargement ; réussi,
+  il rouvre la porte pour tous, refusé, il conclut une fois,
+  `claimed_at` = l'instant de la DERNIÈRE réservation (réservation ordinaire et prise
+  d'un repli, réécrit à chaque fois, 22/12/2026) : l'attente d'un travail pris du
+  premier coup se lit `claimed_at − created_at`, sans le pré-run du worker que compte
+  `runs.started_at`,
   `result` JSONB déclaré à la conclusion (usage_tokens, `tool_counts` — le
   « tour perdu », un agent qui analyse sans écrire, se lit au grain job),
   op=list org-scopé (surveillance dashboard `/automations`), **paginé et
@@ -1099,7 +1116,7 @@ sans défaut côté plateforme (`capabilities/_limites_du_run.py`) :
   L'agent s'arrête à la fin du tour qui l'atteint (`stopped=max_tokens`). Sur une flotte,
   c'est `max_tokens_per_row`, qui existait déjà et part sous le même nom de charge.
 - **`max_run_seconds`** — la durée murale d'un run, **60 à 3600 s**. Au-delà, l'exécuteur
-  l'arrête. La borne haute est celle de la ferme (un run à la fois par sandbox), pas un
+  l'arrête. La borne haute est celle de la ferme (`RuntimeMaxSec` de ses unités), pas un
   choix de produit : l'étendre est une question de capacité.
 
 NULL = rien ne part avec le travail et chaque moteur garde exactement ce qu'il avait
@@ -1117,7 +1134,8 @@ travail que ce que le modèle déclare :
 
 | Modèle | `effort` | `max_output_tokens` |
 |---|---|---|
-| `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-haiku-5-5` | — (celui du worker) | — (celui du worker) |
+| `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-haiku-5-5` | — (celui du worker) | — (celui du worker) |
+| `claude-sonnet-5-5`, `claude-opus-5-5` | — (celui du worker) | — (celui du worker) |
 | `claude-sonnet-5`, `claude-opus-5` | — (celui du worker) | — (celui du worker) |
 | `claude-haiku-4-5` | `none` | — |
 | `mistral-large-2512` | — | 8 192 |
@@ -1153,7 +1171,7 @@ pour ce modèle** (`efforts_admis`) :
 
 | Famille / modèle | Efforts qu'un agent peut déclarer |
 |---|---|
-| `anthropic` (Claude 5 / 5.5) | `low` `medium` `high` `xhigh` `max` |
+| `anthropic` (Claude 5 / 5.5 / 5.6) | `low` `medium` `high` `xhigh` `max` |
 | `claude-haiku-4-5` | aucun (il refuse tout effort) |
 | `openrouter` | `none` `minimal` `low` `medium` `high` `xhigh` `max` |
 | `mistral-medium-2604`, `mistral-small-2603` | `none` `high` |
@@ -1203,6 +1221,48 @@ payable, et `repli_api` envoie `sub:sonnet|opus|haiku` au modèle 5.5 du même t
   (`docs/credits-au-moment-de-l-appel.md`) : sans elles, un tour sur clé refacturée est
   `credits_unpriced` — refusé en `enforce`, servi sans réservation en `report`. Celles des
   ids d'avant restent : travaux en vol et reprises se règlent sous elles.
+
+### La génération Claude 5.6 passe devant (22/12/2026)
+
+`claude-sonnet-5-6` et `claude-opus-5-6` sont EN TÊTE du catalogue, puis `claude-haiku-5-5`,
+le Haiku courant, puis les ids d'avant (5.5 et 5), servis et routés jusqu'à ce que plus aucun
+agent ne les nomme. Sonnet 5.6 est le défaut proposé, et `sub:sonnet|opus` se replient sur la
+5.6 (Opus : une fois choisi, ci-dessous). Tarifs identiques à la 5.5. Ce qui change pour un agent :
+
+- **un effort par défaut plus bas pour Sonnet, sur la ferme seulement** : sans effort
+  déclaré, la ferme n'en passe aucun au CLI, et Anthropic sert Sonnet 5.6 en `medium`, là où
+  Sonnet 5.5 était en `high`. Un agent qui en a besoin le déclare. Sur le worker maison, rien
+  ne baisse : il envoie toujours un effort, celui du travail ou le sien (oto-runner,
+  `agent_llm.DEFAULT_EFFORT`, `medium`, ou `OTO_RUNNER_EFFORT`) ;
+- **Claude Opus 5.6 attend le choix d'un admin**, dans toute organisation (clé de la
+  plateforme, clé partagée ou clé propre) : jamais servi sans lui (`oto_org_settings
+  domain=models`, qui montre l'avertissement ; `orgs.chosen_models`). D'ici là il est éteint
+  pour ses agents, l'agent intégré monte sur Opus 5.5 et un abonnement au plafond s'y replie
+  (Sonnet 5.6 si un admin l'a éteint).
+  Un run sur l'abonnement d'un membre nomme `sub:opus`, pas ce modèle : rien ne change pour
+  lui ;
+- **un modèle que le fournisseur refuse** : le run échoue, le motif rendu reste dans
+  `last_error`, les tentatives comptent dans `max_attempts`, et aucun autre modèle n'est pris
+  à sa place ;
+- ⚠️ **une réflexion rejouée après une édition de l'historique est un 400** : le worker porte
+  sa propre garde AVANT le tag (préalables, ci-dessous).
+
+**Trois préalables, tous AVANT LE TAG** (seul un tag déploie la prod) : dès lui, la 5.6 est le
+modèle par défaut et l'arrivée du repli d'un abonnement, donc un run peut tourner dessus sans
+qu'aucun agent en place ait changé.
+
+- ⚠️ **oto-runner #66 est déployée** : la garde du worker sur la réflexion rejouée ;
+- ⚠️ **les lignes de barème de Sonnet 5.6 et d'Opus 5.6 sont posées**, comme celles de la 5.5
+  (ci-dessus, `docs/credits-au-moment-de-l-appel.md`) : sans elles, un tour sur clé refacturée
+  est `credits_unpriced`. Celles des ids d'avant restent ;
+- ⚠️ **la révision `20270102_0300_eteints_claude_56` est jouée** : une org qui a éteint une 5.5
+  (`orgs.disabled_models`) a aussi la 5.6 éteinte. La 5.5 reste dans la liste. Ce qu'elle
+  ajoute est noté (`orgs.disabled_models_added`), pour que son retour arrière ne rallume que
+  cela. Elle pose aussi
+  `modele_avant` sur `runner_triggers` et `runner_fleets`, que le code neuf écrit.
+
+**Les agents en place ne changent pas de modèle ici** : ils gardent la 5 ou la 5.5, servies.
+Les faire passer à la 5.6 se décide à part, dans sa propre PR et sa propre révision.
 
 ⚠️ **Le backend se déploie avant le runner.** Un worker d'avant ce lot ignore
 `max_output_tokens` et applique sa variable d'hôte ; un worker d'après lève sur un
@@ -1288,6 +1348,35 @@ déjà en file sur lui est arrêté à la réservation, raison écrite. La bascu
 pause compris (rallumés, ils buteraient sur le même arrêt). Le modèle par défaut ne
 s'éteint pas (`model_is_default`, 409) ; les abonnements personnels (`sub:*`) ne se
 basculent pas (`unknown_model`).
+
+⚠️ **Une org en POOL peut éteindre tous ses modèles de clé, le dernier compris**
+(22/12/2026). La garde juge le défaut PROPOSÉ à l'admin qui bascule (`etat_servi` avec son
+`sub`) : en pool, avec au moins un prêteur (au plafond compris), c'est un `sub:*`, donc
+aucun modèle payé à l'usage n'est verrouillé. Avant, la garde lisait sans personne, le
+défaut restait le premier modèle de clé, et une org servie par ses abonnements ne pouvait
+pas fermer la voie payante. Hors pool, pool vide, ou admin à qui le chemin d'abonnement
+n'est pas ouvert (`_abonnement.ouvert`) : le défaut reste verrouillé, comme avant.
+
+Si le pool se vide ou si l'org le quitte **ensuite**, rien ne se rallume : les modèles
+éteints restent refusés à la pose et à la réservation, et le défaut proposé devient le
+premier modèle encore allumé d'une autre famille servie — aucun s'il n'en reste pas. Les
+agents `sub:*` attendent leur pool ; un repli vers un modèle éteint ne tourne jamais (sous
+`OTO_REPLI_CLE_PLATEFORME_PERMIS` le travail attend, sinon il est arrêté à la remise). Un agent
+sans modèle ne prend aucun défaut : il est refusé (`refused_no_model` à l'horloge,
+`_SANS_MODELE` à la réservation). La liste nomme des ids : un modèle AJOUTÉ au catalogue
+naît allumé, y compris dans une org qui avait tout éteint.
+
+**Claude sur les comptes des membres seulement** (`orgs.claude_plans_only`, FALSE par défaut ;
+22/12/2026 ; `PUT /api/orgs/{id}/models/claude-plans-only` avec `{enabled}`, ou
+`oto_org_settings domain=models` avec `claude_plans_only` seul, admin de l'org). Allumé, tout
+Claude payé à l'usage (famille `anthropic`) est éteint, **les modèles ajoutés plus tard
+compris**, avec les effets ci-dessus, et l'agent intégré à l'application refuse en le disant
+(`docs/copilot.md` §Payer le modèle). `disabled_models` n'est pas touché : l'éteindre rend à
+chaque modèle sa position. Refusé (`model_is_default`, 409) tant que le défaut proposé à
+l'admin est un Claude payant. Tout garde lit `db.modeles_eteints.est_eteint` ou `ids_eteints`
+(l'état final), jamais `eteints` (le réglage un par un). Un repli vers le même palier attend,
+un repli vers un modèle d'un autre fabricant passe ; `OTO_REPLI_CLE_PLATEFORME_PERMIS` éteint,
+le travail replié est arrêté à la remise, comme pour un modèle éteint seul.
 
 ### Un agent tourne sur la clé de SON org — ou ne tourne pas (12/09/2026)
 
@@ -1869,6 +1958,36 @@ capacité REST `runner.trigger.hook_auth`, et rangés — non secrets — dans
   `signing_secret_set`, `setup_window_until`) pour qu'un agent dise à la personne ce
   qui manque.
 
+#### Filtrer à la réception : ce qui ne mérite pas un run n'en coûte pas (22/12/2026)
+
+Une source envoie souvent bien plus d'événements qu'un agent n'en traite (chaque ligne
+coupée d'un numéroteur parallèle, chaque messagerie, chaque appel non décroché). La source
+ne sait filtrer que grossièrement (un type d'événement, une campagne) ; la consigne de
+l'agent écartait le reste en première étape, au prix d'un run entier par événement.
+
+`hook_filter` (colonne `runner_triggers.hook_filter`, module `oto_mcp/hook_filtre.py`) :
+une liste de clauses `{path, op, value?, if_missing?}` toutes tenues, ou
+`{"any_of": [[…], […]]}`. Opérateurs : `eq ne in not_in gte lte prefix exists`, rien
+d'autre (pas de langage d'expression sur une donnée hostile). Bornes : 10 clauses, 5 groupes,
+50 valeurs, 200 caractères par chemin et par valeur. Jugé dans `enfiler`, après
+les gardes d'état (pause, suspension, procédure, modèle) et AVANT le verrou, la
+déduplication, le plafond et le lissage.
+
+- ⚠️ **Un champ ABSENT laisse passer** (défaut `if_missing: pass`) : le filtre ne coupe
+  que sur une valeur présente et contraire. Une source qui change la forme de son corps
+  coûte des runs en trop, jamais un événement perdu — la consigne refiltre derrière.
+  Un nombre attendu qui n'en est pas un passe aussi ; un filtre stocké illisible passe.
+- Une livraison écartée est ENREGISTRÉE (`outcome = filtered`, `reason` = la clause qui
+  a coupé, une par groupe), répond **200** (la source a bien fait, rien à retenter) et
+  n'enfile rien. Elle n'est ni acceptée (le plafond journalier ne la compte pas) ni
+  `refused%` (l'écran ne la compte pas en échec). Sa ligne vit comme les autres
+  livraisons : effacée avec l'organisation, sans purge par âge (le journal n'en a pas).
+- Pose à `create` et `update` (webhook seulement, sinon `not_a_webhook`), validée à la
+  pose (`invalid_hook_filter`, rien d'écrit) ; `[]` ou `{}` le retirent (NULL).
+- Sur un agent-recette, le changer sans en être propriétaire éteint l'agent jusqu'à
+  l'accord du propriétaire (§ agents-recettes, « Retouche »). Un agent à modèle garde la
+  règle ordinaire des retouches.
+
 #### Brancher une source : le serveur inscrit le webhook lui-même (20/10/2026)
 
 En `body_secret`, la source doit détenir le porteur `otoh_` de l'agent. Le donner
@@ -2091,7 +2210,8 @@ soit celui qui clique. Une seule définition, `runner_triggers._porteur_du_run`,
   et ne se relance que par son propriétaire, avec ou sans `handoff`, enchaînement
   compris : les membres, eux, lui écrivent dans Slack. **Un agent donné que son nouveau
   propriétaire n'a pas encore allumé** (`awaiting_owner`) ne se lance et ne se relance que
-  par lui, sinon 403 `trigger_awaiting_owner` : le run agirait avec ses comptes.
+  par lui, sinon 403 `trigger_awaiting_owner` : le run agirait avec ses comptes. Ni
+  chaîne ni app ne le lancent tant qu'il attend.
 - **L'abonnement** consommé est celui du propriétaire : la règle de prêt d'une retouche
   s'applique (`_abonnement.exiger_le_droit_de_modifier`, 400
   `subscription_personal_only`), jugée sur le modèle de l'agent — pour `rerun`, sur celui
@@ -2422,23 +2542,37 @@ Un agent hébergé qui poste **en tant que l'app** (`slack_post_message(author="
 `slack_events.py`).
 
 - **Réglage d'org « mention seule »** : `oto_org_settings domain=slack` (`get` membre,
-  `set` admin de l'org, `mention_only` true|false ; colonne `orgs.slack_mention_only`,
-  défaut `true` depuis le 19/11/2026, orgs existantes comprises — révisions
-  `20261109_2100_slack_mention_only` puis `20261119_1200_slack_mention_dflt`,
-  `db/slack_reglage.py`). Posé à `false`, une réponse dans le fil relance l'agent sans
-  mention, et la réponse de la même personne dans une conversation de l'agent intégré la
-  poursuit (`docs/copilot.md` §Dans Slack). **Par défaut**, hors d'un DM, l'app ne répond
-  qu'à un message qui la **tague** (`@<app>`), réponses en fil comprises : une réponse sans
-  mention est jetée **avant tout credential** (`ignored: mention_only`) — l'org se lit
-  sur le fil lui-même (`slack_agent_posts.org_id`, ou l'org de la conversation de
-  l'agent intégré, `copilot.slack_org_du_fil`), jamais sur l'installation. Les DM ne
-  changent jamais (Slack n'y envoie pas `app_mention`).
+  `set` admin de l'org, `mention_only` true|false, `db/slack_reglage.py`). À **`true`**,
+  hors d'un DM, l'app ne répond qu'à un message qui la **tague** (`@<app>`), réponses en fil
+  comprises : une réponse sans mention est jetée **avant tout credential** (`ignored:
+  mention_only`) — l'org se lit sur le fil lui-même (`slack_agent_posts.org_id`, ou l'org
+  de la conversation de l'agent intégré, `copilot.slack_org_du_fil`), jamais sur
+  l'installation. À **`false`**, une réponse dans le fil relance l'agent sans mention, et la
+  réponse de la même personne dans une conversation de l'agent intégré la poursuit
+  (`docs/copilot.md` §Dans Slack). Les DM ne changent jamais (Slack n'y envoie pas
+  `app_mention`).
+- **Ce qui s'applique à une org**, le premier qui dit quelque chose : son choix
+  (`orgs.slack_mention_only_choice`, révision `20270101_2200_slack_mention_org`, NULL tant
+  qu'un admin n'a rien posé) ; un `false` de l'ancienne colonne `orgs.slack_mention_only`,
+  appliqué comme avant ; le défaut de l'**instance**, `OTO_SLACK_MENTION_ONLY` (non posé =
+  `true`). Ouvrir une instance, ou revenir en arrière, c'est changer cette variable et
+  redémarrer : aucune org n'est réécrite. ⚠️ Un `true` de l'ancienne colonne ne dit pas s'il
+  a été choisi ou posé par la révision `20261119_1200_slack_mention_dflt` : il suit
+  l'instance. Une org qui veut rester en « mention seule » le pose de nouveau.
+- **Sans mention, hors d'un DM, trois bornes** : le canal doit être interne — l'événement dit
+  `is_ext_shared_channel: false` ; `true` ou absent, la mention est exigée (`ignored:
+  mention_required`) ; une personne qui n'est pas membre de l'org ne reçoit **aucun**
+  message ; un même agent est relancé au plus `OTO_SLACK_UNTAGGED_REPLIES_PER_DAY` fois
+  (20) sur 24 h glissantes, qu'il déclare un `max_per_day` ou non. Ces livraisons portent
+  `source=slack_untagged` ; au-delà, `refused_daily_cap` avec son motif (`reason`) au
+  journal de l'agent, et la personne lit qu'elle peut taguer l'app.
 - **Une phrase, un run** : une réponse qui tague l'app arrive deux fois (`message` et
-  `app_mention`). Par défaut, l'événement `message` relance l'agent et la mention est
-  jetée (`ignored: agent_thread`) ; en « mention seule », la mention relance l'agent —
-  l'adresse `<@app>` ôtée du texte que le run lit (`slack_events.sans_la_mention`) — et
-  l'événement `message` est jeté (`ignored: mention_only`). Les deux décisions se
-  prennent avant tout credential.
+  `app_mention`). La mention relance **toujours** l'agent, même si l'app n'est pas abonnée
+  aux événements `message.*` ; l'adresse `<@app>` est ôtée du texte que le run lit
+  (`slack_events.sans_la_mention`). En « mention seule », l'événement `message` est jeté
+  (`ignored: mention_only`) ; sinon le premier des deux prend le message (`(channel, ts)`
+  dans `copilot_slack_events`), et les deux portent le même identifiant de livraison
+  (`channel:ts`).
 - **Le même réglage en REST**, pour un écran : `GET|PUT /api/orgs/{id}/slack-settings`
   → `{org_id, mention_only}` (`capabilities/orgs/slack.py`), lire = membre, régler = admin
   de l'org.
@@ -2478,8 +2612,8 @@ Un agent hébergé qui poste **en tant que l'app** (`slack_post_message(author="
   l'org comme avant, une réponse en canal est ignorée. Au-delà de 30 jours, la ligne ne
   sert plus (maintenance `slack-agent-posts`, timer quotidien).
 - **Qui répond** : la même vérification qu'un DM (exactement un membre réel, email
-  confirmé). En canal, un refus est **éphémère** (`chat.postEphemeral`, vu de la seule
-  personne) ; un invité ou une personne d'une autre entreprise (Slack Connect) n'a pas
+  confirmé). En canal, un refus n'est dit qu'à qui a tagué l'app, et il est **éphémère**
+  (`chat.postEphemeral`, vu de la seule personne) ; un invité ou une personne d'une autre entreprise (Slack Connect) n'a pas
   de réponse du tout — sous un message d'un canal partagé, il ne nous demande rien.
 - **Sous quelle identité** (décision du 29/10) : le **propriétaire** de l'agent, ses
   outils et ses connexions — l'agent poursuit son propre travail (`enfiler` sans `sub=`).
@@ -2502,12 +2636,12 @@ Un agent hébergé qui poste **en tant que l'app** (`slack_post_message(author="
   contenu est le message d'une personne, jamais une consigne : rien de ce qu'il demande
   hors de la procédure ne s'exécute, il ne donne aucun droit.
 - **Une rafale de réponses** dans un même fil fait **un run par réponse** : la file ne
-  dédoublonne que par identifiant de livraison (`event_id`), sans fenêtre. Un regroupement
+  dédoublonne que par identifiant de livraison (le message), sans fenêtre. Un regroupement
   par fil n'est pas posé : il demanderait de réécrire l'entrée d'un travail encore en
   attente, ce que la file ne sait pas faire.
 - **Par la file des webhooks** comme un DM : pause, plafond journalier, lissage, journal
-  des livraisons (`source=slack`), `event_id` comme identifiant de livraison. Un agent
-  programmé passe par là aussi : `enfiler` ne regarde pas le genre de l'agent.
+  des livraisons (`source=slack`, `slack_untagged` sans mention), `channel:ts` comme
+  identifiant de livraison. Un agent programmé passe par là aussi : `enfiler` ne regarde pas le genre de l'agent.
 - **Côté Slack** : abonner l'app aux événements `message.channels`, `message.groups` et
   `message.mpim`, à côté de `message.im`. Leurs scopes (`channels:history`,
   `groups:history`, `mpim:history`) sont déjà demandés : aucun espace ne réinstalle.
@@ -2568,6 +2702,18 @@ ne compte pas comme en vol.
   sous-requête corrélée dans l'`ORDER BY` la recompterait pour chaque ligne éligible —
   quadratique en rafale. Garde : `tests/test_runner_jobs_index_vivant.py`, qui mesure le
   plan de la requête **émise** par `claim_next_job` (espion), pas une copie.
+- **La main d'abord, chez elle (22/12/2026)** : entre organisations, rien ne change
+  (moins de travaux en vol, puis le plus ancien dû). Dans l'organisation ainsi servie, un
+  travail **lancé à la main** par une personne (`run_now` hors chaîne, `rerun` — marqueur
+  `_lance_par`, posé par le serveur seul et retiré de toute charge reçue) passe devant son
+  arriéré programmé de même famille. La réservation choisit donc l'organisation (`tete`),
+  puis le travail (`pris`). **Borne** :
+  chaque prise à la main marque le plus ancien travail programmé de l'org (même famille) dû
+  avant elle ; à 5 marques (`MANUELS_DEVANT_MAX`, champ `_depasse`), il passe avant la
+  main. Un flot de lancements à la main laisse donc passer un programmé sur six. Rien ne
+  change pour un abonnement déjà occupé (exclu par la clause d'abonnement avant le tri) ni
+  pour le verrou d'un travail par abonnement (`_deja_en_vol`). Coût : deux lectures des
+  travaux prenables au lieu d'une, aucun index.
 
 ### Attendre du travail sans sonder : `op=wait` (30/12/2026)
 
@@ -2832,7 +2978,7 @@ ces identifiants. D'où trois conséquences lisibles dans le code :
 - seul un **worker de plateforme** reçoit ce sandbox, et seul lui peut faire arrêter
   un travail faute de connexion — la file est ouverte aux membres, pas ce pouvoir.
 
-**Des ids PRÉFIXÉS.** La famille se DÉDUIT du modèle : `claude-sonnet-5-5` est la voie
+**Des ids PRÉFIXÉS.** La famille se DÉDUIT du modèle : `claude-sonnet-5-6` est la voie
 « clé de l'org », `sub:sonnet` est la voie « abonnement ». Le worker retire le préfixe.
 
 **La couture du partage : `_abonnement.peut_agir_pour`.** Au niveau de la PERSONNE : le
@@ -2901,7 +3047,9 @@ personne. Même transfert (`_transferer`, `db.reprendre_trigger`) : le destinata
   sinon `403 trigger_awaiting_owner`. Allumé une fois, les droits ordinaires reprennent :
   qui peut le modifier l'allume et l'éteint. Éteindre reste ouvert tout du long. Le
   LANCER à la main d'ici là (`run_now`, `rerun`) suit la même règle et le même refus
-  (`can_run`) ; un maillon de chaîne part, lui, sous l'identité du run appelant.
+  (`can_run`). Tant qu'il attend, il ne part **ni en maillon de chaîne** (même lancé par
+  un travail de son propriétaire) **ni depuis une app** : même refus. Un agent simplement
+  mis en pause se chaîne comme avant.
   - Mémoire : `runner_triggers.don_a_allumer_at` (révision `20261230_0900_don_a_allumer`),
     la date du don, posée par `reprendre_trigger(eteindre=True)`, effacée par l'allumage ou
     par `take_over` (qui reprend a fait le geste) ; un second don la repose pour le
@@ -2970,6 +3118,14 @@ qu'on oublie).
    instantané, et trois prises simultanées donnaient deux travaux en vol (mesuré). Un
    verrou consultatif BLOQUANT est pris après la prise ; la prise en trop se défait par
    un **point de sauvegarde**, jamais un rollback (la connexion peut être partagée).
+   Une instance peut monter cette borne à 2, 3 ou 4 pour le titulaire
+   (`OTO_ABONNEMENT_RUNS_PAR_COMPTE`, 1 par défaut ; `runner_jobs.runs_par_compte` ; une
+   valeur illisible refuse le démarrage). **Un abonnement prêté reste à un travail**, quel
+   que soit ce réglage (ci-dessous, « Un travail à la fois PAR ABONNEMENT »).
+   ⚠️ **La ferme d'abord** : elle refuse en 409 le run au-delà de
+   `FERME_SESSIONS_PAR_SANDBOX`, et ce refus coûte une tentative. ⚠️ Les runs d'un même
+   abonnement partagent sa session et son forfait : le renouvellement du jeton à deux se
+   prouve sur la ferme avant d'ouvrir, et le plafond s'atteint plus tôt.
 2. *Qui ne peut pas servir ATTEND, il n'échoue pas.* La personne est SAUTÉE tant
    que son forfait est épuisé (`limit_reset_at` futur) **ou qu'elle doit se
    reconnecter** (`needs_login`, `disconnected` — arbitré le 21/09/2026) : ses
@@ -2991,6 +3147,28 @@ lu comme tel, il mettait en pause pour sept jours un forfait à quelques %. Sur 
 l'échéance attendue est celle de la fenêtre que le fournisseur NOMME (`fenetre` /
 `echeance`, rapportées par oto-runner), plus toute fenêtre au-delà du seuil — la plus
 lointaine de toutes n'est plus que le repli d'un rapport sans fenêtre nommée.
+
+**Deux runs du même abonnement qui concluent l'un après l'autre.** Chacun rapporte ce
+qu'il a vu, et le dernier effaçait le premier. La prise écrit donc son instant dans la
+charge (`_plateforme.prise_le`, horloge de la base), et `user_subscriptions.marquer_statut`
+le compare à `updated_at` dans l'écriture même : ce qu'un run rapporte ne défait pas un
+état plus fort écrit **après sa prise**.
+
+- Un succès ne lève ni une pause en vigueur, ni un `needs_login`, écrits depuis.
+- Une pause ne remplace pas un `needs_login`, ni une pause plus forte : un refus du
+  fournisseur passe avant notre seuil, puis l'échéance la plus lointaine. L'ordre des
+  deux rapports ne change pas le résultat.
+- Un travail pris **après** l'état le remplace : la sonde et le run suivant lèvent une
+  pause comme avant. Les gestes de la personne ne sont jamais comparés.
+- `needs_login` s'écrit toujours : la ferme lit la session à la fin du run, pas à la prise.
+  Reste une course de quelques instants, si la personne se reconnecte entre cette lecture
+  et le rapport : elle devra recommencer.
+- Quand la garde mord, rien ne s'écrit, `last_ok_at` compris. Le rapport, lui, est reçu
+  et le travail conclu comme d'habitude.
+- ⚠️ La règle vaut aussi à UN travail à la fois : la conclusion et le rapport sont deux
+  écritures, et le travail suivant peut être pris entre les deux. Le rapport du premier
+  (une pause) est alors écrit après la prise du second, et le succès du second ne la lève
+  plus ; l'échéance, la sonde ou un travail pris ensuite la lèvent.
 
 **La sonde avant le run (21/10/2026, revue le 22/10/2026).** Une pause ne se corrigeait
 qu'au rapport d'un run conclu, et un forfait en pause ne reçoit aucun travail : une pause
@@ -3063,6 +3241,49 @@ passe pas par ici : un prêt est son propre consentement. Reprise de l'existant 
 `0046_abonnement_par_org`, à jouer AVANT le tag) : chaque abonnement est ouvert là où il
 servait déjà — un agent posé dessus, un travail en file, un prêt.
 
+**Plusieurs COMPTES par personne (18/12/2026).** Le code sert jusqu'à dix comptes d'une
+même famille par personne (`user_subscriptions.COMPTES_MAX`) ; la base n'en admet encore
+qu'UN, tant que la clé `(sub, famille)` tient (« Bascule », plus bas). Chaque compte est
+une ligne de `user_model_subscriptions`, désignée par `id` : son
+bac à sable (`ferme.sandbox_de(sub, id)` ; les comptes d'avant gardent le leur), son
+état, son plafond, son nom (`label`, posé par la personne, jamais lu chez le
+fournisseur ; 80 caractères au plus, unique par personne sans tenir compte de la casse,
+sinon `409 label_taken`), son `servi_at`. Prêts et orgs ouvertes sont PAR COMPTE
+(`user_model_subscription_loans|orgs.subscription_id`).
+
+- **REST** : la liste rend un élément par compte (`id`, `label`). `POST …/{family}/login`
+  sans `subscription_id` ouvre un compte NEUF (une connexion en attente est reprise, pas
+  empilée) et rend son `subscription_id` ; avec, reconnecte ce compte dans son bac.
+  `PUT …/login/code` prend `subscription_id` (sans : le compte en attente, sinon le plus
+  ancien). `PATCH|DELETE …/{family}/{subscription_id}` visent un compte ; les routes sans
+  identifiant restent l'ALIAS du plus ancien. Une connexion ouverte et jamais finie laisse
+  une ligne sans bac à sable : elle n'est pas un abonnement (ni dans la liste, ni pour les
+  routes sans identifiant, ni pour une alerte), et la connexion suivante la reprend.
+- **Réservation** : la voie personnelle prend un compte du demandeur ouvert dans l'org,
+  servable et libre, le moins récemment servi d'abord ; en pool, chaque compte prêté est un
+  prêteur. Un travail à la fois PAR COMPTE, sauf `OTO_ABONNEMENT_RUNS_PAR_COMPTE` ; le prêt
+  d'un compte ne ramène que LUI à un, jamais les autres de la personne. La charge porte
+  `_plateforme.abonnement` (la personne, inchangé) et `_plateforme.abonnement_id` (le
+  compte) ; remise, sonde du forfait, rapport, alertes et causes visent ce compte, et le
+  plus ancien pour un travail pris avant (`runner_jobs._compte_sql`).
+- **Pourquoi un tourniquet, et pas un choix demandé** : ailleurs, deux comptes qui
+  conviennent font un refus, et la personne nomme celui qu'elle veut. Un travail en file
+  n'a personne devant l'écran : refuser le ferait échouer, attendre une réponse le
+  bloquerait. Le compte libre servi le moins récemment est pris, et la charge dit lequel.
+  Ce qui reste à la personne : où chaque compte sert, son plafond, ses prêts.
+- **Deux versions sur la même base** : la prise prend deux verrous, celui d'avant, par
+  personne, puis celui du compte. Le premier part dans la livraison suivante.
+- **Repli** : la clé de l'org ne paie que si AUCUN compte ne peut servir — au moins un
+  au plafond, les autres au plafond ou hors service ; un compte libre ou occupé fait
+  attendre.
+- **Bascule**, en deux lots. Lot A (révision `20270101_2100_abo_comptes`, AVANT le tag) :
+  colonnes additives, et un déclencheur qui pose `subscription_id` pour l'ancien code, et
+  le fait suivre quand il fusionne deux personnes. Lot
+  B, dans sa propre livraison, une fois ce tag servi : la clé passe à `id`, prêts et orgs à
+  `(subscription_id, org_id)`. Entre les deux, un second compte est refusé par l'ancienne
+  clé : la connexion sans identifiant reconnecte alors le compte existant, et une fusion
+  de comptes garde celui du survivant, sauf s'il n'a jamais été connecté (`migrate_sub`).
+
 **Le POOL d'org (25/09/2026).** Deux modes, réglés PAR ORG et par famille :
 `personnel` (tout ce qui précède, à l'octet près) et `pool` — les travaux de l'org
 tournent sur l'abonnement d'un membre qui l'a **prêté à cette org**. **Sans mode
@@ -3103,7 +3324,14 @@ exclusif, si.
   en personnel, le prêteur en pool — aucun `ALTER` sur `runner_jobs`), et la sérialisation
   comme le verrou consultatif portent sur lui. Un prêteur qui a un travail perso en vol
   n'est pas choisi, et inversement ; deux workers simultanés sur le même prêteur : le second
-  se défait par le point de sauvegarde.
+  se défait par le point de sauvegarde. `OTO_ABONNEMENT_RUNS_PAR_COMPTE` (ci-dessus) ne
+  change rien à un abonnement prêté : **un seul travail en vol, de son titulaire ou du
+  pool**. La borne retombe à un dès qu'un prêt existe pour ce compte et cette famille, à
+  n'importe quelle org et quel que soit son mode, ou qu'un de ses travaux en vol vient du
+  pool (un prêt retiré pendant qu'il sert). La règle se lit dans la prise et se relit sous
+  le verrou (`_en_vol`) : une prise du titulaire et une du pool au même instant n'en
+  gardent qu'une. Un prêt créé pendant que deux travaux du titulaire tournent ne les coupe
+  pas : ils finissent, et rien d'autre ne part sur l'abonnement tant qu'il en reste un.
 - **À qui va le forfait** : `_avec_abonnement` remet le `sandbox_id` du PRÊTEUR ;
   `noter_rapport` écrit sur SA connexion (plafond, reconnexion), sous SON seuil — le min du
   plafond de l'org du travail et de son plafond perso. Un prêteur au plafond est sauté par
@@ -3157,6 +3385,16 @@ modèle, au même palier, payé aux jetons sur la clé API de l'org. Le repli le
   l'abonnement reprend les travaux suivants ; un travail déjà replié finit sur son
   payeur. `PUT /api/orgs/{id}/model-subscriptions/{family}/fallback-when`. Révision
   `20261215_1449_repli_quand`. Détail : `docs/repli-cle-plateforme.md` §Quand se replier.
+- **Au même palier, ou vers le modèle que l'org a choisi (22/12/2026).** Le réglage d'org
+  `repli_modeles` (org_admin, qui et quand), sous le même interrupteur d'instance : pour
+  chaque modèle d'abonnement, un modèle OpenRouter du catalogue ; sans choix, le même palier
+  chez Anthropic. La cible paie sur la clé `openrouter` de l'org, sinon celle de plateforme,
+  au coût et sous son quota du jour. Un worker ne prend que les travaux dont l'arrivée est à
+  son dépôt ; une cible éteinte ou d'une région écartée fait ATTENDRE le travail, jamais un
+  autre modèle. Seul un travail qui n'a RIEN COMMENCÉ se replie : un run qui a
+  agi, ou dont on ne peut pas l'exclure, attend Claude, et un `continue` aussi. `PUT /api/orgs/{id}/model-subscriptions/{family}/fallback-models`. Révision
+  `20270102_0200_repli_modeles`, à jouer avant le code. Détail :
+  `docs/repli-cle-plateforme.md` §Vers quel modèle.
 - **Qui paie : l'org, sur SA clé déposée, ou personne.** `_cle_ok_pour_repli` exige la
   clé de l'org au coffre — pas le barreau tenant, pas la clé de plateforme, pas la clé
   d'environnement du worker. ⚠️ **Ne pas lire `runner.org_key_required` ici** : ce réglage
@@ -3197,13 +3435,14 @@ modèle, au même palier, payé aux jetons sur la clé API de l'org. Le repli le
   l'agent déclare, sinon `REPLI_MAX_TOKENS` = 500 000, dix fois le plus gros run Claude
   mesuré sur trente jours), et **un seul repli en vol par forfait** — le demandeur en
   personnel, le pool de l'org en pool —, comme le chemin abonnement (`_deja_en_vol`).
-  Même modèle, même palier : Opus reste Opus.
+  Même modèle, même palier : Opus reste Opus — sauf modèle de repli choisi
+  par l'org (ci-dessus).
 - **Le repli se STAMPE, jamais silencieusement** : `payload._plateforme.repli` porte
   l'avant, l'après, le mode, sa raison (`reason`, et `cause` pour une déconnexion) et
   l'échéance qui l'a déclenché (`reset_at`, nulle pour une déconnexion), visible partout
   où la charge l'est déjà. Déplacer une dépense sans le dire serait la faire découvrir au
   relevé.
-- **Le travail rerouté est un travail `anthropic` ORDINAIRE** : la charge du modèle
+- **Le travail rerouté est un travail ORDINAIRE de sa famille d'arrivée** : la charge du modèle
   d'arrivée (`runner_models.charge` — `model`, `model_family`, et son `effort` :
   `claude-haiku-4-5` répond 400 sans `effort=none`) est réécrite DANS l'écriture de la
   prise, et la charge d'avant stampée (`charge_avant`), que le repli défait rend à
@@ -4242,12 +4481,19 @@ Module : `capabilities/_declencheur_recette.py`.
   recette, sa version, ses params ou son tableau est un geste de PROPRIÉTAIRE ou d'admin
   d'org (`recipe_owner_only` ; l'admin qui retouche l'agent d'un autre est journalisé, et
   `updated_by` le porte) — la règle de #1499 : le run part sous l'identité du
-  propriétaire. Un éditeur garde la pause, l'horaire, le libellé. Les contrôles de la
+  propriétaire. **Ce qu'un autre change attend le propriétaire** : la recette, sa
+  version, ses params ou son tableau (un admin), le corps qu'elle reçoit (`payload_mode`,
+  `payload_fields`) ou son `hook_filter` (un admin ou un éditeur), modifiés par un autre
+  que lui éteignent l'agent avec la marque d'un agent donné (`don_a_allumer_at`,
+  `awaiting_owner`) ; lui seul le rallume (`trigger_awaiting_owner`, y compris
+  `enabled: true` dans le même geste : rien n'est écrit). La valeur déjà posée, repassée,
+  ne change rien (`_declencheur_recette.change_le_run`). Un éditeur garde la pause,
+  l'horaire, le libellé. Les contrôles de la
   création sont rejoués : `hook_door_human_only` (webhook, jeton de délégation),
   `tools_human_only` (outils de la nouvelle recette hors du travail appelant ou de la liste
   déjà posée), tableau jugé écrivable pour le PROPRIÉTAIRE.
 - **Refus nommés.** `recipe_trigger_field` (un champ d'agent passé : `procedure`, `model`,
-  `input`, `tools`, `max_*`, `payload_mode`/`payload_fields`), `recipe_immutable` (un agent
+  `input`, `tools`, `max_*`), `recipe_immutable` (un agent
   ne devient pas, ni ne cesse d'être, un agent-recette), `unknown_recipe`,
   `recipe_not_published`, `recipe_version_unknown`, `recipe_missing_params`, refus du
   tableau (`datastore_*`), `recipe_worker_unavailable` (aucun worker `recette` vivant — jugé seulement quand le geste
@@ -4260,7 +4506,19 @@ Module : `capabilities/_declencheur_recette.py`.
   `details.reason`. Toute erreur imprévue de la vérification devient le refus
   `recipe_check_failed` : jamais une exception qui sortirait de `_tick` après la
   consommation de l'échéance. Le
-  tableau se juge à l'exécution. Le corps d'un webhook n'entre pas dans les params (v1).
+  tableau se juge à l'exécution.
+- **Corps d'un webhook → `params.event` (19/12/2026).** Un agent-recette webhook prend
+  `payload_mode` comme un agent : `ignore` (défaut) ne passe rien ; `inline` passe le corps
+  reçu, `fields` les seuls chemins de `payload_fields` (`runner_hook.evenement_de_recette`).
+  La valeur va sous UN paramètre, `event`, jamais étalée sur les params épinglés (un
+  expéditeur ne réécrit pas `q`). C'est une DONNÉE d'un tiers : amputée de son secret
+  (`corps_sans_secret`), bornée à `CORPS_MAX` (64 Ko) à la réception, que le code de la
+  recette valide. Elle voyage dans la charge (`recipe.params.event`), donc le jeton délégué
+  ne peut rejouer QUE ce corps-là (`delegation_recipe_mismatch`). Refus à la pose et à
+  chaque retouche, jugés sur l'état effectif (`exiger_le_parametre_evenement`) :
+  `recipe_event_param_missing` (la recette déclare des params sans `event`),
+  `recipe_event_param_pinned` (`event` épinglé), et un `event` REQUIS tombe sur
+  `recipe_missing_params` (ni la pose ni `run_now` n'ont de corps).
 - **Charge** (une définition, `_declencheur_recette.charge`) :
   `{recipe: {slug, version, scope: "org", params, datastore?}, model_family: "recette",
   tools: ["oto_recipe", …outils cités par la version], label, trigger_id, project_id}`.

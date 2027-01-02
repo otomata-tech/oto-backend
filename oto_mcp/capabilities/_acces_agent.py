@@ -217,14 +217,15 @@ def lancable(agent: dict, acces: Optional[str], *, enchaine: bool = False) -> bo
     L'agent qui répond dans le Slack de l'org ne se lance que par son propriétaire : il
     tourne d'ordinaire sous chaque membre qui lui écrit.
 
-    Un agent DONNÉ que son nouveau propriétaire n'a pas encore allumé (`awaiting_owner`) ne
-    se lance que par lui : le run agirait avec ses comptes avant qu'il l'ait voulu. Pas un
-    maillon de chaîne (`enchaine`), qui part sous l'identité du run appelant.
+    Un agent qui attend l'accord de son propriétaire (`awaiting_owner` : donné, ou changé
+    par un autre) ne se lance à la main que par lui, et jamais en maillon de chaîne
+    (`enchaine`). Un agent simplement mis en pause n'attend personne.
 
     Le SEUL endroit qui décide : le geste le lit (`runner_triggers._porteur_du_run`),
     `can_run` en est la projection (`avec_acces`)."""
-    if agent.get("hook_auth") == runner_hook.SLACK or (
-            agent.get("awaiting_owner") and not enchaine):
+    if agent.get("awaiting_owner") and enchaine:
+        return False
+    if agent.get("hook_auth") == runner_hook.SLACK or agent.get("awaiting_owner"):
         return acces == "owner"
     return acces in ECRIRE
 

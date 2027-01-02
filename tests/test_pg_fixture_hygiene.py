@@ -26,6 +26,7 @@ pas au nom, et c'est aussi ce qu'on prouve.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import signal
 import subprocess
@@ -153,6 +154,51 @@ def test_run_args_sans_volume_et_avec_labels():
     assert "--label" in args and f"{LABEL}=1" in args and f"{LABEL_STARTED}=1700000000" in args
     assert any(a.startswith(f"{PGDATA}:rw,size=") for a in args)
     assert "-v" not in args and "--volume" not in args and "--mount" not in args
+
+
+@needs_docker
+def test_conteneur_de_session_sous_les_limites_de_la_suite(pg_box):
+    """Où le conteneur atterrit VRAIMENT, lu dans `/proc` — pas ce que l'argv demande."""
+    if pg_box.container is None:
+        pytest.skip("OTO_TEST_PG_DSN : la base n'est pas notre conteneur")
+    if hygiene.compartiment() is None:
+        pytest.skip(f"la suite ne tourne pas dans un {hygiene.SLICE} utilisateur")
+    moi = pathlib.Path("/proc/self/cgroup").read_text()
+    slice_ = moi.strip().split("::")[1].split(f"/{hygiene.SLICE}/")[0] + f"/{hygiene.SLICE}/"
+    pid = _inspect(pg_box.container)["State"]["Pid"]
+    lui = pathlib.Path(f"/proc/{pid}/cgroup").read_text().strip().split("::")[1]
+    assert lui.startswith(slice_), lui
+
+
+_USER = f"/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service"
+_DEDANS = f"0::{_USER}/tests.slice/run-p1-i2.scope\n"
+_SANS_ROOT = "systemd [name=seccomp,profile=builtin name=rootless name=cgroupns]\n"
+
+
+@pytest.mark.parametrize("cgroup, info, parent", [
+    (_DEDANS, _SANS_ROOT, ["--cgroup-parent=tests.slice"]),
+    ("0::/system.slice/runner.service\n", _SANS_ROOT, []),      # CI : pas de compartiment
+    ("", _SANS_ROOT, []),                                        # macOS : pas de /proc
+    (_DEDANS, "systemd [name=seccomp,profile=builtin]\n", []),  # démon root : homonyme
+    (_DEDANS, "cgroupfs [name=rootless]\n", []),
+], ids=["present", "absent", "sans-proc", "demon-root", "cgroupfs"])
+def test_run_args_range_dans_le_compartiment_quand_il_existe(monkeypatch, cgroup, info, parent):
+    monkeypatch.setattr(hygiene, "_mon_cgroup", lambda: cgroup)
+    monkeypatch.setattr(hygiene, "_docker",
+                        lambda *a: subprocess.CompletedProcess(a, 0, info, ""))
+    assert hygiene.run_args("x", started=1_700_000_000) == [
+        "docker", "run", "-d", "--rm", "--name", "x", *parent,
+        "--label", f"{LABEL}=1", "--label", f"{LABEL_STARTED}=1700000000",
+        "--tmpfs", f"{PGDATA}:rw,size={hygiene.TMPFS_SIZE}",
+        "-e", "POSTGRES_PASSWORD=test", "-P", IMAGE,
+    ]
+
+
+def test_dans_le_compartiment_un_docker_muet_se_dit(monkeypatch):
+    monkeypatch.setattr(hygiene, "_mon_cgroup", lambda: _DEDANS)
+    monkeypatch.setattr(hygiene, "_docker", lambda *a: None)
+    with pytest.raises(RuntimeError):
+        hygiene.run_args("x")
 
 
 # ── 2. la sortie : atexit, SIGTERM relayé, SIGINT relayé ─────────────────────

@@ -12,7 +12,7 @@ import pytest
 
 from oto_mcp.capabilities._types import AuthzDenied
 
-OPUS, SONNET, HAIKU = "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"
+OPUS, SONNET, HAIKU = "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"
 
 
 @pytest.fixture
@@ -45,14 +45,20 @@ def _agent(org_id, model, enabled=True) -> int:
             (org_id, model, enabled)).fetchone()["id"]
 
 
-def test_tous_allumes_par_defaut_puis_un_eteint_et_rallume(org):
-    assert _reglage("get", org) == {"org_id": org, "disabled": []}
+def test_rien_d_eteint_par_defaut_puis_un_eteint_et_rallume(org):
+    from oto_mcp import db
+    notices = {OPUS: db.modeles_eteints.AVERTISSEMENT}   # montré, choix fait ou non
+    attend = {"awaiting_choice": [OPUS], "notices": notices}
+    assert _reglage("get", org) == {
+        "org_id": org, "disabled": [], "claude_plans_only": False, **attend}
     assert _reglage("set", org, model=OPUS, enabled=False) == {
-        "org_id": org, "disabled": [OPUS], "model": OPUS,
-        "agents_on_model": {"count": 0, "ids": []}}
+        "org_id": org, "disabled": [OPUS], "claude_plans_only": False, "model": OPUS,
+        **attend, "agents_on_model": {"count": 0, "ids": []}}
     # Idempotent : l'éteindre deux fois ne le liste qu'une.
     assert _reglage("set", org, model=OPUS, enabled=False)["disabled"] == [OPUS]
-    assert _reglage("set", org, model=OPUS, enabled=True)["disabled"] == []
+    rallume = _reglage("set", org, model=OPUS, enabled=True)
+    assert (rallume["disabled"], rallume["awaiting_choice"]) == ([], [])
+    assert rallume["notices"] == notices
 
 
 def test_un_modele_inconnu_ou_un_abonnement_ne_se_bascule_pas(org):
@@ -80,6 +86,7 @@ def test_le_modele_par_defaut_ne_s_eteint_pas(org):
 def test_le_catalogue_marque_l_eteint_et_redérive_le_defaut(org):
     from oto_mcp import db
     from oto_mcp.capabilities import _modele
+    db.modeles_eteints.poser(org, OPUS, True)
     db.modeles_eteints.poser(org, SONNET, False)   # posé en base, hors de la garde 409
     etat = _modele.etat_servi({"families": ["anthropic"]}, org)
     par_id = {m["id"]: m for m in etat["models"]}
@@ -151,8 +158,16 @@ def test_l_horloge_arrete_l_agent_d_un_modele_eteint_sans_repli(tick, org):
     assert ecrit == [(5, "refused_model_disabled")]
 
 
-def test_l_horloge_enfile_l_agent_d_un_modele_allume(tick):
+def test_l_horloge_arrete_l_agent_d_un_modele_jamais_choisi(tick):
     from oto_mcp import runner_tick
+    ecrit, enfiles = tick
+    assert runner_tick._tick() == 0
+    assert (ecrit, enfiles) == ([(5, "refused_model_disabled")], [])
+
+
+def test_l_horloge_enfile_l_agent_d_un_modele_allume(tick, org):
+    from oto_mcp import runner_tick
+    _reglage("set", org, model=OPUS, enabled=True)
     ecrit, enfiles = tick
     assert runner_tick._tick() == 1
     assert ecrit == [] and enfiles[0]["model"] == OPUS

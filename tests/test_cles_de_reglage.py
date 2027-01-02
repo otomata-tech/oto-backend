@@ -21,7 +21,7 @@ ENVOYEE = "cle-inventee-0123456789"
 def _lues() -> dict:
     """{module lecteur: {connecteur, ou None pour tous: clés lues}}, par ses constantes."""
     from oto_mcp.auth import (hubspot, instagram_meta, jefacture, linkedin_ads, mento,
-                              meta_ads, microsoft, slack, stripe)
+                              meta_ads, microsoft, sellsy, slack, stripe)
     from oto_mcp.capabilities import _cle_exigee
     from oto_mcp.connectors import access_levels, cardinality, cle_perso
     from oto_mcp.tools import apify, elevenlabs, forager, pipecorn_shared, planity_session
@@ -33,6 +33,7 @@ def _lues() -> dict:
         "auth/mento.py": {"mento": mento._REGLAGES},
         "auth/meta_ads.py": {"meta_ads": meta_ads._REGLAGES},
         "auth/microsoft.py": {"microsoft": microsoft._REGLAGES},
+        "auth/sellsy.py": {"sellsy": sellsy._SETTINGS},
         "auth/slack.py": {"slack": (*slack._REGLAGES, slack.SIGNING_SECRET)},
         "auth/stripe.py": {"stripe": (*stripe._SETTINGS, stripe._AUTHORIZE_OVERRIDE)},
         "auth/ubersuggest.py": {},                   # par adresse : essai à part

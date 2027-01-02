@@ -1,6 +1,10 @@
 """Which key pays the in-app agent's model calls, and how a call is charged.
 
-Same decision order as a hosted agent's job (`runner_jobs._avec_cle`):
+First, an org that runs Claude on members' accounts only (`orgs.claude_plans_only`) has no
+in-app agent: it only runs on pay-per-use Claude, whoever pays. Refused, named, with what to
+do — never another model in silence.
+
+Then the same decision order as a hosted agent's job (`runner_jobs._avec_cle`):
 
 1. The org DEPOSITED its own Anthropic key: used, never metered (the org pays its
    provider). Deposited but unreadable: refused — billing it on a shared key for a vault
@@ -25,7 +29,7 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
-from ... import tours_en_jetons
+from ... import db, tours_en_jetons
 from ...access import credits as budget
 from ...access import credits_tours as tours
 from ...access import limite_du_jour
@@ -59,6 +63,12 @@ def resoudre(org_id: Optional[int], sub: str) -> Cle:
     if org_id is None:
         raise SansCle("no_org", "Open an organization first: the agent works in the "
                       "organization you are viewing.", 409)
+    if (db.modeles_eteints.lire(int(org_id)) or {}).get("claude_plans_only"):
+        raise SansCle("claude_plans_only", "This organization runs Claude on its members' "
+                      "own Claude accounts only, and the in-app agent needs pay-per-use "
+                      "Claude, so it is unavailable here. Ask an organization admin to turn "
+                      "that setting off; hosted agents can still run on a member's account "
+                      "or on a non-Claude model.", 409)
     secret, workspace = _cle_de_modele(int(org_id), DEPOT)
     if secret:
         return Cle(secret, workspace, None)

@@ -23,10 +23,12 @@ recopie ici :
 - `process_shares.token_enc` : `db.jetons_de_lien.aad_partage(id)` — le lien d'une
   procédure partagée. Leur empreinte (`*_hash`) voyage telle quelle : un lien continue de
   répondre sur la cible ;
+- `datastore_form_links.token_enc` : `db.jetons_de_lien.aad_formulaire(id)` — le lien
+  public d'un formulaire, même régime ;
 - les satellites scellés `connector_credentials.meta.<nom>_enc`
   (`credentials_store.aad_satellite`) : HORS de `AAD`, l'export ne les rechiffre pas.
 
-Ces cinq colonnes (`AAD`, `classement.secrets`) sont celles que l'export rechiffre.
+Ces six colonnes (`AAD`, `classement.secrets`) sont celles que l'export rechiffre.
 Le rechiffrement de FOND, sous la clé d'écriture de cette instance, parcourt toute
 `COLONNES_CHIFFREES`, satellites compris (`rechiffrement_coffre`, `oto-mcp maintenance
 rechiffrer-coffre`) : chaque entrée y porte la clé primaire de sa ligne.
@@ -53,6 +55,7 @@ AAD: dict[str, tuple[str, Callable[[dict], str]]] = {
     "transcription_jobs": ("api_key_enc", lambda l: transcription_worker._aad(l["audio_key"])),
     "docs": ("public_token_enc", lambda l: jetons_de_lien.aad_page(l["id"])),
     "process_shares": ("token_enc", lambda l: jetons_de_lien.aad_partage(l["id"])),
+    "datastore_form_links": ("token_enc", lambda l: jetons_de_lien.aad_formulaire(l["id"])),
 }
 
 #: table → sa clé primaire : ce qui désigne la ligne quand le rechiffrement de fond
@@ -64,6 +67,7 @@ CLES_PRIMAIRES: dict[str, tuple[str, ...]] = {
     "transcription_jobs": ("id",),
     "docs": ("id",),
     "process_shares": ("id",),
+    "datastore_form_links": ("id",),
 }
 
 #: table → les colonnes, hors clé primaire, que lit l'AAD de sa ligne.

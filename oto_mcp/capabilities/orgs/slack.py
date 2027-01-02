@@ -59,7 +59,8 @@ CAPABILITIES += [
         key="org.slack.get", handler=_get, Input=GetSlackInput,
         authz=ORG_MEMBER_OF("org_id"), Output=ReglageSlack, errors=_ERREURS,
         description=("Read the org's Slack setting: `mention_only` = whether, outside a "
-                     "direct message, the app answers only a message that tags it."),
+                     "direct message, the app answers only a message that tags it — the value "
+                     "in force: the org's choice, else the platform's default."),
         rest=RestBinding("GET", _PATH, _ID),
     ),
     Capability(
@@ -68,7 +69,8 @@ CAPABILITIES += [
         description=("Set whether, outside a direct message, the org's Slack app answers "
                      "only a message that tags it (`mention_only`), replies included. "
                      "False: a reply in the thread of a message an agent posted as the app "
-                     "restarts that agent, and a reply in a conversation with the in-app "
+                     "restarts that agent (within a daily limit, and never in a channel "
+                     "shared with another company), and a reply in a conversation with the in-app "
                      "agent continues it, without tagging the app. Direct messages are "
                      "never affected. Org admin."),
         rest=RestBinding("PUT", _PATH, _ID),

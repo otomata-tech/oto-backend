@@ -120,6 +120,11 @@ def test_un_outil_en_lecture_n_est_pas_dans_la_table(servis):
             assert nom not in EFFETS, f"`{nom}` est LECTURE : retire-le d'EFFETS"
 
 
+def test_ce_qui_ouvre_un_formulaire_a_des_gens_sans_compte_envoie():
+    assert {effets.effet("data_form", {"op": op})[0]
+            for op in ("create", "link", "update", "reopen")} == {"envoyer"}
+
+
 def test_les_classes_sont_les_quatre_et_une_op_n_en_a_qu_une():
     for nom, decl in EFFETS.items():
         if isinstance(decl, str):

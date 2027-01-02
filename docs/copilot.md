@@ -56,9 +56,10 @@ sur le dernier outil du socle et sur le DERNIER MESSAGE : l'historique se relit 
 d'une étape à l'autre au lieu d'être repayé entier à chaque étape (sans lui, une
 conversation de n étapes coûte de l'ordre de n² jetons d'entrée). Le point de cache est
 posé sur une COPIE envoyée, jamais dans l'historique stocké (il resterait sinon sur chaque
-message passé, au-delà des quatre points de l'API). **L'historique ne se réécrit jamais** : les blocs de
-réflexion repartent tels quels, un tour interrompu se solde en AJOUTANT des résultats
-« interrompu ». `<next>a | b</next>` en fin de réponse devient `suggestions`, jamais du
+message passé, au-delà des quatre points de l'API). **Au milieu d'un tour, l'historique ne se
+réécrit jamais** : les blocs de réflexion repartent tels quels, vides compris, un tour
+interrompu se solde en AJOUTANT des résultats « interrompu » (ce qui change entre deux
+messages : § Une réflexion tient à ce qui la précède). `<next>a | b</next>` en fin de réponse devient `suggestions`, jamais du
 texte. Un résultat d'outil est coupé à 20 000 caractères (80 000 pour `oto_procedure` et
 `oto_guide`), et la coupe est dite au modèle.
 30 étapes au plus par étape de la personne. Un `pause_turn` (outil serveur : la recherche
@@ -66,11 +67,40 @@ d'outils) renvoie le message tel quel et relance l'appel. Chaque appel journalis
 quatre comptes de jetons par modèle (`copilot : appel au modèle — …`) : la mesure de ce que
 coûte chaque modèle.
 
+**Seules `end_turn`, `stop_sequence` et `tool_use` finissent normalement un message.** Une
+fenêtre pleine (`model_context_window_exceeded`) ou une fin que ce code ne connaît pas : aucun
+appel du message ne part, chacun est soldé, `error` le dit à la personne, le journal nomme la
+fin.
+
+## Une réflexion tient à ce qui la précède (22/12/2026)
+
+Sur Sonnet 5.6 et Opus 5.6, un bloc de réflexion n'est valable que si `system`, `tools` et
+tous les messages d'avant sont ceux avec lesquels il a été produit ; sinon l'appel est un 400,
+et la conversation est perdue. Deux réponses :
+
+- **la compaction à froid** (`compactage.py`) sait qu'elle réécrit : elle retire TOUTE la
+  réflexion avec les vieux résultats (`historique.retirer_reflexion`). Texte, appels et
+  résultats restent, par paires ;
+- **chaque requête** porte `thinking.block_binding.prefix_mismatch_behavior = "drop_block"`
+  (beta `thinking-binding-controls-2026-08-01`, `modele.LIAISON`) : le fournisseur ÉCARTE un
+  bloc devenu invalide au lieu de refuser. Ce n'est pas qu'un filet, le passé change ici par
+  construction : les outils de la page suivent la page, une pièce jointe devient une ligne au
+  tour suivant, un résultat servi sans conservation est un marqueur une fois écrit, la boîte à
+  outils suit les droits et chaque déploiement. Chaque bloc écarté se lit au journal
+  (`copilot : réflexion écartée par le fournisseur — …`, avec la raison) ; il coûte le cache à
+  partir de lui et la réflexion d'avant.
+
+**Une recherche d'outils laissée en attente** (`historique.regler_recherches_en_attente`).
+Appelée AVEC un de nos outils, elle ne s'exécute qu'une fois nos résultats rendus, seuls dans
+leur message. Si la personne écrit à la place (carte laissée ouverte, arrêt), son texte part
+avec eux et l'API refuserait la conversation : l'appel de recherche sans résultat est retiré,
+avec tout message de l'agent resté vide.
+
 ## Quel modèle répond (`palier.py`)
 
 Une conversation **commence** sur le modèle par défaut de l'instance (`OTO_COPILOT_MODEL`,
-`claude-sonnet-5-5`) et **passe** sur son modèle fort (`OTO_COPILOT_MODEL_UP`,
-`claude-opus-5-5`) sur une liste FIXE de signes que le travail est difficile — jamais en
+`claude-sonnet-5-6`) et **passe** sur son modèle fort (`OTO_COPILOT_MODEL_UP`,
+`claude-opus-5-6`) sur une liste FIXE de signes que le travail est difficile — jamais en
 demandant à un modèle de se juger lui-même :
 
 - elle change ce qui fait tourner ou se conduire d'autres choses plus tard (agent,
@@ -101,6 +131,16 @@ chargent par la recherche d'outils du fournisseur (`tool_search_tool_bm25`, prem
 envoyé, dans le préfixe en cache). Les définitions du socle faisaient l'essentiel de ce
 qu'emporte une requête. Le point de cache des outils est sur le dernier outil non différé
 (le fournisseur refuse un point de cache sur un outil différé).
+
+**Une organisation n'a Claude Opus 5.6 qu'après le choix d'un de ses admins**, quelle que
+soit la clé qui paie (`oto_org_settings domain=models`, où l'avertissement est montré) :
+d'ici là la conversation monte à Opus 5.5 (Sonnet 5.6 si un admin l'a éteint), envoyé sans
+les blocs de réflexion de l'historique. Une conversation déjà sur Opus 5.6 est refusée, nommée
+(`model_choice_required`).
+
+**Une conversation posée sur la 5.5** garde son modèle, et son prix : partie de Sonnet 5.5,
+elle monte au modèle fort de l'organisation (ci-dessus) ; déjà montée sur Opus 5.5, elle y reste
+(`palier.FORTS_D_AVANT`).
 
 **Une conversation d'avant** (`model` NULL) garde le modèle (`claude-opus-5-5`) et la liste
 d'outils de son début, et ne change jamais de modèle : les changer sous elle invaliderait
@@ -293,6 +333,10 @@ vaut un partage, et « ne plus demander » donné pour un tableau privé ne le c
 
 ## Payer le modèle (`cle.py`)
 
+**Une org qui réserve Claude aux comptes de ses membres** (`orgs.claude_plans_only`) n'a pas
+d'agent intégré : il ne tourne que sur du Claude payé à l'usage, quel que soit le payeur. Refus
+`claude_plans_only` dit dans le flux, avec ce qu'il faut faire ; aucun autre modèle n'est pris.
+
 L'ordre d'un travail hébergé : la clé DÉPOSÉE par l'org (jamais mesurée) ; sinon une clé
 PARTAGÉE accordée à l'org — refacturée (plateforme, tenant primaire), chaque appel est
 **réservé avant** (`max_tokens`) et **réglé après** aux quatre comptes de jetons
@@ -340,9 +384,10 @@ refusé `insufficient_credits`.
 
 Avant d'ouvrir l'agent sur une instance :
 
-1. **les quatre lignes de CHAQUE modèle choisi** — `anthropic/messages:claude-sonnet-5-5`
-   (le défaut, `OTO_COPILOT_MODEL`), `anthropic/messages:claude-opus-5-5` (le fort et les
-   conversations d'avant) — (`input_tokens`,
+1. **les quatre lignes de CHAQUE modèle choisi** — `anthropic/messages:claude-sonnet-5-6`
+   (le défaut, `OTO_COPILOT_MODEL`), `…:claude-opus-5-6` (le fort, une fois choisi),
+   `…:claude-opus-5-5` (le fort d'ici là, et les conversations d'avant) et
+   `…:claude-sonnet-5-5` (les conversations d'avant) — (`input_tokens`,
    `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) posées au
    barème par le commerce (`PUT /api/service/credits/scales/{version}`) : sans elles,
    l'agent intégré refuse chaque appel sur une clé refacturée (`credits_unpriced`), **en
@@ -352,8 +397,9 @@ Avant d'ouvrir l'agent sur une instance :
    SELECT unit, budget, per_n FROM credit_scale_lines
    WHERE version = (SELECT max(version) FROM credit_scales)
      AND connector = 'anthropic'
-     AND function IN ('messages:claude-sonnet-5-5', 'messages:claude-opus-5-5');
-   -- huit lignes
+     AND function IN ('messages:claude-sonnet-5-6', 'messages:claude-opus-5-6',
+                      'messages:claude-sonnet-5-5', 'messages:claude-opus-5-5');
+   -- seize lignes
    ```
 
 2. **garder `OTO_CREDITS_MODE=report`** (le défaut) tant que le registre n'est pas
@@ -404,19 +450,19 @@ garde son chemin d'avant pour ses DM, inchangé.
 - **Où vit la conversation** : `(workspace, canal, fil, membre)` → conversation
   (`copilot_slack_threads`, clé étrangère vers `copilot_threads`, cascade). La mention ouvre
   une conversation dans le fil sous elle ; les réponses de la MÊME personne dans ce fil la
-  continuent **sans nouvelle mention** (par défaut). Un autre membre qui mentionne l'app dans ce fil en
+  continuent **sans nouvelle mention** (selon le réglage ci-dessous). Un autre membre qui mentionne l'app dans ce fil en
   ouvre une à lui : rien ne se partage entre deux personnes. Un DM est une conversation
   courante par personne (`thread_ts` = ''), renouvelée après 30 minutes d'inactivité.
   Chaque réponse de chaque canal arrive à la route : « un fil porte-t-il une conversation de
   quelqu'un, et de quelle org ? » se lit AVANT tout credential (`copilot.slack_org_du_fil`).
 - **Réglage d'org « mention seule »** : `oto_org_settings domain=slack` (`set` admin de
-  l'org, `mention_only` true|false ; colonne `orgs.slack_mention_only`, défaut `true`
-  depuis le 19/11/2026 — orgs existantes comprises, révision
-  `20261119_1200_slack_mention_dflt` —, `db/slack_reglage.py`). Par défaut, hors d'un
-  DM, l'app ne répond qu'à un message qui la tague : une réponse sans mention dans ce fil
+  l'org, `mention_only` true|false ; sans choix de l'org, le défaut de
+  l'instance, `OTO_SLACK_MENTION_ONLY`, `true` si non posé — `db/slack_reglage.py`). À
+  `true`, hors d'un DM, l'app ne répond qu'à un message qui la tague : une réponse sans mention dans ce fil
   est jetée avant tout credential (`ignored: mention_only`), et la MÊME personne poursuit
-  sa conversation par une nouvelle mention. Posé à `false`, une réponse sans mention
-  poursuit la conversation (ci-dessus). Les DM ne changent pas. Détail et fil d'un
+  sa conversation par une nouvelle mention. À `false`, une réponse sans mention
+  poursuit la conversation (ci-dessus), sauf dans un canal partagé avec une autre société
+  ou dont l'événement ne dit pas qu'il ne l'est pas (`ignored: mention_required`). Les DM ne changent pas. Détail et fil d'un
   agent hébergé : `docs/runner-et-automatisations.md` §Une réponse dans le fil d'un agent.
 - **Ce que Slack montre** : 👀 sur la demande ; UN message « working » dans le fil, édité avec
   les notes de progrès (au plus une édition par 1,5 s : `chat.update` est limité), puis

@@ -57,7 +57,7 @@ def bareme(live):
     from oto_mcp.db import credits as db_credits
     db_credits.poser_bareme(1, [
         {"connector": tours.MODELE_CONNECTOR,
-         "function": tours.fonction_du_modele("claude-sonnet-5-5"),
+         "function": tours.fonction_du_modele("claude-sonnet-5-6"),
          "unit": u, "budget": 1, "per_n": 10} for u in tours.UNITES_DU_MODELE])
     credits.oublier()
     yield 1
@@ -137,8 +137,11 @@ def _abonne(sub, statut="needs_login", *, pret_a=(), vieux=True):
 def _ouvrir(sub, org):
     from oto_mcp.db._conn import _connect
     with _connect() as conn:
-        conn.execute("INSERT INTO user_model_subscription_orgs (sub, famille, org_id) "
-                     "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", (sub, _F, org))
+        conn.execute("INSERT INTO user_model_subscription_orgs "
+                     "(sub, famille, org_id, subscription_id) "
+                     "SELECT ab.sub, ab.famille, %s, ab.id FROM user_model_subscriptions ab "
+                     "WHERE ab.sub = %s AND ab.famille = %s ON CONFLICT DO NOTHING",
+                     (org, sub, _F))
 
 
 def _travail(org, sub, model="sub:sonnet", ouvert=True):
@@ -181,7 +184,7 @@ def _attend(job_id):
 def _servi(job, jid, payeur):
     """Servi sur le payeur attendu, et le repli stampé : rend le stamp."""
     assert job is not None and job["id"] == jid
-    assert job["payload"]["model"] == "claude-sonnet-5-5"
+    assert job["payload"]["model"] == "claude-sonnet-5-6"
     assert job["payload"]["model_family"] == _API
     if payeur == "cle_org":
         assert job["model_key"] == _CLE_ORG and "meter_usage" not in job
@@ -264,7 +267,7 @@ def test_eteint_le_garde_des_modeles_eteints_n_est_pas_ajoute(monkeypatch):
     oid = _org(n, f"{n}-dem")
     _abonne(f"{n}-dem", "paused_limit")
     jid = _travail(oid, f"{n}-dem")
-    assert modeles_eteints.poser(oid, "claude-sonnet-5-5", allume=False)
+    assert modeles_eteints.poser(oid, "claude-sonnet-5-6", allume=False)
     assert _candidat(oid) == [], "allumé : le garde mord"
 
     _eteindre(monkeypatch)
@@ -475,7 +478,7 @@ def test_repli_api_coupe_ou_sans_payeur_attend():
 
 
 @pytest.mark.parametrize("quand", ["plafond", "plafond_ou_deconnexion"])
-@pytest.mark.parametrize("eteint", ["sub:sonnet", "claude-sonnet-5-5"])
+@pytest.mark.parametrize("eteint", ["sub:sonnet", "claude-sonnet-5-6"])
 def test_un_modele_eteint_ne_se_replie_jamais(quand, eteint):
     """#1778 : un modèle éteint s'arrête, il ne se replie pas. Ni le modèle du travail
     (rerouté, il tournerait sur un modèle allumé), ni celui d'arrivée (replié, il serait
@@ -494,6 +497,42 @@ def test_un_modele_eteint_ne_se_replie_jamais(quand, eteint):
     assert _servi(_reserver([oid]), jid, "cle_org"), "rallumé, il se replie"
 
 
+def test_claude_sur_les_comptes_seulement_attend_au_lieu_de_se_replier():
+    """`orgs.claude_plans_only` : le même palier payé à l'usage est éteint, donc le travail
+    attend ; à la lecture des candidats comme à la prise. Rouvert, il se replie."""
+    from oto_mcp.db import modeles_eteints
+    n = _nom()
+    oid = _org(n, f"{n}-dem")
+    _abonne(f"{n}-dem", "needs_login")
+    jid = _travail(oid, f"{n}-dem")
+    assert [c["id"] for c in _candidat(oid)] == [jid]
+    assert modeles_eteints.poser_comptes_seuls(oid, True)
+
+    assert _candidat(oid) == []
+    assert _prendre(jid, "cle_org") is None, "posé entre la lecture et la prise, il gagne"
+    assert _reserver([oid]) is None
+    _attend(jid)
+
+    assert modeles_eteints.poser_comptes_seuls(oid, False)
+    assert _servi(_reserver([oid]), jid, "cle_org")
+
+
+def test_claude_sur_les_comptes_laisse_passer_un_modele_d_un_autre_fabricant():
+    """Le fragment SQL seul : une arrivée hors de Claude n'est pas éteinte."""
+    from oto_mcp.db import modeles_eteints, runner_jobs
+    from oto_mcp.db._conn import _connect
+    n = _nom()
+    oid = _org(n, f"{n}-dem")
+    jid = _travail(oid, f"{n}-dem")
+    assert modeles_eteints.poser_comptes_seuls(oid, True)
+    with _connect() as conn:
+        for vers, passe in (("deepseek/deepseek-v4-pro", True), ("claude-opus-5-5", False)):
+            ligne = conn.execute(
+                "SELECT rj.id FROM runner_jobs rj WHERE rj.id = %s AND "
+                + runner_jobs._modeles_allumes("%s::text"), (jid, vers)).fetchone()
+            assert (ligne is not None) is passe, vers
+
+
 def test_des_travaux_au_modele_eteint_ne_cachent_pas_une_org_qui_peut_replier():
     """Filtré AVANT la limite des candidats : trente travaux plus anciens d'une org dont
     le modèle d'arrivée est éteint ne cachent pas celui d'une org qui peut replier."""
@@ -501,7 +540,7 @@ def test_des_travaux_au_modele_eteint_ne_cachent_pas_une_org_qui_peut_replier():
     from oto_mcp.db._conn import _connect
     n = _nom()
     muette = _org(f"{n}m", *[f"{n}m-{i}" for i in range(30)])
-    assert modeles_eteints.poser(muette, "claude-sonnet-5-5", allume=False)
+    assert modeles_eteints.poser(muette, "claude-sonnet-5-6", allume=False)
     for i in range(30):
         _abonne(f"{n}m-{i}", "needs_login")
         _travail(muette, f"{n}m-{i}")
@@ -545,7 +584,7 @@ def _candidat(oid, plateforme=False):
 def _prendre(jid, payeur):
     from oto_mcp import db
     from oto_mcp.capabilities import _abonnement
-    return db.claim_fallback_job(jid, "w-course", "claude-sonnet-5-5", _API,
+    return db.claim_fallback_job(jid, "w-course", "claude-sonnet-5-6", _API,
                                  _abonnement.DEFAUT_LIMITE_PCT, payeur=payeur)
 
 
@@ -589,7 +628,7 @@ def test_un_modele_eteint_entre_la_lecture_et_la_prise_gagne():
     jid = _travail(oid, f"{n}-dem")
     assert [c["id"] for c in _candidat(oid)] == [jid]
 
-    assert modeles_eteints.poser(oid, "claude-sonnet-5-5", allume=False)
+    assert modeles_eteints.poser(oid, "claude-sonnet-5-6", allume=False)
 
     assert _prendre(jid, "cle_org") is None
     _attend(jid)

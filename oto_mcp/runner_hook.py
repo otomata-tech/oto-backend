@@ -44,7 +44,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Literal, Optional
 
-from . import db, org_suspension, procedure_retiree, runner_models, signature_hmac
+from . import (db, hook_filtre, org_suspension, procedure_retiree, runner_models,
+               signature_hmac)
 from .capabilities import (_declencheur_recette, _instruction, _limites_du_run, _modele,
                            _projet_de_l_agent)
 from .journal_erreurs import type_de
@@ -181,6 +182,8 @@ MINARI = "minari"
 #: Slack — `/api/hooks/{id}` ne l'ouvre jamais : aucune preuve de `_sans_signature`
 #: ne trouve un agent de ce préréglage (garde SQL sur `hook_auth`).
 SLACK = "slack"
+#: Le refus du plafond propre à une source (`enfiler(plafond_source=)`).
+SOURCE_PLAFONNEE = "hook_source_daily_cap"
 #: Le schéma « HMAC décrit par des paramètres » (15/12/2026, `signature_hmac`) :
 #: l'en-tête, l'algorithme, l'encodage, le préfixe, le message signé, l'horodatage et
 #: l'identifiant de livraison sont des DONNÉES — celles d'un fournisseur connu
@@ -739,6 +742,23 @@ def instruction_augmentee(instruction: str, corps: Any, mode: str,
             f"{_AVERTISSEMENT}" + (f"\n{_SANS_PREUVE}" if sans_preuve else ""))
 
 
+def evenement_de_recette(corps: Any, mode: str, champs: Optional[dict]) -> Any:
+    """Ce qu'un agent-RECETTE webhook passe à sa recette sous `params.event`, ou None.
+
+    Le pendant d'`instruction_augmentee` pour un agent sans modèle : rien à clôturer
+    dans une instruction, la recette reçoit une VALEUR. ⚠️ C'est une donnée d'un tiers,
+    non fiable (le code de la recette la valide) ; le corps est déjà amputé de son
+    secret (`corps_sans_secret`) et borné à `CORPS_MAX` octets à la réception.
+    `ignore` (le défaut) ne passe rien ; `fields` passe les seuls chemins nommés
+    (`{}` si aucun ne résout : la recette voit qu'il manque tout) ; `inline` le corps."""
+    if mode == FIELDS:
+        return {nom: v for nom, chemin in (champs or {}).items()
+                if (v := _extraire(corps, str(chemin))) is not None}
+    if mode == INLINE:
+        return corps
+    return None
+
+
 def noter_corps_trop_gros(trigger_id: int, secret: Optional[str],
                           source: Optional[str] = None) -> None:
     """Journalise un corps refusé pour sa TAILLE, si le secret est bon.
@@ -1125,7 +1145,10 @@ def declencher(trigger_id: int, secret: Optional[str], corps: Any,
     except _EnInstallation as e:
         return _ping_d_installation(e.t, source)
     rendu = Acceptee(enfiler(t, externe, source, corps=corps))
-    rendu.statut_http = prereglage(t.get("hook_auth")).statut_accepte
+    # Écartée par le filtre : 200, comme l'essai d'installation — rien n'est accepté
+    # pour plus tard, et la source n'a rien à retenter.
+    rendu.statut_http = (200 if rendu.get("filtered")
+                         else prereglage(t.get("hook_auth")).statut_accepte)
     return rendu
 
 
@@ -1161,17 +1184,20 @@ def _sans_projet_dit(projet: "_projet_de_l_agent.ProjetDuRun", t: dict,
 
 def enfiler(t: dict, externe: Optional[str], source: Optional[str], *,
             corps: Any = None, entree: Optional[str] = None,
-            sub: Optional[str] = None, outils_en_plus: tuple[str, ...] = ()) -> dict:
+            sub: Optional[str] = None, outils_en_plus: tuple[str, ...] = (),
+            plafond_source: Optional[int] = None) -> dict:
     """Lisser, plafonner, dédupliquer, enfiler — pour un déclencheur DÉJÀ authentifié.
 
     `declencher` l'appelle après `_authentifier` ; la route des événements Slack
     (`slack_events.py`) après avoir vérifié la signature de l'app et résolu qui
-    parle. Les trois arguments qu'elle seule pose :
+    parle. Les arguments qu'elle seule pose :
       - `entree` : l'instruction COMPLÈTE du run (sinon celle de l'agent, augmentée
         du corps reçu selon son `payload_mode`) ;
       - `sub` : l'identité du run (sinon le propriétaire de l'agent) — le membre
         Slack reconnu, qui tourne avec SES connexions ;
-      - `outils_en_plus` : ajoutés aux outils de l'agent (répondre dans le fil).
+      - `outils_en_plus` : ajoutés aux outils de l'agent (répondre dans le fil) ;
+      - `plafond_source` : au plus tant de livraisons acceptées de CETTE `source` sur
+        24 h glissantes, que l'agent déclare un `max_per_day` ou non.
     """
     trigger_id = t["id"]
     # Posé seulement quand il existe : le chemin du porteur écrit exactement ce
@@ -1215,6 +1241,12 @@ def enfiler(t: dict, externe: Optional[str], source: Optional[str], *,
     # l'identité du run (24/10/2026). Lu avant la transaction, pour la même raison que la
     # suspension.
     projet = _projet_de_l_agent.de_l_agent(t, sub or t.get("sub"))
+    # Le FILTRE déclaré par le propriétaire (`hook_filtre`) : jugé sur le corps reçu,
+    # sans base ni modèle. Ne lève jamais — illisible, il laisse passer. Seulement sur
+    # la route du webhook (`entree` absente) : un message Slack n'a pas de corps de
+    # source, le filtre n'en dirait rien.
+    motif_filtre = (hook_filtre.ecartee(t.get("hook_filter"), corps)
+                    if entree is None else None)
     with db._connect() as conn:
         if not t["enabled"]:
             db.enregistrer(conn, trigger_id, t["org_id"], db.REFUSE_PAUSED,
@@ -1271,6 +1303,13 @@ def enfiler(t: dict, externe: Optional[str], source: Optional[str], *,
                 f"This agent's model (`{t.get('model')}`) is turned off by an admin of its "
                 "workspace: it will not run until the model is turned back on or the agent "
                 "declares another one. The delivery is recorded and visible on its page.")
+        elif motif_filtre:
+            # ÉCARTÉE par le filtre : enregistrée (le propriétaire voit quelle clause a
+            # coupé), rien d'enfilé. Pas un refus : la source a bien fait, elle n'a
+            # rien à retenter — d'où un 200. Ni acceptée (le plafond ne la compte
+            # pas) ni `refused%` (l'écran ne la compte pas en échec).
+            db.enregistrer(conn, trigger_id, t["org_id"], db.FILTERED,
+                           source=source, reason=motif_filtre, **marque)
         else:
             # ⚠️ AVANT de compter. Une rafale est concurrente par définition : sans
             # ce verrou, toutes les livraisons lisent le même compte et partent
@@ -1309,6 +1348,17 @@ def enfiler(t: dict, externe: Optional[str], source: Optional[str], *,
                         "(its owner set this limit) and has reached it. Retry "
                         "later, or ask its owner to raise `max_per_day`.",
                         issue="daily_cap", retry_after=max(60, sortie_s))
+            if refus is None and plafond_source is not None:
+                acceptees, sortie_s = db.acceptees_sur_24h(conn, trigger_id, source)
+                if acceptees >= plafond_source:
+                    db.enregistrer(conn, trigger_id, t["org_id"],
+                                   db.REFUSE_DAILY_CAP, source=source, **marque,
+                                   reason=f"{source}: at most {plafond_source} per 24 hours")
+                    refus = HookRefus(
+                        429, SOURCE_PLAFONNEE,
+                        f"This agent accepts at most {plafond_source} events of this kind "
+                        "per 24 hours and has reached it. Retry later.",
+                        issue="daily_cap", retry_after=max(60, sortie_s))
             if refus is None:
                 debit = int(t.get("max_per_hour") or DEBIT_PAR_HEURE_DEFAUT)
                 # Le LISSAGE. Au-delà du débit, le travail ne part pas tout de suite :
@@ -1336,10 +1386,14 @@ def enfiler(t: dict, externe: Optional[str], source: Optional[str], *,
                     outils = list(t.get("tools") or ())
                     outils += [o for o in outils_en_plus if o not in outils]
                     # Un AGENT-RECETTE : la MÊME charge que l'horloge et `run_now`,
-                    # marquée `hook`. Le corps reçu n'entre pas dans les params (v1) :
-                    # la recette tourne avec ceux qui sont épinglés.
+                    # marquée `hook`. Le corps reçu entre sous `params.event` selon
+                    # son `payload_mode` (`ignore` par défaut : rien), jamais étalé
+                    # sur les params épinglés.
                     charge = {**_declencheur_recette.charge(
-                        t, "webhook", project_id=projet.project_id),
+                        t, "webhook", project_id=projet.project_id,
+                        evenement=evenement_de_recette(
+                            corps, t.get("payload_mode") or IGNORE,
+                            t.get("payload_fields"))),
                         "hook": True} if recette else {
                         "procedure": t["procedure"],
                         "project_id": projet.project_id,
@@ -1378,6 +1432,9 @@ def enfiler(t: dict, externe: Optional[str], source: Optional[str], *,
 
     if refus is not None:
         raise refus
+    if motif_filtre:
+        return {"ok": True, "job_id": None, "trigger_id": trigger_id,
+                "delayed_seconds": None, "filtered": True}
 
     if retard_s:
         logger.info("webhook %s (org %s) : travail %s LISSÉ de %s s (débit %s/h)",

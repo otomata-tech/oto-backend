@@ -17,6 +17,10 @@ time_saved_minutes JSONB,
 default_sharing JSONB,
 auto_created BOOLEAN NOT NULL DEFAULT FALSE,
 slack_mention_only BOOLEAN NOT NULL DEFAULT TRUE,
+slack_mention_only_choice BOOLEAN,
 allow_cn_models BOOLEAN NOT NULL DEFAULT TRUE,
-disabled_models TEXT[] NOT NULL DEFAULT '{}'
+disabled_models TEXT[] NOT NULL DEFAULT '{}',
+disabled_models_added TEXT[] NOT NULL DEFAULT '{}',
+claude_plans_only BOOLEAN NOT NULL DEFAULT FALSE,
+chosen_models TEXT[] NOT NULL DEFAULT '{}'
 );

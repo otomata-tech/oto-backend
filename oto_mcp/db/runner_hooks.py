@@ -45,12 +45,16 @@ REFUSE_PAUSED, REFUSE_TOO_LARGE, REFUSE_RATE = (
 #: horloge dérivée chez la source. Journalisé parce que la source a prouvé qui
 #: elle est — contrairement à une signature fausse, qui ne s'écrit pas.
 REFUSE_STALE = "refused_stale"
+#: ÉCARTÉE par le filtre que le propriétaire a déclaré (`hook_filtre`) : rien n'est
+#: enfilé, la source reçoit 200. Ni acceptée ni refusée — son propre état.
+FILTERED = "filtered"
 #: L'org de l'agent est SUSPENDUE (`org_suspension`) : rien ne part tant qu'elle ne
 #: l'est plus. Journalisé, comme un agent en pause : le propriétaire voit pourquoi.
 REFUSE_SUSPENDED = "refused_suspended"
 #: Le PLAFOND journalier déclaré sur l'agent (`max_per_day`) est atteint : la
 #: livraison est REFUSÉE (429), pas retardée. C'est la borne de dépense d'un
-#: credential fuité, là où le lissage ne fait que repousser.
+#: credential fuité, là où le lissage ne fait que repousser. Aussi le plafond propre à
+#: une source (`runner_hook.enfiler(plafond_source=)`) : `reason` dit alors lequel.
 REFUSE_DAILY_CAP = "refused_daily_cap"
 #: La procédure que l'agent déroulerait est ARCHIVÉE (`procedure_retiree`) : retirer
 #: une procédure doit arrêter ce qui la déroule, pas seulement la sortir des listes.
@@ -315,13 +319,15 @@ def enregistrer(conn, trigger_id: int, org_id: int, outcome: str,
     return int(row["id"])
 
 
-def acceptees_sur_24h(conn, trigger_id: int) -> tuple[int, int]:
+def acceptees_sur_24h(conn, trigger_id: int,
+                      source: Optional[str] = None) -> tuple[int, int]:
     """Combien de livraisons ACCEPTÉES sur les 24 dernières heures, et dans combien
     de secondes la plus ancienne d'entre elles sort de la fenêtre (`0` si aucune).
 
     Fenêtre GLISSANTE, pas un jour calendaire : un plafond remis à zéro à minuit
     laisserait passer deux plafonds en une heure, de part et d'autre de minuit.
-    Seules les acceptées comptent — un refus n'a coûté aucun déroulé.
+    Seules les acceptées comptent — un refus n'a coûté aucun déroulé. `source` : celles de
+    cette source seulement.
 
     ⚠️ Prend la connexion de l'appelant, APRÈS `verrouiller_le_declencheur` : deux
     livraisons simultanées au bord du plafond se sérialisent, et une seule passe.
@@ -335,8 +341,9 @@ def acceptees_sur_24h(conn, trigger_id: int) -> tuple[int, int]:
           FROM runner_hook_deliveries
          WHERE trigger_id = %s AND outcome IN ('queued', 'delayed')
            AND received_at > NOW() - INTERVAL '24 hours'
+           AND (%s::text IS NULL OR source = %s)
         """,
-        (trigger_id,),
+        (trigger_id, source, source),
     ).fetchone()
     return int(row["n"] or 0), max(0, int(row["sortie_s"] or 0))
 

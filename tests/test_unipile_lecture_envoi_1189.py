@@ -39,16 +39,24 @@ DECOUPAGE = {
     "linkedin_unipile_post": ("linkedin_unipile_act", ("publish_post", "comment_post",
                                                        "react_post")),
     "linkedin_unipile_profile": ("linkedin_unipile_act", ("endorse", "update_member")),
+    "linkedin_unipile_recruiter": ("linkedin_unipile_act", (
+        "send_inmail", "create_project", "update_project", "create_job", "update_job",
+        "publish_job", "disable_job", "request_company_email_check", "set_company_email_code",
+        "revoke_recruiter_session", "revoke_other_recruiter_sessions")),
 }
 
 #: Ce qui reste au lecteur.
 OPS_LUES = {
     **{c: ["list", "read"] for c in CANAUX},
-    "linkedin_unipile": ["list", "read", "attendees"],
+    "linkedin_unipile": ["list", "read", "attendees", "inboxes"],
     "linkedin_unipile_network": ["relations", "invitations"],
     "linkedin_unipile_post": ["feed", "get", "engagement"],
     "linkedin_unipile_profile": ["person", "company", "me", "posts", "comments",
                                  "reactions", "followers", "following"],
+    "linkedin_unipile_recruiter": ["parameters", "projects", "project", "pipeline",
+                                   "applicants", "apply_starters", "applicant", "cv",
+                                   "talent_search", "jobs", "job", "project_job",
+                                   "job_budget", "job_slots"],
 }
 
 #: Les anciennes ops d'envoi des lecteurs qui restent : refusées en nommant l'acteur.
@@ -65,6 +73,13 @@ def _monte() -> FastMCP:
     for c in CANAUX:
         U.register_messaging_tools(m, c.upper())
     return m
+
+
+@pytest.fixture(autouse=True)
+def recruiter_ouvert(monkeypatch):
+    """Recruiter opened, as on an organization that has the option."""
+    monkeypatch.setattr("oto_mcp.access.has_option", lambda sub, option, **k: True)
+    monkeypatch.setattr("oto_mcp.access.current_user_sub_or_raise", lambda: "sub-1")
 
 
 @pytest.fixture

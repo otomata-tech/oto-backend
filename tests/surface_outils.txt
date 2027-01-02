@@ -471,19 +471,21 @@ linear_project	create delete get list update	991108116da84b5b
 linear_team	get list states	40292427ffc1df6a
 linear_user	get list viewer	be1e6e9058aef1d3
 linear_webhook	create delete list update	abe54b7271848af6
-linkedin_ads	account_roles analytics get_account get_campaign get_campaign_group get_creative list_accounts list_campaign_groups list_campaigns list_creatives	84958572ff197e4f
+linkedin_ads	account_roles analytics audience_status get_account get_campaign get_campaign_group get_creative list_accounts list_audiences list_campaign_groups list_campaigns list_creatives	ad66d2f7ad6e7b4e
+linkedin_ads_act	add_members create_audience delete_audience remove_members	7ce3c88f128295fb
 linkedin_aiark_credits	-	99334726611ccf58
 linkedin_aiark_person	export mobile reverse	9adfa3fdba15ff01
 linkedin_aiark_search	companies people	ce8e6e18fa2c61f4
-linkedin_unipile	attendees list read	ed285bace8bb3a70
-linkedin_unipile_account	contracts inmail_balance limits select status	709d30bcaab7a0a1
-linkedin_unipile_act	accept_invitation cancel_invitation comment_post decline_invitation endorse invite invite_to_follow_page publish_post react_message react_post repost_post send update update_member	fad8e79003118657
+linkedin_unipile	attendees inboxes list read	ec17a0052ec8e0d1
+linkedin_unipile_account	contracts inmail_balance limits select status	9d0c49631e51c645
+linkedin_unipile_act	accept_invitation cancel_invitation comment_post create_job create_project decline_invitation disable_job endorse invite invite_to_follow_page publish_job publish_post react_message react_post repost_post request_company_email_check revoke_other_recruiter_sessions revoke_recruiter_session send send_inmail set_company_email_code update update_job update_member update_project	278461f122df3140
 linkedin_unipile_facets	-	388aab50d10d9796
 linkedin_unipile_job	applicant applicants posting postings projects	919926efcfcfd869
 linkedin_unipile_network	invitations relations	78a95706ef3b4b7e
 linkedin_unipile_post	engagement feed get	4a21db3253d5ee98
-linkedin_unipile_profile	comments company followers following me person posts reactions	f759312ad5549a26
-linkedin_unipile_search	-	2b6c56481bc8fe16
+linkedin_unipile_profile	comments company followers following me person posts reactions	15f8747f27ee659e
+linkedin_unipile_recruiter	applicant applicants apply_starters cv job job_budget job_slots jobs parameters pipeline project project_job projects talent_search	11ac02ffc6032a53
+linkedin_unipile_search	-	6e6f0652cc6fb595
 loi_article	get search versions	c22cc3ac38fb8bc6
 loi_codes	-	99334726611ccf58
 lucca_absence	get list	01204a69d42aff32
@@ -522,7 +524,7 @@ meta_ads_accounts	-	92f8053e29e96416
 meta_ads_insights	-	a646198916b2092e
 meta_ads_objects	-	ac3977d94b06d9d6
 microsoft_accounts	-	99334726611ccf58
-microsoft_admin_consent	-	38ff5cfde03a7348
+microsoft_admin_consent	-	a4ed3b053ac2c5fc
 minari_analytics	lists objections overview users	af22c98ad892237d
 minari_call	get list recording transcript	ec56244316c9d560
 minari_contact	add remove	0b0eafd40d79fcc4
@@ -628,7 +630,7 @@ oto_admin_tenant	admin_add admin_remove admins disable enable get key_clear keys
 oto_admin_unipile_seat	list release	e3671a6c4efb51d1
 oto_admin_user	get list set_role	fe90c33537874b74
 oto_admin_vault_health	-	fd3168d48576c83d
-oto_apps	act_as archive create delete_draft delete_source file files get grant_through_app join list move_source patch publish put_file put_source read_file reads restore revision revisions revoke_through_app roles set_drafts set_role set_scope source split unarchive unfile update validate	247aaac4f1afda35
+oto_apps	act_as archive create delete_draft delete_source file files get grant_through_app join list move_source patch publish put_file put_source read_file reads restore revision revisions revoke_through_app roles set_drafts set_role set_scope source split unarchive unfile update validate	b1cc237459b08f8f
 oto_call	-	6b4ca33383bb0eba
 oto_clear_group	-	fd3168d48576c83d
 oto_clear_org	-	fd3168d48576c83d
@@ -658,22 +660,22 @@ oto_node_edit	create delete move update	e8856bdb2454bfca
 oto_node_rows	-	047893f7d081bd5b
 oto_org	accept_invite archive create invite list_invites list_loans reject_invite update	5c434083bbbc6421
 oto_org_monitoring	adoption agents_en_echec call calls connectors export gaps run runs signals summary tool_quality	52f8af9af69f2165
-oto_org_settings	get preview set	510ab71e277d8b1b
+oto_org_settings	get preview set	568112109b88b1ed
 oto_procedure	archive create delete describe fork get library_get library_list list publish rename set share_get share_publish share_readers share_set share_unpublish unarchive unpublish	95e5d9b6e91cef3a
 oto_procedure_comment	-	bc4df4a4f8c5ef0f
 oto_procedure_comments	-	f9d839e28803009d
 oto_profile	get update	bcb6908e4296dc31
 oto_project	activity archive copy create get handoff inventory link lint list list_templates publish_mcp rank_link runs unarchive unlink unpublish_mcp update	b3d696cca2f91c04
 oto_project_files	delete get list	dda9ed5f5f94085d
-oto_recipe	create describe get list propose publish run sample test versions	ede9e37c55ae35be
-oto_resource	get list share transfer unshare	c7cf2bc99d561e48
-oto_resource_v2	get list share transfer unshare	8f946d5b62f6eb06
+oto_recipe	create describe get list propose publish run sample test versions	2c58bdb1648d2580
+oto_resource	get list share transfer unshare	7a973ecef55c576d
+oto_resource_v2	get list share transfer unshare	4e4fe3db999b10ab
 oto_run_thread	append read	44bbcd76833e2fd0
 oto_scheduled_emails	cancel list	8667993dedb8c784
 oto_search	-	bc9ec7089f5b4e82
 oto_shell	-	1e4aa9b504342353
 oto_tool_schema	-	b12939b40013387f
-oto_trigger	clear_queue connect_source create default_sharing delete deliveries disconnect_source get give graph lend link links list rerun rotate_address rotate_secret run_now share shares take_over unlend unlink unshare update	f067e6272dcae59d
+oto_trigger	clear_queue connect_source create default_sharing delete deliveries disconnect_source get give graph lend link links list rerun rotate_address rotate_secret run_now share shares take_over unlend unlink unshare update	9ab1c238c6b0a171
 oto_upload_url	create update	8cdfaff1c00fc590
 oto_use_group	-	e83286e86451c199
 oto_use_org	-	5c64f85f3092fc23
@@ -733,7 +735,8 @@ phantombuster_get_agent	-	ef021fb0626cc983
 phantombuster_get_container	-	d900635d07049ed7
 phantombuster_launch_agent	-	7efac513cae85503
 phantombuster_list_containers	-	19046b8b7a940da8
-pipecorn	account companies companies_preview companies_result company credits enrich jobs people people_preview people_result person result stack	1a40299d6a8d9792
+pipecorn	account companies companies_preview companies_result company credits enrich jobs lists people people_preview people_result person persona personas result searches stack	aa2bc64ba42e8cbc
+pipecorn_act	create_list create_persona create_search delete_persona delete_search update_lead_status update_list update_persona	374b8a50fb1e2adf
 pipedrive_lead	create list	6b2132020484ef40
 pipedrive_note	create list	6c24afb0f03b5eef
 pipedrive_record	create delete fields get list update	4eddcb29af15677e

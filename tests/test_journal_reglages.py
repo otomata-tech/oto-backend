@@ -197,7 +197,7 @@ APPLICATIONS = sorted(f.stem for f in RACINE.glob("auth/*.py")
 
 
 @pytest.mark.parametrize("module", APPLICATIONS)
-def test_un_reglage_manquant_renvoie_vers_la_voie_rest(monkeypatch, module):
+def test_un_reglage_manquant_renvoie_vers_la_voie_rest(monkeypatch, caplog, module):
     import importlib
 
     from oto_mcp.auth import app_instance
@@ -205,9 +205,12 @@ def test_un_reglage_manquant_renvoie_vers_la_voie_rest(monkeypatch, module):
     monkeypatch.setattr(app_instance, "manquantes", lambda connector, cles: list(cles))
     with pytest.raises(RuntimeError) as e:
         importlib.import_module(f"oto_mcp.auth.{module}").app()
-    assert f"POST {journal_reglages.ROUTE}" in str(e.value)
-    assert f'"connector": "{module}"' in str(e.value)
-    assert OUTIL not in str(e.value)
+    # Microsoft's refusal is shown as is on the person's card: the operator's gesture
+    # goes to the logs instead, and the refusal names neither route nor tool.
+    geste = caplog.text if module == "microsoft" else str(e.value)
+    assert f"POST {journal_reglages.ROUTE}" in geste
+    assert f'"connector": "{module}"' in geste
+    assert OUTIL not in geste and OUTIL not in str(e.value)
 
 
 def test_aucun_mode_d_emploi_ne_passe_par_l_outil():

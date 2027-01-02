@@ -213,6 +213,24 @@ def test_la_trace_des_retraits_part_avec_l_org(base):
         c.rollback()
 
 
+def test_les_livraisons_ecartees_partent_avec_l_org_comme_les_autres(base):
+    from oto_mcp import db
+    with _conn(base, autocommit=False) as c:
+        for m in (A, B):
+            for outcome in (db.QUEUED, db.FILTERED):
+                db.enregistrer(c, 1, base[m]["org"], outcome, reason=f"motif {m}")
+
+        def restent(o):
+            return sorted(r["outcome"] for r in c.execute(
+                "SELECT outcome FROM runner_hook_deliveries WHERE org_id = %s "
+                "AND reason LIKE 'motif %%'", (o,)).fetchall())
+
+        purge.purger(c, figer(c, base[A]["org"]))
+        assert restent(base[A]["org"]) == []
+        assert restent(base[B]["org"]) == sorted([db.QUEUED, db.FILTERED])
+        c.rollback()
+
+
 def test_un_tableau_cede_puis_supprime_ne_laisse_rien_a_l_ancienne_org(base):
     """A cède son tableau à B, B le supprime : l'export de A n'a pas ses fichiers,
     l'effacement de B les prend."""

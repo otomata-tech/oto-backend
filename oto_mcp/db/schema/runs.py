@@ -136,6 +136,9 @@ CREATE TABLE IF NOT EXISTS runner_fleets (
     -- L'effort de raisonnement DÉCLARÉ par le passage (`runner_models.efforts_admis`) :
     -- il l'emporte sur celui du catalogue. NULL = celui du catalogue.
     effort TEXT,
+    -- Le modèle d'avant une réécriture par révision (`db/runner_fleets.py`,
+    -- `COLONNE_MODELE_AVANT`). NULL = jamais réécrit, ou choisi depuis.
+    modele_avant JSONB,
     -- Ce que l'agent LIT des outils (oto#241) : {defaut, entieres}, figé comme le reste du
     -- contexte d'exécution. NULL = rien ne part, le worker garde son défaut.
     descriptions_outils JSONB,
@@ -338,6 +341,9 @@ CREATE TABLE IF NOT EXISTS runner_triggers (
     -- L'effort de raisonnement que l'agent DÉCLARE (`runner_models.efforts_admis`), qui
     -- l'emporte sur celui du catalogue. NULL = celui du catalogue.
     effort TEXT,
+    -- Le modèle d'avant une réécriture par révision (`db/runner_triggers.py`,
+    -- `COLONNE_MODELE_AVANT`). NULL = jamais réécrit, ou choisi depuis.
+    modele_avant JSONB,
     -- 12/09/2026 : CE QUI DÉCLENCHE. `schedule` = l'horloge (`cron`/`next_due`),
     -- `webhook` = un tiers qui POSTe. Le reste de la ligne — procédure, outils,
     -- modèle, identité — est le même objet : un agent ne change pas de nature
@@ -529,7 +535,7 @@ CREATE TABLE IF NOT EXISTS runner_platform_depots (
 );
 
 -- L'ABONNEMENT d'une personne à un fournisseur de modèles (OTO-130) : son bac à
--- sable, et ce qu'on sait de son état. Une LIGNE PAR PERSONNE, jamais par org :
+-- sable, et ce qu'on sait de son état. Des lignes PAR PERSONNE, jamais par org :
 -- un abonnement Claude appartient à qui l'a payé, et la plateforme ne le partage
 -- à personne (un agent d'org ne tourne pas sur l'abonnement d'un membre).
 --
@@ -544,7 +550,18 @@ CREATE TABLE IF NOT EXISTS runner_platform_depots (
 -- ⚠️ Ni l'adresse e-mail ni l'org Anthropic de la personne : `claude auth status`
 -- les rend, on n'en garde RIEN. Le palier (`plan`) sert l'écran ; la méthode de
 -- connexion (`method`) dit si c'est bien un abonnement et pas une clé d'API.
+--
+-- Une ligne est un COMPTE, identifié par `id` (18/12/2026) : son bac à sable, son état,
+-- son plafond, ses prêts et ses orgs. Le code sait en servir plusieurs par personne et
+-- par famille ; la clé `(sub, famille)` n'en admet encore qu'UN (lot A). La bascule de
+-- clé (lot B) part dans sa propre révision. Sur une base existante : révision
+-- `20270101_2100_abo_comptes`.
 CREATE TABLE IF NOT EXISTS user_model_subscriptions (
+    -- L'identifiant du COMPTE : ce que la réservation écrit dans la charge
+    -- (`_plateforme.abonnement_id`), ce que les prêts et les ouvertures désignent.
+    -- ⚠️ Unique ICI, pas par un index à part : rejoué au démarrage, un `CREATE INDEX IF
+    -- NOT EXISTS` le recréerait sur une base où le lot B l'a remplacé par la clé.
+    id BIGSERIAL CONSTRAINT user_model_subscriptions_id_key UNIQUE,
     -- ⚠️ Sans `REFERENCES users` : la réservation (`claim_next_job`) lit cette table, donc
     -- elle vit dans le fragment `runs`, que des bancs jouent seul sur une base vierge —
     -- et ce fragment ne porte aucune FK vers l'extérieur (`runner_jobs.sub` non plus).
@@ -585,6 +602,14 @@ CREATE TABLE IF NOT EXISTS user_model_subscriptions (
     -- `20261022_2112_forfait_fenetre` ou le démarrage
     -- (`user_subscriptions.DDL_COLONNE_FENETRE`, même forme).
     limit_fenetre TEXT,
+    -- Le nom que la personne donne au compte (`PATCH`). Jamais lu chez le fournisseur,
+    -- ni pris de l'adresse tapée pour se connecter. Unique sans casse par personne :
+    -- l'index se pose au démarrage (`user_subscriptions.DDL_INDEX_LABEL`).
+    label TEXT,
+    -- La dernière fois que ce compte a SERVI un travail de son titulaire (voie
+    -- personnelle) : la réservation prend le compte servi le MOINS récemment. NULL =
+    -- jamais servi, pris en premier.
+    servi_at TIMESTAMPTZ,
     PRIMARY KEY (sub, famille)
 );
 """
@@ -650,15 +675,21 @@ CREATE TABLE IF NOT EXISTS org_model_subscription_modes (
 -- (`migrate_sub`) repointe les deux tables chacune de son côté, et la cascade d'une
 -- FK composite effacerait le prêt au dédoublonnage de l'abonnement. `oublier` (le
 -- sandbox effacé) retire les prêts dans la même transaction.
+--
+-- Un prêt est celui d'un COMPTE (`subscription_id`, 18/12/2026). `sub`/`famille`
+-- restent, recopiés du compte : la fusion les repointe, et l'appartenance à l'org se lit
+-- sur `sub`.
 CREATE TABLE IF NOT EXISTS user_model_subscription_loans (
     sub TEXT NOT NULL,
     famille TEXT NOT NULL,
     org_id BIGINT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     -- La dernière fois que ce prêt a SERVI un travail du pool (posée à la réservation,
-    -- sur tous les prêts de l'abonnement) : le pool prend le prêteur servi le MOINS
+    -- sur tous les prêts du compte) : le pool prend le prêteur servi le MOINS
     -- récemment. NULL = jamais servi, pris en premier.
     servi_at TIMESTAMPTZ,
+    -- Le compte prêté (`user_model_subscriptions.id`). NULL : un prêt sans compte, inerte.
+    subscription_id BIGINT,
     PRIMARY KEY (sub, famille, org_id)
 );
 CREATE INDEX IF NOT EXISTS idx_user_model_subscription_loans_org
@@ -696,7 +727,7 @@ ALTER TABLE user_model_subscriptions
 # OÙ l'abonnement personnel d'une personne peut servir (08/10/2026)
 MODEL_SUBSCRIPTION_ORGS = """
 -- Les orgs où l'abonnement PERSONNEL d'une personne sert les agents en mode
--- `personnel`. Une connexion (la session, le bac à sable) reste une par personne ;
+-- `personnel`. Une connexion (la session, le bac à sable) est celle d'un COMPTE ;
 -- ce qu'elle PEUT servir se décide par org : la personne l'ouvre org par org (le
 -- front pose `used_in` ; se connecter ne l'ouvre nulle part), une autre org ne la voit
 -- pas tant qu'elle ne l'y a pas ouverte aussi. Sans
@@ -708,11 +739,17 @@ MODEL_SUBSCRIPTION_ORGS = """
 -- même raison que les prêts : `migrate_sub` repointe chaque table de son côté, et
 -- `oublier` (`?destroy=true`, le sandbox effacé) retire ces lignes dans la même
 -- transaction ; une simple déconnexion les garde.
+--
+-- Par COMPTE (`subscription_id`, 18/12/2026), comme les prêts : chaque compte s'ouvre
+-- org par org.
 CREATE TABLE IF NOT EXISTS user_model_subscription_orgs (
     sub TEXT NOT NULL,
     famille TEXT NOT NULL,
     org_id BIGINT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    -- Le compte ouvert ici (`user_model_subscriptions.id`). NULL : une ouverture sans
+    -- compte, inerte.
+    subscription_id BIGINT,
     PRIMARY KEY (sub, famille, org_id)
 );
 """
@@ -756,6 +793,24 @@ MODEL_SUBSCRIPTION_REPLI_QUAND = """
 ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_quand TEXT NOT NULL DEFAULT 'plafond' CHECK (repli_quand IN ('plafond', 'plafond_ou_deconnexion'));
 ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_quand_by TEXT;
 ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_quand_at TIMESTAMPTZ;
+"""
+
+# VERS QUEL MODÈLE chaque modèle d'abonnement se replie (22/12/2026,
+# docs/repli-cle-plateforme.md §Vers quel modèle)
+MODEL_SUBSCRIPTION_REPLI_MODELES = """
+-- Le choix de l'org (org_admin) : `{modèle d'abonnement: modèle de repli}`, un modèle
+-- OpenRouter du catalogue. Un modèle absent — et NULL, jamais réglé — se replie au même
+-- palier chez Anthropic, la règle d'avant. Il ne choisit ni le repli (`repli_api`), ni
+-- quand (`repli_quand`), ni le payeur. Lu SEULEMENT sur une instance qui permet le repli
+-- sur la clé de plateforme (`OTO_REPLI_CLE_PLATEFORME_PERMIS`). Une cible retirée du
+-- catalogue depuis reste écrite : ses travaux attendent.
+--
+-- ⚠️ Qui l'a réglé et quand, sur des colonnes à lui (`_by`, `_at`), comme `repli_quand`.
+-- `_by` est une colonne de compte : `migrate_sub` la repointe (`users._SUB_COLUMNS`). Une
+-- ligne par ordre.
+ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_modeles JSONB CHECK (jsonb_typeof(repli_modeles) = 'object');
+ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_modeles_by TEXT;
+ALTER TABLE org_model_subscription_modes ADD COLUMN IF NOT EXISTS repli_modeles_at TIMESTAMPTZ;
 """
 
 # Les LIENS entre agents (22/10/2026) — docs/runner-et-automatisations.md §Lier des agents
@@ -920,4 +975,15 @@ CREATE TABLE IF NOT EXISTS agent_health_settings (
     auto_repair BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+"""
+
+
+# QUAND un travail a été RÉSERVÉ (22/12/2026, docs/runner-et-automatisations.md)
+CLAIMED_AT = """
+-- L'instant de la DERNIÈRE réservation du travail (`claim_next_job`, et la prise d'un repli
+-- `claim_fallback_job`), réécrit à chaque réservation. Sans lui, l'attente d'un travail ne
+-- se mesurait que jusqu'à `runs.started_at` (qui compte aussi le pré-run du worker), et
+-- `due_at`, déplacé à chaque relance, ne dit rien. Attente d'un travail pris du premier
+-- coup = `claimed_at − created_at`. NULL : jamais réservé, ou réservé avant la colonne.
+ALTER TABLE runner_jobs ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ;
 """

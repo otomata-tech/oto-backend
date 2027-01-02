@@ -151,6 +151,15 @@ _REQUISES: tuple[Variable, ...] = (
              "projet Google de l'instance (Data Access ; chaque instance déclare "
              "sur SON projet). Valeur illisible = refus.",
              ("oto_mcp/connectors/access_levels.py:59",)),
+    Variable("LINKEDIN_ADS_AUDIENCES", Classe.REGLAGE, "0",
+             "Interrupteur : ouvre le niveau d'accès `full` du connecteur `linkedin_ads`, "
+             "qui demande en plus le scope `rw_dmp_segments` (Matched Audiences) et sert "
+             "`linkedin_ads_act` (créer une audience, y pousser des contacts, email haché, ou "
+             "des entreprises, la supprimer). Éteint (défaut) : poser `full` est refusé, "
+             "un `full` posé s'applique en `read`, aucun consentement ne demande "
+             "`rw_dmp_segments`. À n'allumer qu'une fois le produit Matched Audiences "
+             "accordé par LinkedIn à l'application de l'instance. Valeur illisible = refus.",
+             ("oto_mcp/connectors/access_levels.py:64",)),
     Variable("GOOGLE_WORKSPACE_CLIENT_ID", Classe.REQUISE, None,
              "Client OAuth Google Workspace — NOTRE app, servie à tout compte dont le "
              "tenant n'a pas posé la sienne en app d'éditeur (`google_oauth.app_for`). "
@@ -443,6 +452,15 @@ _REGLAGES: tuple[Variable, ...] = (
              "seulement les porteurs de l'option `claude_subscription` ; toute autre "
              "valeur lève.",
              ("oto_mcp/capabilities/_abonnement.py:205",)),
+    Variable("OTO_ABONNEMENT_RUNS_PAR_COMPTE", Classe.REGLAGE, "1",
+             "Agents sur l'abonnement Claude de la personne : combien de ses travaux "
+             "tournent à la fois sur SON abonnement (de 1 à 4). Un abonnement prêté au "
+             "pool d'une org en sert toujours un seul, pour son titulaire aussi. À ne "
+             "monter qu'après la ferme (`FERME_SESSIONS_PAR_SANDBOX`, "
+             "claude-sandbox-manager), jamais au-dessus d'elle : le run en trop y est "
+             "refusé et coûte une tentative. Absente ou vide = 1 ; "
+             "toute autre valeur refuse le démarrage.",
+             ("oto_mcp/db/runner_jobs.py:213",)),
     Variable("OTO_APPS_LIENS_EXTERIEURS", Classe.REGLAGE, "",
              "L'hôte des apps de CETTE instance ouvre un lien vers l'extérieur, après "
              "l'accord du lecteur (message `open-link`, `oto.open(url)`, `docs/apps.md` "
@@ -451,6 +469,13 @@ _REGLAGES: tuple[Variable, ...] = (
              "Absente, vide ou un non = l'hôte ne le gère pas. Toute autre valeur lève "
              "au démarrage.",
              ("oto_mcp/capabilities/apps.py:505",)),
+    Variable("OTO_APPS_LOT_SANS_FUSION", Classe.REGLAGE, "",
+             "Coupe la réunion des comptes d'un lot de lectures d'app (`docs/apps.md` "
+             "« Un lot de lectures ») : `1`, `true`, `yes`, `on` = chaque compte relit son "
+             "tableau, comme avant. Absente, vide ou un non = des comptes du même tableau "
+             "sous les mêmes filtres partagent une requête ; les réponses sont les "
+             "mêmes. Toute autre valeur lève au démarrage.",
+             ("oto_mcp/capabilities/apps_fusion.py:49",)),
     Variable("OTO_APPS_STANDARD_SECURITE_EXIGE", Classe.REGLAGE, "",
              "Le standard de sécurité des apps REFUSE sur CETTE instance (`docs/apps.md` "
              "§ App security standard) : une app exposée (partage Utiliser, prêt act_as, "
@@ -476,6 +501,14 @@ _REGLAGES: tuple[Variable, ...] = (
              "et se lisent, mais ne se retirent pas (403 `file_delete_unavailable`, "
              "`can_delete: false`). Pour une instance dont la clé de stockage n'a pas le "
              "droit de supprimer.", ("oto_mcp/capabilities/apps_appel.py:1788",)),
+    Variable("OTO_PUBLIC_FORMS", Classe.REGLAGE, "",
+             "CETTE instance sert les formulaires publics d'un tableau (`data_form`, "
+             "`/f/{token}`, docs/datastore.md) : une page écrite par un membre d'org, "
+             "servie sur le domaine de l'instance, et des lignes écrites sans compte. "
+             "`1`, `true`, `yes`, `on` l'ouvrent ; absente, vide ou un non = "
+             "l'outil et sa route n'existent pas, et les liens déjà remis ne répondent "
+             "plus. Toute autre valeur ferme, avec une erreur au journal.",
+             ("oto_mcp/datastore/formulaires_ouverts.py:25",)),
     Variable("OTO_APPS_ACT_AS_DEFAULT", Classe.REGLAGE, "",
              "Le défaut de CETTE instance pour les orgs qui n'ont rien choisi : leurs apps "
              "peuvent-elles prêter l'accès d'une personne nommée à qui elles sont "
@@ -504,8 +537,10 @@ _REGLAGES: tuple[Variable, ...] = (
              "la clé PARTAGÉE de la plateforme accordée à l'org, chaque appel refacturé à "
              "ses crédits (`1`, `true`, `yes`, `on`) ; et qu'une org choisisse de se "
              "replier AUSSI quand l'abonnement est déconnecté depuis dix minutes "
-             "(`repli_quand`). Absente, vide ou un non = rien de neuf n'est servi (ses "
-             "routes `…/platform-key-fallback` et `…/fallback-when` ne sont pas montées, "
+             "(`repli_quand`), et de choisir le modèle de repli de chaque modèle "
+             "(`repli_modeles`). Absente, vide ou un non = rien de neuf n'est servi (ses "
+             "routes `…/platform-key-fallback`, `…/fallback-when` et "
+             "`…/fallback-models` ne sont pas montées, "
              "lu au démarrage) et un réglage déjà posé est ignoré. À ne déclarer que sur "
              "une instance qui facture sa clé partagée. Toute autre valeur lève.",
              ("oto_mcp/db/org_subscription_pool.py:196",)),
@@ -595,14 +630,22 @@ _REGLAGES: tuple[Variable, ...] = (
              "…]}`. Vide (défaut) = aucun client n'atteint aucune org (403 "
              "`service_org_not_allowed`) ; illisible = de même, journalisé. Lu à chaque "
              "requête.",
-             ("oto_mcp/auth/service_identity.py:120",)),
+             ("oto_mcp/auth/service_identity.py:133",)),
+    Variable("OTO_SERVICE_VISITORS_ORGS", Classe.REGLAGE, "",
+             "Les orgs où chaque client de service `visitors` peut écrire (lignes d'un "
+             "tableau ouvert à ce rôle, `POST /api/service/orgs/{id}/datastores/…/rows/batch`, "
+             "docs/datastore.md § Écrivains de service) : même forme que "
+             "`OTO_SERVICE_READ_AUDIT_ORGS`. Vide (défaut) = aucun client n'écrit nulle part "
+             "(403 `service_org_not_allowed`) ; illisible = de même, journalisé. Lu à chaque "
+             "requête.",
+             ("oto_mcp/auth/service_identity.py:139",)),
     Variable("OTO_COPILOT_SUBS", Classe.REGLAGE, "",
              "L'agent intégré à l'application (`capabilities/copilot`, docs/copilot.md) : "
              "les `sub` autorisés, séparés par des virgules. Vide (défaut) = personne — les "
              "quatre routes `/api/copilot/*` répondent 403 `copilot_not_enabled`. `*` = "
              "tout compte (session console, membre de l'org, jamais en « voir en tant "
              "que »). Lu à chaque requête.",
-             ("oto_mcp/capabilities/copilot/routes.py:61",)),
+             ("oto_mcp/capabilities/copilot/routes.py:68",)),
     Variable("OTO_COPILOT_DAILY_CAP_USD", Classe.REGLAGE, "20",
              "L'agent intégré à l'application : plafond de dépense au modèle PAR COMPTE ET "
              "PAR JOUR UTC, en dollars (prix publics du fournisseur × jetons rapportés, "
@@ -610,7 +653,7 @@ _REGLAGES: tuple[Variable, ...] = (
              "`OTO_CREDITS_MODE`. Atteint : 429 `copilot_daily_cap` avant le flux, refus "
              "nommé dans le flux avant l'appel suivant. Lu à chaque appel ; une valeur "
              "qui n'est pas un montant positif lève (jamais le défaut en silence).",
-             ("oto_mcp/capabilities/copilot/depense.py:65",)),
+             ("oto_mcp/capabilities/copilot/depense.py:79",)),
     Variable("OTO_SLACK_COPILOT_MAX_SIMULTANES", Classe.REGLAGE, "8",
              "L'agent intégré à l'application, dans Slack : tours SIMULTANÉS dans le "
              "processus (`slack_copilot_places.py`), en plus d'un seul par compte. Un "
@@ -619,7 +662,24 @@ _REGLAGES: tuple[Variable, ...] = (
              "nouvel essai. PAR PROCESSUS : double pendant une bascule bleu/vert. Lu au "
              "démarrage ; une valeur qui n'est pas un entier ≥ 1 refuse de démarrer.",
              ("oto_mcp/slack_copilot_places.py:48",)),
-    Variable("OTO_COPILOT_MODEL", Classe.REGLAGE, "claude-sonnet-5-5",
+    Variable("OTO_SLACK_MENTION_ONLY", Classe.REGLAGE, "",
+             "Slack : le défaut d'une org qui n'a rien choisi (`oto_org_settings "
+             "domain=slack`, `db/slack_reglage.py`). Non posé, vide ou `true` : hors d'un "
+             "DM, l'app ne répond qu'à un message qui la tague. `false` : une réponse dans "
+             "le fil d'un agent le relance sans mention. Revenir en arrière = changer la "
+             "valeur, aucune org n'est réécrite. ⚠️ `false` demande les événements "
+             "`message.channels`, `message.groups` et `message.mpim` sur l'app Slack. Lu à "
+             "chaque réponse ; toute autre valeur refuse de démarrer.",
+             ("oto_mcp/db/slack_reglage.py:66",)),
+    Variable("OTO_SLACK_UNTAGGED_REPLIES_PER_DAY", Classe.REGLAGE, "20",
+             "Slack : combien de réponses qui ne taguent PAS l'app peuvent relancer un même "
+             "agent sur 24 h glissantes, hors DM, qu'il déclare un `max_per_day` ou non "
+             "(`db/slack_reglage.py`). Atteint : rien ne part, la livraison est journalisée "
+             "`refused_daily_cap` et la personne apprend qu'elle peut taguer l'app. `0` = "
+             "aucune. Lu à chaque réponse ; une valeur qui n'est pas un entier ≥ 0 refuse "
+             "de démarrer.",
+             ("oto_mcp/db/slack_reglage.py:76",)),
+    Variable("OTO_COPILOT_MODEL", Classe.REGLAGE, "claude-sonnet-5-6",
              "L'agent intégré à l'application : le modèle sur lequel une conversation "
              "COMMENCE (`capabilities/copilot/palier.py`, docs/copilot.md §Quel modèle "
              "répond). Un modèle sans prix connu (`copilot/depense.py::PRIX_PAR_MTOK`), vide "
@@ -628,14 +688,14 @@ _REGLAGES: tuple[Variable, ...] = (
              "conversation garde le sien. ⚠️ Sur une clé refacturée, le "
              "barème du commerce doit porter ce modèle, sinon chaque appel est refusé "
              "(`credits_unpriced`).",
-             ("oto_mcp/capabilities/copilot/palier.py:53",)),
-    Variable("OTO_COPILOT_MODEL_UP", Classe.REGLAGE, "claude-opus-5-5",
+             ("oto_mcp/capabilities/copilot/palier.py:61",)),
+    Variable("OTO_COPILOT_MODEL_UP", Classe.REGLAGE, "claude-opus-5-6",
              "L'agent intégré à l'application : le modèle sur lequel une conversation PASSE "
              "quand le travail est difficile (agents, processus, consignes, refus, échecs "
              "répétés, carte refusée — `capabilities/copilot/palier.py`). Sans retour : "
              "elle y reste. Même refus au démarrage et même ⚠️ de barème que "
              "`OTO_COPILOT_MODEL`.",
-             ("oto_mcp/capabilities/copilot/palier.py:53",)),
+             ("oto_mcp/capabilities/copilot/palier.py:61",)),
     Variable("OTO_COPILOT_VOICE_ID", Classe.REGLAGE, "EXAVITQu4vr4xnSDxMaL",
              "L'agent intégré à l'application : la voix ElevenLabs qui lit ses réponses "
              "quand le panneau demande `speak` (`capabilities/copilot/voix.py`, modèle "
@@ -1193,6 +1253,12 @@ _REGLAGES: tuple[Variable, ...] = (
              "les champs `client_*` du médecin. `1`, `true`, `yes`, `on` l'allument ; "
              "absente, vide ou un non l'éteignent ; toute autre valeur lève.",
              ("oto_mcp/alertes_slack_agents.py:79",)),
+    Variable("OTO_POSTHOG_OAUTH_ENABLED", Classe.REGLAGE, "",
+             "« Connect with PostHog » (`auth/posthog.py`) : bouton de la carte, départ, "
+             "retour et document client. `1`, `true`, `yes`, `on` l'ouvrent ; absente, "
+             "vide ou un non le ferment ; toute autre valeur lève. Fermé, la clé collée "
+             "continue et les comptes déjà connectés ainsi restent servis et renouvelés.",
+             ("oto_mcp/auth/posthog.py",)),
     Variable("OTO_CATALOGUE_CAUSES_DECIDE", Classe.REGLAGE, "",
              "Le catalogue des causes de panne d'agent DÉCIDE (`medecin_agents.py`) : une "
              "cause approuvée range une panne que la regex dit `inconnu` — sa classe et son "
@@ -1323,7 +1389,9 @@ _REGLAGES: tuple[Variable, ...] = (
              "Racine (sans `/chat/completions`) du point d'accès compatible OpenAI du modèle "
              "qui désigne noms, adresses et identifiants dans le texte (action `scrub`). "
              "Va avec `OTO_SCRUB_MODEL` et `OTO_SCRUB_MODEL_KEY`, les trois ou aucune : "
-             "absentes, une règle qui demande le modèle est refusée à la pose.",
+             "absentes, une règle qui demande le modèle est refusée à la pose. "
+             "L'adresse d'un seul hébergeur, dont on connaît la conservation : OpenRouter est "
+             "refusé, il peut envoyer les textes à un hébergeur qui les garde.",
              ("oto_mcp/scrub_model.py:23",)),
     Variable("OTO_SCRUB_MODEL", Classe.REGLAGE, None,
              "Nom du modèle servi par `OTO_SCRUB_MODEL_URL` (action `scrub`).",

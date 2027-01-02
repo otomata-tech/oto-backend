@@ -22,8 +22,10 @@ def brouillons(seams, monkeypatch):  # noqa: F811
     monkeypatch.setattr(db.apps, "get", lambda i: dict(ROW, id=i, drafts_enabled=etat.get(
         "mode", True)) if i == 5 else None)
     monkeypatch.setattr(db.app_versions, "draft", lambda i: etat["draft"])
+    monkeypatch.setattr(db.app_ecrivains, "seul", lambda *a: None)
 
-    def write_draft(app_id, *, by, edited_by=None, expected_rev=None, manifest=None, html=None):
+    def write_draft(app_id, *, by, edited_by=None, expected_rev=None, manifest=None, html=None,
+                    noms=None, html_entier=False):
         if etat.get("raise"):
             raise etat["raise"]
         base = etat["draft"] or {"manifest": ROW["manifest"], "html": ROW["html"]}

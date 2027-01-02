@@ -25,9 +25,11 @@ HTML d'hier peut porter ce qu'on en a retiré), et se restaure vers le brouillon
 """
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Optional
 
 from .. import db
+from ._session_exigee import porteur_de_jeton
 from ._types import AuthzDenied, ResolvedCtx
 from .apps_manifeste import org_de_l_app
 
@@ -68,13 +70,17 @@ def _conflit(e: db.app_versions.DraftConflict) -> AuthzDenied:
 
 def ecrire(ctx: ResolvedCtx, row: dict, *, expected_rev: Optional[str],
            manifest: Optional[dict] = None, html: Optional[str] = None,
-           auteur_ou_refus, auteur: Optional[str] = None, fichiers: Any = ...) -> dict:
+           auteur_ou_refus, auteur: Optional[str] = None, fichiers: Any = ...,
+           noms: Optional[db.app_ecrivains.Noms] = None,
+           html_entier: bool = False) -> dict:
     """Écrit le brouillon. `manifest`, s'il est donné, est déjà jugé par l'appelant, qui
     nomme son `auteur` ; sinon l'auteur se juge sur le manifeste du brouillon
     (`auteur_ou_refus`, la règle d'une écriture de l'app) : l'appelant s'il atteint
     tout ce qu'il déclare, sinon l'auteur d'avant s'il l'atteint encore. `fichiers` :
     l'arbre d'une app en plusieurs fichiers dont `html` est l'assemblage (`None` = un
-    seul fichier ; omis, un `html` sans arbre en fait un seul fichier)."""
+    seul fichier ; omis, un `html` sans arbre en fait un seul fichier). `noms` : une
+    version restaurée garde ceux qui l'ont écrite ; `html_entier` : `html` est envoyé
+    entier, pas retouché (`db.app_ecrivains`)."""
     if manifest is None:
         courant = db.app_versions.draft(row["id"])
         base = ({"manifest": courant["manifest"], "updated_by": courant["by"]} if courant
@@ -84,6 +90,8 @@ def ecrire(ctx: ResolvedCtx, row: dict, *, expected_rev: Optional[str],
         out = db.app_versions.write_draft(row["id"], by=auteur or ctx.sub, edited_by=ctx.sub,
                                           expected_rev=expected_rev,
                                           manifest=manifest, html=html,
+                                          **({} if noms is None else {"noms": noms}),
+                                          **({"html_entier": True} if html_entier else {}),
                                           **({} if fichiers is ... else {"fichiers": fichiers}))
     except db.app_versions.DraftConflict as e:
         raise _conflit(e) from None
@@ -113,6 +121,22 @@ def lire(row: dict, can_edit: bool) -> tuple[dict, dict]:
             "rev": courant["rev"]}, courant
 
 
+def sans_html_deja_tenu(view: dict, tenu: Optional[str]) -> dict:
+    """`op=get`, en DERNIER, sur la vue prête à partir (accès jugé, rôle et sections
+    appliqués, brouillon substitué) : elle porte `html_version`, l'empreinte du HTML
+    servi, et un `html` vide si l'appelant dit tenir celui-là (`html_unchanged`).
+    Le champ reste : un client qui épingle la réponse le lit toujours comme un texte.
+
+    L'empreinte se calcule sur les octets SERVIS et sur rien d'autre — ni `rev`, ni rôle,
+    ni HTML stocké : un lecteur borné par un rôle ne doit pas la voir bouger quand
+    change une section qu'il ne voit pas. Elle ne lui dit que ce qu'il pourrait calculer
+    lui-même sur ce qu'il a reçu."""
+    version = hashlib.sha256(view["html"].encode("utf-8")).hexdigest()
+    if tenu != version:
+        return {**view, "html_version": version}
+    return {**view, "html": "", "html_version": version, "html_unchanged": True}
+
+
 def publier(ctx: ResolvedCtx, row: dict, expected_rev: Optional[str], note: Optional[str],
             checked_manifest, avertir) -> tuple[dict, dict]:
     _require(expected_rev, "missing_rev",
@@ -135,7 +159,8 @@ def publier(ctx: ResolvedCtx, row: dict, expected_rev: Optional[str], note: Opti
     try:
         out = db.app_versions.publish(row["id"], by=auteur, edited_by=ctx.sub,
                                       expected_rev=expected_rev,
-                                      manifest=manifest, note=_note(note))
+                                      manifest=manifest, note=_note(note),
+                                      **({"approuve": False} if porteur_de_jeton() else {}))
     except db.app_versions.NoDraft:
         raise AuthzDenied(409, "no_draft", "This app has no draft to publish.") from None
     except db.app_versions.DraftConflict as e:

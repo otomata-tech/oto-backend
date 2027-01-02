@@ -21,13 +21,14 @@ sautent l'occurrence (`refused_no_model`) — jamais un run de modèle. La lectu
 """
 from __future__ import annotations
 
+import json
 import logging
 import unicodedata
 from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
-from .. import runner_models
+from .. import outils_du_travail, runner_models
 from ..db import recipes as db_recipes
 from ..recipes import code as code_recette
 from ..recipes import contrat, outils_cites
@@ -45,8 +46,12 @@ FAMILLE = runner_models.FAMILLE_RECETTE
 
 #: Les champs d'un agent à modèle, refusés sur un agent-recette (nommés dans le refus).
 CHAMPS_D_AGENT = ("procedure", "model", "input", "tools", "max_steps", "max_tokens",
-                  "max_run_seconds", "platform_tools", "payload_mode", "payload_fields",
-                  "effort", "temperature")
+                  "max_run_seconds", "platform_tools", "effort", "temperature")
+
+#: Le paramètre sous lequel un agent-recette WEBHOOK passe le corps reçu à sa recette
+#: (`payload_mode` inline | fields). Un seul nom, jamais étalé dans les params : un
+#: expéditeur ne peut pas réécrire un paramètre épinglé par le propriétaire.
+PARAM_EVENEMENT = "event"
 
 
 class RecipeSpec(BaseModel):
@@ -169,6 +174,25 @@ def ecritures_dehors(corps: dict) -> list[str]:
     return [w for w in (corps.get("writes") or []) if isinstance(w, str)]
 
 
+def tableaux_declares(corps: dict) -> list[int]:
+    """Les tableaux qu'une recette-code déclare écrire (`tables`), en plus de celui de son
+    exécution. Une app ne sait juger que le tableau qu'elle nomme : elle les refuse."""
+    return list(corps.get("tables") or [])
+
+
+def cree_des_tableaux(corps: dict) -> bool:
+    """La version déclare la création de tableaux, qui peut les lier à un projet : un
+    travail d'app ne porte pas la marque qui ouvre ce lien, elle s'y refuse donc."""
+    from ..recipes import ecritures as ec
+    return ec.CREATION_DE_TABLEAUX in (corps.get("writes") or [])
+
+
+def supprime_des_lignes(corps: dict) -> bool:
+    """La version déclare la suppression de lignes (`data_delete_row`)."""
+    from ..recipes import pont
+    return pont.SUPPRIMER in (corps.get("writes") or [])
+
+
 def _nom_affichable(nom: Optional[str]) -> str:
     """Le nom sur une ligne, borné : ni contrôle, ni sens d'écriture, ni saut de ligne."""
     propre = "".join(" " if unicodedata.category(c) in _HORS_LIGNE else c for c in nom or "")
@@ -228,6 +252,50 @@ def valider(org_id: int, spec: dict, actuel: Optional[dict] = None, *,
             "params": params or None, "datastore": int(datastore) if datastore else None}
 
 
+def exiger_le_parametre_evenement(org_id: int, recette: dict, mode: Optional[str]) -> None:
+    """Un agent-recette webhook qui transmet le corps reçu (`payload_mode` inline |
+    fields) le passe sous `params.event` : la recette épinglée doit pouvoir le
+    recevoir. Refus nommés, à la pose et à chaque retouche :
+
+    - `recipe_event_param_missing` : la recette déclare des params, mais pas `event`
+      (`contrat.params_resolus` refuserait chaque livraison en `unknown param`) ;
+    - `recipe_event_param_pinned` : `event` épinglé dans `recipe.params` — la
+      livraison le remplacerait, l'épingle mentirait.
+
+    Un `event` REQUIS est déjà refusé à la pose (`recipe_missing_params` : ni la pose
+    ni `run_now` n'ont de corps). `ignore` (le défaut) ne transmet rien et n'exige rien."""
+    if (mode or "ignore") == "ignore":
+        return
+    if PARAM_EVENEMENT in (recette.get("params") or {}):
+        raise AuthzDenied(400, "recipe_event_param_pinned",
+                          f"`recipe.params.{PARAM_EVENEMENT}` is filled by each delivery "
+                          f"(payload_mode={mode}): do not pin it.")
+    _, v = _fiche_et_version(org_id, recette.get("slug") or "", recette.get("version"))
+    declares = (v.get("body") or {}).get("params") or {}
+    if declares and PARAM_EVENEMENT not in declares:
+        raise AuthzDenied(400, "recipe_event_param_missing",
+                          f"payload_mode={mode} passes the received body as "
+                          f"`params.{PARAM_EVENEMENT}`, and recipe `{recette.get('slug')}` "
+                          f"v{v.get('version')} does not declare `{PARAM_EVENEMENT}`. "
+                          "Declare it (not required) in a new version, then re-pin.")
+
+
+#: Ce qui décide d'un run d'agent-recette, et la valeur que « rien » y prend : ce qu'il
+#: joue, ce qu'il reçoit du corps d'un webhook, et quelles livraisons le font partir.
+_DECIDE_DU_RUN = {"recipe": None, "payload_mode": "ignore", "payload_fields": None,
+                  "hook_filter": None}
+
+
+def change_le_run(actuel: dict, champs: dict) -> bool:
+    """`champs` (colonnes prêtes à écrire) changent-elles VRAIMENT ce qui décide d'un run ?
+    La valeur déjà posée, repassée, ne change rien. Comparé en JSON : `1` et `true`,
+    égaux en Python, ne le sont pas pour un filtre ou un paramètre."""
+    def ecrit(valeur: Any, rien: Any) -> str:
+        return json.dumps(valeur or rien, sort_keys=True)
+    return any(c in champs and ecrit(champs[c], rien) != ecrit(actuel.get(c), rien)
+               for c, rien in _DECIDE_DU_RUN.items())
+
+
 def motif_de_refus(t: dict) -> Optional[tuple[str, str]]:
     """Revérifié À L'ENFILAGE (tick, webhook, run_now) : la recette existe, la version
     épinglée est publiée, les params tiennent. `(code, message)` ou None. Le tableau se
@@ -252,26 +320,60 @@ def motif_de_refus(t: dict) -> Optional[tuple[str, str]]:
     return None
 
 
+def _corps_epingle(org_id: int, r: dict) -> Optional[dict]:
+    fiche = db_recipes.get_recipe("org", str(int(org_id)), r.get("slug") or "")
+    v = db_recipes.get_version(fiche["id"], int(r["version"])) if fiche else None
+    corps = (v or {}).get("body")
+    return corps if isinstance(corps, dict) else None
+
+
+def _outils_du_corps(corps: Optional[dict]) -> list[str]:
+    return list(dict.fromkeys(["oto_recipe", *outils_cites.outils_cites(corps)]))
+
+
 def outils(org_id: int, r: dict) -> list[str]:
     """La liste d'outils du travail : `oto_recipe` et ce que cite la version épinglée —
     la garde du serveur (`outils_du_travail`) n'en laisse passer aucun autre."""
-    fiche = db_recipes.get_recipe("org", str(int(org_id)), r.get("slug") or "")
-    v = db_recipes.get_version(fiche["id"], int(r["version"])) if fiche else None
-    cites = outils_cites.outils_cites((v or {}).get("body"))
-    return list(dict.fromkeys(["oto_recipe", *cites]))
+    return _outils_du_corps(_corps_epingle(org_id, r))
 
 
-def charge(t: dict, origine: str, *, project_id: Optional[int]) -> dict:
+def lie_a_la_creation(corps: Optional[dict]) -> bool:
+    """La version épinglée DÉCLARE `data_create_datastore` dans `writes` et le CITE
+    (`oto.call` littéral, donc dans la liste) : son travail porte la marque
+    `outils_du_travail.LIEN_A_LA_CREATION` (décision du 18/12/2026). Elle ouvre le SEUL
+    lien que `data_create_datastore(project_id=…)` fait par `oto_project op=link` —
+    jamais `oto_project` lui-même : ni le pont (qui le refuse `tool_not_allowed`), ni un
+    autre chemin du travail ne le gagnent. Un agent à MODÈLE n'a pas la marque : il liste
+    `oto_project` lui-même."""
+    from ..recipes import ecritures as ec
+    if not isinstance(corps, dict):
+        return False
+    return ec.CREATION_DE_TABLEAUX in (corps.get("writes") or []) \
+        and ec.CREATION_DE_TABLEAUX in outils_cites.outils_cites(corps)
+
+
+def charge(t: dict, origine: str, *, project_id: Optional[int],
+           evenement: Any = None) -> dict:
     """La charge du travail `start` d'un agent-recette — UNE définition pour l'horloge,
     le webhook et `run_now`. Aucune instruction, aucun modèle. `project_id` : celui que
-    l'appelant a résolu par `_projet_de_l_agent.de_l_agent`, la voie des trois."""
+    l'appelant a résolu par `_projet_de_l_agent.de_l_agent`, la voie des trois.
+    `evenement` : ce que le webhook transmet du corps reçu (`runner_hook.
+    evenement_de_recette`), posé sous `params.event` — une DONNÉE d'un tiers, que le
+    jeton délégué rejoue telle quelle (`recipes._exiger_la_recette_du_travail`)."""
     r = t["recipe"]
+    params = dict(r.get("params") or {})
+    if evenement is not None:
+        params[PARAM_EVENEMENT] = evenement
+    corps = _corps_epingle(int(t["org_id"]), r)
+    marque = ({outils_du_travail.LIEN_A_LA_CREATION: True}
+              if lie_a_la_creation(corps) else {})
     return {
+        **marque,
         "recipe": {"slug": r["slug"], "version": int(r["version"]), "scope": "org",
-                   "params": r.get("params") or {},
+                   "params": params,
                    **({"datastore": int(r["datastore"])} if r.get("datastore") else {})},
         "model_family": FAMILLE,
-        "tools": outils(int(t["org_id"]), r),
+        "tools": _outils_du_corps(corps),
         "label": t.get("label") or f"{origine} — recette {r['slug']}",
         "trigger_id": t["id"],
         "project_id": project_id,

@@ -63,7 +63,7 @@ from ..functions import executor as bac
 from ..functions import distant as distant_bac
 from ..functions import places as places_bac
 from ..functions import pont as pont_bac
-from ..recipes import affichage, code, contrat, moteur
+from ..recipes import affichage, code, contrat, moteur, pont
 from . import _bac_occupe, _code_humain
 from ._authz import (BY_OP, CODE_PLATEFORME_SEULE, ORG_MEMBER_OF, ORG_MEMBER_OPT,
                      PLATFORM_OPERATOR_OPT, SUB_ONLY)
@@ -153,14 +153,25 @@ class RecipeInput(BaseModel):
         "|url |digits. "
         "A CODE recipe instead: {kind: \"code\", sources: {\"recipe.py\": \"async def "
         "run(oto, params): ...\"}, entrypoint: \"recipe:run\", params, writes?, "
-        "allow_sending?, limits {max_units, max_calls?, max_seconds?, max_writes?}} — the "
+        "allow_sending?, limits {max_units, max_calls?, max_seconds?, max_writes? (≤1000; `data_write` is not counted in it), max_deletes? (≤100)}} — the "
         "code calls `await oto.call(tool, arguments)` (any connector tool: reads freely, "
-        "`data_rows`, `data_write(rows, key)` into the run's `datastore` only, and the "
-        "writes and sends it declares in `writes` as `tool:op`, e.g. "
+        "`data_rows` and connector tools taking a `datastore` (a table of the run's org or "
+        "its teams, or the run's `datastore`), `data_write(rows, key, datastore?)` into the run's `datastore` or a "
+        "table listed in the body's `tables` [numbers, ≤20, owned by the run's org or "
+        "its teams], `data_delete_row(id|ids, "
+        "datastore?)` in those same tables when `writes` declares \"data_delete_row\" "
+        "(no trash; at most 100 rows per run, not added up across runs), "
+        "`data_create_datastore` when declared (owner and project_id in the run's org, one "
+        "write per table), and the writes and sends it declares in `writes` as `tool:op`, e.g. "
         "\"hubspot_object:create\", \"slack_act:send\" — never in a test, never an op "
         "that deletes, merges or acts in bulk; a batch via `items`/`ids` (≤50) counts one "
         "write per record against `max_writes`; a send needs `allow_sending: true` and "
-        "counts against `max_sends` when set) and returns a receipt of counts; it runs "
+        "counts against `max_sends` when set; `time_now {tz?, at?}` gives the local time "
+        "in a zone, default Europe/Paris — the sandbox has no tz database; platform READS "
+        "only: oto_org_monitoring summary|connectors|adoption|runs|gaps|tool_quality|"
+        "agents_en_echec, oto_trigger list|get|deliveries|links|graph|shares (no `with_input`, agents come without their "
+        "instruction or webhook address), on the run's "
+        "org only, each under its own role check; no oto_admin_*) and returns a receipt of counts; it runs "
         "with the rights of whoever RUNS it; test/publish are done by a person in scope "
         "(never from a hosted agent)."))
     display: Optional[dict[str, Any]] = Field(default=None, description=(
@@ -391,8 +402,29 @@ async def _personne_pour_le_code(corps: dict, op: str) -> None:
         _code_humain.exiger_une_personne(op)
 
 
+def _juger_les_tableaux_de_l_auteur(ctx: ResolvedCtx, inp: RecipeInput, corps: dict,
+                                    a_lui: bool) -> None:
+    """Sync (base) : les tableaux qu'une recette déclarative lit parce que son AUTEUR les
+    nomme : de l'org du run, ou personnels de qui lance une recette à lui (`a_lui`)."""
+    fe = corps.get("for_each")
+    cites = [fe["datastore"]] if fe else []
+    # Les listes de correspondance (`where … in_table / not_in_table`).
+    cites += [w["table"] for w in corps.get("where") or [] if w.get("op") in contrat.OPS_TABLE]
+    for numero in cites:
+        _, refus = pont.tableau_designe_par_une_recette(
+            numero, inp.datastore, ctx.org_id, ctx.sub if a_lui else None)
+        if refus:
+            raise AuthzDenied(
+                400, refus["code"],
+                f"This recipe reads table {numero}, which is neither of the run's org (or "
+                "one of its teams) nor a table of yours in a recipe of your own. Move the "
+                "table to the org, or, if it is yours, save the recipe as your own "
+                "(`scope='user'`) and run that one. Nothing was called.")
+
+
 async def _executer(ctx: ResolvedCtx, inp: RecipeInput, corps: dict, *, ecrire: bool,
-                    pages_max: Optional[int] = None, temoin: Optional[dict] = None) -> dict:
+                    pages_max: Optional[int] = None, temoin: Optional[dict] = None,
+                    a_lui: bool = False) -> dict:
     fastmcp = _instance()
     if code.est_code(corps) and inp.resume:
         raise AuthzDenied(400, "resume_not_supported",
@@ -411,7 +443,8 @@ async def _executer(ctx: ResolvedCtx, inp: RecipeInput, corps: dict, *, ecrire: 
             # Copiée à sa création, elle garde l'org épinglée ci-dessus.
             tache = asyncio.ensure_future(code.executer(
                 corps, _params(corps, inp.params), fastmcp=fastmcp, sub=ctx.sub,
-                datastore=inp.datastore, ecrire=ecrire, org_id=ctx.org_id))
+                datastore=inp.datastore, ecrire=ecrire, org_id=ctx.org_id,
+                lanceur=ctx.sub if a_lui else None))
             borne = _borne_s(corps)
             try:
                 fait, _ = await asyncio.wait({tache}, timeout=borne)
@@ -430,6 +463,7 @@ async def _executer(ctx: ResolvedCtx, inp: RecipeInput, corps: dict, *, ecrire: 
                     "(`limits.max_seconds` plus grace): the server stopped waiting. Calls "
                     "already made may have completed — check before running it again.")
             return tache.result()
+        await run_in_threadpool(_juger_les_tableaux_de_l_auteur, ctx, inp, corps, a_lui)
         return await moteur.executer(corps, _params(corps, inp.params), fastmcp=fastmcp,
                                      sub=ctx.sub, datastore=inp.datastore,
                                      reprise=inp.resume, ecrire=ecrire, pages_max=pages_max,
@@ -535,10 +569,11 @@ async def _recipe(ctx: ResolvedCtx, inp: RecipeInput) -> dict:
         corps = _corps(ctx, _besoin(inp.recipe, "missing_recipe",
                                     "Pass `slug` (a stored recipe) or `recipe` (inline)."))
         await _personne_pour_le_code(corps, "test")
-        recu = await _executer(ctx, inp, corps, ecrire=False, pages_max=1)
+        recu = await _executer(ctx, inp, corps, ecrire=False, pages_max=1, a_lui=True)
         return {"receipt": recu}
     fiche = await run_in_threadpool(_fiche, ctx, inp)
     version = await run_in_threadpool(_version, fiche, inp.version)
+    a_lui = (fiche.get("owner_type"), fiche.get("owner_id")) == ("user", ctx.sub)
     if inp.op == "run" and version["status"] != "publiee":
         raise AuthzDenied(409, "not_published",
                           f"Version {version['version']} of `{fiche['slug']}` is "
@@ -547,9 +582,16 @@ async def _recipe(ctx: ResolvedCtx, inp: RecipeInput) -> dict:
     if inp.op == "run":
         return {"recipe": fiche, "version": {"version": version["version"]},
                 "receipt": await _executer(ctx, inp, version["body"], ecrire=True,
-                                           temoin=version.get("test_report"))}
+                                           temoin=version.get("test_report"), a_lui=a_lui)}
+    if inp.op == "publish" and code.est_code(version["body"]):
+        # Une version rangée avant un plafond ne se publie pas au-dessus.
+        trop = code.probs_plafonds(version["body"])
+        if trop:
+            raise AuthzDenied(400, "invalid_recipe", "; ".join(trop),
+                              details={"problems": trop})
     await _personne_pour_le_code(version["body"], inp.op)
-    recu = await _executer(ctx, inp, version["body"], ecrire=False, pages_max=1)
+    recu = await _executer(ctx, inp, version["body"], ecrire=False, pages_max=1,
+                           a_lui=a_lui)
     if inp.op == "test":
         return {"recipe": fiche, "version": {"version": version["version"]}, "receipt": recu}
     if code.est_code(version["body"]):
@@ -633,7 +675,9 @@ CAPABILITIES += [
             "(test and publish by a person, never a hosted agent); it runs with the rights "
             "of whoever RUNS it. A code recipe may also write or send through any "
             "connector tool, only the `tool:op` writes it declares (`writes`, never a "
-            "delete, merge or bulk op), at most `limits.max_writes` per run (default 50) "
+            "delete, merge or bulk op), at most `limits.max_writes` per run (default 50, "
+            "at most 1000; row deletions have no trash, at most 100 per run, each run "
+            "counting its own) "
             "and `limits.max_sends` sends when set, in the run's org, with the caller's "
             "own connector account. PROVISIONAL surface."),
         mcp="oto_recipe",

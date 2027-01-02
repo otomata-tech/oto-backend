@@ -157,7 +157,9 @@ def _exiger_le_lien_dans_le_travail() -> None:
     tool either. Not a composite step (`ouvrir_composite`): the model names the project.
     Outside a hosted job, nothing changes (`refus` returns None)."""
     from .. import outils_du_travail
-    message = outils_du_travail.refus("oto_project")
+    # Un agent-recette MARQUÉ (sa recette déclare la création) lie sans `oto_project`
+    # dans sa liste : `outils_du_travail.refus_du_lien_a_la_creation`.
+    message = outils_du_travail.refus_du_lien_a_la_creation()
     if message is not None:
         raise McpError(ErrorData(
             code=INVALID_PARAMS,

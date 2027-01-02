@@ -56,6 +56,9 @@ _KNOWN: dict[str, str] = {
     # Client ID Metadata Document read, unauthenticated, by a remote MCP server's
     # authorization server (`auth/mcp_discovery.py`) — its URL is our client id.
     "/api/custom-api/oauth/client.json": NATURE,
+    # PostHog's own Client ID Metadata Document (`auth/posthog.py`), read by PostHog.
+    "/api/posthog/oauth/client.json": NATURE,
+    "/api/posthog/oauth/callback": NATURE,
     "/api/linkedin_ads/oauth/callback": NATURE,
     "/api/mento/oauth/callback": NATURE,
     # Écran d'autorisation WordPress (mot de passe d'application) : même geste de
@@ -65,6 +68,7 @@ _KNOWN: dict[str, str] = {
     "/api/slack/oauth/callback": NATURE,
     # Installation de la Stripe App de l'instance (Stripe Apps OAuth).
     "/api/stripe/oauth/callback": NATURE,
+    "/api/sellsy/oauth/callback": NATURE,
     # --- Webhooks : un tiers appelle, non authentifié côté Logto.
     # (`/api/unipile/webhook` a quitté cette liste le 2026-08-29, #581 : dormant depuis
     #  la v2 du fournisseur — plus aucun appelant légitime, donc plus de route.)
@@ -109,6 +113,9 @@ _KNOWN: dict[str, str] = {
     # Désinscription des ALERTES D'AGENTS par courriel — même régime, route, `typ` de
     # jeton et table distincts (le réglage lui-même est une capacité, `me.agent_alert_emails`).
     "/o/a/{token}": NATURE,
+    # Formulaire public : une personne SANS compte ouvre la page (HTML de l'auteur dans un
+    # cadre isolé) et l'envoie ; seul un jeton de lien l'autorise.
+    "/f/{token}": NATURE,
     # --- APIs consommées par un PROGRAMME externe (oto-core / oto-cli), chemins
     # gelés par contrat : `SireneStock` HTTP client, repli CLI des accords quand le
     # transport MCP est indisponible. Un tool MCP existe en parallèle, mais c'est un

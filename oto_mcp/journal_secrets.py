@@ -112,7 +112,12 @@ SECRET_TOOL_ARGS: dict[str, frozenset] = {
     # `http_headers` often carries the receiver's authentication.
     "tally_webhook": frozenset({"signing_secret", "http_headers"}),
     "fireflies_live_meeting": frozenset({"meeting_password"}),
-    "linkedin_unipile_act": frozenset({"shared_secret"}),
+    "linkedin_unipile_act": frozenset({"shared_secret", "code"}),
+    # Personal as search criteria (names, notes, tags, free text, a pasted search address).
+    # Declared here and not as a message: a search keeps a readable error.
+    "linkedin_unipile_search": frozenset(
+        {"keywords", "advanced_keywords", "recruiter_filters", "url"}),
+    "linkedin_unipile_recruiter": frozenset({"keywords", "filters"}),
     # The salt of the masking fingerprints.
     "oto_org_settings": frozenset({"salt"}),
     # The media of an imported call is often a presigned link, its credential in the query.
@@ -142,6 +147,9 @@ SECRET_TOOL_ARGS: dict[str, frozenset] = {
     # Rows written into a customer's own database: the values never reach the log in
     # clear (nor do the filter's conditions, which carry values).
     "supabase_act": frozenset({"rows", "values", "where"}),
+    # People or companies pushed to a LinkedIn audience: they arrive in clear (the lib
+    # hashes the email before it leaves) and must not reach the log in clear.
+    "linkedin_ads_act": frozenset({"members", "companies"}),
 }
 
 _UUID_RE = re.compile(
@@ -306,10 +314,11 @@ def routes_a_requete_secrete() -> tuple[str, ...]:
     """Les routes qui REÇOIVENT un secret dans leur query — protocole d'un tiers,
     pas un choix : le retour d'autorisation WordPress porte `password=`, celui
     d'Ubersuggest (client public) porte le code ET, dans le state, le vérificateur
-    PKCE, qui ensemble valent un jeton. Leur query entière tombe, au journal d'accès
-    (ici) comme dans Sentry (`sentry_setup`)."""
-    from .auth import ubersuggest, wordpress
-    return (wordpress.CALLBACK_PATH, ubersuggest.CALLBACK_PATH)
+    PKCE, qui ensemble valent un jeton — Sellsy de même (son échange de code n'exige
+    pas le secret du client). Leur query entière tombe, au journal d'accès (ici) comme
+    dans Sentry (`sentry_setup`)."""
+    from .auth import sellsy, ubersuggest, wordpress
+    return (wordpress.CALLBACK_PATH, ubersuggest.CALLBACK_PATH, sellsy.CALLBACK_PATH)
 
 
 def requete_secrete(chemin: str) -> bool:

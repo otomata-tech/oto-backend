@@ -239,6 +239,92 @@ def test_data_write_du_pont_n_ecrit_que_dans_le_tableau_de_l_execution(tableaux)
     assert _lignes(autre) == [] and _journal("data_write", autre) == []
 
 
+def _de_recette_k(m, ns, outil, arguments, **kw):
+    from oto_mcp.recipes import pont
+    kw.setdefault("ecrire", True)
+    return asyncio.run(pont.appeleur_de_recette(m, SUB, datastore=ns, **kw)(
+        outil, arguments))
+
+
+@pytest.fixture
+def org_du_run(compte):
+    """L'org du run, son membre, et le contexte d'appel posé sur elle."""
+    from oto_mcp import org_store, session_org
+    org = org_store.create_org(f"Pont {uuid.uuid4().hex[:6]}", created_by=SUB)
+    org_store.add_org_member(org, SUB, "org_admin")
+    jeton = session_org.set_call_org(org)
+    yield org
+    session_org.reset_call_org(jeton)
+
+
+def _table_d_org(org: int) -> str:
+    from oto_mcp import db
+    from oto_mcp.datastore.core import make_store
+    ns = str(db.create_datastore("org", str(org), f"recettes-pont-{uuid.uuid4().hex[:6]}"))
+    make_store(SUB).set_schema(ns, SCHEMA)
+    return ns
+
+
+def test_data_write_ecrit_dans_un_tableau_que_le_corps_declare(tableaux, org_du_run):
+    # Un tableau de `tables` est de l'org du run ; celui du lanceur peut être personnel.
+    ns, declare = _table(), _table_d_org(org_du_run)
+    autre = _table_d_org(org_du_run)
+    ok = _de_recette_k(tableaux, ns, "data_write",
+                       {"datastore": declare, "rows": [{"slug": "d"}], "key": "slug"},
+                       tableaux=frozenset({declare}), org_id=org_du_run)
+    assert ok["ok"] and [r["slug"] for r in _lignes(declare)] == ["d"]
+    refus = _de_recette_k(tableaux, ns, "data_write",
+                          {"datastore": autre, "rows": [{"slug": "x"}], "key": "slug"},
+                          tableaux=frozenset({declare}), org_id=org_du_run)
+    assert refus["code"] == "write_outside_target" and _lignes(autre) == []
+    # Sans tableau d'exécution, un tableau déclaré se nomme ; rien de nommé, refus.
+    sans = _de_recette_k(tableaux, None, "data_write",
+                         {"datastore": declare, "rows": [{"slug": "e"}], "key": "slug"},
+                         tableaux=frozenset({declare}), org_id=org_du_run)
+    assert sans["ok"]
+    rien = _de_recette_k(tableaux, None, "data_write",
+                         {"rows": [{"slug": "f"}], "key": "slug"},
+                         tableaux=frozenset({declare}), org_id=org_du_run)
+    assert rien["code"] == "no_target_table"
+
+
+def test_data_delete_row_exige_sa_declaration_et_jamais_en_epreuve(tableaux):
+    from oto_mcp.datastore.core import make_store
+    ns = _table()
+    make_store(SUB).write_rows(ns, [{"slug": "a"}], key="slug")
+    (ligne,) = _lignes(ns)
+    non = _de_recette_k(tableaux, ns, "data_delete_row", {"id": ligne["_id"]},
+                        max_ecritures=5)
+    assert non["code"] == "write_not_declared"
+    epreuve = _de_recette_k(tableaux, ns, "data_delete_row", {"id": ligne["_id"]},
+                            ecrire=False, ecritures=frozenset({"data_delete_row"}),
+                            max_ecritures=5)
+    assert epreuve["code"] == "write_in_test"
+    assert len(_lignes(ns)) == 1
+
+
+def test_data_delete_row_supprime_dans_les_tableaux_de_l_execution_et_compte(tableaux):
+    from oto_mcp.datastore.core import make_store
+    ns, autre = _table(), _table()
+    make_store(SUB).write_rows(ns, [{"slug": s} for s in "abc"], key="slug")
+    make_store(SUB).write_rows(autre, [{"slug": "z"}], key="slug")
+    ids = [r["_id"] for r in _lignes(ns)]
+    compteur = {"writes": {}, "total": 0, "envois": 0, "stopped": None}
+    kw = dict(ecritures=frozenset({"data_delete_row"}), max_ecritures=2, compteur=compteur)
+    hors = _de_recette_k(tableaux, ns, "data_delete_row",
+                         {"datastore": autre, "id": _lignes(autre)[0]["_id"]}, **kw)
+    assert hors["code"] == "write_outside_target" and len(_lignes(autre)) == 1
+    trop = _de_recette_k(tableaux, ns, "data_delete_row", {"ids": ids}, **kw)
+    assert trop["code"] == "budget_exhausted" and len(_lignes(ns)) == 3
+    ok = _de_recette_k(tableaux, ns, "data_delete_row", {"ids": ids[:2]}, **kw)
+    assert ok["ok"], ok
+    assert [r["_id"] for r in _lignes(ns)] == ids[2:]
+    assert compteur["writes"] == {"data_delete_row": 2}
+    assert [r["ok"] for r in _journal("data_delete_row", ns)] == [True]
+    mal = _de_recette_k(tableaux, ns, "data_delete_row", {"id": "x", "ids": ["y"]}, **kw)
+    assert mal["code"] == "invalid_call"
+
+
 # ── lot 3 : les écritures chez un tiers, par la liste fermée ──────────────────────────
 
 @pytest.fixture
@@ -638,3 +724,22 @@ def test_via_d_une_recette_sans_geste_en_cours_attribue_quand_meme(tableaux):
             "WHERE c.ns_id = %s", (int(ns),)).fetchall()}
 
     assert outils == {"acme_people"}
+
+
+def test_le_seul_outil_de_plateforme_ouvert_a_une_recette_code(tableaux):
+    """`data_create_datastore` passe par sa branche nommée (déclaré, hors épreuve —
+    `tests/test_recettes_creation_de_tableaux_live.py`) ; tout autre outil de plateforme
+    reste `tool_not_allowed`, même « déclaré »."""
+    from oto_mcp.recipes import pont
+
+    def appeler(outil, arguments, ecrire=True):
+        return asyncio.run(pont.appeleur_de_recette(
+            tableaux, SUB, datastore=None, ecrire=ecrire,
+            ecritures=frozenset({"data_create_datastore", outil}),
+            max_ecritures=5)(outil, arguments))
+    assert appeler("data_create_datastore", {"datastore": f"rp-{uuid.uuid4().hex[:6]}"},
+                   ecrire=False)["code"] == "write_in_test"
+    for outil in ("oto_project", "oto_resource", "data_delete_datastore",
+                  "data_set_schema"):
+        assert appeler(outil, {"op": "link"} if outil.startswith("oto_") else
+                       {"datastore": "1"})["code"] == "tool_not_allowed", outil

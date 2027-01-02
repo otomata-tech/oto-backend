@@ -9,6 +9,7 @@ délégué que le run épinglé de son travail. `X-Oto-Run` lie la requête REST
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 import uuid
 
@@ -21,6 +22,8 @@ from oto_mcp.capabilities._types import AuthzDenied, ResolvedCtx
 ORG = 9733
 A = "sub-recette-a"
 SLUG = "veille-test"
+SLUG_EVT = "veille-evenement"
+SLUG_EVT_REQUIS = "veille-evenement-requis"
 CORPS = {"kind": "code",
          "sources": {"recipe.py": "async def run(oto, params):\n"
                                   "    await oto.call(\"fr_search\", {\"q\": params[\"q\"]})\n"
@@ -67,6 +70,12 @@ def _poser_la_recette():
     f = dbr.create_recipe(owner_type="org", owner_id=str(ORG), slug=SLUG, title="Veille",
                           description="", created_by=A, body=CORPS, note=None)
     dbr.decide_version(f["id"], 1, status="publiee", decided_by=A, test_report=None)
+    for slug, params in ((SLUG_EVT, {"q": {"required": True}, "event": {}}),
+                         (SLUG_EVT_REQUIS, {"event": {"required": True}})):
+        f = dbr.create_recipe(owner_type="org", owner_id=str(ORG), slug=slug, title=slug,
+                              description="", created_by=A,
+                              body={**CORPS, "params": params}, note=None)
+        dbr.decide_version(f["id"], 1, status="publiee", decided_by=A, test_report=None)
     dbr.create_recipe(owner_type="org", owner_id=str(ORG), slug="brouillon",
                       title="Brouillon", description="", created_by=A, body=CORPS,
                       note=None)
@@ -240,10 +249,89 @@ def test_le_webhook_enfile_la_charge_recette_marquee_hook(live):
     assert job["payload"]["recipe"]["slug"] == SLUG
 
 
-def test_un_webhook_recette_refuse_le_corps_transmis(live):
+def test_le_corps_transmis_exige_une_recette_qui_declare_event(live):
+    """`payload_mode` inline|fields passe le corps sous `params.event` : une recette qui
+    déclare des params sans `event` refuserait chaque livraison — refusé à la pose."""
     with pytest.raises(AuthzDenied) as e:
         _creer(kind="webhook", cron=None, payload_mode="inline")
-    assert e.value.code == "recipe_trigger_field"
+    assert e.value.code == "recipe_event_param_missing"
+
+
+@pytest.mark.parametrize("recette, code", [
+    # Requis : la pose le refuse déjà (aucun corps à la pose ni à `run_now`).
+    ({"slug": SLUG_EVT_REQUIS}, "recipe_missing_params"),
+    ({"slug": SLUG_EVT, "params": {"q": "x", "event": {"forge": 1}}},
+     "recipe_event_param_pinned"),
+])
+def test_event_ni_requis_ni_epingle(live, recette, code):
+    with pytest.raises(AuthzDenied) as e:
+        _creer(kind="webhook", cron=None, payload_mode="inline", recipe=recette)
+    assert e.value.code == code
+
+
+def test_le_webhook_passe_le_corps_sous_params_event_sans_toucher_l_epingle(live):
+    from oto_mcp import db, runner_hook
+    _vider()
+    t = _creer(kind="webhook", cron=None, payload_mode="inline",
+               recipe={"slug": SLUG_EVT, "params": {"q": "x"}})
+    # Le corps d'un tiers qui tente de réécrire un paramètre épinglé : il reste
+    # DANS `event`, jamais étalé sur `q`.
+    corps = {"q": "forge", "lead": {"id": 42}}
+    runner_hook.enfiler(db.get_trigger(t["id"], ORG), None, "test", corps=corps)
+    (job,) = _travaux(t["id"])
+    assert job["payload"]["recipe"]["params"] == {"q": "x", "event": corps}
+
+
+def test_le_mode_fields_ne_passe_que_les_chemins_nommes(live):
+    from oto_mcp import db, runner_hook
+    _vider()
+    t = _creer(kind="webhook", cron=None, payload_mode="fields",
+               payload_fields={"lead_id": "lead.id", "absent": "x.y"},
+               recipe={"slug": SLUG_EVT, "params": {"q": "x"}})
+    runner_hook.enfiler(db.get_trigger(t["id"], ORG), None, "test",
+                        corps={"lead": {"id": 42}, "secret_data": "non"})
+    (job,) = _travaux(t["id"])
+    assert job["payload"]["recipe"]["params"]["event"] == {"lead_id": "42"}
+
+
+def test_ignore_par_defaut_ne_passe_rien(live):
+    from oto_mcp import db, runner_hook
+    _vider()
+    t = _creer(kind="webhook", cron=None, recipe={"slug": SLUG_EVT, "params": {"q": "x"}})
+    runner_hook.enfiler(db.get_trigger(t["id"], ORG), None, "test", corps={"a": 1})
+    (job,) = _travaux(t["id"])
+    assert job["payload"]["recipe"]["params"] == {"q": "x"}
+
+
+def test_poser_le_mode_en_retouche_se_juge_sur_la_recette_epinglee(live):
+    t = _creer(kind="webhook", cron=None)
+    with pytest.raises(AuthzDenied) as e:
+        RT._triggers_sync(_ctx(), RT.TriggerInput(op="update", trigger_id=t["id"],
+                                                  payload_mode="inline"))
+    assert e.value.code == "recipe_event_param_missing"
+    # Re-épinglée sur une recette qui déclare `event`, dans le même geste : accepté.
+    out = RT._triggers_sync(_ctx(), RT.TriggerInput(
+        op="update", trigger_id=t["id"], payload_mode="inline",
+        recipe={"slug": SLUG_EVT, "params": {"q": "x"}}))["trigger"]
+    assert out["payload_mode"] == "inline"
+
+
+def test_le_jeton_delegue_rejoue_le_corps_du_travail_et_rien_d_autre(live):
+    from oto_mcp import db, runner_hook
+    from oto_mcp.capabilities import recipes as cap
+    _vider()
+    t = _creer(kind="webhook", cron=None, payload_mode="inline",
+               recipe={"slug": SLUG_EVT, "params": {"q": "x"}})
+    runner_hook.enfiler(db.get_trigger(t["id"], ORG), None, "test", corps={"a": 1})
+    (job,) = _travaux(t["id"])
+    bon = cap.RecipeInput(op="run", slug=SLUG_EVT, scope="org",
+                          version=t["recipe"]["version"],
+                          params={"q": "x", "event": {"a": 1}})
+    cap._exiger_la_recette_du_travail(bon, job["id"])
+    with pytest.raises(AuthzDenied) as e:
+        cap._exiger_la_recette_du_travail(
+            bon.model_copy(update={"params": {"q": "x", "event": {"a": 2}}}), job["id"])
+    assert e.value.code == "delegation_recipe_mismatch"
 
 
 # ── La réservation ────────────────────────────────────────────────────────────
@@ -677,3 +765,138 @@ def test_le_tableau_se_juge_dans_l_org_de_l_agent_pas_dans_l_accueil(live):
     with pytest.raises(AuthzDenied) as e:
         DR._tableau_ecrivable(t_accueil, proprio, agent_org)
     assert e.value.code == "datastore_not_found"
+
+
+def test_repointee_par_un_admin_la_recette_attend_son_proprietaire(live, monkeypatch):
+    """Le run agit avec les comptes du propriétaire : une autre personne qui change ce
+    qu'il joue l'éteint, et lui seul le rallume."""
+    from oto_mcp.capabilities import _acces_agent, _declencheur_recette as DR
+    monkeypatch.setattr(_acces_agent.roles, "is_org_admin",
+                        lambda sub, org_id: sub == "sub-admin")
+    monkeypatch.setattr(DR, "_tableau_ecrivable", lambda ds, sub, org_id: None)
+    t = _creer()
+    admin = ResolvedCtx(sub="sub-admin", org_id=ORG)
+
+    def retoucher(ctx, **kw):
+        _worker_recette_vivant()
+        return RT._triggers_sync(ctx, RT.TriggerInput(
+            op="update", trigger_id=t["id"], **kw))["trigger"]
+
+    # La même recette repassée à l'identique, ou le seul libellé : rien ne s'éteint.
+    assert retoucher(admin, recipe={"params": {"q": "x"}})["enabled"] is True
+    assert retoucher(admin, label="renommé")["enabled"] is True
+    # Le propriétaire qui change sa recette garde son agent allumé.
+    assert retoucher(_ctx(), recipe={"params": {"q": "z"}})["enabled"] is True
+    # Allumer dans le même geste est refusé, rien n'est écrit.
+    with pytest.raises(AuthzDenied) as e:
+        retoucher(admin, recipe={"params": {"q": "y"}}, enabled=True)
+    assert e.value.code == "trigger_awaiting_owner"
+    maj = retoucher(admin, recipe={"params": {"q": "y"}})
+    assert maj["enabled"] is False and maj["awaiting_owner"] is True
+    for geste in (dict(op="update", enabled=True), dict(op="run_now")):
+        with pytest.raises(AuthzDenied) as e:
+            RT._triggers_sync(admin, RT.TriggerInput(trigger_id=t["id"], **geste))
+        assert e.value.code in ("trigger_awaiting_owner", "trigger_owner_required",
+                                "trigger_owner_or_admin_required"), e.value.code
+    assert retoucher(_ctx(), enabled=True)["enabled"] is True
+
+
+FILTRE = [{"path": "type", "op": "eq", "value": 1}]
+
+#: (ce qui est posé, la même chose repassée, ce qui change vraiment), par champ.
+RECU_OU_FILTRE = {
+    "payload_mode": ({}, {"payload_mode": "ignore"}, {"payload_mode": "inline"}),
+    "payload_fields": (
+        {"payload_mode": "fields", "payload_fields": {"a": "a", "b": "b"}},
+        {"payload_mode": "fields", "payload_fields": {"b": "b", "a": "a"}},
+        {"payload_fields": {"a": "autre", "b": "b"}}),
+    "hook_filter": ({"hook_filter": FILTRE},
+                    {"hook_filter": [{**FILTRE[0], "if_missing": "pass"}]},
+                    # `true` n'est pas `1`, même si Python les dit égaux.
+                    {"hook_filter": [{**FILTRE[0], "value": True}]}),
+    "hook_filter retiré": ({"hook_filter": FILTRE}, {"hook_filter": FILTRE},
+                           {"hook_filter": []}),
+    "hook_filter posé": ({}, {"hook_filter": []}, {"hook_filter": FILTRE}),
+}
+
+
+@pytest.fixture(params=["admin", "editeur"])
+def un_autre(request, monkeypatch):
+    """Un autre que le propriétaire, qui peut modifier l'agent : `(contexte, préparer)`."""
+    from oto_mcp.capabilities import _acces_agent
+    if request.param == "admin":
+        monkeypatch.setattr(_acces_agent.roles, "is_org_admin",
+                            lambda sub, org_id: sub == "sub-admin")
+        return ResolvedCtx(sub="sub-admin", org_id=ORG), lambda t: None
+    return ResolvedCtx(sub=B, org_id=ORG), _partager_en_edition
+
+
+def _webhook(**pose):
+    return _creer(kind="webhook", cron=None,
+                  recipe={"slug": SLUG_EVT, "params": {"q": "x"}}, **pose)
+
+
+def _retoucher(ctx, t, **kw):
+    _worker_recette_vivant()
+    return RT._triggers_sync(ctx, RT.TriggerInput(
+        op="update", trigger_id=t["id"], **kw))["trigger"]
+
+
+def _stocke(t):
+    from oto_mcp import db
+    lu = db.get_trigger(t["id"], ORG)
+    return {c: lu[c] for c in ("payload_mode", "payload_fields", "hook_filter", "label",
+                               "enabled", "awaiting_owner", "updated_at")}
+
+
+@pytest.mark.parametrize("champ", RECU_OU_FILTRE)
+def test_ce_que_recoit_la_recette_change_par_un_autre_attend_son_proprietaire(
+        live, un_autre, champ):
+    """Ce que la recette reçoit et ce qui la fait partir suivent la règle de `recipe`."""
+    pose, pareil, neuf = RECU_OU_FILTRE[champ]
+    autre, preparer = un_autre
+    t = _webhook(**pose)
+    preparer(t)
+    # La valeur déjà posée, repassée : l'agent reste allumé, même allumé dans le geste.
+    avant = _stocke(t)
+    assert _retoucher(autre, t, **pareil)["enabled"] is True
+    assert _retoucher(autre, t, enabled=True, **pareil)["enabled"] is True
+    for c in ("payload_mode", "payload_fields", "hook_filter"):
+        assert _stocke(t)[c] == avant[c]
+    # Changer et allumer dans le même geste : refusé, rien n'est écrit.
+    avant = _stocke(t)
+    with pytest.raises(AuthzDenied) as e:
+        _retoucher(autre, t, label="autre", enabled=True, **neuf)
+    assert (e.value.status, e.value.code) == (403, "trigger_awaiting_owner")
+    assert _stocke(t) == avant
+    # Changer seul : écrit, éteint, et lui seul le rallume.
+    maj = _retoucher(autre, t, **neuf)
+    assert (maj["enabled"], maj["awaiting_owner"]) == (False, True)
+    for c, v in neuf.items():
+        assert json.dumps(maj[c] or [], sort_keys=True) == json.dumps(v or [], sort_keys=True)
+    with pytest.raises(AuthzDenied) as e:
+        _retoucher(autre, t, enabled=True)
+    assert e.value.code == "trigger_awaiting_owner"
+    assert _retoucher(_ctx(), t, enabled=True)["enabled"] is True
+
+
+@pytest.mark.parametrize("champ", RECU_OU_FILTRE)
+def test_le_proprietaire_garde_la_main_sur_ce_que_recoit_sa_recette(live, champ):
+    pose, _, neuf = RECU_OU_FILTRE[champ]
+    t = _webhook(**pose)
+    assert _retoucher(_ctx(), t, enabled=True, **neuf)["enabled"] is True
+    t = _webhook(**pose)
+    maj = _retoucher(_ctx(), t, **neuf)
+    assert maj["enabled"] is True and not maj["awaiting_owner"]
+
+
+def test_deja_eteint_change_par_un_autre_il_attend_quand_meme(live, un_autre):
+    """Éteint avant la retouche : sans la marque, un autre le rallumerait ensuite."""
+    autre, preparer = un_autre
+    t = _webhook()
+    preparer(t)
+    _retoucher(autre, t, enabled=False)
+    assert _retoucher(autre, t, hook_filter=FILTRE)["awaiting_owner"] is True
+    with pytest.raises(AuthzDenied) as e:
+        _retoucher(autre, t, enabled=True)
+    assert e.value.code == "trigger_awaiting_owner"

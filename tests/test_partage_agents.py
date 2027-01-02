@@ -47,7 +47,8 @@ def org(monkeypatch):
                         lambda ids, o: [{"id": 7, "org_id": ORG, "sub": agent["sub"]}]
                         if o == ORG and 7 in ids else [])
 
-    def _maj(i, o, champs, hors_abonnement_d_autrui=None, par=None):
+    def _maj(i, o, champs, hors_abonnement_d_autrui=None, par=None,
+             attendre_le_proprietaire=False):
         etat["ecrit"] = champs
         return {**agent, **champs}
     monkeypatch.setattr(db, "update_trigger", _maj)
@@ -487,7 +488,8 @@ def forfait(org, monkeypatch):
         return {7} if atteint and 7 in ids else set()
     monkeypatch.setattr(RT.db, "forfaits_pretes", _pretes)
 
-    def _maj(i, o, champs, hors_abonnement_d_autrui=None, par=None):
+    def _maj(i, o, champs, hors_abonnement_d_autrui=None, par=None,
+             attendre_le_proprietaire=False):
         h = hors_abonnement_d_autrui
         if (h and agent["model"] in runner_models.MODELES_PERSONNELS
                 and agent["sub"] != h and 7 not in _pretes([7], h)):

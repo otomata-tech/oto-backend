@@ -201,6 +201,26 @@ def test_le_lot_lit_chaque_lecture_dans_le_perimetre(monde):
     assert r["c"]["rows"] == []
 
 
+def test_demander_ses_colonnes_n_elargit_ni_les_lignes_ni_le_role(monde):
+    """`options.fields` : le périmètre filtre sur une colonne que la lecture ne demande
+    pas, et un champ que le RÔLE cache se refuse, app et lot."""
+    m = monde
+    out = _lire(m, m["p1"], options={"fields": ["name"]})
+    assert [r["name"] for r in out["rows"]] == ["Alpha"] and out["total"] == 1
+    assert "partner_id" not in out["rows"][0]
+    _apps(m, m["auteur"], op="set_scope", principal_type="user", principal_id=m["p1"])
+    _apps(m, m["auteur"], op="set_role", principal_type="user", principal_id=m["p1"],
+          role="aveugle")
+    assert _refus(_lire, m, m["p1"], options={"fields": ["status", "name"]}).code \
+        == "undeclared_field"
+    lu = _appel(m, m["p1"], action="batch", reads=[
+        {"id": "a", "action": "read_rows", "table": "fiches", "options": {"fields": ["name"]}},
+        {"id": "b", "action": "read_rows", "table": "fiches", "options": {"fields": ["status"]}}])
+    a, b = lu["results"]
+    assert (a["ok"], a["code"]) == (False, "undeclared_field")
+    assert b["ok"] and all("status" in r and "partner_id" not in r for r in b["rows"])
+
+
 def test_la_recherche_reste_dans_le_perimetre(monde):
     m = monde
     assert _noms(m, m["p1"], options={"q": "Beta"}) == []
@@ -717,7 +737,8 @@ def test_le_pret_ne_lit_jamais_plus_de_lignes_que_le_perimetre(monde):
     assert e.code == "app_author_not_lending"
     db.apps.poser_apps_act_as(m["org"], True)
     rev = _apps(m, m["auteur"], op="get")["app"]["rev"]
-    vu = _apps(m, m["auteur"], op="act_as", enabled=True, expected_rev=rev)["app"]
+    vu = _apps(m, m["auteur"], op="act_as", enabled=True, expected_rev=rev,
+               lend_to_all=True)["app"]
     assert vu["acts_as"]["tables"] == {"fiches": None}
     # Lire : sa fiche seule, partout (lignes, agrégat, lot, filtre de l'app).
     assert _noms(m, m["p1"]) == ["Alpha"]
@@ -1044,7 +1065,8 @@ def test_fichiers_par_le_pret_restent_dans_le_perimetre(dossiers):
     _ferme(m, m["p2"], m["b"], f["id"], code="app_author_not_lending")
     db.apps.poser_apps_act_as(m["org"], True)
     rev = _apps(m, m["auteur"], op="get")["app"]["rev"]
-    _apps(m, m["auteur"], op="act_as", enabled=True, expected_rev=rev)
+    _apps(m, m["auteur"], op="act_as", enabled=True, expected_rev=rev,
+               lend_to_all=True)
     assert _fichiers(m, m["p2"], m["b"]) == [f["id"]]
     a = _joindre(m, m["p1"], m["a"])
     assert db.apps.row_file_of(m["ns_id"], m["a"], a["id"])["uploaded_by"] == m["p1"]

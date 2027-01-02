@@ -83,7 +83,8 @@ uv pip install --python .venv/bin/python "pytest>=8.0" "pytest-asyncio>=0.24"
 # Tests À BASE (fixture `pg_dsn`) : elle prend `OTO_TEST_PG_DSN` s'il existe, sinon monte
 # un PostgreSQL JETABLE via docker (sur un POSTE ; la CI installe PostgreSQL sur le runner,
 # §Suite parallèle en CI) — étiqueté `oto-test=1`, `PGDATA` en tmpfs (aucun
-# volume), retiré au finalizer ET sur atexit/SIGTERM/SIGINT ; chaque session balaie
+# volume), rangé dans le `tests.slice` de l'utilisateur quand la suite y tourne (Docker sans root,
+# ses limites s'appliquent ; ailleurs rien ne change), retiré au finalizer ET sur atexit/SIGTERM/SIGINT ; chaque session balaie
 # d'abord les conteneurs étiquetés de plus de 2 h (#640, `tests/_pg_hygiene.py`). Un
 # `oto-test-pg-*` de plus d'une heure est un orphelin : `docker rm -f -v` (sans `-v`
 # le volume anonyme reste — c'était la fuite du chemin normal). Sans

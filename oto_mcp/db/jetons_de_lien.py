@@ -34,6 +34,12 @@ def aad_partage(share_id: int) -> str:
     return f"process_shares:{int(share_id)}:token"
 
 
+def aad_formulaire(link_id: int) -> str:
+    """Le lien PUBLIC d'un formulaire (`datastore_form_links`, `row_id` NULL) — les liens
+    d'une ligne ne sont pas scellés : montrés une fois, rangés par empreinte seule."""
+    return f"datastore_form_links:{int(link_id)}:token"
+
+
 def empreinte(jeton: str) -> str:
     """La clé de recherche d'un lien entrant (celle des invitations)."""
     return _hash_token(jeton)

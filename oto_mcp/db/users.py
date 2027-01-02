@@ -741,6 +741,8 @@ _SUB_COLUMNS = [
     ("org_model_subscription_modes", "repli_cle_plateforme_by"),
     # Qui a choisi QUAND l'abonnement se replie (22/11/2026) — même nature.
     ("org_model_subscription_modes", "repli_quand_by"),
+    # Qui a choisi les MODÈLES de repli (22/12/2026) — même nature.
+    ("org_model_subscription_modes", "repli_modeles_by"),
     # Les relances reçues, et qui les a déclenchées. Le TITULAIRE (`sub`) est sous
     # index unique partiel : l'UPDATE nu ci-dessous ne suffit pas seul, il est
     # précédé du retrait de l'étape 2 quinquies (`_UNIQUE_INDEX_SUB_TABLES`).
@@ -773,6 +775,10 @@ _SUB_COLUMNS = [
     ("apps", "acts_as"),
     # qui a écrit l'app ou son brouillon sans en être l'auteur : le journal suit la personne.
     ("apps", "edited_by"), ("apps", "draft_edited_by"),
+    # qui a écrit le manifeste et le HTML (`db/app_ecrivains.py`) : pareil.
+    ("apps", "manifest_by"), ("apps", "html_by"),
+    ("apps", "draft_manifest_by"), ("apps", "draft_html_by"),
+    ("app_revisions", "manifest_by"), ("app_revisions", "html_by"),
     # à qui un consentement de geste d'app a été donné — c'est aussi le journal des
     # gestes d'app : il suit la personne. Un consentement non brûlé ne vaut que deux
     # minutes ; repointé, il ne gêne rien (aucune unicité sur `sub`).
@@ -794,9 +800,15 @@ _SUB_COLUMNS = [
     # - qui a écrit un commentaire de ligne : une signature d'auteur (`mine`, le droit
     #   de retirer le sien se lisent par elle), hors PK, indexée, UPDATE nu.
     ("datastore_row_comments", "auteur_sub"),
+    # - qui a créé un formulaire public ou un de ses liens : attribution, hors PK,
+    #   indexée, UPDATE nu (le formulaire est à l'org, pas à son créateur).
+    ("datastore_forms", "created_by"), ("datastore_form_links", "created_by"),
     # - qui a écrit un commentaire de page : même signature, même UPDATE nu.
     ("doc_comments", "auteur_sub"),
     ("doc_comments", "resolved_by"),
+    # - qui a ouvert un tableau à un service écrivain : une signature, hors PK,
+    #   sans unicité, UPDATE nu.
+    ("datastore_service_writers", "granted_by"),
     # - qui a demandé un accès, et qui l'a décidé : des signatures (la boîte « envoyées »
     #   se lit par la première), hors PK, indexées. Le demandeur est sous index unique
     #   partiel : dédoublonné d'abord par `_UNIQUE_INDEX_SUB_TABLES`, puis repointé ici.
@@ -912,6 +924,24 @@ def repointer_patrimoine(conn, old_sub: str, new_sub: str, *,
     #    repointe. Sans ce pré-traitement, ces lignes partaient en CASCADE avec
     #    l'ancien compte à l'étape 4 : un canal de messagerie à reconnecter et
     #    des prêts à re-consentir, sans trace de ce qui a disparu.
+    #    L'abonnement d'abord : à famille égale, la règle générale garde la ligne du
+    #    survivant. Or une connexion ouverte puis abandonnée laisse une ligne SANS bac à
+    #    sable (`user_subscriptions.ouvrir_compte`) : elle cède la place au compte connecté
+    #    de l'ancien, qui serait sinon effacé avec sa session.
+    conn.execute(
+        "DELETE FROM user_model_subscriptions a WHERE a.sub = %s AND a.sandbox_id IS NULL "
+        "AND EXISTS (SELECT 1 FROM user_model_subscriptions b WHERE b.sub = %s "
+        "             AND b.famille = a.famille AND b.sandbox_id IS NOT NULL)",
+        (new_sub, old_sub))
+    #    Et le nom d'un compte est unique par personne, sans casse : un nom que le
+    #    survivant porte déjà prend son identifiant en suffixe, plutôt que de faire
+    #    échouer la fusion.
+    conn.execute(
+        "UPDATE user_model_subscriptions a "
+        "   SET label = left(a.label, 55) || ' (' || a.id || ')' "
+        " WHERE a.sub = %s AND EXISTS (SELECT 1 FROM user_model_subscriptions b "
+        "                               WHERE b.sub = %s AND lower(b.label) = lower(a.label))",
+        (old_sub, new_sub))
     for table, col, reste in _PK_SUB_TABLES:
         # `reste` VIDE = la colonne de sub est à elle seule la clé (PK `sub`
         # nue) : « la même ligne » veut alors dire « une ligne, n'importe
@@ -924,6 +954,20 @@ def repointer_patrimoine(conn, old_sub: str, new_sub: str, *,
             (old_sub, new_sub))
         conn.execute(f"UPDATE {table} SET {col}=%s WHERE {col}=%s",
                      (new_sub, old_sub))
+    #    Un prêt ou une ouverture désigne un COMPTE d'abonnement (`subscription_id`) :
+    #    ceux de l'ancien, dont l'abonnement vient de tomber au profit de celui du
+    #    survivant (même famille), désignent désormais ce dernier. Sinon ils resteraient
+    #    sur un identifiant effacé, donc inertes.
+    for table in ("user_model_subscription_loans", "user_model_subscription_orgs"):
+        conn.execute(
+            f"UPDATE {table} t SET subscription_id = ("
+            "    SELECT MIN(ab.id) FROM user_model_subscriptions ab"
+            "     WHERE ab.sub = t.sub AND ab.famille = t.famille) "
+            "WHERE t.sub = %s AND NOT EXISTS ("
+            "    SELECT 1 FROM user_model_subscriptions c WHERE c.id = t.subscription_id) "
+            "  AND EXISTS ("
+            "    SELECT 1 FROM user_model_subscriptions ab"
+            "     WHERE ab.sub = t.sub AND ab.famille = t.famille)", (new_sub,))
     # 2 quinquies. Colonnes de sub sous un INDEX UNIQUE qui n'est PAS la PK.
     #    Même geste qu'en 2 ter, mais la clé de « la même ligne » est celle de
     #    l'INDEX, pas celle de la table : la ranger en 2 ter aurait pris ses

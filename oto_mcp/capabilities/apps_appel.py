@@ -18,7 +18,8 @@ lectures, qui prenaient chacune une place des routes lourdes (8 en cours pour to
 processus) et rejouaient chacune l'authentification, l'app, son partage et ses tableaux.
 Le lot juge l'app UNE fois (sa cible, la même pour chaque lecture), puis chaque lecture
 EXACTEMENT comme un appel seul (`_lire`, le même code : son tableau, l'auteur, le
-lecteur) ; le refus de l'une est SA réponse, les autres sont servies. Une lecture d'un lot coûte au débit par jeton ce que coûte un
+lecteur) ; le refus de l'une est SA réponse, les autres sont servies. Des comptes permis qui
+lisent les mêmes lignes partagent une requête (`apps_fusion.py`). Une lecture d'un lot coûte au débit par jeton ce que coûte un
 appel (`routes_lourdes.debiter_en_plus`) ; le lot ne prend qu'une place de concurrence.
 
 **Un geste qui écrit, ajoute, lance ou dépose exige un jeton, demandé par l'ÉCRAN HÔTE**
@@ -113,13 +114,14 @@ import math
 import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Iterator, Literal, Optional
+from typing import Any, Iterator, Literal, Optional, Union
 
 import psycopg
 from pydantic import BaseModel, Field
 
 from .. import client_trace, config, db, geste, images_connues, ownership, roles, session_org
-from . import _acces_agent, apps_recettes_ouvertes
+from ..datastore.par_l_app import Portee
+from . import _acces_agent, apps_fusion, apps_recettes_ouvertes
 from ._authz import ORG_MEMBER
 from ._types import AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding
 from .apps_manifeste import (DATES, MAX_TEXTE_LIBRE, TEXTE_LIBRE, TYPES_LIBRES, lisible,
@@ -219,7 +221,8 @@ class AppCallInput(BaseModel):
     action: Action
     table: Optional[str] = Field(default=None, description="The table's name in the manifest.")
     # read_rows : limit, offset, order_by (un champ, ou une liste de clés), order_dir,
-    # filter (un objet, ou une liste avec des groupes `{any: [...]}`), q —
+    # filter (un objet, ou une liste avec des groupes `{any: [...]}`), q, fields (les
+    # seules colonnes à rendre, `_colonnes_demandees`) —
     # read_aggregate : group_by, metrics, filter — agent_runs : limit.
     options: dict = Field(default_factory=dict)
     agent: Optional[str] = Field(default=None, description="The agent's name in the manifest.")
@@ -499,7 +502,8 @@ def _au_role(sub: str, app: dict, as_role: Optional[str]) -> dict:
         # L'éditeur qui ESSAIE un rôle n'a pas de partage retenu : `$email` se résout
         # sur SA propre adresse vérifiée, `$share` ne trouve rien (aucune ligne), et
         # l'app ne lui ouvre aucun tableau.
-        choix = {"editeur": False, "role": as_role, "portees": [], "partages": []}
+        choix = {"editeur": False, "role": as_role, "portees": [], "partages": [],
+                 "sans_pret": apps_roles.choix_du_lecteur(sub, app)["sans_pret"]}
     else:
         choix = apps_roles.choix_du_lecteur(sub, app)
     role = choix["role"]
@@ -510,6 +514,7 @@ def _au_role(sub: str, app: dict, as_role: Optional[str]) -> dict:
         manifest, role, choix["portees"], lambda: _email_verifie(sub)))
     return {**app, "manifest": apps_roles.resserrer(manifest, role), "app_role": role,
             "row_scope": lignes, "partages_retenus": choix["partages"],
+            "sans_pret": choix["sans_pret"],
             "recettes_nommees": apps_roles.recettes_nommees(manifest, role)}
 
 
@@ -568,6 +573,9 @@ def _table(app: dict, alias: Optional[str], viewer: str,
     if par_app == "write" or (par_app == "read" and want == "read"):
         return ns, t, None
     preteur, raison = _preteur(app, ns, t, want)
+    if preteur is not None and app.get("sans_pret") \
+            and not ownership.owns(viewer, APP_RTYPE, str(app["id"])):
+        preteur, raison = None, _PARTAGEE_SANS
     if preteur is None:
         raise AuthzDenied(403, "app_author_not_lending",
                      f"You can't {want} the table “{alias}” yourself, and this app doesn't "
@@ -596,6 +604,29 @@ def _le_lecteur_peut(viewer: str, ns: str, want: str) -> bool:
         return False
     from ..datastore.core import make_store
     return make_store(viewer).peut_lire(ns)
+
+
+class Raison(str):
+    """Pourquoi un tableau n'est pas prêté : la phrase servie au lecteur, et son `code`,
+    servi aux éditeurs (`apps_pret.py`). Vide = prêté."""
+    code: Optional[str]
+
+    def __new__(cls, code: Optional[str], texte: str) -> "Raison":
+        self = super().__new__(cls, texte)
+        self.code = code
+        return self
+
+
+_SANS_CHAMPS = Raison("no_field_list", "the table is declared without a list of fields")
+_PARTAGEE_SANS = Raison("shared_without_data",
+                        "it was shared with you without the data it lends")
+_SANS_PARTAGE = Raison("cannot_share_table",
+                       "the person who lent their access can't share this table")
+
+
+def _sans_droit(want: str) -> Raison:
+    return Raison("cannot_read_table",
+                  f"the person who lent their access can't {want} this table")
 
 
 def prets_permis(org_id: Optional[int]) -> bool:
@@ -635,11 +666,11 @@ def _preteur(app: dict, ns: str, t: dict, want: str,
     if qui is None:
         return None, raison
     if not isinstance(t.get("fields"), list):
-        return None, "the table is declared without a list of fields"
+        return None, _SANS_CHAMPS
     if not ownership.can_govern(qui, ownership.TYPE_RESSOURCE_DATASTORE, ns):
-        return None, "the person who lent their access can't share this table"
+        return None, _SANS_PARTAGE
     if not ownership.can_access(qui, ownership.TYPE_RESSOURCE_DATASTORE, ns, want):
-        return None, f"the person who lent their access can't {want} this table"
+        return None, _sans_droit(want)
     return str(qui), ""
 
 
@@ -661,7 +692,7 @@ def _preteurs(app: dict, tables: dict[str, dict], want: str,
     bornes: dict[str, str] = {}
     for alias, t in tables.items():
         if not isinstance(t.get("fields"), list):
-            out[alias] = (None, "the table is declared without a list of fields")
+            out[alias] = (None, _SANS_CHAMPS)
         else:
             bornes[alias] = str(t["table"])
     lus = db.datastore_owners([int(ns) for ns in set(bornes.values())])
@@ -673,12 +704,30 @@ def _preteurs(app: dict, tables: dict[str, dict], want: str,
              if a_juger else {})
     for alias, ns in bornes.items():
         if not gouverne[ns]:
-            out[alias] = (None, "the person who lent their access can't share this table")
+            out[alias] = (None, _SANS_PARTAGE)
         elif not acces.get(ns, False):
-            out[alias] = (None, f"the person who lent their access can't {want} this table")
+            out[alias] = (None, _sans_droit(want))
         else:
             out[alias] = (str(qui), "")
     return {a: out[a] for a in tables}
+
+
+def preteur_perdu(app: dict) -> Optional[Raison]:
+    """La personne dont l'app prête l'accès (`acts_as`) ne peut PLUS le prêter : sortie de
+    l'org de l'app, ou ne gérant plus l'app. `None` = elle le peut toujours, que son prêt
+    soit suspendu ou non."""
+    qui, org = app["acts_as"], org_de_l_app(app)
+    if org is None or not roles.is_org_member(qui, int(org)):
+        return Raison("not_member", "the person who lent their access is no longer in the "
+                      "app's organization")
+    if not ownership.can_govern(qui, APP_RTYPE, str(app["id"])):
+        # Le prêt suit l'audience de l'app : tant qu'elle la gère, un autre gérant peut
+        # la repartager (une autre org comprise) sans suspendre le prêt — seule une
+        # écriture de l'état vivant le suspend. Elle le retire par `op=act_as
+        # enabled=false`. Qu'elle ne gère plus l'app, et le prêt tombe.
+        return Raison("not_manager", "the person who lent their access no longer manages "
+                      "this app")
+    return None
 
 
 def _pret_de_l_app(app: dict) -> tuple[Optional[str], str]:
@@ -686,23 +735,18 @@ def _pret_de_l_app(app: dict) -> tuple[Optional[str], str]:
     quand l'app prête encore l'accès de `qui`, sinon `(None, pourquoi)`."""
     qui = app.get("acts_as")
     if app.get("_brouillon"):
-        return None, "a draft preview never lends access"
+        return None, Raison("draft", "a draft preview never lends access")
     if not qui:
-        return None, "nobody lends their access to this app"
+        return None, Raison("not_lent", "nobody lends their access to this app")
     if not app.get("acts_as_current"):
-        return None, ("someone else changed the app since its access was lent: the "
-                      "person who lent it must approve this version and lend it again")
-    org = org_de_l_app(app)
-    if not prets_permis(org):
-        return None, "the app's organization doesn't let apps lend access"
-    if not roles.is_org_member(qui, int(org)):
-        return None, "the person who lent their access is no longer in the app's organization"
-    if not ownership.can_govern(qui, APP_RTYPE, str(app["id"])):
-        # Le prêt suit l'audience de l'app : tant qu'elle la gère, un autre gérant peut
-        # la repartager (une autre org comprise) sans suspendre le prêt — seule une
-        # écriture de l'état vivant le suspend. Elle le retire par `op=act_as
-        # enabled=false`. Qu'elle ne gère plus l'app, et le prêt tombe.
-        return None, "the person who lent their access no longer manages this app"
+        return None, Raison("not_approved", "someone else changed the app since its access "
+                            "was lent: the person who lent it must approve this version "
+                            "and lend it again")
+    if not prets_permis(org_de_l_app(app)):
+        return None, Raison("org_off", "the app's organization doesn't let apps lend access")
+    perdu = preteur_perdu(app)
+    if perdu is not None:
+        return None, perdu
     return str(qui), ""
 
 
@@ -827,11 +871,49 @@ def _entier(o: dict, cle: str, defaut: int) -> int:
     return v
 
 
-def _projeter(t: dict, row: dict) -> dict:
+def _colonnes_demandees(t: dict, o: dict) -> Optional[frozenset]:
+    """Les colonnes que CETTE lecture demande (`options.fields`), None quand elle n'en dit
+    rien (toutes celles que le manifeste ouvre). Elle ne peut que RESSERRER : un champ que
+    le manifeste n'ouvre pas est refusé comme au filtre et au tri (`lisible`)."""
+    demandes = o.get("fields")
+    if demandes is None:
+        return None
+    if (not isinstance(demandes, list) or not demandes
+            or not all(isinstance(f, str) and f for f in demandes)):
+        raise _refus(400, "invalid_fields",
+                     "`options.fields` is a non-empty list of column names.")
+    # Une couche (`champ.comment`) ou un chemin de liste (`tags[]`) passerait le contrôle
+    # par sa colonne de base puis serait écarté de la réponse : on le refuse.
+    if any("." in f or "[" in f for f in demandes):
+        raise _refus(400, "invalid_fields",
+                     "`options.fields` takes column names only, without `.` or `[`.")
+    caches = sorted({f for f in demandes if f not in _META and not lisible(t, f)})
+    if caches:
+        raise _refus(403, "undeclared_field",
+                     f"An app can only read the fields it declares (not {', '.join(caches)}).")
+    return frozenset(demandes)
+
+
+def _champs_du_store(t: dict, demandes: Optional[frozenset]) -> Optional[list[str]]:
+    """La projection que le store reçoit : les champs du manifeste, resserrés à ceux que
+    la lecture demande, plus les métadonnées que l'hôte relit. None = la ligne entière."""
+    champs = t.get("fields")
+    if champs is None and demandes is None:
+        return None
+    if champs is None:
+        # `*` vaudrait « toute la ligne » au store : ici, ce n'est le nom d'aucune colonne.
+        gardes = sorted(demandes - {"*"} - _META)
+    else:
+        gardes = [f for f in champs if isinstance(f, str) and (demandes is None or f in demandes)]
+    return gardes + sorted(_META - {"_id"})
+
+
+def _projeter(t: dict, row: dict, demandes: Optional[frozenset] = None) -> dict:
     fields = t.get("fields")
-    if fields is None:
+    if fields is None and demandes is None:
         return row
-    return {k: v for k, v in row.items() if k in fields or k in _META}
+    return {k: v for k, v in row.items() if k in _META or (
+        (fields is None or k in fields) and (demandes is None or k in demandes))}
 
 
 def _agent(app: dict, alias: Optional[str], org: Optional[int], viewer: str, *,
@@ -966,6 +1048,16 @@ def _geste_recette(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
                      f"everyone by publishing it: `oto_recipe op=publish slug={r['slug']} "
                      f"version={v['version']}`.")
     corps = v.get("body") or {}
+    if DR.tableaux_declares(corps):
+        # Ni le rôle, ni l'auteur, ni le lecteur ne seraient jugés sur ces tableaux-là.
+        raise _refus(409, "recipe_unavailable",
+                     f"The recipe “{inp.recipe}” declares other tables it writes (`tables`): "
+                     "from an app, a recipe writes the app's table only.")
+    if DR.cree_des_tableaux(corps):
+        raise _refus(409, "recipe_unavailable",
+                     f"The recipe “{inp.recipe}” declares `data_create_datastore`: a run "
+                     "started from an app can't link tables to a project. Run it with "
+                     "`oto_recipe op=run` or from a recipe agent.")
     ecrit = DR.ecritures_dehors(corps)
     if ecrit and app["app_role"] is not None and inp.recipe not in app["recettes_nommees"]:
         # Le manifeste ne porte pas les `writes` : jugé ici, sur la version épinglée.
@@ -973,6 +1065,16 @@ def _geste_recette(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
                      f"This recipe writes outside the app ({', '.join(ecrit)}): the app's "
                      "owner opens it to your role by naming it in the role's `recipes`.")
     DR._params_valides(corps, params)
+    supprime = DR.supprime_des_lignes(corps)
+    if supprime:
+        # Les lignes d'un tableau entier : il faut le droit d'en retirer dans l'app
+        # (`remove`, tel que le rôle le resserre), sans périmètre de lignes.
+        t = (app["manifest"].get("tables") or {}).get(r.get("table") or "") or {}
+        if t.get("remove") is not True or str(t.get("table")) in app["row_scope"]:
+            raise _refus(403, "recipe_not_open_to_role",
+                         f"The recipe “{inp.recipe}” deletes rows, and you may not remove "
+                         "rows of its table in this app: its owner declares `remove: true` "
+                         "on that table and keeps it in your role, without a row scope.")
     datastore = None
     if r.get("table"):
         t = (app["manifest"].get("tables") or {}).get(r["table"]) or {}
@@ -1027,13 +1129,17 @@ def _geste_recette(ctx: ResolvedCtx, app: dict, inp: AppCallInput):
         texte += ", with " + ", ".join(f"{k} = {_valeur(x)}" for k, x in params.items())
     if r.get("table"):
         texte += f", writing into table “{r['table']}”"
+    if supprime:
+        texte += (f"; it deletes rows of table “{r['table']}” (no trash, at most "
+                  f"{code_recette.PLAFOND_SUPPRESSIONS} per run)")
     if parent is not None:
         texte += f" and marking the rows it goes through in table {parent}"
     appelle = [o for o in outils if o != "oto_recipe"]
     if appelle:
         texte += f"; with your own accounts and access, it may call {', '.join(appelle)}"
     if "data_rows" in appelle:
-        texte += " (data_rows: any table you can read)"
+        texte += (" (data_rows: this organization's tables and its teams', and the one it "
+                  "writes into)")
     if ecrit:
         texte += f"; outside the app, it may write with {', '.join(ecrit)}"
     envois = ec.envoient(ecrit) if corps.get("allow_sending") else []
@@ -2166,7 +2272,8 @@ def _noter_lu(app: dict, alias: Optional[str], action: str, out: dict, portee) -
     ns = str(t.get("table") or "")
     if not ns.isdigit():
         return
-    lues.append((int(ns), "app" if ns in portee.servis else "own",
+    acces = ("lent" if ns in portee.pretes else "app" if ns in portee.servis else "own")
+    lues.append((int(ns), acces,
                  action == "read_rows", len(out.get("rows") or ())))
 
 
@@ -2245,7 +2352,8 @@ def _lot(ctx: ResolvedCtx, inp: AppCallInput) -> dict:
     """Un lot de lectures (`action: "batch"`) : la forme du lot, puis le débit (une
     lecture = un appel), puis l'app UNE fois — un refus là (app inconnue, auteur
     inconnu, brouillon) refuse tout le lot, comme il refuserait chaque appel —, puis
-    chaque lecture, jugée par `_lire` comme un appel seul, dans UN emprunt au pool."""
+    chaque lecture, jugée par `_lire` comme un appel seul, dans UN emprunt au pool. Les
+    comptes qui peuvent partager une lecture s'exécutent à la fin (`apps_fusion`)."""
     reads = inp.reads
     autres = [k for k in ("table", "agent", "recipe", "params", "row_id", "field", "value",
                           "expected_revision", "values", "input", "job_id", "files", "file_id",
@@ -2270,27 +2378,42 @@ def _lot(ctx: ResolvedCtx, inp: AppCallInput) -> dict:
     _debiter(len(reads) - 1)
     with db.reuse_connection():
         app = _app_pour(ctx, inp.app_id, inp.draft, as_role=inp.as_role)
-        results = []
+        a_differer = apps_fusion.candidates(app, reads)
+        issues: list = [None] * len(reads)
+        differees: dict[int, apps_fusion.Differee] = {}
         with _par_l_app(ctx.sub, app) as portee:
-            for r in reads:
+            for i, r in enumerate(reads):
                 try:
                     lu = _lecture_du_lot(inp, r)
-                    out = _lire(ctx, app, lu.action, lu.table, lu.options or {})
-                    _noter_lu(app, lu.table, lu.action, out, portee)
-                    results.append({"id": r["id"], "ok": True, **out})
-                except AuthzDenied as d:
-                    results.append({"id": r["id"], "ok": False, "status": d.status,
-                                    "code": d.code, "detail": d.message or None,
-                                    **({"details": d.details} if d.details else {})})
-                except psycopg.errors.QueryCanceled:
-                    # La borne `statement_timeout` du pool a coupé CETTE lecture : l'emprunt
-                    # est en autocommit (`reuse_connection`), donc seule elle échoue, et
-                    # les suivantes restent servies sur la même connexion.
-                    results.append({"id": r["id"], "ok": False, "status": 503,
-                                    "code": READ_TIMEOUT,
-                                    "detail": "This read took too long and was stopped: "
-                                              "narrow it (filter, limit) or retry it alone."})
-    return {"results": results}
+                    if i in a_differer:
+                        differees[i] = _lire(ctx, app, lu.action, lu.table, lu.options or {},
+                                             differer=portee)
+                    else:
+                        issues[i] = _lire(ctx, app, lu.action, lu.table, lu.options or {})
+                except (AuthzDenied, psycopg.errors.QueryCanceled) as e:
+                    issues[i] = e
+            for i, lue in apps_fusion.executer(differees).items():
+                issues[i] = lue if isinstance(lue, Exception) else {"groups": lue}
+            for r, issue in zip(reads, issues):
+                if not isinstance(issue, Exception):
+                    _noter_lu(app, r["table"], r["action"], issue, portee)
+    return {"results": [_reponse_du_lot(r["id"], issue) for r, issue in zip(reads, issues)]}
+
+
+def _reponse_du_lot(id_: str, issue) -> dict:
+    """La réponse d'UNE lecture d'un lot : ce qu'elle a lu, ou ce qui l'a arrêtée."""
+    if isinstance(issue, AuthzDenied):
+        return {"id": id_, "ok": False, "status": issue.status, "code": issue.code,
+                "detail": issue.message or None,
+                **({"details": issue.details} if issue.details else {})}
+    if isinstance(issue, psycopg.errors.QueryCanceled):
+        # La borne `statement_timeout` du pool a coupé CETTE lecture, ou la requête qu'elle
+        # partageait : l'emprunt est en autocommit (`reuse_connection`), donc elle seule
+        # échoue, et les autres restent servies sur la même connexion.
+        return {"id": id_, "ok": False, "status": 503, "code": READ_TIMEOUT,
+                "detail": "This read took too long and was stopped: "
+                          "narrow it (filter, limit) or retry it alone."}
+    return {"id": id_, "ok": True, **issue}
 
 
 def _lecture_du_lot(inp: AppCallInput, r: dict) -> AppCallInput:
@@ -2578,14 +2701,19 @@ def _fichiers_de_la_ligne(ctx: ResolvedCtx, app: dict, inp: AppCallInput, o: dic
             "expires_in": FILE_URL_TTL}
 
 
-def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dict) -> dict:
+def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dict,
+          differer: Optional[Portee] = None) -> Union[dict, apps_fusion.Differee]:
     """UNE lecture de tableau d'une app (`read_rows`, `read_aggregate`), l'app déjà
     jugée : le même code, donc les mêmes contrôles (le tableau, son org, l'auteur, puis
     le lecteur par le store), pour un appel seul et pour CHAQUE lecture d'un lot —
-    aucun jugement de tableau n'est partagé entre les lectures d'un lot."""
+    aucun jugement de tableau n'est partagé entre les lectures d'un lot. `differer`
+    (la portée du lot) : un agrégat est jugé et construit pareil, mais rendu sans être
+    exécuté (`_lot`)."""
     from .datastore import rows as R
 
     ns, t, preteur = _table(app, alias, ctx.sub)
+    from ..datastore import par_l_app
+    par_l_app.prete(ns, preteur is not None)
     # Le périmètre de lignes du lecteur part dans `filters` — la forme riche, en ET avec
     # le `filter` de l'app (`_filter_clauses`) et avec la recherche `q` (`_ds_where`) :
     # aucun argument de l'app ne le remplace, ni ne l'élargit. Il se résout sur le
@@ -2603,22 +2731,23 @@ def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dic
         # La projection DESCEND au store quand l'app déclare ses champs : il ne décode et
         # n'aplatit que ces colonnes (`page_rows(fields=…)`), au lieu de toute la ligne
         # jetée ensuite par `_projeter`. Les métadonnées que l'hôte relit (`_revision`
-        # pour écrire contre la version montrée, les dates) sont demandées avec.
-        champs = t.get("fields")
+        # pour écrire contre la version montrée, les dates) sont demandées avec. Une
+        # lecture peut la resserrer encore (`options.fields`) : une colonne lourde qu'un
+        # écran n'affiche pas ne quitte pas la base.
+        demandes = _colonnes_demandees(t, o)
         limit = min(max(_entier(o, "limit", 50), 1), MAX_ROWS)
         offset = max(_entier(o, "offset", 0), 0)
         q = q if isinstance(q, str) and q else None
         borne = TOTAL_MAX_APP_RECHERCHE if q else TOTAL_MAX_APP
         entree = R.ListRowsInput(
             datastore=ns, limit=limit,
-            fields=(None if champs is None
-                    else [f for f in champs if isinstance(f, str)] + sorted(_META - {"_id"})),
+            fields=_champs_du_store(t, demandes),
             offset=offset, order_by=order_by, order_dir=order_dir, then_by=then_by,
             q=q, filters=_filtres(t, o.get("filter"), portee),
             total_max=max(borne, offset + limit + 1))
         with _sous(ctx, app, preteur) as qui:
             page = R._list_rows(qui, entree)
-        return {"rows": [_projeter(t, r) for r in page.get("rows") or []],
+        return {"rows": [_projeter(t, r, demandes) for r in page.get("rows") or []],
                 "total": page.get("total"),
                 "total_capped": bool(page.get("total_capped"))}
 
@@ -2642,6 +2771,10 @@ def _lire(ctx: ResolvedCtx, app: dict, action: str, alias: Optional[str], o: dic
     entree = R.AggregateInput(datastore=ns, group_by=group_by, metrics=json.dumps(propres),
                               filters=_filtres(t, o.get("filter"), portee))
     with _sous(ctx, app, preteur) as qui:
+        if differer is not None:
+            pret = R._preparer_aggregate(qui, entree)
+            return apps_fusion.Differee(
+                pret, (qui.sub, qui.org_id, preteur, ns in differer.servis))
         out = R._aggregate(qui, entree)
     return {"groups": out.get("groups") or []}
 

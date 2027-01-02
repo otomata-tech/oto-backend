@@ -70,6 +70,9 @@ SANS_DEBIT = frozenset({
     "fr_stock_enrich",
     # fullenrich — the result read is free; the submission debits.
     "fullenrich_result",
+    # pipecorn — `pipecorn_act` is refused on any key but the caller's own, before anything is
+    # sent (`tools/pipecorn_account.py`): it never runs on the platform key.
+    "pipecorn_act",
     # monid — only a run debits.
     "monid_endpoint", "monid_runs", "monid_wallet",
     # connectors whose platform key never debited the quota.
@@ -102,7 +105,7 @@ SANS_DEBIT = frozenset({
     "linkedin_unipile", "linkedin_unipile_act", "linkedin_unipile_account",
     "linkedin_unipile_facets", "linkedin_unipile_job",
     "linkedin_unipile_network", "linkedin_unipile_post", "linkedin_unipile_profile",
-    "linkedin_unipile_search",
+    "linkedin_unipile_recruiter", "linkedin_unipile_search",
     "whatsapp", "whatsapp_act", "telegram", "telegram_act", "instagram", "instagram_act",
 })
 

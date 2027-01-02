@@ -625,7 +625,7 @@ def grant_resource(
     resource_type: str, resource_id: str, principal_type: str, principal_id: str,
     permission: Optional[str] = None, granted_by: Optional[str] = None,
     role: Optional[str] = None, ttl_days: Optional[int] = None,
-    clear_expiry: bool = False,
+    clear_expiry: bool = False, app_sans_pret: Optional[bool] = None,
 ) -> Optional[object]:
     """Accorde (ou met à jour) un RÔLE à un principal sur une ressource (ADR 0048).
     `role` ∈ {viewer, editor, manager} prime ; à défaut `permission` read/write est mappé
@@ -646,7 +646,11 @@ def grant_resource(
     pas) ; un partage neuf ou repris ÉCHU en tire une neuve : ce qui avait été ouvert
     sous l'ancien (`app_table_access`) ne revit pas sous lui. Ce qui BORNE un partage
     d'app — son rôle d'app (`app_role`) et son périmètre de lignes (`app_scope`) — reste
-    dans tous les cas, échu compris : seul un retrait l'efface."""
+    dans tous les cas, échu compris : seul un retrait l'efface.
+
+    `app_sans_pret` (`capabilities/apps_pret.py`) : vrai, un partage d'app neuf ou repris
+    échu ne montre pas les données que l'app prête, un partage VIVANT garde ce qu'il
+    montrait ; faux, il les montre ; None, inchangé."""
     if ttl_days is not None and clear_expiry:
         raise ValueError("ttl_days et clear_expiry s'excluent : poser une échéance, ou la retirer")
     if ttl_days is not None and (isinstance(ttl_days, bool) or int(ttl_days) < 1):
@@ -659,10 +663,10 @@ def grant_resource(
         row = conn.execute(
             "INSERT INTO resource_grants "
             "(resource_type, resource_id, principal_type, principal_id, permission, role, "
-            " granted_by, expires_at, share_id) "
+            " granted_by, expires_at, share_id, app_sans_pret) "
             "VALUES (%(rt)s, %(rid)s, %(pt)s, %(pid)s, %(perm)s, %(role)s, %(by)s, "
             "        NOW() + make_interval(days => %(ttl)s::int), "
-            "        nextval('resource_grants_share_id_seq')) "
+            "        nextval('resource_grants_share_id_seq'), %(sans)s) "
             "ON CONFLICT (resource_type, resource_id, principal_type, principal_id) "
             "DO UPDATE SET permission = EXCLUDED.permission, role = EXCLUDED.role, "
             "granted_by = EXCLUDED.granted_by, "
@@ -676,11 +680,14 @@ def grant_resource(
             # (`docs/apps.md` § Rôles d'une app, § Périmètre de lignes).
             f"share_id = CASE WHEN {vivant} "
             "                THEN COALESCE(resource_grants.share_id, EXCLUDED.share_id) "
-            "                ELSE EXCLUDED.share_id END "
+            "                ELSE EXCLUDED.share_id END, "
+            f"app_sans_pret = CASE WHEN %(sans)s::boolean IS DISTINCT FROM FALSE AND {vivant} "
+            "                     THEN resource_grants.app_sans_pret "
+            "                     ELSE EXCLUDED.app_sans_pret END "
             "RETURNING expires_at",
             {"rt": resource_type, "rid": resource_id, "pt": principal_type,
              "pid": principal_id, "perm": eff_perm, "role": eff_role, "by": granted_by,
-             "ttl": ttl, "clear": clear_expiry},
+             "ttl": ttl, "clear": clear_expiry, "sans": app_sans_pret},
         ).fetchone()
     return row["expires_at"] if row else None
 

@@ -393,6 +393,8 @@ chemins = [
   "oto_mcp/db/usage_org.py",
   "oto_mcp/db/platform_instructions.py",
   "oto_mcp/db/portee.py",
+  "oto_mcp/db/lecture_unique.py",
+  "oto_mcp/db/agregats.py",
   "oto_mcp/db/query.py",
   "oto_mcp/db/revision.py",
   "oto_mcp/db/sub_aliases.py",
@@ -518,9 +520,12 @@ sources = [
   "oto_mcp/db/valeurs_servies.py",
   "oto_mcp/db/cle_metier.py",
   "oto_mcp/db/schema/datastore.py",
+  "oto_mcp/db/ecrivains_de_service.py",
   "oto_mcp/db/row*.py",
   "oto_mcp/tools/datastore*.py",
   "oto_mcp/api/datastore*.py",
+  "oto_mcp/db/formulaires.py",
+  "oto_mcp/api/formulaire*.py",
 ]
 tests = [
   "tests/datastore/test_*.py",
@@ -543,6 +548,8 @@ tests = ["tests/**/test_service_commerce*.py", "tests/**/test_coupure_du_coeur.p
 nom = "runner et automatisations"
 sources = [
   "oto_mcp/runner_*.py",
+  # Le filtre des livraisons d'un webhook (`runner_hook.enfiler`).
+  "oto_mcp/hook_filtre.py",
   # La signature HMAC d'une source décrite par des paramètres (`runner_hook`, schéma `hmac`).
   "oto_mcp/signature_hmac.py",
   "oto_mcp/run_*.py",
@@ -590,6 +597,7 @@ tests = [
   "tests/**/test_repli*.py",
   "tests/**/test_migration_20261212_repli_plateforme.py",
   "tests/**/test_migration_20261215_repli_quand.py",
+  "tests/**/test_migration_20270102_repli_modeles.py",
   "tests/**/test_declencheur*.py",
   "tests/**/test_webhook*.py",
   "tests/**/test_slack_events.py",
@@ -598,6 +606,7 @@ tests = [
   "tests/api/test_slack_reglage_rest.py",
   "tests/**/test_migration_20261109_slack_mention_only.py",
   "tests/**/test_migration_20261119_slack_mention_dflt.py",
+  "tests/**/test_migration_20270101_slack_mention_org.py",
   "tests/**/test_slack_post_note_l_agent.py",
   "tests/**/test_portee_runner.py",
   "tests/**/test_trigger*.py",
@@ -611,7 +620,9 @@ tests = [
   "tests/**/test_regions_de_modeles*.py",
   "tests/api/test_regions_de_modeles_rest.py",
   "tests/**/test_modeles_eteints*.py",
+  "tests/**/test_migration_20270102_claude_plans_only.py",
   "tests/api/test_modeles_eteints_rest.py",
+  "tests/**/test_modele_au_choix.py",
   "tests/**/test_modeles_ouverts_openrouter.py",
 ]
 
@@ -690,6 +701,7 @@ sources = [
   "oto_mcp/capabilities/apps.py",
   "oto_mcp/capabilities/apps_manifeste.py",
   "oto_mcp/capabilities/apps_appel.py",
+  "oto_mcp/capabilities/apps_fusion.py",
   "oto_mcp/capabilities/apps_roles.py",
   "oto_mcp/capabilities/apps_recettes_ouvertes.py",
   "oto_mcp/capabilities/apps_garde_fous.py",
@@ -698,6 +710,8 @@ sources = [
   "oto_mcp/capabilities/apps_reprise.py",
   "oto_mcp/capabilities/apps_retraits.py",
   "oto_mcp/capabilities/apps_html.py",
+  "oto_mcp/capabilities/apps_js.py",
+  "oto_mcp/capabilities/apps_marque.py",
   "oto_mcp/capabilities/apps_versions.py",
   "oto_mcp/capabilities/apps_source.py",
   "oto_mcp/capabilities/apps_arbre.py",
@@ -706,10 +720,14 @@ sources = [
   "oto_mcp/db/apps.py",
   "oto_mcp/db/app_versions.py",
   "oto_mcp/db/app_arbres.py",
+  "oto_mcp/db/app_ecrivains.py",
+  "oto_mcp/db/app_elargi.py",
   "oto_mcp/db/schema/apps.py",
   "oto_mcp/apps_lecteurs_actifs.py",
   "oto_mcp/apps_standard_compte.py",
   "oto_mcp/capabilities/apps_verrou.py",
+  "oto_mcp/capabilities/apps_pret.py",
+  "oto_mcp/capabilities/apps_pret_contract.py",
   "oto_mcp/images_connues.py",
   "oto_mcp/images_connues_worker.py",
   "oto_mcp/db/images_connues.py",

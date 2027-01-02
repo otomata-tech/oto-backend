@@ -14,6 +14,7 @@ from ...connectors import adresse_de_carte, api_apps
 from ... import providers, credentials_store, group_store
 from .._authz import GROUP_ADMIN_OF
 from .._refus_de_pose import REFUS_DE_POSE, refus_de_pose
+from .._avis_de_retrait import avis_de_retrait
 from .._retrait_hubspot import REFUS_DE_DESINSTALLATION, desinstaller_avant_retrait
 from .._types import (AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding)
 from ..registry import CAPABILITIES
@@ -93,6 +94,8 @@ class GroupSecretDeleted(BaseModel):
     group_id: int
     provider: str
     deleted: bool
+    # Ce que ce retrait ne retire pas chez le fournisseur (`_avis_de_retrait`).
+    warning: Optional[str] = None
 
 
 def _set_secret(ctx: ResolvedCtx, inp: SetGroupSecretInput) -> dict:
@@ -139,8 +142,10 @@ def _set_secret(ctx: ResolvedCtx, inp: SetGroupSecretInput) -> dict:
 def _delete_secret(ctx: ResolvedCtx, inp: DeleteGroupSecretInput) -> dict:
     account = (inp.account or "").strip()
     desinstaller_avant_retrait(inp.provider, "group", str(inp.group_id), account)
+    avis = avis_de_retrait(inp.provider, "group", str(inp.group_id), account)
     deleted = group_store.delete_group_secret(inp.group_id, inp.provider, account=account)
-    return {"ok": True, "group_id": inp.group_id, "provider": inp.provider, "deleted": deleted}
+    return {"ok": True, "group_id": inp.group_id, "provider": inp.provider, "deleted": deleted,
+            "warning": avis}
 
 
 CAPABILITIES += [

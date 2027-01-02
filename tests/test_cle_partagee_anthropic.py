@@ -772,10 +772,10 @@ def test_la_cle_du_modele_est_son_id_sans_date():
     assert tours.cle_du_modele("claude-sonnet-5-20261001") == "claude-sonnet-5"
     assert tours.cle_du_modele("claude-haiku-4-5") == "claude-haiku-4-5"
     # Un numéro de version court n'est jamais une date : seuls huit chiffres en fin partent.
-    assert tours.cle_du_modele("claude-opus-5-5") == "claude-opus-5-5"
+    assert tours.cle_du_modele("claude-opus-5-6") == "claude-opus-5-6"
     assert tours.cle_du_modele("claude-haiku-4-5-20251001") == "claude-haiku-4-5"
     assert tours.cle_du_modele("claude-fable-5-1") == "claude-fable-5-1"
-    assert tours.cle_du_modele("claude-sonnet-5-5-20261001") == "claude-sonnet-5-5"
+    assert tours.cle_du_modele("claude-sonnet-5-6-20261001") == "claude-sonnet-5-6"
     assert tours.fonction_du_modele("claude-opus-5-20261101") == "messages:claude-opus-5"
     assert tours.fonction_du_modele(None) is None and tours.fonction_du_modele(" ") is None
 

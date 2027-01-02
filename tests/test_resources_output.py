@@ -354,6 +354,8 @@ _REJOUES = {
     "email_required", "doc_viewer_only", "publication_unsupported", "forbidden", "group_not_visible",
     "group_outside_resource_org", "credentials_project_share_only",
     "inherit_beyond_sharer_rights",
+    # Rejoué sur base réelle dans `tests/test_apps_partage_a_qui_db.py`.
+    "lend_data_app_share_only", "cannot_extend_lending",
     # #1176 : rejoué sur base réelle, les deux surfaces, dans
     # `tests/test_publication_exige_appartenance_1176.py`.
     "publish_requires_membership",

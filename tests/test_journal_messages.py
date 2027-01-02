@@ -73,6 +73,8 @@ SANS_MESSAGE = {
             "api_post make_run_scenario n8n_activate_workflow phantombuster_launch_agent "
             "routine_fire zapier_execute_action",
         "masqué par sa propre déclaration (arguments `personal`)": "skipcall_act",
+        "audience publicitaire : personnes et entreprises masquées par `SECRET_TOOL_ARGS`":
+            "linkedin_ads_act",
         "plateforme : comptes, organisations, agents, contenus":
             "oto_account_access oto_admin_agent_repair oto_admin_invite oto_admin_key_grant "
             "oto_admin_org_member oto_admin_signal oto_admin_tenant oto_apps oto_doc "
@@ -131,8 +133,8 @@ LISIBLES = {
     "lemlist_task": {_COMPTE: "assigned_to", _REGLAGE: "task_type due_date priority filters"},
     "lightfield_act": {_COMPTE: "sender"},
     "lightfield_emails": {_COMPTE: "sender", _REGLAGE: "filters"},
-    "linkedin_unipile_act": {_REGLAGE: "reaction action value api stage",
-                             _IDENTIFIANT: "shared_secret"},
+    "linkedin_unipile_act": {_REGLAGE: "reaction action value api stage inbox budget",
+                             _IDENTIFIANT: "shared_secret", _PERSONNEL: "code"},
     "luma_act": {_REGLAGE: "recipient_groups scheduled_for"},
     "luma_blasts": {_REGLAGE: "recipient_groups scheduled_for"},
     "luma_event_admin": {_FICHE: "fields"},
@@ -387,6 +389,22 @@ def test_ni_l_enveloppe_ni_la_cible_ne_gardent_le_message(monkeypatch, arguments
         assert ligne["ok"] is False and ligne["error"], ligne
     # Le relevé de la cible dit à ce qui l'a lancée de taire l'erreur.
     assert any(r.get(calllog._MESSAGE_DE_LA_CIBLE) for r in releves)
+
+
+@pytest.mark.parametrize("tool,arguments", [
+    ("linkedin_unipile_search", {"keywords": "Camille Fictive", "api": "recruiter"}),
+    ("linkedin_unipile_search", {"advanced_keywords": {"last_name": "Camille Fictive"}}),
+    ("linkedin_unipile_search", {"recruiter_filters": {"first_name": "Camille Fictive",
+                                                       "notes": "Camille Fictive"}}),
+    ("linkedin_unipile_search", {"url": "https://example.test/?q=Camille Fictive"}),
+    ("linkedin_unipile_recruiter", {"op": "pipeline", "project_id": "p1",
+                                    "filters": {"tags": ["Camille Fictive"]}}),
+    ("linkedin_unipile_recruiter", {"op": "projects", "keywords": "Camille Fictive"}),
+])
+def test_les_criteres_d_une_recherche_partent_en_empreinte_et_l_erreur_reste(tool, arguments):
+    assert "Camille Fictive" not in _texte(calllog.truncated_args(arguments, tool=tool))
+    assert calllog.erreur_journalisable(tool, RuntimeError("recherche refusée"), arguments) == (
+        "recherche refusée")
 
 
 def test_reduire_est_idempotent():

@@ -99,8 +99,11 @@ def _ouvrir(sub, org, famille=_F):
     """L'abonnement personnel de `sub` OUVERT dans `org` (08/10/2026)."""
     from oto_mcp.db._conn import _connect
     with _connect() as conn:
-        conn.execute("INSERT INTO user_model_subscription_orgs (sub, famille, org_id) "
-                     "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", (sub, famille, org))
+        conn.execute("INSERT INTO user_model_subscription_orgs "
+                     "(sub, famille, org_id, subscription_id) "
+                     "SELECT ab.sub, ab.famille, %s, ab.id FROM user_model_subscriptions ab "
+                     "WHERE ab.sub = %s AND ab.famille = %s ON CONFLICT DO NOTHING",
+                     (org, sub, famille))
 
 
 def _travail(org, sub, model="sub:sonnet", famille=_F, ouvert=True):
@@ -155,17 +158,22 @@ def test_repli_personnel_plafond_futur(live):
 
     assert row is not None, "un plafond FUTUR, sans autre obstacle, se replie"
     assert row["id"] == jid
-    assert row["payload"]["model"] == "claude-sonnet-5-5"
+    assert row["payload"]["model"] == "claude-sonnet-5-6"
     assert row["payload"]["model_family"] == "anthropic"
     repli = row["payload"]["_plateforme"]["repli"]
     assert repli["from_model"] == "sub:sonnet"
     assert repli["from_family"] == "claude_subscription"
-    assert repli["to_model"] == "claude-sonnet-5-5"
+    assert repli["to_model"] == "claude-sonnet-5-6"
     assert repli["to_family"] == "anthropic"
     assert repli["mode"] == "personnel"
     assert repli["reason"] == "paused_limit"
     assert repli["reset_at"] is not None
     assert _etat(jid)["status"] == "claimed"
+    from oto_mcp.db._conn import _connect
+    with _connect() as conn:
+        assert conn.execute("SELECT claimed_at IS NOT NULL AS note FROM runner_jobs "
+                            "WHERE id = %s", (jid,)).fetchone()["note"], \
+            "la prise d'un repli note l'instant de la réservation"
 
 
 def test_pas_de_repli_dans_une_org_ou_l_abonnement_n_est_pas_ouvert(live):
@@ -579,7 +587,7 @@ def test_une_cle_illisible_a_la_remise_DEFAIT_le_repli(live, monkeypatch):
     assert remis["payload"]["model_family"] == "claude_subscription"
     assert "repli" not in remis["payload"]["_plateforme"], "le repli est défait"
     defait = remis["payload"]["_plateforme"]["repli_defait"]
-    assert defait["to_model"] == "claude-sonnet-5-5", "mais il reste TRAÇABLE"
+    assert defait["to_model"] == "claude-sonnet-5-6", "mais il reste TRAÇABLE"
     assert "illisible" in defait["raison"]
     assert vraie_lecture is not None
 

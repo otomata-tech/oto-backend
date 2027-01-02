@@ -438,7 +438,8 @@ def recettes_nommees(manifest: dict, role: Optional[str]) -> list[str]:
 
 
 def choix_du_lecteur(sub: str, app: dict) -> dict:
-    """Ce qui borne `sub` dans `app` (manifeste servi) : `{editeur, role, portees}`.
+    """Ce qui borne `sub` dans `app` (manifeste servi) : `{editeur, role, portees,
+    partages, sans_pret}`.
 
     - `editeur` : `sub` peut modifier l'app — ni rôle ni périmètre ne le bornent ;
     - `role` : le rôle d'app de son partage — nominatif, puis d'équipe, puis d'org ; à
@@ -454,7 +455,9 @@ def choix_du_lecteur(sub: str, app: dict) -> dict:
       accès se jugent sur le même ensemble de partages — un partage d'org à périmètre
       n'ouvre rien à qui en tient un plus précis sans périmètre. Vide pour un éditeur :
       il n'est borné ni par un rôle ni par un périmètre, et l'app ne lui ouvre aucun
-      tableau (`docs/apps.md` § Accès par l'app)."""
+      tableau (`docs/apps.md` § Accès par l'app) ;
+    - `sans_pret` : il ne tient l'app que par des partages faits SANS ses données
+      (`apps_pret.py`) — son propriétaire se juge à part (`apps_appel._table`)."""
     from .. import db, ownership
     from .apps import APP_RTYPE
 
@@ -462,6 +465,7 @@ def choix_du_lecteur(sub: str, app: dict) -> dict:
     roles = manifest.get("roles") or {}
     rid = str(app["id"])
     partages = db.apps.app_shares_of(rid, list(ownership.accessor_scope(sub).principal_pairs()))
+    sans_pret = bool(partages) and all(g["app_sans_pret"] for g in partages)
     types = ("user", "group", "org")
 
     def retenus(gs: list[dict]) -> list[tuple[str, str]]:
@@ -476,9 +480,10 @@ def choix_du_lecteur(sub: str, app: dict) -> dict:
         # « peut-il la modifier ? » est déjà posée par l'appel, `peut_cliquer` ; celle de
         # l'accès par l'app, par `_par_l_app`, qui ne sert jamais un éditeur).
         return {"editeur": False, "role": None, "portees": [],
-                "partages": retenus(plus_precis())}
+                "partages": retenus(plus_precis()), "sans_pret": sans_pret}
     if ownership.can_access(sub, APP_RTYPE, rid, "write"):
-        return {"editeur": True, "role": None, "portees": [], "partages": []}
+        return {"editeur": True, "role": None, "portees": [], "partages": [],
+                "sans_pret": sans_pret}
     rang = ordre(manifest)
     if roles:
         for ptype in types:
@@ -489,12 +494,12 @@ def choix_du_lecteur(sub: str, app: dict) -> dict:
                 gardes = [g for g in tenus if g["app_role"] == role]
                 return {"editeur": False, "role": role,
                         "portees": [g.get("app_scope") or {} for g in gardes],
-                        "partages": retenus(gardes)}
+                        "partages": retenus(gardes), "sans_pret": sans_pret}
     role = manifest.get("default_role") if roles else None
     du_type = plus_precis()
     return {"editeur": False, "role": role,
             "portees": [g.get("app_scope") or {} for g in du_type],
-            "partages": retenus(du_type)}
+            "partages": retenus(du_type), "sans_pret": sans_pret}
 
 
 def role_du_lecteur(sub: str, app: dict) -> Optional[str]:

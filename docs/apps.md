@@ -382,8 +382,13 @@ qui contient le champ du périmètre, ou aucune.
 - **Le HTML se LIT à l'écriture, sans refuser** (`capabilities/apps_html.py`) —
   `create`, `update`, `patch`, `restore` et `validate` (qui prend aussi `html`) rendent
   `warnings` : chaque appel `oto.rows` / `oto.aggregate` écrit en clair (le pont
-  sous un autre nom compris, `const T = window.oto`) qui trie, filtre, regroupe,
-  mesure ou cherche hors de ce que le manifeste déclare, avec sa ligne. Ce sont
+  sous un autre nom compris, `const T = window.oto`, et le nom sous lequel le produit de
+  l'org sert la plateforme : le préfixe d'outils que son tenant déclare, `apps._ponts`) qui trie, filtre, regroupe,
+  mesure ou cherche hors de ce que le manifeste déclare, avec sa ligne ; et chaque
+  `oto.set` / `update` / `add` / `upsert` qui écrit un champ hors de `set` / `add`, ou une
+  valeur littérale que `set` n'admet pas (la règle même du geste, `_valeur_permise`). La
+  clé d'un `upsert`, lue sur le schéma vivant, n'est pas connue de cette lecture : un seul
+  champ d'`add` absent de `set` peut être elle, rien n'est dit ; à partir de deux, si. Ce sont
   exactement les appels que l'app ouverte se verrait refuser (« An app can only sort
   on a field it declares. ») devant son premier lecteur : l'agent qui écrit les
   corrige tout de suite. Seul le contenu des `<script>` est lu, commentaires blanchis ;
@@ -392,6 +397,22 @@ qui contient le champ du périmètre, ou aucune.
   une exécution. Les avertissements se calculent AVANT l'écriture (un défaut du lecteur
   refuse sans rien écrire, jamais après une création commitée), et la lecture est
   bornée (`MAX_APPELS` appels examinés, `MAX_ARGS` caractères d'arguments par appel).
+- **Le JavaScript se COMPILE à l'écriture, sans s'exécuter** (`capabilities/apps_js.py`) —
+  mêmes gestes, `publish` compris, mêmes `warnings` : un `<script>` en ligne (classique
+  ou `type=module`) qui ne se compile pas est jeté en entier par le navigateur et laisse
+  une page morte. Un avertissement par script, avec la ligne dans le HTML complet et la
+  raison. Le juge est V8, par le `node` que livre `patchright`, dans un processus à part
+  (3 s au plus, deux à la fois, sans environnement, sous `--permission`). Ne sont pas
+  jugés : `src`, blocs de données (JSON, import map, gabarit), `nomodule`, scripts d'un
+  commentaire, d'un `<template>` ou d'un SVG, et au-delà de 1 000 000 de caractères par
+  script (2 000 000 par page). Juge absent, lent ou en échec : aucun avertissement,
+  l'écriture passe, le journal le dit.
+- **Une page hors de la marque de l'org, dite à l'écriture** (`capabilities/apps_marque.py`)
+  — sur les mêmes gestes, `publish` compris. Quand l'org de l'APP a un guide `brand`
+  (portée org) qui pose une marque (`accent`, `hero`, `font` ou un logo), un HTML sans la
+  couleur `accent` ni `var(--brand-` rend un avertissement, avant ceux que la borne
+  `MAX_WARNINGS` peut couper. Il ne va qu'à qui écrit : l'écran qui ouvre l'app n'en dit
+  rien. Jamais un refus ; un guide illisible ne dit rien.
 - **Le standard de sécurité REFUSE l'app exposée qui ne le respecte pas, sur une
   instance qui l'exige** (sinon il avertit) — § App security standard, juste en dessous.
 - **`op=patch` édite le HTML sans le réémettre** (`capabilities/remplacements.py`,
@@ -665,6 +686,20 @@ d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
   `{field, dir}` (`asc` par défaut) —, la première triant, les suivantes départageant
   (`page_rows(then_by=…)`, chacune triée par son type déclaré comme `order_by`, servie
   par le chemin historique de `datastore_list_rows`).
+- **Les colonnes d'UNE lecture** (`read_rows`, `options.fields`, seule ou dans un `batch`) :
+  une liste non vide de noms de colonnes ; les lignes ne portent alors qu'elles, plus
+  `_id`, `_revision`, `_created_at`, `_updated_at`. Absent (ou `null`) : rien ne change,
+  la lecture rend tout ce que le manifeste ouvre. Elle ne fait que RESSERRER : un champ
+  que le manifeste (et le rôle du lecteur) n'ouvre pas est refusé comme au filtre et au
+  tri (403 `undeclared_field`), une forme invalide — pas une liste, vide, un élément qui
+  n'est pas une chaîne non vide, un nom qui contient `.` ou `[` (couche, chemin de liste) — est
+  un 400 `invalid_fields`. Filtre, tri et périmètre
+  de lignes portent sur la ligne entière : un champ déclaré absent de `fields` y sert
+  toujours, et la règle de `q` (tableau déclaré sans liste de champs) ne bouge pas. La
+  projection descend jusqu'à PostgreSQL (`page_rows(fields=…)`, `cles_data`) : une
+  colonne lourde qu'un écran n'affiche pas ne quitte pas la base. Tableau déclaré sans
+  liste de champs : un nom qui n'est celui d'aucune colonne n'est pas refusé, il est
+  absent des lignes.
 - **`read_rows` : un total BORNÉ** (`page_rows(total_max=…)`) — une app pagine en boucle,
   et chaque page recomptait tout le jeu (avec `q`, le compte coûte autant que de lignes
   trouvées). Borne : `max(TOTAL_MAX_APP, offset + limit + 1)` (5 000 ;
@@ -716,6 +751,21 @@ d'outil MCP : un agent n'est jamais le lecteur d'une app). **Actions servies :**
   connexion le temps de toutes ses lectures, l'une après l'autre : dix lectures lentes
   la tiennent dix fois plus longtemps qu'une. Gardé par
   `tests/test_apps_appel_lot.py`.
+- **Des comptes réunis dans un lot** (`capabilities/apps_fusion.py`) : un écran qui compte
+  six colonnes d'un tableau (« par état », « par pays »…) relisait le tableau six fois. Les
+  `read_aggregate` d'un lot qui lisent les MÊMES lignes partagent une requête : même
+  tableau (son numéro, quel que soit l'alias), même identité de lecture (lecteur ou
+  prêteur, org, accès par l'app), mêmes filtres tels que PostgreSQL les reçoit — le
+  périmètre de lignes en est —, regroupement par une colonne simple, et seulement `count`
+  ou `count_rows` sans champ. Tout le reste (une somme, une liste, une couche, un compte
+  sans `group_by`, un filtre écrit autrement) se lit seul. Chaque lecture est jugée AVANT,
+  par `_lire`, comme un appel seul : rien n'est partagé que la lecture des lignes, et la
+  réponse, l'ordre, la limite de 1 000 groupes, le débit et le journal sont les mêmes.
+  ⚠️ Coupée par `statement_timeout`, la requête réunie rend `read_timeout` à TOUTES ses
+  lectures, sans rien relancer ; une panne du serveur remonte ; un défaut de la requête
+  réunie est journalisé en erreur et chaque lecture est refaite seule. Interrupteur :
+  `OTO_APPS_LOT_SANS_FUSION` (`1`, `true`, `yes`, `on` = chaque compte relit son tableau, comme avant ;
+  absente = réunis ; illisible = refus au démarrage). Gardé par `tests/test_apps_fusion.py`.
 - **Journal** : l'appel est tracé comme toute requête REST (`tool_calls`, `kind=rest`),
   mais la route y est réduite (`/api/me/apps/:id/call`) : le numéro de l'app et le
   tableau lu n'y sont pas. Qui a lu quel tableau par quelle app se lit dans le **journal
@@ -749,8 +799,10 @@ leur journal (`app_consents`) ; les lectures ont celui-ci.
   par **(app, jour UTC, tableau, lecteur, accès)** : `row_reads` (lectures de lignes),
   `aggregate_reads` (agrégats), `rows_served` (lignes rendues), `first_at` / `last_at`.
   `access` dit par où le lecteur atteignait le tableau : `own` (son propre partage),
-  `app` (l'accès par l'app seul, `Portee.servis`), `run` (un agent lancé depuis l'app,
-  par cet accès).
+  `app` (l'accès par l'app seul, `Portee.servis`), `lent` (l'accès que l'app PRÊTE,
+  `op=act_as`, `Portee.pretes`), `run` (un agent lancé depuis l'app, par l'accès par
+  l'app). Avant la révision `20270102_1400_app_share_lends`, une lecture prêtée se notait
+  `own` : ces lignes-là restent telles quelles, rien ne dit après coup lesquelles.
 - **Écrit APRÈS l'appel, hors de son emprunt.** Le chemin de lecture reste lecture seule
   et à UN emprunt au pool (`tests/test_apps_appel_une_connexion.py`) : chaque lecture
   SERVIE — seule, ou chacune d'un lot — est notée en mémoire pendant l'appel, puis le
@@ -804,8 +856,13 @@ en montre.
   `apps.acts_as` = l'appelant — on ne prête que ses propres droits, jamais « le dernier
   à avoir écrit l'app ». Il faut GOUVERNER l'app (propriétaire, gérant, admin), être
   membre de son org, et que l'org le permette (403 `act_as_off` sinon). `enabled=false`
-  retire le prêt (qui gouverne l'app, ou la personne nommée). Un agent hébergé agit
-  comme son propriétaire : l'autorisation se juge sur l'identité, pas sur le canal.
+  retire le prêt (qui gouverne l'app, ou la personne nommée) et le retient (ci-dessous).
+  Un agent hébergé agit comme son propriétaire : l'autorisation se juge sur l'identité,
+  pas sur le canal.
+- **Un prêt vivant ne se remplace pas** : `enabled=true` par une AUTRE personne est
+  refusé (409 `already_lent`) tant que la personne nommée peut prêter ET que son prêt vaut
+  pour la version en ligne (`apps_pret.pret_vivant`). Suspendu, ou d'une personne sortie
+  de l'org ou ne gérant plus l'app, il se remplace d'un geste explicite.
 - **Pour le code que la personne nommée a approuvé** : prêter se fait sur la version
   qu'elle a LUE (`expected_rev`, qui couvre titre, manifeste, HTML et vignette).
   `acts_as_manifest` = l'empreinte du manifeste vivant à cet instant,
@@ -818,7 +875,10 @@ en montre.
   SUSPENDU, l'écriture le dit dans ses `warnings`, jusqu'à ce que la personne approuve
   la nouvelle version en prêtant à nouveau (`op=act_as enabled=true` contre la rev
   qu'elle a lue). Écrite par elle, l'empreinte la suit — si le prêt valait encore : sa
-  propre écriture n'approuve pas ce qu'un autre a changé avant elle. Un brouillon
+  propre écriture n'approuve pas ce qu'un autre a changé avant elle. **Sous un jeton
+  d'API**, sa propre écriture suspend aussi le prêt quand le manifeste OUVRE DAVANTAGE
+  (`db/app_elargi.py` : un tableau, un champ, une écriture de plus, des rôles changés),
+  publication et restauration comprises ; la réponse le dit. Un brouillon
   écrit par un autre ne change rien tant qu'il n'est pas publié ; publié par la personne
   nommée, il est le sien (elle publie contre la rev du brouillon qu'elle a lu). Un
   aperçu de brouillon ne prête jamais.
@@ -860,15 +920,158 @@ dépend pas du tableau (`_pret_de_l_app` : org, appartenance, gestion de l'app) 
 une fois, pas une fois par tableau déclaré.
 
 **Qui décide de qui voit** : la personne nommée prête SES droits, et le prêt suit
-l'audience de l'app. Quiconque peut repartager l'app (un autre gérant, le partage par
-défaut de l'org, un transfert à l'org) élargit cette audience, une autre org comprise,
-**sans suspendre le prêt** : il sert aussi les lecteurs ajoutés après lui. Seule une
+l'audience de l'app. Qui peut l'étendre (un autre gérant selon « Par qui », ci-dessous, le
+partage par défaut de l'org, un transfert à l'org) le fait **sans suspendre le prêt** : il
+sert aussi les lecteurs ajoutés après lui. Seule une
 écriture de l'état vivant par un autre le suspend (ci-dessus). La personne nommée le
 retire par `op=act_as enabled=false` ; le prêt tombe aussi quand elle ne gère plus
 l'app. L'écran le dit à qui prête. Gardé par
 `test_un_repartage_par_un_autre_gerant_ne_suspend_pas_le_pret`.
 
-**Déploiement** : colonnes nullables (`20261207_1505_app_act_as`, fragment `PRET`),
+#### Partager prête les données (`capabilities/apps_pret.py`)
+
+Un partage d'app réussi — `oto_resource` ou `oto_resource_v2` `op=share`, à une personne
+(adresse sans compte comprise), une équipe ou une org, et le partage par défaut de l'org à
+la création — prête l'accès de QUI PARTAGE, comme son `op=act_as enabled=true` l'aurait
+fait et jamais plus que lui : l'écran, un agent et l'API ont le même résultat.
+
+- **À qui** (`retenue`) : dans l'organisation de l'app, partager prête. HORS d'elle (une
+  personne qui n'en est pas membre, une adresse sans compte, une autre org), rien sans
+  `lend_data=true` dans l'appel : l'app est partagée, ses données non (`outside_org`).
+  `lend_data=false` partage sans prêter partout (`not_asked`). Un partage VIVANT garde ce
+  qu'il montrait quand on ne fait que changer son rôle ou son échéance.
+- **Par qui** (`qui_manque`, jugé avant toute écriture, à l'identique pour un compte et pour
+  une adresse sans compte). Étendre un prêt en place HORS de l'organisation : la personne
+  qui prête, ou un gérant membre de l'organisation de l'app qui peut lui-même partager
+  CHACUN des tableaux. Personne n'étend, à soi ou à un autre, dans l'organisation ou dehors,
+  un prêt qu'il ne reçoit pas (`_recoit` : il possède l'app ou en tient un partage vivant
+  fait avec ses données ; la gouverner ne suffit pas). Les autres partagent l'app SANS ses
+  données : `recipient_reason: ask_lender`, et `ask` dit à qui s'adresser. Leur
+  `lend_data=true` explicite est refusé (403 `cannot_extend_lending`), rien n'est partagé.
+  Quand personne ne prête, `lend_data=true` demande de pouvoir prêter soi-même (gérer l'app,
+  être membre de son organisation), et hors d'elle de le faire dans ce partage ou de pouvoir
+  partager chaque tableau.
+- **À l'inscription d'une adresse en attente**, le droit de qui a partagé est rejugé
+  (`sans_a_l_inscription`) : s'il ne l'a plus, l'app arrive sans ses données. Les ajouter à
+  une attente déjà posée la met au nom de qui les ajoute.
+- **Le prêt ne sert que les partages qui le portent** (`resource_grants.app_sans_pret`,
+  `apps_appel._table`) : posé par un partage, il ne sert que son destinataire ; ceux qui
+  avaient l'app sans ses données restent sans elles. Posé par `op=act_as enabled=true`, il
+  sert toute l'organisation et garde SANS les données ceux qui, hors d'elle, avaient l'app
+  sans elles : `people_outside_without` dit combien (adresses en attente comprises), dans
+  `op=get` comme dans la réponse ; les servir aussi est un choix explicite, `lend_to_all=true`.
+  Exception, qui vient du modèle : les
+  PROPRIÉTAIRES de l'app (les membres de l'org ou de l'équipe qui la possède) n'ont pas de
+  partage à marquer, le prêt les sert toujours. `people` et `people_outside` disent combien
+  de personnes lisent par lui, prêteur non compté.
+- **Approuver une demande d'accès ne prête rien** : une app ne se demande pas
+  (`capabilities/demandes_acces.py`, `resource_type`). Le jour où elle s'y ajoute,
+  l'approbation passe `lend_data=false` sauf geste de qui approuve.
+- **Un jeton `oto_` ne prête par aucune voie** : `act_as enabled=true` et
+  `lend_data=true` sont refusés (403 `api_token_forbidden`), un partage ordinaire ou une
+  création partagée par défaut partage sans prêter (`session_required`).
+- **Quand** (`_juger`) : l'app déclare des tableaux ; personne ne prête, ou la personne
+  nommée ne peut plus prêter ; le prêt n'a pas été coupé exprès ; et les gardes d'`act_as`
+  (`empechement`) : lire et gouverner l'app, être membre de son org, une org qui le permet
+  et n'est pas suspendue, le standard de sécurité quand l'instance l'exige.
+- **Sur une version connue** : l'appelant passe `expected_rev` (la rev qu'il a lue), ou il
+  a ÉCRIT la version en ligne (`a_ecrit`) — il en est à la fois l'écrivain (`edited_by`)
+  et l'auteur (`updated_by`), et il en a envoyé le MANIFESTE (`manifest_by`). Les deux
+  premiers seuls peuvent désigner qui n'a changé que le titre, ou retouché le HTML, d'une
+  app dont un autre venait d'élargir le manifeste.
+- **Qui a écrit quoi** (`db/app_ecrivains.py`, posé par le seul point d'écriture de l'état
+  vivant) : `manifest_by` = qui a envoyé le manifeste en ligne (le renvoyer tel quel ne le
+  reprend pas) ; `html_by` = qui a envoyé le HTML entier (`op=update`) et l'a seul
+  retouché depuis — retoucher celui d'un autre (`patch`, ses fichiers) le laisse sans nom. Une publication reprend ceux du
+  brouillon, une restauration ceux de la version gardée. Un nom ne se lit que si
+  `writers_at` répond à `updated_at` : un code qui ignore ces colonnes le périme en
+  écrivant. Pas su = pas l'appelant, sauf une app que son créateur est À COUP SÛR seul à
+  avoir jamais écrite (`seul` : aucune révision d'un autre, aucune purgée, jamais publiée).
+- **Un prêt impossible n'annule ni ne fait échouer le partage** : la réponse dit pourquoi.
+- **Un prêt SUSPENDU n'est jamais renouvelé par un partage** tant que sa personne peut
+  prêter : partager n'approuve pas ce qu'un autre a changé (`not_approved`).
+- **La coupure se retient** : `op=act_as enabled=false` pose `apps.acts_as_off`, même si
+  personne ne prêtait ; les partages suivants ne rallument rien (`turned_off`), seul un
+  `enabled=true` explicite la lève.
+- **Une seule transaction** : ce qui vit sur la ligne de l'app (version, écrivain,
+  prêteur, coupure, propriétaire) est relu sous `SELECT … FOR UPDATE` par l'écriture même
+  (`db.apps.set_acts_as`, `juge`) ; s'il a bougé depuis le jugement, on rejuge.
+  `apps_verrou` ne suffit pas : il ne tient rien quand le standard n'est pas exigé.
+- **Un transfert ne prête rien** ; il peut faire tomber le prêt (l'ancien propriétaire
+  devient éditeur) et sa réponse le dit. L'inscription d'une adresse en attente non plus :
+  le prêt date du partage.
+
+**`data`**, rendu par le partage, le transfert, la création partagée par défaut,
+`op=act_as` et `op=get` — aux ÉDITEURS de l'app, jamais dans une liste :
+`{status, reason, lender: {sub, email, at, current} | null, tables_lent: [alias],
+tables_hidden: [{table, reason}], can_fix, people, people_outside,
+people_outside_without, recipient_lent, recipient_reason, ask}` (`apps_pret_contract.py`). Les
+trois derniers disent, au partage, si le destinataire voit ces données, sinon pourquoi et à
+qui le demander. Qui gouverne l'app
+sans la lire reçoit `status` et `reason`, sans tableaux ni prêteur.
+
+| `status` | |
+|---|---|
+| `shared` / `partial` / `hidden` | tous les tableaux déclarés sont prêtés / une partie / aucun |
+| `none` | l'app ne déclare aucun tableau : rien n'est prêté |
+
+| Raison | Portée | Quand |
+|---|---|---|
+| `org_off` | app | l'org ne permet pas le prêt (ou est suspendue) |
+| `not_manager`, `not_member` | app | l'appelant, ou la personne nommée, ne gère pas l'app (ou ne la lit pas) / n'est pas membre de son org |
+| `turned_off` | app | coupé exprès |
+| `version_not_seen` | app | l'appelant n'a ni lu ni écrit la version en ligne, ou elle a changé pendant le partage |
+| `security_standard` | app | le standard exigé refuse le prêt |
+| `not_approved` | app | prêt suspendu par l'écriture d'un autre, ou personne n'a encore prêté |
+| `outside_org`, `not_asked` | app, destinataire | destinataire hors de l'organisation sans `lend_data=true` / `lend_data=false`, ou partage fait sans |
+| `session_required` | app, destinataire | partagée par un jeton |
+| `ask_lender` | destinataire | quelqu'un prête, et l'appelant ne peut pas étendre ce prêt : `ask` dit à qui demander |
+| `no_field_list` | tableau | déclaré sans liste de champs, même si un rôle en donne une |
+| `cannot_share_table`, `cannot_read_table` | tableau | la personne nommée ne peut pas le partager / le lire. `cannot_share_table` au destinataire : personne ne prête, et l'appelant ne peut pas partager chaque tableau |
+
+Une raison d'app vaut pour chaque tableau de `tables_hidden`. `can_fix` est vrai quand
+`op=act_as enabled=true` par l'appelant, sur la version en ligne, serait accepté ET
+montrerait au moins un tableau de plus. Gardé par `tests/test_apps_partage_prete_db.py` et
+`tests/test_apps_partage_pret_en_place_db.py` ; qui étend un prêt, par
+`tests/test_apps_partage_etendre_db.py`.
+
+**Déploiement** (`20270102_1400_app_share_lends`) : la révision d'abord — le CHECK
+d'`app_reads.access` admet `lent`, `acts_as_off` est nullable. Personne ne gagne d'accès au
+tag : une app déjà partagée sans prêt le reste jusqu'au prochain partage ; un partage
+d'avant garde ce qu'il montrait (`app_sans_pret` NULL). Tant qu'un code
+d'avant sert encore, couper le prêt par lui ne retient pas la coupure.
+
+**Avant un retour au code d'avant** : il ignore `app_sans_pret` et montrerait les données
+prêtées à tous ceux qui ont l'app. Compter d'abord les apps qui prêtent et ont un partage
+marqué, fait ou en attente :
+
+```sql
+WITH sans AS (
+  SELECT resource_id, 1 AS faits, 0 AS attentes FROM resource_grants
+   WHERE resource_type = 'app' AND app_sans_pret
+     AND (expires_at IS NULL OR expires_at > now())
+  UNION ALL
+  SELECT resource_id, 0, 1 FROM org_invitations
+   WHERE resource_kind = 'app' AND resource_sans_pret
+     AND accepted_at IS NULL AND declined_at IS NULL AND expires_at > now())
+SELECT COUNT(DISTINCT a.id) AS apps, COALESCE(SUM(s.faits), 0) AS partages,
+       COALESCE(SUM(s.attentes), 0) AS en_attente
+  FROM apps a JOIN sans s ON s.resource_id = a.id::text
+ WHERE a.acts_as IS NOT NULL;
+```
+
+Si `apps` n'est pas nul, couper le prêt de ces apps AVANT le retour (`op=act_as
+enabled=false`, ou l'équivalent en base : `acts_as`, `acts_as_manifest` et `acts_as_at` à
+NULL, `acts_as_off` vrai) : plus personne n'y lit par l'app, rien d'autre ne change. Ne pas
+redescendre la révision, qui perdrait les marques. Au retour du code à jour, qui prêtait
+prête à nouveau (`op=act_as enabled=true`) : les marques posées avant valent encore. Un
+partage fait, ou une attente honorée, pendant le retour n'en a pas : les relire avant de
+prêter. Tant que ce code sert, ne rallumer aucun prêt sur une app qui a un partage marqué,
+prêteur ou non (la même requête sans sa dernière ligne les compte).
+
+#### Déploiement du prêt lui-même
+
+Colonnes nullables (`20261207_1505_app_act_as`, fragment `PRET`),
 ordre indifférent avec le code. Personne ne gagne d'accès au tag : il faut une org qui
 le permet ET une personne qui prête. Gardé par `tests/test_apps_pret_db.py` (de bout en
 bout, lecteur d'une autre org, chaque garde retirée tour à tour) et
@@ -1345,7 +1548,15 @@ Le manifeste déclare la recette :
   et elle ne tourne pas tant que l'app n'est pas réécrite. `params` : des paramètres que
   la recette déclare, dont chaque requis sans défaut ; les autres gardent leur défaut.
   `table` : le nom d'un tableau DU MANIFESTE, celui où le run écrit — exigé d'une recette
-  déclarative, écrivable par l'auteur. L'auteur est membre de l'org.
+  déclarative, écrivable par l'auteur. L'auteur est membre de l'org. Une recette-code qui
+  déclare `tables` (d'autres tableaux qu'elle écrit, `docs/recettes.md`) est refusée, à
+  l'écriture de l'app comme à l'appel (409 `recipe_unavailable`) : l'app ne juge que le
+  tableau qu'elle nomme.
+  De même pour une recette qui déclare `data_create_datastore` : un travail d'app ne peut
+  pas lier un tableau à un projet, elle est refusée avant le départ (409 `recipe_unavailable`).
+  Une recette qui SUPPRIME des lignes (`data_delete_row`) exige `remove: true` sur son
+  `table` — à l'écriture de l'app, puis pour le rôle de qui lance, sans périmètre de lignes
+  (403 `recipe_not_open_to_role`) ; l'accord dit qu'elle en supprime, sans corbeille.
 - **Les rôles** la resserrent : `roles.<r>.recipes: [noms]` (absent = celles qui
   n'écrivent rien que le rôle n'écrive, `[]` = aucune) ; `recipes` compte dans ce qui OUVRE (`apps._CE_QUI_OUVRE`). Une recette dont
   le `table` n'est pas ouvert au rôle ne lui est jamais servie ; la nommer dans
@@ -1427,6 +1638,34 @@ au brouillon à la place, pour l'essayer avant de la publier (app à brouillon s
 version ENTIÈRE (manifeste, HTML), aux éditeurs seuls — un HTML d'hier peut porter ce
 qu'on en a retiré — pour la lire ou la comparer avant de la restaurer. Une révision dit
 quand son état a été REMPLACÉ (`created_at`), pas quand il a été écrit.
+
+## Rouvrir une app sans reprendre son HTML (`html_version`)
+
+Le HTML d'une grosse app (plus d'un million de caractères) voyage dans le JSON d'`op=get`,
+un POST que le navigateur ne met pas en cache : sans rien d'autre, il repart entier à
+chaque ouverture. `op=get` rend donc `html_version`, l'empreinte (sha256) du HTML servi.
+Un client qui garde ce HTML la renvoie à l'ouverture suivante (`html_version`, facultatif) :
+si c'est encore ce qu'il recevrait, la réponse porte `html_unchanged: true` et un
+**`html` vide** (le champ reste, pour un client qui le lit toujours). Tout le reste (manifeste, `access`, `can_edit`, `can_use`, `acts_as`, titre,
+`rev`, brouillon) est relu et servi comme d'habitude. Sans le champ, la réponse porte le
+HTML, comme avant ; une empreinte inconnue ou périmée aussi.
+
+- **L'accès se juge à chaque ouverture, AVANT de comparer** : la comparaison est le
+  dernier geste d'`op=get` (`apps_versions.sans_html_deja_tenu`), après l'accès à l'app,
+  la suspension de l'org, le rôle, le refus du mode strict et le droit au brouillon. Un
+  accès retiré rend le même 404 avec ou sans empreinte, jamais « inchangé ».
+- **L'empreinte est celle du HTML SERVI, pas de la révision** : après le retrait des
+  sections, et du brouillon quand c'est lui qu'on ouvre. Un changement de rôle qui change
+  le HTML la change ; modifier une section qu'un lecteur ne voit pas ne la change PAS pour
+  lui — n'y ajouter ni `rev`, ni rôle, ni rien qui vienne du HTML stocké : elle dirait
+  alors qu'une section cachée existe. Découper une app en fichiers change son `rev`, pas
+  son HTML : l'empreinte reste. Restaurer une version rend l'empreinte qu'elle avait.
+- **Ce que ça n'épargne pas** : le HTML est encore lu en base, le `rev` se calcule dessus
+  (`db.apps.app_rev`) et les sections s'y retirent. Mesuré en local, 1,2 million de
+  caractères : lire et calculer le `rev`, 3,8 ms. S'en passer demande des empreintes
+  stockées, donc une migration.
+- **C'est au client de garder sa copie sûrement** : par compte, vidée à la déconnexion,
+  montrée seulement une fois la réponse reçue.
 
 ## Brouillon et publication
 

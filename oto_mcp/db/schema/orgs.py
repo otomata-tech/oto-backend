@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS orgs (
     -- sans mention. Base existante : révisions `20261109_2100_slack_mention_only` puis
     -- `20261119_1200_slack_mention_dflt`.
     slack_mention_only BOOLEAN NOT NULL DEFAULT TRUE,
+    -- Le CHOIX de l'org sur ce même réglage, ou rien (NULL) : elle suit alors le défaut de
+    -- l'instance (`OTO_SLACK_MENTION_ONLY`, `db/slack_reglage.py`). Base existante :
+    -- révision `20270101_2200_slack_mention_org`.
+    slack_mention_only_choice BOOLEAN,
     -- Les agents de l'org peuvent tourner sur un modèle qui tourne en Chine
     -- (`db/regions_de_modeles.py`). TRUE = toutes les orgs d'avant. Base existante :
     -- révision `20261112_1900_allow_cn_models`.
@@ -66,7 +70,19 @@ CREATE TABLE IF NOT EXISTS orgs (
     -- Les modèles qu'un admin a éteints pour les agents de l'org (`db/modeles_eteints.py`).
     -- Vide = toutes les orgs d'avant. Base existante : révision
     -- `20261115_2100_disabled_models`.
-    disabled_models TEXT[] NOT NULL DEFAULT '{}'
+    disabled_models TEXT[] NOT NULL DEFAULT '{}',
+    -- Ceux qu'une révision a éteints d'elle-même, pour que son retour arrière ne défasse
+    -- qu'eux (`db/modeles_eteints.py`). Base existante : révision
+    -- `20270102_0300_eteints_claude_56`.
+    disabled_models_added TEXT[] NOT NULL DEFAULT '{}',
+    -- Claude ne tourne que sur les comptes des membres : tout Claude payé à l'usage est
+    -- éteint (`db/modeles_eteints.py`). FALSE = toutes les orgs d'avant. Base existante :
+    -- révision `20270102_0400_claude_plans_only`.
+    claude_plans_only BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Les modèles qu'un admin a choisis explicitement, là où rien ne les donne tout seuls
+    -- (`db/modeles_eteints.py`). Base existante : révision
+    -- `20270102_0500_chosen_models`.
+    chosen_models TEXT[] NOT NULL DEFAULT '{}'
 );
 """
 

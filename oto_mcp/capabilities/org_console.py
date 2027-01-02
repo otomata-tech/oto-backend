@@ -134,6 +134,8 @@ class OrgSettingsInput(BaseModel):
     # apps_act_as (set) : les apps de l'org peuvent-elles prêter l'accès d'une personne.
     model: Optional[str] = None
     enabled: Optional[bool] = None
+    # models (set, seul) : Claude sur les comptes des membres seulement.
+    claude_plans_only: Optional[bool] = None
 
 
 def _temps_gagne(ctx: ResolvedCtx, inp: OrgSettingsInput) -> dict:
@@ -190,7 +192,8 @@ def _partage_par_defaut(inp: OrgSettingsInput) -> dict:
 
 def _slack(ctx: ResolvedCtx, inp: OrgSettingsInput) -> dict:
     """Le réglage Slack de l'org (`db/slack_reglage.py`) : hors d'un DM, l'app ne répond
-    qu'à qui la tague (`mention_only`). Défaut : TRUE (19/11/2026) ; FALSE = une réponse
+    qu'à qui la tague (`mention_only`). Sans choix de l'org : le défaut de l'instance
+    (`OTO_SLACK_MENTION_ONLY`, TRUE si non posé) ; FALSE = une réponse
     dans le fil d'un message d'agent le relance sans mention (`slack_events.py`)."""
     from .. import db
     if inp.op not in ("get", "set"):
@@ -241,15 +244,21 @@ def _regions_de_modeles(ctx: ResolvedCtx, inp: OrgSettingsInput) -> dict:
 
 def _modeles_eteints(ctx: ResolvedCtx, inp: OrgSettingsInput) -> dict:
     """Les modèles qu'un admin a éteints pour les agents de l'org (`orgs/models.py`) :
-    `disabled`. Même handler que `/api/orgs/{id}/models` — pas une copie."""
+    `disabled`, `claude_plans_only` (posé seul, sans `model`), `awaiting_choice` et
+    `notices` (l'avertissement à montrer à l'admin qui choisit). Même handler que `/api/orgs/{id}/models` — pas une copie."""
     from .orgs import models as orgs_models
     if inp.op not in ("get", "set"):
         raise AuthzDenied(400, "unsupported_op", "preview n'existe que pour field_filters.")
     if inp.op == "set":
+        if inp.claude_plans_only is not None:
+            if inp.model is not None or inp.enabled is not None:
+                raise AuthzDenied(400, "one_setting_at_a_time",
+                                  "`claude_plans_only` se pose seul, sans `model` ni `enabled`.")
+            return orgs_models.reserver_aux_comptes(inp.org_id, inp.claude_plans_only, ctx.sub)
         model = _need(inp.model, "missing_model", "`model` requis pour set.")
         if inp.enabled is None:
             raise AuthzDenied(400, "missing_enabled", "`enabled` (true|false) requis pour set.")
-        return orgs_models.basculer(inp.org_id, model, inp.enabled)
+        return orgs_models.basculer(inp.org_id, model, inp.enabled, ctx.sub)
     return orgs_models.lire(inp.org_id)
 
 
@@ -460,9 +469,13 @@ CAPABILITIES += [
         key="org.settings.console", handler=_org_settings, Input=OrgSettingsInput,
         authz=BY_OP({"get": ORG_MEMBER_OF("org_id"), "set": ORG_ADMIN_OF("org_id"),
                      "preview": ORG_MEMBER_OF("org_id")}),
-        # Le seul refus publié : la clé d'agent retirée du partage par défaut, pour qu'un
-        # client qui la pose encore sache qu'elle n'existe plus (01/12/2026).
+        # Refus publiés : la clé d'agent retirée du partage par défaut, pour qu'un client
+        # qui la pose encore sache qu'elle n'existe plus (01/12/2026), et deux réglages de
+        # modèles posés d'un coup.
         errors=(
+            DeclaredError(400, "one_setting_at_a_time",
+                          "domain=models : `claude_plans_only` se pose seul, sans `model` "
+                          "ni `enabled`"),
             DeclaredError(410, _acces_agent.PARTAGE_D_OFFICE_RETIRE,
                           _acces_agent.PARTAGE_D_OFFICE_RETIRE_DECLARE),
         ),
@@ -507,9 +520,11 @@ CAPABILITIES += [
             "platform maximum without an Apify key of the org's own, at most the "
             "platform's safety bound with one; get also returns the bound and the "
             "ceiling in force on each key) | slack (the org's Slack app: set takes "
-            "`mention_only` true|false; default true = outside a direct message, the app "
+            "`mention_only` true|false; default: the platform's, true unless its operator "
+            "changed it; get returns the value in force; true = outside a direct message, the app "
             "answers only a message that tags it, replies included; false = a reply in "
-            "the thread of a message an agent posted as the app restarts that agent, and "
+            "the thread of a message an agent posted as the app restarts that agent (within a "
+            "daily limit, and never in a channel shared with another company), and "
             "a reply in a conversation with the in-app agent continues it, without "
             "tagging the app; direct messages are never affected) | model_regions "
             "(where the org's agents' models may run: set takes `allow_cn` true|false; "
@@ -524,7 +539,14 @@ CAPABILITIES += [
             "already on it stops running with no fallback model (`model_disabled`), a job "
             "already queued on it is stopped at the claim; set returns `agents_on_model` "
             "= `count` + `ids` of the org's agents on that model, paused ones included; "
-            "the default model cannot be turned off (`model_is_default`)) | apps_act_as "
+            "the default model cannot be turned off (`model_is_default`), except that an "
+            "org running on its pool of lent subscriptions defaults to one of them, so all "
+            "its API models can be turned off; set with `claude_plans_only` true|false "
+            "alone = Claude on members' accounts only, every pay-per-use Claude model off, "
+            "future ones included, the in-app agent refuses and says so; "
+            "Claude Opus 5.6 is listed in `awaiting_choice` and "
+            "stays off until an admin turns it on: show them its `notices` entry) "
+            "| apps_act_as "
             "(may the org's apps lend a named person's access to the people they are "
             "shared with — `oto_apps op=act_as`: set takes `enabled` true|false; get "
             "returns `enabled` (what applies), `chosen` (null = no choice, the instance "

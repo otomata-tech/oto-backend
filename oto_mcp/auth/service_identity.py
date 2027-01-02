@@ -43,7 +43,8 @@ COMMERCE = "commerce"
 # n'atteint que les orgs que l'instance lui LIE (`orgs_liees`) : le rôle seul n'ouvre rien.
 READ_AUDIT = "read_audit"
 # Le service des VISITES DE SITE : il identifie les entreprises qui visitent le site
-# d'une org et les écrit dans le tableau que l'org lui a ouvert — rien d'autre
+# d'une org et les écrit dans le tableau que l'org lui a ouvert — rien d'autre, et dans
+# les seules orgs que l'instance lie à son client (`orgs_ecrites`)
 # (`capabilities/datastore/ecrivains_de_service.py`). Un rôle par service : la
 # fuite du secret de l'un ne donne pas les gestes de l'autre.
 VISITORS = "visitors"
@@ -56,6 +57,10 @@ ROLES_ECRIVAINS: frozenset[str] = frozenset({VISITORS})
 #: `{"<client_id>": [<org_id>, …]}`, déclaré par l'instance. Absente ou vide = aucun client
 #: n'atteint aucune org.
 ENV_ORGS_READ_AUDIT = "OTO_SERVICE_READ_AUDIT_ORGS"
+
+#: La même liste FERMÉE, même forme, pour chaque client `visitors` : les orgs où il écrit.
+#: Absente ou vide = il n'écrit nulle part, même dans un tableau ouvert à son rôle.
+ENV_ORGS_VISITORS = "OTO_SERVICE_VISITORS_ORGS"
 
 logger = logging.getLogger(__name__)
 
@@ -123,10 +128,21 @@ def verifier(token: str) -> Optional[JWTVerifier]:
 
 
 def orgs_liees(client_id: str) -> frozenset[int]:
-    """Les orgs que l'instance lie au client `read_audit` `client_id` (`ENV_ORGS_READ_AUDIT`).
-    Une déclaration illisible ne lie RIEN, et le dit : un refus vaut mieux qu'une liste
+    """Les orgs que l'instance lie au client `read_audit` `client_id` (`ENV_ORGS_READ_AUDIT`)."""
+    return _orgs_du_client(ENV_ORGS_READ_AUDIT,
+                           os.environ.get("OTO_SERVICE_READ_AUDIT_ORGS"), client_id)
+
+
+def orgs_ecrites(client_id: str) -> frozenset[int]:
+    """Les orgs où le client `visitors` `client_id` peut écrire (`ENV_ORGS_VISITORS`)."""
+    return _orgs_du_client(ENV_ORGS_VISITORS,
+                           os.environ.get("OTO_SERVICE_VISITORS_ORGS"), client_id)
+
+
+def _orgs_du_client(variable: str, valeur: Optional[str], client_id: str) -> frozenset[int]:
+    """Une déclaration illisible ne lie RIEN, et le dit : un refus vaut mieux qu'une liste
     devinée."""
-    brut = (os.environ.get("OTO_SERVICE_READ_AUDIT_ORGS") or "").strip()
+    brut = (valeur or "").strip()
     if not brut:
         return frozenset()
     try:
@@ -142,7 +158,7 @@ def orgs_liees(client_id: str) -> frozenset[int]:
         return frozenset(orgs)
     except ValueError as e:
         logger.error("%s illisible (%s) : aucune org liée au client %s",
-                     ENV_ORGS_READ_AUDIT, type_de(e), client_id)
+                     variable, type_de(e), client_id)
         return frozenset()
 
 

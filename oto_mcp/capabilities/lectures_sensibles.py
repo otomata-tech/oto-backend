@@ -29,7 +29,7 @@ from .. import calllog, db
 from ..auth import service_identity
 from ..db import lectures_sensibles as journal
 from ._authz import ORG_ADMIN_OF, SERVICE_ROLE, SUPER_ADMIN
-from ._org_du_service import ORG_INCONNUE, org_ou_404
+from ._org_du_service import ORG_INCONNUE, exiger_org_du_service, org_ou_404
 from ._types import (AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding,
                      cap_limit)
 from .registry import CAPABILITIES
@@ -58,10 +58,7 @@ READ_AUDIT_SERVICE = SERVICE_ROLE(service_identity.READ_AUDIT)
 def exiger_org_liee(org_id: int) -> None:
     """403 `service_org_not_allowed` si l'instance ne lie pas `org_id` au client de service
     courant — jugé AVANT d'examiner l'org (aucun oracle d'existence hors liste)."""
-    client = (service_identity.current() or {}).get("client_id")
-    if not client or int(org_id) not in service_identity.orgs_liees(client):
-        raise AuthzDenied(403, "service_org_not_allowed",
-                          f"Ce client de service n'est pas lié à l'org #{org_id}.")
+    exiger_org_du_service(org_id, service_identity.orgs_liees)
 
 
 # ── le curseur : opaque, il nomme son org, son filtre et sa base ─────────────

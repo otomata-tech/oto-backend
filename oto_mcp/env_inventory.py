@@ -610,7 +610,15 @@ _REGLAGES: tuple[Variable, ...] = (
              "…]}`. Vide (défaut) = aucun client n'atteint aucune org (403 "
              "`service_org_not_allowed`) ; illisible = de même, journalisé. Lu à chaque "
              "requête.",
-             ("oto_mcp/auth/service_identity.py:120",)),
+             ("oto_mcp/auth/service_identity.py:133",)),
+    Variable("OTO_SERVICE_VISITORS_ORGS", Classe.REGLAGE, "",
+             "Les orgs où chaque client de service `visitors` peut écrire (lignes d'un "
+             "tableau ouvert à ce rôle, `POST /api/service/orgs/{id}/datastores/…/rows/batch`, "
+             "docs/datastore.md § Écrivains de service) : même forme que "
+             "`OTO_SERVICE_READ_AUDIT_ORGS`. Vide (défaut) = aucun client n'écrit nulle part "
+             "(403 `service_org_not_allowed`) ; illisible = de même, journalisé. Lu à chaque "
+             "requête.",
+             ("oto_mcp/auth/service_identity.py:139",)),
     Variable("OTO_COPILOT_SUBS", Classe.REGLAGE, "",
              "L'agent intégré à l'application (`capabilities/copilot`, docs/copilot.md) : "
              "les `sub` autorisés, séparés par des virgules. Vide (défaut) = personne — les "

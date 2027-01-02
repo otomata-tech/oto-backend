@@ -4323,6 +4323,11 @@ table `datastore_service_writers`.
   `DELETE` le referme, `GET …/service-writers` relit. Seul un tableau d'ORG s'ouvre
   (`400 org_table_required`), seul un rôle de `service_identity.ROLES_ECRIVAINS`
   s'inscrit (`400 unknown_service_role`).
+- **Les orgs du service** : l'instance lie chaque client `visitors` à une liste fermée
+  d'orgs, `OTO_SERVICE_VISITORS_ORGS` (`{"<client_id>": [<org_id>, …]}`, la forme de
+  `OTO_SERVICE_READ_AUDIT_ORGS`). Hors liste, sans liste ou liste illisible : `403
+  service_org_not_allowed`, jugé avant l'existence de l'org. Il faut donc les DEUX : l'org
+  ouvre son tableau, l'instance y lie le client.
 - **Écrire** : le service, sous son identité (`docs/auth-logto.md` §Identité de service),
   `POST /api/service/orgs/{id}/datastores/{datastore}/rows/batch` — le moteur du lot REST
   (`write_rows`, mêmes refus de forme), sous l'autorité de l'org (`make_org_store`, scope
@@ -4332,11 +4337,16 @@ table `datastore_service_writers`.
   un autre tableau de la même. Une org suspendue n'est pas écrite (`409 org_suspended`).
 - **L'auteur** : l'historique de ligne porte `service:<client_id>` (source `api`), le
   journal du tableau aussi — plus le nom d'une personne.
-- **Sans échéance** : une ouverture dure jusqu'à `DELETE`, et survit au départ de qui l'a
-  posée (`granted_by` le dit, `GET …/service-writers` la montre). Elle ne vaut que sous
+- **Le lot** n'a pas de borne à lui : c'est le moteur du lot REST ordinaire, qui n'en a pas
+  en nombre de lignes. Une borne posée un jour sur l'un vaut pour l'autre.
+- **Échéance facultative** : `PUT` avec `{"ttl_days": n}` (1 à 3650) referme seul au bout de
+  n jours ; `{"clear_expiry": true}` la retire ; sans l'un ni l'autre, une ouverture vivante
+  garde la sienne. Sans échéance, elle dure jusqu'à `DELETE` et survit au départ de qui l'a
+  posée. `GET …/service-writers` dit qui l'a faite (`granted_by`, `granted_by_email`), quand
+  (`granted_at`), jusqu'à quand (`expires_at`) ; échue, elle y reste (`expired: true`) et la
+  rouvrir repart d'un auteur et d'une date neufs. Elle ne vaut que sous
   l'org qui l'a faite (`org_id`) : un tableau cédé à une autre org n'y emporte pas l'accès.
-- Un rôle vaut pour TOUTE l'instance : chaque client machine qui le porte écrit chaque
-  tableau ouvert à ce rôle. Un second service a son propre rôle, jamais un second client.
+- Un second service a son propre rôle, jamais un second client du même.
 - Supprimer le tableau retire l'ouverture (FK en cascade). Hors de l'export de périmètre
   (`export_perimetre/classement.py`, `exclue`) : l'instance qui reçoit un périmètre a ses
   propres services. `granted_by` est une colonne-compte (`migrate_sub`, indexée).

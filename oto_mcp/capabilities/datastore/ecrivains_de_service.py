@@ -15,9 +15,13 @@ perd l'accès, et une écriture du service se lit dans l'historique comme la sie
    Seul un tableau d'ORG s'ouvre : le service écrit sous l'autorité de l'org
    propriétaire, jamais sous celle d'une personne. Seuls les rôles de
    `service_identity.ROLES_ECRIVAINS` s'inscrivent — le commerce n'écrit aucune ligne.
+   Échéance facultative (`ttl_days`) ; la liste dit qui a ouvert, quand, et jusqu'à quand.
 2. Le service, sous SON identité (`auth/service_identity`, client machine portant le
    rôle), écrit un lot : `POST /api/service/orgs/{id}/datastores/{datastore}/rows/batch`.
-   Trois verrous, chacun rend le même 404 nu (on ne dit pas à un service ce qui existe
+   L'instance LIE d'abord chaque client à une liste fermée d'orgs
+   (`service_identity.orgs_ecrites`, comme `read_audit`) : hors liste, ou sans liste, 403
+   `service_org_not_allowed` avant d'examiner l'org. Un rôle seul n'écrit donc nulle part.
+   Puis trois verrous, chacun rend le même 404 nu (on ne dit pas à un service ce qui existe
    hors de ce qu'on lui a ouvert) : le tableau est ouvert à CE rôle, il appartient à
    l'org du CHEMIN, et le store n'en voit aucun autre (`make_org_store`,
    `allowed_ns_ids={ns_id}`). Un identifiant de tableau faux côté service ne peut donc
@@ -32,7 +36,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from ... import db, org_store, org_suspension, ownership
 from ...auth import service_identity
@@ -41,6 +45,7 @@ from ...datastore import journal as datastore_journal
 from ...datastore.core import DatastoreNotFound, DatastoreReadOnly, make_org_store
 from ...datastore.identite import Adresse
 from .._authz import SUB_ONLY, VISITORS_SERVICE
+from .._org_du_service import exiger_org_du_service
 from .._types import AuthzDenied, Capability, DeclaredError, ResolvedCtx, RestBinding
 from ..registry import CAPABILITIES
 from ._refus import _REFUS_D_ECRITURE
@@ -72,10 +77,13 @@ def _role_ecrivain(role: str) -> str:
     return r
 
 
-def _vue(row: dict) -> dict:
-    return {"datastore": str(row["ns_id"]), "role": row["role"],
-            "granted_by": row.get("granted_by"),
-            "granted_at": None if row.get("granted_at") is None else str(row["granted_at"])}
+def _vues(rows: list[dict]) -> list[dict]:
+    emails = db.emails_by_subs([r["granted_by"] for r in rows]) if rows else {}
+    return [{"datastore": str(r["ns_id"]), "role": r["role"],
+             "granted_by": r["granted_by"], "granted_by_email": emails.get(r["granted_by"]),
+             "granted_at": str(r["granted_at"]),
+             "expires_at": None if r["expires_at"] is None else str(r["expires_at"]),
+             "expired": bool(r["expired"])} for r in rows]
 
 
 # ── face PERSONNE : ouvrir, refermer, relire ─────────────────────────────────
@@ -85,6 +93,20 @@ class ServiceWriterInput(EntreeDatastore):
     role: str = Field(description="The service role to open the table to (e.g. `visitors`).")
 
 
+class OpenServiceWriterInput(ServiceWriterInput):
+    ttl_days: Optional[int] = Field(default=None, ge=1, le=3650, strict=True, description=(
+        "Closes by itself after this many days, counted from now. Omitted: a new opening "
+        "never expires, an active one keeps its expiry."))
+    clear_expiry: bool = Field(default=False, description=(
+        "Removes the expiry of an active opening. Not together with `ttl_days`."))
+
+    @model_validator(mode="after")
+    def _une_seule_echeance(self):
+        if self.clear_expiry and self.ttl_days is not None:
+            raise ValueError("`ttl_days` and `clear_expiry` exclude each other")
+        return self
+
+
 class ServiceWritersInput(EntreeDatastore):
     datastore: Adresse
 
@@ -92,8 +114,13 @@ class ServiceWritersInput(EntreeDatastore):
 class ServiceWriter(BaseModel):
     datastore: str
     role: str
-    granted_by: Optional[str] = None
-    granted_at: Optional[str] = Field(default=None, description=HORODATAGE)
+    granted_by: str = Field(description="Who opened it (account id).")
+    granted_by_email: Optional[str] = None
+    granted_at: str = Field(description=HORODATAGE)
+    expires_at: Optional[str] = Field(default=None, description=(
+        "When the opening ends by itself. null: no expiry."))
+    expired: bool = Field(default=False, description=(
+        "Past its expiry: the service no longer writes. Opening again restores it."))
 
 
 class ServiceWriters(BaseModel):
@@ -106,7 +133,7 @@ class ServiceWriterRemoved(BaseModel):
     role: str
 
 
-def _ouvrir(ctx: ResolvedCtx, inp: ServiceWriterInput) -> dict:
+def _ouvrir(ctx: ResolvedCtx, inp: OpenServiceWriterInput) -> dict:
     role = _role_ecrivain(inp.role)
     ns_id = govern_ns(ctx.sub, inp.datastore)
     owner = ownership.owner_of(ownership.TYPE_RESSOURCE_DATASTORE, str(ns_id))
@@ -114,7 +141,9 @@ def _ouvrir(ctx: ResolvedCtx, inp: ServiceWriterInput) -> dict:
         raise AuthzDenied(400, "org_table_required",
                           "Seul un tableau d'org s'ouvre à un service : celui-ci "
                           "appartient à une personne ou à une équipe.")
-    return _vue(db.ecrivains_de_service.poser(ns_id, int(owner[1]), role, ctx.sub))
+    return _vues([db.ecrivains_de_service.poser(
+        ns_id, int(owner[1]), role, ctx.sub,
+        ttl_days=inp.ttl_days, clear_expiry=inp.clear_expiry)])[0]
 
 
 def _refermer(ctx: ResolvedCtx, inp: ServiceWriterInput) -> dict:
@@ -128,7 +157,7 @@ def _refermer(ctx: ResolvedCtx, inp: ServiceWriterInput) -> dict:
 
 def _lister(ctx: ResolvedCtx, inp: ServiceWritersInput) -> dict:
     ns_id = govern_ns(ctx.sub, inp.datastore)
-    return {"service_writers": [_vue(r) for r in db.ecrivains_de_service.lister(ns_id)]}
+    return {"service_writers": _vues(db.ecrivains_de_service.lister(ns_id))}
 
 
 # ── face SERVICE : écrire un lot ─────────────────────────────────────────────
@@ -149,6 +178,7 @@ def _introuvable() -> AuthzDenied:
 def _ecrire(ctx: ResolvedCtx, inp: ServiceWriteRowsInput) -> dict:
     # Le rôle vient de la RÈGLE qui a laissé passer (`SERVICE_ROLE`), jamais de l'entrée.
     role = str(ctx.role or "").removeprefix("service:")
+    exiger_org_du_service(inp.org_id, service_identity.orgs_ecrites)
     adresse = (inp.datastore or "").strip()
     if not (adresse.isascii() and adresse.isdigit() and len(adresse) <= 18):
         raise AuthzDenied(400, "datastore_by_id_required",
@@ -196,13 +226,14 @@ CAPABILITIES += [
     ),
     Capability(
         key="me.datastore.service_writer.put",
-        handler=_ouvrir, Input=ServiceWriterInput, Output=ServiceWriter,
+        handler=_ouvrir, Input=OpenServiceWriterInput, Output=ServiceWriter,
         authz=SUB_ONLY, mcp=None,
         errors=(_ROLE_INCONNU, _TABLEAU_D_ORG_REQUIS),
         rest=RestBinding(verb="PUT", path=_CHEMIN + "/{role}"),
         description=("Opens an ORG table to a service role: that service may then write "
                      "its rows under the org's authority, with no person's token. "
-                     "Idempotent. Governance right required."),
+                     "Idempotent. `ttl_days` makes it end by itself. Governance right "
+                     "required."),
     ),
     Capability(
         key="me.datastore.service_writer.delete",
@@ -219,6 +250,8 @@ CAPABILITIES += [
         handler=_ecrire, Input=ServiceWriteRowsInput, Output=WrittenBatch,
         authz=VISITORS_SERVICE, mcp=None,
         errors=(_INTROUVABLE,
+                DeclaredError(403, "service_org_not_allowed",
+                              "le client de service n'est pas lié à cette org"),
                 DeclaredError(404, "unknown_org", "l'org n'existe pas ou est archivée"),
                 DeclaredError(400, "datastore_by_id_required",
                               "le tableau se désigne par son numéro"),
@@ -231,6 +264,7 @@ CAPABILITIES += [
         description=("[service visitors] Writes a batch of rows into an org table the org "
                      "opened to this service role (`PUT …/service-writers/{role}`). The "
                      "table must belong to the org in the path; anything else is the same "
-                     "404."),
+                     "404. The instance binds each client to a closed list of orgs; any "
+                     "other org is refused."),
     ),
 ]

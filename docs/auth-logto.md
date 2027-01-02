@@ -438,7 +438,9 @@ sur `/api/service/*`. Liste : `docs/rest-api.md` §Routes d'administration ouver
 
 **Un rôle par service** (22/11/2026). Le catalogue `ROLES` porte `commerce` et `visitors` :
 le second est le service des visites de site, qui n'a qu'un geste — écrire les lignes d'un
-tableau d'org que l'org lui a ouvert (`docs/datastore.md` §Écrivains de service). Chaque
+tableau d'org que l'org lui a ouvert (`docs/datastore.md` §Écrivains de service), dans les
+seules orgs que l'instance lie à son client (`OTO_SERVICE_VISITORS_ORGS`, comme
+`read_audit`). Chaque
 service est SON client machine, avec SA permission sur la ressource `…/api/service` :
 la fuite du secret de l'un ne donne pas les gestes de l'autre (`COMMERCE_SERVICE` refuse
 un jeton `visitors`, et l'inverse). `ROLES_ECRIVAINS` dit lesquels une org peut inscrire

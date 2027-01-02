@@ -252,6 +252,7 @@ ECRIVAINS_DE_SERVICE = """
 -- d'org seulement. FK vers le tableau, en cascade : supprimer le tableau retire l'accès.
 -- `org_id` : l'org sous laquelle l'ouverture a été faite. Un tableau cédé à une autre org
 -- n'y emporte pas l'accès : l'ouverture ne vaut que tant que le tableau est à CETTE org.
+-- `expires_at` : l'échéance facultative de l'ouverture ; NULL = sans échéance.
 -- L'index sur `granted_by` sert la fusion de comptes (`migrate_sub` repointe la colonne).
 CREATE TABLE IF NOT EXISTS datastore_service_writers (
     ns_id BIGINT NOT NULL REFERENCES user_datastores(id) ON DELETE CASCADE,
@@ -259,6 +260,7 @@ CREATE TABLE IF NOT EXISTS datastore_service_writers (
     role TEXT NOT NULL,
     granted_by TEXT NOT NULL,
     granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ,
     PRIMARY KEY (ns_id, role)
 );
 CREATE INDEX IF NOT EXISTS idx_datastore_service_writers_granted_by

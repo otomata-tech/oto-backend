@@ -15,6 +15,7 @@ Ce que le banc tient :
 """
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
@@ -100,7 +101,7 @@ def test_le_commerce_n_est_pas_un_role_ecrivain():
 # ── 2 et 3. sur la base réelle ───────────────────────────────────────────────
 
 @pytest.fixture
-def monde(live):
+def monde(live, monkeypatch):
     """Deux orgs ; dans A un admin et un membre, deux tableaux d'org (`a`, `a2`) et un
     tableau personnel de l'admin ; dans B un tableau d'org (`b`) — tous au même schéma."""
     from oto_mcp import db, org_store
@@ -124,14 +125,17 @@ def monde(live):
     make_store(admin).set_schema(str(t["a2"]), SCHEMA)
     make_store(admin).set_schema(str(t["perso"]), SCHEMA)
     make_store(admin_b).set_schema(str(t["b"]), SCHEMA)
+    # L'instance lie les deux clients du banc aux deux orgs (`OTO_SERVICE_VISITORS_ORGS`).
+    monkeypatch.setenv(service_identity.ENV_ORGS_VISITORS,
+                       json.dumps({c: [org_a, org_b] for c in ("m2m", "m2m-visitors")}))
     return {"admin": admin, "membre": membre, "admin_b": admin_b,
             "org_a": org_a, "org_b": org_b, "t": {k: int(v) for k, v in t.items()}}
 
 
-def _ouvrir(sub, org, ns, role="visitors"):
+def _ouvrir(sub, org, ns, role="visitors", **echeance):
     from oto_mcp.capabilities.datastore import ecrivains_de_service as E
     return E._ouvrir(ResolvedCtx(sub=sub, org_id=org),
-                     E.ServiceWriterInput(datastore=str(ns), role=role))
+                     E.OpenServiceWriterInput(datastore=str(ns), role=role, **echeance))
 
 
 def _refermer(sub, org, ns, role="visitors"):
@@ -144,6 +148,15 @@ def _ecrire(org, ns, rows, *, client="m2m", key="domain"):
     from oto_mcp.capabilities.datastore import ecrivains_de_service as E
     ctx = ResolvedCtx(sub=service_identity.SUB_PREFIX + client, org_id=None,
                       role="service:visitors")
+    service_identity.set_current({"sub": ctx.sub, "client_id": client,
+                                  "roles": frozenset({"visitors"})})
+    try:
+        return _ecrire_sous(E, ctx, org, ns, rows, key)
+    finally:
+        service_identity.set_current(None)
+
+
+def _ecrire_sous(E, ctx, org, ns, rows, key):
     return E._ecrire(ctx, E.ServiceWriteRowsInput(org_id=org, datastore=str(ns),
                                                   rows=rows, key=key))
 
@@ -260,10 +273,72 @@ def test_un_tableau_se_designe_par_son_numero(monde, adresse):
     assert (e.value.status, e.value.code) == (400, "datastore_by_id_required")
 
 
-def test_une_org_inconnue_est_un_404(monde):
+def test_une_org_inconnue_est_un_404(monde, monkeypatch):
+    monkeypatch.setenv(service_identity.ENV_ORGS_VISITORS, '{"m2m": [10000000]}')
     with pytest.raises(AuthzDenied) as e:
         _ecrire(10_000_000, monde["t"]["a"], [{"domain": "x.example"}])
     assert (e.value.status, e.value.code) == (404, "unknown_org")
+
+
+@pytest.mark.parametrize("liste", ["", "[1, 2]", "{}", "autre_client", "autre_org"])
+def test_un_service_sans_cette_org_dans_sa_liste_n_y_ecrit_pas(monde, monkeypatch, liste):
+    """Le tableau est ouvert au rôle : ça ne suffit pas, l'instance doit y lier le client."""
+    m, ns = monde, monde["t"]["a2"]
+    _ouvrir(m["admin"], m["org_a"], ns)
+    brut = {"autre_client": json.dumps({"autre": [m["org_a"]]}),
+            "autre_org": json.dumps({"m2m": [m["org_b"]]})}.get(liste, liste)
+    monkeypatch.setenv(service_identity.ENV_ORGS_VISITORS, brut)
+    for org in (m["org_a"], 10_000_000):        # une org qui n'existe pas : le même refus
+        with pytest.raises(AuthzDenied) as e:
+            _ecrire(org, ns, [{"domain": "x.example"}])
+        assert (e.value.status, e.value.code) == (403, "service_org_not_allowed")
+    assert _lignes(ns) == []
+
+
+def test_lire_et_ecrire_ont_chacun_leur_liste(monkeypatch):
+    monkeypatch.setenv(service_identity.ENV_ORGS_READ_AUDIT, '{"m2m": [41]}')
+    monkeypatch.setenv(service_identity.ENV_ORGS_VISITORS, '{"m2m": [42]}')
+    assert service_identity.orgs_liees("m2m") == frozenset({41})
+    assert service_identity.orgs_ecrites("m2m") == frozenset({42})
+
+
+def _echoir(ns):
+    from oto_mcp import db
+    with db._connect() as conn:
+        conn.execute("UPDATE datastore_service_writers SET granted_by = 'parti', "
+                     "expires_at = now() - interval '1 minute' WHERE ns_id = %s", (ns,))
+
+
+def test_une_ouverture_echue_n_ecrit_plus_et_la_liste_le_dit(monde):
+    from oto_mcp.capabilities.datastore import ecrivains_de_service as E
+    m, ns = monde, monde["t"]["a2"]
+    vue = _ouvrir(m["admin"], m["org_a"], ns, ttl_days=7)
+    assert vue["expires_at"] and vue["expired"] is False
+    assert vue["granted_by_email"] == f"{m['admin']}@example.test"
+    _ecrire(m["org_a"], ns, [{"domain": "avant.example"}])
+    _echoir(ns)
+    with pytest.raises(AuthzDenied) as e:
+        _ecrire(m["org_a"], ns, [{"domain": "apres.example"}])
+    assert (e.value.status, e.value.code) == (404, "datastore_not_found")
+    [w] = E._lister(ResolvedCtx(sub=m["admin"], org_id=m["org_a"]),
+                    E.ServiceWritersInput(datastore=str(ns)))["service_writers"]
+    assert w["expired"] is True and w["granted_by"] == "parti"
+    # Rouvrir : une ouverture neuve, sans l'échéance passée, au nom de qui rouvre.
+    vue = _ouvrir(m["admin"], m["org_a"], ns)
+    assert (vue["expires_at"], vue["expired"], vue["granted_by"]) == (None, False, m["admin"])
+    _ecrire(m["org_a"], ns, [{"domain": "apres.example"}])
+
+
+def test_l_echeance_se_change_et_se_retire_sans_changer_d_auteur(monde):
+    m, ns = monde, monde["t"]["a2"]
+    nee = _ouvrir(m["admin"], m["org_a"], ns)
+    assert nee["expires_at"] is None
+    bornee = _ouvrir(m["admin"], m["org_a"], ns, ttl_days=30)
+    assert bornee["expires_at"] and bornee["granted_at"] == nee["granted_at"]
+    assert _ouvrir(m["admin"], m["org_a"], ns)["expires_at"] == bornee["expires_at"]
+    assert _ouvrir(m["admin"], m["org_a"], ns, clear_expiry=True)["expires_at"] is None
+    with pytest.raises(ValueError):
+        _ouvrir(m["admin"], m["org_a"], ns, ttl_days=3, clear_expiry=True)
 
 
 def test_une_org_suspendue_n_est_pas_ecrite(monde):
@@ -366,6 +441,11 @@ def test_par_les_routes_la_personne_ouvre_puis_le_service_ecrit(rest, monde):
         acteurs = {r["acteur"] for r in conn.execute(
             "SELECT acteur FROM datastore_row_revisions WHERE ns_id = %s", (ns,)).fetchall()}
     assert "service:m2m-visitors" in acteurs and m["admin"] not in acteurs
+
+    # L'échéance voyage dans le corps du `PUT`.
+    r = client.put(f"/api/datastores/{ns}/service-writers/visitors", headers=h,
+                   json={"ttl_days": 30})
+    assert r.status_code == 200 and r.json()["expires_at"], r.text
 
     # Le même jeton, chemin d'une autre org : le même 404, rien d'écrit chez elle.
     r = client.post(f"/api/service/orgs/{m['org_b']}/datastores/{ns}/rows/batch", headers=hs,

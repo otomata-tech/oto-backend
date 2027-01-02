@@ -231,8 +231,7 @@ def _get_invitation(pred: str, val) -> Optional[dict]:
             f"""
             SELECT id, org_id, email, org_role, group_id, group_role,
                    invited_by, source, expires_at, resource_type, resource_kind,
-                   resource_id, resource_role, resource_ttl_days, resource_name,
-                   resource_sans_pret
+                   resource_id, resource_role, resource_ttl_days, resource_name, resource_sans_pret
               FROM org_invitations
              WHERE {pred} AND {_PENDING}
             """,

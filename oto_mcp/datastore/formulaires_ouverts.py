@@ -14,6 +14,7 @@ import logging
 import os
 
 from .. import interrupteurs
+from ..journal_erreurs import type_de
 
 logger = logging.getLogger(__name__)
 
@@ -24,5 +25,6 @@ def ouverts() -> bool:
     try:
         return interrupteurs.oui_non(ENV, os.environ.get("OTO_PUBLIC_FORMS"))
     except interrupteurs.InterrupteurIllisible as e:
-        logger.error("%s Aucun formulaire public n'est servi.", e)
+        logger.error("%s illisible (%s) : aucun formulaire public n'est servi.",
+                     ENV, type_de(e))
         return False

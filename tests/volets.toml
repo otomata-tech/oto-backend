@@ -721,6 +721,7 @@ sources = [
   "oto_mcp/db/app_versions.py",
   "oto_mcp/db/app_arbres.py",
   "oto_mcp/db/app_ecrivains.py",
+  "oto_mcp/db/app_elargi.py",
   "oto_mcp/db/schema/apps.py",
   "oto_mcp/apps_lecteurs_actifs.py",
   "oto_mcp/apps_standard_compte.py",

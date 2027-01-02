@@ -344,7 +344,7 @@ async def conduire(fil: dict, b: Boite, cle: cles.Cle) -> AsyncIterator[dict]:
         await sauver(fil)
         return
     if fil["results"]:
-        _compter_les_echecs(fil, etat)
+        await run_in_threadpool(_compter_les_echecs, fil, etat)
         fil["messages"].append({"role": "user", "content": fil["results"]})
         fil["results"] = []
     coupes = 0
@@ -372,14 +372,16 @@ async def conduire(fil: dict, b: Boite, cle: cles.Cle) -> AsyncIterator[dict]:
         if (message.get("stop_reason") == "refusal"
                 or (palier.ecrit_un_lourd(message, b.annotations)
                     and not palier.a_parle(message))) \
-                and palier.monter(fil, "refus" if message.get("stop_reason") == "refusal"
-                                  else "changement d'automatisation ou de consigne"):
+                and await run_in_threadpool(
+                    palier.monter, fil,
+                    "refus" if message.get("stop_reason") == "refusal"
+                    else "changement d'automatisation ou de consigne"):
             await sauver(fil)
             continue
         fil["messages"].append({"role": "assistant", "content": message["content"]})
         if palier.ecrit_un_lourd(message, b.annotations) \
                 or palier.touche_une_automatisation(message):
-            palier.monter(fil, "agents, processus ou consignes")
+            await run_in_threadpool(palier.monter, fil, "agents, processus ou consignes")
         if message.get("stop_reason") == "pause_turn":
             # A server tool (the tool search) paused the turn: the message goes back as
             # it came, and the model carries on.
@@ -442,7 +444,7 @@ async def conduire(fil: dict, b: Boite, cle: cles.Cle) -> AsyncIterator[dict]:
         if etat.get("pause"):
             await sauver(fil)
             return
-        _compter_les_echecs(fil, etat)
+        await run_in_threadpool(_compter_les_echecs, fil, etat)
         fil["messages"].append({"role": "user", "content": fil["results"]})
         fil["results"] = []
         await sauver(fil)

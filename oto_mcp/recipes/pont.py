@@ -707,7 +707,7 @@ def tableau_designe_par_une_recette(valeur: Any, cible: Any, org_id: Optional[in
         try:
             return _entier(jetons.resoudre(
                 str(adresse), None, resoudre_slot=access.resolve_datastore_ref)[0])
-        except Exception:  # noqa: BLE001 — une adresse qu'on ne sait pas lire est refusée
+        except Exception:  # noqa: SILENT — adresse illisible : `None`, refusé nommément plus bas
             return None
     numero = lu(valeur)
     if numero is None:

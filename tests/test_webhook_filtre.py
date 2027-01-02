@@ -216,7 +216,8 @@ def base(monkeypatch):
              "max_per_day": None, "hook_slug": "h_x", "hook_filter": None}
     etat = {"ligne": ligne, "ecrit": []}
 
-    def _update(t, o, champs, hors_abonnement_d_autrui=None, par=None):
+    def _update(t, o, champs, hors_abonnement_d_autrui=None, par=None,
+                attendre_le_proprietaire=False):
         etat["ecrit"].append(dict(champs))
         ligne.update(champs)
         return dict(ligne)

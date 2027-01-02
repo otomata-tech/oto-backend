@@ -147,8 +147,11 @@ def _org_au_plafond(sa_cle=True):
                       limit_reset_at=datetime.now(timezone.utc) + timedelta(hours=1),
                       ok=False, epuise=True)
     with _connect() as conn:
-        conn.execute("INSERT INTO user_model_subscription_orgs (sub, famille, org_id) "
-                     "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", (dem, _F, oid))
+        conn.execute("INSERT INTO user_model_subscription_orgs "
+                     "(sub, famille, org_id, subscription_id) "
+                     "SELECT ab.sub, ab.famille, %s, ab.id FROM user_model_subscriptions ab "
+                     "WHERE ab.sub = %s AND ab.famille = %s ON CONFLICT DO NOTHING",
+                     (oid, dem, _F))
     return oid, dem
 
 

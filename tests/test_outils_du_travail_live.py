@@ -298,11 +298,12 @@ def test_le_pont_en_lecture_refuse_un_outil_hors_liste(travail, serveur):
 
 def test_le_pont_d_une_recette_refuse_un_tableau_hors_liste(travail, serveur):
     """`data_rows` / `data_write` ne passent pas par le jugement d'une recette : c'est la
-    garde de chaque appel (`executer_cible`) qui les arrête, et le pont garde le code."""
+    garde de chaque appel (`executer_cible`) qui les arrête, et le pont garde le code. Le
+    tableau est celui de l'exécution, nommé par son numéro : un autre s'arrête avant."""
     from oto_mcp.recipes import pont
     m, _ = serveur
-    appeler = pont.appeleur_de_recette(m, SUB, datastore="t", ecrire=True)
-    lu = asyncio.run(appeler("data_rows", {"datastore": "t"}))
+    appeler = pont.appeleur_de_recette(m, SUB, datastore="1", ecrire=True)
+    lu = asyncio.run(appeler("data_rows", {"datastore": "1"}))
     assert lu["ok"] is False and lu["code"] == "tool_not_in_job"
     ecrit = asyncio.run(appeler("data_write", {"rows": [{"k": "a"}], "key": "k"}))
     assert ecrit["ok"] is False and ecrit["code"] == "tool_not_in_job"

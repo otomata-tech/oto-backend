@@ -21,6 +21,10 @@ conteneur `--rm` SURVIT (prouvé le 30/08/2026). L'ancien finalizer en fuyait do
 chaque run propre — les ~260 volumes/jour de l'issue. Le tmpfs rend le point sans objet
 pour nos conteneurs ; le `-v` compte pour ceux qu'une autre session a lancés sans lui.
 
+Et le conteneur reste sous les limites de la suite : sur un poste partagé qui la lance
+dans le `tests.slice` de l'utilisateur, un Docker sans root le créerait à côté, hors de
+toute limite. `run_args` l'y range (`compartiment`) ; ailleurs, la commande ne change pas.
+
 Ce module n'est pas collecté (pas de préfixe `test_`) ; `tests/` est sur le `sys.path`
 de pytest grâce à `conftest.py`, donc `from _pg_hygiene import …`.
 """
@@ -51,6 +55,7 @@ LABEL = "oto-test"
 LABEL_STARTED = "oto-test-started"
 MAX_AGE_S = 2 * 3600       # la doc dit « orphelin à 1 h » ; le balai garde une marge
 _DOCKER_TIMEOUT_S = 30
+SLICE = "tests.slice"      # le compartiment utilisateur des essais, là où un poste en a un
 
 
 def _docker(*args: str) -> Optional[subprocess.CompletedProcess]:
@@ -67,12 +72,41 @@ def docker_available() -> bool:
     return r is not None and r.returncode == 0
 
 
+def _mon_cgroup() -> str:
+    """Le groupe de contrôle de CE processus ; vide hors Linux."""
+    try:
+        with open("/proc/self/cgroup", encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+
+
+def compartiment() -> Optional[str]:
+    """`SLICE` si ce processus tourne DÉJÀ dans celui de son utilisateur et que le démon
+    sait y placer un conteneur (sans root, pilote systemd), sinon None.
+
+    Les deux conditions comptent : un démon root, à qui l'on nommerait `tests.slice`, en
+    créerait un homonyme côté système, sans aucune limite."""
+    cgroup = _mon_cgroup()
+    if f"/user@{os.getuid()}.service/{SLICE}/" not in cgroup:
+        return None
+    r = _docker("info", "--format", "{{.CgroupDriver}} {{.SecurityOptions}}")
+    if r is None or r.returncode != 0:
+        # Pas de None ici : le conteneur partirait hors limites sans que rien le dise.
+        raise RuntimeError(f"`docker info` ne répond pas : impossible de viser {SLICE}")
+    driver, _, options = r.stdout.partition(" ")
+    return SLICE if driver == "systemd" and "name=rootless" in options else None
+
+
 def run_args(name: str, *, started: Optional[float] = None) -> list[str]:
     """L'argv de `docker run` du PostgreSQL jetable : étiqueté, daté, `PGDATA` en tmpfs,
-    port publié — et donc AUCUN volume, anonyme ou non."""
+    port publié — et donc AUCUN volume, anonyme ou non. Rangé dans le compartiment des
+    essais quand il y en a un (le tmpfs compte alors dans sa mémoire)."""
     epoch = int(time.time() if started is None else started)
+    parent = compartiment()
     return [
         "docker", "run", "-d", "--rm", "--name", name,
+        *([f"--cgroup-parent={parent}"] if parent else []),
         "--label", f"{LABEL}=1", "--label", f"{LABEL_STARTED}={epoch}",
         "--tmpfs", f"{PGDATA}:rw,size={TMPFS_SIZE}",
         "-e", "POSTGRES_PASSWORD=test", "-P", IMAGE,
